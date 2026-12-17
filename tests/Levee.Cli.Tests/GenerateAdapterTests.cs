@@ -563,11 +563,43 @@ public sealed class GenerateAdapterTests : IDisposable
         Assert.DoesNotContain("[Adapter(", single, StringComparison.Ordinal);
         // No setting selects it, so it serves wherever it's composed: the Host is given its address, a placeholder, to start.
         Assert.Contains("+  \"AcmeRates\": {\n+    \"Url\": \"https://acme-rates.example/\"\n+  }", single, StringComparison.Ordinal);
-        Assert.Contains("the placeholder written in the Host's appsettings.json (https://acme-rates.example/, which resolves nowhere)", single, StringComparison.Ordinal);
+        Assert.Contains("the placeholder --write writes in the Host's appsettings.json (https://acme-rates.example/, which resolves nowhere)", single, StringComparison.Ordinal);
         Assert.Contains("+[Adapter(\"acme_rates\")]\n+internal sealed class AcmeRatesFeeds", set, StringComparison.Ordinal);
         Assert.Contains("+    public async ValueTask<Result<int>> CountAsync(CancellationToken ct) =>", set, StringComparison.Ordinal);
         Assert.Contains("+        return await ask(scope.ServiceProvider.GetRequiredService<IAdapters<IFeeds>>().Get(\"acme_rates\"));", set, StringComparison.Ordinal);
         Assert.Contains("+        var answered = await AskAsync(port => port.CountAsync(Ct).AsTask());", set, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_address_placeholder_is_said_to_be_written_only_where_it_is_and_a_preview_says_it_would_be()
+    {
+        App(Prices + """
+
+            [Port]
+            public interface ISingle { Task<Result<int>> CountAsync(CancellationToken ct); }
+            """);
+        var generate = For("ISingle");
+        // Two Hosts: neither is the one to write it in, so nothing is written and nothing is said to be.
+        Write("src/App.Admin/App.Admin.csproj", Project("Host", "../App.Adapters/App.Adapters.csproj"));
+        Write("src/App.Admin/appsettings.json", "{\n  \"Logging\": {}\n}\n");
+        var (twoCode, two, _) = await Run(generate);
+        File.WriteAllText(Path.Combine(_dir, "App.slnx"), File.ReadAllText(Path.Combine(_dir, "App.slnx")).Replace("<Project Path=\"src/App.Admin/App.Admin.csproj\" />", "", StringComparison.Ordinal));
+        var (previewCode, preview, _) = await Run(generate);
+        var (writtenCode, written, _) = await Run([.. generate, "--write"]);
+        Build();
+        // Written by the run before, it's there still.
+        var (rerunCode, rerun, _) = await Run(generate);
+
+        Assert.Equal((0, 0, 0, 0), (twoCode, previewCode, writtenCode, rerunCode));
+        Assert.Contains("Nothing was written", preview, StringComparison.Ordinal);
+        Assert.Contains("the placeholder --write writes in the Host's appsettings.json (https://acme-rates.example/, which resolves nowhere)", preview, StringComparison.Ordinal);
+        Assert.DoesNotContain("placeholder written", preview, StringComparison.Ordinal);
+        Assert.Contains("the placeholder written in the Host's appsettings.json (https://acme-rates.example/, which resolves nowhere)", written, StringComparison.Ordinal);
+        Assert.DoesNotContain("appsettings.json", two, StringComparison.Ordinal);
+        Assert.DoesNotContain("placeholder", two, StringComparison.Ordinal);
+        Assert.Contains("AcmeRates:Url and AcmeRates:Key, in each deployment: the address AcmeRates's documentation gives; the key", two, StringComparison.Ordinal);
+        Assert.Contains("\"Url\": \"https://acme-rates.example/\"", Read("src/App.Host/appsettings.json"), StringComparison.Ordinal);
+        Assert.Contains("the placeholder the Host's appsettings.json holds (https://acme-rates.example/, which resolves nowhere)", rerun, StringComparison.Ordinal);
     }
 
     [Theory]

@@ -232,6 +232,26 @@ routed pages inside it:
 ```
 <!-- end-snippet -->
 
+### From 0.17.1 to 0.17.2
+
+The release's migration, `migrationBuilder.UpgradeLeveeSchema()` in a new migration of the app's, keys the idempotency
+keys and once markers by their whole key's SHA-256, so a key of any length fits, its subject, operation, key, scope and
+holder together ([the decision](decisions/a-ledger-key-of-any-length.md)). As 0.17.1's did, it adds a column to each,
+fills it by an update and rebuilds each key, holding both tables, reads too, until the migration commits, for as long as
+their rows take: meanwhile a call that reaches either waits for the commit, failing past its command timeout. After it,
+0.17.0 and 0.17.1 Hosts work against the upgraded schema as before, so the Hosts roll as any release's do.
+
+From 0.17.0, upgrade straight to 0.17.2 by the same migration: it rebuilds 0.17.0's keys as 0.17.2's at once, so the key
+at the limit that refuses 0.17.1's upgrade ([From 0.17.0 to 0.17.1](#from-0170-to-0171)) is kept and answered as before.
+
+Run the Tool first, as for any release: a 0.17.2 Host starts on a schema not yet upgraded and serves as its release does,
+so a key past that release's limit (on 0.17.0's, a long holder's, sent with an idempotency key or marking an effect once)
+still fails its write there, Postgres's `54000`, until the migration has run. Nothing at start refuses the old schema.
+
+In Development, Levee.Web names each cookie for its checkout, so a browser signed into a web there under 0.17.1 signs in
+again, and a guest it held starts afresh; outside Development every name is as it was
+([the decision](decisions/a-webs-cookies-per-checkout-in-development.md)).
+
 ### From 0.17.0 to 0.17.1
 
 The release's migration, `migrationBuilder.UpgradeLeveeSchema()` in a new migration of the app's, keys the idempotency
@@ -244,7 +264,8 @@ release's do, but for one key: at Postgres's 2,704-byte index entry, its holder 
 32 in it, whose SHA-256 takes a few bytes more. 0.17.0 took it; after the upgrade its claim is refused (Postgres's
 `54000`, the entry's size named), from either release, and one 0.17.0 kept refuses the upgrade, as one transaction,
 changing nothing, until that row is gone: swept once its lifetime ends, or deleted by the owner, which lets that key's call, or
-that marker's effect, run again. Run the migration again then.
+that marker's effect, run again. Run the migration again then, or upgrade straight to 0.17.2, which keeps it
+([From 0.17.1 to 0.17.2](#from-0171-to-0172)).
 
 Run the Tool first, as for any release: a 0.17.1 Host starts on a schema not yet upgraded and serves as 0.17.0 does, so
 a holder past the old limit still fails its write there until the migration has run. Nothing at start refuses the old

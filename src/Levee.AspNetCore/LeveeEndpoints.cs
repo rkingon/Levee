@@ -92,7 +92,23 @@ public static class LeveeEndpointRouteBuilderExtensions
         }).WithMetadata(operations);
         group.MapGet("{name}/events", async (string name, string? input, HttpContext http, Dispatcher dispatcher, LeveeOptions options) =>
         {
-            var identified = await Identify(http);
+            // The stream's whole life ends as its host stops as well as with its request: Kestrel waits out open requests as it
+            // stops, and a stream never finishes on its own. It's the request's own token, so the host's lookups of who the
+            // stream is for, as it opens and at every recheck, end with it too.
+            var aborted = http.RequestAborted;
+            var ending = CancellationTokenSource.CreateLinkedTokenSource(aborted,
+                http.RequestServices.GetService<IHostApplicationLifetime>()?.ApplicationStopping ?? CancellationToken.None);
+            http.Response.RegisterForDispose(ending);
+            http.RequestAborted = ending.Token;
+            (Principal? Caller, Error? Failure) identified;
+            try
+            {
+                identified = await Identify(http);
+            }
+            catch (OperationCanceledException) when (ending.IsCancellationRequested && !aborted.IsCancellationRequested)
+            {
+                return Fail(Stopping, http, options);
+            }
             if (identified.Caller is not { } caller)
             {
                 return Fail(identified.Failure!, http, options);
@@ -110,7 +126,15 @@ public static class LeveeEndpointRouteBuilderExtensions
                     return Fail(Error.InvalidInput(e), http, options);
                 }
             }
-            var opened = await dispatcher.OpenFromClientAsync(Entry.Http, name, parsed, caller, http.RequestAborted, Arrival(http));
+            Result<OpenedSubscription> opened;
+            try
+            {
+                opened = await dispatcher.OpenFromClientAsync(Entry.Http, name, parsed, caller, ending.Token, Arrival(http));
+            }
+            catch (OperationCanceledException) when (ending.IsCancellationRequested && !aborted.IsCancellationRequested)
+            {
+                return Fail(Stopping, http, options);
+            }
             if (!opened.IsSuccess)
             {
                 return Fail(opened.Error, http, options);
@@ -140,7 +164,7 @@ public static class LeveeEndpointRouteBuilderExtensions
                 }
                 return await dispatcher.RecheckAsync(opened.Value, now, ct);
             }
-            return TypedResults.ServerSentEvents(Events(opened.Value.Items, http, options, StillAllowed, http.RequestAborted));
+            return TypedResults.ServerSentEvents(Events(opened.Value.Items, http, options, StillAllowed, ending.Token));
         }).WithMetadata(subscriptions);
         if (endpoints.ServiceProvider.GetService<DevHandoff>() is { } handoff)
         {
@@ -179,6 +203,8 @@ public static class LeveeEndpointRouteBuilderExtensions
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal)
             .Take(DevReplay.MostPaths)];
+
+    private static Error Stopping => Error.Unavailable(LeveeErrors.Cancelled, "The host is stopping: open the stream again.");
 
     /// <summary>Who the request runs as: the host's lookup failing (an identity store timing out) is answered as a problem, like every failure.</summary>
     internal static async Task<(Principal? Caller, Error? Failure)> IdentifyAsync(HttpContext http, Func<HttpContext, ValueTask<Principal?>> principal)
@@ -256,15 +282,15 @@ public static class LeveeEndpointRouteBuilderExtensions
     /// Between items, a <c>keepalive</c> event every <see cref="LeveeOptions.SubscriptionKeepAlive"/>, and
     /// every <see cref="LeveeOptions.SubscriptionRecheck"/> the caller checked again. A failure, the handler's or a caller no
     /// longer allowed, is one last <c>error</c> event holding its problem, since the status is long sent; a handler whose
-    /// stream ended on its own, one last <c>completed</c> event.
+    /// stream ended on its own, one last <c>completed</c> event. <paramref name="ct"/>, its request ending or its host
+    /// stopping, ends it with no last event.
     /// </summary>
     private static async IAsyncEnumerable<SseItem<string>> Events(IAsyncEnumerable<JsonElement> items, HttpContext http, LeveeOptions options,
         Func<CancellationToken, Task<Error?>> stillAllowed, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
-        // The pump stops with the stream, however it ends (a failed recheck, a client gone), and is awaited, so the handler's
-        // own finally runs and its scope is released.
+        // The pump stops with the stream, however it ends (a failed recheck, a client gone, a host stopping), and is awaited,
+        // so the handler's own finally runs and its scope is released.
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var stopping = http.RequestServices.GetService<IHostApplicationLifetime>()?.ApplicationStopping ?? CancellationToken.None;
         var channel = System.Threading.Channels.Channel.CreateBounded<SseItem<string>>(16);
         var pump = Task.Run(async () =>
         {
@@ -321,6 +347,10 @@ public static class LeveeEndpointRouteBuilderExtensions
                     more = true;
                     timedOut = true;
                 }
+                catch (OperationCanceledException)
+                {
+                    yield break;
+                }
                 if (!more)
                 {
                     yield break;
@@ -330,9 +360,9 @@ public static class LeveeEndpointRouteBuilderExtensions
                 {
                     if (next.EventType == SubscriptionCompleted.Event)
                     {
-                        // A stopping host ends its watches as it disposes them, which a handler reads as its stream ending:
-                        // not done, however long ago it was queued.
-                        if (!stopping.IsCancellationRequested)
+                        // A stopping host ends its watches, which a handler reads as its stream ending: not done, however
+                        // long ago it was queued.
+                        if (!ct.IsCancellationRequested)
                         {
                             yield return next;
                         }
@@ -347,7 +377,16 @@ public static class LeveeEndpointRouteBuilderExtensions
                 if (DateTimeOffset.UtcNow >= recheckAt)
                 {
                     recheckAt = DateTimeOffset.UtcNow + options.SubscriptionRecheck;
-                    if (await stillAllowed(ct) is { } denied)
+                    Error? denied;
+                    try
+                    {
+                        denied = await stillAllowed(ct);
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        yield break;
+                    }
+                    if (denied is not null)
                     {
                         yield return Failure(denied, http, options);
                         yield break;

@@ -148,7 +148,7 @@ public static partial class LeveeSignIn
             o.Events.OnValidatePrincipal = KeepAsync;
         });
         authentication.Services.AddOptions<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme)
-            .Configure<IHostEnvironment>((o, environment) => o.Cookie.Name ??= LeveeCookies.Name(LeveeCookies.SignIn, environment.ApplicationName));
+            .Configure<IHostEnvironment>((o, environment) => o.Cookie.Name ??= LeveeCookies.Name(LeveeCookies.SignIn, environment));
         // A ticket signed in mid-request (a guest made server-to-server) is what the rest of that request authenticates as.
         authentication.Services.Configure<AuthenticationOptions>(o => o.SchemeMap[CookieAuthenticationDefaults.AuthenticationScheme].HandlerType = typeof(SessionCookies));
         authentication.AddOpenIdConnect(o =>
@@ -370,7 +370,7 @@ public static partial class LeveeSignIn
         var request = http.Request;
         var back = Local(returnUrl, request);
         var held = http.RequestServices.GetRequiredService<IOptions<AntiforgeryOptions>>().Value.Cookie.Name is { } name && request.Cookies.ContainsKey(name);
-        var stepCookie = LeveeCookies.Name(LeveeCookies.SignOutStep, http.RequestServices.GetRequiredService<IHostEnvironment>().ApplicationName);
+        var stepCookie = LeveeCookies.Name(LeveeCookies.SignOutStep, http.RequestServices.GetRequiredService<IHostEnvironment>());
         var path = request.PathBase.HasValue ? request.PathBase.Value : "/";
         var signOut = LeveeWebPaths.Of(http.RequestServices).SignOut;
         if (!held)

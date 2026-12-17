@@ -107,10 +107,18 @@ internal static partial class GenerateAdapter
         }
         var hosts = Files.ProjectsOf(root, "Host");
         // A port no setting selects is served by this adapter wherever it's composed, so the Host needs its address to start.
-        if (port.SelectedBy is null && hosts is [var only] && Path.Combine(Path.GetDirectoryName(only)!, "appsettings.json") is var hosted && File.Exists(hosted)
-            && Address(hosted, name, $"https://{scaffold.AdapterName.Replace('_', '-')}.example/") is { } address)
+        var placeholder = AddressPlaceholder.None;
+        if (port.SelectedBy is null && hosts is [var only] && Path.Combine(Path.GetDirectoryName(only)!, "appsettings.json") is var hosted && File.Exists(hosted))
         {
-            plan.Edit(hosted, address);
+            if (Address(hosted, name, scaffold.Placeholder) is { } address)
+            {
+                plan.Edit(hosted, address);
+                placeholder = AddressPlaceholder.Planned;
+            }
+            else if (DevDatabase.HostSettings.File(hosted)[$"{name}:Url"] == scaffold.Placeholder)
+            {
+                placeholder = AddressPlaceholder.There;
+            }
         }
         if (port.SelectedBy is { } setting)
         {
@@ -145,6 +153,7 @@ internal static partial class GenerateAdapter
         else
         {
             plan.Write();
+            placeholder = placeholder == AddressPlaceholder.Planned ? AddressPlaceholder.Written : placeholder;
         }
         foreach (var change in plan.Changes)
         {
@@ -159,7 +168,7 @@ internal static partial class GenerateAdapter
             await output.WriteLineAsync(plan.Changes.Count == 0 ? "\nNothing to write." : "\nNothing was written: run it again with --write to write it.");
         }
         await output.WriteLineAsync($"\nLeft for you, from {name}'s documentation and the product:");
-        foreach (var line in left.Concat(scaffold.Left(plan.Display(adapterFile), tests is not null)))
+        foreach (var line in left.Concat(scaffold.Left(plan.Display(adapterFile), tests is not null, placeholder)))
         {
             await output.WriteLineAsync($"  - {line}");
         }
@@ -194,6 +203,18 @@ internal static partial class GenerateAdapter
             _ => throw new CliException($"Which is {what}? The app has {projects.Count} {role} projects: {string.Join(", ", projects.Select(p => Path.GetRelativePath(root, p)))}. "
                 + $"Fix: name it ({option} {Path.GetFileNameWithoutExtension(projects[0])}); nothing was written."),
         };
+    }
+
+    /// <summary>
+    /// The vendor's address placeholder in the one Host's appsettings.json, as this run leaves it: a preview says what
+    /// <c>--write</c> would write, never that it's written.
+    /// </summary>
+    private enum AddressPlaceholder
+    {
+        None,
+        Planned,
+        Written,
+        There,
     }
 
     /// <summary>What each of the vendor's actions does there, as <c>Acts</c> names it.</summary>

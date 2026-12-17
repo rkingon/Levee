@@ -205,6 +205,57 @@ public sealed class ReachTests
         Assert.Contains("isn't one the compiler takes", refused.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A library built again with nothing changed keeps the record its last compile wrote and every file that record names,
+    /// and one built after a named file went missing compiles again: what it reaches reads the same after any build.
+    /// </summary>
+    [Fact]
+    public async Task A_compile_skipped_as_up_to_date_keeps_its_record_whole()
+    {
+        var dir = Directory.CreateTempSubdirectory("levee-reach-").FullName;
+        try
+        {
+            // Beside it, as src/'s own are: imported where the SDK imports a Directory.Build.targets.
+            await File.WriteAllTextAsync(Path.Combine(dir, "Directory.Build.targets"),
+                $"""<Project><Import Project="{Repo.Path("src", "Directory.Build.targets")}" /></Project>""", Ct);
+            await File.WriteAllTextAsync(Path.Combine(dir, "Mod.csproj"), $"""
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup><TargetFramework>net{Environment.Version.Major}.0</TargetFramework><IsPackable>true</IsPackable></PropertyGroup>
+                </Project>
+                """, Ct);
+            await File.WriteAllTextAsync(Path.Combine(dir, "Words.cs"), """
+                namespace Mod;
+                internal static partial class Words
+                {
+                    [System.Text.RegularExpressions.GeneratedRegex("[a-z]+")]
+                    internal static partial System.Text.RegularExpressions.Regex Word();
+                }
+                """, Ct);
+            var record = Path.Combine(dir, "obj", "compile.Debug");
+            var generating = Path.Combine(dir, "obj", "Debug", $"net{Environment.Version.Major}.0", "generating");
+
+            await BuildAsync(dir);
+            var generated = await File.ReadAllLinesAsync(record + ".generated", Ct);
+            await BuildAsync(dir);
+
+            // Skipped: the compiler's own folder, emptied before each compile, is empty.
+            Assert.Empty(Directory.EnumerateFileSystemEntries(generating));
+            Assert.NotEmpty(generated);
+            Assert.Equal(generated, await File.ReadAllLinesAsync(record + ".generated", Ct));
+            Assert.All(generated, g => Assert.True(File.Exists(Path.GetFullPath(g, dir)), $"{g} is gone"));
+            Assert.Equal("Mod", Reach.Compile(dir, await File.ReadAllLinesAsync(record + ".args", Ct), generated).AssemblyName);
+
+            File.Delete(Path.GetFullPath(generated[0], dir));
+            await BuildAsync(dir);
+
+            Assert.True(File.Exists(Path.GetFullPath(generated[0], dir)), $"{generated[0]} isn't made again");
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     [Fact]
     public void A_compile_with_an_error_isnt_read()
     {
@@ -219,6 +270,17 @@ public sealed class ReachTests
         var compilation = Module("namespace Mod; internal static class Uses { static void X() { int unused; } }", warningsAsErrors: true);
 
         Assert.Same(compilation, Reach.Whole(compilation));
+    }
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    /// <summary>A Debug build from the repo's root, so its global.json picks the SDK, as the CLI runs one: bounded, no server left behind.</summary>
+    private static async Task BuildAsync(string dir)
+    {
+        var ran = await Levee.Cli.Child.RunAsync(
+            Levee.Cli.Child.Dotnet(["build", Path.Combine(dir, "Mod.csproj"), "-nologo", "-c", "Debug", .. Levee.Cli.Child.NoBuildServers], Repo.Root),
+            Levee.Cli.Child.Build, Ct);
+        Assert.True(ran.Code == 0, ran.Said);
     }
 
     private static bool Lists(Inventory.Package package) => package.Group is Inventory.Group.Module or Inventory.Group.HostSide;

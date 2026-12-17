@@ -675,13 +675,13 @@ public sealed class DevTests : IDisposable
     [InlineData("<!-- <LeveeRole>PipelineTest</LeveeRole> -->", true)]
     [InlineData("<Import Project=\"role.props\" />", true)]
     [InlineData("<PropertyGroup><LeveeRole>PipelineTest</LeveeRole>", true)]
-    public void A_project_is_left_out_of_devs_build_only_where_its_own_file_says_unconditioned_that_its_a_tests(string body, bool built)
+    public async Task A_project_is_left_out_of_devs_build_only_where_its_own_file_says_unconditioned_that_its_a_tests(string body, bool built)
     {
         Directory.CreateDirectory(Path.Combine(_dir, "P"));
         File.WriteAllText(Path.Combine(_dir, "P", "P.csproj"), $"<Project Sdk=\"Microsoft.NET.Sdk\">{body}</Project>");
         File.WriteAllText(Path.Combine(_dir, "Acme.slnx"), """<Solution><Project Path="P/P.csproj" /><Project Path="Gone/Gone.csproj" /></Solution>""");
 
-        using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Dev.BuildFilter(_dir, Path.Combine(_dir, "Acme.slnx"))));
+        using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(await Dev.BuildFilterAsync(_dir, Path.Combine(_dir, "Acme.slnx"), _ => null, TestContext.Current.CancellationToken)));
 
         // An entry whose file is gone is kept, as the solution's own build reports it.
         Assert.Equal(built ? ["P/P.csproj", "Gone/Gone.csproj"] : ["Gone/Gone.csproj"],
@@ -689,9 +689,121 @@ public sealed class DevTests : IDisposable
     }
 
     [Theory]
+    // A Directory.Build.targets, imported after the project's own file, under what the solution's build gives each project.
+    [InlineData("<Project><PropertyGroup><LeveeRole>Host</LeveeRole></PropertyGroup></Project>", "", true)]
+    [InlineData("<Project><PropertyGroup Condition=\"'$(BuildingSolutionFile)' == 'true'\"><LeveeRole>Host</LeveeRole></PropertyGroup></Project>", "", true)]
+    [InlineData("<Project><PropertyGroup><LeveeRole>UnitTest</LeveeRole></PropertyGroup></Project>", "", false)]
+    [InlineData("<Project><PropertyGroup><Unrelated>true</Unrelated></PropertyGroup></Project>", "", false)]
+    // One MSBuild can't evaluate leaves its role unknown.
+    [InlineData("<Project><PropertyGroup><LeveeRole>Host", "", true)]
+    // An import in the project after its role, or a targets file it names in place of a Directory.Build.targets.
+    [InlineData(null, "<Import Project=\"role.targets\" />", true)]
+    [InlineData(null, "<PropertyGroup><DirectoryBuildTargetsPath>$(MSBuildProjectDirectory)/role.targets</DirectoryBuildTargetsPath></PropertyGroup>", true)]
+    public async Task A_tests_role_an_import_after_its_own_file_makes_another_is_built(string? targets, string after, bool built)
+    {
+        Directory.CreateDirectory(Path.Combine(_dir, "P"));
+        File.WriteAllText(Path.Combine(_dir, "P", "P.csproj"),
+            $"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><LeveeRole>PipelineTest</LeveeRole></PropertyGroup>{after}</Project>");
+        File.WriteAllText(Path.Combine(_dir, "P", "role.targets"), "<Project><PropertyGroup><LeveeRole>Tool</LeveeRole></PropertyGroup></Project>");
+        if (targets is not null)
+        {
+            File.WriteAllText(Path.Combine(_dir, "Directory.Build.targets"), targets);
+        }
+        File.WriteAllText(Path.Combine(_dir, "Acme.slnx"), """<Solution><Project Path="P/P.csproj" /></Solution>""");
+
+        using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(await Dev.BuildFilterAsync(_dir, Path.Combine(_dir, "Acme.slnx"), _ => null, TestContext.Current.CancellationToken)));
+
+        Assert.Equal(built ? ["P/P.csproj"] : [], json.RootElement.GetProperty("solution").GetProperty("projects").EnumerateArray().Select(p => p.GetString()!));
+    }
+
+    [Theory]
+    // The solution's build gives the project Release, where an import makes it the Tool: by the solution's own mapping, or by
+    // the configuration the environment names. A .sln's lines are split at ";".
+    [InlineData("sln", "Debug|Any CPU = Debug|Any CPU", "Debug|Any CPU.ActiveCfg = Release|Any CPU", null, true)]
+    [InlineData("sln", "Debug|Any CPU = Debug|Any CPU;Release|Any CPU = Release|Any CPU",
+        "Debug|Any CPU.ActiveCfg = Debug|Any CPU;Release|Any CPU.ActiveCfg = Release|Any CPU", "Release", true)]
+    [InlineData("sln", "Debug|Any CPU = Debug|Any CPU;Release|Any CPU = Release|Any CPU",
+        "Debug|Any CPU.ActiveCfg = Debug|Any CPU;Release|Any CPU.ActiveCfg = Release|Any CPU", null, false)]
+    [InlineData("slnx", "", "<BuildType Solution=\"Debug|*\" Project=\"Release\" />", null, true)]
+    [InlineData("slnx", "", "", "Release", true)]
+    [InlineData("slnx", "", "", null, false)]
+    // One whose configuration there can't be read: one the solution doesn't have, a platform a .slnx maps.
+    [InlineData("sln", "Debug|Any CPU = Debug|Any CPU", "Debug|Any CPU.ActiveCfg = Debug|Any CPU", "Staging", true)]
+    [InlineData("slnx", "<Configurations><Platform Name=\"x64\" /></Configurations>", "", null, true)]
+    // The environment's configuration in any spelling, as MSBuild reads it.
+    [InlineData("sln", "Debug|Any CPU = Debug|Any CPU;Release|Any CPU = Release|Any CPU",
+        "Debug|Any CPU.ActiveCfg = Debug|Any CPU;Release|Any CPU.ActiveCfg = Release|Any CPU", "Release", true, "configuration")]
+    [InlineData("slnx", "", "", "Release", true, "CONFIGURATION")]
+    public async Task A_tests_role_is_read_under_the_configuration_the_solutions_build_gives_it_and_one_it_cant_read_is_built(
+        string kind, string declared, string mapped, string? configuration, bool built, string variable = "Configuration")
+    {
+        Directory.CreateDirectory(Path.Combine(_dir, "P"));
+        File.WriteAllText(Path.Combine(_dir, "P", "P.csproj"),
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><LeveeRole>PipelineTest</LeveeRole></PropertyGroup></Project>");
+        File.WriteAllText(Path.Combine(_dir, "Directory.Build.targets"),
+            "<Project><PropertyGroup Condition=\"'$(Configuration)' == 'Release'\"><LeveeRole>Tool</LeveeRole></PropertyGroup></Project>");
+        var solution = Path.Combine(_dir, $"Acme.{kind}");
+        const string id = "{22222222-2222-2222-2222-222222222222}";
+        File.WriteAllText(solution, kind == "slnx"
+            ? $"<Solution>{declared}<Project Path=\"P/P.csproj\">{mapped}</Project></Solution>"
+            : string.Join("\r\n",
+            [
+                "Microsoft Visual Studio Solution File, Format Version 12.00",
+                $"Project(\"{{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}}\") = \"P\", \"P\\P.csproj\", \"{id}\"",
+                "EndProject",
+                "Global",
+                "\tGlobalSection(SolutionConfigurationPlatforms) = preSolution",
+                .. declared.Split(';').Select(l => $"\t\t{l}"),
+                "\tEndGlobalSection",
+                "\tGlobalSection(ProjectConfigurationPlatforms) = postSolution",
+                .. mapped.Split(';').Select(l => $"\t\t{id}.{l}"),
+                "\tEndGlobalSection",
+                "EndGlobal",
+                "",
+            ]));
+
+        using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(await Dev.BuildFilterAsync(_dir, solution,
+            name => name == variable ? configuration : null, TestContext.Current.CancellationToken, [variable])));
+
+        Assert.Equal(built ? [kind == "slnx" ? "P/P.csproj" : "P\\P.csproj"] : [],
+            json.RootElement.GetProperty("solution").GetProperty("projects").EnumerateArray().Select(p => p.GetString()!));
+    }
+
+    /// <summary>A role an import gives by the solution's whole configuration, which MSBuild writes as it builds the solution: built.</summary>
+    [Fact]
+    public async Task A_tests_role_given_by_the_solutions_whole_configuration_is_built()
+    {
+        Directory.CreateDirectory(Path.Combine(_dir, "P"));
+        File.WriteAllText(Path.Combine(_dir, "P", "P.csproj"),
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><LeveeRole>PipelineTest</LeveeRole></PropertyGroup></Project>");
+        File.WriteAllText(Path.Combine(_dir, "Directory.Build.targets"),
+            "<Project><PropertyGroup Condition=\"'$(CurrentSolutionConfigurationContents)' != ''\"><LeveeRole>Tool</LeveeRole></PropertyGroup></Project>");
+        File.WriteAllText(Path.Combine(_dir, "Acme.slnx"), """<Solution><Project Path="P/P.csproj" /></Solution>""");
+
+        using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(await Dev.BuildFilterAsync(_dir, Path.Combine(_dir, "Acme.slnx"), _ => null,
+            TestContext.Current.CancellationToken, [])));
+
+        Assert.Equal(["P/P.csproj"], json.RootElement.GetProperty("solution").GetProperty("projects").EnumerateArray().Select(p => p.GetString()!));
+    }
+
+    [Fact]
+    public async Task A_test_in_a_checkout_whose_path_holds_a_property_separator_is_left_out_all_the_same()
+    {
+        var root = Path.Combine(_dir, "acme,dev;1");
+        Directory.CreateDirectory(Path.Combine(root, "P"));
+        File.WriteAllText(Path.Combine(root, "P", "P.csproj"),
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><LeveeRole>PipelineTest</LeveeRole></PropertyGroup></Project>");
+        File.WriteAllText(Path.Combine(root, "Acme,Desk.slnx"), """<Solution><Project Path="P/P.csproj" /></Solution>""");
+
+        using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(await Dev.BuildFilterAsync(root, Path.Combine(root, "Acme,Desk.slnx"), _ => null, TestContext.Current.CancellationToken)));
+
+        Assert.Empty(json.RootElement.GetProperty("solution").GetProperty("projects").EnumerateArray());
+    }
+
+    [Theory]
     [InlineData("slnx")]
     [InlineData("sln")]
-    public void Devs_build_keeps_every_project_the_solution_builds_whatever_its_kind_and_no_solution_folder(string kind)
+    public async Task Devs_build_keeps_every_project_the_solution_builds_whatever_its_kind_and_no_solution_folder(string kind)
     {
         foreach (var (folder, file, body) in new[]
         {
@@ -720,7 +832,7 @@ public sealed class DevTests : IDisposable
                 "",
             ]));
 
-        using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Dev.BuildFilter(_dir, solution)));
+        using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(await Dev.BuildFilterAsync(_dir, solution, _ => null, TestContext.Current.CancellationToken)));
 
         Assert.Equal(kind == "slnx" ? ["P/P.csproj", "build/Assets.build"] : ["P\\P.csproj", "build\\Assets.build"],
             json.RootElement.GetProperty("solution").GetProperty("projects").EnumerateArray().Select(p => p.GetString()!));
@@ -729,11 +841,11 @@ public sealed class DevTests : IDisposable
     [Theory]
     [InlineData("slnx")]
     [InlineData("sln")]
-    public void Devs_build_is_its_solution_without_its_tests_each_entry_as_the_solution_spells_it(string kind)
+    public async Task Devs_build_is_its_solution_without_its_tests_each_entry_as_the_solution_spells_it(string kind)
     {
         var solution = Unasserted(kind);
 
-        var filter = Dev.BuildFilter(_dir, solution);
+        var filter = await Dev.BuildFilterAsync(_dir, solution, _ => null, TestContext.Current.CancellationToken);
 
         Assert.Equal(Dev.BuildFilterFile(_dir), filter);
         using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(filter));

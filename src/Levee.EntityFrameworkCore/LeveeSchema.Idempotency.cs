@@ -10,7 +10,7 @@ public static partial class LeveeSchema
     /// through its functions, which read the transaction's own scope, so a key is claimed, a result replayed, and a
     /// process's keys released, only in the scope and for the subject that sent them.
     /// </summary>
-    private static string Idempotency(string schema) => $"""
+    private static string Idempotency(string schema) => LedgerKeys(schema) + "\n" + $"""
             create table if not exists {schema}.{IdempotencyTable} (
               scope text not null,
               subject text not null,
@@ -30,16 +30,17 @@ public static partial class LeveeSchema
             alter table {schema}.{IdempotencyTable} add column if not exists holder text not null default '';
             -- Whether it reached every holder's rows (Holders.Any), so an answer isn't replayed to a retry reaching only its own.
             alter table {schema}.{IdempotencyTable} add column if not exists every_holder boolean not null default false;
-            {HolderKeyColumn(schema, IdempotencyTable)}
+            {LedgerKeyColumns(schema, IdempotencyTable, "scope", "subject", "operation", "key", "holder")}
+            -- Keyed by the whole key's ledger_key alone (0.17.2): an earlier key, the holder's whole (0.17.0) or its holder_key
+            -- (0.17.1), is replaced by it at once, never by another between them.
             do $levee$
             declare v_key name;
             begin
               select c.conname into v_key from pg_catalog.pg_constraint c
                 where c.conrelid = '{schema}.{IdempotencyTable}'::regclass and c.contype = 'p'
-                  and not exists (select 1 from pg_catalog.pg_attribute a
-                                  where a.attrelid = c.conrelid and a.attname = 'holder_key' and a.attnum = any (c.conkey));
+                  and c.conkey <> array[(select a.attnum from pg_catalog.pg_attribute a where a.attrelid = c.conrelid and a.attname = 'ledger_key')];
               if v_key is not null then
-                execute format('alter table {schema}.{IdempotencyTable} drop constraint %I, add primary key (scope, subject, operation, key, holder_key)', v_key);
+                execute format('alter table {schema}.{IdempotencyTable} drop constraint %I, add primary key (ledger_key)', v_key);
               end if;
             end $levee$;
             alter table {schema}.{IdempotencyTable} enable row level security;
@@ -58,12 +59,12 @@ public static partial class LeveeSchema
               as $$
               declare v_scope text := {schema}.levee_scope();
               declare v_holder text := {schema}.levee_holder();
-              declare v_holder_key bytea := {schema}.levee_holder_key(v_holder);
+              declare v_ledger_key bytea := {schema}.levee_ledger_key(v_scope, p_subject, p_operation, p_key, v_holder);
               declare r record;
               begin
                 loop
                   delete from {schema}.{IdempotencyTable} i
-                    where i.scope = v_scope and i.holder_key = v_holder_key and i.holder = v_holder and i.subject = p_subject and i.operation = p_operation and i.key = p_key
+                    where i.ledger_key = v_ledger_key and i.scope = v_scope and i.holder = v_holder and i.subject = p_subject and i.operation = p_operation and i.key = p_key
                       and i.expires_at <= clock_timestamp();
                   -- Until it commits it holds no lifetime: one counts from when its result is kept.
                   insert into {schema}.{IdempotencyTable} (scope, holder, subject, operation, key, input_hash, expires_at, parent, every_holder)
@@ -72,19 +73,25 @@ public static partial class LeveeSchema
                   if found then
                     return jsonb_build_object('state', 'claimed');
                   end if;
-                  -- One read of the row: its result only when it may be replayed.
-                  select i.holder, i.input_hash, case when p_replayable and i.parent is not distinct from {schema}.levee_parent()
+                  -- One read of the row: its result only when it may be replayed. Another key's row under this one's ledger_key
+                  -- (two keys of one SHA-256) isn't read, so the insert below refuses it.
+                  select i.input_hash, case when p_replayable and i.parent is not distinct from {schema}.levee_parent()
                     and i.every_holder = {schema}.levee_holders_any() then i.result end as result
                     into r from {schema}.{IdempotencyTable} i
-                    where i.scope = v_scope and i.holder_key = v_holder_key and i.subject = p_subject and i.operation = p_operation and i.key = p_key;
+                    where i.ledger_key = v_ledger_key and i.scope = v_scope and i.holder = v_holder and i.subject = p_subject and i.operation = p_operation and i.key = p_key;
                   if found then
-                    -- Another holder's row under this one's holder_key (two long holders of one SHA-256): neither claimed nor read.
-                    if r.holder <> v_holder then
-                      raise exception 'Idempotency key % is held under another holder with the same key', p_key;
-                    end if;
                     return case when r.input_hash <> p_hash then jsonb_build_object('state', 'mismatch')
                                 when r.result is null then jsonb_build_object('state', 'replayed')
                                 else jsonb_build_object('state', 'kept', 'result', r.result) end;
+                  end if;
+                  -- Neither inserted nor read: gone since (swept, or rolled back), so claimed again, or another key's, refused.
+                  insert into {schema}.{IdempotencyTable} as i (scope, holder, subject, operation, key, input_hash, expires_at, parent, every_holder)
+                    values (v_scope, v_holder, p_subject, p_operation, p_key, p_hash, 'infinity', {schema}.levee_parent(), {schema}.levee_holders_any())
+                    on conflict (ledger_key) do update set ledger_key = excluded.ledger_key
+                      where {schema}.levee_ledger_taken((i.scope, i.holder, i.subject, i.operation, i.key) is distinct from (excluded.scope, excluded.holder, excluded.subject, excluded.operation, excluded.key),
+                        format('Idempotency key %s is held under another key with the same ledger key', p_key));
+                  if found then
+                    return jsonb_build_object('state', 'claimed');
                   end if;
                 end loop;
               end $$;
@@ -94,13 +101,13 @@ public static partial class LeveeSchema
             create or replace function {schema}.levee_idempotency_complete(p_subject text, p_operation text, p_key text, p_result text, p_lifetime interval)
               returns void language sql security definer set search_path = {schema}, pg_temp
               as $$ update {schema}.{IdempotencyTable} set result = p_result, expires_at = clock_timestamp() + p_lifetime
-                    where scope = {schema}.levee_scope() and holder_key = {schema}.levee_holder_key({schema}.levee_holder()) and holder = {schema}.levee_holder()
-                      and subject = p_subject and operation = p_operation and key = p_key $$;
+                    where ledger_key = {schema}.levee_ledger_key({schema}.levee_scope(), p_subject, p_operation, p_key, {schema}.levee_holder())
+                      and scope = {schema}.levee_scope() and holder = {schema}.levee_holder() and subject = p_subject and operation = p_operation and key = p_key $$;
             create or replace function {schema}.levee_idempotency_complete(p_subject text, p_operation text, p_key text, p_result text)
               returns void language sql security definer set search_path = {schema}, pg_temp
               as $$ update {schema}.{IdempotencyTable} set result = p_result, expires_at = 'infinity'
-                    where scope = {schema}.levee_scope() and holder_key = {schema}.levee_holder_key({schema}.levee_holder()) and holder = {schema}.levee_holder()
-                      and subject = p_subject and operation = p_operation and key = p_key $$;
+                    where ledger_key = {schema}.levee_ledger_key({schema}.levee_scope(), p_subject, p_operation, p_key, {schema}.levee_holder())
+                      and scope = {schema}.levee_scope() and holder = {schema}.levee_holder() and subject = p_subject and operation = p_operation and key = p_key $$;
             -- The job tables whose processes' keys the sweep may release: the owner's to name (ProcessJobTable), as it installs
             -- Oxbow's tables, so the sweep reads no table the owner didn't.
             create table if not exists {schema}.levee_process_job_table (job_table regclass primary key);
@@ -156,6 +163,23 @@ public static partial class LeveeSchema
                   || '{schema}.levee_idempotency_sweep_processes(regclass) to %I', {schema}.levee_runtime());
               end if;
             end $levee$;
+            """;
+
+    /// <summary>
+    /// What the ledgers' unique keys hold of a row's whole key (0.17.2), the idempotency keys' and the once markers' alike: the
+    /// SHA-256 of its five parts in turn, each as a tag (a null's apart from any text's) and its own SHA-256, so no two keys
+    /// meet but by a collision of SHA-256, and an entry of 32 bytes holds a key of any length. Every writer still compares the
+    /// key whole. A writer whose insert met a row it then couldn't read inserts again, its ON CONFLICT ... WHERE calling
+    /// <c>levee_ledger_taken</c> on the row: one of another key, row-level security's to hide (another scope's), is refused there
+    /// or by its policies, whichever Postgres checks first, so the writer never loops on it nor takes it.
+    /// </summary>
+    private static string LedgerKeys(string schema) => $"""
+            create or replace function {schema}.levee_ledger_key(p_1 text, p_2 text, p_3 text, p_4 text, p_5 text) returns bytea language sql stable
+              as $$ select sha256(string_agg(case when p is null then decode('00', 'hex') else decode('01', 'hex') || sha256(convert_to(p, pg_catalog.getdatabaseencoding())) end, ''::bytea order by n))
+                    from (values (1, p_1), (2, p_2), (3, p_3), (4, p_4), (5, p_5)) u(n, p) $$;
+            create or replace function {schema}.levee_ledger_taken(p_other boolean, p_message text) returns boolean language plpgsql
+              as $$ begin if p_other then raise exception '%', p_message; end if; return false; end $$;
+            revoke all on function {schema}.levee_ledger_key(text, text, text, text, text), {schema}.levee_ledger_taken(boolean, text) from public;
             """;
 
     /// <summary>

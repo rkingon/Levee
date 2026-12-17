@@ -65,6 +65,11 @@ internal static class EventDrains
 ```
 <!-- end-snippet -->
 
+`JsonLinesEventDrain`'s directory, relative, is resolved against the process's working directory: under
+`dotnet levee dev`, the Host's project, where `dotnet watch` reloads the project for every batch it writes. Leave the directory out of the project's
+items (`<DefaultItemExcludes>$(DefaultItemExcludes);events/**</DefaultItemExcludes>` in its `.csproj`), or set
+`Events:Directory` to one outside it.
+
 A drain is one method (`IEventDrain`), handed a batch whose id holds across retries, so an app may write its own.
 Object storage is Levee's: `S3EventDrain` (`Levee.S3`) writes each batch as one JSON Lines object at
 `{prefix}{source}/{batch id}.jsonl`, `prefix` `events/` unless it's given one, its lines as `JsonLinesEventDrain` writes

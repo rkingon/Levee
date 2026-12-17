@@ -15,14 +15,18 @@ would hide them ([the decision](decisions/local-development-stands-in-for-what-t
 Nothing, to start: `dotnet levee dev` runs every Host and web of the app, and each Host it runs in Development sends the
 checkout's collector what each call did. The rest is To be written.
 
-It builds the solution first, once, less its tests (each project whose own file sets a test's `LeveeRole`, unconditioned;
-every other entry the solution builds, of any kind), through a filter of it it writes to `.levee/dev-build.slnf`: an
+It builds the solution first, once, less its tests (each project whose own file sets a test's `LeveeRole`, unconditioned,
+and that MSBuild evaluates as one still, after what it imports, under the configuration the solution builds it in; every other entry the solution builds, of any kind), through a filter of it it writes to `.levee/dev-build.slnf`: an
 outcome no test asserts yet ([LEVEE127](rules.md#levee127-what-the-catalog-declares-a-test-asserts)) fails the test
 project's build, under `dotnet test` and a build of the solution as always, and keeps no Host from starting and saying
 what it refuses as it starts ([the decision](decisions/dev-builds-the-solution-less-its-tests.md)). A test project whose
-role is imported (a `Directory.Build.props`) or conditioned is built, and its failure still stops the start; one whose
-role an import after its own file changes to another's is left out all the same, as its file reads. So
-`dotnet levee catalog --no-build`, which reads the tests' builds too, reads none dev made: run it without `--no-build`.
+role is imported (a `Directory.Build.props`) or conditioned is built, and its failure still stops the start; so is one
+whose role an import after its own file (a `Directory.Build.targets`) makes another's, that MSBuild can't evaluate,
+whose configuration in the solution dev can't read (one a `.slnx` maps), or whose role the solution's whole configuration
+(`CurrentSolutionConfigurationContents`) changes. The environment's `Configuration` and `Platform` are read in any
+spelling, as MSBuild reads them.
+What dev runs is still what each project's own file names: a Host or web its role comes to only by an import isn't one
+it starts. So `dotnet levee catalog --no-build`, which reads the tests' builds too, reads none dev made: run it without `--no-build`.
 
 ## The collector
 
@@ -244,7 +248,10 @@ its issuer's binding, a guest's merge, the app's `Decides` and admission. Nothin
 provider: a scheme added at start needs no client id or secret (unless the app's own `IOptionsFactory<>`, which checks a
 scheme's options before the dev provider's word, keeps them set), one the app supplies still names its client id in its
 own record, no redirect URI is registered anywhere, and the port is whatever dev chose: the provider is the Host's own
-process, and its handlers reach it through no network.
+process, and its handlers reach it through no network. The page's form may lead only to the Host itself and, where the
+sign-in is a web's (`WebClientAsync`'s confidential client, never a third party's), to that web's callback on this
+machine, as its client is registered with it: a browser holds every redirect after a form's post to the page's
+`form-action`, and the web runs on another port.
 
 ```sh
 dotnet levee dev signin site --as ada@example.com              # the next sign-in, any scheme

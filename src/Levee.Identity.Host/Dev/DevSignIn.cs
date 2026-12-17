@@ -24,6 +24,7 @@ using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
+using OpenIddict.Abstractions;
 
 namespace Levee.Identity;
 
@@ -92,11 +93,12 @@ internal sealed record DevIdentity(string Subject, string? Email, string? Name, 
 /// <summary>A challenge Levee's authentication service saw for a stood-in scheme, which the rewrite of its redirect requires.</summary>
 /// <param name="Link">Adding a login to the account signed in (SignInManager's <c>XsrfId</c>), which never takes an armed identity.</param>
 /// <param name="WebClient">The web's client whose sign-in this is, from the authorize request the challenge returns to.</param>
-internal sealed record DevChallenge(string Scheme, bool Link, string? WebClient);
+/// <param name="WebOrigin">Where that authorize request sends the browser on, which the page's form must be allowed to reach.</param>
+internal sealed record DevChallenge(string Scheme, bool Link, string? WebClient, string? WebOrigin);
 
 /// <summary>A challenge the browser was sent to the picker with: what the handler asked for, as it asked it.</summary>
 internal sealed record DevPending(string Scheme, string Client, string RedirectUri, string? State, string? Nonce, string? Challenge, string? Method,
-    string Binding, bool Link, string? WebClient, DateTimeOffset Expires)
+    string Binding, bool Link, string? WebClient, string? WebOrigin, DateTimeOffset Expires)
 {
     /// <summary>The recent identities the page offered, as it offered them: a pick names one by its place here.</summary>
     public IReadOnlyList<DevIdentity> Recent { get; init; } = [];
@@ -395,7 +397,7 @@ internal sealed partial class DevSignIn : IDisposable
         var now = _time.GetUtcNow();
         var handle = Random();
         var pending = new DevPending(mark.Scheme, query["client_id"]!, query["redirect_uri"]!, One(query, "state"), One(query, "nonce"),
-            One(query, "code_challenge"), One(query, "code_challenge_method"), Random(), mark.Link, mark.WebClient, now + PendingLifetime);
+            One(query, "code_challenge"), One(query, "code_challenge_method"), Random(), mark.Link, mark.WebClient, mark.WebOrigin, now + PendingLifetime);
         Keep(_pending, handle, pending, p => p.Expires, now);
         response.Cookies.Append(BindingCookie(handle), pending.Binding, new CookieOptions
         {
@@ -885,13 +887,17 @@ internal sealed class DevChallenges(IAuthenticationService inner, DevSignIn prov
 
     public Task<AuthenticateResult> AuthenticateAsync(HttpContext context, string? scheme) => inner.AuthenticateAsync(context, scheme);
 
-    public Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties)
+    public async Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties)
     {
         if (scheme is not null && provider.StandsIn(scheme))
         {
-            context.Items[typeof(DevChallenge)] = new DevChallenge(scheme, properties?.Items.ContainsKey(LinkItem) == true, WebClient(properties?.RedirectUri, identity.Paths.Authorize));
+            var client = WebClient(properties?.RedirectUri, identity.Paths.Authorize);
+            // The authorize request exactly where it's mounted, so no page whose path ends as it does stands in for it.
+            var mounted = (context.Features.Get<IAuthenticationFeature>()?.OriginalPathBase ?? context.Request.PathBase).Add(identity.Paths.Authorize);
+            var origin = await RegisteredWebOriginAsync(context, Authorize(properties?.RedirectUri, path => SignInPages.Is(path, mounted)));
+            context.Items[typeof(DevChallenge)] = new DevChallenge(scheme, properties?.Items.ContainsKey(LinkItem) == true, client, origin);
         }
-        return inner.ChallengeAsync(context, scheme, properties);
+        await inner.ChallengeAsync(context, scheme, properties);
     }
 
     public Task ForbidAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) => inner.ForbidAsync(context, scheme, properties);
@@ -902,16 +908,55 @@ internal sealed class DevChallenges(IAuthenticationService inner, DevSignIn prov
     public Task SignOutAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) => inner.SignOutAsync(context, scheme, properties);
 
     /// <summary>The client of the authorize request a challenge returns to, through the page it returns to's <c>returnUrl</c>.</summary>
-    internal static string? WebClient(string? redirect, string authorize)
+    internal static string? WebClient(string? redirect, string authorize) =>
+        One(Authorize(redirect, path => path.TrimEnd('/').EndsWith(authorize.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)), "client_id");
+
+    /// <summary>
+    /// The origin of the authorize request's <c>redirect_uri</c>, a name only this machine answers: the web's callback, where the
+    /// sign-in's redirects leave the Host. Null for any other, and for an IPv6 address, which a policy's source can't name.
+    /// </summary>
+    internal static string? WebOrigin(string? redirect, PathString authorize) => WebOrigin(Authorize(redirect, path => SignInPages.Is(path, authorize)));
+
+    /// <summary>
+    /// The authorize request's callback origin where its client is a web, a confidential client as <see cref="WebClients"/>
+    /// holds one, registered with that callback as written. A third party is a public client, and its loopback callback is
+    /// answered on any port, so neither leads the page's form anywhere but the Host.
+    /// </summary>
+    private static async Task<string?> RegisteredWebOriginAsync(HttpContext context, Dictionary<string, Microsoft.Extensions.Primitives.StringValues>? authorize)
+    {
+        if (WebOrigin(authorize) is not { } origin || One(authorize, "client_id") is not { Length: > 0 } web
+            || context.RequestServices.GetService<IOpenIddictApplicationManager>() is not { } applications
+            || await applications.FindByClientIdAsync(web, context.RequestAborted) is not { } application)
+        {
+            return null;
+        }
+        return await applications.HasClientTypeAsync(application, OpenIddictConstants.ClientTypes.Confidential, context.RequestAborted)
+            && (await applications.GetRedirectUrisAsync(application, context.RequestAborted)).Contains(One(authorize, "redirect_uri")!, StringComparer.Ordinal)
+                ? origin
+                : null;
+    }
+
+    private static string? WebOrigin(Dictionary<string, Microsoft.Extensions.Primitives.StringValues>? authorize) =>
+        One(authorize, "redirect_uri") is { } back && Uri.TryCreate(back, UriKind.Absolute, out var uri)
+        && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) && uri.HostNameType is UriHostNameType.Dns or UriHostNameType.IPv4
+        && DevSignIn.LocalHost(HostString.FromUriComponent(uri))
+            ? uri.Scheme + Uri.SchemeDelimiter + uri.Authority
+            : null;
+
+    private static string? One(Dictionary<string, Microsoft.Extensions.Primitives.StringValues>? query, string key) =>
+        query is not null && query.TryGetValue(key, out var value) && value.Count == 1 ? value[0] : null;
+
+    /// <summary>The query of the authorize request a challenge returns to, through the page it returns to's <c>returnUrl</c>.</summary>
+    private static Dictionary<string, Microsoft.Extensions.Primitives.StringValues>? Authorize(string? redirect, Func<string, bool> isAuthorize)
     {
         for (var (at, depth) = (redirect, 0); at is not null && depth < 3; depth++)
         {
             var mark = at.IndexOf('?', StringComparison.Ordinal);
             var query = mark >= 0 ? QueryHelpers.ParseQuery(at[mark..]) : [];
             var path = mark >= 0 ? at[..mark] : at;
-            if (path.TrimEnd('/').EndsWith(authorize.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+            if (isAuthorize(path))
             {
-                return query.TryGetValue("client_id", out var client) && client.Count == 1 ? client[0] : null;
+                return query;
             }
             at = query.TryGetValue("returnUrl", out var back) || query.TryGetValue("ReturnUrl", out back) ? back.ToString() : null;
         }

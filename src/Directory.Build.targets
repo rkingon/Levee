@@ -32,6 +32,12 @@
     <!-- A missing record is an out-of-date compile, so an obj from before it, or one cleaned of it, compiles again. -->
     <CustomAdditionalCompileOutputs Include="$(_LeveeCompile).args;$(_LeveeCompile).generated" />
   </ItemGroup>
+  <!-- A generated file the record names and that's gone is an out-of-date compile too, so the record is made whole again. -->
+  <Target Name="_LeveeCompileListed" BeforeTargets="CoreCompile" Condition="'$(_LeveeCompile)' != '' and Exists('$(_LeveeCompile).generated')">
+    <ReadLinesFromFile File="$(_LeveeCompile).generated">
+      <Output TaskParameter="Lines" ItemName="CustomAdditionalCompileOutputs" />
+    </ReadLinesFromFile>
+  </Target>
   <!--
     The compiler writes what its generators make but never deletes what one stopped making, so it writes into an empty
     folder, and only a compile that ran replaces the generated files kept: one skipped as up to date keeps the last.
@@ -51,8 +57,14 @@
     <WriteLinesToFile File="$(_LeveeCompile).generated" Lines="@(_LeveeKept)" Overwrite="true" />
     <!-- Always written: an output older than the inputs would compile again on every build. -->
     <WriteLinesToFile File="$(_LeveeCompile).args" Lines="@(CscCommandLineArgs)" Overwrite="true" />
+  </Target>
+  <!--
+    Claimed by every build, one whose compile was skipped as up to date too: the incremental clean deletes what the build
+    before wrote and this one doesn't claim.
+  -->
+  <Target Name="_LeveeCompileKept" AfterTargets="CoreCompile" Condition="'$(_LeveeCompile)' != ''">
     <ItemGroup>
-      <FileWrites Include="@(_LeveeKept);$(_LeveeCompile).args;$(_LeveeCompile).generated" />
+      <FileWrites Include="$(_LeveeGenerated)/**/*.cs;$(_LeveeCompile).args;$(_LeveeCompile).generated" />
     </ItemGroup>
   </Target>
 </Project>

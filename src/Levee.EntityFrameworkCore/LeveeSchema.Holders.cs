@@ -86,24 +86,34 @@ public static partial class LeveeSchema
         $"{schema}.levee_holders_any() or {column} is null or {Keyed(column, $"{schema}.levee_holder()")}";
 
     /// <summary>
-    /// The holder's key beside the holder on <paramref name="table"/> (0.17.1, <c>levee_holder_key</c>), what the table's key holds
-    /// in the holder's place: a holder kept whole in an index entry fails its write past 2,704 bytes. Kept by a trigger, so no
-    /// writer sets one that isn't its holder's; filled in for the rows already there by an update, not a rewrite of the table,
-    /// which a snapshot taken before it would read as empty, and as the owner past the table's policies. One statement, so a
-    /// script run statement by statement never stops with the table's policies unforced.
+    /// The holder's key (0.17.1, <c>levee_holder_key</c>) and the whole key's (0.17.2, <c>levee_ledger_key</c> of
+    /// <paramref name="key"/>'s five columns in turn) beside them on <paramref name="table"/>: the ledger's unique key holds the latter
+    /// alone, since a key kept whole in an index entry fails its write past 2,704 bytes. Each kept by a trigger, so no writer sets
+    /// one that isn't its row's; filled in together for the rows already there by one update, not a rewrite of the table, which
+    /// a snapshot taken before it would read as empty, and as the owner past the table's policies. One statement, so a script
+    /// run statement by statement never stops with the table's policies unforced.
     /// </summary>
-    private static string HolderKeyColumn(string schema, string table) => $"""
+    private static string LedgerKeyColumns(string schema, string table, params string[] key) => $"""
+            create or replace function {schema}.{table}_ledger_key() returns trigger language plpgsql set search_path = {schema}, pg_temp
+              as $$ begin new.ledger_key := {schema}.levee_ledger_key({string.Join(", ", key.Select(c => $"new.{c}::text"))}); return new; end $$;
+            revoke all on function {schema}.{table}_ledger_key() from public;
             do $levee$
             begin
-              alter table {schema}.{table} add column if not exists holder_key bytea;
+              alter table {schema}.{table} add column if not exists holder_key bytea, add column if not exists ledger_key bytea;
               if not exists (select 1 from pg_catalog.pg_trigger t where t.tgrelid = '{schema}.{table}'::regclass and t.tgname = '{table}_holder_key') then
                 create trigger {table}_holder_key before insert or update of holder, holder_key on {schema}.{table}
                   for each row execute function {schema}.levee_holder_key();
               end if;
-              if exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = '{schema}.{table}'::regclass and a.attname = 'holder_key' and not a.attnotnull) then
+              if not exists (select 1 from pg_catalog.pg_trigger t where t.tgrelid = '{schema}.{table}'::regclass and t.tgname = '{table}_ledger_key') then
+                create trigger {table}_ledger_key before insert or update of {string.Join(", ", key)}, ledger_key on {schema}.{table}
+                  for each row execute function {schema}.{table}_ledger_key();
+              end if;
+              if exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = '{schema}.{table}'::regclass and a.attname in ('holder_key', 'ledger_key') and not a.attnotnull) then
                 alter table {schema}.{table} no force row level security;
-                update {schema}.{table} set holder_key = {schema}.levee_holder_key(holder) where holder_key is null;
-                alter table {schema}.{table} alter column holder_key set not null, force row level security;
+                update {schema}.{table} set holder_key = {schema}.levee_holder_key(holder),
+                    ledger_key = {schema}.levee_ledger_key({string.Join(", ", key.Select(c => $"{c}::text"))})
+                  where holder_key is null or ledger_key is null;
+                alter table {schema}.{table} alter column holder_key set not null, alter column ledger_key set not null, force row level security;
               end if;
             end $levee$;
             """;

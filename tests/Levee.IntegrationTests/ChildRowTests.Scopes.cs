@@ -1,3 +1,4 @@
+using System.Globalization;
 using Levee.EntityFrameworkCore;
 using Levee.Generated;
 using Levee.Oxbow;
@@ -304,6 +305,253 @@ public sealed partial class ChildRowTests
         await host.StartAsync(Ct);
         await host.StopAsync(Ct);
     }
+
+    public static TheoryData<string, string, bool> Compared()
+    {
+        var data = new TheoryData<string, string, bool>();
+        // A key column named as a keyword Postgres quotes (nullif), as the type a cast names (text), and other than the root's.
+        foreach (var column in new[] { "nullif", "text", "firm_id" })
+        {
+            data.Add(column, "today's", true);
+            data.Add(column, "read once", true);
+            data.Add(column, "the app's", true);
+            data.Add(column, "the app's, another", false);
+            data.Add(column, "in two forms", false);
+        }
+        // The app's own: a lookup's column beside the key's, an alias Postgres stores escaped, and a check of its own.
+        data.Add("firm_id", "a lookup", true);
+        data.Add("firm_id", "a lookup, by another of its columns", false);
+        data.Add("firm_id", "the app's, another check", false);
+        return data;
+    }
+
+    /// <summary>
+    /// A child's policies compared with its root's by what they do, its key's column read as the root's it's keyed to, whatever
+    /// either is named: each form of Levee's and the app's own policy alike held, one that does something else refused, and a
+    /// pair in two forms refused, a root's and its child's written by one installer.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Compared))]
+    public async Task A_childs_policies_are_compared_with_its_roots_by_what_they_do_whatever_its_key_column_is_named(string column, string policies, bool held)
+    {
+        var (firms, staff, key) = ($"{column}_firms", $"{column}_firm_staff", $"\"{column}\"");
+        var (rootOwn, childOwn) = policies switch
+        {
+            "read once" => (ReadOnce.Alter("levee_scope", firms, ReadOnce.Owns("id", ReadOnce.Scope)), ReadOnce.Alter("levee_scope", staff, ReadOnce.Owns(key, ReadOnce.Scope))),
+            "the app's" => ($"create policy app_named on {firms} as restrictive for select using (id is not null);",
+                $"create policy app_named on {staff} as restrictive for select using ({key} is not null);"),
+            "the app's, another" => ($"create policy app_named on {firms} as restrictive for select using (id is not null);",
+                $"create policy app_named on {staff} as restrictive for select using ({key} is null);"),
+            "in two forms" => ("", ReadOnce.Alter("levee_scope", staff, ReadOnce.Owns(key, ReadOnce.Scope))),
+            "a lookup" => (Lookup(firms, "id", "a"), Lookup(staff, key, "a")),
+            "a lookup, by another of its columns" => (Lookup(firms, "id", "a"), Lookup(staff, key, "b")),
+            "the app's, another check" => ($"create policy app_named on {firms} as restrictive using (id is not null) with check (id is not null);",
+                $"create policy app_named on {staff} as restrictive using ({key} is not null) with check ({key} is null);"),
+            _ => ("", ""),
+        };
+        static string Lookup(string table, string key, string column) =>
+            $"""create policy app_named on {table} as restrictive for select using (exists (select 1 as "one two" from firm_lookups l where l.{column} = {key}));""";
+        await postgres.ExecuteAsync($"""
+            create table if not exists firm_lookups (a uuid, b uuid);
+            drop table if exists {staff}, {firms};
+            create table {firms} (id uuid primary key, name text not null);
+            {LeveeSchema.Isolation(firms, "id")}
+            {rootOwn}
+            create table {staff} (id uuid primary key, {key} uuid not null references {firms} (id) on delete cascade, email text not null);
+            {LeveeSchema.Isolation(staff, column)}
+            {childOwn}
+            """);
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+        _ = column switch
+        {
+            "nullif" => builder.Services.AddDbContext<NullifFirmsDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>())).AddLeveePostgres<NullifFirmsDb>(),
+            "text" => builder.Services.AddDbContext<TextFirmsDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>())).AddLeveePostgres<TextFirmsDb>(),
+            _ => builder.Services.AddDbContext<KeyedFirmsDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>())).AddLeveePostgres<KeyedFirmsDb>(),
+        };
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
+        using var host = builder.Build();
+
+        var failure = await Record.ExceptionAsync(() => host.StartAsync(Ct));
+
+        if (held)
+        {
+            Assert.Null(failure);
+            await host.StopAsync(Ct);
+        }
+        else
+        {
+            Assert.Contains($"{staff}, where Firm's Staff are kept, isn't held by the policies {firms} is", failure?.Message ?? "", StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// A child's copy of its root's scope in a type of another width and collation: Levee's policy reads each as its text under
+    /// "C", so the two are held alike, as they were while policies were compared as Postgres prints them.
+    /// </summary>
+    [Theory]
+    [InlineData("varchar(32) collate \"C\"", "varchar(64) collate \"POSIX\"")]
+    [InlineData("text collate \"C\"", "text collate \"POSIX\"")]
+    public async Task A_childs_scope_of_another_width_is_held_by_its_roots_policies(string root, string child)
+    {
+        await postgres.ExecuteAsync($"""
+            drop table if exists width_hands, width_crews;
+            create table width_crews (id uuid primary key, tenant {root} not null);
+            {LeveeSchema.Isolation("width_crews", "tenant")}
+            create table width_hands (id uuid primary key, crew_id uuid not null, tenant {child} not null);
+            {LeveeSchema.Isolation("width_hands", "tenant")}
+            {LeveeSchema.ChildOf("width_hands", "crew_id", "width_crews", "id", "tenant")}
+            """);
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+        builder.Services.AddDbContext<WidthCrewsDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddLeveePostgres<WidthCrewsDb>();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
+        using var host = builder.Build();
+
+        await host.StartAsync(Ct);
+        await host.StopAsync(Ct);
+    }
+
+    /// <summary>
+    /// An abacus's scope an integer, its beads' a bigint: Levee's policy reads each as its text, held alike, and a policy of
+    /// the app's comparing each with a number, an operator of each one's type, held as 0.17.1 held it, the same in print.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_childs_scope_of_another_integer_is_held_by_its_roots_policies(bool positive)
+    {
+        const string Positive = "create policy app_positive on {0} as restrictive for select using (tenant > 0);";
+        await postgres.ExecuteAsync($"""
+            drop table if exists abacus_beads, abacuses;
+            create table abacuses (id uuid primary key, tenant integer not null);
+            {LeveeSchema.Isolation("abacuses", "tenant")}
+            create table abacus_beads (id uuid primary key, abacus_id uuid not null, tenant bigint not null);
+            {LeveeSchema.Isolation("abacus_beads", "tenant")}
+            {LeveeSchema.ChildOf("abacus_beads", "abacus_id", "abacuses", "id", "tenant")}
+            {(positive ? string.Format(CultureInfo.InvariantCulture, Positive, "abacuses") + string.Format(CultureInfo.InvariantCulture, Positive, "abacus_beads") : "")}
+            """);
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+        builder.Services.AddDbContext<AbacusesDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddLeveePostgres<AbacusesDb>();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
+        using var host = builder.Build();
+
+        await host.StartAsync(Ct);
+        await host.StopAsync(Ct);
+    }
+
+    /// <summary>
+    /// A policy of the app's that asks its scope's type whether it's an integer, true on the abacus and false on its beads (a
+    /// bigint): the same in print, held as 0.17.1 held it where it found the key, and refused where it didn't (a key column
+    /// named as a keyword), since what the two do differs.
+    /// </summary>
+    [Theory]
+    [InlineData("abacus_id", true)]
+    [InlineData("nullif", false)]
+    public async Task A_childs_policy_the_same_only_in_print_is_held_only_where_0_17_1_held_it(string key, bool held)
+    {
+        var (abacuses, beads) = key == "nullif" ? ("nullif_abacuses", "nullif_abacus_beads") : ("abacuses", "abacus_beads");
+        const string Typed = "create policy app_typed on {0} as restrictive for select using (pg_typeof(tenant)::text = 'integer');";
+        await postgres.ExecuteAsync($"""
+            drop table if exists {beads}, {abacuses};
+            create table {abacuses} (id uuid primary key, tenant integer not null);
+            {LeveeSchema.Isolation(abacuses, "tenant")}
+            create table {beads} (id uuid primary key, "{key}" uuid not null, tenant bigint not null);
+            {LeveeSchema.Isolation(beads, "tenant")}
+            {LeveeSchema.ChildOf(beads, key, abacuses, "id", "tenant")}
+            {string.Format(CultureInfo.InvariantCulture, Typed, abacuses)}
+            {string.Format(CultureInfo.InvariantCulture, Typed, beads)}
+            """);
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+        _ = key == "nullif"
+            ? builder.Services.AddDbContext<NullifAbacusesDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>())).AddLeveePostgres<NullifAbacusesDb>()
+            : builder.Services.AddDbContext<AbacusesDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>())).AddLeveePostgres<AbacusesDb>();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
+        using var host = builder.Build();
+
+        var failure = await Record.ExceptionAsync(() => host.StartAsync(Ct));
+
+        if (held)
+        {
+            Assert.Null(failure);
+            await host.StopAsync(Ct);
+        }
+        else
+        {
+            Assert.Contains($"{beads}, where Abacus's Beads are kept, isn't held by the policies {abacuses} is", failure?.Message ?? "", StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// A child keyed to its root by one column twice, to the root's id, its scope, and to a copy of it: held, as 0.17.1 held
+    /// it, its column read as the first it's keyed to.
+    /// </summary>
+    [Fact]
+    public async Task A_child_keyed_by_one_column_twice_is_held_by_its_roots_policies()
+    {
+        await postgres.ExecuteAsync($"""
+            drop table if exists mirror_firm_staff, mirror_firms;
+            create table mirror_firms (id uuid primary key, mirror uuid generated always as (id) stored, name text not null, unique (id, mirror));
+            {LeveeSchema.Isolation("mirror_firms", "id")}
+            create table mirror_firm_staff (id uuid primary key, firm_id uuid not null, email text not null,
+              foreign key (firm_id, firm_id) references mirror_firms (id, mirror) on delete cascade);
+            {LeveeSchema.Isolation("mirror_firm_staff", "firm_id")}
+            """);
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+        builder.Services.AddDbContext<MirrorFirmsDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddLeveePostgres<MirrorFirmsDb>();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
+        using var host = builder.Build();
+
+        await host.StartAsync(Ct);
+        await host.StopAsync(Ct);
+    }
+
+    /// <summary>
+    /// A root and its child both shared across scopes, with no key between them: their policies the same, held, a policy of
+    /// the app's on each that reads a system column among them, the same in print, as 0.17.1 held it; one that reads another
+    /// of the child's columns, refused.
+    /// </summary>
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("tableoid is not null", true)]
+    [InlineData("crew_id is not null", false)]
+    public async Task A_child_shared_as_its_root_is_with_no_key_is_compared_by_what_its_policies_read(string own, bool held)
+    {
+        await postgres.ExecuteAsync($"""
+            drop table if exists unkeyed_shared_hands, unkeyed_shared_crews;
+            create table unkeyed_shared_crews (id uuid primary key, tenant text not null);
+            {LeveeSchema.Shared("unkeyed_shared_crews")}
+            create table unkeyed_shared_hands (id uuid primary key, crew_id uuid not null, tenant text not null);
+            {LeveeSchema.Shared("unkeyed_shared_hands")}
+            {(own == "" ? "" : "create policy app_table on unkeyed_shared_crews as restrictive for select using (tableoid is not null);"
+                + $"create policy app_table on unkeyed_shared_hands as restrictive for select using ({own});")}
+            """);
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+        builder.Services.AddDbContext<UnkeyedSharedCrewsDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddLeveePostgres<UnkeyedSharedCrewsDb>();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
+        using var host = builder.Build();
+
+        var failure = await Record.ExceptionAsync(() => host.StartAsync(Ct));
+
+        if (!held)
+        {
+            Assert.Contains("unkeyed_shared_hands, where Crew's Hands are kept, isn't held by the policies unkeyed_shared_crews is", failure?.Message ?? "",
+                StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Null(failure);
+            await host.StopAsync(Ct);
+        }
+    }
 }
 
 public sealed class Crew : IAggregateRoot
@@ -360,6 +608,12 @@ internal sealed class NullableCrewsDb(DbContextOptions<NullableCrewsDb> options)
 /// <summary>Its hands keyed to a crew's scope by a key never validated.</summary>
 internal sealed class UnvalidatedCrewsDb(DbContextOptions<UnvalidatedCrewsDb> options) : CrewsDb(options, "unvalidated_crews", "unvalidated_hands");
 
+/// <summary>Its hands' copy of a crew's scope wider than the crew's own.</summary>
+internal sealed class WidthCrewsDb(DbContextOptions<WidthCrewsDb> options) : CrewsDb(options, "width_crews", "width_hands");
+
+/// <summary>Its crews and hands both shared across scopes, with no key between them.</summary>
+internal sealed class UnkeyedSharedCrewsDb(DbContextOptions<UnkeyedSharedCrewsDb> options) : CrewsDb(options, "unkeyed_shared_crews", "unkeyed_shared_hands");
+
 /// <summary>Its hands held to its crews, as Levee's own policies and key hold a child.</summary>
 internal sealed class PolledCrewsDb(DbContextOptions<PolledCrewsDb> options) : CrewsDb(options, "polled_crews", "polled_hands");
 
@@ -373,6 +627,57 @@ internal sealed class CrewHooks : IInboundHook<CrewEvent>, IInboundPoll<CrewEven
 
     public Task<Result<Unit>> DeliverAsync(CrewEvent record, InboundDelivery delivery, InboundSender send, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
 }
+
+public sealed class Abacus : IAggregateRoot
+{
+    public Guid Id { get; private set; }
+
+    public int Tenant { get; private set; }
+
+    public List<Bead> Beads { get; private set; } = [];
+}
+
+public sealed class Bead
+{
+    public Guid Id { get; private set; }
+
+    public Guid AbacusId { get; private set; }
+
+    public long Tenant { get; private set; }
+}
+
+/// <summary>Its abacuses scoped by an integer, their beads' copy of it a bigint.</summary>
+internal abstract class AbacusesBase(DbContextOptions options, string abacuses, string beads, string abacusColumn) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddLeveeAudit();
+        modelBuilder.Entity<Abacus>(e =>
+        {
+            e.ToTable(abacuses);
+            e.Property(l => l.Id).HasColumnName("id");
+            e.Property(l => l.Tenant).HasColumnName("tenant");
+            e.HasMany(l => l.Beads).WithOne().HasForeignKey(l => l.AbacusId).IsRequired();
+        });
+        modelBuilder.Entity<Bead>(e =>
+        {
+            e.ToTable(beads);
+            e.Property(l => l.Id).HasColumnName("id");
+            e.Property(l => l.AbacusId).HasColumnName(abacusColumn);
+            e.Property(l => l.Tenant).HasColumnName("tenant");
+        });
+    }
+}
+
+internal sealed class AbacusesDb(DbContextOptions<AbacusesDb> options) : AbacusesBase(options, "abacuses", "abacus_beads", "abacus_id");
+
+/// <summary>Its beads keyed to their abacus by a column named as a keyword Postgres quotes, which 0.17.1 found no key over.</summary>
+internal sealed class NullifAbacusesDb(DbContextOptions<NullifAbacusesDb> options) : AbacusesBase(options, "nullif_abacuses", "nullif_abacus_beads", "nullif");
+
+/// <summary>Its staff keyed to the firm by their one column twice, to the firm's id and to its copy of it.</summary>
+internal sealed class MirrorFirmsDb(DbContextOptions<MirrorFirmsDb> options) : FirmsBase(options, "mirror_firms", "mirror_firm_staff");
 
 public sealed class Firm : IAggregateRoot
 {
@@ -493,6 +798,15 @@ internal sealed class ComparedFirmsDb(DbContextOptions<ComparedFirmsDb> options)
 
 /// <summary>Its staff keyed to the firm by a column named as Levee's function a policy calls, and the alias Postgres prints for it read once a statement.</summary>
 internal sealed class NamesakeFirmsDb(DbContextOptions<NamesakeFirmsDb> options) : FirmsBase(options, "namesake_firms", "namesake_firm_staff", "levee_platform");
+
+/// <summary>Its staff keyed to the firm by a column named as a keyword Postgres quotes in a policy it prints.</summary>
+internal sealed class NullifFirmsDb(DbContextOptions<NullifFirmsDb> options) : FirmsBase(options, "nullif_firms", "nullif_firm_staff", "nullif");
+
+/// <summary>Its staff keyed to the firm by a column named as the type a policy casts its key to.</summary>
+internal sealed class TextFirmsDb(DbContextOptions<TextFirmsDb> options) : FirmsBase(options, "text_firms", "text_firm_staff", "text");
+
+/// <summary>Its staff keyed to the firm by a column named other than the firm's, each table's policies made for the case at hand.</summary>
+internal sealed class KeyedFirmsDb(DbContextOptions<KeyedFirmsDb> options) : FirmsBase(options, "firm_id_firms", "firm_id_firm_staff");
 
 /// <summary>Its staff isolated on their own ids, which name no firm.</summary>
 internal sealed class OwnFirmsDb(DbContextOptions<OwnFirmsDb> options) : FirmsBase(options, "own_firms", "own_firm_staff");

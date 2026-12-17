@@ -1,11 +1,16 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.IdentityModel.Tokens;
 
 namespace Levee.Web;
 
 /// <summary>
 /// The cookies Levee.Web sets, each named for its web (<c>.Levee.Antiforgery.Acme.Admin</c>): an app's webs all run on
 /// localhost in development, and a browser sends a host's cookies to every port, so one name two webs share is one web's
-/// sign-in signing the other out.
+/// sign-in signing the other out. In Development each is named for its checkout as well: two checkouts of one web on
+/// localhost each hold keys the other can't open, so each would read the other's cookie as one to clear.
 /// </summary>
 internal static partial class LeveeCookies
 {
@@ -30,6 +35,11 @@ internal static partial class LeveeCookies
 
     /// <param name="web">The web's application name, <c>IHostEnvironment.ApplicationName</c>.</param>
     public static string Name(string cookie, string web) => $".Levee.{cookie}.{NotInAName().Replace(web, "-")}";
+
+    /// <summary>The cookie's name for this web, and in Development for its checkout, by where its content root is.</summary>
+    public static string Name(string cookie, IHostEnvironment environment) => environment.IsDevelopment()
+        ? Name(cookie, environment.ApplicationName) + "." + Base64UrlEncoder.Encode(SHA256.HashData(Encoding.UTF8.GetBytes(Path.TrimEndingDirectorySeparator(Path.GetFullPath(environment.ContentRootPath)))))[..8]
+        : Name(cookie, environment.ApplicationName);
 
     /// <summary>Whether an antiforgery cookie's name is still ASP.NET's default, not one the app chose.</summary>
     public static bool AspNetDefault(string? name) => name is null || name.StartsWith(AspNetAntiforgery, StringComparison.Ordinal);

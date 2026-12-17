@@ -39,7 +39,7 @@ public static class LeveeWebServiceCollectionExtensions
         {
             if (LeveeCookies.AspNetDefault(o.Cookie.Name))
             {
-                o.Cookie.Name = LeveeCookies.Name(LeveeCookies.Antiforgery, environment.ApplicationName);
+                o.Cookie.Name = LeveeCookies.Name(LeveeCookies.Antiforgery, environment);
             }
         });
         services.AddHttpContextAccessor();
