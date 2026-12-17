@@ -20,6 +20,18 @@ using Sample.Contracts;
 
 namespace Levee.IntegrationTests;
 
+/// <summary>A mail vendor whose every send Development captures, beside the webhooks: its key is its own record's, never set here.</summary>
+[Levee.Http.Provider("inbound_mail", Dev = Levee.Http.DevUses.StandIn)]
+internal sealed class InboundMailApi(Levee.Http.ProviderClient<InboundMailApi> mail)
+{
+    [Levee.Http.ProviderAction("messages.send", Levee.Http.Acts.ByKey), Levee.Http.Delivers(Levee.Http.DeliveryChannel.Email)]
+    public Task<Result<Unit>> SendAsync(InboundNote note, string key, CancellationToken ct) =>
+        mail.SendAsync<Unit>(Levee.Http.ProviderRequest.Post("messages", note).WithIdempotencyKey(key), ct);
+}
+
+[Settings("InboundMail", KeyOf = typeof(InboundMailApi))]
+internal sealed partial record InboundMailKey([property: Secret] string Key);
+
 /// <summary>A vendor's note, as its webhook posts it: which note, for which tenant, and what a test asks of its processing.</summary>
 public sealed record InboundNote(string Id, string Tenant, string Text, string? Fail = null);
 
@@ -327,10 +339,11 @@ public sealed class InboundTests(PostgresFixture postgres) : IClassFixture<Postg
     private const string DevToken = "run-token";
 
     /// <param name="dev">Handed dev's collector, as <c>dotnet levee dev</c> hands a Host it runs in Development, with a private-key vendor's route too.</param>
+    /// <param name="capturedMail">A Development Host composing a mail provider whose sends it captures, its key unset.</param>
     private async Task<WebApplication> StartAsync(bool works = true, int maxAttempts = 3, string queue = "default", bool connectFails = false, Logs? logs = null,
-        bool dev = false)
+        bool dev = false, bool capturedMail = false)
     {
-        var builder = WebApplication.CreateBuilder();
+        var builder = WebApplication.CreateBuilder(capturedMail ? new WebApplicationOptions { EnvironmentName = "Development" } : new WebApplicationOptions());
         builder.WebHost.UseTestServer();
         if (logs is not null)
         {
@@ -368,6 +381,13 @@ public sealed class InboundTests(PostgresFixture postgres) : IClassFixture<Postg
             o.Connect = Connected;
         });
         builder.Services.AddLeveeInbound<StrictNoteSource, StrictNote>("strict-notes", o => o.Connect = Connected);
+        if (capturedMail)
+        {
+            Levee.Http.LeveeProviderServiceCollectionExtensions.AddLeveeProvider<InboundMailApi>(builder.Services, http => http.BaseAddress = new Uri("https://mail.inbound.test/"))
+                .AddLeveeKey(Levee.Http.ProviderKey.Bearer<InboundMailKey>(key => key.Key));
+            Levee.Http.LeveeDeliveryServiceCollectionExtensions.AddLeveeDelivery<InboundMailApi, InboundNote>(builder.Services, nameof(InboundMailApi.SendAsync),
+                note => new Levee.Http.DevDelivery([note.Tenant]) { Text = note.Text });
+        }
         if (dev)
         {
             builder.Services.AddSingleton(new DevHandoff(new Uri("http://127.0.0.1:9/"), DevToken));
@@ -483,6 +503,24 @@ public sealed class InboundTests(PostgresFixture postgres) : IClassFixture<Postg
 
         Assert.Equal((HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized), (forged.StatusCode, stale.StatusCode, unknown.StatusCode));
         Assert.Equal("0", await postgres.TextAsync("select count(*)::text from levee_inbound where event_key in ('evt_forged', 'evt_stale', 'evt_unknown')"));
+    }
+
+    [Fact]
+    public async Task A_Host_capturing_a_providers_sends_starts_without_its_key_and_still_refuses_a_delivery_its_connection_didnt_sign()
+    {
+        await using var app = await StartAsync(capturedMail: true);
+        using var http = app.GetTestClient();
+        var (connection, tenant, key) = Connect();
+        var id = Guid.CreateVersion7();
+
+        using var unsigned = new HttpRequestMessage(HttpMethod.Post, $"/webhooks/notes/{connection}") { Content = new StringContent(Note(id, tenant), Encoding.UTF8, "application/json") };
+        var refused = await http.SendAsync(unsigned, Ct);
+        var forged = await http.SendAsync(Signed(connection, System.Security.Cryptography.RandomNumberGenerator.GetBytes(24), Note(id, tenant), "evt_captured_forged"), Ct);
+        var signed = await http.SendAsync(Signed(connection, key, Note(id, tenant), "evt_captured_signed"), Ct);
+
+        Assert.Equal((HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized, HttpStatusCode.OK), (refused.StatusCode, forged.StatusCode, signed.StatusCode));
+        Assert.Equal("processed", await SettledAsync("evt_captured_signed"));
+        Assert.Equal("0", await postgres.TextAsync("select count(*)::text from levee_inbound where event_key = 'evt_captured_forged'"));
     }
 
     [Fact]

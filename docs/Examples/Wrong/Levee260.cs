@@ -1,5 +1,6 @@
 // fires: LEVEE260
 // role: Adapter
+using System.Net.Http;
 using Levee;
 using Levee.Http;
 
@@ -9,8 +10,11 @@ namespace Examples.Wrong.Levee260;
 public sealed class AcmeMailApi(ProviderClient<AcmeMailApi> acme)
 {
     [ProviderAction("messages.send", Acts.Idempotently)]
-    public Task<Result<Unit>> SendAsync(string to, CancellationToken ct) => acme.SendAsync<Unit>(ProviderRequest.Put($"messages/{Uri.EscapeDataString(to)}", to), ct);
+    public Task<Result<Unit>> SendAsync(AcmeMessage message, CancellationToken ct) =>
+        acme.SendAsync<Unit>(ProviderRequest.Put($"messages/{Uri.EscapeDataString(message.To)}", message), ct);
 }
+
+public sealed record AcmeMessage(string To, string Text);
 
 [Settings("AcmeMail", KeyOf = typeof(AcmeMailApi))]
 public sealed partial record AcmeMailKey([property: Secret] string Key);

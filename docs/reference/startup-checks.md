@@ -1344,7 +1344,7 @@ AddLeveeIdentity's o.SignIn.EmailVouchedBy(email, (scheme, address) => ...) trus
 ### Key shared
 
 ```text wrap
-… is a secret, and Development answers … here without the vendor: if it's only a key one of those sends, it's asked for because its record is one Levee can't prove only that provider reads (a handler's, or the address's beside it). Fix: where it is, move it to a record of its own under the same section, its key unchanged, [Settings("…", KeyOf = typeof(<YourProviderApi>))] internal sealed partial record <YourProviderKey>([property: Secret] string …), sent by the provider's registration, .AddLeveeKey(ProviderKey.Bearer<<YourProviderKey>>(key => key.…)) in place of the handler that sends it: Development then doesn't ask for it.
+… is a secret, and Development answers … here without the vendor: if it's only the key of one of those, it's asked for because its record is one Levee can't prove only that provider reads (a handler's, or the address's beside it). Fix: where it is, move it to a record of its own under the same section, its key unchanged, [Settings("…", KeyOf = typeof(<YourProviderApi>))] internal sealed partial record <YourProviderKey>([property: Secret] string …), sent by the provider's registration, .AddLeveeKey(ProviderKey.Bearer<<YourProviderKey>>(key => key.…)) in place of the handler that sends it: Development then doesn't ask for it.
 ```
 
 ### Key unread
