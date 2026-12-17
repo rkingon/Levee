@@ -783,6 +783,12 @@ The plan … limits the quota …, but …. Fix: [PlanLimit("<your.quota>", <You
 …, where …'s … are kept, isn't held by the policies … is, so a … that loads could load only some of its …. Fix: give … its own copy of …'s scope column, isolated as … is (EnableScopeIsolation("…", "…")), and a key to the root over its id and scope (HoldChildToRoot("…", "…", "…", "…", "…"), LeveeSchema.ChildOf), with … setting a …'s scope as it adds one; where …'s scope is its own key, isolate … on its key to it instead (EnableScopeIsolation("…", "…")), which the key EF writes holds, with no copy of the scope; where … declares its scope (HasScopeIsolation), … declares its own too, e.HasScopeIsolation(x => x.<YourScopeProperty>), and migrationBuilder.EnableDeclaredIsolation(TargetModel) installs both.
 ```
 
+### Child policies typed
+
+```text wrap
+…, where …'s … are kept, has the policies … has, but … reads columns of other types (…): what each type's operator or cast reads (a comparison with a number, pg_typeof) answers differently on each, however alike the two print, so a … that loads could load only some of its …. Fix: in a migration, drop …'s policies (Postgres alters no column a policy reads), alter table … …, and make them again (EnableScopeIsolation("…", "<YourScopeColumn>") and the app's own); or write … on both so it reads each column's text alone, as Levee's own do.
+```
+
 ### Child scope compared
 
 ```text wrap

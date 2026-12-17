@@ -39,7 +39,7 @@ public static partial class LeveeSchema
               declare v_membered text := coalesce(current_setting('levee.membered', true), '');
               declare v_platform text := coalesce(current_setting('levee.platform', true), '');
               declare v_holders text := coalesce(current_setting('levee.holders', true), '');
-              declare v_after text := replace(replace(replace(p_partition, '\', '\\'), '%', '\%'), '_', '\_') || '{{WorkScope.PartitionSeparator}}%';
+              declare v_after text := replace(replace(replace(p_partition, E'\\', E'\\\\'), '%', E'\\%'), '_', E'\\_') || '{{WorkScope.PartitionSeparator}}%';
               declare v_written boolean;
               declare v_table record;
               begin
