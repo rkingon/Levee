@@ -402,7 +402,7 @@ public sealed class OperationCatalog
             var why = Unfit(destructive);
             if (why is not null)
             {
-                refused.Add(ContractChecks.DestructiveRead.Format(destructive.Name, why));
+                refused.Add(ContractChecks.DestructiveUnfit.Format(destructive.Name, why));
             }
         }
         static string? Unfit(OperationDescriptor d) => d.Streams ? "is a subscription" : d.ReadOnly ? "only reads"
@@ -416,7 +416,7 @@ public sealed class OperationCatalog
     }
 
     /// <summary>Where an operation comes from, as a refusal names it: its type, its assembly, and the module of Levee's own it's one of.</summary>
-    internal static string Origin(OperationDescriptor operation) =>
+    private static string Origin(OperationDescriptor operation) =>
         $"{operation.InputType.FullName} in {operation.InputType.Assembly.GetName().Name}" + (operation.Module is { } module ? $" (Levee's module {module})" : "");
 
     /// <param name="contracts">Each contract type, by the operation it belongs to.</param>

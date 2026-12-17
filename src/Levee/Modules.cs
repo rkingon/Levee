@@ -235,3 +235,51 @@ internal static class ModuleChecks
         "{0} configures Levee's module {1}, which the app doesn't compose, so nothing would read it. "
         + "Fix: reference {2} from the project that declares the app's context, or take the call that configures it out of AddLeveeOperations.");
 }
+
+/// <summary>
+/// What a module's operation in the catalog is held to as the dispatcher is first resolved: its module composed (a test's own
+/// catalog parts included), and the handler the container resolves for it the module's own, registered as its package declares
+/// it handles it, whatever the Host registered after composing.
+/// </summary>
+internal static class ModuleOperations
+{
+    public static IEnumerable<string> Problems(OperationCatalog catalog, ComposedModules? composed, ComposedRegistrations? registrations)
+    {
+        foreach (var operation in catalog.All.Where(o => o.Module is not null))
+        {
+            if (composed?.All.FirstOrDefault(m => m.Name == operation.Module) is not { } module)
+            {
+                yield return ModuleOperationChecks.Uncomposed.Format(operation.Name, operation.Module);
+                continue;
+            }
+            var assembly = module.GetType().Assembly;
+            var handler = (operation.Streams ? typeof(ISubscriptionHandler<,>) : typeof(IOperationHandler<,>)).MakeGenericType(operation.InputType, operation.ResultType);
+            // The one the container resolves: the last registered.
+            var registered = registrations?.Services.LastOrDefault(d => d.ServiceType == handler);
+            if (registered?.ImplementationType?.Assembly != assembly
+                || !assembly.GetCustomAttributes<LeveeHandlesAttribute>().Any(h => h.Operation == operation.InputType))
+            {
+                yield return ModuleOperationChecks.Unhandled.Format(operation.Name, assembly.GetName().Name);
+            }
+        }
+    }
+}
+
+/// <summary>The services the composition registered into, read once the container is built: every registration, the Host's after it included.</summary>
+internal sealed class ComposedRegistrations(IServiceCollection services)
+{
+    public IServiceCollection Services { get; } = services;
+}
+
+internal static class ModuleOperationChecks
+{
+    private const string Area = "Modules";
+
+    public static readonly StartupCheck Uncomposed = new(Area,
+        "{0} is an operation of Levee's module {1}, which the app doesn't compose, so nothing of the module's handles it. "
+        + "Fix: reference {1}'s package from the project that declares the app's context, every Levee package at the same release.");
+
+    public static readonly StartupCheck Unhandled = new(Area,
+        "{0} is an operation {1} contributes, and the handler the container resolves for it isn't that module's own (none, or one registered after it), "
+        + "so a call would run what the module never declared. Fix: take out the app's registration of a handler for {0}, and reference every Levee package at the same release.");
+}

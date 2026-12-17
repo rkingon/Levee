@@ -35,7 +35,7 @@ internal static class ContractChecks
     public static readonly StartupCheck ToolNameTooLong = new(Area,
         "{0} ({1}) is the MCP tool {2}, longer than the 64 characters a tool's name may be. Fix: a shorter name, under 64 characters with each dot an underscore (LEVEE103).");
 
-    public static readonly StartupCheck DestructiveRead = new(Area,
+    public static readonly StartupCheck DestructiveUnfit = new(Area,
         "{0} declares Destructive and {1}. Fix: a destructive operation is a write a person approves call by call: Idempotency.Idempotent or Conflicts, no [Secret] in its input; "
         + "or take Destructive off a read (LEVEE260).");
 
