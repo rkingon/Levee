@@ -8,9 +8,9 @@ using Microsoft.Extensions.Options;
 namespace Levee.Identity;
 
 /// <summary>
-/// A browser signed in on the provider's pages, as a route of the Host's own acts for it: what a consent's begin and callback
-/// in a Host name (<c>LeveeConsent.Begin(..., LeveeIdentitySession.Scheme, LeveeSignIn.Principal)</c>), and what the page
-/// showing their form requires, so the antiforgery token it renders is the session's.
+/// A browser signed in on the provider's pages, as a route of the Host's own acts for it: what a consent in a Host names
+/// (<c>MapLeveeConsent&lt;TPage&gt;(..., LeveeIdentitySession.Scheme, LeveeSignIn.Principal)</c>), its form's page, begin and
+/// callback each the session's, so the antiforgery token the page renders is the one the begin checks.
 /// </summary>
 public static class LeveeIdentitySession
 {

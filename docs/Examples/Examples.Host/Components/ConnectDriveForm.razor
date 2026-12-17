@@ -1,18 +1,22 @@
 @* begin-snippet: consent-host-form *@
-@using Microsoft.AspNetCore.Components.Forms
-@* The form that begins a member's Drive consent: the token it renders is for the session the page required. *@
+@using Levee.Web
+@* The page whose form begins a member's Drive consent, in the app's own layout: its token is for the session the begin acts
+   for. A browser that came from another site without its antiforgery cookie is offered one same-site step first. *@
+@inherits LeveePage<ConsentFormState>
 <!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>Connect Drive</title></head>
 <body>
     <main>
-        <form method="post" action="@Action"><AntiforgeryToken /><button type="submit">Connect Drive</button></form>
+        @if (State.Connect is { } connect)
+        {
+            <PostForm To="connect"><button type="submit">Connect Drive</button></PostForm>
+        }
+        else
+        {
+            <p><a href="@State.Continue">Continue</a></p>
+        }
     </main>
 </body>
 </html>
-
-@code {
-    [Parameter, EditorRequired]
-    public string Action { get; set; } = "";
-}
 @* end-snippet *@

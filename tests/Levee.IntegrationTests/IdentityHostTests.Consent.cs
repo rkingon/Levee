@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Net;
-using System.Text.Encodings.Web;
 using System.Text.RegularExpressions;
 using Levee.AspNetCore;
 using Levee.EntityFrameworkCore;
@@ -8,12 +7,9 @@ using Levee.Fixtures;
 using Levee.Generated;
 using Levee.Http;
 using Levee.Identity;
-using Microsoft.AspNetCore.Antiforgery;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -102,26 +98,14 @@ public sealed partial class IdentityHostTests
             },
             map: app =>
             {
-                var formPage = component
-                    ? app.MapGet("/{tenant}/links/{id:guid}", (string tenant, Guid id, HttpContext http) =>
-                        new RazorComponentResult<AppConsentForm>(new { Action = $"{http.Request.PathBase}/{tenant}/links/{id}/connect" }))
-                    : app.MapGet("/{tenant}/links/{id:guid}", (string tenant, Guid id, HttpContext http, IAntiforgery antiforgery) =>
-                    {
-                        var token = antiforgery.GetAndStoreTokens(http);
-                        var action = HtmlEncoder.Default.Encode($"{http.Request.PathBase}/{tenant}/links/{id}/connect");
-                        return Results.Content($"""<form method="post" action="{action}"><input type="hidden" name="{token.FormFieldName}" value="{token.RequestToken}"></form>""", "text/html");
-                    });
-                formPage.RequireAuthorization(new AuthorizeAttribute { AuthenticationSchemes = LeveeIdentitySession.Scheme });
-                app.MapPost("/{tenant}/links/{id:guid}/connect", (string tenant, Guid id, HttpContext http) =>
-                    LeveeConsent.Begin(new ConnectConsentLink(id, tenant), $"{http.Request.PathBase}/{tenant}/links/{id}", LeveeIdentitySession.Scheme, Caller));
-                app.MapLeveeConsent("/drive/callback", callback => new FinishConsentLink(callback), LeveeIdentitySession.Scheme, Caller);
-                // A begin that binds the form: ASP.NET's own check runs first, for the default scheme's no one, unless it's left to the begin.
+                // The operations' own antiforgery, as an app composes it: the begin is checked for the session by Levee alone.
                 app.UseAntiforgery();
-                app.MapPost("/form-bound/connect", ([FromForm] string tenant, [FromForm] Guid id, HttpContext http) =>
-                    LeveeConsent.Begin(new ConnectConsentLink(id, tenant), $"{http.Request.PathBase}/{tenant}/links/{id}", LeveeIdentitySession.Scheme, Caller));
-                app.MapPost("/form-bound/left/connect", ([FromForm] string tenant, [FromForm] Guid id, HttpContext http) =>
-                    LeveeConsent.Begin(new ConnectConsentLink(id, tenant), $"{http.Request.PathBase}/{tenant}/links/{id}", LeveeIdentitySession.Scheme, Caller))
-                    .DisableAntiforgery();
+                (component
+                    ? app.MapLeveeConsent<AppConsentForm>("/{tenant}/links/{id:guid}", (string tenant, Guid id) => new ConnectConsentLink(id, tenant), "/drive/callback",
+                        callback => new FinishConsentLink(callback), LeveeIdentitySession.Scheme, Caller)
+                    : app.MapLeveeConsent("/{tenant}/links/{id:guid}", (string tenant, Guid id) => new ConnectConsentLink(id, tenant), "/drive/callback",
+                        callback => new FinishConsentLink(callback), LeveeIdentitySession.Scheme, Caller))
+                    .Form("/form-bound/{tenant}", (string tenant, [FromForm] Guid id) => new ConnectConsentLink(id, tenant));
             });
         return new(app, db, tokens, logs, callers, tenant, ring);
     }
@@ -146,13 +130,19 @@ public sealed partial class IdentityHostTests
         Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
     }
 
-    /// <summary>The Host's page with the begin's form: where it posts, and the token it carries.</summary>
-    private static async Task<(string Action, string Token)> ConsentFormAsync(HttpClient browser, ConsentHost host, Guid link)
+    /// <summary>The Host's page with the begin's form, its same-site step followed where it takes one: where it posts, and the token it carries.</summary>
+    private static async Task<(string Action, string Token)> ConsentFormAsync(HttpClient browser, ConsentHost host, Guid link, string? path = null)
     {
-        using var page = await browser.GetAsync($"{Mount.TrimStart('/')}/{host.Tenant}/links/{link}", Ct);
+        using var page = await browser.GetAsync(path ?? $"{Mount.TrimStart('/')}/{host.Tenant}/links/{link}", Ct);
         Assert.Equal(HttpStatusCode.OK, page.StatusCode);
-        var form = ConsentForm().Match(await page.Content.ReadAsStringAsync(Ct));
-        return (form.Groups[1].Value, form.Groups[2].Value);
+        var body = await page.Content.ReadAsStringAsync(Ct);
+        if (Regex.Match(body, "url=([^\"]*)\"") is { Success: true } step)
+        {
+            body = await browser.GetStringAsync(WebUtility.HtmlDecode(step.Groups[1].Value), Ct);
+        }
+        var form = ConsentForm().Match(body);
+        Assert.True(form.Success, body);
+        return (WebUtility.HtmlDecode(form.Groups[1].Value), form.Groups[2].Value);
     }
 
     private static Task<HttpResponseMessage> PostConsentAsync(HttpClient browser, string action, string token) =>
@@ -161,7 +151,7 @@ public sealed partial class IdentityHostTests
     private static string Begun(HttpResponseMessage begun) =>
         System.Web.HttpUtility.ParseQueryString(begun.Headers.Location!.Query)["state"]!;
 
-    [GeneratedRegex("<form method=\"post\" action=\"([^\"]+)\"><input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"([^\"]+)\"")]
+    [GeneratedRegex("<form[^>]* action=\"([^\"]+)\"><input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"([^\"]+)\"")]
     private static partial Regex ConsentForm();
 
     [Fact]
@@ -172,7 +162,7 @@ public sealed partial class IdentityHostTests
         var link = Guid.CreateVersion7();
 
         var (action, token) = await ConsentFormAsync(browser, host, link);
-        Assert.Equal($"{Mount}/{host.Tenant}/links/{link}/connect", action);
+        Assert.Equal($"{Mount}/{host.Tenant}/links/{link}", action);
         using var begun = await PostConsentAsync(browser, action, token);
         Assert.Equal(HttpStatusCode.Redirect, begun.StatusCode);
         var authorize = System.Web.HttpUtility.ParseQueryString(begun.Headers.Location!.Query);
@@ -201,7 +191,7 @@ public sealed partial class IdentityHostTests
         using var begun = await PostConsentAsync(browser, action, token);
         using var back = await browser.GetAsync($"{Mount.TrimStart('/')}/drive/callback?code=code-{Guid.CreateVersion7():N}&state={Uri.EscapeDataString(Begun(begun))}", Ct);
 
-        Assert.Equal($"{Mount}/{host.Tenant}/links/{link}/connect", action);
+        Assert.Equal($"{Mount}/{host.Tenant}/links/{link}", action);
         Assert.Equal(HttpStatusCode.Redirect, begun.StatusCode);
         Assert.Equal(HttpStatusCode.Redirect, back.StatusCode);
         Assert.Equal($"{Mount}/{host.Tenant}/links/{link}", back.Headers.Location!.OriginalString);
@@ -222,20 +212,19 @@ public sealed partial class IdentityHostTests
 
         // A token as a page renders it for no one, posted with no session: no one to act for, nothing begun.
         var anonymous = await FormTokenAsync(browser, $"{Mount.TrimStart('/')}/Identity/Account/Login");
-        using var begun = await PostConsentAsync(browser, $"{Mount}/{host.Tenant}/links/{link}/connect", anonymous);
+        using var begun = await PostConsentAsync(browser, $"{Mount}/{host.Tenant}/links/{link}", anonymous);
         Assert.Equal(HttpStatusCode.Unauthorized, begun.StatusCode);
         Assert.DoesNotContain(begun.Headers.TryGetValues("Set-Cookie", out var cookies) ? cookies : [], c => c.Contains("Levee.Consent", StringComparison.Ordinal));
         Assert.Equal(0, await host.AttemptsAsync());
 
         // A bearer token is no browser's session: the begin reads the session alone.
-        using var bearer = new HttpRequestMessage(HttpMethod.Post, $"{Mount}/{host.Tenant}/links/{link}/connect")
+        using var bearer = new HttpRequestMessage(HttpMethod.Post, $"{Mount}/{host.Tenant}/links/{link}")
         {
             Content = new FormUrlEncodedContent([KeyValuePair.Create("__RequestVerificationToken", anonymous)]),
         };
         bearer.Headers.Authorization = new("Bearer", "not-a-session");
         using var refused = await browser.SendAsync(bearer, Ct);
         Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
-        Assert.Equal(HttpStatusCode.MethodNotAllowed, (await browser.GetAsync($"{Mount.TrimStart('/')}/{host.Tenant}/links/{link}/connect", Ct)).StatusCode);
         Assert.Equal(0, await host.AttemptsAsync());
     }
 
@@ -249,13 +238,13 @@ public sealed partial class IdentityHostTests
         var beforeSignIn = await FormTokenAsync(browser, $"{Mount.TrimStart('/')}/Identity/Account/Login");
         await ConsentSignedInAsync(host, browser);
 
-        using var stale = await PostConsentAsync(browser, $"{Mount}/{host.Tenant}/links/{link}/connect", beforeSignIn);
+        using var stale = await PostConsentAsync(browser, $"{Mount}/{host.Tenant}/links/{link}", beforeSignIn);
         Assert.Equal(HttpStatusCode.BadRequest, stale.StatusCode);
         Assert.StartsWith("This form expired. Go back to the page it was on, reload it, and connect again.", await stale.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         Assert.DoesNotContain(stale.Headers.TryGetValues("Set-Cookie", out var cookies) ? cookies : [], c => c.Contains("Levee.Consent", StringComparison.Ordinal));
         var logged = Assert.Single(host.Logs.Entries, e => e.Category == "Levee.Consent");
         Assert.Equal(LogLevel.Warning, logged.Level);
-        Assert.Contains($"{Mount}/{host.Tenant}/links/{link}/connect", logged.Message, StringComparison.Ordinal);
+        Assert.Contains($"{Mount}/{host.Tenant}/links/{link}", logged.Message, StringComparison.Ordinal);
         Assert.Contains("LeveeIdentitySession.Scheme", logged.Message, StringComparison.Ordinal);
 
         // Rendered for one person, posted once another signed in in the same browser: theirs, not the session's.
@@ -282,9 +271,9 @@ public sealed partial class IdentityHostTests
         var link = Guid.CreateVersion7();
         var anonymous = await FormTokenAsync(browser, $"{Mount.TrimStart('/')}/Identity/Account/Login");
 
-        using var signedOut = await PostConsentAsync(browser, $"{Mount}/{host.Tenant}/links/{link}/connect", anonymous);
+        using var signedOut = await PostConsentAsync(browser, $"{Mount}/{host.Tenant}/links/{link}", anonymous);
         await ConsentSignedInAsync(host, browser);
-        using var expired = await PostConsentAsync(browser, $"{Mount}/{host.Tenant}/links/{link}/connect", anonymous);
+        using var expired = await PostConsentAsync(browser, $"{Mount}/{host.Tenant}/links/{link}", anonymous);
         using var unknown = await browser.GetAsync($"{Mount.TrimStart('/')}/drive/callback?code=code-1&state=not-begun", Ct);
 
         Assert.Equal((HttpStatusCode.Unauthorized, HttpStatusCode.BadRequest, HttpStatusCode.BadRequest), (signedOut.StatusCode, expired.StatusCode, unknown.StatusCode));
@@ -304,19 +293,21 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task A_form_bound_begin_is_left_to_the_begins_own_check_for_the_session()
+    public async Task A_form_bound_begin_beside_the_hosts_antiforgery_is_checked_for_the_session_before_its_form_is_bound()
     {
         await using var host = await ConsentHostAsync();
         var (browser, _) = await ConsentSignedInAsync(host);
         var link = Guid.CreateVersion7();
-        var (_, token) = await ConsentFormAsync(browser, host, link);
-        FormUrlEncodedContent Form() => new([KeyValuePair.Create("__RequestVerificationToken", token), KeyValuePair.Create("tenant", host.Tenant), KeyValuePair.Create("id", link.ToString())]);
+        var (action, token) = await ConsentFormAsync(browser, host, link, $"{Mount.TrimStart('/')}/form-bound/{host.Tenant}");
 
-        using var checkedTwice = await browser.PostAsync($"{Mount}/form-bound/connect", Form(), Ct);
-        Assert.Equal(HttpStatusCode.BadRequest, checkedTwice.StatusCode);
+        // Neither the token nor the field the begin binds: refused as the form that expired, nothing begun.
+        using var expired = await browser.PostAsync(action, new FormUrlEncodedContent([]), Ct);
+        Assert.Equal(HttpStatusCode.BadRequest, expired.StatusCode);
+        Assert.StartsWith("This form expired.", await expired.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         Assert.Equal(0, await host.AttemptsAsync());
 
-        using var begun = await browser.PostAsync($"{Mount}/form-bound/left/connect", Form(), Ct);
+        using var begun = await browser.PostAsync(action,
+            new FormUrlEncodedContent([KeyValuePair.Create("__RequestVerificationToken", token), KeyValuePair.Create("id", link.ToString())]), Ct);
         Assert.Equal(HttpStatusCode.Redirect, begun.StatusCode);
         Assert.Equal(1, await host.AttemptsAsync());
     }

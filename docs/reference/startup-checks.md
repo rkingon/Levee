@@ -405,6 +405,38 @@ The access word '…' is described by an [assembly: AccessWord] that can't be sh
 … keeps a sealed credential, …, but isn't keyed by one UUID, which its ciphertext is bound to. Fix: a Sealed<TCredential> property directly on an entity of its own table, keyed by one Guid the app assigns (Guid Id, from context.NewId(), or a typed id over one).
 ```
 
+## Consents
+
+### Begin not a consent
+
+```text wrap
+The consent's begin at … returns …, and a begin answers the operation that begins the consent, which Levee sends as the browser's session. Fix: return the connect operation from what the route binds, your page's type in place of <YourFormPage>: app.MapLeveeConsent<<YourFormPage>>("…", (string <yourKey>) => new <YourConnect>(<yourKey>), "<your-callback>", callback => new <YourFinish>(callback), LeveeIdentitySession.Scheme, LeveeSignIn.Principal), its operation answering OAuthConsentRequest.
+```
+
+### Callback not literal
+
+```text wrap
+A consent's callback is mapped at …, which isn't a literal path, and the begin holds the vendor's redirect URI to the very path its callback answers. Fix: one literal path for each provider's callback, under a literal prefix, the path its redirect URI names, your page's type in place of <YourFormPage>: app.MapLeveeConsent<<YourFormPage>>("<your-form-path>", (string <yourKey>) => new <YourConnect>(<yourKey>), "/<your-provider>/callback", callback => new <YourFinish>(callback), LeveeIdentitySession.Scheme, LeveeSignIn.Principal).
+```
+
+### Callback twice
+
+```text wrap
+Two consents map their callback at …, so the vendor's return would reach one of them, or neither. Fix: one MapLeveeConsent for each callback, every other form that begins it added to it, your page's type in place of <YourFormPage> and the other's in place of <YourOtherFormPage>: app.MapLeveeConsent<<YourFormPage>>("<your-form-path>", (string <yourKey>) => new <YourConnect>(<yourKey>), "…", callback => new <YourFinish>(callback), LeveeIdentitySession.Scheme, LeveeSignIn.Principal).Form<<YourOtherFormPage>>("<your-other-form-path>", (string <yourKey>) => new <YourConnect>(<yourKey>)).
+```
+
+### No antiforgery
+
+```text wrap
+A consent's callback is mapped at …, and its begin is a form's POST checked by antiforgery, which isn't registered here. Fix: register it where the Host composes, services.AddAntiforgery(), or name its pages, your page's type in place of <YourConsentRefusedPage>: services.AddLeveeHostPages(o => o.ConsentRefused<<YourConsentRefusedPage>>()), which composes it.
+```
+
+### No components
+
+```text wrap
+The consent's form at … is the app's page, …, a component, and this Host renders no Razor components. Fix: name its pages where the Host composes, your page's type in place of <YourConsentRefusedPage>: services.AddLeveeHostPages(o => o.ConsentRefused<<YourConsentRefusedPage>>()), which composes them.
+```
+
 ## Inbound
 
 ### Child key not uuid
@@ -1770,6 +1802,30 @@ The web's Vite manifest (…) links …, which isn't in …: a page would ask fo
 
 ```text wrap
 OpenID Connect's … is …, which the sign-in's handler answers before any endpoint, so … never runs. Fix: map the app's at a path of its own; the callback is where the provider sends the browser back, the address the web's client is registered with.
+```
+
+### Consent begin not a consent
+
+```text wrap
+The consent's begin at … returns …, and a begin answers the operation that begins the consent, which the web sends as the signed-in caller. Fix: return the connect operation from what the route binds, your page's type in place of <YourFormPage>: app.MapLeveeConsent<<YourFormPage>>("…", (string <yourKey>) => new <YourConnect>(<yourKey>), "<your-callback>", callback => new <YourFinish>(callback)), its operation answering OAuthConsentRequest.
+```
+
+### Consent callback not literal
+
+```text wrap
+A consent's callback is mapped at …, which isn't a literal path, and the begin holds the vendor's redirect URI to the very path its callback answers. Fix: one literal path for each provider's callback, under a literal prefix, the path its redirect URI names, your page's type in place of <YourFormPage>: app.MapLeveeConsent<<YourFormPage>>("<your-form-path>", (string <yourKey>) => new <YourConnect>(<yourKey>), "/<your-provider>/callback", callback => new <YourFinish>(callback)).
+```
+
+### Consent callback twice
+
+```text wrap
+Two consents map their callback at …, so the vendor's return would reach one of them, or neither. Fix: one MapLeveeConsent for each callback, every other form that begins it added to it, your page's type in place of <YourFormPage> and the other's in place of <YourOtherFormPage>: app.MapLeveeConsent<<YourFormPage>>("<your-form-path>", (string <yourKey>) => new <YourConnect>(<yourKey>), "…", callback => new <YourFinish>(callback)).Form<<YourOtherFormPage>>("<your-other-form-path>", (string <yourKey>) => new <YourConnect>(<yourKey>)).
+```
+
+### Consent no antiforgery
+
+```text wrap
+A consent's callback is mapped at …, and its begin is a form's POST checked by antiforgery, which isn't registered here. Fix: compose the web before it maps, your page's type in place of <YourConsentRefusedPage>: builder.Services.AddLeveeWeb(o => o.Pages.ConsentRefused<<YourConsentRefusedPage>>()), which registers it.
 ```
 
 ### Entry missing

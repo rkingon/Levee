@@ -62,3 +62,7 @@ Not taken, again:
 **Why:** an app owns every URL its people see, and the Host it deploys; Levee's paths are plain defaults it moves where it
 composes that part. A dev feature maps on the app's Host too, so its path is held to the same rule, and a handshake
 between two of Levee's own processes needs no path of the app's.
+
+Built since: the form's page, the begin and the callback are mapped by one call, the begin marked and its token checked for the
+session by Levee, and the callback a literal path the begin holds the redirect URI to; `LeveeConsent.Begin` is gone
+([a consent mapped by one call](a-consent-mapped-by-one-call.md)).
