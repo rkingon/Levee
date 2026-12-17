@@ -7,6 +7,9 @@ static Levee.LeveeDelegation.Bound(Levee.Principal! principal, System.Security.C
 const Levee.LeveeErrors.StaffConnectionQueued = "staff.connection_queued" -> string!
 Levee.Consent.Staff.get -> bool
 Levee.Consent.Staff.init -> void
+Levee.SettingsAttribute.KeyOf.get -> System.Type?
+Levee.SettingsAttribute.KeyOf.set -> void
+Levee.SettingsRecord.KeyOf.init -> void
 Levee.LeveeOptions.BeyondStaff<TOperation>() -> Levee.LeveeOptions!
 Levee.OperationAttribute.Destructive.get -> bool
 Levee.OperationAttribute.Destructive.set -> void

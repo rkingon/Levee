@@ -1223,6 +1223,21 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public void A_consent_mapped_apart_is_told_the_one_call_and_what_of_its_own_to_delete()
+    {
+        var callback = Fix("LEVEE253", "maps a consent's callback alone");
+        var begin = Fix("LEVEE253", "LeveeConsent.Begin");
+
+        Assert.StartsWith("Fix: map all three at once, the form's page at your form's path, its POST the begin, {1}; ", callback, StringComparison.Ordinal);
+        Assert.Contains("then delete the begin's route and the form page's route", callback, StringComparison.Ordinal);
+        Assert.Contains("then delete this route, the form page's route and the callback's MapLeveeConsent", begin, StringComparison.Ordinal);
+        // What made the consent's request by hand, or its callback, is sent to the same one call.
+        Assert.All([Fix("LEVEE250"), Fix("LEVEE252")], fix =>
+            Assert.Contains("app.MapLeveeConsent<<YourFormPage>>(\"<your-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>), \"<your-callback>\", "
+                + "callback => new <YourFinish>(callback))", fix, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void An_isolation_given_a_type_no_key_is_moves_out_of_the_migration_that_made_the_column()
     {
         var fix = Fix("LEVEE189");
@@ -1329,6 +1344,16 @@ public sealed class MessageTests
         Assert.Contains("nameof({0}.<YourAction>)", Fix("LEVEE208"), StringComparison.Ordinal);
         Assert.Contains("[ProviderAction(\"<your-action>\", Acts.ByKey)] where the vendor holds a send to the idempotency key it carries", Fix("LEVEE209"), StringComparison.Ordinal);
         Assert.Contains("[ProviderAction(\"<your-action>\", Acts.Once)] with its landed read where the vendor holds it to none", Fix("LEVEE209"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_providers_key_taken_from_the_container_is_told_the_registration_that_sends_it()
+    {
+        var fix = Fix("LEVEE270");
+
+        Assert.Contains("services.AddLeveeProvider<{2}>(http => http.BaseAddress = <YourVendorUri>).AddLeveeKey(ProviderKey.Bearer<{1}>(key => key.<YourKey>))", fix, StringComparison.Ordinal);
+        Assert.Contains("(Header, Headers, Basic or Query where the vendor reads it there)", fix, StringComparison.Ordinal);
+        Assert.Contains("from the provider's settings record", fix, StringComparison.Ordinal);
     }
 
     [Fact]

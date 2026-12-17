@@ -123,7 +123,7 @@ public sealed class PipelineFixture : IAsyncLifetime
             }
             host.UseSetting("Events:Directory", _events.FullName);
             // A secret no committed file holds: the test sets it as a deployment's environment does.
-            host.UseSetting("AcmePay:Key", "test-key").UseSetting("AcmeLedger:ClientSecret", "test-secret").UseSetting("AcmeDrive:ClientSecret", "test-secret");
+            host.UseSetting("AcmePay:Key", "test-key").UseSetting("AcmeMail:Key", "test-mail-key").UseSetting("AcmeLedger:ClientSecret", "test-secret").UseSetting("AcmeDrive:ClientSecret", "test-secret");
             // A test sees a failure as a client does, internal and a trace to quote: what threw is in the Host's logs,
             // written here to the output of the test whose call logged it.
             host.ConfigureLogging(logs => logs.AddProvider(new TestOutputLogs(line => TestContext.Current.TestOutputHelper?.WriteLine(line))));

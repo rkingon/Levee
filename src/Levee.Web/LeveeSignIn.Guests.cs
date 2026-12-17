@@ -473,11 +473,11 @@ internal static partial class GuestMerge
         // app's own entry), nothing asked of the provider, since no session it signed in could be told apart from another browser's.
         if (hops >= 2)
         {
-            context.HandleResponse();
+            Unchallenged(context);
             await LeveeSignIn.SignInFailedAsync(http, context.Properties, context.Properties.RedirectUri, refused: true);
             return true;
         }
-        context.HandleResponse();
+        Unchallenged(context);
         // The challenge as the app began it, what it asks the provider included: the handler's own items (its correlation, its
         // PKCE verifier) are made again.
         var carried = new AuthenticationProperties(items
@@ -570,18 +570,50 @@ internal static partial class GuestMerge
         var back = LeveeSignIn.Local(context.Properties.RedirectUri, http.Request);
         if (http.User.SignedIn() || await ResumeHeldAsync(http))
         {
-            context.HandleResponse();
+            Unchallenged(context);
             http.Response.Redirect(back);
             return true;
         }
         // A sign-in carrying the browser's guest still to be answered is answered first: its transfer is the browser's work.
         if (await WebSessions.Of(http).ReferenceAsync(http) is not null)
         {
-            context.HandleResponse();
+            Unchallenged(context);
             http.Response.Redirect(http.Request.PathBase + LeveeSignIn.SignInPathOf(http.RequestServices) + QueryString.Create("returnUrl", back));
             return true;
         }
         return false;
+    }
+
+    /// <summary>
+    /// A challenge answered here, never sent to the provider. OpenID Connect's handler set its correlation and nonce cookies
+    /// before asking, and only its callback deletes them: this response's own are taken back, each sign-in leaving none behind,
+    /// while another tab's challenge still on its way keeps its pair.
+    /// </summary>
+    private static void Unchallenged(RedirectContext context)
+    {
+        context.HandleResponse();
+        var options = context.Options;
+        var correlation = context.Properties.Items.TryGetValue(".xsrf", out var id) ? options.CorrelationCookie.Name + id : null;
+        var nonce = context.ProtocolMessage.Nonce;
+        // The nonce cookie's name seals the nonce afresh each time, so it's told by what it opens to.
+        bool Ours(string name) => name == correlation
+            || (nonce is not null && name.StartsWith(options.NonceCookie.Name!, StringComparison.Ordinal)
+                && Opened(options.StringDataFormat, name[options.NonceCookie.Name!.Length..]) == nonce);
+        var response = context.HttpContext.Response.Headers;
+        response.SetCookie = new([.. response.SetCookie.Where(c => c is not null
+            && !(Microsoft.Net.Http.Headers.SetCookieHeaderValue.TryParse(c, out var set) && set.Name.Value is { } name && Ours(name)))]);
+    }
+
+    private static string? Opened(ISecureDataFormat<string> format, string sealedNonce)
+    {
+        try
+        {
+            return format.Unprotect(sealedNonce);
+        }
+        catch (System.Security.Cryptography.CryptographicException)
+        {
+            return null;
+        }
     }
 
     /// <summary>The challenge, when the session is a guest, or a sign-in carrying one is still to be answered: bound to it.</summary>

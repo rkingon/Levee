@@ -18,7 +18,7 @@ public sealed partial class OperationGenerator
 
     private static readonly Regex SectionPath = new("^[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)*(?::[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)*)*$", RegexOptions.CultureInvariant);
 
-    private sealed record SettingsModel(INamedTypeSymbol Type, string Section, List<SettingModel> Members, INamedTypeSymbol? Adapter);
+    private sealed record SettingsModel(INamedTypeSymbol Type, string Section, List<SettingModel> Members, INamedTypeSymbol? Adapter, INamedTypeSymbol? KeyOf);
 
     private sealed record SettingModel(IParameterSymbol Parameter, ITypeSymbol Converted, bool Required, bool Secret, string? Fallback);
 
@@ -38,6 +38,7 @@ public sealed partial class OperationGenerator
             }
             var section = attribute.ConstructorArguments.FirstOrDefault().Value as string ?? "";
             var adapter = attribute.NamedArguments.FirstOrDefault(a => a.Key == "Adapter").Value.Value as INamedTypeSymbol;
+            var keyOf = attribute.NamedArguments.FirstOrDefault(a => a.Key == "KeyOf").Value.Value as INamedTypeSymbol;
             void Report(string problem) => context.ReportDiagnostic(Diagnostic.Create(Descriptors.MalformedSettings, type.Locations.FirstOrDefault() ?? Location.None,
                 type.ToDisplayString(), problem));
             var shape = $"[Settings(\"{(SectionPath.IsMatch(section) ? section : "<YourSection>")}\")] internal sealed record {type.Name}(<YourSettings>)";
@@ -144,17 +145,39 @@ public sealed partial class OperationGenerator
                     + "that takes it (Adapter = typeof(<YourAdapter>)), whose port's setting decides whether the record is needed; leave Adapter out where it always is");
                 continue;
             }
-            found.Add(new SettingsModel(type, section, members, adapter));
-        }
-        foreach (var group in found.GroupBy(s => s.Section, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1))
-        {
-            foreach (var later in group.Skip(1))
+            if (keyOf is not null && !keyOf.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Levee.Http.ProviderAttribute"))
             {
-                context.ReportDiagnostic(Diagnostic.Create(Descriptors.MalformedSettings, later.Type.Locations.FirstOrDefault() ?? Location.None, later.Type.ToDisplayString(),
-                    $"its section, {later.Section}, is {group.First().Type.Name}'s too, so one key would be two records' to say. Fix: one record per section; give this one a section of its own"));
+                Report($"its KeyOf, {keyOf.Name}, isn't a typed provider client, so no provider's sends carry it. Fix: name the provider whose key it is, "
+                    + "KeyOf = typeof(<YourProviderApi>), the class marked [Provider(\"<your_provider>\")]; leave KeyOf out where it isn't a vendor's key");
+                continue;
+            }
+            found.Add(new SettingsModel(type, section, members, adapter, keyOf));
+        }
+        var kept = new List<SettingsModel>();
+        foreach (var group in found.GroupBy(s => s.Section, StringComparer.OrdinalIgnoreCase))
+        {
+            foreach (var record in group)
+            {
+                // A provider's key shares its section with the provider's other settings, so its key stays where a deployment sets
+                // it: one ordinary record and one key record per provider, no key both's.
+                var before = kept.Where(k => string.Equals(k.Section, record.Section, StringComparison.OrdinalIgnoreCase)).ToList();
+                var shared = before.Count == 0 ? null
+                    : before.Count == 1 && (before[0].KeyOf is null) != (record.KeyOf is null) ? before[0].Members.Select(m => m.Parameter.Name)
+                        .FirstOrDefault(n => record.Members.Any(m => string.Equals(m.Parameter.Name, n, StringComparison.OrdinalIgnoreCase))) is { } both
+                        ? $"its section, {record.Section}, is {before[0].Type.Name}'s too, and so is its key {record.Section}:{both}: one key would be two records' to say. "
+                            + "Fix: the key in one of them, its own"
+                        : null
+                    : $"its section, {record.Section}, is {before[0].Type.Name}'s too, so one key would be two records' to say. Fix: one record per section; give this one a "
+                        + "section of its own (a provider's key, KeyOf = typeof(<YourProviderApi>), shares its provider's settings' section)";
+                if (shared is not null)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Descriptors.MalformedSettings, record.Type.Locations.FirstOrDefault() ?? Location.None, record.Type.ToDisplayString(), shared));
+                    continue;
+                }
+                kept.Add(record);
             }
         }
-        return [.. found.GroupBy(s => s.Section, StringComparer.OrdinalIgnoreCase).Select(g => g.First())];
+        return kept;
     }
 
     /// <summary>What one setting's text converts to, as <c>BoundSettings</c> converts it.</summary>
@@ -209,8 +232,9 @@ public sealed partial class OperationGenerator
             var make = string.Join(", ", s.Members.Select((m, at) => $"({m.Parameter.Type.ToDisplayString(Argument)})v[{at}]{(m.Parameter.Type.NullableAnnotation == NullableAnnotation.Annotated || m.Parameter.Type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T ? "" : "!")}"));
             var conditions = s.Adapter is null ? [] : adapters.Where(a => SymbolEqualityComparer.Default.Equals(a.Adapter, s.Adapter)).Select(Chooses).ToList();
             var chosen = conditions.Count > 0 && conditions.All(c => c is not null) ? $", chosen: {string.Join(" || ", conditions)}" : "";
+            var keyOf = s.KeyOf is { } provider ? $" {{ KeyOf = typeof({provider.ToDisplayString(Global)}) }}" : "";
             source.AppendLine($"                new global::Levee.SettingsRecord(typeof({type}), {Literal(s.Section)}, new global::Levee.Setting[] {{ {members} }}, "
-                + $"static v => new {type}({make}){chosen}){(i == settings.Count - 1 ? ");" : ",")}");
+                + $"static v => new {type}({make}){chosen}){keyOf}{(i == settings.Count - 1 ? ");" : ",")}");
         }
     }
 
