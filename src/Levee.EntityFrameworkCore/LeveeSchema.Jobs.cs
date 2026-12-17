@@ -2,6 +2,12 @@ namespace Levee.EntityFrameworkCore;
 
 public static partial class LeveeSchema
 {
+    /// <summary>
+    /// The advisory lock (with a job's table and id) an end Oxbow decided is recorded under, and staff's retry of that job
+    /// takes after its row: OxbowSql's retry names the same number.
+    /// </summary>
+    internal const int JobEndLock = 1818588776;
+
     /// <summary>Each job's end, for a job whose operation declares a discard: its success, or its discard pending, delivered or refused.</summary>
     internal const string JobEndTable = "levee_job_end";
 
@@ -141,10 +147,12 @@ public static partial class LeveeSchema
                   return;
                 end if;
                 perform {{schema}}.levee_job_end_hold_of(p_jobs);
-                -- Under a share of the job's row, held until the end commits: staff's retry, which locks it to run the job again,
-                -- either waits for this end and finds it decided, or goes first and leaves this one a job no longer ended.
+                -- Under the job's end lock, held until the end commits: staff's retry, which takes it to run the job again, either
+                -- waits for this end and finds it decided, or goes first and leaves this one a job no longer ended. Never the
+                -- job's row, which Oxbow's completer may hold as it waits on the hook deciding this.
+                perform pg_advisory_xact_lock({{JobEndLock}}, hashtext(p_jobs::oid::text || '/' || p_job));
                 execute format('select state::text in (''cancelled'', ''discarded'') and public.levee_oxbow_runs_as(kind, '
-                  || 'public.levee_oxbow_caller(kind, args, metadata), false) from %s where id = $1 for share', p_jobs) into v_final using p_job;
+                  || 'public.levee_oxbow_caller(kind, args, metadata), false) from %s where id = $1', p_jobs) into v_final using p_job;
                 if not coalesce(v_final, false) then
                   raise exception 'Job % isn''t one of this caller''s Oxbow ended: its end is its run''s', p_job using errcode = 'LVJ01';
                 end if;
@@ -256,9 +264,10 @@ public static partial class LeveeSchema
                     raise exception 'Job %''s attempt from % is no longer the one running', p_job, p_attempted using errcode = 'LVJ01';
                   end if;
                 elsif exists (select 1 from {{schema}}.levee_process_job_table t where t.job_table = p_jobs) then
-                  -- An end Oxbow decided, under a share of the job's row as levee_job_end_held takes it: staff's retry either
-                  -- waits for this end, or has run the job again, which its run decides.
-                  execute format('select state::text from %s where id = $1 for share', p_jobs) into v_state using p_job;
+                  -- An end Oxbow decided, under the job's end lock as levee_job_end_held takes it: staff's retry either waits for
+                  -- this end, or has run the job again, which its run decides.
+                  perform pg_advisory_xact_lock({{JobEndLock}}, hashtext(p_jobs::oid::text || '/' || p_job));
+                  execute format('select state::text from %s where id = $1', p_jobs) into v_state using p_job;
                 end if;
                 update {{schema}}.{{JobEndTable}} e set state = 'discard_refused', refused = p_refused, settled_at = clock_timestamp()
                   where e.job_table = p_jobs and e.job_id = p_job and e.state = 'pending_discard';

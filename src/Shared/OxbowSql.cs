@@ -369,6 +369,9 @@ internal static class OxbowSql
         """);
 
     /// <summary>The kinds an operation's or a process's job of Levee's is queued as: what staff retry and cancel, and nothing else.</summary>
+    /// <summary>LeveeSchema.JobEndLock's number, which this file can't reach where it's compiled into the tool.</summary>
+    private const int JobEndLock = 1818588776;
+
     internal const string LeveeKinds = "'levee_operation', 'levee_operation_sealed', 'levee_process', 'levee_process_sealed'";
 
     /// <summary>
@@ -435,7 +438,7 @@ internal static class OxbowSql
 
         -- Run again what didn't finish, as Oxbow's own retry writes it, its row otherwise whole: who enqueued it, where it was
         -- authorized, its attempts and their errors. Only the execution staff saw (its attempted_at, none for a job never
-        -- fetched), under the row's lock a fetch skips and the abandonment's end decision waits on. Never one that ran to its end,
+        -- fetched), under the row's lock a fetch skips, then the job's end lock the abandonment's end decision waits on. Never one that ran to its end,
         -- one whose end Levee decided (a success committed before Oxbow knew, a discard), nor one whose discard a run would only
         -- decide again.
         create or replace function public.levee_{{prefix}}admin_retry(p_job bigint, p_attempted timestamptz) returns text
@@ -453,6 +456,8 @@ internal static class OxbowSql
             if j.attempted_at is distinct from p_attempted then
               return 'moved';
             end if;
+            -- After the row, as an end Oxbow decided takes it alone (LeveeSchema.JobEndLock): whichever is first, the other sees it.
+            perform pg_advisory_xact_lock({{JobEndLock}}, hashtext(('public.{{prefix}}job'::regclass)::oid::text || '/' || p_job));
             if j.state = 'running' then
               return 'running';
             end if;
