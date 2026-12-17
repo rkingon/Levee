@@ -138,11 +138,12 @@ one, with what a Host calls of it, as their packages declare them:
 <!-- generated: modules -->
 | Module | Its schema | Its Host side | Activated with | Mapped with |
 |---|---|---|---|---|
-| `Levee.ApiAccess` | 2 | `Levee.ApiAccess.Host` | `AddLeveeApiKeys` on `AuthenticationBuilder` | · |
+| `Levee.ApiAccess` | 3 | `Levee.ApiAccess.Host` | `AddLeveeApiKeys` on `AuthenticationBuilder` | · |
 | `Levee.Events` | 1 | · | · | · |
 | `Levee.Identity` | 1 | `Levee.Identity.Host` | `AddLeveeIdentity` on `IServiceCollection` | `MapLeveeIdentity` on `IEndpointRouteBuilder` |
 | `Levee.Inbound` | 2 | `Levee.Inbound.Host` | · | `MapLeveeWebhook<TSource>` on `IEndpointRouteBuilder` |
-| `Levee.Invitations` | 2 | · | · | · |
+| `Levee.Invitations` | 3 | · | · | · |
+| `Levee.Organizations` | none | · | · | · |
 | `Levee.Plans` | 1 | · | · | · |
 | `Levee.Webhooks` | 2 | · | · | · |
 <!-- end-generated -->

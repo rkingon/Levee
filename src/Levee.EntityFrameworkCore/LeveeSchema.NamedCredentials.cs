@@ -264,7 +264,7 @@ public static partial class LeveeSchema
             """;
 
     /// <summary>What raises a request asked again for another credential, classified as <see cref="LeveeErrors.IdempotencyMismatch"/>.</summary>
-    internal const string ReceiptMismatchState = "LVC01";
+    internal const string ReceiptMismatchState = "LV010";
 
     /// <summary>The functions the runtime role names a credential's target, and takes a receipt, through (API access' version 3).</summary>
     internal static string[] NamedCredentialFunctions(string schema) =>
