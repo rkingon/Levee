@@ -50,7 +50,7 @@ public sealed class PlansTests
     {
         var window = TimeSpan.FromHours(1);
         await using var source = NpgsqlDataSource.Create(postgres.App);
-        await using var read = source.CreateCommand("select (extract(epoch from clock_timestamp()) * 1000)::int8 % $1");
+        await using var read = source.CreateCommand("select floor(extract(epoch from clock_timestamp()) * 1000)::int8 % $1");
         read.Parameters.AddWithValue((long)window.TotalMilliseconds);
         TimeSpan left;
         while ((left = window - TimeSpan.FromMilliseconds((long)(await read.ExecuteScalarAsync(Ct))!)) < TimeSpan.FromMinutes(1))
