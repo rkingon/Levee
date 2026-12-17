@@ -41,7 +41,8 @@ public sealed partial class HostConsentTests : IAsyncDisposable
     /// </summary>
     private async Task<HttpClient> HostAsync(bool components = true, Action<IEndpointRouteBuilder>? map = null)
     {
-        var builder = WebApplication.CreateBuilder();
+        // Development, so a scoped service read from the root provider is refused as an app's Development start refuses it.
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
         builder.WebHost.UseTestServer();
         builder.Services.AddAntiforgery();
         if (components)

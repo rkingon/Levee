@@ -87,6 +87,7 @@ public sealed class OAuthConsentTests(PostgresFixture postgres) : IClassFixture<
         }
         // The browser's own session: what a Host with Identity's pages signs a person in with, never a bearer token.
         builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie();
+        builder.Services.AddAuthorization();
         builder.Services.AddKeyedSingleton<HttpMessageHandler>(GrantTransport.FakeKey("consent_drive_authorization_code"), _tokens);
         builder.Services.AddSingleton(new ConsentDriveSettings(new Uri("https://auth.drive.test/oauth/authorize"), new Uri("https://auth.drive.test/oauth/token")));
         builder.Services.AddLeveeProvider<ConsentDriveApi>(http => http.BaseAddress = new Uri("https://drive.test/"), o => o.RetryDelay = TimeSpan.Zero)
@@ -95,6 +96,7 @@ public sealed class OAuthConsentTests(PostgresFixture postgres) : IClassFixture<
                 o => o.Scope = "files.read");
         var app = _app = builder.Build();
         app.UseAuthentication();
+        app.UseAuthorization();
         app.MapGet("/sign-in/{subject}", async (string subject, HttpContext http) =>
         {
             await http.SignInAsync(new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", subject), new Claim("tenant", _tenant)], "session")));

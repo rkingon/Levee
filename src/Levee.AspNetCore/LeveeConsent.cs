@@ -106,7 +106,7 @@ public sealed class LeveeConsentBuilder : IEndpointConventionBuilder
     public LeveeConsentBuilder Form<TPage>([StringSyntax("Route")] string path, Delegate begin) where TPage : LeveePage<ConsentFormState>
     {
         // An app's own page is a component, rendered as an endpoint's result is.
-        if (_endpoints.ServiceProvider.GetService<IRazorComponentEndpointInvoker>() is null)
+        if (_endpoints.ServiceProvider.GetService<IServiceProviderIsService>()?.IsService(typeof(IRazorComponentEndpointInvoker)) != true)
         {
             throw new InvalidOperationException(HostConsentChecks.NoComponents.Format(path, typeof(TPage).Name));
         }
@@ -133,24 +133,24 @@ internal static class HostConsentChecks
 
     public static readonly StartupCheck BeginNotAConsent = new(Area,
         "The consent's begin at {0} returns {1}, and a begin answers the operation that begins the consent, which Levee sends as the browser's session. "
-        + "Fix: return the connect operation from what the route binds, app.MapLeveeConsent<<YourFormPage>>(\"{0}\", (string <yourKey>) => new <YourConnect>(<yourKey>), "
+        + "Fix: return the connect operation from what the route binds, your page's type in place of <YourFormPage>: app.MapLeveeConsent<<YourFormPage>>(\"{0}\", (string <yourKey>) => new <YourConnect>(<yourKey>), "
         + "\"<your-callback>\", callback => new <YourFinish>(callback), LeveeIdentitySession.Scheme, LeveeSignIn.Principal), its operation answering OAuthConsentRequest.");
 
     public static readonly StartupCheck NoAntiforgery = new(Area,
         "A consent's callback is mapped at {0}, and its begin is a form's POST checked by antiforgery, which isn't registered here. "
-        + "Fix: register it where the Host composes, services.AddAntiforgery(), or name its pages, services.AddLeveeHostPages(o => o.ConsentRefused<<YourConsentRefusedPage>>()), which composes it.");
+        + "Fix: register it where the Host composes, services.AddAntiforgery(), or name its pages, your page's type in place of <YourConsentRefusedPage>: services.AddLeveeHostPages(o => o.ConsentRefused<<YourConsentRefusedPage>>()), which composes it.");
 
     public static readonly StartupCheck NoComponents = new(Area,
         "The consent's form at {0} is the app's page, {1}, a component, and this Host renders no Razor components. "
-        + "Fix: name its pages where the Host composes, services.AddLeveeHostPages(o => o.ConsentRefused<<YourConsentRefusedPage>>()), which composes them.");
+        + "Fix: name its pages where the Host composes, your page's type in place of <YourConsentRefusedPage>: services.AddLeveeHostPages(o => o.ConsentRefused<<YourConsentRefusedPage>>()), which composes them.");
 
     public static readonly StartupCheck CallbackNotLiteral = new(Area,
         "A consent's callback is mapped at {0}, which isn't a literal path, and the begin holds the vendor's redirect URI to the very path its callback answers. "
-        + "Fix: one literal path for each provider's callback, under a literal prefix, the path its redirect URI names, app.MapLeveeConsent<<YourFormPage>>(\"<your-form-path>\", "
+        + "Fix: one literal path for each provider's callback, under a literal prefix, the path its redirect URI names, your page's type in place of <YourFormPage>: app.MapLeveeConsent<<YourFormPage>>(\"<your-form-path>\", "
         + "(string <yourKey>) => new <YourConnect>(<yourKey>), \"/<your-provider>/callback\", callback => new <YourFinish>(callback), LeveeIdentitySession.Scheme, LeveeSignIn.Principal).");
 
     public static readonly StartupCheck CallbackTwice = new(Area,
         "Two consents map their callback at {0}, so the vendor's return would reach one of them, or neither. "
-        + "Fix: one MapLeveeConsent for each callback, every other form that begins it added to it, app.MapLeveeConsent<<YourFormPage>>(\"<your-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>), \"{0}\", callback => new <YourFinish>(callback), LeveeIdentitySession.Scheme, LeveeSignIn.Principal)"
+        + "Fix: one MapLeveeConsent for each callback, every other form that begins it added to it, your page's type in place of <YourFormPage> and the other's in place of <YourOtherFormPage>: app.MapLeveeConsent<<YourFormPage>>(\"<your-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>), \"{0}\", callback => new <YourFinish>(callback), LeveeIdentitySession.Scheme, LeveeSignIn.Principal)"
         + ".Form<<YourOtherFormPage>>(\"<your-other-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>)).");
 }

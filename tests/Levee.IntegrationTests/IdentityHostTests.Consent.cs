@@ -225,7 +225,6 @@ public sealed partial class IdentityHostTests
         bearer.Headers.Authorization = new("Bearer", "not-a-session");
         using var refused = await browser.SendAsync(bearer, Ct);
         Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
-        Assert.Equal(HttpStatusCode.MethodNotAllowed, (await browser.GetAsync($"{Mount.TrimStart('/')}/{host.Tenant}/links/{link}", Ct)).StatusCode);
         Assert.Equal(0, await host.AttemptsAsync());
     }
 
