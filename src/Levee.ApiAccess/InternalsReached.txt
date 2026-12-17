@@ -21,7 +21,15 @@ Levee.CredentialLeads.Same(Levee.CredentialLeads)
 Levee.CredentialLimits
 Levee.CredentialLimits.BoundTo(Levee.Principal)
 Levee.CredentialLimits.Issuable(System.Collections.Generic.IReadOnlyCollection<string>, Levee.OperationContext, Levee.OperationCatalog, Levee.LeveeOptions, string)
-Levee.CredentialLimits.Of(Levee.Principal)
+Levee.CredentialReceipt
+Levee.CredentialReceipt.Access
+Levee.CredentialReceipt.Client
+Levee.CredentialReceipt.CredentialReceipt(System.Guid, Levee.ReceiptKind, Levee.CredentialTarget, System.Collections.Generic.IReadOnlyList<string>, System.DateTimeOffset?, System.DateTimeOffset)
+Levee.CredentialReceipt.ExpiresAt
+Levee.CredentialReceipt.Id
+Levee.CredentialReceipt.Kind
+Levee.CredentialReceipt.RedeemBy
+Levee.CredentialReceipt.Target
 Levee.CredentialTargetChecks
 Levee.CredentialTargetChecks.OutsidePlatform
 Levee.CurrentOperation
@@ -46,6 +54,10 @@ Levee.LeveeOptions.Leads
 Levee.OperationContext.DeclaresWrite
 Levee.OperationContext.ReadsBeyondEveryPartition()
 Levee.OperationDescriptor.Cached
+Levee.ReceiptKind
+Levee.ReceiptKind.ApiKey
+Levee.ReceiptKind.RegisteredClient
+Levee.ReceiptKind.operator ==(Levee.ReceiptKind, Levee.ReceiptKind)
 Levee.RedeemedCredential
 Levee.RedeemedCredential.Id
 Levee.RedeemedCredential.Kind
@@ -55,8 +67,6 @@ Levee.RedeemedCredential.Secret
 Levee.RunTimeCheck
 Levee.RunTimeCheck.Format(params object[])
 Levee.RunTimeCheck.RunTimeCheck(string, string)
-Levee.StaffCallers
-Levee.StaffCallers.Are(Levee.Principal)
 Levee.StaffConsent
 Levee.StaffConsent.Client
 Levee.StaffConsent.Consent
@@ -65,6 +75,7 @@ Levee.StaffConsent.Resource
 Levee.StaffConsent.StaffConsent(string, System.Guid, string, string)
 Levee.StaffDelegation
 Levee.StaffDelegation.Of(Levee.Principal)
+Levee.StaffSignedIn
 Levee.StartupCheck.Format(params object[])
 Levee.StoredApiKey
 Levee.StoredApiKey.StoredApiKey(System.Guid, byte[], string, string[], System.DateTimeOffset?, string)

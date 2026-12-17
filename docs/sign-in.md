@@ -2488,18 +2488,21 @@ asked for, a client they connected or a session of their own, on the provider's 
 (`/Identity/Account/Approvals`, moved by `o.Paths.Pages.Approvals`, the app's own page by `o.Pages.Approvals<T>()`).
 
 - **Refused, then kept for them.** The first call is refused `approval.required`, nothing done, its message carrying the
-  receipt; the call is kept in the app's database for the staff member who asked (their subject, and the client and
+  receipt (a caller who isn't staff, where the app opened the operation beyond staff, is refused with no receipt, nothing
+  kept: no one approves it); the call is kept in the app's database for the staff member who asked (their subject, and the client and
   connection where one of theirs asked), its operation, where it runs and its whole input. The same call again answers the
   same receipt while it waits.
-- **Approved by them alone, freshly signed in.** The page lists what's waiting for whoever is signed in, each by its
-  operation and summary, where it runs, the client that asked and its whole input, read from what was kept, never from the
-  client; it shows nothing to anyone else, and approves only for someone signed in on the provider's pages within the last
-  minutes (otherwise it asks them to sign in again) who is staff under a live grant.
+- **Shown and approved by them alone, freshly signed in.** The page lists what's waiting for whoever is signed in, each by
+  its operation and summary, where it runs, the client that asked and its whole input, read from what was kept, never from
+  the client; it shows nothing to anyone else, and shows or approves anything only for someone signed in on the provider's
+  pages within the last minutes, their account still able to sign in, who is staff under a live grant (otherwise it asks
+  them to sign in again), as the Credentials page holds its person.
 - **Spent once, by that very call.** Sent again unchanged (its input to the exact value of every number) by the same
   staff member, through the same connection and grant where a client of theirs asked, or from any session of their own
   where they asked themselves, the call spends the approval in its own transaction and runs: a call that fails rolls the
   approval back for its retry, two at once spend it once, a call with any other input asks for an approval of its own, and
-  a connection revoked, or a grant ended, since spends nothing. An approval lasts a quarter of an hour from its asking.
+  a connection revoked, or a grant ended, since spends nothing. The grant is held to the call's commit: a revocation sent as
+  it runs commits after its write. An approval lasts a quarter of an hour from its asking.
 
 **Held:** a destructive call runs only through an approval of that call, spent in its transaction; an approval is given only
 by the staff member it was asked of, signed in afresh, under a live grant. **You decide:** which operations are
@@ -2512,8 +2515,10 @@ staff member who asked takes it on the provider's Credentials page (`/Identity/A
 `o.Paths.Pages.Credentials`, the app's own page by `o.Pages.Credentials<T>()`), and its secret is shown on that answer
 alone, kept nowhere, never to the client ([Credentials: asked by the model, taken by the person](admin.md#credentials-asked-by-the-model-taken-by-the-person)).
 The page lists only what's waiting for whoever is signed in (what it is, where it's bound, its words, the client that
-asked), and takes or declines one only for someone signed in on the provider's pages within the last minutes who is staff
-under a live grant; one a connection asked for is taken only while that connection still stands.
+asked), and takes or declines one only for someone signed in on the provider's pages within the last minutes, their account
+still able to sign in, who is staff under a live grant; one a connection asked for is taken only while that connection
+still stands. Levee's receipts answer that page alone: app code sending `levee.credentials.redeem` in-process, as any staff
+principal of its own, takes nothing.
 
 **Held:** a credential's secret reaches only the staff member who asked, freshly signed in, once. **You decide:** the
 Credentials page's look and path.

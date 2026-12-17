@@ -20,10 +20,10 @@ public sealed partial class ParentAdministrationTests
 
         public Task<bool> ConsumeAsync(ApprovalAsked asked, CancellationToken ct) => Task.FromResult(Approved.TryRemove(asked.Hash, out _));
 
-        public Task<string> PendingAsync(ApprovalAsked asked, CancellationToken ct)
+        public Task<string?> PendingAsync(ApprovalAsked asked, CancellationToken ct)
         {
             Asked[asked.Input] = asked.Hash;
-            return Task.FromResult(asked.Hash);
+            return Task.FromResult<string?>(asked.Hash);
         }
     }
 

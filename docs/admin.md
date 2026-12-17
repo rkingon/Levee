@@ -166,12 +166,14 @@ does.
   the dispatcher runs it only for the app's staff record or a staff person's connection, whatever the policy grants
   (`access.staff_only`), unless the app opens one with `o.BeyondStaff<TOperation>()`. An app's own operation or word can't
   take a `levee.` name ([LEVEE261](rules.md#levee261-levees-own-operations-are-named-for-levee)).
-- **A person approves what can't be taken back**, each call by its whole input (`approval.required`).
+- **A person approves what can't be taken back**, each call by its whole input (`approval.required`). A caller no one approves
+  for (one that isn't staff, where the app opened the operation beyond staff) is refused with no receipt: nothing is kept.
 - **A connection's words are its ceiling.** A staff person's connection runs only the words they consented to, and grants,
   invites or founds no role, and asks for no credential, beyond them (`access.beyond_issuer`).
 - **A secret only the person sees.** No credential exists before its receipt is redeemed; the redemption is sent in-process
-  by the Host's page as the staff person who asked, signed in, never by a client (`levee.credentials.*` are internal, never
-  at `/ops` or over MCP), and a key or client is never issued a `levee.` word (`access.reserved`).
+  by the Host's Credentials page alone, as the staff person who asked, freshly signed in under a live grant: no client, and no
+  other caller app code sends it as, staff included, sees, takes or declines a receipt (`levee.credentials.*` are internal,
+  never at `/ops` or over MCP), and a key or client is never issued a `levee.` word (`access.reserved`).
 - **What the database refuses.** The directory, receipts and named credentials reach the tables through Levee's functions
   alone, refused outside the platform's transaction and a change in a read; the queue's, deliveries' and drains' admin
   functions refuse any transaction but the platform's that Levee's own port marks for its one call. The app's SQL calls none
