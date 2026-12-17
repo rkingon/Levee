@@ -30,34 +30,26 @@ internal sealed class NotesNowHandler(INoteFeed feed) : IOperationHandler<NotesN
 // begin-snippet: resumable-handler
 internal sealed class FollowNotesHandler(IChangeSignals signals, Dispatcher dispatcher) : IResumableSubscriptionHandler<FollowNotes, NoteView>
 {
-    // Watched before the feed is read, so a note committed between the read and the first signal is still heard.
-    public async IAsyncEnumerable<Resumable<NoteView>> SubscribeAsync(FollowNotes follow, SubscriptionContext context, [EnumeratorCancellation] CancellationToken ct)
-    {
-        var changes = await signals.WatchAsync("notes.changed", ct);
-        await foreach (var each in FollowAsync(follow, changes, FeedCursor.Start, context, ct))
-        {
-            yield return each;
-        }
-    }
+    public IAsyncEnumerable<Resumable<NoteView>> SubscribeAsync(FollowNotes follow, SubscriptionContext context, CancellationToken ct) =>
+        FollowAsync(follow, FeedCursor.Start, context, ct);
 
-    public async Task<IAsyncEnumerable<Resumable<NoteView>>?> ResumeAsync(FollowNotes follow, string after, SubscriptionContext context, CancellationToken ct)
-    {
-        var changes = await signals.WatchAsync("notes.changed", ct);
-        return after.StartsWith(Prefix, StringComparison.Ordinal) && FeedCursor.TryParse(after[Prefix.Length..], out var cursor)
-            ? FollowAsync(follow, changes, cursor, context, ct)
-            : null;
-    }
+    public Task<IAsyncEnumerable<Resumable<NoteView>>?> ResumeAsync(FollowNotes follow, string after, SubscriptionContext context, CancellationToken ct) =>
+        Task.FromResult(after.StartsWith(Prefix, StringComparison.Ordinal) && FeedCursor.TryParse(after[Prefix.Length..], out var cursor)
+            ? FollowAsync(follow, cursor, context, ct)
+            : null);
 
     // A position is never empty, the feed's start included: an empty one is none.
     private const string Prefix = "notes:";
 
     // Every page past the cursor, each followed by the cursor past it; then again on each signal, and soon while a page says
     // rows are held back behind an older transaction, which commits with no signal of its own.
-    private async IAsyncEnumerable<Resumable<NoteView>> FollowAsync(FollowNotes follow, IAsyncEnumerable<ChangeSignal> changes, FeedCursor at,
-        SubscriptionContext context, [EnumeratorCancellation] CancellationToken ct)
+    private async IAsyncEnumerable<Resumable<NoteView>> FollowAsync(FollowNotes follow, FeedCursor at, SubscriptionContext context,
+        [EnumeratorCancellation] CancellationToken ct)
     {
-        // Its own token, so a read of the watch still waiting as the reader stops is ended before the watch is let go.
+        // Its own token: a watch is held from when it's asked for, so it's let go as the reader stops, read or not, and a read
+        // of it still waiting ends first. Watched before the feed is read, so a note committed between is still heard.
         using var reading = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var changes = await signals.WatchAsync("notes.changed", reading.Token);
         await using var signalled = changes.GetAsyncEnumerator(reading.Token);
         Task<bool>? next = null;
         try

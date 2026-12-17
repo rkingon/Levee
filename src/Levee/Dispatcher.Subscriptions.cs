@@ -71,7 +71,7 @@ public sealed partial class Dispatcher
             View = view.Value,
             // As it was received, never read and written again: a converter that writes something new each time can't make
             // the same stream another.
-            Input = input.ValueKind == JsonValueKind.Undefined ? "" : Convert.ToHexString(Hash(scoped.Value, input)),
+            Input = Convert.ToHexString(Hash(scoped.Value, input)),
         };
     }
 

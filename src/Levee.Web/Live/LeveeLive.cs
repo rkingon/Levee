@@ -239,6 +239,15 @@ public static class LeveeLive
                 {
                     pushUntil = due;
                 }
+                // A push or a signal pending already is sent once, its last, as the burst would send it: what's held stays one
+                // per region however many changes come before it goes. Sent for whatever the page showed if either is.
+                var made = pending.Event;
+                if (made.Kind != LiveEventKind.Html
+                    && batch.FindIndex(p => p.Event.Kind == made.Kind && p.Event.Event.Name == made.Event.Name && p.Event.Fragment.Path == made.Fragment.Path) is >= 0 and var at)
+                {
+                    batch[at] = pending with { Showed = batch[at].Showed is null ? null : pending.Showed };
+                    return;
+                }
                 batch.Add(pending);
             }
             var caughtUp = onChange is null;

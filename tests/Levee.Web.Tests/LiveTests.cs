@@ -209,10 +209,48 @@ public sealed class LiveTests
     [Fact]
     public async Task A_resumed_stream_with_nothing_since_signals_its_fetching_regions_once_at_the_position_the_browser_holds()
     {
-        var (body, _) = await ResumableStream("event: resumed\ndata: resumed\n\n" + Following,
-            client => client.Live(new WatchNotes("acme"), LiveEvent.Changed(Notes)), r => r.Headers["Last-Event-ID"] = "P0");
+        // The platform's stream held open once it's resumed, with nothing more to say.
+        var held = new System.IO.Pipelines.Pipe();
+        await held.Writer.WriteAsync(System.Text.Encoding.UTF8.GetBytes("event: resumed\ndata: resumed\n\n" + Following), TestContext.Current.CancellationToken);
+        var platform = new FakePlatform(r =>
+        {
+            var answer = new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StreamContent(held.Reader.AsStream()) { Headers = { ContentType = new("text/event-stream") } } };
+            answer.Headers.Add("Levee-Resumes", "1");
+            return answer;
+        });
+        var client = platform.Client(LeveeCatalog.Catalog);
+        var http = Http.Context(services: s => s.AddSingleton(client));
+        http.Request.QueryString = new QueryString("?levee-resumes=1");
+        http.Request.Headers["Last-Event-ID"] = "P0";
+        var body = new Heard("event: levee/run");
+        http.Response.Body = body;
+        using var ended = new CancellationTokenSource();
+        http.RequestAborted = ended.Token;
 
-        Assert.Matches("event: levee/run\ndata: \\[\\{\"event\":\"notes\",\"data\":\"notes\"\\}\\]\nid: P0\n", body);
+        var streaming = client.Live(new WatchNotes("acme"), LiveEvent.Changed(Notes)).ExecuteAsync(http);
+        await body.Written.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await ended.CancelAsync();
+        await held.Writer.CompleteAsync();
+        await streaming;
+
+        var runs = Regex.Matches(Http.Body(http), "event: levee/run\ndata: (.*)\nid: (.*)\n");
+        var run = Assert.Single(runs);
+        Assert.Equal(("""[{"event":"notes","data":"notes"}]""", "P0"), (run.Groups[1].Value, run.Groups[2].Value));
+    }
+
+    [Fact]
+    public async Task A_resumable_run_whose_rendered_push_is_past_its_bound_goes_with_no_position()
+    {
+        var large = $$"""[{"id":"5f0c3f4e-58b4-4e2c-9e8a-2f6f9c1b8a10","text":"{{new string('x', 300 * 1024)}}","createdAt":"2026-11-29T09:00:00Z"}]""";
+        var platform = new FakePlatform(r => r.RequestUri!.AbsolutePath.EndsWith("/events", StringComparison.Ordinal) ? Resumable(Note("1") + Position0 + Following) : FakePlatform.Json(large));
+        var client = platform.Client(LeveeCatalog.Catalog);
+        var http = Http.Context(services: s => s.AddSingleton(client));
+        http.Request.QueryString = new QueryString("?levee-resumes=1");
+
+        await client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)).ExecuteAsync(http);
+
+        var run = Assert.Single(Regex.Matches(Http.Body(http), "event: levee/run\ndata: .*\nid: (.*)\n"));
+        Assert.Equal("levee", run.Groups[1].Value);
     }
 
     [Fact]

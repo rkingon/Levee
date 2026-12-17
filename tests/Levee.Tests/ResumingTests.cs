@@ -93,6 +93,9 @@ public sealed partial class ResumingTests : IAsyncDisposable
         return (said, response);
     }
 
+    /// <summary>The code of the problem a stream's last data line holds.</summary>
+    private static string? Code(string data) => System.Text.Json.JsonDocument.Parse(data["data: ".Length..]).RootElement.GetProperty("code").GetString();
+
     private static string? LastId(List<string> said) => said.LastOrDefault(l => l.StartsWith("id: ", StringComparison.Ordinal))?[4..];
 
     private static string[] Items(List<string> said) =>
@@ -330,7 +333,7 @@ public sealed partial class ResumingTests : IAsyncDisposable
         }, after: LastId(opened));
 
         Assert.Equal("event: error", replayed[^2]);
-        Assert.Contains("access.revoked", replayed[^1], StringComparison.Ordinal);
+        Assert.Equal("access.revoked", Code(replayed[^1]));
         Assert.True(Items(replayed).Length < 51);
     }
 
@@ -358,7 +361,7 @@ public sealed partial class ResumingTests : IAsyncDisposable
         var (again, _) = await ReadAsync(http, Positions(1), after: LastId(opened));
 
         Assert.Equal("event: error", replayed[^2]);
-        Assert.Contains("stream.view_changed", replayed[^1], StringComparison.Ordinal);
+        Assert.Equal(LeveeErrors.ViewChanged, Code(replayed[^1]));
         Assert.Equal("event: reset", again.First(l => l.StartsWith("event: ", StringComparison.Ordinal) && l != "event: keepalive"));
     }
 
