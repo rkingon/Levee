@@ -19,6 +19,10 @@ internal sealed class AcmeMailApi(ProviderClient<AcmeMailApi> acme)
 
 internal sealed record AcmeMessage(string Account, string Subject, string Text, string? To);
 
+// Acme Mail's key, its alone: Development captures every message, so a Host there starts without it.
+[Settings("AcmeMail", KeyOf = typeof(AcmeMailApi), Adapter = typeof(AcmeMailer))]
+internal sealed partial record AcmeMailKey([property: Secret] string Key);
+
 [Adapter("acme")]
 internal sealed class AcmeMailer(AcmeMailApi acme) : IMailer
 {
@@ -32,8 +36,12 @@ internal static class AcmeMailSetup
     [AdapterSetup]
     internal static void AddAcmeMail(IServiceCollection services, IConfiguration configuration)
     {
+        // begin-snippet: mail-key
+        // Its key on each send that reaches Acme Mail, none in Development, which captures every one.
         services.AddLeveeProvider<AcmeMailApi>(http => http.BaseAddress = new Uri(configuration["AcmeMail:Url"] ?? "https://mail.acme.example/"),
-            options => configuration.GetSection("AcmeMail:Calls").Bind(options));
+                options => configuration.GetSection("AcmeMail:Calls").Bind(options))
+            .AddLeveeKey(ProviderKey.Bearer<AcmeMailKey>(key => key.Key));
+        // end-snippet
         // begin-snippet: mail-capture
         // What the inbox shows of each message, read from the body the action sends; it reads no answer, so none is declared.
         services.AddLeveeDelivery<AcmeMailApi, AcmeMessage>(nameof(AcmeMailApi.SendAsync),

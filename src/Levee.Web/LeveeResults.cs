@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace Levee.Web;
 
@@ -15,7 +17,7 @@ namespace Levee.Web;
     Shape = "<HxForm Post=\"@SaveNote.For(Tenant)\"> to a post fragment; refused (ErrorKind.Validation, or return Refuse(\"text\", \"...\")), the form again under @if (Refused is not null), 422, errors beside fields (Refused.For(\"text\")). An app's endpoint: LeveeResults.Invalid<TForm>(...).",
     Index = "`<HxForm Post=\"@SaveNote.For(tenant)\">` to a post fragment answering the form again, 422",
     Doc = "docs/web.md#Failures and 422")]
-public static class LeveeResults
+public static partial class LeveeResults
 {
     /// <summary>
     /// <typeparamref name="TComponent"/> rendered alone (no layout), whole before it's sent: what htmx swaps. <paramref name="parameters"/>
@@ -60,8 +62,20 @@ public static class LeveeResults
         return result.Error is { Kind: ErrorKind.Validation } refused && invalid is not null ? invalid(refused) : Failure(result.Error!);
     }
 
-    private sealed class FailureResult(Error error, string? signIn) : IResult
+    private sealed partial class FailureResult(Error error, string? signIn) : IResult
     {
+        /// <summary>The page just reloaded for a refusal of no one: a refusal while it's held isn't reloaded again.</summary>
+        private const string Reloaded = "Reloaded";
+
+        /// <summary>Long enough to span a reload and the fragments it loads, short enough that a later refusal reloads again.</summary>
+        private static readonly TimeSpan ReloadedFor = TimeSpan.FromSeconds(10);
+
+        [LoggerMessage(LogLevel.Error, "The platform refused this web's caller ({Code}) again as the page loaded once more to refresh its sign-in, "
+            + "so it isn't loaded again: the platform doesn't accept what the web forwards, and no reload changes that. Fix: the web's "
+            + "LeveeClient calls the Host it signs in for (Levee:Platform), and that Host's bearer validation trusts the issuer the web signs "
+            + "in with (Identity:Authority) and the audience its tokens carry; Levee:Platform and the issuer may each be any origin.")]
+        private static partial void LogRefusedAgain(ILogger logger, string code);
+
         public async Task ExecuteAsync(HttpContext httpContext)
         {
             var response = httpContext.Response;
@@ -85,12 +99,41 @@ public static class LeveeResults
             {
                 response.HxRedirect($"{httpContext.Request.PathBase}{LeveeSignIn.SignInPathOf(httpContext.RequestServices)}?returnUrl={Uri.EscapeDataString(SessionGuard.Page(httpContext.Request))}");
             }
+            // Signed in, the reload is bounded: refused again as it loads, the platform refuses what the web forwards.
+            else if (error.Kind == ErrorKind.Unauthenticated && httpContext.User.SignedIn())
+            {
+                Reload(httpContext);
+            }
             else if (error.Kind == ErrorKind.Unauthenticated)
             {
                 response.HxRefresh();
             }
             response.ContentType = "application/problem+json";
             await JsonSerializer.SerializeAsync(response.Body, problem, LeveeJson.Options, httpContext.RequestAborted);
+        }
+
+        /// <summary>
+        /// The page loaded again, for its session's own sign-in to take over, once: refused again as it loads, the platform
+        /// refuses what the web forwards whoever is signed in, and every load would be refused, so it's shown and logged.
+        /// </summary>
+        private void Reload(HttpContext http)
+        {
+            var environment = http.RequestServices.GetService<IHostEnvironment>();
+            var marker = environment is null ? LeveeCookies.Name(Reloaded, "web") : LeveeCookies.Name(Reloaded, environment);
+            if (http.Request.Cookies.ContainsKey(marker))
+            {
+                if (http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger(typeof(LeveeResults)) is { } log)
+                {
+                    LogRefusedAgain(log, error.Code);
+                }
+                return;
+            }
+            http.Response.HxRefresh();
+            http.Response.Cookies.Append(marker, "1", new CookieOptions
+            {
+                HttpOnly = true, Secure = http.Request.IsHttps, SameSite = SameSiteMode.Lax, IsEssential = true, MaxAge = ReloadedFor,
+                Path = http.Request.PathBase.HasValue ? http.Request.PathBase.Value : "/",
+            });
         }
 
         // Development's sign-in and Levee.Identity's both answer where the web signs in, taking returnUrl; a public web maps neither.

@@ -53,7 +53,7 @@ internal static partial class GenerateAdapter
             "Microsoft.Extensions.DependencyInjection.ServiceCollection", "Microsoft.Extensions.DependencyInjection.ServiceProvider",
             "Microsoft.Extensions.Configuration.IConfiguration", "Microsoft.Extensions.Configuration.ConfigurationBuilder", "Levee.Testing.VendorWire",
             "Levee.Testing.BilledSendRecorder", "Levee.SendIdAttribute", "Levee.Landing", "Levee.Testing.OnceRecorder", "Levee.Testing.AdapterOperation", "System.Guid",
-            "Levee.Http.StandInAttribute", "Levee.Http.StandInAnswer", "Levee.Http.StandInRequest", "Levee.Http.Vendor",
+            "Levee.Http.StandInAttribute", "Levee.Http.StandInAnswer", "Levee.Http.StandInRequest", "Levee.Http.Vendor", "Levee.Http.ProviderKey",
         ];
 
         /// <summary>A type of <see cref="Named"/> as the files write it: by its simple name (an attribute's without its suffix), unless it's shadowed.</summary>
@@ -112,38 +112,32 @@ internal static partial class GenerateAdapter
             })));
             text.Append("}\n\n");
             var (services, configuration) = (Q("Microsoft.Extensions.DependencyInjection.IServiceCollection"), Q("Microsoft.Extensions.Configuration.IConfiguration"));
-            var (request, response) = (Q("System.Net.Http.HttpRequestMessage"), Q("System.Net.Http.HttpResponseMessage"));
             // Asked for only where the port's setting chooses this adapter, so a deployment that doesn't use the vendor sets neither.
             var (chosen, where) = port.SelectedBy is { } setting && !port.Many
                 ? ($", Adapter = typeof({AdapterClass})", $", needed only wherever {setting} is {AdapterName}")
                 : ("", "");
             text.Append(CultureInfo.InvariantCulture, $$"""
-                /// <summary>{{name}}'s address and API key, checked with every other setting as the Host starts{{where}}.</summary>
+                /// <summary>{{name}}'s address, checked with every other setting as the Host starts{{where}}.</summary>
                 [{{Q("Levee.SettingsAttribute")}}({{Literal(name)}}{{chosen}})]
-                internal sealed partial record {{name}}Settings({{Q("System.Uri")}} Url, [property: {{Q("Levee.SecretAttribute")}}] string Key);
+                internal sealed record {{name}}Settings({{Q("System.Uri")}} Url);
+
+                /// <summary>
+                /// {{name}}'s API key ({{name}}:Key), {{Api}}'s alone: put by Levee on each send that reaches {{name}}, so Development,
+                /// which answers {{name}} with its stand-in, never asks for it{{where}}.
+                /// </summary>
+                [{{Q("Levee.SettingsAttribute")}}({{Literal(name)}}, KeyOf = typeof({{Api}}){{chosen}})]
+                internal sealed partial record {{name}}Key([property: {{Q("Levee.SecretAttribute")}}] string Key);
 
                 internal static class {{name}}Setup
                 {
                     /// <summary>
-                    /// {{name}}'s typed client, registered wherever the app composes: its address and key from {{name}}Settings, and its calls'
-                    /// timeouts and retries from <c>{{name}}:Calls</c>.
+                    /// {{name}}'s typed client, registered wherever the app composes: its address from {{name}}Settings, its key from
+                    /// {{name}}Key, and its calls' timeouts and retries from <c>{{name}}:Calls</c>.
                     /// </summary>
                     [{{Q("Levee.AdapterSetupAttribute")}}]
-                    internal static void Add{{name}}({{services}} services, {{configuration}}? configuration)
-                    {
-                        services.AddTransient<{{name}}Key>();
+                    internal static void Add{{name}}({{services}} services, {{configuration}}? configuration) =>
                         services.AddLeveeProvider<{{Api}}, {{name}}Settings>(settings => settings.Url, options => configuration?.GetSection("{{name}}:Calls").Bind(options))
-                            .AddHttpMessageHandler<{{name}}Key>();
-                    }
-                }
-
-                internal sealed class {{name}}Key({{name}}Settings settings) : {{Q("System.Net.Http.DelegatingHandler")}}
-                {
-                    protected override {{task}}<{{response}}> SendAsync({{request}} request, {{ct}} cancellationToken)
-                    {
-                        request.Headers.Authorization = new("Bearer", settings.Key);
-                        return base.SendAsync(request, cancellationToken);
-                    }
+                            .AddLeveeKey({{Q("Levee.Http.ProviderKey")}}.Bearer<{{name}}Key>(key => key.Key));
                 }
 
                 """);

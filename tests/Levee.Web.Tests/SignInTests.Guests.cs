@@ -28,9 +28,13 @@ public sealed partial class SignInTests
 
     /// <summary>The provider's answer to the guest grant: an identity token naming a guest, signed, its <c>at_hash</c> the access token's.</summary>
     private static HttpResponseMessage GuestAnswer(string access = "guest-access", string? refresh = "guest-refresh", string caller = "guest",
-        string audience = "web", string? atHashOf = null, bool sid = true, string? web = "web", object? expiresIn = null, string subject = "g1")
+        string audience = "web", string? atHashOf = null, bool sid = true, string? web = "web", object? expiresIn = null, string subject = "g1", string? nonce = null)
     {
         var claims = new Dictionary<string, object> { ["sub"] = subject, ["levee_caller"] = caller, ["at_hash"] = AtHash(atHashOf ?? access) };
+        if (nonce is not null)
+        {
+            claims["nonce"] = nonce;
+        }
         if (web is not null)
         {
             claims["levee_web_guest"] = web;
