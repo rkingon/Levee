@@ -370,12 +370,14 @@ internal static partial class MigrationTables
         var source = $"{callee.Name} in {id}";
         switch (callee.Name)
         {
-            case "EnableScopeIsolation" or "EnableScopePartitionIsolation" or "EnableScopePartitionReadOnly" or "EnableScopeParentIsolation" when Has("table") && Has("column"):
+            case "EnableScopeIsolation" or "EnableScopePartitionIsolation" or "EnableScopePartitionReadOnly" or "EnableScopeParentIsolation" or "EnableScopeParentWrites"
+                when Has("table") && Has("column"):
                 var kind = callee.Name switch
                 {
                     "EnableScopeIsolation" => "scope",
                     "EnableScopePartitionIsolation" => "partition",
                     "EnableScopePartitionReadOnly" => "partition-read-only",
+                    "EnableScopeParentWrites" => "parent-writes",
                     _ => "parent",
                 };
                 Isolate(Arg("table"), Arg("column") is { } column ? new IsolationView(kind, column) : null, context, id, branched, source);

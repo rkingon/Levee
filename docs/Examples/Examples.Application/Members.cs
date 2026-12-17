@@ -73,3 +73,19 @@ internal sealed class AdminInviteToOrganizationHandler(IInvitations invitations)
             context.Now.AddDays(14), ct)).Map(i => i.Id);
 }
 // end-snippet
+
+// begin-snippet: organization-rename-handler
+/// <summary>An organization's own profile, a table its members write at its level (EnableScopeParentWrites).</summary>
+[Port]
+public interface IOrganizationProfiles
+{
+    /// <summary>How many of the organization's profiles it renamed: none of another organization's, whatever it names.</summary>
+    Task<int> RenameAsync(string organization, string name, CancellationToken ct);
+}
+
+internal sealed class RenameOrganizationHandler(IOrganizationProfiles profiles) : IOperationHandler<RenameOrganization, int>
+{
+    public async Task<Result<int>> HandleAsync(RenameOrganization operation, OperationContext context, CancellationToken ct) =>
+        await profiles.RenameAsync(operation.Organization, operation.Name, ct);
+}
+// end-snippet
