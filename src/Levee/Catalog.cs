@@ -244,6 +244,9 @@ public abstract class OperationDescriptor
     internal virtual IAsyncEnumerable<object?> SubscribeAsync(IServiceProvider services, IOperation operation, SubscriptionContext context,
         CancellationToken ct) =>
         throw new InvalidOperationException($"{Name} answers once: send it.");
+
+    /// <summary>The handler a subscription resumes with where one's registered (<see cref="IResumableSubscriptionHandler{TSubscription, TItem}"/>); null for anything else.</summary>
+    internal virtual Type? ResumableHandler => null;
 }
 
 internal sealed class SubscriptionDescriptor<TSubscription, TItem> : OperationDescriptor
@@ -255,15 +258,101 @@ internal sealed class SubscriptionDescriptor<TSubscription, TItem> : OperationDe
             unscoped, resultNullable) =>
         Streams = true;
 
+    internal override Type ResumableHandler => typeof(IResumableSubscriptionHandler<TSubscription, TItem>);
+
     internal override async IAsyncEnumerable<object?> SubscribeAsync(IServiceProvider services, IOperation operation, SubscriptionContext context,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
-        await foreach (var item in services.GetRequiredService<ISubscriptionHandler<TSubscription, TItem>>().SubscribeAsync((TSubscription)operation, context, ct)
-            .WithCancellation(ct))
+        if (services.GetService<IResumableSubscriptionHandler<TSubscription, TItem>>() is not { } resumable)
         {
-            yield return item;
+            // A position given to a handler that reads whole: what it reads is what is, which the reader takes afresh.
+            if (context.ResumeAfter is not null)
+            {
+                yield return StreamMark.Reset;
+            }
+            await foreach (var item in services.GetRequiredService<ISubscriptionHandler<TSubscription, TItem>>().SubscribeAsync((TSubscription)operation, context, ct)
+                .WithCancellation(ct))
+            {
+                yield return item;
+            }
+            yield break;
+        }
+        var subscription = (TSubscription)operation;
+        // What it yields before its first position is what is, however soon it watches.
+        var follow = services.GetRequiredService<CurrentSubscription>().Follow;
+        follow.Watches = true;
+        if (context.ResumeAfter is { } after)
+        {
+            // Its own token, so the watches an abandoned replay made are let go before the stream opens anew.
+            using var attempt = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var replay = await resumable.ResumeAsync(subscription, after, context, attempt.Token);
+            var gone = replay is null;
+            if (replay is not null)
+            {
+                yield return StreamMark.Resumed;
+                follow.Start();
+                await foreach (var each in replay.WithCancellation(attempt.Token))
+                {
+                    if (each.Kind == ResumableKind.Reset)
+                    {
+                        gone = true;
+                        break;
+                    }
+                    yield return Mapped(each);
+                }
+            }
+            if (!gone)
+            {
+                yield break;
+            }
+            await attempt.CancelAsync();
+            yield return StreamMark.Reset;
+        }
+        await foreach (var each in resumable.SubscribeAsync(subscription, context, ct).WithCancellation(ct))
+        {
+            if (each.Kind == ResumableKind.Reset)
+            {
+                throw new InvalidOperationException(SubscriptionChecks.ResetOpeningAnew.Format(Name));
+            }
+            yield return Mapped(each);
+            if (each.Kind == ResumableKind.At)
+            {
+                follow.Start();
+            }
         }
     }
+
+    private static object? Mapped(Resumable<TItem> each) => each.Kind == ResumableKind.At ? StreamMark.At(each.Position!) : each.Item;
+}
+
+/// <summary>What a resumable subscription's stream says beside its items, for a projection to send on.</summary>
+internal sealed class StreamMark
+{
+    private StreamMark(StreamMarkKind kind, string? position)
+    {
+        Kind = kind;
+        Position = position;
+    }
+
+    public StreamMarkKind Kind { get; }
+
+    /// <summary>The handler's own position, for <see cref="StreamMarkKind.At"/>.</summary>
+    public string? Position { get; }
+
+    /// <summary>The reader's position resumed past: what follows is what changed since.</summary>
+    public static readonly StreamMark Resumed = new(StreamMarkKind.Resumed, null);
+
+    /// <summary>The reader's position isn't resumed past: what follows is what is, the reader to discard what it holds.</summary>
+    public static readonly StreamMark Reset = new(StreamMarkKind.Reset, null);
+
+    public static StreamMark At(string position) => new(StreamMarkKind.At, position);
+}
+
+internal enum StreamMarkKind
+{
+    Resumed,
+    Reset,
+    At,
 }
 
 internal sealed class OperationDescriptor<TOperation, TResult>(string name, string summary, string access, Effects effects, Idempotency idempotency,

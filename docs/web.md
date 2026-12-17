@@ -1148,6 +1148,15 @@ does: its first paint is the list, rendered with the page, and the stream pushes
 - **Ended for a reason that may pass** (the platform out of reach), the browser opens it again after
   `LeveeWebOptions.LiveRetry`, and the page is brought up to date once it follows, since what changed meanwhile isn't
   known: a push, or a signal.
+- **A resumable subscription resumes** ([Resuming a stream](subscriptions.md#resuming-a-stream)): the runtime says it reads
+  runs (`levee-resumes` on the stream's URL), and the stream sends what it sends up to each position as one `levee/run`
+  event carrying the position, which the runtime unpacks into the events it holds, so the browser has all of a run or
+  none. Opened again (the browser's own reconnect, or htmx's with the position on its URL as `levee-after`), it goes on
+  from there: a feed adds only what came since, and a pushed region isn't rendered again for it; a region that fetches
+  itself is signalled once. A position that doesn't hold is a reset: pushed regions are rendered as they are now, and a
+  feed's page loads again (`levee/reset`), since what it added can't be told apart. A run held for its position past
+  256 KB of HTML is sent with none, and a reconnect then reads whole. Every Web replica runs 0.18 before a page resumes:
+  one from before sends the whole feed again, as it always has.
 - **Ended for good** (the caller signed out or lost access, at a recheck), its last event is `levee:closed` with the
   problem: the browser closes it rather than open it again, and `<levee-failure>` shows why. A push whose fragment is
   refused ends it the same way, but for `store.stale` (a write committed under its render), which is rendered again while

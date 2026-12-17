@@ -248,6 +248,13 @@ public static class LeveeErrors
     public const string CallerUnconfirmed = "caller.unconfirmed";
 
     /// <summary>
+    /// A resumable stream's caller now sees another view of it than it opened with (another role where it reads): open it
+    /// again, which reads what is whole, the reader told to discard what it holds.
+    /// </summary>
+    [LeveeCode(ErrorKind.Unavailable)]
+    public const string ViewChanged = "stream.view_changed";
+
+    /// <summary>
     /// An update or delete found no row: changed first (a concurrency token), or hidden from the scope by row-level
     /// security. Nothing was written; repeating it as is can't help.
     /// </summary>

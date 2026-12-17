@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
@@ -44,6 +45,14 @@ public static class LeveeEndpointRouteBuilderExtensions
         ArgumentNullException.ThrowIfNull(principal);
         var group = endpoints.MapGroup(HostPaths.Checked(endpoints).Operations);
         HostPaths.CheckedOnceStarted(endpoints, nameof(MapLeveeOperations));
+        // Its positions are sealed under the key ring: with none, its streams are read whole as they open, and the Host is told.
+        if (endpoints.ServiceProvider.GetService<IDataProtectionProvider>() is null
+            && endpoints.ServiceProvider.GetService<OperationCatalog>()?.All.FirstOrDefault(d => d.Streams && !d.Internal && d.ResumableHandler is { } handler
+                && endpoints.ServiceProvider.GetService<IServiceProviderIsService>()?.IsService(handler) == true) is { } resumes
+            && endpoints.ServiceProvider.GetService<ILoggerFactory>()?.CreateLogger("Levee.AspNetCore") is { } log)
+        {
+            UnsealedMessage(log, resumes.Name, null);
+        }
         var route = HostPaths.Route(nameof(LeveePaths.Operations));
         var operations = HostPaths.Route(nameof(LeveePaths.Operations), Named(streams: false));
         var subscriptions = HostPaths.Route(nameof(LeveePaths.Operations), Named(streams: true));
@@ -164,7 +173,29 @@ public static class LeveeEndpointRouteBuilderExtensions
                 }
                 return await dispatcher.RecheckAsync(opened.Value, now, ct);
             }
-            return new Streamed(TypedResults.ServerSentEvents(Events(opened.Value.Items, http, options, StillAllowed, ending.Token)), aborted, ending.Token);
+            // A resumable stream's positions are sealed for its reader, bound to this stream; one it sends back resumes it, or, not
+            // holding, says first that it reads whole.
+            Func<string, string?>? seal = null;
+            var resetFirst = false;
+            if (opened.Value.Resumes && http.RequestServices.GetService<IDataProtectionProvider>() is { } protection)
+            {
+                var positions = new StreamPositions(protection, options, http.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System);
+                var binding = Dispatcher.ResumeBinding(opened.Value, caller);
+                seal = position => positions.Seal(binding, position);
+                http.Response.Headers[SubscriptionResuming.Header] = "1";
+                if (http.Request.Headers["Last-Event-ID"] is { Count: 1 } sent && sent[0] is { Length: > 0 } token)
+                {
+                    if (positions.Open(token, binding) is { } position)
+                    {
+                        opened.Value.ResumeAfter(position);
+                    }
+                    else
+                    {
+                        resetFirst = true;
+                    }
+                }
+            }
+            return new Streamed(TypedResults.ServerSentEvents(Events(opened.Value.Items, http, options, StillAllowed, seal, resetFirst, ending.Token)), aborted, ending.Token);
         }).WithMetadata(subscriptions);
         if (endpoints.ServiceProvider.GetService<DevHandoff>() is { } handoff)
         {
@@ -309,8 +340,9 @@ public static class LeveeEndpointRouteBuilderExtensions
     /// stream ended on its own, one last <c>completed</c> event. <paramref name="ct"/>, its request ending or its host
     /// stopping, ends it with no last event.
     /// </summary>
-    private static async IAsyncEnumerable<SseItem<string>> Events(IAsyncEnumerable<JsonElement> items, HttpContext http, LeveeOptions options,
-        Func<CancellationToken, Task<Error?>> stillAllowed, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    private static async IAsyncEnumerable<SseItem<string>> Events(IAsyncEnumerable<StreamEvent> items, HttpContext http, LeveeOptions options,
+        Func<CancellationToken, Task<Error?>> stillAllowed, Func<string, string?>? seal, bool resetFirst,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
         // The pump stops with the stream, however it ends (a failed recheck, a client gone, a host stopping), and is awaited,
         // so the handler's own finally runs and its scope is released.
@@ -320,11 +352,29 @@ public static class LeveeEndpointRouteBuilderExtensions
         {
             try
             {
-                await foreach (var item in items.WithCancellation(stop.Token))
+                if (resetFirst)
                 {
-                    await channel.Writer.WriteAsync(OpenedSubscription.IsFollowing(item)
-                        ? new SseItem<string>("", SubscriptionFollowing.Event)
-                        : new SseItem<string>(item.GetRawText()), stop.Token);
+                    await channel.Writer.WriteAsync(Reset, stop.Token);
+                }
+                await foreach (var each in items.WithCancellation(stop.Token))
+                {
+                    // Positions that can't be sealed aren't handed out: the stream reads as one that doesn't resume.
+                    if (each.Mark is not null && seal is null)
+                    {
+                        continue;
+                    }
+                    await channel.Writer.WriteAsync(each switch
+                    {
+                        { IsFollowing: true } => new SseItem<string>("", SubscriptionFollowing.Event),
+                        { Mark: { Kind: StreamMarkKind.At } at } => new SseItem<string>(SubscriptionResuming.Position, SubscriptionResuming.Position)
+                        {
+                            // One that can't be sent whole is none: the reader forgets the one it held, rather than resume behind this.
+                            EventId = seal?.Invoke(at.Position!) ?? "",
+                        },
+                        { Mark.Kind: StreamMarkKind.Resumed } => new SseItem<string>(SubscriptionResuming.Resumed, SubscriptionResuming.Resumed),
+                        { Mark.Kind: StreamMarkKind.Reset } => Reset,
+                        _ => new SseItem<string>(each.Item.GetRawText()),
+                    }, stop.Token);
                 }
                 if (!stop.IsCancellationRequested)
                 {
@@ -428,6 +478,14 @@ public static class LeveeEndpointRouteBuilderExtensions
             await pump;
         }
     }
+
+    /// <summary>A reset's event, its empty id clearing the position the reader held.</summary>
+    private static SseItem<string> Reset => new(SubscriptionResuming.Reset, SubscriptionResuming.Reset) { EventId = "" };
+
+    private static readonly Action<ILogger, string, Exception?> UnsealedMessage = LoggerMessage.Define<string>(LogLevel.Warning, new(3, "ResumeUnsealed"),
+        "{Operation} resumes (IResumableSubscriptionHandler), and the Host has no Data Protection key ring to seal the positions its streams hand "
+        + "out, so each is read whole as it opens. Fix: services.AddDataProtection().SetApplicationName(\"<your-app>\").PersistKeysTo...(...), one key "
+        + "ring every replica shares, so a reader resumes on any of them.");
 
     private static readonly Action<ILogger, string, Exception?> RecheckFailedMessage =
         LoggerMessage.Define<string>(LogLevel.Warning, new(1, "RecheckFailed"), "Confirming {Operation}'s caller as its stream was rechecked failed");

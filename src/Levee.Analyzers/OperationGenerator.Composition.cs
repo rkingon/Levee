@@ -471,11 +471,13 @@ public sealed partial class OperationGenerator
         {
             yield break;
         }
-        foreach (var i in type.AllInterfaces.Where(i => Known.Is(i, "IOperationHandler", 2) || Known.Is(i, "ISubscriptionHandler", 2)))
+        foreach (var i in type.AllInterfaces.Where(i => Known.Is(i, "IOperationHandler", 2) || Known.Is(i, "ISubscriptionHandler", 2)
+            || Known.Is(i, "IResumableSubscriptionHandler", 2)))
         {
             if (i.TypeArguments[0] is INamedTypeSymbol operation)
             {
-                yield return new HandlerModel(type, operation, i.TypeArguments[1], Known.Is(i, "ISubscriptionHandler", 2));
+                var resumes = Known.Is(i, "IResumableSubscriptionHandler", 2);
+                yield return new HandlerModel(type, operation, i.TypeArguments[1], resumes || Known.Is(i, "ISubscriptionHandler", 2)) { Resumes = resumes };
             }
         }
     }

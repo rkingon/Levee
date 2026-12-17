@@ -312,6 +312,9 @@ public sealed class SubscriptionContext(Principal principal, OperationDescriptor
 
     /// <summary>The operation whose handler is reading it, as of its latest pull; null when it's read from outside one.</summary>
     internal OperationContext? Reader { get; set; }
+
+    /// <summary>The position a resumable handler's reader resumes past, its binding checked; null for one opened anew.</summary>
+    internal string? ResumeAfter { get; set; }
 }
 
 /// <summary>
@@ -375,6 +378,25 @@ internal sealed class SubscriptionFollowing
 internal static class SubscriptionCompleted
 {
     public const string Event = "completed";
+}
+
+/// <summary>
+/// What a resumable subscription's stream says over HTTP beside its items, each a server-sent event of its own with a data
+/// line (a reader that doesn't know them skips them, as it does a keepalive), and the header that says it will.
+/// </summary>
+internal static class SubscriptionResuming
+{
+    /// <summary>On the response: the stream resumes, so one opened with a position says first whether it was resumed past it.</summary>
+    public const string Header = "Levee-Resumes";
+
+    /// <summary>A position: its id is what the reader sends back (<c>Last-Event-ID</c>), and an empty one, none to send.</summary>
+    public const string Position = "position";
+
+    /// <summary>First, for a position resumed past: what follows changed since.</summary>
+    public const string Resumed = "resumed";
+
+    /// <summary>First, or in a replay, for a position not resumed past: what follows is what is, the reader to discard what it holds.</summary>
+    public const string Reset = "reset";
 }
 
 internal sealed class CurrentOperation

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -120,8 +121,9 @@ public sealed partial class Dispatcher
     /// The admissions alone, in a read-only unit of work of their own: what a subscription, which holds no transaction while it
     /// streams, is admitted by as it opens and each time a projection checks it again.
     /// </summary>
+    // view: told the caller's roles where it reads (its own, its parent's), as the unit of work found them; none where none opened.
     private async Task<Error?> AdmitAsync(OperationDescriptor descriptor, IOperation operation, Principal principal, WorkScope scope, Observation? observed,
-        CancellationToken ct)
+        CancellationToken ct, StrongBox<(string? Role, string? ParentRole)>? view = null)
     {
         // A join is written by the write alone, so asking ahead is the policy's: its admissions run once it has joined.
         if (descriptor.Joins != Join.None)
@@ -140,6 +142,10 @@ public sealed partial class Dispatcher
         {
             var reading = scope with { ReadOnly = true };
             await using var unit = await factory.BeginAsync(reading, principal, (ITransactionWitness?)observed ?? Unwitnessed.Instance, ct);
+            if (view is not null)
+            {
+                view.Value = (unit.MemberRole, unit.MemberParentRole);
+            }
             if (RoleRefuses(descriptor, principal, reading, unit) is { } unentitled)
             {
                 return unentitled;

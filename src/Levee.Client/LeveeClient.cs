@@ -161,6 +161,31 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
     /// </summary>
     public async Task<Result<LeveeSubscription<TItem>>> SubscribeAsync<TItem>(ISubscription<TItem> subscription, CancellationToken ct)
     {
+        var opened = await OpenAsync(subscription, after: null, ct);
+        return opened.IsSuccess
+            ? new LeveeSubscription<TItem>(opened.Value.Response, opened.Value.Descriptor, item => (TItem)item!, control: null, resuming: false)
+            : opened.Error;
+    }
+
+    /// <summary>
+    /// Opens <paramref name="subscription"/>'s stream to resume it past <paramref name="after"/>, a position an earlier one
+    /// handed (<see cref="ResumableEventKind.Position"/>), or anew where it's null. Read in order: first
+    /// <see cref="ResumableEventKind.Resumed"/> (what follows changed since <paramref name="after"/>) or
+    /// <see cref="ResumableEventKind.Reset"/> (what follows is what is: discard what's held, a fresh open's first too); then its
+    /// items, each run of them followed by the position past it, to resume from. A reset may come again in a replay, meaning
+    /// the same. A subscription whose handler doesn't resume (or a platform that resumes none) is a reset, then its items.
+    /// </summary>
+    public async Task<Result<LeveeSubscription<ResumableEvent<TItem>>>> ResumeAsync<TItem>(ISubscription<TItem> subscription, string? after, CancellationToken ct)
+    {
+        var opened = await OpenAsync(subscription, string.IsNullOrEmpty(after) ? null : after, ct);
+        return opened.IsSuccess
+            ? new LeveeSubscription<ResumableEvent<TItem>>(opened.Value.Response, opened.Value.Descriptor, item => new ResumableEvent<TItem>(ResumableEventKind.Item, (TItem)item!, null),
+                (kind, position) => new ResumableEvent<TItem>(kind, default!, position), resuming: !string.IsNullOrEmpty(after))
+            : opened.Error;
+    }
+
+    private async Task<Result<(HttpResponseMessage Response, OperationDescriptor Descriptor)>> OpenAsync(IOperation subscription, string? after, CancellationToken ct)
+    {
         ArgumentNullException.ThrowIfNull(subscription);
         var found = Find(subscription);
         if (!found.IsSuccess)
@@ -175,6 +200,10 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
             using var deadline = Deadline(ct);
             var request = new HttpRequestMessage(HttpMethod.Get, Path(descriptor.Name, $"/events?input={Uri.EscapeDataString(input.GetRawText())}"));
             UiOrigin.Stamp(request, ui);
+            if (after is not null)
+            {
+                request.Headers.TryAddWithoutValidation("Last-Event-ID", after);
+            }
             var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             if (response.IsSuccessStatusCode && Is(response, "text/event-stream"))
             {
@@ -189,7 +218,7 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
                 return await ReadWholeAsync(response, deadline, ct) ?? await FailureAsync(response, ct);
             }
         }, ct);
-        return opened.IsSuccess ? new LeveeSubscription<TItem>(opened.Value, descriptor) : opened.Error;
+        return opened.IsSuccess ? (opened.Value, descriptor) : opened.Error;
     }
 
     /// <summary>The operation's contract and its input on the wire, refused as the platform would refuse it.</summary>
@@ -335,13 +364,24 @@ public sealed class LeveeSubscription<TItem> : IAsyncEnumerable<TItem>, IAsyncDi
 {
     private readonly HttpResponseMessage _response;
     private readonly OperationDescriptor _descriptor;
+    private readonly Func<object?, TItem> _item;
+    private readonly Func<ResumableEventKind, string?, TItem>? _control;
+    private readonly bool _resuming;
     private int _read;
     private readonly TaskCompletionSource _following = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    internal LeveeSubscription(HttpResponseMessage response, OperationDescriptor descriptor)
+    /// <param name="item">An item as it's read, as this stream yields it.</param>
+    /// <param name="control">What a resumable stream says beside its items, as this stream yields it; null to yield items alone.</param>
+    /// <param name="resuming">Whether it was opened with a position to resume past.</param>
+    internal LeveeSubscription(HttpResponseMessage response, OperationDescriptor descriptor, Func<object?, TItem> item,
+        Func<ResumableEventKind, string?, TItem>? control, bool resuming)
     {
         _response = response;
         _descriptor = descriptor;
+        _item = item;
+        _control = control;
+        _resuming = resuming;
+        Resumes = response.Headers.Contains(SubscriptionResuming.Header);
     }
 
     /// <summary>
@@ -363,6 +403,9 @@ public sealed class LeveeSubscription<TItem> : IAsyncEnumerable<TItem>, IAsyncDi
     /// </summary>
     internal bool Completed { get; private set; }
 
+    /// <summary>Whether the platform resumes this stream: it hands positions, and says whether one it was given was resumed past.</summary>
+    internal bool Resumes { get; }
+
     public ValueTask DisposeAsync()
     {
         _response.Dispose();
@@ -378,6 +421,12 @@ public sealed class LeveeSubscription<TItem> : IAsyncEnumerable<TItem>, IAsyncDi
     {
         using (_response)
         {
+            // A fresh open says first that what follows is what is; one opened with a position waits for the platform to say
+            // which, unless it resumes nothing (a handler that reads whole, a platform from before resuming).
+            if (_control is not null && !(_resuming && Resumes))
+            {
+                yield return _control(ResumableEventKind.Reset, null);
+            }
             await using var stream = await _response.Content.ReadAsStreamAsync(ct);
             await using var items = SseParser.Create(stream).EnumerateAsync(ct).GetAsyncEnumerator(ct);
             while (true)
@@ -393,27 +442,43 @@ public sealed class LeveeSubscription<TItem> : IAsyncEnumerable<TItem>, IAsyncDi
                 {
                     throw new OperationFailedException(LeveeClient.Unreachable($"{_descriptor.Name}'s stream broke off: {e.Message}"));
                 }
-                if (items.Current.EventType == "following")
+                var current = items.Current;
+                if (current.EventType == "following")
                 {
                     _following.TrySetResult();
                     continue;
                 }
-                if (items.Current.EventType == SubscriptionCompleted.Event)
+                if (current.EventType == SubscriptionCompleted.Event)
                 {
                     Completed = true;
                     yield break;
                 }
-                // An item is a message, the stream's end an error; any other event (a keepalive) carries neither.
-                if (items.Current.EventType is SseParser.EventTypeDefault or "error")
+                if (_control is not null && Resumes)
                 {
-                    yield return Item(items.Current);
+                    switch (current.EventType)
+                    {
+                        case SubscriptionResuming.Position:
+                            yield return _control(ResumableEventKind.Position, string.IsNullOrEmpty(current.EventId) ? null : current.EventId);
+                            continue;
+                        case SubscriptionResuming.Resumed:
+                            yield return _control(ResumableEventKind.Resumed, null);
+                            continue;
+                        case SubscriptionResuming.Reset:
+                            yield return _control(ResumableEventKind.Reset, null);
+                            continue;
+                    }
+                }
+                // An item is a message, the stream's end an error; any other event (a keepalive) carries neither.
+                if (current.EventType is SseParser.EventTypeDefault or "error")
+                {
+                    yield return _item(Item(current));
                 }
             }
         }
     }
 
     /// <summary>An item, or the stream's last word: an <c>error</c> event is the platform's problem, and anything unreadable ends it as out of reach.</summary>
-    private TItem Item(SseItem<string> item)
+    private object? Item(SseItem<string> item)
     {
         JsonElement wire;
         try
@@ -441,8 +506,45 @@ public sealed class LeveeSubscription<TItem> : IAsyncEnumerable<TItem>, IAsyncDi
                 : ContractWire.ReadProblem(problem, problem.Status, null, LeveeClient.Unreachable));
         }
         var read = ContractWire.ReadResult(_descriptor, wire, LeveeClient.Unreachable);
-        return read.IsSuccess ? (TItem)read.Value! : throw new OperationFailedException(read.Error);
+        return read.IsSuccess ? read.Value : throw new OperationFailedException(read.Error);
     }
+}
+
+/// <summary>What a resumed stream reads, in order (<see cref="LeveeClient.ResumeAsync{TItem}"/>).</summary>
+public readonly record struct ResumableEvent<TItem>
+{
+    internal ResumableEvent(ResumableEventKind kind, TItem item, string? position)
+    {
+        Kind = kind;
+        Item = item;
+        Position = position;
+    }
+
+    public ResumableEventKind Kind { get; }
+
+    /// <summary>The item, for <see cref="ResumableEventKind.Item"/>.</summary>
+    public TItem Item { get; }
+
+    /// <summary>
+    /// For <see cref="ResumableEventKind.Position"/>, what to resume from: opaque, bound to this caller, scope and input, and
+    /// held for <c>LeveeOptions.SubscriptionResume</c>. Null where the platform could hand none, so what's held reads whole
+    /// on the next open.
+    /// </summary>
+    public string? Position { get; }
+}
+
+public enum ResumableEventKind
+{
+    /// <summary>What follows is what is: discard what's held.</summary>
+    Reset,
+
+    /// <summary>What follows changed since the position resumed from.</summary>
+    Resumed,
+
+    Item,
+
+    /// <summary>A position past every item read before it.</summary>
+    Position,
 }
 
 /// <summary>

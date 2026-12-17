@@ -181,7 +181,126 @@ after the handler's last item, never for a failure, nor as the host stops, which
 under way with it, and a stream still opening is answered `503`, `operation.cancelled`), so its server's drain isn't
 held for the whole shutdown timeout. A live page's stream closes for good on `completed`, and otherwise opens again
 ([Live pages](web.md#live-pages)). `LeveeClient` ends the enumeration either way, so a reader of its own that means to
-go on following opens it again, and reads what is from its opening items: a stream has no cursor to resume from.
+go on following opens it again, and reads what is from its opening items, unless its handler resumes
+([Resuming a stream](#resuming-a-stream)).
+
+## Resuming a stream
+
+A subscription's handler reads what is each time its stream opens. One whose changes are kept, in order, somewhere it
+reads (a feed of them, `HasFeed()`, [A feed](postgres.md#a-feed)), may resume instead: a reader that breaks off and
+opens it again is sent what changed since the last position it was handed, on any replica, rather than what is whole.
+It's opt-in, the handler an `IResumableSubscriptionHandler`; every other handler keeps reading what is as it opens.
+
+<!-- snippet: resumable-contract -->
+```csharp
+// A tenant's notes as they're posted, resumed where its reader was: the notes feed is where it resumes from.
+[Operation("notes.follow", "member", Summary = "A tenant's notes, then each one as it's posted, resumed where its reader was.")]
+public sealed record FollowNotes(string Tenant) : ISubscription<NoteView>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: resumable-handler -->
+```csharp
+internal sealed class FollowNotesHandler(IChangeSignals signals, Dispatcher dispatcher) : IResumableSubscriptionHandler<FollowNotes, NoteView>
+{
+    // Opened anew: watch, then every note the feed holds, then the position past them, then each note posted since.
+    public async IAsyncEnumerable<Resumable<NoteView>> SubscribeAsync(FollowNotes follow, SubscriptionContext context, [EnumeratorCancellation] CancellationToken ct)
+    {
+        var changes = await signals.WatchAsync("notes.changed", ct);
+        await foreach (var each in FollowAsync(follow, changes, FeedCursor.Start, context, ct))
+        {
+            yield return each;
+        }
+    }
+
+    // Resumed past a position it handed out; one it can't read is none, and the stream reads whole.
+    public async Task<IAsyncEnumerable<Resumable<NoteView>>?> ResumeAsync(FollowNotes follow, string after, SubscriptionContext context, CancellationToken ct)
+    {
+        var changes = await signals.WatchAsync("notes.changed", ct);
+        return after.StartsWith(Prefix, StringComparison.Ordinal) && FeedCursor.TryParse(after[Prefix.Length..], out var cursor)
+            ? FollowAsync(follow, changes, cursor, context, ct)
+            : null;
+    }
+
+    // A position is never empty, the feed's start included: an empty one is none.
+    private const string Prefix = "notes:";
+
+    // Every page past the cursor, each followed by the cursor past it; then again on each signal, and soon while a page says
+    // rows are held back behind an older transaction, which commits with no signal of its own.
+    private async IAsyncEnumerable<Resumable<NoteView>> FollowAsync(FollowNotes follow, IAsyncEnumerable<ChangeSignal> changes, FeedCursor at,
+        SubscriptionContext context, [EnumeratorCancellation] CancellationToken ct)
+    {
+        await using var signalled = changes.GetAsyncEnumerator(ct);
+        Task<bool>? next = null;
+        while (true)
+        {
+            NotesPage page;
+            do
+            {
+                var read = await dispatcher.SendAsync(new NotesSince(follow.Tenant, at), context.Principal, ct);
+                page = read.IsSuccess ? read.Value : throw new InvalidOperationException($"{read.Error.Code}: {read.Error.Message}");
+                foreach (var note in page.Notes)
+                {
+                    yield return note;
+                }
+                at = page.Next;
+                yield return Resumable.At(Prefix + at);
+            }
+            while (page.Notes.Count > 0);
+            next ??= signalled.MoveNextAsync().AsTask();
+            if (page.Pending)
+            {
+                await Task.WhenAny(next, Task.Delay(TimeSpan.FromMilliseconds(200), ct));
+                if (!next.IsCompleted)
+                {
+                    continue;
+                }
+            }
+            if (!await next)
+            {
+                yield break;
+            }
+            next = null;
+        }
+    }
+}
+```
+<!-- end-snippet -->
+
+- **Positions are the handler's,** text of at most 1,024 characters, never empty (a `FeedCursor`'s, with the reader's role
+  where what it sees depends on it), each after what was yielded before it. Everything before the first is what is: a reader that
+  breaks off before it holds no position, and reads what is again.
+- **What is and its position read together:** the feed read from its start, page by page, is what is, and the cursor past
+  its last page is where it's read to (or a read-only operation answers a view of what is with its feed's `NowAsync`, one
+  snapshot); the handler watches first, so nothing that commits between is lost. A page that says rows are held back is
+  read again soon, as the older transaction behind them commits with no signal of its own.
+- **Bound to the stream:** over HTTP each position goes to the reader sealed under the Host's key ring
+  ([One key ring](deploying.md)), bound to the stream's name, who opened it (its subject, a delegate's client, its
+  credential's access words, the holder it held), its scope, the caller's roles there and its input, and held for
+  `LeveeOptions.SubscriptionResume` (an hour). A position grants nothing: the stream is authorized and admitted as it
+  opens, and rechecked as it streams, as any is.
+- **Resumed, or reset, first:** a stream opened with a position says first whether it was resumed past it
+  (`resumed`) or not (`reset`: what follows is what is, discard what's held): a position that's another stream's, is
+  tampered with or expired, or that the handler's `ResumeAsync` answers null for (its feed no longer keeps it). A replay
+  that finds a gap as it reads yields `Resumable.Reset`, and the stream opens anew from there.
+- **A role changed under it:** a resumable stream whose caller now reads as another role where it opened ends at its
+  recheck with `stream.view_changed`, transient; opened again, its position no longer holds, and it reads whole.
+- **Delivered at least once past the last position:** a run broken off before its position is sent again. An item
+  carries what identifies it, so a reader keeps the latest of each.
+
+Over HTTP, a resumable stream's response carries `Levee-Resumes: 1`; each position is a `position` event whose id is
+what the reader sends back as `Last-Event-ID` (an empty one: none to send, read whole next time); `resumed` and `reset`
+come first. A reader that doesn't know them skips them, as it does a keepalive. `LeveeClient.ResumeAsync(subscription,
+after, ct)` reads them in order, as `ResumableEvent`s: `Reset` (first on every fresh open, a handler that doesn't resume
+and a Host from before 0.18 included) or `Resumed`, then items, each run followed by its `Position`. A live page resumes
+its stream the same way ([Live pages](web.md#live-pages)).
+
+**Held:** what is and its position read together, positions sealed and bound to the stream, the stream authorized as
+any is, a role changed under it reading whole. **You decide:** whether a subscription resumes, the feed its changes are
+kept in and for how long, and `LeveeOptions.SubscriptionResume`.
 
 ## Failures mid-stream
 
@@ -223,5 +342,7 @@ Who may open one, and keep it open, is the app's `IAccessPolicy` and `IAdmission
 
 ## Not here
 
+- [A Levee-kept log of every signal to resume from](decisions/a-stream-resumed-from-its-position.md): a signal is a
+  reason to read, never kept; what's kept in order is the app's own feed.
 - [Named SSE events per item type](decisions/sse-items-as-message-events.md): the client reads `message` events; the
   item says what it is.

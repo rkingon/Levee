@@ -22,3 +22,12 @@ public sealed record NotesNow(string Tenant) : IOperation<FeedCursor>, IScopedOp
     string IScopedOperation.ScopeKey => Tenant;
 }
 // end-snippet
+
+// begin-snippet: resumable-contract
+// A tenant's notes as they're posted, resumed where its reader was: the notes feed is where it resumes from.
+[Operation("notes.follow", "member", Summary = "A tenant's notes, then each one as it's posted, resumed where its reader was.")]
+public sealed record FollowNotes(string Tenant) : ISubscription<NoteView>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+// end-snippet

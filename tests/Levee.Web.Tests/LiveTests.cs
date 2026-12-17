@@ -122,6 +122,83 @@ public sealed class LiveTests
         Assert.Contains("<li>Written since</li>", Http.Body(http), StringComparison.Ordinal);
     }
 
+    private const string Position0 = "event: position\ndata: position\nid: P0\n\n";
+
+    private const string Position1 = "event: position\ndata: position\nid: P1\n\n";
+
+    /// <summary>A resumable stream's answer: what it says beside its items, as a Host that resumes it sends it.</summary>
+    private static HttpResponseMessage Resumable(string events)
+    {
+        var response = FakePlatform.Events(events);
+        response.Headers.Add("Levee-Resumes", "1");
+        return response;
+    }
+
+    private static async Task<(string Body, FakePlatform Platform)> ResumableStream(string events, Func<LeveeClient, IResult> live, Action<HttpRequest>? request = null)
+    {
+        var platform = new FakePlatform(r => r.RequestUri!.AbsolutePath.EndsWith("/events", StringComparison.Ordinal) ? Resumable(events) : FakePlatform.Json(NotesJson));
+        var client = platform.Client(LeveeCatalog.Catalog);
+        var http = Http.Context(services: s => s.AddSingleton(client));
+        http.Request.QueryString = new QueryString("?levee-resumes=1");
+        request?.Invoke(http.Request);
+        await live(client).ExecuteAsync(http);
+        return (Http.Body(http), platform);
+    }
+
+    private static IResult Feed(LeveeClient client) => client.Live(new WatchNotes("acme"), note => LiveEvent.Html(Notes, $"<p>{note.Text}</p>"));
+
+    [Fact]
+    public async Task A_resumable_feed_sends_each_run_up_to_its_position_as_one_event_carrying_it()
+    {
+        var (body, _) = await ResumableStream(Note("1") + Note("2") + Position0 + Following + Note("3") + Position1, Feed);
+
+        Assert.DoesNotContain("event: notes", body, StringComparison.Ordinal);
+        var runs = Regex.Matches(body, "event: levee/run\ndata: (.*)\nid: (.*)\n");
+        Assert.True(runs.Count == 2, body);
+        Assert.Equal(("P0", 2), (runs[0].Groups[2].Value, Regex.Count(runs[0].Groups[1].Value, "\"event\":\"notes\"")));
+        Assert.Contains("\\u003Cp\\u003E3", runs[1].Groups[1].Value, StringComparison.Ordinal);
+        Assert.Equal("P1", runs[1].Groups[2].Value);
+    }
+
+    [Fact]
+    public async Task A_resumable_feed_reopened_from_its_position_is_sent_only_what_came_since_and_a_reset_loads_its_page_again()
+    {
+        var (resumed, platform) = await ResumableStream("event: resumed\ndata: resumed\n\n" + Following + Note("3") + Position1, Feed,
+            r => r.Headers["Last-Event-ID"] = "P0");
+        var (reset, _) = await ResumableStream("event: reset\ndata: reset\nid:\n\n" + Note("1") + Position0, Feed, r => r.Headers["Last-Event-ID"] = "P0");
+        var (fresh, _) = await ResumableStream(Note("1") + Position0, Feed, r => r.Headers["Last-Event-ID"] = "levee");
+
+        Assert.Equal("P0", platform.Sent.Single().Headers.GetValues("Last-Event-ID").Single());
+        Assert.Single(Regex.Matches(resumed, "event: levee/run"));
+        Assert.DoesNotContain("\\u003Cp\\u003E1", resumed, StringComparison.Ordinal);
+        Assert.Contains("event: levee/reset", reset, StringComparison.Ordinal);
+        Assert.DoesNotContain("levee/run", reset, StringComparison.Ordinal);
+        // Reopened with no position (broken off before its first): what it adds can't be told from what it showed.
+        Assert.Contains("event: levee/reset", fresh, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_resumable_stream_to_a_runtime_that_doesnt_read_runs_is_sent_as_ever()
+    {
+        var (body, _) = await ResumableStream(Note("1") + Position0 + Following, Feed, r => r.QueryString = QueryString.Empty);
+
+        Assert.Contains("event: notes", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("levee/run", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_resumable_pushed_region_is_caught_up_in_the_run_its_first_position_closes_and_not_again_when_resumed()
+    {
+        var (fresh, _) = await ResumableStream(Note("1") + Position0 + Following, client => client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)));
+        var (resumed, _) = await ResumableStream("event: resumed\ndata: resumed\n\n" + Following + Position1,
+            client => client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)), r => r.Headers["Last-Event-ID"] = "P0");
+
+        var run = Regex.Match(fresh, "event: levee/run\ndata: (.*)\nid: P0\n");
+        Assert.True(run.Success, fresh);
+        Assert.Contains("\"event\":\"notes\"", run.Groups[1].Value, StringComparison.Ordinal);
+        Assert.Matches("event: levee/run\ndata: \\[\\]\nid: P1\n", resumed);
+    }
+
     [Fact]
     public async Task A_stream_still_opening_as_the_web_stops_is_answered_unavailable()
     {

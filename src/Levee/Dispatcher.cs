@@ -1420,12 +1420,28 @@ internal sealed class KeyedSend(IdempotencyKey claimed, WorkScope scope, ResultS
 }
 
 /// <summary>A stream a projection opened: its items, and who it was opened for, where, for its rechecks.</summary>
-internal sealed record OpenedSubscription(IAsyncEnumerable<JsonElement> Items, OperationDescriptor Descriptor, IOperation Subscription, string Subject,
+internal sealed record OpenedSubscription(IAsyncEnumerable<StreamEvent> Items, OperationDescriptor Descriptor, IOperation Subscription, string Subject,
     WorkScope Scope)
 {
     /// <summary>Where its opener held its holder (its scope's key, the holder); null where it held none.</summary>
     public (string? Scope, string Holder)? Held { get; init; }
 
-    /// <summary>Whether one of <see cref="Items"/> is where the handler starts following what changes, not an item.</summary>
-    public static bool IsFollowing(JsonElement item) => item.ValueKind == JsonValueKind.Undefined;
+    /// <summary>What it was authorized as, whose position to resume past a projection sets before it's read (<see cref="ResumeAfter"/>).</summary>
+    public required SubscriptionContext Context { get; init; }
+
+    /// <summary>Whether its handler resumes (<see cref="IResumableSubscriptionHandler{TSubscription, TItem}"/>).</summary>
+    public bool Resumes { get; init; }
+
+    /// <summary>The caller's roles where it reads as it opened, which a resumable stream's recheck holds it to.</summary>
+    public (string? Role, string? ParentRole) View { get; init; }
+
+    /// <summary>Resumes past <paramref name="position"/>, the handler's own, its binding already checked: before it's read.</summary>
+    public void ResumeAfter(string position) => Context.ResumeAfter = position;
+}
+
+/// <summary>One of a projected stream's events: an item as JSON, where it starts following (neither), or what a resumable one says.</summary>
+internal readonly record struct StreamEvent(JsonElement Item, StreamMark? Mark)
+{
+    /// <summary>Where the handler starts following what changes, not an item.</summary>
+    public bool IsFollowing => Mark is null && Item.ValueKind == JsonValueKind.Undefined;
 }
