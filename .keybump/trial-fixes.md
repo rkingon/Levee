@@ -12,9 +12,6 @@ bump: major
   (`[assembly: AccessWord(...)]`); without them `levee.orgs.found` and `levee.invitations.invite` answer `access.beyond_issuer`.
 
 ## Levee
-- **A composition of no module of Levee's own registers its owner's plan:** a fresh `dotnet levee new --composition --tool`
-  app's Tool, and `dotnet levee dev` with it, no longer stop at `LeveeOwnerPlan.Of(services)` saying the services hold no
-  composition of the app's.
 - **A member's write at its parent's level refused by a row's policy** (a project moved to another organization, a row
   written to a table not opened to its members) answers `scope.violation` with the fix, as one the parents' trigger
   refuses does.

@@ -287,14 +287,15 @@ public sealed class EventsModuleTests(OwnPostgresFixture postgres) : IClassFixtu
         }, refused.Message, StringComparison.Ordinal);
         if (state is "never granted" or "a policy dropped" or "a policy narrowed")
         {
-            Assert.Contains($"Fix: in the Tool, make the role with the app's, LeveeSchema.Roles(<yourAppRole>, ..., \"{role}\"), and run "
-                + $"LeveeSchema.DrainGrants(\"{role}\", \"public\")", refused.Message, StringComparison.Ordinal);
+            Assert.Contains($"Fix: in the Tool, make the role with the app's, LeveeSchema.Roles(<yourAppRole>, ..., \"{role}\"), and grant the drains "
+                + "the app declares, LeveeSchema.Drains(<YourDrainRoles>), the roles of LeveeOwnerPlan.Of(<YourRegisteredServices>).DrainLogins", refused.Message, StringComparison.Ordinal);
+            Assert.Contains($"LeveeSchema.DrainGrants(\"{role}\", \"public\")", refused.Message, StringComparison.Ordinal);
         }
         Assert.Contains(state switch
         {
             "a function gone" => "run LeveeSchema.Modules(LeveeComposition.Modules) there",
             "a restrictive policy" => "Fix: as the owner, drop the policy",
-            _ => "LeveePostgresOptions.Modules = LeveeComposition.Modules",
+            _ => "LeveePostgresOptions.Plan = LeveeOwnerPlan.Of(<YourRegisteredServices>)",
         }, refused.Message, StringComparison.Ordinal);
     }
 
@@ -309,6 +310,6 @@ public sealed class EventsModuleTests(OwnPostgresFixture postgres) : IClassFixtu
 
         Assert.Contains($"The drain {name}'s data source can't be made, so it couldn't place its cursor or read the audit: ", refused.Message, StringComparison.Ordinal);
         Assert.Contains("Postgres:Logins:drain:Username", refused.Message, StringComparison.Ordinal);
-        Assert.Contains("in a pipeline test, LeveePostgresOptions.Modules = LeveeComposition.Modules makes the drains' role", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("in a pipeline test, LeveePostgresOptions.Plan = LeveeOwnerPlan.Of(<YourRegisteredServices>) makes and grants each drain's role", refused.Message, StringComparison.Ordinal);
     }
 }

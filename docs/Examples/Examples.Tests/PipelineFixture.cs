@@ -11,7 +11,9 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting.Internal;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using Oxbow;
@@ -83,7 +85,17 @@ public sealed class PipelineFixture : IAsyncLifetime
         },
         // The modules of Levee's own it composes, installed after the migrations as its Tool installs them.
         Modules = LeveeComposition.Modules,
+        // The drains the app declares, read from its registration as its Tool reads them, its drain's login named as a
+        // deployment's settings name it: each made a role and granted, its login in the settings the Host is given.
+        Plan = Declared(new() { ["Postgres:Logins:drain:Username"] = "drain" }),
     };
+
+    private static LeveeOwnerPlan Declared(Dictionary<string, string?> settings)
+    {
+        var registered = new ServiceCollection();
+        registered.AddExamples(new ConfigurationBuilder().AddInMemoryCollection(settings).Build(), new HostingEnvironment { EnvironmentName = "Development" });
+        return LeveeOwnerPlan.Of(registered);
+    }
 
     public async ValueTask InitializeAsync()
     {
