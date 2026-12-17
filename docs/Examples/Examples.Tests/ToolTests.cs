@@ -274,8 +274,8 @@ public sealed class ToolTests
 
     /// <summary>Every policy of Levee's on the app's tables, by name, and how many of them read each call once a statement and how many still once a row.</summary>
     private const string PolicyForms = """
-        select count(*) || '|' || count(*) filter (where pg_get_expr(p.polqual, p.polrelid) like '%( SELECT levee_%'
-            and coalesce(pg_get_expr(p.polwithcheck, p.polrelid), '( SELECT levee_') like '%( SELECT levee_%')
+        select count(*) || '|' || count(*) filter (where pg_get_expr(p.polqual, p.polrelid) ~ '\( SELECT levee_(platform|holders_any)\(\)'
+            and coalesce(pg_get_expr(p.polwithcheck, p.polrelid), '( SELECT levee_platform()') ~ '\( SELECT levee_(platform|holders_any)\(\)')
           || '|' || count(*) filter (where (select o.o_using from levee_policy_read_once(p.oid) o) is not null)
         from pg_policy p join pg_class c on c.oid = p.polrelid
         where c.relname not like 'levee\_%' and p.polname in ('levee_scope', 'levee_partition_read', 'levee_partition_write', 'levee_parent_read',
