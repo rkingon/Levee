@@ -138,10 +138,10 @@ public sealed class DevToolTests : IDisposable
         var elsewhere = OwnerState.Empty with { LeveeSchema = true, Runtime = "app", Worker = "jobs", Enqueues = true };
         var ready = OwnerState.Empty with { LeveeSchema = true, Runtime = "desk_app", Worker = "desk_jobs", Enqueues = true };
 
-        var refusedEmpty = await Assert.ThrowsAsync<CliException>(() => DevDatabase.KeptAsync(new Owner(empty), Custom, Names, Ct));
-        var refusedUngranted = await Assert.ThrowsAsync<CliException>(() => DevDatabase.KeptAsync(new Owner(ungranted), Custom, Names, Ct));
-        var refusedElsewhere = await Assert.ThrowsAsync<CliException>(() => DevDatabase.KeptAsync(new Owner(elsewhere), Custom, Names, Ct));
-        await DevDatabase.KeptAsync(new Owner(ready), Custom, Names, Ct);
+        var refusedEmpty = await Assert.ThrowsAsync<CliException>(() => DevDatabase.KeptAsync(new Owner(empty), Custom, DevDatabase.ToolDrains.None, Names, Ct));
+        var refusedUngranted = await Assert.ThrowsAsync<CliException>(() => DevDatabase.KeptAsync(new Owner(ungranted), Custom, DevDatabase.ToolDrains.None, Names, Ct));
+        var refusedElsewhere = await Assert.ThrowsAsync<CliException>(() => DevDatabase.KeptAsync(new Owner(elsewhere), Custom, DevDatabase.ToolDrains.None, Names, Ct));
+        await DevDatabase.KeptAsync(new Owner(ready), Custom, DevDatabase.ToolDrains.None, Names, Ct);
 
         Assert.Equal($"{Names.Container} isn't set up for the roles the Hosts name (desk_app, desk_jobs): Levee's schema isn't there. "
             + "Fix: run dotnet levee dev first, which sets it up as the owner and grants them.", refusedEmpty.Message);

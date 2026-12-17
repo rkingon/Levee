@@ -42,7 +42,7 @@ internal static class DevTool
         DevPorts.Remember(root, names.Container, started.Port);
         var urls = Urls(root, all);
         var owner = DevDatabase.Connection(names, started.Port);
-        await DevDatabase.KeptAsync(new DevDatabase.Npgsql(owner), roles, names, ct);
+        await DevDatabase.KeptAsync(new DevDatabase.Npgsql(owner), roles, app.ToolDrains, names, ct);
 
         var name = Path.GetFileNameWithoutExtension(tool);
         // A build within the build's time; the Tool itself runs as long as it likes, stopped with this command (Ctrl+C, a kill).
