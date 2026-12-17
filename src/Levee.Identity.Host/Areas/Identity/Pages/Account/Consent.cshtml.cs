@@ -56,7 +56,7 @@ internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartySt
         // Never inside another site's frame, where a click could be borrowed.
         Response.Headers.XFrameOptions = "DENY";
         Response.Headers.ContentSecurityPolicy = "frame-ancestors 'none'";
-        if (await users.GetUserAsync(User) is not { } user || await store.AskedAsync(id, user.Id, HttpContext.RequestAborted) is not { } asked
+        if (await PresentedCookie.AccountAsync(HttpContext, users) is not { } user || await store.AskedAsync(id, user.Id, HttpContext.RequestAborted) is not { } asked
             || await applications.FindByClientIdAsync(asked.ClientId, HttpContext.RequestAborted) is not { } application
             || !asked.Request.TryGetValue(Parameters.RedirectUri, out var redirect) || !Uri.TryCreate(redirect, UriKind.Absolute, out var back)
             || !asked.Request.TryGetValue(Parameters.Resource, out var named) || resources.Find(named) is not { } resource)

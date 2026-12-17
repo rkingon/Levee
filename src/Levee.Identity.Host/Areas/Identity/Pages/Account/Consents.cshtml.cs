@@ -19,7 +19,7 @@ internal sealed class ConsentsModel(UserManager<IdentityUser> users, ConsentList
     public async Task<IActionResult> OnGetAsync()
     {
         Response.Headers.XFrameOptions = "DENY";
-        if (await users.GetUserAsync(User) is not { } user)
+        if (await PresentedCookie.AccountAsync(HttpContext, users) is not { } user)
         {
             return Challenge();
         }
@@ -30,7 +30,7 @@ internal sealed class ConsentsModel(UserManager<IdentityUser> users, ConsentList
 
     public async Task<IActionResult> OnPostRevokeAsync()
     {
-        if (await users.GetUserAsync(User) is not { } user)
+        if (await PresentedCookie.AccountAsync(HttpContext, users) is not { } user)
         {
             return Challenge();
         }

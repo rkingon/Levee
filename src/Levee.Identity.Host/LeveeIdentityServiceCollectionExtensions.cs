@@ -300,6 +300,10 @@ public static partial class LeveeIdentityServiceCollectionExtensions
                 o.SlidingExpiration = false;
                 o.Events.OnValidatePrincipal = async context =>
                 {
+                    // The cookie as the browser presented it, before Identity's stamp check or the app's transformation replaces its
+                    // principal: what every provider action reads its account from (PresentedCookie). Kept whatever follows: a
+                    // rejected cookie fails its authentication, and nothing reads this then.
+                    PresentedCookie.Keep(context.HttpContext, context.Principal);
                     // A native app's guest carried into a 0.14 sign-in, a shape no sign-in writes now: no one's, its cookie left as
                     // it is, since this request may have been sent before a person's sign-in wrote over it.
                     if (context.Properties.Items.ContainsKey("levee.until"))
@@ -354,7 +358,6 @@ public static partial class LeveeIdentityServiceCollectionExtensions
     /// </summary>
     private static async Task StampAsync(CookieValidatePrincipalContext context)
     {
-        PresentedCookie.Keep(context.HttpContext, context.Principal);
         var services = context.HttpContext.RequestServices;
         var options = services.GetRequiredService<IOptions<SecurityStampValidatorOptions>>().Value;
         var now = (options.TimeProvider ?? services.GetRequiredService<TimeProvider>()).GetUtcNow();

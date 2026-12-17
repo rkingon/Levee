@@ -1,4 +1,3 @@
-using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 
@@ -14,11 +13,8 @@ internal sealed class StaffOnPages(UserManager<IdentityUser> users, SignInManage
     /// <summary>The staff member as these pages send for them; null where the request's sign-in doesn't hold all of it now.</summary>
     public async Task<StaffSignedIn?> SignedInAsync(HttpContext http)
     {
-        var cookie = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
-        // The account and its stamp are the protected cookie's own, as it was presented, as its freshness is: never the principal
-        // the app's claims transformation returns for it, which may name anyone.
-        if (!served.Kept || !cookie.Succeeded || !accounts.Fresh(cookie) || PresentedCookie.Of(http) is not { } presented
-            || await signIn.ValidateSecurityStampAsync(presented) is not { } user || !await signIn.CanSignInAsync(user)
+        if (!served.Kept || await PresentedCookie.ReadAsync(http) is not { } cookie || !accounts.Fresh(cookie.Result)
+            || await signIn.ValidateSecurityStampAsync(cookie.Principal) is not { } user || !await signIn.CanSignInAsync(user)
             || users.SupportsUserLockout && await users.IsLockedOutAsync(user))
         {
             return null;

@@ -85,15 +85,15 @@ internal sealed class DeviceModel(UserManager<IdentityUser> users, SignInManager
             return Forbid(Answered(false), OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
         }
         // Whoever the cookie says, as the account is now and as authorizing would hold them: a guest approves no device.
-        var cookie = await HttpContext.AuthenticateAsync(IdentityConstants.ApplicationScheme);
-        if (cookie.Principal is not { } principal || await signIn.ValidateSecurityStampAsync(principal) is not { } user
+        var cookie = await PresentedCookie.ReadAsync(HttpContext);
+        if (cookie is null || await signIn.ValidateSecurityStampAsync(cookie.Principal) is not { } user
             || (users.SupportsUserLockout && await users.IsLockedOutAsync(user)) || !await signIn.CanSignInAsync(user)
             || await guests.FindAsync(user.Id, HttpContext.RequestAborted) is { Live: true })
         {
             return Forbid(Answered(false), OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
         }
         // The device is a session of its own, outliving the browser that approved it; how the person proved who they are is this browser's.
-        var proof = Proof.Of(cookie, guest: false) with { Session = Guid.NewGuid().ToString("N") };
+        var proof = Proof.Of(cookie.Result, guest: false) with { Session = Guid.NewGuid().ToString("N") };
         var decided = await decisions.DecideAsync(proof.Attempt(user.Id, pending.Id), HttpContext.RequestAborted);
         if (decided.Unanswered)
         {
@@ -125,7 +125,7 @@ internal sealed class DeviceModel(UserManager<IdentityUser> users, SignInManager
 
     // A guest approves no device: its browser signs in as a person first, back here with the device's code, the guest left as it is.
     private async Task<bool> GuestAsync() =>
-        User.FindFirst(identity.Value.ClaimsIdentity.UserIdClaimType)?.Value is { } subject && await guests.FindAsync(subject, HttpContext.RequestAborted) is { Live: true };
+        (await PresentedCookie.ReadAsync(HttpContext))?.Principal.FindFirst(identity.Value.ClaimsIdentity.UserIdClaimType)?.Value is { } subject && await guests.FindAsync(subject, HttpContext.RequestAborted) is { Live: true };
 
     // Counted before OpenIddict read the code (DeviceCodeTries), so a guess past the limit costs no lookup.
     private bool Tried() => !DeviceCodeTries.TooMany(HttpContext);

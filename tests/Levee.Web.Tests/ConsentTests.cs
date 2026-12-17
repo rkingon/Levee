@@ -51,7 +51,7 @@ public sealed partial class ConsentTests : IAsyncDisposable
     /// form's field at <c>/{tenant}/noted</c>) and the others' (its form at <c>/{tenant}/others</c>), each at its own callback.
     /// </summary>
     private async Task<HttpClient> WebAsync(string? pathBase = null, bool page = true, bool whole = false, bool askingForAToken = false,
-        Action<WebApplication>? map = null)
+        Action<WebApplication>? map = null, string? environment = null)
     {
         _pathBase = pathBase ?? "";
         var platform = new FakePlatform(request =>
@@ -74,7 +74,7 @@ public sealed partial class ConsentTests : IAsyncDisposable
             return FakePlatform.Json(JsonSerializer.Serialize(new OAuthConsentRequest(new Uri($"https://auth.vendor.test/authorize?response_type=code&state={state}"), state,
                 new Uri($"https://web.test{_pathBase}{Callback}"), "acme", DateTimeOffset.UtcNow.AddMinutes(10)), LeveeJson.Options));
         });
-        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ApplicationName = "Levee.Web.Tests.Consent", EnvironmentName = whole ? "Development" : null });
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ApplicationName = "Levee.Web.Tests.Consent", EnvironmentName = environment ?? (whole ? "Development" : null) });
         builder.WebHost.UseTestServer();
         builder.Services.AddAntiforgery();
         builder.Services.AddAuthentication(Who.Name).AddScheme<AuthenticationSchemeOptions, Who>(Who.Name, null);
@@ -710,6 +710,29 @@ public sealed partial class ConsentTests : IAsyncDisposable
         Assert.Null(limitedCookie);
         Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
         Assert.Equal(("SignInRequired", "/acme/things", false), await PageAsync(anonymous));
+    }
+
+    /// <summary>
+    /// Why the begin's operation refused it, its code and message, on the page and in the plain text in Development alone: never
+    /// in any other environment.
+    /// </summary>
+    [Theory]
+    [InlineData("Development", true)]
+    [InlineData("Production", false)]
+    public async Task A_refused_begins_reason_is_shown_in_development_alone(string environment, bool shown)
+    {
+        var web = await WebAsync(environment: environment);
+        _refuseBegin = Error.Forbidden(LeveeErrors.NotAMember, "The caller isn't a member of acme.");
+
+        _accept = Browser;
+        var (page, _) = await BeginAsync(web);
+        _accept = null;
+        var (text, _) = await BeginAsync(web);
+
+        var reason = System.Net.WebUtility.HtmlDecode(Regex.Match(await page.Content.ReadAsStringAsync(Ct), "<code id=\"reason\">([^<]*)</code>").Groups[1].Value);
+        var plain = await text.Content.ReadAsStringAsync(Ct);
+        Assert.Equal(shown ? "scope.member: The caller isn't a member of acme." : "", reason);
+        Assert.Equal(shown, plain.Contains("scope.member: The caller isn't a member of acme.", StringComparison.Ordinal));
     }
 
     [Theory]

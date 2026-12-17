@@ -80,7 +80,10 @@ internal static class LoginProofs
     private static string Prove(HttpContext http, string subject, string session, IEnumerable<KeyValuePair<string, StringValues>> parameters)
     {
         var until = Now(http) + Accounts.FreshFor;
-        return Protector(http).Protect(JsonSerializer.Serialize(new[] { subject, session, Digest(parameters), until.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture) }));
+        return Protector(http).Protect(JsonSerializer.Serialize(new[]
+        {
+            subject, session, Digest(parameters), until.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture), Guid.NewGuid().ToString("N"),
+        }));
     }
 
     private static (string Path, List<KeyValuePair<string, StringValues>> Parameters) Split(string address)
@@ -90,12 +93,19 @@ internal static class LoginProofs
     }
 
     /// <summary>Whether the request's proof names <paramref name="subject"/>'s sign-in <paramref name="session"/>, for this very request, in time.</summary>
-    public static bool Holds(HttpContext http, string subject, string session, IEnumerable<KeyValuePair<string, StringValues>> request)
+    public static bool Holds(HttpContext http, string subject, string session, IEnumerable<KeyValuePair<string, StringValues>> request) =>
+        Attempt(http, subject, session, request) is not null;
+
+    /// <summary>
+    /// The attempt the request's proof was made for, where it <see cref="Holds"/>: read from inside the protected proof, so every
+    /// spelling of the same proof names the same attempt. Null where it doesn't hold.
+    /// </summary>
+    public static Guid? Attempt(HttpContext http, string subject, string session, IEnumerable<KeyValuePair<string, StringValues>> request)
     {
         var parameters = request.ToList();
         if (parameters.FirstOrDefault(p => p.Key == Parameter).Value is not [{ } proof])
         {
-            return false;
+            return null;
         }
         string[]? opened;
         try
@@ -104,12 +114,13 @@ internal static class LoginProofs
         }
         catch (Exception e) when (e is CryptographicException or JsonException)
         {
-            return false;
+            return null;
         }
-        return opened is [var proved, var provedSession, var digest, var until] && proved == subject && provedSession == session
+        return opened is [var proved, var provedSession, var digest, var until, var attempt] && proved == subject && provedSession == session
             && digest == Digest(parameters.Where(p => p.Key != Parameter))
             && long.TryParse(until, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var seconds)
-            && DateTimeOffset.FromUnixTimeSeconds(seconds) > Now(http);
+            && DateTimeOffset.FromUnixTimeSeconds(seconds) > Now(http) && Guid.TryParseExact(attempt, "N", out var made)
+            ? made : null;
     }
 
     private static string Digest(IEnumerable<KeyValuePair<string, StringValues>> parameters)

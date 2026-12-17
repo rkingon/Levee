@@ -26,12 +26,12 @@ internal sealed partial class Delegates
 
     /// <summary>
     /// An authorization request of a third-party client, from staff signed in here for it (<paramref name="user"/>, by
-    /// <paramref name="proof"/>'s sign-in at <paramref name="authenticated"/>), under the platform's <paramref name="grant"/>:
-    /// asks their consent, or, answering it, grants it. Null where that sign-in was spent on a consent answered or let lapse:
-    /// a fresh one is asked for.
+    /// <paramref name="proof"/>'s sign-in at <paramref name="authenticated"/>, made for <paramref name="attempt"/>), under the
+    /// platform's <paramref name="grant"/>: asks their consent, one per attempt, or, answering it, grants it. Null where that
+    /// sign-in was spent on a consent answered or let lapse: a fresh one is asked for.
     /// </summary>
     public async Task<IResult?> AuthorizeStaffAsync(HttpContext http, OpenIddictRequest request, object application, IdentityUser user, Proof proof,
-        DateTimeOffset? authenticated, Guid grant)
+        Guid attempt, DateTimeOffset? authenticated, Guid grant)
     {
         var ct = http.RequestAborted;
         if (request.GetResources() is not [var named] || resources.Find(named) is not { } resource)
@@ -73,16 +73,17 @@ internal sealed partial class Delegates
         original[ThirdParty.WordsField] = string.Join(' ', offered);
         original[ThirdParty.StaffField] = grant.ToString();
         // One consent per sign-in made for it: asked again, the same one, still waiting; once answered, its sign-in is spent.
-        if ((string?)request[LoginProofs.Parameter] is not { Length: > 0 } proved
-            || !await store.AskOnceAsync(Attempt(proved), subject, clientId, original, ct))
+        if (!await store.AskOnceAsync(ConsentOf(attempt), subject, clientId, original, ct))
         {
             return null;
         }
-        return Results.Redirect(http.Request.PathBase + SignInPages.Of(http).Consent + QueryString.Create("id", Attempt(proved).ToString()));
+        return Results.Redirect(http.Request.PathBase + SignInPages.Of(http).Consent + QueryString.Create("id", ConsentOf(attempt).ToString()));
     }
 
-    // The consent a sign-in's proof asks for: the proof's own, so no other sign-in's request names it.
-    private static Guid Attempt(string proved) => new(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("levee_staff_consent:" + proved)).AsSpan(0, 16));
+    // The consent a sign-in's proof asks for: the attempt its protected proof carries, so no other sign-in's request, and no other
+    // spelling of the same proof, names another.
+    private static Guid ConsentOf(Guid attempt) =>
+        new(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("levee_staff_consent:" + attempt.ToString("N"))).AsSpan(0, 16));
 
     /// <summary>Whether any operation declaring <paramref name="word"/> writes: such a word is never offered or selected for staff by default.</summary>
     public bool Mutates(string word) => catalog.All.Any(o => o.Access == word && !o.ReadOnly);

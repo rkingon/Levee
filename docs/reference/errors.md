@@ -9,7 +9,7 @@ jobs and `LeveeClient` try it again.
 | Code | Kind | HTTP | Transient | What it means |
 |---|---|---|---|---|
 | `access.beyond_issuer` | Forbidden | 403 | no | A key would get an access word its issuer lacks (a member's role, a key's own access): nothing was issued. |
-| `access.not_granted` | Forbidden | 403 | no | The caller's credential (an API key, a registered client) lacks the operation's access word: nothing was read. Asked once the access policy grants the call, so it holds whatever the policy grants; a call the policy refuses is its refusal. |
+| `access.not_granted` | Forbidden | 403 | no | The caller's credential (an API key, a registered client) lacks the operation's access word: nothing was read. Asked once the access policy grants the call, so it holds whatever the policy grants; a call the policy refuses is its refusal. A credential's call asking for what only a person's own session reaches (their consents, `IConsents`) is refused it too, its write rolled back. |
 | `access.reserved` | Forbidden | 403 | no | A key or a client would get an access word of Levee's own operations' (under `levee.`), which no credential is issued, whoever asks: nothing was issued. |
 | `access.staff_only` | Forbidden | 403 | no | A module of Levee's own declares the operation the platform's staff's alone, and the caller isn't staff, nor did the app open the operation to it (`o.BeyondStaff<TOperation>()`): nothing was read. |
 | `access.unknown` | Validation | 400 | no | A key would get an access word no operation declares, or none: nothing was issued. |

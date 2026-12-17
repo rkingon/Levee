@@ -207,6 +207,8 @@ public static class LeveeErrors
     /// <summary>
     /// The caller's credential (an API key, a registered client) lacks the operation's access word: nothing was read. Asked
     /// once the access policy grants the call, so it holds whatever the policy grants; a call the policy refuses is its refusal.
+    /// A credential's call asking for what only a person's own session reaches (their consents, <c>IConsents</c>) is refused
+    /// it too, its write rolled back.
     /// </summary>
     [LeveeCode(ErrorKind.Forbidden)]
     public const string AccessNotGranted = "access.not_granted";

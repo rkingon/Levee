@@ -105,7 +105,7 @@ internal sealed class LoginsModel(SignInManager<IdentityUser> signIn, UserManage
 
     /// <summary>The person signed in, never a guest.</summary>
     private async Task<IdentityUser?> PersonAsync() =>
-        await users.GetUserAsync(User) is { } user && await guests.FindAsync(user.Id, HttpContext.RequestAborted) is not { Live: true } ? user : null;
+        await PresentedCookie.AccountAsync(HttpContext, users) is { } user && await guests.FindAsync(user.Id, HttpContext.RequestAborted) is not { Live: true } ? user : null;
 
     private async Task<IActionResult> ShowAsync(string? error)
     {

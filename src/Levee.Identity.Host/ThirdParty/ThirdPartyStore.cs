@@ -135,23 +135,33 @@ internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] 
     /// </summary>
     public async Task<bool> AskOnceAsync(Guid id, string subject, string clientId, IReadOnlyDictionary<string, string> request, CancellationToken ct)
     {
-        await using var command = identity.CreateCommand("""
-            with kept as (
-              insert into identity.levee_consent_requests (id, subject, client_id, request, partitions, created_at) values ($1, $2, $3, $4, '{}', $5)
-              on conflict (id) do nothing
-              returning id)
-            select exists (select from kept)
-              or exists (select from identity.levee_consent_requests
-                         where id = $1 and subject = $2 and client_id = $3 and consumed_at is null and created_at > $6)
-            """);
-        command.Parameters.Add(new() { Value = id });
-        command.Parameters.Add(new() { Value = subject });
-        command.Parameters.Add(new() { Value = clientId });
-        command.Parameters.Add(new() { Value = JsonSerializer.Serialize(request), NpgsqlDbType = NpgsqlDbType.Jsonb });
         var now = time.GetUtcNow();
-        command.Parameters.Add(new() { Value = now });
-        command.Parameters.Add(new() { Value = now - ConsentLifetime });
-        return await command.ExecuteScalarAsync(ct) is true;
+        await using (var insert = identity.CreateCommand("""
+            insert into identity.levee_consent_requests (id, subject, client_id, request, partitions, created_at) values ($1, $2, $3, $4, '{}', $5)
+            on conflict (id) do nothing
+            """))
+        {
+            insert.Parameters.Add(new() { Value = id });
+            insert.Parameters.Add(new() { Value = subject });
+            insert.Parameters.Add(new() { Value = clientId });
+            insert.Parameters.Add(new() { Value = JsonSerializer.Serialize(request), NpgsqlDbType = NpgsqlDbType.Jsonb });
+            insert.Parameters.Add(new() { Value = now });
+            if (await insert.ExecuteNonQueryAsync(ct) == 1)
+            {
+                return true;
+            }
+        }
+        // Kept by another visit of the same proof: read in a statement of its own, whose snapshot holds what that visit committed,
+        // which the insert's own statement, waiting on it, never sees.
+        await using var kept = identity.CreateCommand("""
+            select exists (select from identity.levee_consent_requests
+                           where id = $1 and subject = $2 and client_id = $3 and consumed_at is null and created_at > $4)
+            """);
+        kept.Parameters.Add(new() { Value = id });
+        kept.Parameters.Add(new() { Value = subject });
+        kept.Parameters.Add(new() { Value = clientId });
+        kept.Parameters.Add(new() { Value = now - ConsentLifetime });
+        return await kept.ExecuteScalarAsync(ct) is true;
     }
 
     /// <summary>A consent asked of <paramref name="subject"/> and not yet answered, for its page; null otherwise.</summary>
