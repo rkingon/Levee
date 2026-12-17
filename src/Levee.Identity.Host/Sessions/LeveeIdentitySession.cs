@@ -31,8 +31,7 @@ internal sealed class IdentitySessionHandler(IOptionsMonitor<AuthenticationSchem
     // as it is now, since what this route sends is sent at once, never through a token exchange that would check it later.
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
-        var cookie = await Context.AuthenticateAsync(IdentityConstants.ApplicationScheme);
-        if (cookie is not { Succeeded: true, Principal: { } signedIn, Properties: { } properties } || Accounts.IsGuest(properties))
+        if (await PresentedCookie.ReadAsync(Context) is not { Principal: var signedIn, Properties: var properties } || Accounts.IsGuest(properties))
         {
             return AuthenticateResult.NoResult();
         }

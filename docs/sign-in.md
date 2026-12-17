@@ -282,7 +282,11 @@ and a tenant's providers and what their first sign-in makes ([below](#a-first-si
   is its own pages' alone (`/Identity/...` and the authorization endpoint), so no operation can be sent by a page another
   site posts. It's never renewed, and its check against the account's security stamp on each of those pages writes nothing:
   a stale one signs no one in and is left as it is, since a deletion or a renewal answered after another tab's sign-in
-  would delete, or write itself back over, that sign-in's cookie. A provider sign-in lasts its cookie's lifetime.
+  would delete, or write itself back over, that sign-in's cookie. A provider sign-in lasts its cookie's lifetime. Whom
+  the cookie signs in is read as the browser presented it, before the Host's claims transformation: authorizing a client,
+  approving a device, answering a consent, the connected apps, staff's pages, the account's own pages, signing out and
+  `MapLeveeConsent`'s session all act for that account, never for the principal a transformation returns, which may name
+  anyone.
 - **The token's claims:** Levee's vocabulary, set by its endpoints alone (`LeveeClaims`): `sub`, who it was issued to,
   and `levee_caller`, which kind: `person`, `staff`, `client` (with `levee_scope`, the scope key it was registered for, mode
   and all), `platform` or `guest` (with `levee_scope`, its own subject); a client's and the platform's carry a
@@ -2450,8 +2454,9 @@ member, the top role's to invite an owner).
 - **The connection begins with a sign-in of its own.** Whatever the client asks (no `prompt=login`, no `max_age`), staff
   are signed in on the provider's pages for that very request, as their account signs in (its second factor included),
   and the request goes on only for that sign-in of that browser: a cookie from before, another tab's sign-in since, even
-  their own, or a proof made for another request, asks again. That sign-in opens one consent: its way back followed again
-  opens the same one, still waiting, and once it's answered, or lapsed, a fresh sign-in is asked for, never another
+  their own, or a proof made for another request, asks again. That sign-in opens one consent, named by the attempt its
+  protected proof carries: its way back followed again, however its proof is spelled and however many visits arrive at
+  once, opens the same one, still waiting, and once it's answered, or lapsed, a fresh sign-in is asked for, never another
   consent. The app's decision is asked as for any client, and only
   `SignInAs.Staff` under the platform's grant connects them; `Staff` from a table of the app's own connects nothing, since
   nothing could hold the connection to it as it's used.

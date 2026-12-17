@@ -277,10 +277,10 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
     /// <summary>The login waiting on this browser's confirmation: bound to the account and the very sign-in that's still its cookie, proved just now.</summary>
     private async Task<(PendingLogin, IdentityUser)?> BoundAsync()
     {
-        var cookie = await HttpContext.AuthenticateAsync(IdentityConstants.ApplicationScheme);
+        var cookie = await PresentedCookie.ReadAsync(HttpContext);
         return PendingLogin.Read(HttpContext) is { Subject: { } subject, SignIn: { } signedIn } pending
-            && cookie.Principal is { } principal && await signIn.ValidateSecurityStampAsync(principal) is { } user && user.Id == subject
-            && cookie.Properties?.Items.TryGetValue(Accounts.SignInId, out var id) == true && id == signedIn && accounts.Fresh(cookie)
+            && cookie is not null && await signIn.ValidateSecurityStampAsync(cookie.Principal) is { } user && user.Id == subject
+            && cookie.Properties.Items.TryGetValue(Accounts.SignInId, out var id) && id == signedIn && accounts.Fresh(cookie.Result)
             ? (pending, user)
             : null;
     }

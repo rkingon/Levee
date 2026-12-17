@@ -228,6 +228,85 @@ public sealed partial class IdentityHostTests
         Assert.StartsWith("/Identity/Account/Login", new Uri(new Uri(Origin), afterAnswer.Headers.Location!).AbsolutePath, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The proof's protected bytes spelled another way (its padding written out, or a space its decoder skips) open the same consent:
+    /// the consent is the attempt the proof carries inside, never its text.
+    /// </summary>
+    [Fact]
+    public async Task A_sign_ins_proof_spelled_another_way_opens_the_same_consent()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StaffConnectorsHostAsync(db);
+        using var http = Connector(app);
+        await StaffAsync(app, "kim.ops@example.test", "Correct-horse-93");
+        var flow = Start(scope: "ops.read");
+        using var first = await http.GetAsync(flow.Authorize, Ct);
+        var login = new Uri(new Uri(Origin), first.Headers.Location!);
+        var loginPage = await http.GetStringAsync(login, Ct);
+        using var signedIn = await http.PostAsync(login.AbsolutePath + "?handler=Password", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["Name"] = "kim.ops@example.test", ["Password"] = "Correct-horse-93", ["ReturnUrl"] = System.Web.HttpUtility.ParseQueryString(login.Query)["ReturnUrl"]!,
+            ["__RequestVerificationToken"] = Antiforgery().Match(loginPage).Groups[1].Value,
+        }), Ct);
+        var wayBack = new Uri(new Uri(Origin), signedIn.Headers.Location!);
+        var parameters = System.Web.HttpUtility.ParseQueryString(wayBack.Query);
+        var proof = parameters[LoginProofs.Parameter]!;
+        // The same bytes: base64url's padding, which the proof leaves off, written out, or a space its decoder skips.
+        var respelled = (proof.Length % 4) switch { 2 => proof + "==", 3 => proof + "=", _ => proof[..8] + " " + proof[8..] };
+        parameters[LoginProofs.Parameter] = respelled;
+        var other = wayBack.AbsolutePath.TrimStart('/') + "?" + string.Join('&', parameters.AllKeys.Select(k => $"{Uri.EscapeDataString(k!)}={Uri.EscapeDataString(parameters[k]!)}"));
+
+        using var asked = await http.GetAsync(wayBack.PathAndQuery.TrimStart('/'), Ct);
+        using var askedRespelled = await http.GetAsync(other, Ct);
+
+        Assert.StartsWith("/Identity/Account/Consent", asked.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.Equal(asked.Headers.Location, askedRespelled.Headers.Location);
+    }
+
+    /// <summary>
+    /// Two first visits of one sign-in's way back at once: the one that waits on the other's keeping its consent opens that same
+    /// consent once it commits, never a sign-in asked again.
+    /// </summary>
+    [Fact]
+    public async Task Two_first_visits_of_one_proof_at_once_open_the_consent_the_first_kept()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StaffConnectorsHostAsync(db);
+        var id = Guid.NewGuid();
+        await using var first = new NpgsqlConnection(db.Owner);
+        await first.OpenAsync(Ct);
+        await using var keeping = await first.BeginTransactionAsync(Ct);
+        await using (var kept = new NpgsqlCommand("""
+            insert into identity.levee_consent_requests (id, subject, client_id, request, partitions, created_at) values ($1, 'kim', $2, '{}', '{}', now())
+            """, first, keeping))
+        {
+            kept.Parameters.Add(new() { Value = id });
+            kept.Parameters.Add(new() { Value = ClientId });
+            await kept.ExecuteNonQueryAsync(Ct);
+        }
+        await using var scope = app.Services.CreateAsyncScope();
+        var second = scope.ServiceProvider.GetRequiredService<ThirdPartyStore>().AskOnceAsync(id, "kim", ClientId, new Dictionary<string, string>(), Ct);
+        await using (var watching = new NpgsqlConnection(db.Owner))
+        {
+            await watching.OpenAsync(Ct);
+            var deadline = DateTime.UtcNow.AddSeconds(15);
+            while (!second.IsCompleted && DateTime.UtcNow < deadline)
+            {
+                await using var waiting = new NpgsqlCommand(
+                    "select exists (select from pg_stat_activity where wait_event_type = 'Lock' and query like '%levee_consent_requests%' and pid <> pg_backend_pid())", watching);
+                if ((bool)(await waiting.ExecuteScalarAsync(Ct))!)
+                {
+                    break;
+                }
+                await Task.Delay(50, Ct);
+            }
+        }
+        Assert.False(second.IsCompleted);
+        await keeping.CommitAsync(Ct);
+
+        Assert.True(await second);
+    }
+
     [Fact]
     public async Task A_staff_connection_ends_once_its_consent_or_its_grant_is_revoked_on_a_request_and_as_its_standing_is_read_again()
     {
@@ -1029,6 +1108,54 @@ public sealed partial class IdentityHostTests
         // Kim's fresh cookie, never staff: the pages serve no one, whoever the app's transformation says it is.
         Assert.NotEqual(HttpStatusCode.OK, approvals.StatusCode);
         Assert.NotEqual(HttpStatusCode.OK, credentials.StatusCode);
+    }
+
+    /// <summary>
+    /// Authorizing a web, approving a device and the connected apps page act for the account the browser's cookie presented,
+    /// never the staff member a Host's claims transformation returns for it: no staff token, device or consent of theirs.
+    /// </summary>
+    [Fact]
+    public async Task Every_provider_action_acts_for_the_account_the_cookie_presented_whatever_principal_the_Hosts_claims_transformation_returns()
+    {
+        var db = await DatabaseAsync();
+        var cli = $"cli-{Guid.CreateVersion7():N}";
+        var resource = $"rs-{Guid.CreateVersion7():N}";
+        await using (var source = NpgsqlDataSource.Create(db.Owner))
+        {
+            await LeveeIdentitySetup.DeviceClientAsync(source, cli, "Acme CLI", Ct);
+            await LeveeIdentitySetup.ResourceServerAsync(source, resource, "rs-secret", Ct);
+        }
+        var swap = new AccountSwapped();
+        await using var app = await StaffConnectorsHostAsync(db, services: s => s.AddSingleton<IClaimsTransformation>(swap));
+        var (lee, grant) = await StaffAsync(app, "lee.ops@example.test", "Correct-horse-91");
+        using (var leeBrowser = Connector(app))
+        {
+            await StaffConnectAsync(leeBrowser, "lee.ops@example.test", "Correct-horse-91", "ops.read", "ops.read");
+        }
+        var leeConsent = (await StaffConsentAsync(app, lee, grant)).Consent;
+        var kim = await UserAsync(app, "kim@example.test", "Correct-horse-92");
+        using var http = Connector(app);
+        await PasswordAsync(http, "kim@example.test", "Correct-horse-92");
+        using (var scope = app.Services.CreateScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
+            swap.Into = (kim, await scope.ServiceProvider.GetRequiredService<SignInManager<IdentityUser>>().CreateUserPrincipalAsync((await users.FindByIdAsync(lee))!));
+        }
+
+        var web = await AuthorizedAsync(http, "web");
+        var connected = await http.GetStringAsync("Identity/Account/Consents", Ct);
+        using var device = Client(app);
+        var asked = await DeviceAsync(device, cli);
+        using (var approved = await AnswerAsync(http, asked.GetProperty("user_code").GetString()!, allow: true))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, approved.StatusCode);
+        }
+        var devices = await PollAsync(device, cli, asked);
+        var introspected = await IntrospectAsync(device, resource, "rs-secret", devices.GetProperty("access_token").GetString()!);
+
+        Assert.Equal(kim, Payload(web.GetProperty("id_token").GetString()!).GetProperty("sub").GetString());
+        Assert.DoesNotContain(leeConsent, connected, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(kim, introspected.Body.GetProperty("sub").GetString());
     }
 
     /// <summary>A Host's claims transformation that returns another account's whole principal, its stamp still valid, for one account's cookie.</summary>
