@@ -207,7 +207,8 @@ internal sealed class BoundSettings(SettingsRecord record, IConfiguration? confi
         // The fix names a key the app lacks, in both its forms.
         var unset = SettingsChecks.Unset.Format(string.Concat(problems.Select(p => "\n  " + p.Line)), problems[0].Key, Variable(problems[0].Key));
         // Said where it may be so, never as the fix: an unset secret may be an inbound signing secret, which no capture excuses.
-        return problems.FirstOrDefault(p => p.Secret) is { Key: { } secret } && keys?.AnsweredUnkeyed is { Count: > 0 } answered
+        return all.Where(s => s.HasConfiguration && s.Record.KeyOf is null).SelectMany(s => s.Problems).FirstOrDefault(p => p.Secret) is { Key: { } secret }
+            && keys?.AnsweredUnkeyed is { Count: > 0 } answered
             ? unset + "\n" + SettingsChecks.KeyShared.Format(secret, string.Join(", ", answered), secret[..secret.LastIndexOf(':')], secret[(secret.LastIndexOf(':') + 1)..])
             : unset;
     }
