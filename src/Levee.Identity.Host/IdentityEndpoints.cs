@@ -293,7 +293,7 @@ public static class IdentityEndpoints
             }
             // Held to what it was issued under, as every access token is as it's used: ended for good when that's gone. A guest whose
             // move is under way may yet stay the guest: answered below, never ended.
-            if (await holds.RefusedAsync(issued, http.RequestAborted, movingHolds: true) is not null)
+            if (await holds.RefusedAsync(HeldToken.Of(issued), http.RequestAborted, movingHolds: true) is not null)
             {
                 return await EndedAsync(accounts, guests, authorizations, tokens, issued, http.RequestAborted);
             }

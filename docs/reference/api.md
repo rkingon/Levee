@@ -948,10 +948,9 @@ there to write it with.
 - `LeveeCredentialAttribute(System.Type! type) -> void`
 - `Type { get; } -> System.Type!`
 
-**`Levee.LeveeDelegation`**: Holds the generated mapping (`LeveeSignIn.Principal`) to what a staff delegate's token was validated as carrying, binding the app's record to it. Called by that mapping alone; a call written by hand is refused at build (LEVEE020).
+**`Levee.LeveeDelegation`**: Holds the generated mapping (`LeveeSignIn.Principal`) to what the request's token was validated as: a request whose token the Host validated as a staff delegate's makes that delegate, from what was validated, whatever its claims say since. Called by that mapping alone; a call written by hand is refused at build (LEVEE020).
 
-- `static Bound(Levee.Principal! principal, System.Security.Claims.ClaimsPrincipal! user) -> Levee.Principal!`: `principal`, bound to the connection `user`'s token carries where the Host validated that very token and they agree; unbound otherwise.
-- `static Caller(System.Security.Claims.ClaimsPrincipal! user, string? named) -> string?`: `named`, the kind `user`'s claims name; null where the Host validated them as a staff delegate's token and they name another kind since, which makes no one.
+- `static Validated(System.Func<string!, string!, System.Collections.Generic.IReadOnlySet<string!>!, Levee.Principal!>? make, out Levee.Principal? principal) -> bool`: Whether the current request's token was validated as a staff delegate's. Where it was, `principal` is the app's record `make` makes of what was validated (subject, client, access words), bound to its connection; null where the app marks no record for a staff delegate, or its record doesn't hold what it was made of.
 
 **`Levee.LeveeErrors`**: The codes Levee fails with itself. Any operation may fail with these, besides those it declares.
 

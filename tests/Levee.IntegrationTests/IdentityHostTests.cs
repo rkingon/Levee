@@ -9,6 +9,7 @@ using Levee.EntityFrameworkCore;
 using Levee.Generated;
 using Levee.Identity;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.TestHost;
@@ -123,7 +124,7 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
         Action<IServiceCollection>? services = null, Action<WebApplication>? map = null, Action<MembershipRoles>? roles = null,
         string environment = "Production", string? application = null, IReadOnlyDictionary<string, string?>? settings = null, bool staff = false,
         Action<LeveeOptions>? levee = null, string? pathBase = null, Action<IServiceCollection>? context = null, bool apiKeys = true,
-        Action<WebApplication>? front = null)
+        Action<WebApplication>? front = null, Action<RouteGroupBuilder>? ops = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -199,7 +200,8 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
         app.UseAuthentication();
         app.UseAuthorization();
         app.MapLeveeIdentity();
-        app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User));
+        var operations = app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User));
+        ops?.Invoke(operations);
         map?.Invoke(app);
         try
         {

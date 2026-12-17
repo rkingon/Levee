@@ -2464,9 +2464,10 @@ makes a role only holding every word of it, so without the top role's, founding 
   held as each token is used, on the Host, a stream's recheck and its code's and refresh token's redemption alike, to the
   platform's grant it was issued under (revoked, it ends it, whichever grant matches the staff since) and to the
   connection, revoked on Connected apps (listed "as staff") or by the grant, or past its deadline as the app sets it now;
-  an access token, to the duration the connection holds now, counted from its issue. The record is staff
-  only when the Host validated the very token it was made from: claims made anywhere else with the same values make one
-  that's no staff's. No other server is told of it at introspection. The audit names
+  an access token, to the duration the connection holds now, counted from its issue. The record is made of what the
+  Host's validation took of the request's token (its subject, client and words), never of the request's claims: a claims
+  transformation that changes or replaces them makes the same delegate, held to the same connection, and claims naming a
+  staff delegate on a request whose token wasn't one make no one. No other server is told of it at introspection. The audit names
   the staff member, as an operator, and the client; a read through it is observed with the client too, the operation's
   span's `levee.client` ([telemetry](telemetry.md#operation-spans)).
 - **Its work runs as it's asked.** A staff delegate queues nothing of its own: a job enqueued, or a process started, as

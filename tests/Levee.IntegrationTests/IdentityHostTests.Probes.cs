@@ -522,6 +522,20 @@ internal sealed class OpsLookHandler : IOperationHandler<OpsLook, OpsSeen>
         Task.FromResult<Result<OpsSeen>>(new OpsSeen(context.Principal.GetType().Name, context.Principal.Subject, context.Principal.Kind, StaffCallers.Are(context.Principal)));
 }
 
+/// <summary>What staff watch: one thing said, then open until its credential ends it.</summary>
+[Operation("identity.ops_watch", "ops.read", Platform = true)]
+public sealed record OpsWatch : ISubscription<int>;
+
+internal sealed class OpsWatchHandler : ISubscriptionHandler<OpsWatch, int>
+{
+    public async IAsyncEnumerable<int> SubscribeAsync(OpsWatch subscription, SubscriptionContext context,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        yield return 1;
+        await Task.Delay(Timeout.Infinite, ct);
+    }
+}
+
 /// <summary>What staff change, audited as whoever sent it.</summary>
 [Operation("identity.ops_change", "ops.write", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record OpsChange(string Note) : IOperation<Unit>;
