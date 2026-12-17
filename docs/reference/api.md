@@ -929,7 +929,7 @@ there to write it with.
 
 **`Levee.LeveeDelegation`**: Binds the app's staff-delegate record to what its token was validated as carrying. Called by the generated mapping (`LeveeSignIn.Principal`) alone; a call written by hand is refused at build (LEVEE020).
 
-- `static Bound(Levee.Principal! principal, System.Security.Claims.ClaimsPrincipal! user) -> Levee.Principal!`: `principal`, bound to the connection `user`'s token carries where they agree; unbound otherwise.
+- `static Bound(Levee.Principal! principal, System.Security.Claims.ClaimsPrincipal! user) -> Levee.Principal!`: `principal`, bound to the connection `user`'s token carries where the Host validated that very token and they agree; unbound otherwise.
 
 **`Levee.LeveeErrors`**: The codes Levee fails with itself. Any operation may fail with these, besides those it declares.
 

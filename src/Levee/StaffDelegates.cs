@@ -33,10 +33,10 @@ public static class LeveeDelegation
     {
         ArgumentNullException.ThrowIfNull(principal);
         ArgumentNullException.ThrowIfNull(user);
-        if (principal is IStaffDelegatePrincipal held && StaffDelegation.Read(user) is { } connection && StaffDelegation.Validated(user) == connection
-            && connection.Client == held.Client && user.FindFirst(LeveeClaims.Subject)?.Value == principal.Subject)
+        if (principal is IStaffDelegatePrincipal held && StaffDelegation.Validated(user) is { } taken && StaffDelegation.Read(user) == taken.Connection
+            && taken.Connection.Client == held.Client && taken.Subject == principal.Subject && taken.Access.SetEquals(held.Access))
         {
-            StaffDelegation.Keep(principal, connection);
+            StaffDelegation.Keep(principal, taken.Connection);
         }
         return principal;
     }
@@ -59,20 +59,24 @@ internal static class StaffDelegation
 
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Principal, StaffConsent> Kept = [];
 
-    // The very claims a token validation took, never claims made anywhere else with the same values.
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ClaimsPrincipal, StaffConsent> Taken = [];
+    /// <summary>What a token validation took: its connection, its subject and its words, as they were then.</summary>
+    internal sealed record Token(StaffConsent Connection, string Subject, IReadOnlySet<string> Access);
+
+    // The very claims a token validation took, never claims made anywhere else with the same values, nor these changed since.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ClaimsPrincipal, Token> Taken = [];
 
     /// <summary>Marks <paramref name="user"/> the claims of a staff delegate's token the Host validated, as it validated them.</summary>
     public static void Validate(ClaimsPrincipal user)
     {
-        if (Read(user) is { } connection)
+        if (Read(user) is { } connection && Single(user, LeveeClaims.Subject) is { } subject)
         {
-            Taken.AddOrUpdate(user, connection);
+            Taken.AddOrUpdate(user, new(connection, subject,
+                System.Collections.Frozen.FrozenSet.ToFrozenSet(user.FindAll(LeveeClaims.Access).Select(c => c.Value), StringComparer.Ordinal)));
         }
     }
 
-    /// <summary>The connection <paramref name="user"/> was validated as carrying; null for claims no validation took.</summary>
-    public static StaffConsent? Validated(ClaimsPrincipal user) => Taken.TryGetValue(user, out var connection) ? connection : null;
+    /// <summary>What <paramref name="user"/> was validated as carrying; null for claims no validation took.</summary>
+    public static Token? Validated(ClaimsPrincipal user) => Taken.TryGetValue(user, out var token) ? token : null;
 
     public static void Keep(Principal principal, StaffConsent connection) => Kept.AddOrUpdate(principal, connection);
 

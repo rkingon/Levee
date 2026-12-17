@@ -165,6 +165,10 @@ Levee.StaffConsent
 Levee.StaffConsent.Client
 Levee.StaffConsent.Consent
 Levee.StaffConsent.Grant
+Levee.StaffConsent.Resource
+Levee.StaffConsent.StaffConsent(string, System.Guid, string, string)
+Levee.StaffDelegation
+Levee.StaffDelegation.Validate(System.Security.Claims.ClaimsPrincipal)
 Levee.StartChecks
 Levee.StartChecks.Add(Microsoft.Extensions.DependencyInjection.IServiceCollection, Levee.ILeveeStartCheck)
 Levee.StartedChecks

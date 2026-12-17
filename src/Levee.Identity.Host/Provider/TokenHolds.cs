@@ -47,12 +47,13 @@ internal sealed partial class TokenHolds(GuestStore guests, RegisteredClientUnit
         {
             return "The sign-in this token was issued under has ended.";
         }
-        // A staff delegate is held to its grant and its connection whatever else it carries: without either it holds nothing.
-        if ((token.GetClaim(StaffUnit.Claim) is not null || ThirdParty.Staff(token))
+        // A staff delegate's grant is read with its connection, below.
+        if (token.GetClaim(StaffUnit.Claim) is not null && !ThirdParty.Staff(token)
             && (subject is null || StaffUnit.HeldBy(token) is not { } grant || !await staff.LiveAsync(grant, subject, ct)))
         {
             return "The staff grant this token was issued under is revoked.";
         }
+        // A staff delegate is held to its grant and its connection whatever else it carries: without either it holds nothing.
         if (ThirdParty.Staff(token) && (subject is null || Connection(token) is not { } connection
             || services.GetService<IStaffStanding>() is not { } standing || !await standing.HoldsAsync(subject, connection, ct)))
         {

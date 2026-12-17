@@ -367,6 +367,60 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task Claims_the_Host_validated_and_changed_since_bind_no_record()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StaffConnectorsHostAsync(db);
+        var validated = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+        [
+            new("sub", "kim"), new(LeveeClaims.Caller, "staff_delegate"), new(LeveeClaims.Client, ClientId), new(LeveeClaims.Access, "ops.read"),
+            new("levee_staff", Guid.NewGuid().ToString()), new("oi_au_id", "consent"), new("aud", Mcp),
+        ], "Bearer"));
+        StaffDelegation.Validate(validated);
+
+        var asTaken = LeveeSignIn.Principal(validated);
+        // A claims transformation after validation, broadening the words.
+        ((System.Security.Claims.ClaimsIdentity)validated.Identity!).AddClaim(new(LeveeClaims.Access, "ops.write"));
+        var broadened = LeveeSignIn.Principal(validated);
+
+        Assert.True(StaffCallers.Are(asTaken!));
+        Assert.False(StaffCallers.Are(broadened!));
+        Assert.Null(StaffDelegation.Of(broadened!));
+    }
+
+    [Fact]
+    public async Task A_staff_connector_asking_the_challenges_scope_as_it_reads_is_offered_the_staff_words_and_a_positive_max_age_holds()
+    {
+        var db = await DatabaseAsync();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var app = await StaffConnectorsHostAsync(db, services: s => s.AddSingleton<TimeProvider>(clock));
+        using var http = Connector(app);
+        await StaffAsync(app, "kim.ops@example.test", "Correct-horse-71");
+
+        var challenge = await McpAsync(http, "tools/list", new { }, token: null);
+        var scope = System.Text.RegularExpressions.Regex.Match(challenge.Challenge!, "scope=\"([^\"]*)\"").Groups[1].Value;
+        var flow = Start(scope: scope);
+        var (page, form) = await ConsentFormAsync(http, await FreshlyAsync(http, flow.Authorize, "kim.ops@example.test", "Correct-horse-71"));
+        // Signed in for this very request, then a minute passes before its way back: a sign-in no older than 30 seconds is asked again.
+        using var first = await http.GetAsync(Start(scope: "ops.read").Authorize + "&max_age=30", Ct);
+        var login = new Uri(new Uri(Origin), first.Headers.Location!);
+        var loginPage = await http.GetStringAsync(login, Ct);
+        using var signedIn = await http.PostAsync(login.AbsolutePath + "?handler=Password", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["Name"] = "kim.ops@example.test", ["Password"] = "Correct-horse-71", ["ReturnUrl"] = System.Web.HttpUtility.ParseQueryString(login.Query)["ReturnUrl"]!,
+            ["__RequestVerificationToken"] = Antiforgery().Match(loginPage).Groups[1].Value,
+        }), Ct);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        using var stale = await http.GetAsync(signedIn.Headers.Location!.ToString().TrimStart('/'), Ct);
+
+        Assert.Equal("integration keys ops.read ops.write", scope);
+        Assert.Contains("value=\"ops.read\" checked=\"checked\"", page, StringComparison.Ordinal);
+        Assert.Contains("value=\"ops.write\" /> <code>ops.write</code>", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("<code>integration</code>", page, StringComparison.Ordinal);
+        Assert.StartsWith("/Identity/Account/Login", stale.Headers.Location!.AbsolutePath, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_field_named_as_the_consents_own_in_another_case_is_no_selection_and_never_reaches_the_page()
     {
         var db = await DatabaseAsync();

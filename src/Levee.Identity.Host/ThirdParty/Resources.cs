@@ -151,14 +151,14 @@ internal static class ResourceGate
         // A token goes in the Authorization header alone: one in the address is in every log it passes through.
         if (http.Request.Query.ContainsKey("access_token") || http.Request.HasFormContentType && (await http.Request.ReadFormAsync(http.RequestAborted)).ContainsKey("access_token"))
         {
-            Challenge(http, resources, resource, StatusCodes.Status401Unauthorized, "invalid_request", resource.Mark.Access);
+            Challenge(http, resources, resource, StatusCodes.Status401Unauthorized, "invalid_request", resource.Offered);
             return;
         }
         var authenticated = await http.AuthenticateAsync();
         if (!authenticated.Succeeded || authenticated.Principal is not { } user)
         {
             Challenge(http, resources, resource, status: StatusCodes.Status401Unauthorized,
-                error: authenticated.Failure is not null || http.Request.Headers.Authorization.Count > 0 ? "invalid_token" : null, scope: resource.Mark.Access);
+                error: authenticated.Failure is not null || http.Request.Headers.Authorization.Count > 0 ? "invalid_token" : null, scope: resource.Offered);
             return;
         }
         if (ThirdParty.Delegated(user) && await NeededAsync(http, user) is { } needed)

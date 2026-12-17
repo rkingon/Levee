@@ -158,7 +158,8 @@ internal sealed class ResourceChallenge(ThirdPartyResources resources) : IOpenId
         if (context.Transaction.GetHttpRequest()?.HttpContext.GetEndpoint()?.Metadata.GetMetadata<ResourceMark>() is { } mark && resources.Of(mark) is { } resource)
         {
             context.Parameters["resource_metadata"] = resource.Metadata;
-            context.Parameters[Parameters.Scope] = string.Join(' ', mark.Access);
+            // Every word a client may be issued there, a member's and staff's: each is asked for the words of their own kind.
+            context.Parameters[Parameters.Scope] = string.Join(' ', resource.Offered);
         }
         return ValueTask.CompletedTask;
     }

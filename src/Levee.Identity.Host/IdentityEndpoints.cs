@@ -187,11 +187,12 @@ public static class IdentityEndpoints
         }
         var cookie = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
         var proved = Accounts.Proved(cookie);
-        // Signed in on these pages for this very request: as fresh as any max_age can ask, a max_age=0 included.
+        // Signed in on these pages for this very request, as staff connect.
         var session = cookie.Properties?.Items.TryGetValue(Accounts.SignInId, out var id) == true ? id : null;
         var here = cookie.Principal is { } principal && signIn.UserManager.GetUserId(principal) is { } who && session is { Length: > 0 }
             && LoginProofs.Holds(http, who, session, ThirdParty.ClientParameters(http, proof: true));
-        var recent = here || !request.HasPromptValue(PromptValues.Login)
+        // A max_age of 0 asks for a sign-in now, which one made for this very request is, whatever second it finished in.
+        var recent = here && request.MaxAge == 0 || !request.HasPromptValue(PromptValues.Login)
             && (request.MaxAge is not { } maxAge || proved is { At: var at } && time.GetUtcNow() - at <= TimeSpan.FromSeconds(maxAge));
         var demanded = false;
         if (recent && cookie.Principal is { } signedIn && await signIn.ValidateSecurityStampAsync(signedIn) is { } user
