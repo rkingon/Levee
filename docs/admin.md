@@ -100,8 +100,8 @@ row holds, and whether to keep one at all.
 
 `levee.keys.issue` and `levee.clients.issue` make nothing and answer no secret: they answer a receipt. The staff person who
 asked takes the credential on the Host's own page, signed in afresh, within 15 minutes: the page shows what was asked (the
-kind, where it's bound, its words, its expiry, the client that asked) and answers the secret there, once. Only then is the
-credential made; a receipt never taken makes none, and a revocation's needed only for what was taken.
+kind, where it's bound, its words, its expiry, the client that asked) and answers the secret there, once, while the consent
+they gave that client, and their staff grant, still hold. Only then is the credential made; a receipt never taken makes none, and a revocation's needed only for what was taken.
 
 A key is named by its scope key, whole (mode and all), and a holder there if it's a holder's; a client by its scope key or its
 organization. `Request` is the caller's own id for what it asks, the same across its retries: asked again, it answers the

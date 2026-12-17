@@ -193,4 +193,55 @@ public sealed partial class IdentityHostTests
         Assert.Equal([taken.Value.Id], listed.Value.Select(k => k.Id));
         Assert.Equal(LeveeErrors.ApprovalRequired, revoke.Error?.Code);
     }
+
+    /// <summary>What a staff connection's consent answers as it's asked: set by the test, as the identity provider would read it.</summary>
+    private sealed class ConsentStanding : IStaffStanding
+    {
+        public bool Holds { get; set; } = true;
+
+        public List<(string Subject, StaffConsent Connection)> Asked { get; } = [];
+
+        public Task<bool> HoldsAsync(string subject, StaffConsent connection, CancellationToken ct)
+        {
+            Asked.Add((subject, connection));
+            return Task.FromResult(Holds);
+        }
+    }
+
+    /// <summary>
+    /// A credential an AI's client asks for through a staff connection is redeemed by the person only while the consent it was asked
+    /// under, and the staff grant behind it, still hold; a connection its token didn't bind asks for nothing.
+    /// </summary>
+    [Fact]
+    public async Task A_receipt_asked_through_a_staff_connection_is_redeemed_only_while_its_consent_holds()
+    {
+        var db = await DatabaseAsync();
+        var standing = new ConsentStanding();
+        await using var app = await HostAsync(db, services: s => s.AddScoped<IStaffStanding>(_ => standing));
+        var dispatcher = app.Services.GetRequiredService<Dispatcher>();
+        var words = new HashSet<string>(["levee.credentials.read", "levee.credentials.write", "integration"], StringComparer.Ordinal);
+        var consent = new StaffConsent("consent-1", Guid.CreateVersion7(), "https://localhost/mcp", "claude-ai");
+        var connection = new StaffConnection("sam", "claude-ai", words);
+        StaffDelegation.Keep(connection, consent);
+        var sam = new StaffMember("sam", "s1");
+
+        var unbound = await dispatcher.SendAsync(new Levee.Admin.IssueKey(Guid.CreateVersion7(), "acme:live", ["integration"]), new StaffConnection("sam", "claude-ai", words), Ct);
+        var first = await dispatcher.SendAsync(new Levee.Admin.IssueKey(Guid.CreateVersion7(), "acme:live", ["integration"]), connection, Ct);
+        var second = await dispatcher.SendAsync(new Levee.Admin.IssueKey(Guid.CreateVersion7(), "acme:live", ["integration"]), connection, Ct);
+        var pending = await dispatcher.SendAsync(new Levee.Admin.PendingCredentials(), sam, Ct);
+        var byConnection = await dispatcher.SendAsync(new Levee.Admin.RedeemCredential(first.Value.Receipt), connection, Ct);
+        standing.Holds = false;
+        var withdrawn = await dispatcher.SendAsync(new Levee.Admin.RedeemCredential(first.Value.Receipt), sam, Ct);
+        standing.Holds = true;
+        var held = await dispatcher.SendAsync(new Levee.Admin.RedeemCredential(second.Value.Receipt), sam, Ct);
+
+        Assert.False(unbound.IsSuccess);
+        Assert.True(first.IsSuccess, first.Error?.Message);
+        Assert.All(pending.Value, p => Assert.Equal("claude-ai", p.Client));
+        Assert.False(byConnection.IsSuccess);
+        Assert.Equal(LeveeErrors.ReceiptUnavailable, withdrawn.Error?.Code);
+        Assert.True(held.IsSuccess, held.Error?.Message);
+        Assert.All(standing.Asked, a => Assert.Equal(("sam", consent), a));
+        Assert.Equal(2, standing.Asked.Count);
+    }
 }

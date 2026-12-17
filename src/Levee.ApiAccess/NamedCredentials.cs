@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Levee.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Levee.ApiAccess;
 
@@ -56,7 +57,8 @@ internal static class NamedCredential
 /// Receipts through API access' functions, in the operation's own transaction: a platform write takes one for the staff person's
 /// request, and that person, in their own session, redeems it into the credential, its secret made then and answered once.
 /// </summary>
-internal sealed class PostgresCredentialReceipts(DbContext db, CurrentOperation current, LeveeOptions options, OperationCatalog catalog) : ICredentialReceipts
+internal sealed class PostgresCredentialReceipts(DbContext db, CurrentOperation current, LeveeOptions options, OperationCatalog catalog, IServiceProvider services)
+    : ICredentialReceipts
 {
     /// <summary>How long a receipt waits for its redemption.</summary>
     internal static readonly TimeSpan Window = TimeSpan.FromMinutes(15);
@@ -78,7 +80,12 @@ internal sealed class PostgresCredentialReceipts(DbContext db, CurrentOperation 
         {
             return issuable.Error;
         }
-        var delegated = Delegation(context.Principal);
+        var delegated = StaffDelegation.Of(context.Principal);
+        // A connection its token didn't bind holds no consent a receipt could be held to.
+        if (context.Principal is IStaffDelegatePrincipal && delegated is null)
+        {
+            return Error.Forbidden(LeveeErrors.AccessNotGranted, "The staff connection isn't bound to the consent its token carried.");
+        }
         var row = await db.Database.SqlQuery<IssuedRow>(FormattableStringFactory.Create(
             $"select o_id as \"Id\", o_parent as \"Parent\", o_redeem_by as \"RedeemBy\" from {Schema}.levee_credential_receipt_issue({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}, {{8}}, {{9}}, {{10}}, {{11}}, {{12}})",
             context.NewId(), request, KindText(kind), target.ScopeKey, target.Holder, target.Parent, issuable.Value, expiresAt?.ToUniversalTime(), delegated?.Client,
@@ -108,6 +115,12 @@ internal sealed class PostgresCredentialReceipts(DbContext db, CurrentOperation 
             $"select kind as \"Kind\", scope_key as \"ScopeKey\", holder as \"Holder\", parent as \"Parent\", access as \"Access\", expires_at as \"ExpiresAt\", "
             + $"client as \"Client\", consent as \"Consent\", consent_grant as \"Grant\", consent_resource as \"Resource\" from {Schema}.levee_credential_receipt_take({{0}})", receipt)).ToListAsync(ct);
         if (taken is not [var row])
+        {
+            return unavailable;
+        }
+        // Asked through a staff connection: the consent it was asked under, and the staff grant behind it, still hold now.
+        if (row.Consent is not null && (services.GetService<IStaffStanding>() is not { } standing || row.Grant is not { } grant || row.Resource is null || row.Client is null
+            || !await standing.HoldsAsync(context.Principal.Subject, new StaffConsent(row.Consent, grant, row.Resource, row.Client), ct)))
         {
             return unavailable;
         }
@@ -149,10 +162,6 @@ internal sealed class PostgresCredentialReceipts(DbContext db, CurrentOperation 
     /// <summary>A receipt is the person's own, in their own session: no credential, and no work restored from one, takes or redeems it.</summary>
     private static bool Human(Principal principal) => StaffCallers.Are(principal) && CredentialLimits.Of(principal) is null;
 
-    /// <summary>The connection a staff person's delegate holds (its client, consent and grant): none where the person asked themselves.</summary>
-    private static Connection? Delegation(Principal principal) => null;
-
-    private sealed record Connection(string Consent, Guid Grant, string Resource, string Client);
 
     private OperationContext Own(string what, bool write)
     {
