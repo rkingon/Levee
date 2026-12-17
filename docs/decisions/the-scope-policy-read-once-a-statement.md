@@ -83,9 +83,17 @@ beside it):
 | a count, the policy alone narrowing it | 326.9 ms | 86.8 ms | 345.2 ms | 78.9 ms |
 | a point read by id | 0.07 ms | 0.09 ms | 0.05 ms | 0.08 ms |
 
-The upgrade (PostgreSQL 17, the same machine):
+The upgrade, PostgreSQL 17 on the same machine:
 
-UPGRADE_COST
+- **From 0.17.2**, with eight tables of a million rows each isolated by its CLI (1.5 GB): the whole upgrade took 0.25 s,
+  a second run of it 0.22 s, and moving one policy alone 12 ms. The move is the catalog's, no row read or rewritten, but
+  each table altered is held `ACCESS EXCLUSIVE` until the migration commits.
+- **From 0.17.0 or 0.17.1**, the upgrade fills each ledger's keys (0.17.2's change) by an update the keys' triggers
+  compute: each row's two digests evaluated once (`levee_holder_key` and `levee_ledger_key` calls, one each a row, where
+  0.17.2's fill computed each in the update and again in its trigger). Over 300,000 idempotency keys the update took
+  2.5 to 2.9 s computing each once, 4.5 to 8.3 s computing each twice (three runs of each, in turn). The whole upgrade of
+  a million idempotency keys and a million once markers from 0.17.1 (736 MB) took 1,017 s, 0.17.2's 1,303 s, on a machine
+  other test runs held at a load of 50 to 75: the fill and the keys' rebuild hold both ledgers, reads too, until the commit.
 
 **Why:** the policy is on every scoped table of every app, and its cost grows with the rows of a tenant one statement
 reads, the one number an app can't hold down.

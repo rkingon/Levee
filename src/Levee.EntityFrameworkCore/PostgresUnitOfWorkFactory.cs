@@ -535,7 +535,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             foreach (var part in AggregateLanguage.Of(db.Model).PartsOf(root))
             {
                 var (rootTable, childTable) = (AuditedAggregate.RelationOf(root), AuditedAggregate.RelationOf(part.Type));
-                // Both tables' in one statement, one snapshot: an upgrade moving both commits between two reads of them.
+                // Both tables' in one statement, one snapshot: read apart, an upgrade moving both could commit between the two.
                 var policies = await db.Database.SqlQuery<Policy>($"""
                     select p.polrelid = to_regclass({rootTable}) as "Root", p.polname::text as "Name", p.polcmd::text as "Command", p.polpermissive as "Permissive",
                       array_to_string(array(select r::regrole::text from unnest(p.polroles) r order by 1), ',') as "Roles",
