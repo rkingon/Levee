@@ -311,7 +311,7 @@ internal static class ThirdPartyChecks
 
     public static readonly StartupCheck StaffUngranted = new("Security",
         "The Host's sign-in takes connections of staff's (t.Staff()), and the app doesn't declare that Levee keeps the platform's staff, so no grant could hold a connection "
-        + "as it's used. Fix: declare staff where the app composes, AddLevee(o => o.Staff()), and grant them in the platform's write (IStaff.GrantAsync).");
+        + "as it's used. Fix: declare staff where the app composes, services.AddLeveeOperations(configuration, o => o.Staff()), and grant them in the platform's write (IStaff.GrantAsync).");
 
     public static readonly StartupCheck StaffAccessUnmarked = new("Security",
         "{0} offers staff access words (.LeveeStaffAccess) and isn't a resource, so no client could be issued a token for it. "

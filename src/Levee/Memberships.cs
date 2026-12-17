@@ -314,7 +314,7 @@ internal static class MembershipChecks
 
     public static readonly RunTimeCheck Undeclared = new(Area,
         "{0} ran as {1} and asked for a partition's membership, and no membership roles are declared, so none grants anything. "
-        + "Fix: declare the roles once where the app composes, AddLevee(o => o.Membership(m => m.Role(\"<YourTopRole>\", \"<YourAccess>\"))), "
+        + "Fix: declare the roles once where the app composes, services.AddLeveeOperations(configuration, o => o.Membership(m => m.Role(\"<YourTopRole>\", \"<YourAccess>\"))), "
         + "the first the role no partition is left without.");
 
     public static readonly RunTimeCheck UndeclaredRole = new(Area,

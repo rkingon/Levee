@@ -287,7 +287,7 @@ public sealed class EventsModuleTests(OwnPostgresFixture postgres) : IClassFixtu
         }, refused.Message, StringComparison.Ordinal);
         if (state is "never granted" or "a policy dropped" or "a policy narrowed")
         {
-            Assert.Contains($"Fix: in the Tool, make the role with the app's, LeveeSchema.Roles(<yourAppRole>, ..., \"{role}\"), and grant the drains "
+            Assert.Contains($"Fix: in the Tool, make the role with the app's, LeveeSchema.Roles(<yourAppRole>, <yourJobsRole>, \"{role}\"), and grant the drains "
                 + "the app declares, LeveeSchema.Drains(<YourDrainRoles>), the roles of LeveeOwnerPlan.Of(<YourRegisteredServices>).DrainLogins", refused.Message, StringComparison.Ordinal);
             Assert.Contains($"LeveeSchema.DrainGrants(\"{role}\", \"public\")", refused.Message, StringComparison.Ordinal);
         }
