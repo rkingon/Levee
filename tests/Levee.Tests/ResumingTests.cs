@@ -234,19 +234,45 @@ public sealed partial class ResumingTests : IAsyncDisposable
     public async Task A_position_a_staff_connected_client_was_handed_is_a_reset_for_another_client_of_the_same_staff()
     {
         _log.Append("one");
-        _caller = new StaffConnected("kim", "https://one.example/client.json", Words);
+        _caller = Connected("https://one.example/client.json");
         var http = await HostAsync(access: new Everyone());
         var (opened, _) = await ReadAsync(http, Positions(1));
 
         var same = await ReadAsync(http, Positions(1), after: LastId(opened));
-        _caller = new StaffConnected("kim", "https://two.example/client.json", Words);
+        _caller = Connected("https://two.example/client.json");
         var other = await ReadAsync(http, Positions(1), after: LastId(opened));
 
         Assert.Equal("event: resumed", same.Said.First(l => l.StartsWith("event: ", StringComparison.Ordinal) && l != "event: keepalive"));
         Assert.Equal("event: reset", other.Said.First(l => l.StartsWith("event: ", StringComparison.Ordinal) && l != "event: keepalive"));
     }
 
+    [Fact]
+    public async Task A_staff_connections_stream_opens_only_with_the_credential_its_record_was_made_of_to_ask_again()
+    {
+        _log.Append("one");
+        _caller = new StaffConnected("kim", "https://one.example/client.json", Words);
+        var http = await HostAsync(access: new Everyone());
+
+        var (said, response) = await ReadAsync(http, _ => false);
+
+        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Empty(Items(said));
+    }
+
     private static readonly IReadOnlySet<string> Words = new HashSet<string>(["member"], StringComparer.Ordinal);
+
+    /// <summary>A staff connection's record as the mapping makes it: bound to its connection and to the credential its stream asks again.</summary>
+    private static StaffConnected Connected(string client)
+    {
+        var connected = new StaffConnected("kim", client, Words);
+        StaffDelegation.Keep(connected, new StaffConsent("consent", Guid.NewGuid(), "https://app.test/ops", client), new Holding());
+        return connected;
+    }
+
+    private sealed class Holding : IRecheckedCredential
+    {
+        public Task<bool> HoldsAsync(CancellationToken ct) => Task.FromResult(true);
+    }
 
     private sealed record StaffConnected(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal
     {

@@ -1282,7 +1282,10 @@ with the fix in the log (keep fewer, on the provider's `ClaimActions`).
 Staff are their own kind, `[SignedIn(Caller.Staff)]`, never a member: no `IMemberPrincipal`, holding no membership (their
 `IMemberships.MineAsync` is refused), granted what they reach by the access policy, and recorded as operators
 (`Kind => SubjectKind.Operator`), so what they do is left out of a drain of what customers did
-([LEVEE044](rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)).
+([LEVEE044](rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)). The generated mapping
+makes staff's record of a staff token the Host's own validation took (or Development's token, `AddLeveeDevelopment()`),
+for the result a Levee entry point maps (`/ops`, an API's routes, MCP), never of claims: a scheme of the app's own naming
+`levee_caller=staff`, or a route of its own mapping it outside those entry points, makes no one.
 
 `sid` is the provider's sign-in: a new one each time anyone signs in (a guest started, a person signing in,
 with a guest or not), the same across a session's refreshes, and shared by the webs one sign-in reaches, as OpenID Connect means it.
@@ -2470,14 +2473,15 @@ member, the top role's to invite an owner).
   held as each token is used, on the Host, a stream's recheck and its code's and refresh token's redemption alike, to the
   platform's grant it was issued under (revoked, it ends it, whichever grant matches the staff since) and to the
   connection, revoked on Connected apps (listed "as staff") or by the grant, or past its deadline as the app sets it now;
-  an access token, to the duration the connection holds now, counted from its issue. The record is made of what the
-  Host's validation took of the token (its subject, client and words), never of claims: the token's authentication result
-  makes it, as the Host's claims transformation left it, changed in place or replaced, held to the same connection. A
-  principal of another scheme on the same request (a route reading the session's cookie by its own scheme) is that
-  scheme's own caller; one merging the token's result with another scheme's (an authorization policy naming both) is no
-  one; and claims naming a staff delegate that no such token's validation made are no one. A Host taking staff's
-  connections authenticates through the service its sign-in registers, which carries the validation through the
-  transformation; one of the app's own in its place refuses the start. No other server is told of it at introspection. The audit names
+  an access token, to the duration the connection holds now, counted from its issue. The record is made of the credential
+  the Host's own validation of the token kept with the request, before any claims transformation of the Host's (its
+  subject, client and words), never of claims, and staff's own record alike: Levee's entry points (`/ops`, an API's routes,
+  MCP, a consent) run the app's mapping on the result they map, which makes the record of that result's credential
+  whatever the transformation made of its claims, changed in place, copied or replaced. A principal of another scheme on the
+  same request (a consent's route reading the session's cookie by its own scheme) is that scheme's own caller; a result an
+  authorization policy merges of several schemes' that succeeded is no one; and claims naming staff or a staff delegate
+  that no such validation took, a route of the app's own mapping them outside those entry points included, are no one. A
+  stream holds the credential it opened with, asked again as it runs. No other server is told of it at introspection. The audit names
   the staff member, as an operator, and the client; a read through it is observed with the client too, the operation's
   span's `levee.client` ([telemetry](telemetry.md#operation-spans)).
 - **Its work runs as it's asked.** A staff delegate queues nothing of its own: a job enqueued, or a process started, as

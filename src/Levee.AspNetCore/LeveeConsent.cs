@@ -76,7 +76,9 @@ public static class LeveeConsentEndpointRouteBuilderExtensions
 
         private async Task<Result<T>> SendAsync<T>(HttpContext http, IOperation operation)
         {
-            if (await SessionAsync(http) is not { } session || caller(session) is not { } principal)
+            // The session, as its own scheme read it, mapped with what that scheme validated alone, whatever else the request carries.
+            if (await http.AuthenticateAsync(scheme) is not { Succeeded: true, Principal: { } session } read
+                || await (await CredentialMappings.OfAsync(http, read)).RunAsync(() => ValueTask.FromResult(caller(session))) is not { } principal)
             {
                 return Error.Unauthenticated(ConsentRoutes.SignIn);
             }

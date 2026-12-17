@@ -1514,12 +1514,6 @@ Sign-in's … (…) meets … (…): the same route, or one beneath the other, w
 Sign-in's data source is the … login's, which Postgres:Logins:…:PoolMode declares a pooler in transaction mode: its sweep, and a consent's turn, hold a session lock across what they run on one connection, and the pooler hands the backend to another client between transactions, the lock still held on it. Fix: reach Postgres itself for the identity login, the same database: Postgres:Logins:identity:Host and :Port Postgres's own, not the pooler's, with no PoolMode. The app's login stays behind the pooler.
 ```
 
-### Replaced
-
-```text wrap
-The Host takes staff's connections (t.Staff()), and its IAuthenticationService is …, not the one the Host's sign-in registers, which carries what a staff connection's token was validated as through the Host's claims transformation: without it, a staff delegate couldn't be told from claims the Host made since. Fix: remove the app's own IAuthenticationService registration; the app's IClaimsTransformation runs as before, inside the Host's.
-```
-
 ### Shared
 
 ```text wrap

@@ -27,8 +27,10 @@ the app's `[SignedIn(Caller.StaffDelegate)] (string Subject, string Client, IRea
   hold the token to the grant it was issued under (revoked, it ends it, whichever grant matches the staff since) and its
   connection (revoked on Connected apps, or replaced), and an access token to the duration the connection holds now; the
   app's decision is asked again at every redemption; introspection tells no other server of it.
-  The generated mapping binds the record to that connection (consent, grant, resource, client), which the framework reads
-  and the app's record never carries; a record bound to none is a staff delegate still, and queues nothing either.
+  The generated mapping makes the record of the credential the Host's validation kept with the request, before the Host's
+  claims transformation, for the very result a Levee entry point maps, and binds it to that connection (consent, grant,
+  resource, client), which the framework reads and the app's record never carries; claims alone make neither a staff
+  delegate nor staff. A record bound to none is a staff delegate still, and queues nothing either.
 - **Attribution:** the audit names the staff member, as an operator, and the client; a read is observed with the client,
   the operation span's `levee.client`, where the audit keeps writes alone.
 - **Queued work:** none. A staff delegate's enqueue or process start is refused (`staff.connection_queued`), and so is

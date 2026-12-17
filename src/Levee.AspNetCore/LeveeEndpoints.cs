@@ -126,6 +126,14 @@ public static class LeveeEndpointRouteBuilderExtensions
             {
                 return Fail(identified.Failure!, http, options);
             }
+            // What the stream opens with is what it asks again, taken as it opens: a staff delegate's, the credential its record
+            // was made of, without which it doesn't open; anyone else's, what the request's scheme left (a key, a held token).
+            var delegated = caller is IStaffDelegatePrincipal || StaffDelegation.Of(caller) is not null;
+            var held = delegated ? StaffDelegation.RecheckOf(caller) : http.Features.Get<IRecheckedCredential>();
+            if (delegated && held is null)
+            {
+                return Fail(Error.Unauthenticated("The credential the stream would open with can't be asked again."), http, options);
+            }
             JsonElement parsed = default;
             if (!string.IsNullOrEmpty(input))
             {
@@ -159,11 +167,11 @@ public static class LeveeEndpointRouteBuilderExtensions
                 try
                 {
                     // A key revoked or expired since the stream opened ends it; the request's own claims would never say so.
-                    if (http.Features.Get<IRecheckedCredential>() is { } credential && !await credential.HoldsAsync(ct))
+                    if (held is not null && !await held.HoldsAsync(ct))
                     {
                         return Error.Unauthenticated("The credential the stream opened with no longer holds.");
                     }
-                    now = await principal(http);
+                    now = await MapAsync(http, principal);
                 }
                 catch (BlankSubjectException e)
                 {
@@ -292,7 +300,8 @@ public static class LeveeEndpointRouteBuilderExtensions
             {
                 return (null, Error.Unauthenticated("The credential presented isn't one the platform accepts."));
             }
-            return await principal(http) is { } caller ? (caller, null) : (null, Error.Unauthenticated("Sign in first."));
+            return await MapAsync(http, principal) is { } caller ? (caller, null)
+                : (null, Error.Unauthenticated(LeveeStaffCredential.Refused(http.User) ?? "Sign in first."));
         }
         catch (BlankSubjectException e)
         {
@@ -305,6 +314,10 @@ public static class LeveeEndpointRouteBuilderExtensions
             return (null, Error.Unavailable(LeveeErrors.CallerUnconfirmed, "The caller couldn't be confirmed: try again."));
         }
     }
+
+    /// <summary>The app's delegate run on the request, its staff and staff delegates made of what Levee's own authentication validated.</summary>
+    internal static async ValueTask<Principal?> MapAsync(HttpContext http, Func<HttpContext, ValueTask<Principal?>> principal) =>
+        await (await CredentialMappings.DefaultAsync(http)).RunAsync(() => principal(http));
 
     /// <summary>
     /// Whether the request presented a credential its default scheme refused (a key revoked or unknown, a token that doesn't

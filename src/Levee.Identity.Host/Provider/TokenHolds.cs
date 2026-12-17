@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using OpenIddict.Abstractions;
 using OpenIddict.Server;
 using OpenIddict.Validation;
+using OpenIddict.Validation.AspNetCore;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace Levee.Identity;
@@ -87,7 +88,8 @@ internal sealed class TokenHolds(GuestStore guests, RegisteredClientUnit registe
 /// <summary>
 /// Every token the Host is presented, and every one a resource server introspects, held to <see cref="TokenHolds"/>: refused
 /// once what it's held to is gone. A request's token is held as it was validated: what it's held to, the one credential its
-/// long-lived response (a stream) asks after again; and a staff delegate's result, marked with what the delegate is made of.
+/// long-lived response (a stream) asks after again; and a staff member's or a staff delegate's, the credential the request's
+/// mapping makes them of, kept with the request under this scheme, before any claims transformation of the Host's.
 /// </summary>
 internal sealed class HeldTokens(TokenHolds holds, IServiceScopeFactory scopes, TimeProvider time)
     : IOpenIddictValidationHandler<OpenIddictValidationEvents.ProcessAuthenticationContext>,
@@ -119,22 +121,33 @@ internal sealed class HeldTokens(TokenHolds holds, IServiceScopeFactory scopes, 
             context.Reject(Errors.InvalidToken, why);
             return;
         }
-        // Marked on this authentication result, never on its claims, which the Host's claims transformation may change or replace
-        // after this (ValidatedAuthentication carries the mark to what it makes), nor on the request, which may hold another
-        // scheme's result beside it.
-        if (held.Delegate && StaffDelegation.Token.Of(principal) is { } token)
-        {
-            StaffDelegation.Validate(principal, token);
-        }
         if (context.Transaction.GetHttpRequest()?.HttpContext is not { } http)
         {
             return;
         }
-        if (held.Held)
+        var recheck = held.Held ? new Rechecked(scopes, held, time) : null;
+        if (recheck is not null)
         {
-            http.Features.Set<IRecheckedCredential>(new Rechecked(scopes, held, time));
+            http.Features.Set<IRecheckedCredential>(recheck);
+        }
+        if (Credential(principal, held, recheck) is { } validated)
+        {
+            CredentialMappings.Of(http).Add(validated);
         }
     }
+
+    /// <summary>A staff member's or a staff delegate's token, as it was just validated; null for any other's.</summary>
+    private static ValidatedCredential? Credential(ClaimsPrincipal token, HeldToken held, IRecheckedCredential? recheck) =>
+        held.Subject is not { Length: > 0 } subject ? null
+        : LeveeClaims.Parse(token.GetClaim(LeveeClaims.Caller)) switch
+        {
+            Caller.Staff => new(OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme, Caller.Staff, subject, held.Session, null,
+                System.Collections.Frozen.FrozenSet<string>.Empty, recheck),
+            Caller.StaffDelegate when held.Connection is { } connection => new(OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme,
+                Caller.StaffDelegate, subject, held.Session, connection,
+                System.Collections.Frozen.FrozenSet.ToFrozenSet(token.GetClaims(LeveeClaims.Access), StringComparer.Ordinal), recheck),
+            _ => null,
+        };
 
     public async ValueTask HandleAsync(OpenIddictServerEvents.ValidateIntrospectionRequestContext context)
     {

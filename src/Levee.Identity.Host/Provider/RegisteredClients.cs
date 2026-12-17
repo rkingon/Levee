@@ -293,4 +293,7 @@ internal sealed partial class ClientAdmissions(SignInMethods methods, Dispatcher
 internal sealed class IdentityRequestCredential(IHttpContextAccessor accessor) : IRequestCredential
 {
     public async Task<bool> RefusedAsync() => accessor.HttpContext is { } http && (await http.AuthenticateAsync()).Failure is not null;
+
+    public async Task<CredentialMapping> MappingAsync() =>
+        accessor.HttpContext is { } http ? await CredentialMappings.DefaultAsync(http) : CredentialMapping.None;
 }

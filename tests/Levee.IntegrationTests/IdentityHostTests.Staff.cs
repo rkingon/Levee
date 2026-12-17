@@ -182,11 +182,8 @@ public sealed partial class IdentityHostTests
         Assert.Null(Of(("sub", "ada"), ("levee_caller", "person")));
         Assert.Null(Of(("sub", "ada"), ("levee_caller", "person"), ("sid", " ")));
         Assert.Null(Of(("sub", "ada"), ("levee_caller", "person"), ("sid", "s1"), ("sid", "s2")));
-        Assert.Equal(new StaffMember("ada", "s1"), Of(("sub", "ada"), ("levee_caller", "staff"), ("sid", "s1")));
-        Assert.Equal(SubjectKind.Operator, Of(("sub", "ada"), ("levee_caller", "staff"), ("sid", "s1"))!.Kind);
-        // Staff carry no scope and no access words: a token claiming either is no one's.
-        Assert.Null(Of(("sub", "ada"), ("levee_caller", "staff"), ("sid", "s1"), ("levee_scope", "acme")));
-        Assert.Null(Of(("sub", "ada"), ("levee_caller", "staff"), ("sid", "s1"), ("levee_access", "everything")));
+        // Staff are made of a credential Levee's own authentication validated, never of claims.
+        Assert.Null(Of(("sub", "ada"), ("levee_caller", "staff"), ("sid", "s1")));
     }
 
     [Fact]
