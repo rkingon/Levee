@@ -248,6 +248,10 @@ Run the Tool first, as for any release: a 0.17.2 Host starts on a schema not yet
 so a key past that release's limit (on 0.17.0's, a long holder's, sent with an idempotency key or marking an effect once)
 still fails its write there, Postgres's `54000`, until the migration has run. Nothing at start refuses the old schema.
 
+In Development, Levee.Web names each cookie for its checkout, so a browser signed into a web there under 0.17.1 signs in
+again, and a guest it held starts afresh; outside Development every name is as it was
+([the decision](decisions/a-webs-cookies-per-checkout-in-development.md)).
+
 ### From 0.17.0 to 0.17.1
 
 The release's migration, `migrationBuilder.UpgradeLeveeSchema()` in a new migration of the app's, keys the idempotency

@@ -1,6 +1,6 @@
 ---
 status: declined
-release: next
+release: 0.17.2
 from: a consumer
 ---
 
