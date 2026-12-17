@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -248,12 +249,24 @@ internal sealed partial class SignalHub<TContext>(IServiceScopeFactory scopes, I
                     _ready!.TrySetResult();
                 }
                 // Npgsql's unbounded wait can miss a cancellation that lands as it begins (a Host stopped on what was just
-                // delivered, or on the refresh above) and then waits for a notification forever; a bounded one looks at the
-                // token again. A keepalive bounds each read already, and a wait shorter than it would never send one.
-                var recheck = new NpgsqlConnectionStringBuilder(connection.ConnectionString).KeepAlive > 0 ? Timeout.InfiniteTimeSpan : Recheck;
+                // delivered, or on the refresh above) and then waits for a notification forever, or, with a keepalive, until
+                // the next one; a bounded one looks at the token again. Npgsql keeps a connection alive only within one wait,
+                // which a bounded wait never lasts long enough for, so the listener keeps it alive itself, at its interval: a
+                // notification that arrives during it is read by the same connection, and delivered as any is.
+                var keepAlive = KeepAliveOf(connection.ConnectionString);
+                var kept = Stopwatch.GetTimestamp();
                 while (!ct.IsCancellationRequested)
                 {
-                    await connection.WaitAsync(recheck, ct).ConfigureAwait(false);
+                    await Wait(connection, Recheck, ct).ConfigureAwait(false);
+                    if (keepAlive is { } every && Stopwatch.GetElapsedTime(kept) >= every)
+                    {
+                        await using (var probe = new NpgsqlCommand("select 1", connection))
+                        {
+                            await probe.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                        }
+                        Interlocked.Increment(ref _keptAlive);
+                        kept = Stopwatch.GetTimestamp();
+                    }
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -276,7 +289,19 @@ internal sealed partial class SignalHub<TContext>(IServiceScopeFactory scopes, I
         }
     }
 
-    private static readonly TimeSpan Recheck = TimeSpan.FromSeconds(1);
+    internal static readonly TimeSpan Recheck = TimeSpan.FromSeconds(1);
+
+    /// <summary>How often the listener keeps its connection alive: the connection string's <c>Keepalive</c>, or never.</summary>
+    internal static TimeSpan? KeepAliveOf(string? connectionString) =>
+        new NpgsqlConnectionStringBuilder(connectionString).KeepAlive is > 0 and var seconds ? TimeSpan.FromSeconds(seconds) : null;
+
+    /// <summary>One wait for a notification, at most as long as it's given; a test's stands in for Npgsql's.</summary>
+    internal Func<NpgsqlConnection, TimeSpan, CancellationToken, Task<bool>> Wait { get; set; } = (connection, timeout, ct) => connection.WaitAsync(timeout, ct);
+
+    private int _keptAlive;
+
+    /// <summary>How many times the listener has kept its connection alive.</summary>
+    internal int KeptAlive => Volatile.Read(ref _keptAlive);
 
     private void Refresh()
     {

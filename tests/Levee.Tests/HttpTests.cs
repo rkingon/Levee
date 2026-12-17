@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace Levee.Tests;
 
@@ -466,10 +467,74 @@ public sealed class HttpTests : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// The host stopping once the stream is open, before its first event is written: the write, under the stream's own
+    /// ending, is answered as a stream still opening is, rather than failing the request, which the server logs.
+    /// </summary>
+    [Fact]
+    public async Task A_stream_the_host_stops_before_its_first_event_is_answered_unavailable_with_no_failure_logged()
+    {
+        var access = new StoppingAccess();
+        var logs = new Logs();
+        await using var app = await StartedAsync(access, logs: logs);
+        access.Stop = app.Lifetime.StopApplication;
+        using var http = Client(app);
+
+        using var answered = await http.GetAsync(new Uri("/ops/probe.quiet/events", UriKind.Relative), TestContext.Current.CancellationToken);
+        await app.StopAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, answered.StatusCode);
+        Assert.Contains(LeveeErrors.Cancelled, await answered.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
+        Assert.DoesNotContain(logs.Entries, e => e.Level >= LogLevel.Error);
+    }
+
+    [Theory]
+    [InlineData(false, 503)]
+    [InlineData(true, 200)]
+    public async Task A_stream_cancelled_before_its_first_byte_is_answered_unavailable_only_while_its_client_is_there(bool clientGone, int status)
+    {
+        using var aborted = new CancellationTokenSource();
+        using var ending = CancellationTokenSource.CreateLinkedTokenSource(aborted.Token);
+        var http = new DefaultHttpContext { RequestServices = new ServiceCollection().AddLogging().BuildServiceProvider() };
+        http.Response.Body = new MemoryStream();
+        await (clientGone ? aborted : ending).CancelAsync();
+
+        await new LeveeEndpointRouteBuilderExtensions.Streamed(new Throwing(ending.Token), aborted.Token, ending.Token).ExecuteAsync(http);
+
+        Assert.Equal(status, http.Response.StatusCode);
+        Assert.Equal(clientGone ? 0 : 1, http.Response.Body.Length > 0 ? 1 : 0);
+    }
+
+    /// <summary>A stream's write, cancelled as its writer's is.</summary>
+    private sealed class Throwing(CancellationToken ending) : IResult
+    {
+        public Task ExecuteAsync(HttpContext httpContext)
+        {
+            ending.ThrowIfCancellationRequested();
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>Allows the stream, stopping the host as it does.</summary>
+    private sealed class StoppingAccess : IAccessPolicy
+    {
+        public Action? Stop { get; set; }
+
+        public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct)
+        {
+            Stop?.Invoke();
+            return ValueTask.FromResult<Error?>(null);
+        }
+    }
+
     /// <summary>A grace period far past the tests' own wait, so only a request that ended lets the Host stop in time.</summary>
-    private static async Task<WebApplication> StartedAsync(IAccessPolicy access, Func<HttpContext, ValueTask<Principal?>>? principal = null)
+    private static async Task<WebApplication> StartedAsync(IAccessPolicy access, Func<HttpContext, ValueTask<Principal?>>? principal = null, Logs? logs = null)
     {
         var builder = WebApplication.CreateBuilder();
+        if (logs is not null)
+        {
+            builder.Logging.AddProvider(logs);
+        }
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Configuration["Probe:Greeter"] = "en";
         builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromMinutes(10));

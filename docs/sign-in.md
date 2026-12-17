@@ -1123,7 +1123,9 @@ handler not run again), so that cookie is read; a browser that still has none is
 sends meanwhile is the guest the sign-in's try carries. A guest's start whose browser holds a guest already is that guest,
 nothing asked of the provider. A continuation is its own browser's only (the nonce its step's cookie holds): any other is the
 step taken again, what the app asked kept; a browser that keeps no cookie through two steps is the page to try again, never a
-session no browser can be told apart by.
+session no browser can be told apart by. A challenge answered by the web itself (its step, that page, a guest given back) sets
+none of OpenID Connect's correlation and nonce cookies, which only the callback of a challenge sent to the provider deletes:
+a sign-in leaves none behind, and another tab's sign-in still at the provider keeps its own.
 
 **What it takes.** The Host runs this release before the web makes guests: the web keeps only a guest whose identity token
 names it as the web that made it, so against an earlier Host it answers `guest.unavailable` and holds nothing no merge could

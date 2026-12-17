@@ -16,6 +16,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
@@ -59,6 +60,11 @@ public sealed class FragmentSignInTests : IAsyncDisposable
     private TimeSpan _slow = TimeSpan.FromSeconds(3);
     private bool _slowFails;
 
+    /// <summary>Whether the platform refuses every call as no one, as one that doesn't accept the token the web forwards does.</summary>
+    private bool _refusesTheToken;
+
+    private readonly CapturedLogs _logs = new();
+
     /// <summary>What a live request's response is written through, in place of its own.</summary>
     private Func<Stream, Stream>? _body;
 
@@ -73,6 +79,10 @@ public sealed class FragmentSignInTests : IAsyncDisposable
             {
                 _time.Advance(Once(ref _asItFollows));
                 return _events.Count > 1 ? _events.Dequeue()() : _events.TryPeek(out var events) ? events() : FakePlatform.Events(Following + Note);
+            }
+            if (_refusesTheToken)
+            {
+                return FakePlatform.Refused(Error.Unauthenticated("The credential presented isn't one the platform accepts."));
             }
             if (r.Content!.ReadAsStringAsync().GetAwaiter().GetResult().Contains("slow", StringComparison.Ordinal))
             {
@@ -128,6 +138,7 @@ public sealed class FragmentSignInTests : IAsyncDisposable
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development", ApplicationName = "Levee.Web.Tests.FragmentSignIn" });
         builder.WebHost.UseTestServer();
+        builder.Logging.AddProvider(_logs);
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Identity:Authority"] = "https://identity.test/",
@@ -322,6 +333,34 @@ public sealed class FragmentSignInTests : IAsyncDisposable
         Assert.Equal("/sign-in?returnUrl=%2F", elsewhere.Headers.GetValues("HX-Redirect").Single());
         Assert.Equal("/sign-in?returnUrl=%2F", insecure.Headers.GetValues("HX-Redirect").Single());
         Assert.Empty(_platform.Sent);
+    }
+
+    /// <summary>
+    /// A platform that refuses the token the web forwards, whoever is signed in (one whose bearer validation trusts another
+    /// issuer): the page loads again once for the session's own sign-in to take over, and refused again as it loads, it's shown
+    /// the failure and the operator is told the fix, rather than loaded again without end.
+    /// </summary>
+    [Fact]
+    public async Task A_fragment_the_platform_refuses_again_right_after_the_page_reloaded_isnt_reloaded_again()
+    {
+        await WebAsync("/app");
+        var cookie = await SessionAsync();
+        _refusesTheToken = true;
+
+        using var first = await SendAsync("/app/acme/notes/held", cookie);
+        var reloaded = first.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith(".Levee.Reloaded.", StringComparison.Ordinal));
+        using var again = await SendAsync("/app/acme/notes/held", $"{cookie}; {reloaded.Split(';')[0]}");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, first.StatusCode);
+        Assert.Equal("true", first.Headers.GetValues("HX-Refresh").Single());
+        Assert.Contains("path=/app;", reloaded, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(HttpStatusCode.Unauthorized, again.StatusCode);
+        Assert.False(again.Headers.Contains("HX-Refresh"));
+        Assert.False(again.Headers.Contains("HX-Redirect"));
+        Assert.Equal("application/problem+json", again.Content.Headers.ContentType?.MediaType);
+        var logged = Assert.Single(_logs.Entries, e => e.Level == LogLevel.Error && e.Message.Contains("again", StringComparison.Ordinal));
+        Assert.Contains("Fix:", logged.Message, StringComparison.Ordinal);
+        Assert.Contains("unauthenticated", logged.Message, StringComparison.Ordinal);
     }
 
     [Fact]

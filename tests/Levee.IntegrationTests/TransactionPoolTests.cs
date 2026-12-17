@@ -249,33 +249,65 @@ public sealed class TransactionPoolTests(OwnPostgresFixture postgres) : IClassFi
     }
 
     [Fact]
-    public async Task A_listener_whose_connection_keeps_alive_sends_its_keepalives_while_it_waits()
+    public async Task A_listener_whose_connection_keeps_alive_keeps_it_alive_while_it_waits_and_hears_what_commits_meanwhile()
     {
-        var name = $"listener-{Guid.CreateVersion7():N}";
         var settings = Settings(postgres, [.. AppPooledElsewhere(), .. Listen()]);
-        var logs = new EventLogs();
-        using var npgsql = LoggerFactory.Create(l => l.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
-        using var host = Build(settings, Development, _ => LeveeDataSource.Create(settings, Development, "listen", o => o.Builder = b =>
-        {
-            b.ConnectionStringBuilder.ApplicationName = name;
-            b.ConnectionStringBuilder.KeepAlive = 1;
-            b.UseLoggerFactory(npgsql);
-        }));
+        using var host = Build(settings, Development, _ => LeveeDataSource.Create(settings, Development, "listen", o => o.Builder = b => b.ConnectionStringBuilder.KeepAlive = 1));
+        var hub = host.Services.GetRequiredService<SignalHub<SampleDbContext>>();
         var (tenant, ada) = NewTenant();
         using var watching = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         await using var watch = await WatchAsync(host, tenant, ada, watching.Token);
         Assert.Equal("ready", await Next(watch));
 
-        // Npgsql's idle connections keep alive on a timer of their own: only one sent inside the listener's wait counts.
-        await KeptAliveWhileWaiting().WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        await KeptAlive(2).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        Assert.True((await host.Services.GetRequiredService<Dispatcher>().SendAsync(new SignalProbe(tenant, "kept_alive", Refuse: false), ada, Ct)).IsSuccess);
+        var heard = await Next(watch);
+        await KeptAlive(hub.KeptAlive + 1).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.Equal("kept_alive", heard);
         await watching.CancelAsync();
 
-        async Task KeptAliveWhileWaiting()
+        async Task KeptAlive(int times)
         {
-            while (!logs.Entries.SkipWhile(e => !e.Message.StartsWith("Starting to wait", StringComparison.Ordinal)).Any(e => e.Message == "Completed keepalive"))
+            while (hub.KeptAlive < times)
             {
                 await Task.Delay(TimeSpan.FromMilliseconds(100), Ct);
             }
+        }
+    }
+
+    /// <summary>
+    /// A wait that misses the cancellation landing as it begins (Npgsql's, now and then) returns only once its time is up: a
+    /// listener whose connection keeps alive still waits a second at a time, so its Host stops within one, not the keepalive's.
+    /// </summary>
+    [Fact]
+    public async Task A_listener_whose_connection_keeps_alive_stops_within_a_second_when_its_wait_misses_the_cancellation()
+    {
+        var settings = Settings(postgres, [.. AppPooledElsewhere(), .. Listen()]);
+        var host = Build(settings, Development, _ => LeveeDataSource.Create(settings, Development, "listen", o => o.Builder = b => b.ConnectionStringBuilder.KeepAlive = 300));
+        var waits = new List<TimeSpan>();
+        host.Services.GetRequiredService<SignalHub<SampleDbContext>>().Wait = async (_, timeout, _) =>
+        {
+            lock (waits)
+            {
+                waits.Add(timeout);
+            }
+            await Task.Delay(timeout, CancellationToken.None);
+            return false;
+        };
+        await host.StartAsync(Ct);
+        var (tenant, ada) = NewTenant();
+        using var watching = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var watch = await WatchAsync(host, tenant, ada, watching.Token);
+        Assert.Equal("ready", await Next(watch));
+
+        var stopping = System.Diagnostics.Stopwatch.StartNew();
+        await ReleaseAsync(watching, watch, host, stop: true);
+
+        Assert.InRange(stopping.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(5));
+        lock (waits)
+        {
+            Assert.All(waits, w => Assert.Equal(TimeSpan.FromSeconds(1), w));
         }
     }
 
