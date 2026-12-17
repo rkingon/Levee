@@ -45,7 +45,13 @@ internal sealed partial class Delegates
         {
             return IdentityEndpoints.Refused(Errors.AccessDenied, "Sign in again to connect a client.");
         }
-        var asked = Words(request.GetScopes());
+        // What the resource offers members alone is no staff connection's: a client asking every word its metadata lists asks the rest.
+        var listed = Words(request.GetScopes());
+        ImmutableArray<string> asked = [.. listed.Where(w => resource.Staff.Contains(w, StringComparer.Ordinal) || !resource.Mark.Access.Contains(w, StringComparer.Ordinal))];
+        if (asked.IsEmpty && !listed.IsEmpty)
+        {
+            return IdentityEndpoints.Refused(Errors.InvalidScope, $"Every word asked is one {resource.Mark.Name} offers members alone.");
+        }
         if (asked.FirstOrDefault(w => !resource.Staff.Contains(w, StringComparer.Ordinal)) is { } unknown)
         {
             return IdentityEndpoints.Refused(Errors.InvalidScope, $"'{unknown}' isn't an access word {resource.Mark.Name} offers staff.");
@@ -110,7 +116,7 @@ internal sealed partial class Delegates
         {
             return IdentityEndpoints.Refused(Errors.AccessDenied, "Your sign-in is older than a connection lasts; sign in again.");
         }
-        var authorization = await GrantStaffAsync(application, subject, clientId, resource, selected, grant, deadline, connections.Lasting is not null, ct);
+        var authorization = await GrantStaffAsync(application, subject, clientId, resource, selected, new StaffTerms(grant, resource.Id, authenticated, deadline, connections.Lasting is not null), ct);
         await store.UsedAsync(clientId, ct);
         return Results.SignIn(await StaffPrincipalAsync(subject, clientId, resource.Id, selected, Asked(request.GetScopes()), authorization, grant, proof with { Here = true },
                 authenticated, deadline, connections.Lasting is not null),
@@ -122,7 +128,7 @@ internal sealed partial class Delegates
     /// the deadline and whether it refreshes, replacing the one before it and everything issued under that.
     /// </summary>
     private async Task<string> GrantStaffAsync(object application, string subject, string clientId, Resource resource, IReadOnlyList<string> words,
-        Guid grant, DateTimeOffset deadline, bool refreshes, CancellationToken ct)
+        StaffTerms terms, CancellationToken ct)
     {
         var applicationId = await applications.GetIdAsync(application, ct);
         await using var turn = await store.TurnAsync($"{subject}\n{clientId}\nstaff\n{resource.Id}", ct);
@@ -145,10 +151,11 @@ internal sealed partial class Delegates
             CreationDate = time.GetUtcNow(),
         };
         descriptor.Scopes.UnionWith(words);
-        descriptor.Properties[ThirdParty.GrantProperty] = JsonSerializer.SerializeToElement(grant.ToString());
-        descriptor.Properties[ThirdParty.ResourceProperty] = JsonSerializer.SerializeToElement(resource.Id);
-        descriptor.Properties[ThirdParty.DeadlineProperty] = JsonSerializer.SerializeToElement(deadline.ToUnixTimeSeconds());
-        descriptor.Properties[ThirdParty.RefreshProperty] = JsonSerializer.SerializeToElement(refreshes);
+        descriptor.Properties[ThirdParty.GrantProperty] = JsonSerializer.SerializeToElement(terms.Grant.ToString());
+        descriptor.Properties[ThirdParty.ResourceProperty] = JsonSerializer.SerializeToElement(terms.Resource);
+        descriptor.Properties[ThirdParty.SignedInProperty] = JsonSerializer.SerializeToElement(terms.SignedIn.ToUnixTimeSeconds());
+        descriptor.Properties[ThirdParty.DeadlineProperty] = JsonSerializer.SerializeToElement(terms.Deadline.ToUnixTimeSeconds());
+        descriptor.Properties[ThirdParty.RefreshProperty] = JsonSerializer.SerializeToElement(terms.Refreshes);
         var made = await authorizations.CreateAsync(descriptor, ct);
         return (await authorizations.GetIdAsync(made, ct))!;
     }
@@ -168,19 +175,14 @@ internal sealed partial class Delegates
         {
             return IdentityEndpoints.Refused(Errors.InvalidGrant, "The connection this token carries no longer holds.");
         }
-        var properties = await authorizations.GetPropertiesAsync(authorization, ct);
-        var authenticated = DateTimeOffset.FromUnixTimeSeconds(signedIn);
         var now = time.GetUtcNow();
         var refreshing = request.IsRefreshTokenGrantType();
-        // Ended for good, the connection and everything issued under it: the app no longer takes it, nor refreshes it, its token
-        // names another grant than it was granted under, or its deadline passed.
-        var deadline = TakesStaff && properties.TryGetValue(ThirdParty.DeadlineProperty, out var kept) && kept.ValueKind == JsonValueKind.Number
-            ? Min(DateTimeOffset.FromUnixTimeSeconds(kept.GetInt64()), Connections.Deadline(authenticated))
-            : now;
-        var ended = deadline <= now || Text(properties, ThirdParty.GrantProperty) != grant.ToString()
-            || refreshing && !(Connections.Lasting is not null && properties.TryGetValue(ThirdParty.RefreshProperty, out var refreshes) && refreshes.ValueKind == JsonValueKind.True)
-            || !refreshing && issued.GetClaim(LoginProofs.Claim) != "1";
-        if (ended)
+        // Ended for good, the connection and everything issued under it: the app no longer takes it, its token names another grant
+        // or resource than it was granted under, its deadline passed, or it's refreshed where it isn't refreshed now.
+        var terms = StaffTerms.Of(await authorizations.GetPropertiesAsync(authorization, ct));
+        var standing = terms?.Now(options.ThirdParty?.StaffConnections);
+        if (terms is null || standing is not var (deadline, refreshes) || deadline <= now || terms.Grant != grant || terms.Resource != resource
+            || terms.SignedIn.ToUnixTimeSeconds() != signedIn || refreshing && !refreshes || !refreshing && issued.GetClaim(LoginProofs.Claim) != "1")
         {
             await RevokeAsync(authorization, ct);
             return IdentityEndpoints.Refused(Errors.InvalidGrant, "The connection this token carries no longer holds; sign in again to connect.");
@@ -202,7 +204,7 @@ internal sealed partial class Delegates
         }
         await store.UsedAsync(clientId, ct);
         return Results.SignIn(await StaffPrincipalAsync(user.Id, clientId, resource, words, protocol, id, grant, Proof.Of(issued, guest: false) with { Here = !refreshing },
-                authenticated, deadline, refreshes: Connections.Lasting is not null),
+                terms.SignedIn, deadline, refreshes),
             authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
 

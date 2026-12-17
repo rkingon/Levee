@@ -163,6 +163,8 @@ internal static class ThirdParty
 
     public const string DeadlineProperty = "levee_deadline";
 
+    public const string SignedInProperty = "levee_signed_in";
+
     public const string RefreshProperty = "levee_refresh";
 
     /// <summary>Fields the provider adds to a request it keeps, never a client's: a request naming one is refused.</summary>
@@ -173,8 +175,12 @@ internal static class ThirdParty
     /// or the antiforgery token under the name the Host configured.
     /// </summary>
     public static bool Answers(HttpContext http, string field) =>
-        field is ConsentField or DecisionField or PartitionField or WordField
-        || field == http.RequestServices.GetRequiredService<IOptions<AntiforgeryOptions>>().Value.FormFieldName;
+        // As a form reads a field, its name in any case: a client's own field can't be read back as the consent's answer.
+        new[] { ConsentField, DecisionField, PartitionField, WordField, http.RequestServices.GetRequiredService<IOptions<AntiforgeryOptions>>().Value.FormFieldName }
+            .Contains(field, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Whether <paramref name="field"/> is one the provider adds to a request it keeps, its name in any case.</summary>
+    public static bool Added(string field) => ServerAdded.Contains(field, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// The protocol's scopes a connector asks beside the words it wants, or instead of them: never access words, so a request
@@ -199,7 +205,7 @@ internal static class ThirdParty
     /// </summary>
     public static IEnumerable<KeyValuePair<string, Microsoft.Extensions.Primitives.StringValues>> ClientParameters(HttpContext http, bool proof) =>
         (http.Request.HasFormContentType ? http.Request.Form.AsEnumerable() : http.Request.Query.AsEnumerable())
-            .Where(p => !Answers(http, p.Key) && !ServerAdded.Contains(p.Key, StringComparer.Ordinal) && (proof || p.Key != LoginProofs.Parameter));
+            .Where(p => !Answers(http, p.Key) && !Added(p.Key) && (proof || p.Key != LoginProofs.Parameter));
 
     /// <summary>Whether a token's caller is a third-party client's: a member's delegate, or a staff delegate.</summary>
     public static bool Delegated(System.Security.Claims.ClaimsPrincipal token) =>

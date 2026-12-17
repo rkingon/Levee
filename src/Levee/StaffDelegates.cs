@@ -25,12 +25,15 @@ public interface IStaffDelegatePrincipal : IAccessLimitedPrincipal
 [EditorBrowsable(EditorBrowsableState.Never)]
 public static class LeveeDelegation
 {
-    /// <summary><paramref name="principal"/>, bound to the connection <paramref name="user"/>'s token carries where they agree; unbound otherwise.</summary>
+    /// <summary>
+    /// <paramref name="principal"/>, bound to the connection <paramref name="user"/>'s token carries where the Host validated
+    /// that very token and they agree; unbound otherwise.
+    /// </summary>
     public static Principal Bound(Principal principal, ClaimsPrincipal user)
     {
         ArgumentNullException.ThrowIfNull(principal);
         ArgumentNullException.ThrowIfNull(user);
-        if (principal is IStaffDelegatePrincipal held && StaffDelegation.Read(user) is { } connection
+        if (principal is IStaffDelegatePrincipal held && StaffDelegation.Read(user) is { } connection && StaffDelegation.Validated(user) == connection
             && connection.Client == held.Client && user.FindFirst(LeveeClaims.Subject)?.Value == principal.Subject)
         {
             StaffDelegation.Keep(principal, connection);
@@ -55,6 +58,21 @@ internal static class StaffDelegation
     public const string ConsentClaim = "oi_au_id";
 
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Principal, StaffConsent> Kept = [];
+
+    // The very claims a token validation took, never claims made anywhere else with the same values.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ClaimsPrincipal, StaffConsent> Taken = [];
+
+    /// <summary>Marks <paramref name="user"/> the claims of a staff delegate's token the Host validated, as it validated them.</summary>
+    public static void Validate(ClaimsPrincipal user)
+    {
+        if (Read(user) is { } connection)
+        {
+            Taken.AddOrUpdate(user, connection);
+        }
+    }
+
+    /// <summary>The connection <paramref name="user"/> was validated as carrying; null for claims no validation took.</summary>
+    public static StaffConsent? Validated(ClaimsPrincipal user) => Taken.TryGetValue(user, out var connection) ? connection : null;
 
     public static void Keep(Principal principal, StaffConsent connection) => Kept.AddOrUpdate(principal, connection);
 

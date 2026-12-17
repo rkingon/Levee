@@ -1,7 +1,7 @@
 ---
 status: built
 release: next
-from: the owner
+from: the maintainer
 ---
 
 # Staff through any MCP client

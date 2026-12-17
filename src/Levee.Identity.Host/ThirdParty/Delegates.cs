@@ -32,7 +32,13 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
         {
             return IdentityEndpoints.Refused(Errors.InvalidTarget, "Name the one resource the token is for (resource), as its metadata gives it.");
         }
-        var asked = Words(request.GetScopes());
+        // What the resource offers staff alone is no member's to ask: a client asking every word its metadata lists asks the rest.
+        var listed = Words(request.GetScopes());
+        ImmutableArray<string> asked = [.. listed.Where(w => resource.Mark.Access.Contains(w, StringComparer.Ordinal) || !resource.Staff.Contains(w, StringComparer.Ordinal))];
+        if (asked.IsEmpty && !listed.IsEmpty)
+        {
+            return IdentityEndpoints.Refused(Errors.InvalidScope, $"Every word asked is one {resource.Mark.Name} offers staff alone.");
+        }
         var words = asked.IsEmpty ? [.. resource.Mark.Access] : asked;
         if (words.FirstOrDefault(w => !resource.Mark.Access.Contains(w, StringComparer.Ordinal)) is { } unknown)
         {
@@ -273,7 +279,7 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
     // The client's request as it was kept, against the one posted back: what the provider added to it is read from the row alone.
     private static bool Same(IReadOnlyDictionary<string, string> kept, IReadOnlyDictionary<string, string> posted)
     {
-        var client = kept.Where(p => !ThirdParty.ServerAdded.Contains(p.Key, StringComparer.Ordinal)).ToList();
+        var client = kept.Where(p => !ThirdParty.Added(p.Key)).ToList();
         return client.Count == posted.Count && client.All(p => posted.TryGetValue(p.Key, out var value) && value == p.Value);
     }
 

@@ -509,12 +509,13 @@ public sealed record MappedConnector(string Subject, string ScopeKey, string Cli
 [Operation("identity.ops_look", "ops.read", Platform = true)]
 public sealed record OpsLook : IOperation<OpsSeen>;
 
-public sealed record OpsSeen(string Kind, string Subject, SubjectKind Recorded);
+public sealed record OpsSeen(string Kind, string Subject, SubjectKind Recorded, bool Staff);
 
 internal sealed class OpsLookHandler : IOperationHandler<OpsLook, OpsSeen>
 {
+    // Staff as a module's staff-only operation's gate judges them.
     public Task<Result<OpsSeen>> HandleAsync(OpsLook operation, OperationContext context, CancellationToken ct) =>
-        Task.FromResult<Result<OpsSeen>>(new OpsSeen(context.Principal.GetType().Name, context.Principal.Subject, context.Principal.Kind));
+        Task.FromResult<Result<OpsSeen>>(new OpsSeen(context.Principal.GetType().Name, context.Principal.Subject, context.Principal.Kind, StaffCallers.Are(context.Principal)));
 }
 
 /// <summary>What staff change, audited as whoever sent it.</summary>

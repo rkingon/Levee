@@ -2441,7 +2441,8 @@ The resource offers staff its words beside its mark, as the MCP server's mark ab
 - **They select its words.** The consent page names the client, its host and where it returns, how it became known and
   that who runs it hasn't been verified, and offers the words the client asked for of those the resource offers staff,
   each a checkbox: a word only reads selected, a word any write declares never selected for them, to be ticked by hand.
-  A client that asks for none is offered the reads alone. What's ticked is all it's granted, in no partition.
+  A client that asks for none is offered the reads alone, and one asking every word the resource's metadata lists is asked
+  for the staff words among them (a member, for theirs). What's ticked is all it's granted, in no partition.
 - **How long it lasts is the app's.** A connection ends at a deadline counted from its sign-in, however it's used:
   `s.Duration`, an hour by default, with no refresh token; `s.Refreshes(lasting)` issues one, keeping the connection
   going to `lasting` from the sign-in, never past it, each access token `s.Duration` at most. Both are bound to the
@@ -2452,7 +2453,9 @@ The resource offers staff its words beside its mark, as the MCP server's mark ab
   staff are, within the words selected (`access.not_granted`, and an MCP tool it lacks is 403 `insufficient_scope`). It's
   held as each token is used, on the Host, a stream's recheck and its code's and refresh token's redemption alike, to the
   platform's grant it was issued under (a grant revoked, or another matched since, ends it) and to the connection, revoked
-  on Connected apps (listed "as staff") or by the grant. No other server is told of it at introspection. The audit names
+  on Connected apps (listed "as staff") or by the grant, or past its deadline as the app sets it now. The record is staff
+  only when the Host validated the very token it was made from: claims made anywhere else with the same values make one
+  that's no staff's. No other server is told of it at introspection. The audit names
   the staff member, as an operator, and the client; a read through it is observed with the client too, the operation's
   span's `levee.client` ([telemetry](telemetry.md#operation-spans)).
 - **Its work runs as it's asked.** A staff delegate queues nothing of its own: a job enqueued, or a process started, as
@@ -2461,6 +2464,9 @@ The resource offers staff its words beside its mark, as the MCP server's mark ab
   Levee's own modules queue as the platform (an invitation's email) runs as the platform, whatever becomes of the
   connection that sent the write.
 
+**Rolling it out:** every Host that validates or introspects tokens, and every queue worker, runs 0.18 before any Host
+takes staff's connections (`t.Staff()`): an earlier Host doesn't hold a staff delegate's token to its connection.
+
 **Held:** a Host taking staff's connections whose mapping can make no staff delegate's record doesn't build
 ([LEVEE180](rules.md#levee180-third-party-clients-act-as-a-record-the-app-marks)), nor a record of the wrong shape
 ([LEVEE044](rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)); staff words on a
@@ -2468,9 +2474,6 @@ Host taking no staff connections, staff connections with no platform staff (`o.S
 isn't a resource don't start ([startup checks](reference/startup-checks.md#security)); a Duration or a refresh's lasting
 beyond what a connection may last is refused as it's set. **You decide:** whether staff connect clients, the words a
 resource offers them, which of your staff your decision admits, and how long a connection lasts and whether it refreshes.
-
-**Rolling it out:** every Host that validates or introspects tokens, and every queue worker, runs 0.18 before any Host
-takes staff's connections (`t.Staff()`): an earlier Host doesn't hold a staff delegate's token to its connection.
 
 ### An access word's line
 

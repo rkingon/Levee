@@ -181,13 +181,17 @@ public static class IdentityEndpoints
             return Refused(Errors.ConsentRequired, "A member consents to a third-party client on the provider's page.");
         }
         // What the provider adds to a request it keeps is its own; only the consent's answer carries them back.
-        if (!ThirdParty.Answering(http) && RequestParameters(http).Any(p => ThirdParty.ServerAdded.Contains(p.Key, StringComparer.Ordinal)))
+        if (!ThirdParty.Answering(http) && RequestParameters(http).Any(p => ThirdParty.Added(p.Key)))
         {
             return Refused(Errors.InvalidRequest, $"The request names {string.Join(" or ", ThirdParty.ServerAdded)}, which are the provider's own.");
         }
         var cookie = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
         var proved = Accounts.Proved(cookie);
-        var recent = !request.HasPromptValue(PromptValues.Login)
+        // Signed in on these pages for this very request: as fresh as any max_age can ask, a max_age=0 included.
+        var session = cookie.Properties?.Items.TryGetValue(Accounts.SignInId, out var id) == true ? id : null;
+        var here = cookie.Principal is { } principal && signIn.UserManager.GetUserId(principal) is { } who && session is { Length: > 0 }
+            && LoginProofs.Holds(http, who, session, ThirdParty.ClientParameters(http, proof: true));
+        var recent = here || !request.HasPromptValue(PromptValues.Login)
             && (request.MaxAge is not { } maxAge || proved is { At: var at } && time.GetUtcNow() - at <= TimeSpan.FromSeconds(maxAge));
         var demanded = false;
         if (recent && cookie.Principal is { } signedIn && await signIn.ValidateSecurityStampAsync(signedIn) is { } user
@@ -198,8 +202,7 @@ public static class IdentityEndpoints
             if (decided is { Kind: Caller.Staff, StaffGrant: { } grant } && delegates.TakesStaff)
             {
                 // Staff connect only from a sign-in made for this request: a cookie of before, another tab's, or another request's, asks again.
-                var session = cookie.Properties?.Items.TryGetValue(Accounts.SignInId, out var id) == true ? id : null;
-                if (session is { Length: > 0 } && LoginProofs.Holds(http, user.Id, session, ThirdParty.ClientParameters(http, proof: true)))
+                if (here && user.Id == signIn.UserManager.GetUserId(signedIn))
                 {
                     return await delegates.AuthorizeStaffAsync(http, request, application, user, proof, proved?.At, grant);
                 }

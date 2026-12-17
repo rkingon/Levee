@@ -164,7 +164,7 @@ internal sealed class ResourceChallenge(ThirdPartyResources resources) : IOpenId
     }
 }
 
-/// <summary>A delegate's token, a member's or staff's, is honored while its consent is, read from its row as it's used: a consent revoked ends it at once.</summary>
+/// <summary>A delegate's token is honored while its consent is, read from its row as it's used: a consent revoked ends it at once.</summary>
 internal sealed class DelegateConsents(ThirdPartyStore store) : IOpenIddictValidationHandler<OpenIddictValidationEvents.ProcessAuthenticationContext>
 {
     public static OpenIddictValidationHandlerDescriptor Descriptor { get; } = OpenIddictValidationHandlerDescriptor
@@ -176,7 +176,8 @@ internal sealed class DelegateConsents(ThirdPartyStore store) : IOpenIddictValid
 
     public async ValueTask HandleAsync(OpenIddictValidationEvents.ProcessAuthenticationContext context)
     {
-        if (context.IsRejected || context.AccessTokenPrincipal is not { } principal || !ThirdParty.Delegated(principal))
+        // A staff delegate's connection is read with the rest of what holds it (TokenHolds).
+        if (context.IsRejected || context.AccessTokenPrincipal is not { } principal || principal.GetClaim(LeveeClaims.Caller) != LeveeClaims.Of(Caller.Delegate))
         {
             return;
         }
