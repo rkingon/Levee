@@ -181,7 +181,7 @@ internal static partial class DevInbound
         {
             if (hello.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
             {
-                return $"{name} at {at} has no webhook route a replay reaches: nothing was sent. Fix: map the route on the app, app.MapLeveeWebhook<<YourSource>>(\"/webhooks/<your-vendor>/{{connection}}\"), "
+                return $"{name} at {at} has no webhook route a replay reaches: nothing was sent. Fix: map the route on the app, builder.AddLeveeHost(o => o.Webhook<<YourSource>>(\"/webhooks/<your-vendor>/{{connection}}\")) and app.MapLeveeHost(), "
                     + "not only in a route group, and run the Host with dotnet levee dev in Development.";
             }
             string? proof = null;
