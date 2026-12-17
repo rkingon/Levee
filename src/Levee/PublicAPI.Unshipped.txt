@@ -27,6 +27,9 @@ Levee.ResumePoint
 Levee.ResumePoint.Equals(Levee.ResumePoint other) -> bool
 Levee.ResumePoint.Position.get -> string?
 Levee.ResumePoint.ResumePoint() -> void
+Levee.SettingsAttribute.KeyOf.get -> System.Type?
+Levee.SettingsAttribute.KeyOf.set -> void
+Levee.SettingsRecord.KeyOf.init -> void
 const Levee.LeveeErrors.ApprovalRequired = "approval.required" -> string!
 const Levee.LeveeErrors.StaffOnly = "access.staff_only" -> string!
 const Levee.LeveeErrors.ViewChanged = "stream.view_changed" -> string!

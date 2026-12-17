@@ -188,13 +188,15 @@ public sealed class GenerateAdapterTests : IDisposable
             "+[Adapter(\"acme_rates\")]\n+internal sealed class AcmeRatesShippingRates(AcmeRatesApi acmeRates) : IShippingRates",
             "+    public async Task<Result<ShippingRate>> FindAsync(Zip3 area, CancellationToken ct) =>",
             "+            Error.Unavailable(LeveeErrors.NotImplemented, \"AcmeRates's answer isn't mapped into ShippingRate yet.\"));",
-            // Its address and key are a settings record, checked as the Host starts, and asked for only where the port chose it.
-            "+[Settings(\"AcmeRates\", Adapter = typeof(AcmeRatesShippingRates))]\n+internal sealed partial record AcmeRatesSettings(Uri Url, [property: Secret] string Key);",
+            // Its address is a settings record, checked as the Host starts, and asked for only where the port chose it.
+            "+[Settings(\"AcmeRates\", Adapter = typeof(AcmeRatesShippingRates))]\n+internal sealed record AcmeRatesSettings(Uri Url);",
+            // Its key a record of its own, the provider's alone, under the same section: none asked for where Development stands it in.
+            "+[Settings(\"AcmeRates\", KeyOf = typeof(AcmeRatesApi), Adapter = typeof(AcmeRatesShippingRates))]\n+internal sealed partial record AcmeRatesKey([property: Secret] string Key);",
             // Registered by the project's own generated registration, wherever the app composes: nothing calls it by hand.
             "+internal static class AcmeRatesSetup\n",
             "+    [AdapterSetup]\n+    internal static void AddAcmeRates(IServiceCollection services, IConfiguration? configuration)",
-            "+        services.AddLeveeProvider<AcmeRatesApi, AcmeRatesSettings>(settings => settings.Url, options => configuration?.GetSection(\"AcmeRates:Calls\").Bind(options))",
-            "+internal sealed class AcmeRatesKey(AcmeRatesSettings settings) : DelegatingHandler",
+            "+        services.AddLeveeProvider<AcmeRatesApi, AcmeRatesSettings>(settings => settings.Url, options => configuration?.GetSection(\"AcmeRates:Calls\").Bind(options))\n"
+                + "+            .AddLeveeKey(ProviderKey.Bearer<AcmeRatesKey>(key => key.Key));",
             // The Test project imports nothing for every file, so the test imports xUnit itself.
             "+using Xunit;\n",
             "+++ b/tests/App.Tests/AcmeRatesTests.cs",

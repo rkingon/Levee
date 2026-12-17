@@ -142,8 +142,18 @@ internal sealed partial class ProviderDev
         };
     }
 
-    /// <summary>Whether Development meets <paramref name="provider"/>'s sends at the edge.</summary>
-    public bool Answers(ProviderRegistration provider)
+    /// <summary>
+    /// Whether Development meets <paramref name="provider"/>'s sends at the edge. A token endpoint's never: its provider,
+    /// answered itself, has no token, and its transport refuses what would reach it.
+    /// </summary>
+    public bool Answers(ProviderRegistration provider) =>
+        Active && !_faked.Contains(provider.Name) && provider.Owner is null && Way(provider) != DevWay.Vendor;
+
+    /// <summary>
+    /// Whether Development answers <paramref name="provider"/> itself, sending nothing to the vendor: a token endpoint where
+    /// its provider is, which then has none.
+    /// </summary>
+    public bool InProcess(ProviderRegistration provider)
     {
         if (!Active || _faked.Contains(provider.Name))
         {
@@ -153,17 +163,13 @@ internal sealed partial class ProviderDev
         {
             return _providers.TryGetValue(owner, out var owning) && InProcess(owning);
         }
-        return Way(provider) != DevWay.Vendor;
+        return Way(provider) is DevWay.StandIn or DevWay.Off or DevWay.Drop;
     }
-
-    /// <summary>Whether Development answers <paramref name="provider"/> itself, sending nothing to the vendor.</summary>
-    public bool InProcess(ProviderRegistration provider) =>
-        Active && !_faked.Contains(provider.Name) && Way(provider) is DevWay.StandIn or DevWay.Off or DevWay.Drop;
 
     /// <summary>Asked once per call before anything is claimed, recorded or sent: what answers a delivery may refuse it here.</summary>
     public void Hold(ProviderRegistration provider, ProviderAction action, object? body, bool sdk)
     {
-        if (!Answers(provider) || provider.Owner is not null || Way(provider) is not (DevWay.StandIn or DevWay.Drop))
+        if (!Answers(provider) || Way(provider) is not (DevWay.StandIn or DevWay.Drop))
         {
             return;
         }
@@ -185,7 +191,7 @@ internal sealed partial class ProviderDev
     /// </summary>
     public async Task<DevAttempt> BeginAsync(ProviderCall call, HttpRequestMessage request, CancellationToken ct)
     {
-        if (call.Provider.Owner is null && Way(call.Provider) == DevWay.Recorded && RecordingFile(call) is { } file)
+        if (Way(call.Provider) == DevWay.Recorded && RecordingFile(call) is { } file)
         {
             var reservation = await ReserveAsync(file, ct);
             try
@@ -208,12 +214,6 @@ internal sealed partial class ProviderDev
     internal async Task<HttpResponseMessage> AnswerAsync(DevAttempt attempt, Func<CancellationToken, Task<HttpResponseMessage>> wire, CancellationToken ct)
     {
         var (call, request) = (attempt.Call, attempt.Request);
-        if (call.Provider.Owner is not null)
-        {
-            call.DevDisposition = DevDisposition.Captured;
-            // The token a stood-in vendor never checks, answered as the token endpoint would, so its holder keeps it as one.
-            return Answered(HttpStatusCode.OK, """{"access_token":"levee-dev","token_type":"Bearer","expires_in":3600}"""u8.ToArray(), "application/json", null, request);
-        }
         var way = Way(call.Provider);
         if (way == DevWay.Recorded)
         {
@@ -744,6 +744,9 @@ internal sealed class DevAttempt(ProviderDev dev, ProviderCall call, HttpRequest
 
     /// <summary>What was saved for it already, answered in place of the vendor's.</summary>
     public HttpResponseMessage? Replayed => replayed;
+
+    /// <summary>Whether the attempt is sent through to the vendor: a recorded provider's request nothing was saved for.</summary>
+    public bool PassesThrough => dev.Way(call.Provider) == DevWay.Recorded && replayed is null;
 
     public Task<HttpResponseMessage> SendAsync(Func<CancellationToken, Task<HttpResponseMessage>> wire, CancellationToken ct) => dev.AnswerAsync(this, wire, ct);
 

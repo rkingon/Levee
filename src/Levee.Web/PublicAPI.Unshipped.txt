@@ -1,1 +1,7 @@
 #nullable enable
+*REMOVED*Levee.Web.LeveeConsent
+*REMOVED*static Levee.Web.LeveeConsent.Begin(Levee.IOperation<Levee.OAuthConsentRequest!>! begin, string? returnUrl = null) -> Microsoft.AspNetCore.Http.IResult!
+*REMOVED*static Levee.Web.LeveeConsentEndpointRouteBuilderExtensions.MapLeveeConsent(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! callback, System.Func<Levee.OAuthConsentCallback!, Levee.IOperation<Levee.Unit>!>! finish) -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!
+Levee.Web.LeveeConsentBuilder
+Levee.Web.LeveeConsentBuilder.Form<TPage>(string! path, System.Delegate! begin) -> Levee.Web.LeveeConsentBuilder!
+static Levee.Web.LeveeConsentEndpointRouteBuilderExtensions.MapLeveeConsent<TPage>(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! path, System.Delegate! begin, string! callback, System.Func<Levee.OAuthConsentCallback!, Levee.IOperation<Levee.Unit>!>! finish) -> Levee.Web.LeveeConsentBuilder!

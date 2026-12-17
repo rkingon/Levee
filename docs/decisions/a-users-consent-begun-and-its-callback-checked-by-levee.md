@@ -69,3 +69,7 @@ Not yet:
 `state`, nonce cookie and callback, and an attempt on its aggregate, each a place where a missed check lets another
 browser's or another member's callback finish a consent, or a verifier leak. It's the shape every app converges on, and its
 security is in details no app should write again.
+
+Built since: the form's page, the begin and the callback are mapped by one call, the begin marked and its token checked for the
+session by Levee, and the callback a literal path the begin holds the redirect URI to; `LeveeConsent.Begin` is gone
+([a consent mapped by one call](a-consent-mapped-by-one-call.md)).

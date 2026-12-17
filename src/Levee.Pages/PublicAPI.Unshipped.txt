@@ -1,1 +1,4 @@
 #nullable enable
+Levee.Web.ConsentFormState
+Levee.Web.ConsentFormState.Connect.get -> Levee.Web.PostTarget?
+Levee.Web.ConsentFormState.Continue.get -> string?
