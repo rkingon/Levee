@@ -38,10 +38,15 @@ Through a client staff connect ([Staff through any MCP client](sign-in.md#staff-
 offers staff these words and every word the app's top role grants: a connection makes a role only holding every word of it,
 so without the top role's, `levee.orgs.found` and `levee.invitations.invite` are refused `access.beyond_issuer`:
 
+<!-- snippet: mcp-http-resource -->
 ```csharp
-app.MapMcp("/mcp").LeveeResource("<YourName>", "<your.access>")
-    .LeveeStaffAccess("levee.directory.read", "levee.directory.write", /* the top role's words: */ "owner", "member");
+// A resource third-party clients may be consented to, for what a member may do, and what staff may connect a client for: its
+// metadata served, a token for it taken here alone. Staff found an organization or invite to one only holding every word of the
+// role they make (access.beyond_issuer), so the top role's are offered beside the administration's.
+app.MapMcp("/mcp").LeveeResource("Examples", "member")
+    .LeveeStaffAccess("platform-admin", "levee.directory.read", "levee.directory.write", "owner", "member");
 ```
+<!-- end-snippet -->
 
 An organization's invitation is emailed through the app's operation declared for parents, apart from a partition's:
 `o.Invitations(i => i.Deliver(...).DeliverToParents(...))` ([An invitation by address](security.md#an-invitation-by-address)).
