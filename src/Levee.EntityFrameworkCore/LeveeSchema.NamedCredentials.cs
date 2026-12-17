@@ -176,7 +176,7 @@ public static partial class LeveeSchema
                   if v_was.kind is distinct from p_kind or v_was.scope_key is distinct from nullif(p_scope_key, '') or v_was.holder is distinct from p_holder
                       or v_was.parent is distinct from v_parent or v_was.access is distinct from p_access or v_was.expires_at is distinct from p_expires
                       or v_was.client is distinct from p_client or v_was.consent is distinct from p_consent then
-                    raise exception 'The request % asked for another credential', p_request using errcode = '{{ReceiptMismatchState}}';
+                    raise exception 'The request % asked for another credential', p_request using errcode = '{{ApiAccessSchema.ReceiptMismatchState}}';
                   end if;
                   return query select v_was.id, v_was.parent, v_was.redeem_by;
                   return;
@@ -262,9 +262,6 @@ public static partial class LeveeSchema
               end if;
             end $levee$;
             """;
-
-    /// <summary>What raises a request asked again for another credential, classified as <see cref="LeveeErrors.IdempotencyMismatch"/>.</summary>
-    internal const string ReceiptMismatchState = "LV010";
 
     /// <summary>The functions the runtime role names a credential's target, and takes a receipt, through (API access' version 3).</summary>
     internal static string[] NamedCredentialFunctions(string schema) =>

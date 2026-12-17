@@ -17,6 +17,9 @@ internal sealed class ApiAccessSchema : ModuleSchema
     /// </summary>
     public const int Version = 3;
 
+    /// <summary>What raises a request asked again for another credential, classified as <see cref="LeveeErrors.IdempotencyMismatch"/>.</summary>
+    public const string ReceiptMismatchState = "LV010";
+
     public override string Install(string schema) => LeveeSchema.ApiAccess(schema);
 
     public override IReadOnlyList<ModuleFunction> Functions(string schema) =>
@@ -27,7 +30,7 @@ internal sealed class ApiAccessSchema : ModuleSchema
 
     public override IReadOnlyDictionary<string, Error> States { get; } = new Dictionary<string, Error>(StringComparer.Ordinal)
     {
-        [LeveeSchema.ReceiptMismatchState] = Error.Conflict(LeveeErrors.IdempotencyMismatch, "The request was made before, for another credential: a new request has a new id."),
+        [ReceiptMismatchState] = Error.Conflict(LeveeErrors.IdempotencyMismatch, "The request was made before, for another credential: a new request has a new id."),
     };
 
     /// <summary>The module as <see cref="LeveeSchema.ModuleInstall"/> installs it.</summary>
