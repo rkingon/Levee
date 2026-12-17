@@ -2015,7 +2015,7 @@ there to write it with.
 
 **`Levee.Organizations.IParentFounding`**: The app's own record of an organization, made as Levee's `levee.orgs.found` makes its first owner: in the same transaction, so a founding refused leaves no row of the app's, and a row the app refuses founds nothing. Registered by the app where it keeps one (its name, its plan); without it, the founding makes the membership alone.
 
-- `FoundAsync(string! parent, string! owner, Levee.OperationContext! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Makes the app's row for `parent`, its first owner `owner`, in the founding's transaction, before Levee makes the owner its member.
+- `FoundAsync(string! parent, string! owner, Levee.OperationContext! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Makes the app's row for `parent`, its first owner `owner`, in the founding's transaction, before Levee makes the owner its member. A refusal answers the founding `orgs.refused`, of its kind and with its message.
 
 **`Levee.Organizations.OrganizationsModule`**: The platform's directory, a module of Levee's own: its staff list the organizations Levee holds (`IMemberships.ParentsAsync`), found one with its first owner, and list, grant and revoke its members, as Levee's own operations, through any client they connect. Over core's memberships, so it installs nothing of its own.
 
@@ -2455,6 +2455,10 @@ there to write it with.
 - `static MapLeveeWebhook<TSource>(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! pattern, string! root) -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!`
 
 ## Levee.Admin.Contracts
+
+**`Levee.Admin.AdminErrors`**: The codes Levee's administration's operations fail with beside Levee's own.
+
+- `const FoundingRefused = "orgs.refused" -> string!`: The app's founding hook refused the organization (its message says why): nothing was founded.
 
 **`Levee.Admin.CancelCredential`**: Declines a credential asked for: false where it's no open receipt of the caller's.
 
