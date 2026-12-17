@@ -251,11 +251,7 @@ the app's access policy is asked, however it grants: staff are the record the Ho
 operator (`SubjectKind.Operator`), nor the system, its jobs or the platform's client. Staff are granted it as a module's
 grants grant (`request.ModuleGranted`), so the app's policy still decides, refusing it in an arm above its
 `_ when request.ModuleGranted => null`. The app opens one to other callers where it composes, and its policy then decides
-them as it decides its own operations:
-
-```csharp
-builder.Services.AddLeveeOperations(builder.Configuration, o => o.BeyondStaff<<YourModuleOperation>>());
-```
+them as it decides its own operations: `o.BeyondStaff<TOperation>()` inside `AddLeveeOperations`.
 
 `GET /ops` and an MCP server's `tools/list` show a module's operation to staff alone (and to whom the app opened it),
 whatever its policy answers of listing. An MCP server sending over the wire (`LeveeMcpOptions.Send`) projects none: it can't

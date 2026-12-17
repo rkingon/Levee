@@ -64,8 +64,7 @@ public sealed class TestRoleTests
     public async Task A_unit_test_of_a_modules_contracts_builds_and_of_its_package_fails()
     {
         // A contracts package of Levee's own, named under its module's, judged by its role as the app's Contracts are.
-        var contracts = await Probe.CompileAsync("Contracts", "namespace Levee.ApiAccess.Contracts;
-public sealed record KeyView(string Id);", "Levee.ApiAccess.Contracts", Levee);
+        var contracts = await Probe.CompileAsync("Contracts", "namespace Levee.ApiAccess.Contracts;\npublic sealed record KeyView(string Id);", "Levee.ApiAccess.Contracts", Levee);
         Assert.Empty(contracts.Errors);
 
         var held = await TestAsync("UnitTest", "public static class Tests { }", contracts.Reference());

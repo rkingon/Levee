@@ -31,10 +31,10 @@ internal static class StaffCallers
     public static IEnumerable<string> Problems(OperationCatalog catalog, LeveeOptions options) =>
         options.BeyondStaffOperations.Where(t => catalog.Find(t) is not { StaffOnly: true })
             .OrderBy(t => t.FullName, StringComparer.Ordinal)
-            .Select(t => StaffChecks.OpenedUnknown.Format(t.Name));
+            .Select(t => StaffOnlyChecks.OpenedUnknown.Format(t.Name));
 }
 
-internal static class StaffChecks
+internal static class StaffOnlyChecks
 {
     private const string Area = "Security";
 
