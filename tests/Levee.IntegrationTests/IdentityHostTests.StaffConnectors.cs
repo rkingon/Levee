@@ -3,6 +3,7 @@ using System.Text.Json;
 using Levee.Generated;
 using Levee.Identity;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Npgsql;
@@ -663,7 +664,9 @@ public sealed partial class IdentityHostTests
         var antiforgery = Antiforgery().Match(page).Groups[1].Value;
         async Task<string> TakeAsync(string which) => await (await http.PostAsync("Identity/Account/Credentials?handler=Take", new FormUrlEncodedContent(
             new Dictionary<string, string> { ["Receipt"] = which, ["__RequestVerificationToken"] = antiforgery }), Ct)).Content.ReadAsStringAsync(Ct);
-        var taken = await TakeAsync(receipt);
+        using var takenAnswer = await http.PostAsync("Identity/Account/Credentials?handler=Take", new FormUrlEncodedContent(
+            new Dictionary<string, string> { ["Receipt"] = receipt, ["__RequestVerificationToken"] = antiforgery }), Ct);
+        var taken = await takenAnswer.Content.ReadAsStringAsync(Ct);
         var again = await TakeAsync(receipt);
 
         // A second asked, then the connection that asked it revoked: it's taken by no one.
@@ -675,6 +678,17 @@ public sealed partial class IdentityHostTests
             Assert.True(await consents.RevokeAsync(kim, Assert.Single(await consents.OfAsync(kim, Ct), c => c.Staff).Id, Ct));
         }
         var afterRevoke = await TakeAsync(second);
+        // A third asked, then the account locked out: it's taken by no one, whatever its cookie.
+        Assert.False(Failed((await McpAsync(http, "tools/call", Issue(), (await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-76",
+            string.Join(' ', words), words)).GetProperty("access_token").GetString())).Body));
+        var third = System.Text.RegularExpressions.Regex.Match(await http.GetStringAsync("Identity/Account/Credentials", Ct), "name=\"Receipt\" value=\"([0-9a-f-]{36})\"").Groups[1].Value;
+        using (var scope = app.Services.CreateScope())
+        {
+            var accounts = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
+            await accounts.SetLockoutEndDateAsync((await accounts.FindByIdAsync(kim))!, DateTimeOffset.UtcNow.AddHours(1));
+        }
+        using var lockedOut = await http.PostAsync("Identity/Account/Credentials?handler=Take", new FormUrlEncodedContent(
+            new Dictionary<string, string> { ["Receipt"] = third, ["__RequestVerificationToken"] = antiforgery }), Ct);
         // Half an hour on, the page asks its staff member to sign in again before anything's taken.
         clock.Advance(TimeSpan.FromMinutes(30));
         using var stale = await http.GetAsync("Identity/Account/Credentials", Ct);
@@ -684,11 +698,14 @@ public sealed partial class IdentityHostTests
         Assert.Contains("acme", page, StringComparison.Ordinal);
         Assert.Contains("Example connector", page, StringComparison.Ordinal);
         Assert.Contains("Its secret is shown here this once", taken, StringComparison.Ordinal);
+        Assert.Equal("no-store", takenAnswer.Headers.CacheControl?.ToString());
+        Assert.Contains("frame-ancestors 'none'", string.Join(';', takenAnswer.Headers.GetValues("Content-Security-Policy")), StringComparison.Ordinal);
         var secret = System.Text.RegularExpressions.Regex.Match(taken, "<pre>([^<]+)</pre>").Groups[1].Value;
         Assert.NotEmpty(secret);
         Assert.DoesNotContain(secret, asked.Body.ToString(), StringComparison.Ordinal);
         Assert.Contains("isn&#x27;t one waiting for you to take", again, StringComparison.Ordinal);
         Assert.Contains("isn&#x27;t one waiting for you to take", afterRevoke, StringComparison.Ordinal);
+        Assert.NotEqual(HttpStatusCode.OK, lockedOut.StatusCode);
         Assert.StartsWith("/Identity/Account/Login", stale.Headers.Location!.AbsolutePath, StringComparison.Ordinal);
     }
 

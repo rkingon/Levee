@@ -14,8 +14,8 @@ namespace Levee.Identity.Pages.Account;
 /// staff grant: a client never sees the secret.
 /// </summary>
 [Authorize(AuthenticationSchemes = "Identity.Application")]
-internal sealed class CredentialsModel(UserManager<IdentityUser> users, Accounts accounts, StaffUnit staff, Dispatcher dispatcher,
-    OpenIddict.Abstractions.IOpenIddictApplicationManager applications) : PageModel, IStatedPage
+internal sealed class CredentialsModel(UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, Accounts accounts, StaffUnit staff,
+    Dispatcher dispatcher, OpenIddict.Abstractions.IOpenIddictApplicationManager applications, StaffOptions? staffKept = null) : PageModel, IStatedPage
 {
     public IReadOnlyList<CredentialPending> Pending { get; private set; } = [];
 
@@ -33,8 +33,7 @@ internal sealed class CredentialsModel(UserManager<IdentityUser> users, Accounts
 
     public async Task<IActionResult> OnGetAsync()
     {
-        Response.Headers.XFrameOptions = "DENY";
-        Response.Headers.ContentSecurityPolicy = "frame-ancestors 'none'";
+        NoFraming();
         if (await StaffAsync() is not { } person)
         {
             return Challenge(IdentityConstants.ApplicationScheme);
@@ -45,7 +44,7 @@ internal sealed class CredentialsModel(UserManager<IdentityUser> users, Accounts
 
     public async Task<IActionResult> OnPostTakeAsync()
     {
-        Response.Headers.XFrameOptions = "DENY";
+        NoFraming();
         // A secret shown once is kept by no cache on its way.
         Response.Headers.CacheControl = "no-store";
         if (await StaffAsync() is not { } person)
@@ -53,14 +52,20 @@ internal sealed class CredentialsModel(UserManager<IdentityUser> users, Accounts
             return Challenge(IdentityConstants.ApplicationScheme);
         }
         var taken = await dispatcher.SendAsync(new RedeemCredential(Receipt), person, HttpContext.RequestAborted);
-        Taken = taken.IsSuccess ? taken.Value : null;
-        Refused = taken.IsSuccess ? null : Unanswerable;
+        if (taken.IsSuccess)
+        {
+            // Its one answer, and nothing else that could fail it: what's still waiting is the next page's.
+            Taken = taken.Value;
+            return Page();
+        }
+        Refused = Unanswerable;
         await ListAsync(person);
         return Page();
     }
 
     public async Task<IActionResult> OnPostDeclineAsync()
     {
+        NoFraming();
         if (await StaffAsync() is not { } person)
         {
             return Challenge(IdentityConstants.ApplicationScheme);
@@ -80,6 +85,7 @@ internal sealed class CredentialsModel(UserManager<IdentityUser> users, Accounts
     {
         var pending = await dispatcher.SendAsync(new PendingCredentials(), person, HttpContext.RequestAborted);
         Pending = pending.IsSuccess ? pending.Value : [];
+        Refused ??= pending.IsSuccess ? null : "What's waiting for you couldn't be read just now; try again.";
         Dictionary<Guid, string> askedBy = [];
         foreach (var asked in Pending)
         {
@@ -91,15 +97,29 @@ internal sealed class CredentialsModel(UserManager<IdentityUser> users, Accounts
         AskedBy = askedBy;
     }
 
-    // The staff member as these pages send for them: signed in here a moment ago, and staff under a live grant now.
+    // The staff member as these pages send for them: signed in here a moment ago, their account as it is now still able to sign
+    // in, and staff under a live grant of the platform's staff the Host still keeps.
     private async Task<StaffSignedIn?> StaffAsync()
     {
         var cookie = await HttpContext.AuthenticateAsync(IdentityConstants.ApplicationScheme);
-        if (!accounts.Fresh(cookie) || cookie.Principal is not { } principal || await users.GetUserAsync(principal) is not { } user)
+        if (staffKept is not { Declared: true } || !accounts.Fresh(cookie) || cookie.Principal is not { } principal
+            || await signIn.ValidateSecurityStampAsync(principal) is not { } user || !await signIn.CanSignInAsync(user)
+            || users.SupportsUserLockout && await users.IsLockedOutAsync(user))
         {
             return null;
         }
         return await staff.MatchAsync(user.Id, [], HttpContext.RequestAborted) is not null ? new StaffSignedIn(user.Id) : null;
+    }
+
+    // Never inside another site's frame, whatever else the Host's own policy says.
+    private void NoFraming()
+    {
+        Response.Headers.XFrameOptions = "DENY";
+        var policy = Response.Headers.ContentSecurityPolicy.ToString();
+        if (!policy.Contains("frame-ancestors", StringComparison.OrdinalIgnoreCase))
+        {
+            Response.Headers.ContentSecurityPolicy = policy.Length == 0 ? "frame-ancestors 'none'" : policy.TrimEnd(';', ' ') + "; frame-ancestors 'none'";
+        }
     }
 
     public object State() => new CredentialsState(
