@@ -207,9 +207,9 @@ public sealed partial class CodeRules
     // pin a member anywhere, grant a role no declaration names past the top role's hold, or list every parent from a partition's transaction. An invitation is IInvitations' and a joining write's alone: SQL
     // of the app's could otherwise accept one for an address its caller never verified. A once marker is IExternalEffects' and
     // Levee.Http's alone: SQL of the app's could otherwise land, take over or settle one no read or operator spoke for. A webhook is
-    // IWebhooks' and Levee's job's alone: SQL of the app's could otherwise claim, open or settle a tenant's delivery. A key and a
-    // registered client are IApiKeys' and IRegisteredClients' alone: SQL of the app's could otherwise issue one beyond its caller's words.
-    private static readonly Regex LeveeCall = new(@"levee_(?:audit_write|idempotency_[a-z_]+|scope_parent_(?:pin|hold)[a-z_]*|partition_(?:claim|route)[a-z_]*|job_end_[a-z_]+|inbound_[a-z_]+|(?:parent_)?membership_[a-z_]+|parent_directory[a-z_]*|(?:parent_)?invitation_[a-z_]+|once_[a-z_]+|billed_send_[a-z_]+|oauth_[a-z_]+|webhook_[a-z_]+|api_key_[a-z_]+|registered_client_[a-z_]+)\(",
+    // IWebhooks' and Levee's job's alone: SQL of the app's could otherwise claim, open or settle a tenant's delivery. A key, a
+    // registered client and a receipt for one are IApiKeys', IRegisteredClients' and Levee's own alone: SQL of the app's could otherwise issue one beyond its caller's words.
+    private static readonly Regex LeveeCall = new(@"levee_(?:audit_write|idempotency_[a-z_]+|scope_parent_(?:pin|hold)[a-z_]*|partition_(?:claim|route)[a-z_]*|job_end_[a-z_]+|inbound_[a-z_]+|(?:parent_)?membership_[a-z_]+|parent_directory[a-z_]*|(?:parent_)?invitation_[a-z_]+|once_[a-z_]+|billed_send_[a-z_]+|oauth_[a-z_]+|webhook_[a-z_]+|api_key_[a-z_]+|registered_client_[a-z_]+|credential_(?:receipt|named)[a-z_]*)\(",
         RegexOptions.CultureInvariant);
 
     // How a statement that calls a function begins: a query, a CTE, a write whose values or condition call it, or a DO block (whose body PERFORMs it).

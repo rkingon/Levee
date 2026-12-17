@@ -25,6 +25,7 @@ public sealed class ApiAccessModule : LeveeModule, ISchemaModule
         // Replacing core's refusals, whichever is registered first.
         services.Replace(ServiceDescriptor.Scoped<IApiKeys, PostgresApiKeys>());
         services.Replace(ServiceDescriptor.Scoped<IRegisteredClients, PostgresRegisteredClients>());
+        services.Replace(ServiceDescriptor.Scoped<ICredentialReceipts, PostgresCredentialReceipts>());
         // TryAdd: a store registered before the composition (a test's own) is the one read.
         services.TryAddScoped<IApiKeyStore, PostgresApiKeyStore>();
         services.TryAddScoped<IRegisteredClientStore, PostgresRegisteredClientStore>();

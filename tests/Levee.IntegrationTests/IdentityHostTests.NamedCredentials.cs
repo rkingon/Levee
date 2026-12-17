@@ -1,0 +1,164 @@
+using System.Net;
+using Levee.ApiAccess;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Levee.IntegrationTests;
+
+/// <summary>
+/// Credentials the platform names: a key or a client issued, listed and revoked at the target its operation names, held to its
+/// caller's words; and a receipt for one, made into the credential only by the staff person who asked, in their own session.
+/// </summary>
+public sealed partial class IdentityHostTests
+{
+    private static Task<Result<T>> PlatformAsync<T>(WebApplication app, IOperation<T> operation, Principal caller) =>
+        app.Services.GetRequiredService<Dispatcher>().SendAsync(operation, caller, Ct);
+
+    private static Backoffice Crm(params string[] access) => new("crm", new HashSet<string>(["platform-credentials", .. access], StringComparer.Ordinal));
+
+    [Fact]
+    public async Task The_platform_issues_lists_and_revokes_a_key_at_the_target_it_names_held_to_its_words()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db);
+        using var http = Client(app);
+        var crm = Crm("integration", "signed-in");
+
+        var own = await PlatformAsync(app, new NamedKeyIssue(Guid.CreateVersion7(), "acme:live", null, ["integration", "signed-in"]), crm);
+        var held = await PlatformAsync(app, new NamedKeyIssue(Guid.CreateVersion7(), "acme:live", "agent:1", ["signed-in"]), crm);
+        var otherMode = await PlatformAsync(app, new NamedKeyIssue(Guid.CreateVersion7(), "acme:test", null, ["signed-in"]), crm);
+        var beyond = await PlatformAsync(app, new NamedKeyIssue(Guid.CreateVersion7(), "acme:live", null, ["anywhere"]), crm);
+        var reserved = await PlatformAsync(app, new NamedKeyIssue(Guid.CreateVersion7(), "acme:live", null, ["levee.directory.read"]), crm);
+
+        var who = await SendAsync(http, "identity.whoami", new { }, own.Value.Key);
+        var heldWho = await SendAsync(http, "identity.whoami", new { }, held.Value.Key);
+        var scopeKeys = await PlatformAsync(app, new NamedKeyList("acme:live", null), crm);
+        var holderKeys = await PlatformAsync(app, new NamedKeyList("acme:live", "agent:1"), crm);
+        var wrongTarget = await PlatformAsync(app, new NamedKeyRevoke(held.Value.Id, "acme:live", null), crm);
+        var revoked = await PlatformAsync(app, new NamedKeyRevoke(held.Value.Id, "acme:live", "agent:1"), crm);
+
+        Assert.Equal($"Integration:{own.Value.Prefix}:acme:live", $"{who.Body.GetProperty("kind")}:{who.Body.GetProperty("subject")}:{who.Body.GetProperty("scope")}");
+        Assert.Equal("agent:1", heldWho.Body.GetProperty("holder").GetString());
+        Assert.True(otherMode.IsSuccess, otherMode.Error?.Message);
+        Assert.Equal(LeveeErrors.AccessBeyondIssuer, beyond.Error?.Code);
+        Assert.Equal(LeveeErrors.AccessReserved, reserved.Error?.Code);
+        Assert.Equal([own.Value.Id], scopeKeys.Value);
+        Assert.Equal([held.Value.Id], holderKeys.Value);
+        Assert.False(wrongTarget.Value);
+        Assert.True(revoked.Value);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(http, "identity.whoami", new { }, held.Value.Key)).Status);
+        Assert.Equal("crm", await OwnerScalarAsync(db, $"select issued_by from levee_api_key where id = '{own.Value.Id}'"));
+    }
+
+    [Fact]
+    public async Task The_platform_registers_a_client_at_a_scope_key_or_a_parent_and_never_at_a_holder()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db);
+        var crm = Crm("integration");
+
+        var atScope = await PlatformAsync(app, new NamedClientIssue(Guid.CreateVersion7(), "acme:live", null, ["integration"]), crm);
+        var atParent = await PlatformAsync(app, new NamedClientIssue(Guid.CreateVersion7(), null, "globex", ["integration"]), crm);
+        var byReceiptAtHolder = await PlatformAsync(app, new ReceiptIssue(Guid.CreateVersion7(), Key: false, "acme:live", "agent:1", null, ["integration"]), new StaffMember("sam", "s1"));
+        var keyAtParent = await PlatformAsync(app, new ReceiptIssue(Guid.CreateVersion7(), Key: true, null, null, "globex", ["integration"]), new StaffMember("sam", "s1"));
+        var scoped = await PlatformAsync(app, new NamedClientList("acme:live", null), crm);
+        var parented = await PlatformAsync(app, new NamedClientList(null, "globex"), crm);
+
+        Assert.Equal([atScope.Value], scoped.Value);
+        Assert.Equal([atParent.Value], parented.Value);
+        Assert.Equal(LeveeErrors.InvalidInput, byReceiptAtHolder.Error?.Code);
+        Assert.Equal(LeveeErrors.InvalidInput, keyAtParent.Error?.Code);
+        Assert.Equal("globex", await OwnerScalarAsync(db, $"select parent from levee_registered_client where client_id = '{atParent.Value}'"));
+    }
+
+    /// <summary>
+    /// A receipt is no credential until the staff person who asked redeems it in their own session: once, before it lapses; a
+    /// repeat of the request answers the same receipt, and the request reused for anything else is refused.
+    /// </summary>
+    [Fact]
+    public async Task A_receipt_becomes_its_credential_only_when_its_staff_person_redeems_it_once()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db);
+        using var http = Client(app);
+        var sam = new StaffMember("sam", "s1");
+        var request = Guid.CreateVersion7();
+
+        var receipt = await PlatformAsync(app, new ReceiptIssue(request, Key: true, "acme:live", null, null, ["signed-in", "integration"]), sam);
+        var again = await PlatformAsync(app, new ReceiptIssue(request, Key: true, "acme:live", null, null, ["integration", "signed-in"]), sam);
+        var changed = await PlatformAsync(app, new ReceiptIssue(request, Key: true, "acme:live", null, null, ["signed-in"]), sam);
+        var nothingYet = await OwnerScalarAsync(db, "select count(*) from levee_api_key");
+        var pending = await PlatformAsync(app, new ReceiptPending(), sam);
+        var othersPending = await PlatformAsync(app, new ReceiptPending(), new StaffMember("kim", "s2"));
+        var byOther = await PlatformAsync(app, new ReceiptRedeem(receipt.Value), new StaffMember("kim", "s2"));
+        var byCredential = await PlatformAsync(app, new ReceiptRedeem(receipt.Value), new Backoffice("sam", new HashSet<string>(["platform-credentials"], StringComparer.Ordinal)));
+        var redeemed = await PlatformAsync(app, new ReceiptRedeem(receipt.Value), sam);
+        var twice = await PlatformAsync(app, new ReceiptRedeem(receipt.Value), sam);
+        var who = await SendAsync(http, "identity.whoami", new { }, redeemed.Value.Secret);
+
+        Assert.True(receipt.IsSuccess, receipt.Error?.Message);
+        Assert.Equal(receipt.Value, again.Value);
+        Assert.Equal(LeveeErrors.IdempotencyMismatch, changed.Error?.Code);
+        Assert.Equal(0L, nothingYet);
+        Assert.Equal([receipt.Value], pending.Value);
+        Assert.Empty(othersPending.Value);
+        Assert.Equal(LeveeErrors.ReceiptUnavailable, byOther.Error?.Code);
+        Assert.Equal(LeveeErrors.ReceiptUnavailable, byCredential.Error?.Code);
+        Assert.True(redeemed.Value.Key);
+        Assert.Equal(LeveeErrors.ReceiptUnavailable, twice.Error?.Code);
+        Assert.Equal($"Integration:{redeemed.Value.PublicId}:acme:live", $"{who.Body.GetProperty("kind")}:{who.Body.GetProperty("subject")}:{who.Body.GetProperty("scope")}");
+        Assert.Equal("sam", await OwnerScalarAsync(db, $"select issued_by from levee_api_key where id = '{redeemed.Value.Id}'"));
+        Assert.Equal("redeemed:true", await OwnerScalarAsync(db, $"select ended || ':' || (credential = '{redeemed.Value.Id}') from levee_credential_receipt where id = '{receipt.Value}'"));
+        Assert.Empty((await PlatformAsync(app, new ReceiptPending(), sam)).Value);
+    }
+
+    [Fact]
+    public async Task A_receipt_lapsed_cancelled_or_raced_is_redeemed_once_at_most_and_a_client_is_let_in_as_its_made()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db);
+        var sam = new StaffMember("sam", "s1");
+        Task<Result<Guid>> ReceiptAsync(bool key = true) =>
+            PlatformAsync(app, new ReceiptIssue(Guid.CreateVersion7(), key, key ? "acme:live" : null, null, key ? null : "globex", ["integration"]), sam);
+
+        var lapsing = await ReceiptAsync();
+        await OwnerScalarAsync(db, $"update levee_credential_receipt set redeem_by = now() - interval '1 second' where id = '{lapsing.Value}'");
+        var lapsed = await PlatformAsync(app, new ReceiptRedeem(lapsing.Value), sam);
+        var cancelling = await ReceiptAsync();
+        var cancelled = await PlatformAsync(app, new ReceiptCancel(cancelling.Value), sam);
+        var afterCancel = await PlatformAsync(app, new ReceiptRedeem(cancelling.Value), sam);
+        var raced = await ReceiptAsync();
+        var both = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => PlatformAsync(app, new ReceiptRedeem(raced.Value), sam)));
+        var client = await ReceiptAsync(key: false);
+        var madeClient = await PlatformAsync(app, new ReceiptRedeem(client.Value), sam);
+
+        Assert.Equal(LeveeErrors.ReceiptUnavailable, lapsed.Error?.Code);
+        Assert.True(cancelled.Value);
+        Assert.Equal(LeveeErrors.ReceiptUnavailable, afterCancel.Error?.Code);
+        Assert.Single(both, r => r.IsSuccess);
+        Assert.All(both.Where(r => !r.IsSuccess), r => Assert.Equal(LeveeErrors.ReceiptUnavailable, r.Error?.Code));
+        Assert.Equal(1L, await OwnerScalarAsync(db, "select count(*) from levee_api_key"));
+        Assert.False(madeClient.Value.Key);
+        Assert.Equal(true, await OwnerScalarAsync(db,
+            $"select handed_over_at is not null and parent = 'globex' and hash = sha256(convert_to('{madeClient.Value.Secret}', 'UTF8')) from levee_registered_client where id = '{madeClient.Value.Id}'"));
+    }
+
+    /// <summary>Levee's own administration's words are no credential's, issued in a scope's write or adopted by the owner alike.</summary>
+    [Fact]
+    public async Task Levees_own_words_are_issued_to_no_key_or_client_however_its_made()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db);
+        var ada = new Person(await OwnerOfAsync(db, "acme"));
+
+        var inScope = await IssueAsync(app, ada, "acme:live", "integration", "levee.jobs.write");
+        await using var connection = new Npgsql.NpgsqlConnection(db.Owner);
+        await connection.OpenAsync(Ct);
+        await using var transaction = await connection.BeginTransactionAsync(Ct);
+        var adopted = await Assert.ThrowsAsync<ArgumentException>(() => Levee.EntityFrameworkCore.LeveeOwner.AdoptClientAsync(transaction, "acme:live", Guid.CreateVersion7(),
+            "crm-app", System.Security.Cryptography.SHA256.HashData("s"u8), ["integration", "levee.directory.write"], "public", Ct));
+
+        Assert.Equal(LeveeErrors.AccessReserved, inScope.Error?.Code);
+        Assert.StartsWith(Levee.EntityFrameworkCore.PostgresChecks.ClientAdoptedReserved.Format("crm-app", "levee.directory.write"), adopted.Message, StringComparison.Ordinal);
+    }
+}

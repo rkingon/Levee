@@ -11,16 +11,24 @@ internal sealed class ApiAccessSchema : ModuleSchema
     /// <summary>The module's name, as its package declares it.</summary>
     public const string Name = "api_access";
 
-    /// <summary>The module's schema's version, as its package declares it: raised whenever its install makes something new.</summary>
-    public const int Version = 2;
+    /// <summary>
+    /// The module's schema's version, as its package declares it: raised whenever its install makes something new. 3 names a
+    /// credential's target from the platform, and keeps a receipt for one.
+    /// </summary>
+    public const int Version = 3;
 
     public override string Install(string schema) => LeveeSchema.ApiAccess(schema);
 
     public override IReadOnlyList<ModuleFunction> Functions(string schema) =>
     [
         .. LeveeSchema.ApiKeyFunctions(schema).Concat(LeveeSchema.ClientFunctions(schema)).Concat(LeveeSchema.CredentialLeadFunctions(schema))
-            .Select(f => new ModuleFunction(ModuleRole.Runtime, f)),
+            .Concat(LeveeSchema.NamedCredentialFunctions(schema)).Select(f => new ModuleFunction(ModuleRole.Runtime, f)),
     ];
+
+    public override IReadOnlyDictionary<string, Error> States { get; } = new Dictionary<string, Error>(StringComparer.Ordinal)
+    {
+        [LeveeSchema.ReceiptMismatchState] = Error.Conflict(LeveeErrors.IdempotencyMismatch, "The request was made before, for another credential: a new request has a new id."),
+    };
 
     /// <summary>The module as <see cref="LeveeSchema.ModuleInstall"/> installs it.</summary>
     public static LeveeSchema.InstalledModule Installed { get; } = new(Name, Version, new ApiAccessSchema());
@@ -43,5 +51,6 @@ public static partial class LeveeSchema
         {ApiKeys(schema)}
         {CredentialLeadsTable(schema)}
         {RegisteredClients(schema)}
+        {NamedCredentials(schema)}
         """;
 }

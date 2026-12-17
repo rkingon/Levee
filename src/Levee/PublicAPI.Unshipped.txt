@@ -35,3 +35,52 @@ static Levee.ParentListing.operator !=(Levee.ParentListing? left, Levee.ParentLi
 static Levee.ParentListing.operator ==(Levee.ParentListing? left, Levee.ParentListing? right) -> bool
 static Levee.ParentsPage.operator !=(Levee.ParentsPage? left, Levee.ParentsPage? right) -> bool
 static Levee.ParentsPage.operator ==(Levee.ParentsPage? left, Levee.ParentsPage? right) -> bool
+Levee.CredentialReceipt
+Levee.CredentialReceipt.<Clone>$() -> Levee.CredentialReceipt!
+Levee.CredentialReceipt.Access.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Levee.CredentialReceipt.Access.init -> void
+Levee.CredentialReceipt.Client.get -> string?
+Levee.CredentialReceipt.Client.init -> void
+Levee.CredentialReceipt.CredentialReceipt(System.Guid Id, Levee.ReceiptKind Kind, Levee.CredentialTarget! Target, System.Collections.Generic.IReadOnlyList<string!>! Access, System.DateTimeOffset? ExpiresAt, System.DateTimeOffset RedeemBy) -> void
+Levee.CredentialReceipt.Deconstruct(out System.Guid Id, out Levee.ReceiptKind Kind, out Levee.CredentialTarget! Target, out System.Collections.Generic.IReadOnlyList<string!>! Access, out System.DateTimeOffset? ExpiresAt, out System.DateTimeOffset RedeemBy) -> void
+Levee.CredentialReceipt.Equals(Levee.CredentialReceipt? other) -> bool
+Levee.CredentialReceipt.ExpiresAt.get -> System.DateTimeOffset?
+Levee.CredentialReceipt.ExpiresAt.init -> void
+Levee.CredentialReceipt.Id.get -> System.Guid
+Levee.CredentialReceipt.Id.init -> void
+Levee.CredentialReceipt.Kind.get -> Levee.ReceiptKind
+Levee.CredentialReceipt.Kind.init -> void
+Levee.CredentialReceipt.RedeemBy.get -> System.DateTimeOffset
+Levee.CredentialReceipt.RedeemBy.init -> void
+Levee.CredentialReceipt.Target.get -> Levee.CredentialTarget!
+Levee.CredentialReceipt.Target.init -> void
+Levee.CredentialTarget
+Levee.CredentialTarget.<Clone>$() -> Levee.CredentialTarget!
+Levee.CredentialTarget.Equals(Levee.CredentialTarget? other) -> bool
+Levee.CredentialTarget.Holder.get -> string?
+Levee.CredentialTarget.Parent.get -> string?
+Levee.CredentialTarget.ScopeKey.get -> string?
+Levee.IApiKeys.IssueAsync(Levee.CredentialTarget! target, System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.DateTimeOffset? expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.IssuedApiKey!>>!
+Levee.IApiKeys.ListAsync(Levee.CredentialTarget! target, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.ApiKey!>!>!
+Levee.IApiKeys.RevokeAsync(Levee.CredentialTarget! target, System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
+Levee.IRegisteredClients.IssueAsync(Levee.CredentialTarget! target, System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.IssuedClient!>>!
+Levee.IRegisteredClients.ListAsync(Levee.CredentialTarget! target, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.RegisteredClient!>!>!
+Levee.IRegisteredClients.RevokeAsync(Levee.CredentialTarget! target, System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
+Levee.ReceiptKind
+Levee.ReceiptKind.ApiKey = 0 -> Levee.ReceiptKind
+Levee.ReceiptKind.RegisteredClient = 1 -> Levee.ReceiptKind
+const Levee.LeveeErrors.AccessReserved = "access.reserved" -> string!
+const Levee.LeveeErrors.ReceiptUnavailable = "credential.receipt_unavailable" -> string!
+override Levee.CredentialReceipt.Equals(object? obj) -> bool
+override Levee.CredentialReceipt.GetHashCode() -> int
+override Levee.CredentialReceipt.ToString() -> string!
+override Levee.CredentialTarget.Equals(object? obj) -> bool
+override Levee.CredentialTarget.GetHashCode() -> int
+override Levee.CredentialTarget.ToString() -> string!
+static Levee.CredentialReceipt.operator !=(Levee.CredentialReceipt? left, Levee.CredentialReceipt? right) -> bool
+static Levee.CredentialReceipt.operator ==(Levee.CredentialReceipt? left, Levee.CredentialReceipt? right) -> bool
+static Levee.CredentialTarget.AtParent(string! parent) -> Levee.CredentialTarget!
+static Levee.CredentialTarget.HolderIn(string! scopeKey, string! holder) -> Levee.CredentialTarget!
+static Levee.CredentialTarget.Scope(string! scopeKey) -> Levee.CredentialTarget!
+static Levee.CredentialTarget.operator !=(Levee.CredentialTarget? left, Levee.CredentialTarget? right) -> bool
+static Levee.CredentialTarget.operator ==(Levee.CredentialTarget? left, Levee.CredentialTarget? right) -> bool
