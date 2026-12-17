@@ -4045,18 +4045,22 @@ app.MapOnboarding(http => LeveeSignIn.Principal(http.User));
 A mapping may be generic, called with the type it maps (`MapLeveeWebhook<TSource>`); the Fix names it with a placeholder
 for that type.
 
-The Host side of a module of Levee's own is held the same way, and more: a Host that references it calls one of its
-mappings, where it declares one, and its activation, where it declares one: a public `Add…` extension on
-`IServiceCollection`, or on `AuthenticationBuilder` for a scheme, which registers what it serves with (a scheme,
-middleware, a store of its own); its mappings would otherwise run without it. A Host side that serves no endpoint, a
-scheme alone (API access's `AddLeveeApiKeys()`), is held to its activation.
+The Host side of a module of Levee's own (sign-in, API keys, a vendor's deliveries) is activated and mapped by what the
+Host is generated from its references: `AddLeveeHost` where it registers its services, each side's choices in it, and
+`MapLeveeHost` where it maps. A Host that references one and calls neither fails the build, and so does one that calls a
+side's own `Add…` or `Map…` beside them: the side would be activated or mapped twice, each time with other choices. The
+Fix says where each call's choices go. A Host side Levee doesn't generate for (a test's own module) is held as a Host part,
+mapped and activated by its own calls.
 
 ```csharp
-// Wrong: the Host references Levee.ApiAccess.Host and doesn't activate its scheme (LEVEE196)
-builder.Services.AddAuthentication(LeveeApiKeys.Scheme);
+// Wrong: the Host activates sign-in and API keys itself, and maps a vendor's deliveries itself (LEVEE196)
+builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn.Passkeys()).AddLeveeApiKeys();
+app.MapLeveeIdentity();
+app.MapLeveeWebhook<TextsInbound>("/webhooks/texts/{connection}");
 
-// Right: activated on the Host's authentication
-builder.Services.AddAuthentication(LeveeApiKeys.Scheme).AddLeveeApiKeys();
+// Right: the Host's generated activation, every side's choices in it
+builder.AddLeveeHost(o => o.Identity(i => i.SignIn.Passkeys()).ApiKeys().Webhook<TextsInbound>("/webhooks/texts/{connection}"));
+app.MapLeveeHost();
 ```
 
 ## LEVEE197: A grant or start check its registration can name

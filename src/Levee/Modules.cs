@@ -37,6 +37,9 @@ public abstract class LeveeModule
     /// <summary>Modules it can't work without: a composition without one is refused, and it follows each.</summary>
     internal virtual IReadOnlyList<string> Requires => [];
 
+    /// <summary>The logins its configuration names for a drain's role, which the owner grants as one (<see cref="LeveeOwnerPlan"/>).</summary>
+    internal virtual IEnumerable<string> DrainLogins(LeveeOptions options) => [];
+
     /// <summary>Its services, as the composition registers it once, after the app's options are configured.</summary>
     internal virtual void Register(IServiceCollection services, IConfiguration? configuration, LeveeOptions options)
     {
@@ -282,4 +285,33 @@ internal static class ModuleOperationChecks
     public static readonly StartupCheck Unhandled = new(Area,
         "{0} is an operation {1} contributes, and the handler the container resolves for it isn't that module's own (none, or one registered after it), "
         + "so a call would run what the module never declared. Fix: take out the app's registration of a handler for {0}, and reference every Levee package at the same release.");
+}
+
+/// <summary>
+/// What the owner's deploy step grants for the modules an app composes, read from the very options its Hosts compose with:
+/// each drain's role, by the login its declaration names (<c>d.Login</c>). A login merely present in the settings grants nothing.
+/// </summary>
+public sealed class LeveeOwnerPlan
+{
+    private LeveeOwnerPlan(IReadOnlyList<string> drainLogins) => DrainLogins = drainLogins;
+
+    /// <summary>Each login a composed module's options name for a drain's role, once, in order.</summary>
+    public IReadOnlyList<string> DrainLogins { get; }
+
+    /// <summary>
+    /// The plan of <paramref name="modules"/> (the root's <c>LeveeComposition.Modules</c>) configured by <paramref name="configure"/>,
+    /// the same options the app's Hosts compose with; nothing is registered or started.
+    /// </summary>
+    public static LeveeOwnerPlan Of(IReadOnlyList<LeveeModule> modules, Action<LeveeOptions>? configure = null)
+    {
+        ArgumentNullException.ThrowIfNull(modules);
+        var options = new LeveeOptions();
+        configure?.Invoke(options);
+        var composed = ComposedModules.Ordered(modules);
+        if (options.Modules.FirstOrDefault(o => composed.All(m => m.Name != o.Module)) is { } configured)
+        {
+            throw new InvalidOperationException(ModuleChecks.OptionsUncomposed.Format(configured.GetType().Name, configured.Module, configured.GetType().Assembly.GetName().Name));
+        }
+        return new([.. composed.SelectMany(m => m.DrainLogins(options)).Distinct(StringComparer.Ordinal)]);
+    }
 }

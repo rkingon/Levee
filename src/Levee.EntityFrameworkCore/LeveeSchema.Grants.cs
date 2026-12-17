@@ -407,6 +407,69 @@ public static partial class LeveeSchema
                     using hint = 'Fix: reference Levee.Events from the project that declares the app''s context, and run LeveeSchema.Modules(LeveeComposition.Modules) as the owner before the drains'' grants, every deploy.';
         """;
 
+    /// <summary>The drains' roles the owner granted, kept so a drain the app no longer declares loses what it was granted.</summary>
+    internal const string DrainRoleTable = "levee_drain_role";
+
+    /// <summary>
+    /// Every drain's role the app declares (<c>LeveeOwnerPlan.DrainLogins</c>, each login's role), granted as
+    /// <see cref="DrainGrants(string, string)"/> grants one, and every role granted as a drain's before and named no longer
+    /// stripped of what that granted (the audit's policies for it, its select on the audit, the drains' module tables and
+    /// functions, its use of the schema), nothing else of it touched. The roles are kept in <c>levee_drain_role</c>; on its
+    /// first run, a database granted by an earlier release is read for the roles its audit's drain policies name. Run by the
+    /// owner after <see cref="Grants(string, string)"/>, in the grants' transaction, every deploy; with none declared, it revokes
+    /// what any earlier drain held.
+    /// </summary>
+    public static string Drains(IReadOnlyList<string> roles, string schema = "public")
+    {
+        ArgumentNullException.ThrowIfNull(roles);
+        Identifier(schema, nameof(schema));
+        foreach (var role in roles)
+        {
+            Identifier(role, nameof(roles));
+        }
+        var named = roles.Count == 0 ? "array[]::text[]" : $"array[{string.Join(", ", roles.Distinct(StringComparer.Ordinal).Select(r => $"'{r}'"))}]";
+        return $$"""
+            do $levee$
+            declare r record;
+            declare f record;
+            begin
+              create table if not exists {{schema}}.{{DrainRoleTable}} (role text primary key);
+              revoke all on table {{schema}}.{{DrainRoleTable}} from public;
+              -- A database an earlier release granted keeps no record: its audit's drain policies name each role it granted.
+              insert into {{schema}}.{{DrainRoleTable}} (role)
+                select distinct g.rolname from pg_policy p cross join lateral unnest(p.polroles) as o(oid) join pg_roles g on g.oid = o.oid
+                where p.polrelid in (to_regclass('{{schema}}.{{AuditTable}}'), to_regclass('{{schema}}.{{AuditAggregateTable}}'))
+                  and p.polname = 'levee_drain_' || g.rolname
+                on conflict do nothing;
+              for r in select d.role from {{schema}}.{{DrainRoleTable}} d where d.role <> all ({{named}}) order by d.role loop
+                if exists (select from pg_roles g where g.rolname = r.role) then
+                  execute format('drop policy if exists %I on {{schema}}.{{AuditTable}}', 'levee_drain_' || r.role);
+                  execute format('drop policy if exists %I on {{schema}}.{{AuditAggregateTable}}', 'levee_drain_' || r.role);
+                  execute format('revoke select on {{schema}}.{{AuditTable}}, {{schema}}.{{AuditAggregateTable}} from %I', r.role);
+                  if to_regclass('{{schema}}.{{ModuleTableTable}}') is not null then
+                    for f in select t.relation from {{schema}}.{{ModuleTableTable}} t where t.role = 'drain' loop
+                      if to_regclass(f.relation) is not null then
+                        execute format('revoke all on %s from %I', to_regclass(f.relation), r.role);
+                      end if;
+                    end loop;
+                  end if;
+                  if to_regclass('{{schema}}.{{ModuleFunctionTable}}') is not null then
+                    for f in select m.function from {{schema}}.{{ModuleFunctionTable}} m where m.role = 'drain' loop
+                      if to_regprocedure(f.function) is not null then
+                        execute format('revoke execute on function %s from %I', to_regprocedure(f.function), r.role);
+                      end if;
+                    end loop;
+                  end if;
+                  execute format('revoke usage on schema {{schema}} from %I', r.role);
+                end if;
+                delete from {{schema}}.{{DrainRoleTable}} d where d.role = r.role;
+              end loop;
+              insert into {{schema}}.{{DrainRoleTable}} (role) select unnest({{named}}) on conflict do nothing;
+            end $levee$;
+            {{string.Join(Environment.NewLine, roles.Distinct(StringComparer.Ordinal).Select(role => DrainGrants(role, schema)))}}
+            """;
+    }
+
     /// <summary>
     /// What a drain's role may reach, run by the owner after <see cref="Grants(string, string)"/>: the audit and the aggregates it names, every
     /// scope's (a policy of their own, for this role alone), and the tables and functions each Levee module installed here

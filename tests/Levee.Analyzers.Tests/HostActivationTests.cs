@@ -136,7 +136,7 @@ public sealed class HostActivationTests
         var unactivated = await HostAsync("");
         var unmapped = await HostAsync("builder.AddLeveeHost();");
 
-        Assert.Contains(Messages(unactivated, "LEVEE196"), m => m.Contains("Fix: builder.AddLeveeHost(o => ...)", StringComparison.Ordinal));
+        Assert.Contains(Messages(unactivated, "LEVEE196"), m => m.Contains("Fix: builder.AddLeveeHost(o => o.<YourSide>(<YourChoices>))", StringComparison.Ordinal));
         Assert.Contains(Messages(unmapped, "LEVEE196"), m => m.Contains("Fix: app.MapLeveeHost()", StringComparison.Ordinal));
     }
 
@@ -151,7 +151,7 @@ public sealed class HostActivationTests
             """);
 
         var refused = Messages(host, "LEVEE196").ToList();
-        Assert.Contains(refused, m => m.Contains("calls AddLeveeIdentity itself", StringComparison.Ordinal) && m.Contains("o.Identity(i => ...)", StringComparison.Ordinal));
+        Assert.Contains(refused, m => m.Contains("calls AddLeveeIdentity itself", StringComparison.Ordinal) && m.Contains("o.Identity(i => <YourOptions>)", StringComparison.Ordinal));
         Assert.Contains(refused, m => m.Contains("calls MapLeveeWebhook itself", StringComparison.Ordinal) && m.Contains("o.Webhook<<YourSource>>", StringComparison.Ordinal));
     }
 

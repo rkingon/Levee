@@ -196,6 +196,9 @@ internal static partial class NewApp
 
             var jobs = builder.Configuration["Postgres:Logins:jobs:Username"] ?? "jobs";
             """ : "")}}
+            // Each drain's role, by the login the app's options name for it: a login merely in the settings is granted nothing.
+            var plan = LeveeOwnerPlan.Of(LeveeComposition.Modules, AppOptions.Levee);
+            (string Login, string Role)[] drains = [.. plan.DrainLogins.Select(l => (l, builder.Configuration[$"Postgres:Logins:{l}:Username"] ?? l))];
 
             // The app's migrations first: the first makes Levee's schema, which every step after it needs.
             using (LeveeOwner.Run())
@@ -218,8 +221,9 @@ internal static partial class NewApp
             // login, where it's given one; a role already there keeps its own, since changing one under running Hosts is the
             // deployment's step. Then, in the same transaction so all hold or none: the modules of Levee's own the app composes,
             // installed the first time and brought up to their package's release after;{{(shape.ApiAccess ? "\n// the credential leads the Host composes with, from its one declaration;" : "")}}
-            // and Levee's grants, which reset the app's role to its allow-list with each module's functions{{(jobs ? ";\n// then Oxbow's, which follow them" : "")}}.
-            (string Login, string Role)[] logins = [("app", app){{(jobs ? ", (\"jobs\", jobs)" : "")}}];
+            // and Levee's grants, which reset the app's role to its allow-list with each module's functions{{(jobs ? ";\n// then Oxbow's, which follow them" : "")}};
+            // then the drains' roles the app declares, and what a drain no longer declared was granted, taken back.
+            (string Login, string Role)[] logins = [("app", app){{(jobs ? ", (\"jobs\", jobs)" : "")}}, .. drains];
             await using (var setup = await connection.BeginTransactionAsync())
             {
                 foreach (var (login, role) in logins)
@@ -247,6 +251,7 @@ internal static partial class NewApp
                     {LeveeSchema.Roles([.. logins.Select(l => l.Role)])}
                     {LeveeSchema.Modules(LeveeComposition.Modules)}{{(shape.ApiAccess ? $"\n        {{LeveeSchema.CredentialLeads({Credentials(name)}.Leads)}}" : "")}}
                     {LeveeSchema.Grants(app)}{{(jobs ? "\n        {LeveeJobsSchema.Grants(app, jobs)}" : "")}}
+                    {LeveeSchema.Drains([.. drains.Select(d => d.Role)])}
                     """, connection, setup);
                 await grants.ExecuteNonQueryAsync();
                 await setup.CommitAsync();
@@ -278,13 +283,8 @@ internal static partial class NewApp
             "// certificate doesn't chain to the OS's trust store). Unset, the Host refuses to start, naming what sets them: dotnet levee dev.",
             $"{services}.AddSingleton(_ => LeveeDataSource.Create({configuration}, {environment}, \"app\"));",
             $"{services}.AddDbContext<AppDbContext>((provider, options) => options.UseNpgsql(provider.GetRequiredService<NpgsqlDataSource>()));",
-            "// A person belongs to tenants by membership, Levee's table, which the database holds them to: each role here, the access",
-            "// words it grants, the first the top one, which no change leaves a tenant without." + (shape.ApiAccess ? " The prefixes of the credentials it" : ""),
-            .. shape.ApiAccess
-                ? (string[])[$"// hands out (API keys, clients) are its own, declared once in {NewApp.Credentials(name)}.",
-                   $"{services}.AddLeveeOperations({configuration}, o => o.Membership(m => m.Role(\"owner\", \"owner\", \"member\").Role(\"member\", \"member\"))",
-                   $"    .CredentialLeads({NewApp.Credentials(name)}.Leads));"]
-                : (string[])[$"{services}.AddLeveeOperations({configuration}, o => o.Membership(m => m.Role(\"owner\", \"owner\", \"member\").Role(\"member\", \"member\")));"],
+            "// What the app composes Levee with (its members' roles, its modules' options), as the Tool reads it too.",
+            $"{services}.AddLeveeOperations({configuration}, AppOptions.Levee);",
             $"{services}.AddLeveePostgres<AppDbContext>();",
             .. shape.Jobs
                 ? ["// Enqueues as the app's role, in the operation's transaction; works the default queue as the jobs role. A process that",

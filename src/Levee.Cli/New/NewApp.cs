@@ -582,6 +582,23 @@ internal static partial class NewApp
 
             [$"src/{name}.Adapters/{name}.Adapters.csproj"] = Project("Adapter", references: [$"../{name}.Application/{name}.Application.csproj"],
                 packages: ["Levee.EntityFrameworkCore", .. shape.ApiAccess ? ["Levee.ApiAccess"] : Array.Empty<string>()], tools: ["Microsoft.EntityFrameworkCore.Design"]),
+            [$"src/{name}.Adapters/AppOptions.cs"] = $$"""
+                using Levee;{{(shape.ApiAccess ? $"\nusing {name}.Contracts;" : "")}}
+
+                namespace {{name}}.Adapters;
+
+                /// <summary>
+                /// What the app composes Levee with, in one place: every Host's AddLeveeOperations reads it, and the Tool's owner plan
+                /// reads the same, so the drains its grants give a role are the ones the Hosts run.
+                /// </summary>
+                public static class AppOptions
+                {
+                    // A person belongs to tenants by membership, Levee's table, which the database holds them to: each role here, the access
+                    // words it grants, the first the top one, which no change leaves a tenant without.{{(shape.ApiAccess ? $"\n    // The prefixes of the credentials it hands out (API keys, clients) are its own, declared once in {Credentials(name)}." : "")}}
+                    public static void Levee(LeveeOptions o) =>
+                        o.Membership(m => m.Role("owner", "owner", "member").Role("member", "member")){{(shape.ApiAccess ? $".CredentialLeads({Credentials(name)}.Leads)" : "")}};
+                }
+                """,
             [$"src/{name}.Adapters/AppDbContext.cs"] = $$"""
                 using Levee.EntityFrameworkCore;
                 using Microsoft.EntityFrameworkCore;
@@ -717,7 +734,9 @@ internal static partial class NewApp
                                 await db.Database.MigrateAsync(ct);
                             },
                             // The modules of Levee's own the app composes, as the owner's deploy step installs them.
-                            Modules = LeveeComposition.Modules,{{(shape.ApiAccess ? $"\n            // The app's credential leads, as its Tool writes them after the modules: the declaration the Host composes with.\n            CredentialLeads = {Credentials(name)}.Leads," : "")}}{{(shape.Jobs ? "\n            // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.\n            Jobs = true," : "")}}
+                            Modules = LeveeComposition.Modules,
+                            // The drains the app declares, granted as its Tool grants them: the same options its Hosts compose with.
+                            Plan = LeveeOwnerPlan.Of(LeveeComposition.Modules, AppOptions.Levee),{{(shape.ApiAccess ? $"\n            // The app's credential leads, as its Tool writes them after the modules: the declaration the Host composes with.\n            CredentialLeads = {Credentials(name)}.Leads," : "")}}{{(shape.Jobs ? "\n            // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.\n            Jobs = true," : "")}}
                         }, TestContext.Current.CancellationToken);
                         // The database's settings, as a deployment's environment sets them: verified TLS, against the container's own CA.
                         Host = _app.WithWebHostBuilder(host =>

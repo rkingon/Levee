@@ -1,1 +1,2 @@
 #nullable enable
+static Levee.EntityFrameworkCore.LeveeSchema.Drains(System.Collections.Generic.IReadOnlyList<string!>! roles, string! schema = "public") -> string!

@@ -93,17 +93,12 @@ public sealed class ScaffoldToolTests : IDisposable
         // Product events drained to JSON Lines, as the drains' own role.
         await Edit(Path.Combine(src, "Acme.Billing.Adapters", "Acme.Billing.Adapters.csproj"), "<PackageReference Include=\"Levee.ApiAccess\" />",
             "<PackageReference Include=\"Levee.ApiAccess\" />\n    <PackageReference Include=\"Levee.Events\" />");
-        await Edit(Path.Combine(src, "Acme.Billing.Host", "Program.cs"), ".CredentialLeads(AcmeBillingCredentials.Leads));", """
+        // Declared once, where the app composes Levee: the Tool reads the same options and makes and grants the drain's role from them, unedited.
+        await Edit(Path.Combine(src, "Acme.Billing.Adapters", "AppOptions.cs"), ".CredentialLeads(AcmeBillingCredentials.Leads);", """
             .CredentialLeads(AcmeBillingCredentials.Leads)
-                .Events(e => e.Drain("lines", EventsFrom.Now, _ => new JsonLinesEventDrain(Path.Combine(AppContext.BaseDirectory, "events")),
-                    d => d.DataSource = _ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "drain"))));
+                        .Events(e => e.Drain("lines", EventsFrom.Now, _ => new JsonLinesEventDrain(Path.Combine(AppContext.BaseDirectory, "events")), d => d.Login = "drain"));
             """);
-        // And its role made and granted by the Tool, as the app adds them where it composes a drain (the Host's start names them).
-        var toolProgram = Path.Combine(src, "Acme.Billing.Tool", "Program.cs");
-        Assert.DoesNotContain("DrainGrants", await File.ReadAllTextAsync(toolProgram, Ct), StringComparison.Ordinal);
-        await Edit(toolProgram, "(string Login, string Role)[] logins = [(\"app\", app), (\"jobs\", jobs)];",
-            "(string Login, string Role)[] logins = [(\"app\", app), (\"jobs\", jobs), (\"drain\", builder.Configuration[\"Postgres:Logins:drain:Username\"] ?? \"drain\")];");
-        await Edit(toolProgram, "{LeveeJobsSchema.Grants(app, jobs)}", "{LeveeJobsSchema.Grants(app, jobs)}\n        {LeveeSchema.DrainGrants(logins[2].Role)}");
+        await Edit(Path.Combine(src, "Acme.Billing.Adapters", "AppOptions.cs"), "using Levee;", "using Levee;\nusing Levee.Events;");
 
         // A table of the app's, its migration written by the dotnet ef the scaffold pins, from its design-time factory and snapshot.
         Directory.CreateDirectory(Path.Combine(src, "Acme.Billing.Domain", "Notes"));

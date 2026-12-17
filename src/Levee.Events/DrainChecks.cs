@@ -14,9 +14,8 @@ internal static class DrainChecks
         + "Fix: name an operation's type or a declared event's ([ProductEvent] public sealed record {1}(...) in Contracts).");
 
     public static readonly StartupCheck NoConnection = new(Area,
-        "The drain {0} has no connection to the database, so it can't read the audit. Fix: set o.DataSource = sp => "
-        + "LeveeDataSource.Create(<YourConfiguration>, <YourEnvironment>, \"drain\"), the drain role's (Postgres:Logins:drain), a role of its "
-        + "own granted LeveeSchema.DrainGrants(role) (dotnet levee db drain <role>).");
+        "The drain {0} has no connection to the database, so it can't read the audit. Fix: name its login, d.Login = \"drain\" (Postgres:Logins:drain), "
+        + "a role of its own the Tool grants as the drain's (LeveeSchema.DrainGrants(LeveeOwnerPlan.Of(LeveeComposition.Modules, <YourOptions>).DrainLogins)).");
 
     private const string Fixture = "in a pipeline test, LeveePostgresOptions.Modules = LeveeComposition.Modules makes the drains' role and grants it, "
         + "its login (Postgres:Logins:drain) in the LeveePostgres.Settings the fixture copies into the Host";
@@ -53,8 +52,8 @@ internal static class DrainChecks
         + "made by the owner's deploy with the app's roles; " + Fixture + ".");
 
     public static readonly StartupCheck TwoConnections = new(Area,
-        "The drain {0} is given both o.ConnectionString and o.DataSource, so which it reads the audit on is unclear. Fix: keep "
-        + "o.DataSource (LeveeDataSource.Create(<YourConfiguration>, <YourEnvironment>, \"drain\")) and remove o.ConnectionString.");
+        "The drain {0} is given more than one of d.Login, d.ConnectionString and d.DataSource, so which it reads the audit on is unclear. Fix: keep "
+        + "d.Login = \"drain\" and remove the others.");
 
     public static readonly StartupCheck IntervalUnderASecond = new(Area,
         "The drain {0} runs every {1}, and Oxbow schedules at most once a second. Fix: set o.Interval to a second or more.");

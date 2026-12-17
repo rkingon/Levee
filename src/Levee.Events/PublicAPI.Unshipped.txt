@@ -1,1 +1,3 @@
 #nullable enable
+Levee.Events.DrainOptions.Login.get -> string?
+Levee.Events.DrainOptions.Login.set -> void

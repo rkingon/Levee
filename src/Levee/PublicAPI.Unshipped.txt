@@ -12,3 +12,6 @@ Levee.OperationDescriptor.OfModule(string! module) -> Levee.OperationDescriptor!
 Levee.OperationDescriptor.StaffOnly.get -> bool
 const Levee.LeveeErrors.ApprovalRequired = "approval.required" -> string!
 const Levee.LeveeErrors.StaffOnly = "access.staff_only" -> string!
+Levee.LeveeOwnerPlan
+Levee.LeveeOwnerPlan.DrainLogins.get -> System.Collections.Generic.IReadOnlyList<string!>!
+static Levee.LeveeOwnerPlan.Of(System.Collections.Generic.IReadOnlyList<Levee.LeveeModule!>! modules, System.Action<Levee.LeveeOptions!>? configure = null) -> Levee.LeveeOwnerPlan!

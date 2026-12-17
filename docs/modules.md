@@ -169,8 +169,12 @@ functions, its triggers) is installed by the owner after the app's migrations (L
 the credential leads and the roles' grants, every deploy:
 `LeveeSchema.Modules(LeveeComposition.Modules)`, which installs each composed module the first time and brings it up to its
 package's release after, and installs nothing of a module the app doesn't compose. The grants then give each role the
-functions its modules declare for it, and a drain's role the tables they declare for it with what it may do on each,
-which is then all it may hold of them through any grant; they do again whenever they're run. The scaffold's Tool runs it after the migrations;
+functions its modules declare for it, and each drain's role the tables they declare for it with what it may do on each,
+which is then all it may hold of them through any grant; they do again whenever they're run. Which roles are drains' is
+read from the app's own options, the ones its Hosts compose with (`LeveeOwnerPlan.Of(LeveeComposition.Modules, <YourOptions>)`):
+each drain names its login (`d.Login = "drain"`), and `LeveeSchema.Drains(roles)` grants those and takes back from a role
+granted as a drain's before what that granted, once no drain names it (a database an earlier release granted is read for
+its drains the first time). A login merely in the settings grants nothing. The scaffold's Tool runs it after the migrations;
 one that grants too runs it in the grants' transaction:
 
 <!-- snippet: tool-grants -->
@@ -185,7 +189,7 @@ await using (var grant = await connection.BeginTransactionAsync(ct))
         {LeveeSchema.Modules(LeveeComposition.Modules)}
         {LeveeSchema.Grants(app)}
         {LeveeJobsSchema.Grants(app, jobs)}
-        {(drain is null ? "" : LeveeSchema.DrainGrants(drain))}
+        {LeveeSchema.Drains(drains)}
         """, connection, grant);
     await grants.ExecuteNonQueryAsync(ct);
     await grant.CommitAsync(ct);
@@ -215,11 +219,14 @@ sharing the Composition serving none of it. A module with nothing only a Host se
 <PackageReference Include="Levee.<YourModule>.Host" />
 ```
 
-Each Host that references it calls what it declares, as the table above lists: its activation where it has one, an `Add…`
-where the Host registers its services (or on its authentication, for a scheme: `AddLeveeApiKeys()`), and its mapping where
-it has one, a `Map…` beside `MapLeveeOperations` (`MapLeveeWebhook<TSource>`, a route per source)
-([LEVEE196](rules.md#levee196-a-host-maps-each-host-part-it-references)), its module composed where the Host composes
-([LEVEE198](rules.md#levee198-a-host-parts-module-is-composed)). The Tool may reference a Host side too, for the module's
+A Host is generated what activates and maps each Host side it references, and nothing else is: `AddLeveeHost` where it
+registers its services, each side's choices in it (`o.Identity(...)`, `o.ApiKeys()`, `o.Webhook<TSource>(pattern)` a route per
+source it serves), and `MapLeveeHost` where it maps, no operations needed, so a Host that signs people in alone serves
+sign-in without `/ops`. A worker sharing the Composition references no Host side and gets none; a Tool referencing one for its
+owner verbs serves nothing. A Host that calls neither, or that calls a side's own `Add…` or `Map…` beside them, fails the
+build with where its choices go ([LEVEE196](rules.md#levee196-a-host-maps-each-host-part-it-references)), its module composed
+where the Host composes ([LEVEE198](rules.md#levee198-a-host-parts-module-is-composed)). An app's own Host part keeps its
+`Map…`, which takes the Host's caller. The Tool may reference a Host side too, for the module's
 owner verbs alone (sign-in's `LeveeIdentitySetup`); nothing else may
 ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)). `dotnet levee dev` reads the modules each Host composes
 from its build, and refuses an app whose Tool doesn't install those with tables, naming each and its version.

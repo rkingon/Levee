@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Levee.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -54,7 +56,9 @@ internal sealed class DrainSources(IServiceProvider services) : IAsyncDisposable
     public NpgsqlDataSource this[string drain] => _sources.GetOrAdd(drain, name => new(() =>
     {
         var options = services.GetServices<DrainRegistration>().Single(r => r.Name == name).Options;
-        return options.DataSource is { } made ? made(services) : NpgsqlDataSource.Create(options.ConnectionString!);
+        return options.Login is { } login
+            ? LeveeDataSource.Create(services.GetRequiredService<IConfiguration>(), services.GetRequiredService<IHostEnvironment>(), login)
+            : options.DataSource is { } made ? made(services) : NpgsqlDataSource.Create(options.ConnectionString!);
     })).Value;
 
     public async ValueTask DisposeAsync()

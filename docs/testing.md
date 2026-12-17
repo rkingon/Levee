@@ -104,7 +104,7 @@ public sealed class PipelineFixture : IAsyncLifetime
             }
             // The Tool's whole deploy, its web's client registered, before the Host starts: run once a test is writing, its
             // locks would be taken under that test's writes.
-            await Examples.Tool.OwnerWork.RunAsync(owner, "app", "jobs", "identity", "drain",
+            await Examples.Tool.OwnerWork.RunAsync(owner, "app", "jobs", "identity", ["drain"],
                 new Examples.Tool.WebClient("portal", PortalSecret, new Uri("https://web.test/signin-oidc"), new Uri("https://web.test/signout-callback-oidc")),
                 null, [], TestContext.Current.CancellationToken);
         }

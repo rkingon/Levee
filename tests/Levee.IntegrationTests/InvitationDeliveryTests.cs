@@ -42,13 +42,13 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
             ValueTask.FromResult<Principal>(job.Member ? new Person(job.Subject) : job);
     }
 
-    /// <summary>Every person; the platform's sender its delivery alone, unless it's withheld.</summary>
+    /// <summary>Every person; what the module grants (its sender's delivery), unless the policy vetoes it.</summary>
     [Refuses("access.denied")]
     private sealed class DeliveryAccess(bool sender) : IAccessPolicy
     {
         public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) =>
             ValueTask.FromResult(request.Operation.Access == "member.deliver"
-                ? sender && request.Principal is { Subject: InvitationSender.Subject, Kind: SubjectKind.System } ? null : Error.Forbidden("access.denied", "No.")
+                ? sender && request.ModuleGranted ? null : Error.Forbidden("access.denied", "No.")
                 : request.Principal is Person || (request.Operation.Access == "org.platform" && request.Principal is OrgStaff) ? null : Error.Forbidden("access.denied", "No."));
     }
 
