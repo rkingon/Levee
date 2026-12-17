@@ -249,29 +249,41 @@ public sealed class TransactionPoolTests(OwnPostgresFixture postgres) : IClassFi
     }
 
     [Fact]
-    public async Task A_listener_whose_connection_keeps_alive_keeps_it_alive_while_it_waits_and_hears_what_commits_meanwhile()
+    public async Task A_listener_whose_connection_keeps_alive_keeps_it_alive_while_it_waits_and_hears_what_commits_as_it_does()
     {
+        var name = $"listener-{Guid.CreateVersion7():N}";
         var settings = Settings(postgres, [.. AppPooledElsewhere(), .. Listen()]);
-        using var host = Build(settings, Development, _ => LeveeDataSource.Create(settings, Development, "listen", o => o.Builder = b => b.ConnectionStringBuilder.KeepAlive = 1));
+        using var host = Build(settings, Development, _ => LeveeDataSource.Create(settings, Development, "listen", o => o.Builder = b =>
+        {
+            b.ConnectionStringBuilder.ApplicationName = name;
+            b.ConnectionStringBuilder.KeepAlive = 1;
+        }));
         var hub = host.Services.GetRequiredService<SignalHub<SampleDbContext>>();
+        // A keepalive that takes its time, so a commit lands while it's on the server.
+        hub.KeepAliveStatement = "select pg_sleep(2)";
         var (tenant, ada) = NewTenant();
         using var watching = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         await using var watch = await WatchAsync(host, tenant, ada, watching.Token);
         Assert.Equal("ready", await Next(watch));
 
-        await KeptAlive(2).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        await KeepingAlive().WaitAsync(TimeSpan.FromSeconds(15), Ct);
         Assert.True((await host.Services.GetRequiredService<Dispatcher>().SendAsync(new SignalProbe(tenant, "kept_alive", Refuse: false), ada, Ct)).IsSuccess);
-        var heard = await Next(watch);
-        await KeptAlive(hub.KeptAlive + 1).WaitAsync(TimeSpan.FromSeconds(15), Ct);
 
-        Assert.Equal("kept_alive", heard);
+        Assert.Equal("kept_alive", await Next(watch));
         await watching.CancelAsync();
 
-        async Task KeptAlive(int times)
+        // The listener's own backend running its keepalive: sent to the server, not counted.
+        async Task KeepingAlive()
         {
-            while (hub.KeptAlive < times)
+            await using var connection = new NpgsqlConnection(postgres.App);
+            await connection.OpenAsync(Ct);
+            await using var running = new NpgsqlCommand("select count(*) from pg_stat_activity where application_name = $1 and state = 'active' and query = 'select pg_sleep(2)'", connection)
             {
-                await Task.Delay(TimeSpan.FromMilliseconds(100), Ct);
+                Parameters = { new() { Value = name } },
+            };
+            while ((long)(await running.ExecuteScalarAsync(Ct))! == 0)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(50), Ct);
             }
         }
     }
@@ -286,12 +298,14 @@ public sealed class TransactionPoolTests(OwnPostgresFixture postgres) : IClassFi
         var settings = Settings(postgres, [.. AppPooledElsewhere(), .. Listen()]);
         var host = Build(settings, Development, _ => LeveeDataSource.Create(settings, Development, "listen", o => o.Builder = b => b.ConnectionStringBuilder.KeepAlive = 300));
         var waits = new List<TimeSpan>();
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         host.Services.GetRequiredService<SignalHub<SampleDbContext>>().Wait = async (_, timeout, _) =>
         {
             lock (waits)
             {
                 waits.Add(timeout);
             }
+            waiting.TrySetResult();
             await Task.Delay(timeout, CancellationToken.None);
             return false;
         };
@@ -300,13 +314,14 @@ public sealed class TransactionPoolTests(OwnPostgresFixture postgres) : IClassFi
         using var watching = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         var watch = await WatchAsync(host, tenant, ada, watching.Token);
         Assert.Equal("ready", await Next(watch));
+        await Within(waiting.Task, "the listener's first wait");
 
-        var stopping = System.Diagnostics.Stopwatch.StartNew();
+        // A wait that missed its cancellation ends only when its time is up: one the keepalive's length would hold the stop past the guard.
         await ReleaseAsync(watching, watch, host, stop: true);
 
-        Assert.InRange(stopping.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(5));
         lock (waits)
         {
+            Assert.NotEmpty(waits);
             Assert.All(waits, w => Assert.Equal(TimeSpan.FromSeconds(1), w));
         }
     }

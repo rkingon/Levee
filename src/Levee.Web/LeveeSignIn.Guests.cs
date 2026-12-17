@@ -592,9 +592,28 @@ internal static partial class GuestMerge
     private static void Unchallenged(RedirectContext context)
     {
         context.HandleResponse();
-        string[] handlers = [context.Options.CorrelationCookie.Name!, context.Options.NonceCookie.Name!];
+        var options = context.Options;
+        var correlation = context.Properties.Items.TryGetValue(".xsrf", out var id) ? options.CorrelationCookie.Name + id : null;
+        var nonce = context.ProtocolMessage.Nonce;
+        // The nonce cookie's name seals the nonce afresh each time, so it's told by what it opens to.
+        bool Ours(string name) => name == correlation
+            || (nonce is not null && name.StartsWith(options.NonceCookie.Name!, StringComparison.Ordinal)
+                && Opened(options.StringDataFormat, name[options.NonceCookie.Name!.Length..]) == nonce);
         var response = context.HttpContext.Response.Headers;
-        response.SetCookie = new([.. response.SetCookie.Where(c => c is not null && !handlers.Any(h => c.StartsWith(h, StringComparison.Ordinal)))]);
+        response.SetCookie = new([.. response.SetCookie.Where(c => c is not null
+            && !(Microsoft.Net.Http.Headers.SetCookieHeaderValue.TryParse(c, out var set) && set.Name.Value is { } name && Ours(name)))]);
+    }
+
+    private static string? Opened(ISecureDataFormat<string> format, string sealedNonce)
+    {
+        try
+        {
+            return format.Unprotect(sealedNonce);
+        }
+        catch (System.Security.Cryptography.CryptographicException)
+        {
+            return null;
+        }
     }
 
     /// <summary>The challenge, when the session is a guest, or a sign-in carrying one is still to be answered: bound to it.</summary>

@@ -149,6 +149,40 @@ public abstract class OperationDescriptor
     /// <summary>The platform's own: never projected to a client.</summary>
     public bool Internal { get; }
 
+    /// <summary>
+    /// The module of Levee's own that contributes it (<see cref="LeveeModuleOperationAttribute"/>), or null for the app's own: what
+    /// makes it the platform's staff's alone (<see cref="StaffOnly"/>).
+    /// </summary>
+    public string? Module { get; private set; }
+
+    /// <summary>
+    /// It's the module's, as the generator read it from the contract. Generated, never written by hand (LEVEE020).
+    /// </summary>
+    /// <returns>This descriptor.</returns>
+    public OperationDescriptor OfModule(string module)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(module);
+        Module = module;
+        return this;
+    }
+
+    /// <summary>A module's operation is the platform's staff's alone, unless the app opens it (<c>o.BeyondStaff&lt;TOperation&gt;()</c>).</summary>
+    public bool StaffOnly => Module is not null;
+
+    /// <summary>A call from outside runs only once a person approved it (<see cref="OperationAttribute.Destructive"/>).</summary>
+    public bool Destructive { get; private set; }
+
+    /// <summary>
+    /// It declares <see cref="OperationAttribute.Destructive"/>, as the generator read it from the contract. Generated, never
+    /// written by hand (LEVEE020).
+    /// </summary>
+    /// <returns>This descriptor.</returns>
+    public OperationDescriptor DestructiveCall()
+    {
+        Destructive = true;
+        return this;
+    }
+
     /// <summary>A subscription: it answers with a stream (<see cref="ISubscription{TItem}"/>), not once.</summary>
     public bool Streams { get; private protected init; }
 
@@ -412,10 +446,7 @@ public sealed class OperationCatalog
     {
         Refusals = [.. (refusals ?? []).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
         var list = operations.OrderBy(o => o.Name, StringComparer.Ordinal).ToList();
-        if (list.GroupBy(o => o.Name, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } duplicate)
-        {
-            throw new InvalidOperationException($"Two operations are named {duplicate.Key}.");
-        }
+        RefuseNamedTwice(list);
         // Every contract proven against the wire where the catalog is made (a host's start, the generated catalog test), not
         // when a caller first meets it: one the wire refuses would otherwise fail its calls, and every listing of the catalog.
         Prove(list.Select(o => (o.Name, o.InputType, true, o.InputType.Assembly))
@@ -432,6 +463,50 @@ public sealed class OperationCatalog
         _byType = list.ToFrozenDictionary(o => o.InputType);
         All = list;
     }
+
+    /// <summary>
+    /// Two operations sharing a name, or the MCP tool name each dot an underscore makes of it; or a module's whose tool name is
+    /// longer than MCP's 64 characters: refused as the catalog is made, naming where each comes from, before a projection meets it.
+    /// </summary>
+    private static void RefuseNamedTwice(IReadOnlyList<OperationDescriptor> operations)
+    {
+        var refused = new List<string>();
+        foreach (var named in operations.GroupBy(o => o.Name, StringComparer.Ordinal).Where(g => g.Count() > 1))
+        {
+            refused.Add(ContractChecks.NamedTwice.Format(named.Key, Origin(named.First()), Origin(named.Skip(1).First())));
+        }
+        foreach (var tool in operations.GroupBy(o => o.Name.Replace('.', '_'), StringComparer.Ordinal)
+            .Where(g => g.Select(o => o.Name).Distinct(StringComparer.Ordinal).Count() > 1))
+        {
+            var (first, second) = (tool.First(), tool.First(o => o.Name != tool.First().Name));
+            refused.Add(ContractChecks.ToolNamedTwice.Format(first.Name, second.Name, tool.Key, Origin(first), Origin(second)));
+        }
+        // A module's alone: an app's own long name is refused by the MCP server it's projected to, as it always was.
+        foreach (var longer in operations.Where(o => o.Module is not null && o.Name.Length > 64))
+        {
+            refused.Add(ContractChecks.ToolNameTooLong.Format(longer.Name, Origin(longer), longer.Name.Replace('.', '_')));
+        }
+        foreach (var destructive in operations.Where(o => o.Destructive))
+        {
+            var why = Unfit(destructive);
+            if (why is not null)
+            {
+                refused.Add(ContractChecks.DestructiveUnfit.Format(destructive.Name, why));
+            }
+        }
+        static string? Unfit(OperationDescriptor d) => d.Streams ? "is a subscription" : d.ReadOnly ? "only reads"
+            : d.Idempotency is not (Idempotency.Idempotent or Idempotency.Conflicts) ? $"declares Idempotency.{d.Idempotency}, so a retry a person approves again could do it twice"
+            : LeveeJson.FindSecret(d.InputType, LeveeJson.Options) is { } secret ? $"its input's {secret} is a [Secret], which the approval a person reads would show"
+            : null;
+        if (refused.Count > 0)
+        {
+            throw new InvalidOperationException(string.Join(Environment.NewLine, refused));
+        }
+    }
+
+    /// <summary>Where an operation comes from, as a refusal names it: its type, its assembly, and the module of Levee's own it's one of.</summary>
+    private static string Origin(OperationDescriptor operation) =>
+        $"{operation.InputType.FullName} in {operation.InputType.Assembly.GetName().Name}" + (operation.Module is { } module ? $" (Levee's module {module})" : "");
 
     /// <param name="contracts">Each contract type, by the operation it belongs to.</param>
     /// <param name="inputs">Read from callers, so also proven to keep every value read; a result is only proven readable.</param>

@@ -104,6 +104,8 @@ public sealed class InboundChildrenTests(PostgresFixture postgres) : IClassFixtu
             })
             .AddLeveeJobs().AddArgsEncryption(_ => { });
         builder.Services.AddSingleton<IRetryPolicy, RetrySoon>();
+        // Each poll is the test's own: the schedule's, or a job DueAsync queues, worked by this Host, would claim it first.
+        builder.Services.AddSingleton(new InboundPollsHeld(() => true));
         builder.Services.AddSingleton<IAccessPolicy, HookLineAccess>();
         builder.Services.AddScoped<IHookLines, EfHookLines>();
         builder.Services.AddLeveeInbound<NumberHooks, HookBody>("lines", o =>

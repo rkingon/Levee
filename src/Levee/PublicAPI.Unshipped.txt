@@ -2,8 +2,16 @@
 Levee.IResumableSubscriptionHandler<TSubscription, TItem>
 Levee.IResumableSubscriptionHandler<TSubscription, TItem>.ResumeAsync(TSubscription subscription, string! after, Levee.SubscriptionContext! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IAsyncEnumerable<Levee.Resumable<TItem>>?>!
 Levee.IResumableSubscriptionHandler<TSubscription, TItem>.SubscribeAsync(TSubscription subscription, Levee.SubscriptionContext! context, System.Threading.CancellationToken ct) -> System.Collections.Generic.IAsyncEnumerable<Levee.Resumable<TItem>>!
+Levee.LeveeOptions.BeyondStaff<TOperation>() -> Levee.LeveeOptions!
 Levee.LeveeOptions.SubscriptionResume.get -> System.TimeSpan
 Levee.LeveeOptions.SubscriptionResume.set -> void
+Levee.OperationAttribute.Destructive.get -> bool
+Levee.OperationAttribute.Destructive.set -> void
+Levee.OperationDescriptor.Destructive.get -> bool
+Levee.OperationDescriptor.DestructiveCall() -> Levee.OperationDescriptor!
+Levee.OperationDescriptor.Module.get -> string?
+Levee.OperationDescriptor.OfModule(string! module) -> Levee.OperationDescriptor!
+Levee.OperationDescriptor.StaffOnly.get -> bool
 Levee.Resumable
 Levee.Resumable<TItem>
 Levee.Resumable<TItem>.Equals(Levee.Resumable<TItem> other) -> bool
@@ -19,6 +27,8 @@ Levee.ResumePoint
 Levee.ResumePoint.Equals(Levee.ResumePoint other) -> bool
 Levee.ResumePoint.Position.get -> string?
 Levee.ResumePoint.ResumePoint() -> void
+const Levee.LeveeErrors.ApprovalRequired = "approval.required" -> string!
+const Levee.LeveeErrors.StaffOnly = "access.staff_only" -> string!
 const Levee.LeveeErrors.ViewChanged = "stream.view_changed" -> string!
 const Levee.Resumable.MostPosition = 1024 -> int
 override Levee.Resumable<TItem>.GetHashCode() -> int

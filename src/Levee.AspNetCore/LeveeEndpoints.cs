@@ -254,7 +254,6 @@ public static class LeveeEndpointRouteBuilderExtensions
             {
                 if (!aborted.IsCancellationRequested && !httpContext.Response.HasStarted)
                 {
-                    httpContext.Response.Clear();
                     await LeveeProblems.Result(Stopping, httpContext, LeveeJson.Options).ExecuteAsync(httpContext);
                 }
             }

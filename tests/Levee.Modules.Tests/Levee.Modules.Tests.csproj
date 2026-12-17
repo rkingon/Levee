@@ -10,6 +10,8 @@
     <ProjectReference Include="../Fixtures/Levee.Fixtures.Tally/Levee.Fixtures.Tally.csproj" />
     <!-- Its Host side, as a Host references it: activated and mapped by the Host that serves it. -->
     <ProjectReference Include="../Fixtures/Levee.Fixtures.Tally.Host/Levee.Fixtures.Tally.Host.csproj" />
+    <!-- A client of its operations, referencing their contracts alone, as a staff console would. -->
+    <ProjectReference Include="../Fixtures/Levee.Fixtures.Tally.Client/Levee.Fixtures.Tally.Client.csproj" />
     <ProjectReference Include="../../src/Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj" />
     <ProjectReference Include="../../src/Levee.Testing/Levee.Testing.csproj" />
     <PackageReference Include="Microsoft.Extensions.Hosting" />

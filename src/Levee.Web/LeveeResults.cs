@@ -99,6 +99,11 @@ public static partial class LeveeResults
             {
                 response.HxRedirect($"{httpContext.Request.PathBase}{LeveeSignIn.SignInPathOf(httpContext.RequestServices)}?returnUrl={Uri.EscapeDataString(SessionGuard.Page(httpContext.Request))}");
             }
+            // Signed in, the reload is bounded: refused again as it loads, the platform refuses what the web forwards.
+            else if (error.Kind == ErrorKind.Unauthenticated && httpContext.User.SignedIn())
+            {
+                Reload(httpContext);
+            }
             else if (error.Kind == ErrorKind.Unauthenticated)
             {
                 Reload(httpContext);

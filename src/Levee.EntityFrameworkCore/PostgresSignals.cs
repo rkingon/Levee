@@ -260,7 +260,7 @@ internal sealed partial class SignalHub<TContext>(IServiceScopeFactory scopes, I
                     await Wait(connection, Recheck, ct).ConfigureAwait(false);
                     if (keepAlive is { } every && Stopwatch.GetElapsedTime(kept) >= every)
                     {
-                        await using (var probe = new NpgsqlCommand("select 1", connection))
+                        await using (var probe = new NpgsqlCommand(KeepAliveStatement, connection))
                         {
                             await probe.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                         }
@@ -298,9 +298,11 @@ internal sealed partial class SignalHub<TContext>(IServiceScopeFactory scopes, I
     /// <summary>One wait for a notification, at most as long as it's given; a test's stands in for Npgsql's.</summary>
     internal Func<NpgsqlConnection, TimeSpan, CancellationToken, Task<bool>> Wait { get; set; } = (connection, timeout, ct) => connection.WaitAsync(timeout, ct);
 
+    /// <summary>What the listener sends to keep its connection alive; a test's may take its time.</summary>
+    internal string KeepAliveStatement { get; set; } = "select 1";
+
     private int _keptAlive;
 
-    /// <summary>How many times the listener has kept its connection alive.</summary>
     internal int KeptAlive => Volatile.Read(ref _keptAlive);
 
     private void Refresh()

@@ -203,7 +203,7 @@ public static partial class LeveeSchema
                   foreach v_scope in array array['levee_scope()', $s$split_part(levee_scope(), ':'::text, 1)$s$] loop
                     if v_using in ('(levee_platform() OR (' || v_owner || $s$ = (NULLIF($s$ || v_scope || $s$, ''::text) COLLATE "C")))$s$,
                         '(( SELECT levee_platform() AS levee_platform) OR (' || v_owner || $s$ = (( SELECT NULLIF($s$ || v_scope || $s$, ''::text) AS "nullif") COLLATE "C")))$s$) then
-                      return v_scope like '%split\_part(%';
+                      return v_scope like E'%split\\_part(%';
                     end if;
                   end loop;
                 end if;

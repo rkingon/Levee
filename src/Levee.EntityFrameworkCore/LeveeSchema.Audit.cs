@@ -18,10 +18,10 @@ public static partial class LeveeSchema
             -- record, which no tenant reads: forced, so the writer function's owner is held to it too.
             drop policy if exists levee_scope on {schema}.{AuditTable};
             create policy levee_scope on {schema}.{AuditTable} for select
-              using ({schema}.levee_platform() or scope = nullif({schema}.levee_scope(), ''));
+              using ({Platform(schema)} or scope = (select nullif({schema}.levee_scope(), '')));
             drop policy if exists levee_audit_insert on {schema}.{AuditTable};
             create policy levee_audit_insert on {schema}.{AuditTable} for insert
-              with check ({schema}.levee_platform() or scope is not distinct from nullif({schema}.levee_scope(), ''));
+              with check ({Platform(schema)} or scope is not distinct from (select nullif({schema}.levee_scope(), '')));
             create table if not exists {schema}.{AuditAggregateTable} (
               audit_id uuid not null references {schema}.{AuditTable} (id),
               scope text,
@@ -37,10 +37,10 @@ public static partial class LeveeSchema
             alter table {schema}.{AuditAggregateTable} force row level security;
             drop policy if exists levee_scope on {schema}.{AuditAggregateTable};
             create policy levee_scope on {schema}.{AuditAggregateTable} for select
-              using ({schema}.levee_platform() or scope = nullif({schema}.levee_scope(), ''));
+              using ({Platform(schema)} or scope = (select nullif({schema}.levee_scope(), '')));
             drop policy if exists levee_audit_insert on {schema}.{AuditAggregateTable};
             create policy levee_audit_insert on {schema}.{AuditAggregateTable} for insert
-              with check ({schema}.levee_platform() or scope is not distinct from nullif({schema}.levee_scope(), ''));
+              with check ({Platform(schema)} or scope is not distinct from (select nullif({schema}.levee_scope(), '')));
             {Admit($"{schema}.{AuditAggregateTable}", schema, "select")}
             create table if not exists {schema}.{AuditPartTable} (
               audit_id uuid not null,
@@ -65,10 +65,10 @@ public static partial class LeveeSchema
             alter table {schema}.{AuditPartTable} force row level security;
             drop policy if exists levee_scope on {schema}.{AuditPartTable};
             create policy levee_scope on {schema}.{AuditPartTable} for select
-              using ({schema}.levee_platform() or scope = nullif({schema}.levee_scope(), ''));
+              using ({Platform(schema)} or scope = (select nullif({schema}.levee_scope(), '')));
             drop policy if exists levee_audit_insert on {schema}.{AuditPartTable};
             create policy levee_audit_insert on {schema}.{AuditPartTable} for insert
-              with check ({schema}.levee_platform() or scope is not distinct from nullif({schema}.levee_scope(), ''));
+              with check ({Platform(schema)} or scope is not distinct from (select nullif({schema}.levee_scope(), '')));
             {Admit($"{schema}.{AuditPartTable}", schema, "select")}
             alter table {schema}.{AuditTable}
               add column if not exists result jsonb,
