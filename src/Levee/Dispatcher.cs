@@ -1186,9 +1186,17 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         catch (Exception e) when (factory.Classify(e) is { } error)
         {
             LogRefusedByStore(log, descriptor.Name, error.Code);
-            return error.Code == LeveeErrors.UndeclaredWrite
-                ? Error.Forbidden(error.Code, $"{descriptor.Name} tried to write, but its contract declares only reads.")
-                : error;
+            return error switch
+            {
+                { Code: LeveeErrors.UndeclaredWrite } => Error.Forbidden(error.Code, $"{descriptor.Name} tried to write, but its contract declares only reads."),
+                // Refused by a row's policy before the parents' trigger, which carries the fix, ever sees the statement.
+                { Code: LeveeErrors.ScopeViolation, Message: StoreRefusals.OutsideScope } when descriptor.Level == ScopeLevel.Parent => Error.Forbidden(error.Code,
+                    $"{descriptor.Name} tried to write outside its scope: at its parent's level, a member writes only the rows of the parent its membership "
+                    + "pins, in tables opened to its members, and never makes, moves or removes a partition. Fix: make, move or remove a partition from a "
+                    + "platform write (Platform = true), and open a parent's own table to its members where the app migrates, "
+                    + "migrationBuilder.EnableScopeParentWrites(\"<your_table>\", \"<your_parent_column>\")."),
+                _ => error,
+            };
         }
     }
 

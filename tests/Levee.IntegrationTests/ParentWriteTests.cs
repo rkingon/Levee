@@ -193,9 +193,12 @@ public sealed class ParentWriteTests(PostgresFixture postgres) : IClassFixture<P
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
 
         // Refused by the row's own policy, before the projects' trigger: the row would leave the organization the write is pinned to.
+        // The caller is told the fix all the same.
         var moved = await dispatcher.SendAsync(new ChangeOrgRows(Acme, OrgChange.MoveProject, Rocket, Globex), new Person("ada"), Ct);
 
         Assert.Equal(LeveeErrors.ScopeViolation, moved.Error?.Code);
+        Assert.Contains("never makes, moves or removes a partition. Fix: make, move or remove a partition from a platform write (Platform = true)", moved.Error?.Message,
+            StringComparison.Ordinal);
         Assert.Equal(Acme, await OwnerScalarAsync(db, $"select parent from levee_scope_parent where partition = '{Rocket}'"));
     }
 
@@ -211,6 +214,7 @@ public sealed class ParentWriteTests(PostgresFixture postgres) : IClassFixture<P
 
         Assert.Equal(0, fromProject.Value);
         Assert.Equal(LeveeErrors.ScopeViolation, platformOnly.Error?.Code);
+        Assert.Contains("migrationBuilder.EnableScopeParentWrites(", platformOnly.Error?.Message, StringComparison.Ordinal);
         Assert.Equal("Acme", await OwnerScalarAsync(db, $"select name from org_profiles where organization_id = '{Acme}'"));
         Assert.Equal(0L, await OwnerScalarAsync(db, "select count(*) from org_notes"));
     }
