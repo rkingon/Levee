@@ -7,14 +7,6 @@ write. "…" is what the check names from the app it found. What Postgres holds 
 context's own connection reaches; a database start didn't reach (a connection chosen per call, a server restarted
 since) is checked by its first operation, which fails with the same message.
 
-## Admin
-
-### Unanswered
-
-```text wrap
-The app composes Levee.Admin, whose staff operations read …, and this Host doesn't register …. Fix: …, where the Host composes, or don't reference Levee.Admin from the project that declares the app's context.
-```
-
 ## Aggregates
 
 ### Aggregate unheld

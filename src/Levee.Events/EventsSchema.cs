@@ -19,7 +19,7 @@ internal sealed class EventsSchema : ModuleSchema
     /// <summary>What staff's admin operations call, as a grant names them.</summary>
     internal static string[] Admin(string schema) =>
     [
-        $"{schema}.levee_event_admin_drains()", $"{schema}.levee_event_admin_rejected(text, timestamptz, text, integer)",
+        $"{schema}.levee_event_admin_drains()", $"{schema}.levee_event_admin_rejected(text, timestamptz, text, text, integer)",
         $"{schema}.levee_event_admin_replay(text, text)",
     ];
 
@@ -51,8 +51,11 @@ internal sealed class EventsSchema : ModuleSchema
                   from {{schema}}.{{LeveeSchema.EventCursorTable}} c
                   order by c.drain;
               end $$;
-            -- What a drain rejected, newest first, a page at a time below (p_before_at, p_before_event): which event, never why.
-            create or replace function {{schema}}.levee_event_admin_rejected(p_drain text, p_before_at timestamptz, p_before_event text, p_take integer)
+            -- What drains rejected, newest first, a page at a time below (p_before_at, p_before_drain, p_before_event), a rejection's
+            -- whole key: which event, never why.
+            drop function if exists {{schema}}.levee_event_admin_rejected(text, timestamptz, text, integer);
+            create or replace function {{schema}}.levee_event_admin_rejected(p_drain text, p_before_at timestamptz, p_before_drain text, p_before_event text,
+              p_take integer)
               returns setof jsonb
               language plpgsql stable security definer set search_path = {{schema}}, pg_temp
               as $$
@@ -63,8 +66,9 @@ internal sealed class EventsSchema : ModuleSchema
                     'occurred_at', r.event ->> 'at',
                     'asked', exists (select 1 from {{schema}}.{{LeveeSchema.EventReplayTable}} q where q.drain = r.drain and q.event_id = r.event_id))
                   from {{schema}}.{{LeveeSchema.EventRejectedTable}} r
-                  where (p_drain is null or r.drain = p_drain) and (p_before_at is null or (r.at, r.event_id) < (p_before_at, p_before_event))
-                  order by r.at desc, r.event_id desc
+                  where (p_drain is null or r.drain = p_drain)
+                    and (p_before_at is null or (r.at, r.drain, r.event_id) < (p_before_at, p_before_drain, p_before_event))
+                  order by r.at desc, r.drain desc, r.event_id desc
                   limit least(greatest(p_take, 0), 100);
               end $$;
             -- A rejected event asked of its drain again, as the owner's LeveeSchema.ReplayRejected asks: requested, asked already, or none such.

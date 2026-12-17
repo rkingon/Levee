@@ -30,21 +30,21 @@ internal static class StaffAdmin
         + "from staff's connection; an app's operation reads its own scope's rows through its own ports.");
 
     /// <summary>
-    /// The running handler's context, where it may administer: one of Levee's admin operations, at the platform's scope, a write
-    /// only from one that declares it.
+    /// The running handler's context, where it may administer: the very admin operation of Levee's that answers with this call,
+    /// at the platform's scope, a write only from one that declares it.
     /// </summary>
-    public static OperationContext Running(CurrentOperation current, string what, string operations, bool write)
+    public static OperationContext Running(CurrentOperation current, string what, string operation, bool write)
     {
         if (AmbientOperation.Current is not OperationContext running || !ReferenceEquals(running, current.Context))
         {
-            throw new InvalidOperationException(OutsideHandler.Format(what, operations));
+            throw new InvalidOperationException(OutsideHandler.Format(what, operation));
         }
         var refusal = !running.Scope.Platform ? "it doesn't run at the platform's scope (Platform = true)"
             : write && !running.DeclaresWrite ? "it declares no write, and this changes what runs"
             : running.Descriptor.Cached is not null ? "it's [Cached], and what runs changes with no write of an app's"
-            : !running.Descriptor.StaffOnly ? "it isn't one of Levee's modules' operations"
+            : !running.Descriptor.StaffOnly || running.Descriptor.Name != operation ? $"it isn't {operation}, the one that does"
             : null;
-        return refusal is null ? running : throw new InvalidOperationException(NotAdmin.Format(running.Descriptor.Name, what, refusal, operations));
+        return refusal is null ? running : throw new InvalidOperationException(NotAdmin.Format(running.Descriptor.Name, what, refusal, operation));
     }
 
     /// <summary>

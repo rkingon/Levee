@@ -412,7 +412,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
         {
             return;
         }
-        var link = new JobLink(table.Name, ended.Job.Id);
+        var link = new JobLink(table.Name, ended.Job.Id) { Ended = ended.Job.AttemptedAt };
         var linked = DevCapture.On ? JobCall.Read(ended.Job.Metadata) : null;
         await using var run = OwnedScope.Of(scopes, log, "a job's discard");
         var found = await AsLeveeAsync((ends, t) => ends.FindAsync(link, t), ct);

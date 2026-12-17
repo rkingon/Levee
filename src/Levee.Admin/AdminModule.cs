@@ -15,7 +15,7 @@ namespace Levee.Admin;
 /// <summary>
 /// Levee's module of the platform's staff's admin over what its core and its jobs run: every tenant's jobs, and the audit. Its
 /// operations are staff's alone, in the catalog of every root that composes it, by referencing it from the project that
-/// declares the app's context; a Host composing it runs Levee's jobs and its store, or doesn't start.
+/// declares the app's context; each is answered where the Host runs Levee's jobs and its store, and refused with the fix where it doesn't.
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class AdminModule : LeveeModule
@@ -27,30 +27,18 @@ public sealed class AdminModule : LeveeModule
         services.AddScoped<IOperationHandler<RetryJob, JobRetryOutcome>, RetryJobHandler>();
         services.AddScoped<IOperationHandler<CancelJob, JobCancelOutcome>, CancelJobHandler>();
         services.AddScoped<IOperationHandler<QueryAudit, AdminAuditPage>, QueryAuditHandler>();
-        StartChecks.Add(services, AdminComposedAtStart.Instance);
     }
 }
 
-/// <summary>A Host composing the admin module without what answers its operations: Levee's jobs, or its store.</summary>
-internal sealed class AdminComposedAtStart : ILeveeStartCheck
+/// <summary>An admin operation sent to a Host that doesn't register what answers it: Levee's jobs, or its store.</summary>
+internal static class AdminChecks
 {
-    public static readonly AdminComposedAtStart Instance = new();
+    public static readonly RunTimeCheck Unanswered = new("Admin",
+        "{0} reads {1}, and this Host doesn't register {2}. Fix: {3} where the Host composes, so staff's operation is answered here.");
 
-    public static readonly StartupCheck Unanswered = new("Admin",
-        "The app composes Levee.Admin, whose staff operations read {0}, and this Host doesn't register {1}. Fix: {2}, where the Host composes, "
-        + "or don't reference Levee.Admin from the project that declares the app's context.");
+    public static T Answering<T>(IEnumerable<T> registered, OperationContext context, string what, string missing, string fix) =>
+        registered.FirstOrDefault() ?? throw new InvalidOperationException(AdminChecks.Unanswered.Format(context.Descriptor.Name, what, missing, fix));
 
-    public Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct)
-    {
-        var problems = new List<string>();
-        if (services.GetService<JobsAdmin>() is null)
-        {
-            problems.Add(AdminComposedAtStart.Unanswered.Format("every tenant's jobs", "Levee's jobs", "builder.Services.AddLeveeOxbow(<jobs data source>).AddLeveeJobs()"));
-        }
-        if (services.GetService<IAuditAdmin>() is null)
-        {
-            problems.Add(AdminComposedAtStart.Unanswered.Format("the audit", "Levee's store", "builder.Services.AddLeveePostgres<YourDbContext>()"));
-        }
-        return Task.FromResult<IReadOnlyList<string>>(problems);
-    }
+    public static T Jobs<T>(IEnumerable<T> registered, OperationContext context) =>
+        Answering(registered, context, "every tenant's jobs", "Levee's jobs", "builder.Services.AddLeveeOxbow(<jobs data source>).AddLeveeJobs()");
 }

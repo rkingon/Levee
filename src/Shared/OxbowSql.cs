@@ -368,10 +368,10 @@ internal static class OxbowSql
         create policy levee_oxbow_worker on public.{prefix}job to {jobs} using (true) with check (true);
         """);
 
-    /// <summary>The kinds an operation's or a process's job of Levee's is queued as: what staff retry and cancel, and nothing else.</summary>
     /// <summary>LeveeSchema.JobEndLock's number, which this file can't reach where it's compiled into the tool.</summary>
     private const int JobEndLock = 1818588776;
 
+    /// <summary>The kinds an operation's or a process's job of Levee's is queued as: what staff retry and cancel, and nothing else.</summary>
     internal const string LeveeKinds = "'levee_operation', 'levee_operation_sealed', 'levee_process', 'levee_process_sealed'";
 
     /// <summary>
@@ -390,8 +390,21 @@ internal static class OxbowSql
           end $$;
         revoke all on function public.levee_{{prefix}}admin_guard() from public;
 
-        -- What staff see of a job: who and where, never its arguments; each attempt's error as Oxbow kept it, for Levee to read
-        -- down to its own end, code and trace before anything leaves.
+        -- An attempt's error as staff may see it, before anything leaves the owner's functions: the forms Oxbow and Levee write
+        -- whole (its end, Levee's code and trace), anything else cut to its exception's type, never what it said.
+        create or replace function public.levee_{{prefix}}admin_error(e jsonb) returns jsonb
+          language sql immutable set search_path = pg_catalog as $$
+          select case when jsonb_typeof(e) <> 'object' then null else jsonb_build_object('attempt', e -> 'attempt', 'at', e -> 'at', 'error',
+            case
+              when e ->> 'error' ~ '^(JobCancelException|JobRetryException|OperationUnavailableException): [a-z0-9_.]+( \(trace [0-9a-f]{32}\))?$'
+                or e ->> 'error' in ('Stuck job rescued by Oxbow''s rescuer.', 'JobCancelledException: Job was cancelled remotely.')
+                or e ->> 'error' ~ '^TimeoutException: Job timed out after [0-9a-z:. ]{1,40}$' then e ->> 'error'
+              when e ->> 'error' ~ '^[A-Za-z_][A-Za-z0-9_.`]*: ' then substring(e ->> 'error' from '^([A-Za-z_][A-Za-z0-9_.`]*): ') || ': '
+            end) end
+          $$;
+        revoke all on function public.levee_{{prefix}}admin_error(jsonb) from public;
+
+        -- What staff see of a job: who and where, never its arguments; each attempt's error read down to what Levee wrote there.
         create or replace function public.levee_{{prefix}}admin_view(j public.{{prefix}}job, p_errors boolean) returns jsonb
           language plpgsql stable set search_path = pg_catalog, public as $$
           declare
@@ -409,8 +422,9 @@ internal static class OxbowSql
               'targeted', j.metadata ? '{{Target}}', 'target', j.metadata -> '{{Target}}',
               'by_subject', caller ->> 0, 'by_system', caller -> 1,
               'cancel_requested', j.metadata ? '{{CancelRequested}}', 'ended', ended,
-              'errors', case when p_errors then coalesce((select jsonb_agg(e order by n) from unnest(j.errors) with ordinality u(e, n)), '[]')
-                else coalesce(to_jsonb(j.errors[array_upper(j.errors, 1)]), 'null') end);
+              'errors', case when p_errors then coalesce((select jsonb_agg(public.levee_{{prefix}}admin_error(e) order by n)
+                  from unnest(j.errors) with ordinality u(e, n)), '[]')
+                else coalesce(public.levee_{{prefix}}admin_error(j.errors[array_upper(j.errors, 1)]), 'null') end);
           end $$;
         revoke all on function public.levee_{{prefix}}admin_view(public.{{prefix}}job, boolean) from public;
 

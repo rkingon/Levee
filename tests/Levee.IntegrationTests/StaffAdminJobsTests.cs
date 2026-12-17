@@ -129,6 +129,8 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
             Assert.DoesNotContain(id.ToString(), answer, StringComparison.OrdinalIgnoreCase);
         }
         Assert.Single(JsonDocument.Parse(inspected).RootElement.GetProperty("Errors").EnumerateArray());
+        // Nor does the app's role read it through staff's functions: what's said is cut where the owner's function reads it.
+        Assert.DoesNotContain("sk_live_LEAKED", await AdminCallAsync($"select public.levee_oxbow_admin_job({job})::text", commit: false), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -302,6 +304,26 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
     }
 
     [Fact]
+    public async Task A_late_end_for_an_execution_staff_ran_again_records_nothing_and_the_new_runs_end_is_kept()
+    {
+        using var node = Build(works: false);
+        var ada = NewMember();
+        var (job, _) = await QueuedAsync(node, ada);
+        var first = await EndedAsync(job);
+        Assert.Equal("Retried", await RetriedAsync(node, job, first));
+        // The retried run ended too, before the first execution's hook was told of its own end.
+        var second = first.AddMinutes(5);
+        await postgres.ExecuteAsync($"update oxbow_job set state = 'cancelled', attempt = 2, attempted_at = '{second:O}', finalized_at = now() where id = {job}");
+
+        await RefuseAsync(job, ada, ended: first);
+        var late = await postgres.CountAsync("select count(*) from levee_job_end where job_id = $1", job);
+        await RefuseAsync(job, ada, ended: second);
+
+        Assert.Equal(0, late);
+        Assert.Equal("discard_refused", await postgres.TextAsync("select state from levee_job_end where job_id = $1", job));
+    }
+
+    [Fact]
     public async Task A_retry_as_an_end_is_decided_waits_for_it_and_finds_it_decided()
     {
         using var node = Build(works: false);
@@ -351,20 +373,24 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
         return answer;
     }
 
-    private async Task RefuseAsync(long job, Member member)
+    private async Task RefuseAsync(long job, Member member, DateTimeOffset? ended = null)
     {
         await using var connection = new NpgsqlConnection(postgres.Owner);
         await connection.OpenAsync(Ct);
         await using var transaction = await connection.BeginTransactionAsync(Ct);
-        await RefuseAsync(connection, job, member);
+        await RefuseAsync(connection, job, member, ended);
         await transaction.CommitAsync(Ct);
     }
 
-    /// <summary>The abandonment hook's refusal of a discard (its caller no longer restored), as Levee's bookkeeping marks its transaction.</summary>
-    private static async Task RefuseAsync(NpgsqlConnection connection, long job, Member member)
+    /// <summary>
+    /// The abandonment hook's refusal of a discard (its caller no longer restored), as Levee's bookkeeping marks its transaction,
+    /// naming the execution Oxbow ended where the hook was told it.
+    /// </summary>
+    private static async Task RefuseAsync(NpgsqlConnection connection, long job, Member member, DateTimeOffset? ended = null)
     {
         await using var command = new NpgsqlCommand($"""
-            select set_config('levee.job_end', 'levee', true), set_config('levee.platform', 'on', true), set_config('levee.membered', 'off', true);
+            select set_config('levee.job_end', 'levee', true), set_config('levee.platform', 'on', true), set_config('levee.membered', 'off', true),
+              set_config('levee.job_end_ended', '{ended?.ToString("O", System.Globalization.CultureInfo.InvariantCulture)}', true);
             select levee_job_end_refuse('public.oxbow_job'::regclass, {job}, null, 'probe', '{member.Tenant}', false, '{member.Subject}', false, null, null,
               'abandoned', 'cancelled', 'Unavailable', 1);
             """, connection);

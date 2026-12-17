@@ -17,9 +17,6 @@ internal sealed class InboundAdmin(DbContext db, CurrentOperation current, IEnum
 {
     private const string Area = "vendors' deliveries";
 
-    /// <summary>The admin operations that reach it, as a refusal names them.</summary>
-    private const string Operations = "levee.inbound.list or .replay";
-
     private string Schema => db.LeveeSchemaName();
 
     private string Windows() => JsonSerializer.Serialize(sources.ToDictionary(s => s.Name, s => s.Options.ReplayFor.TotalSeconds, StringComparer.Ordinal));
@@ -27,7 +24,7 @@ internal sealed class InboundAdmin(DbContext db, CurrentOperation current, IEnum
     public async Task<IReadOnlyList<AdminInboundDelivery>> ListAsync(string? source, string? scope, InboundState? state, DateTimeOffset? beforeAt, Guid? beforeId,
         int take, CancellationToken ct)
     {
-        var rows = await CallAsync(write: false,
+        var rows = await CallAsync("levee.inbound.list", write: false,
             $"select r::text from {Schema}.levee_inbound_admin_list(@source, @scope, @state, @before_at, @before_id, @take, @windows::jsonb) r", c =>
             {
                 c.Parameters.Add(new NpgsqlParameter("source", NpgsqlDbType.Text) { Value = (object?)source ?? DBNull.Value });
@@ -44,20 +41,21 @@ internal sealed class InboundAdmin(DbContext db, CurrentOperation current, IEnum
     public async Task<InboundReplayOutcome> ReplayAsync(Guid delivery, string source, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(source);
-        var queue = queues.FirstOrDefault()?.Table ?? throw new InvalidOperationException(InboxChecks.Unsealed.Format("any"));
+        var queue = queues.FirstOrDefault()?.Table;
         var routes = JsonSerializer.Serialize(sources.ToDictionary(s => s.Name, s => s.Options.Queue, StringComparer.Ordinal));
-        var rows = await CallAsync(write: true,
+        var rows = await CallAsync("levee.inbound.replay", write: true,
             $"select {Schema}.levee_inbound_admin_replay(@receipt, @source, @windows::jsonb, @jobs::regclass, @queues::jsonb)", c =>
             {
                 c.Parameters.Add(new NpgsqlParameter<Guid>("receipt", delivery));
                 c.Parameters.Add(new NpgsqlParameter<string>("source", source));
                 c.Parameters.Add(new NpgsqlParameter<string>("windows", Windows()));
-                c.Parameters.Add(new NpgsqlParameter<string>("jobs", queue));
+                c.Parameters.Add(new NpgsqlParameter("jobs", NpgsqlDbType.Text) { Value = (object?)queue ?? DBNull.Value });
                 c.Parameters.Add(new NpgsqlParameter<string>("queues", routes));
             }, ct);
         return rows is [var answer] ? answer switch
         {
             "replayed" => InboundReplayOutcome.Replayed,
+            "no_queue" => throw new InvalidOperationException(InboxChecks.Unsealed.Format("any")),
             "unfinished" => InboundReplayOutcome.Unfinished,
             "processed" => InboundReplayOutcome.Processed,
             "expired" => InboundReplayOutcome.Expired,
@@ -66,9 +64,9 @@ internal sealed class InboundAdmin(DbContext db, CurrentOperation current, IEnum
         } : InboundReplayOutcome.NotFound;
     }
 
-    private async Task<List<string?>> CallAsync(bool write, string sql, Action<NpgsqlCommand> parameters, CancellationToken ct)
+    private async Task<List<string?>> CallAsync(string operation, bool write, string sql, Action<NpgsqlCommand> parameters, CancellationToken ct)
     {
-        var running = StaffAdmin.Running(current, Area, Operations, write);
+        var running = StaffAdmin.Running(current, Area, operation, write);
         try
         {
             return await StaffAdmin.ReadAsync(db.Database.GetDbConnection(), db.Database.CurrentTransaction?.GetDbTransaction(), sql,
@@ -90,7 +88,9 @@ internal sealed class InboundAdmin(DbContext db, CurrentOperation current, IEnum
         var settled = At("settled_at");
         var replayable = row.GetProperty("replayable").GetBoolean();
         var code = Text("code");
-        return new AdminInboundDelivery(row.GetProperty("id").GetGuid(), source, Text("connection"), Text("key_kind") == "vendor" ? AdminInboundKey.Vendor : AdminInboundKey.BodyHash,
+        // A connection is kept as the text its route carried; only one that reads as a connection's id is shown.
+        var connection = Guid.TryParse(Text("connection"), out var id) ? id.ToString() : null;
+        return new AdminInboundDelivery(row.GetProperty("id").GetGuid(), source, connection, Text("key_kind") == "vendor" ? AdminInboundKey.Vendor : AdminInboundKey.BodyHash,
             Text("state") switch
             {
                 "processed" => InboundState.Processed,

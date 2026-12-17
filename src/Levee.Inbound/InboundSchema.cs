@@ -92,6 +92,9 @@ internal sealed class InboundSchema : ModuleSchema
             if not {{schema}}.levee_inbound_admin_replayable(r, p_windows) then
               return 'expired';
             end if;
+            if p_jobs is null then
+              return 'no_queue';
+            end if;
             perform {{schema}}.levee_inbound_replay_of(r.id, p_jobs, p_queues ->> r.source, r.max_attempts);
             return 'replayed';
           end $$;

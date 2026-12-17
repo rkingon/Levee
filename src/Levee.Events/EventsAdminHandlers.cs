@@ -18,13 +18,24 @@ internal sealed class ListRejectedEventsHandler(EventsAdmin admin) : IOperationH
             return take.Error;
         }
         var below = StaffAdmin.Below(operation.Before);
-        if (!below.IsSuccess)
+        var key = below.IsSuccess && below.Value is { } b ? Key(b.Id) : null;
+        if (!below.IsSuccess || (below.Value is not null && key is null))
         {
-            return below.Error;
+            return below.IsSuccess ? StaffAdmin.NotACursor : below.Error;
         }
-        var rows = await admin.RejectedAsync(operation.Drain, below.Value?.At, below.Value?.Id, take.Value, ct);
+        var rows = await admin.RejectedAsync(operation.Drain, below.Value?.At, key?.Drain, key?.EventId, take.Value, ct);
         return new AdminRejectedEventsPage(rows,
-            rows.Count == take.Value && rows[^1].EventId is { } last ? StaffAdmin.Cursor(rows[^1].RejectedAt, last) : null);
+            rows.Count == take.Value && rows[^1].EventId is { } last ? StaffAdmin.Cursor(rows[^1].RejectedAt, $"{rows[^1].Drain.Length}:{rows[^1].Drain}{last}") : null);
+    }
+
+    /// <summary>A rejection's key, as a page's cursor carries it: its drain's name, by its length, then the event's id.</summary>
+    private static (string Drain, string EventId)? Key(string text)
+    {
+        var colon = text.IndexOf(':', StringComparison.Ordinal);
+        return colon > 0 && int.TryParse(text[..colon], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var length)
+            && text.Length > colon + 1 + length
+            ? (text.Substring(colon + 1, length), text[(colon + 1 + length)..])
+            : null;
     }
 }
 

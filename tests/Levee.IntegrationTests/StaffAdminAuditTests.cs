@@ -134,6 +134,26 @@ public sealed class StaffAdminAuditTests(PostgresFixture postgres) : IClassFixtu
     }
 
     [Fact]
+    public async Task Two_drains_rejecting_one_event_at_once_are_each_on_a_page()
+    {
+        using var host = Build();
+        var (a, b) = ($"d{Guid.NewGuid():N}", $"d{Guid.NewGuid():N}");
+        var at = DateTimeOffset.UtcNow.AddYears(1);
+        foreach (var drain in new[] { a, b })
+        {
+            await postgres.ExecuteAsync($"""
+                insert into levee_event_rejected (drain, event_id, source, reason, at, event)
+                  values ('{drain}', 'e-shared', 'committed', 'no', '{at:O}', jsonb_build_object('event', 'Note Shared'))
+                """);
+        }
+
+        var first = await SendAsync(host, new ListRejectedEvents(Take: 1));
+        var second = await SendAsync(host, new ListRejectedEvents(Before: first.Next, Take: 1));
+
+        Assert.Equal(new[] { a, b }.Order(StringComparer.Ordinal).Reverse(), first.Events.Concat(second.Events).Select(e => e.Drain));
+    }
+
+    [Fact]
     public async Task Staff_see_each_drains_place_what_it_rejected_never_why_and_ask_a_rejection_again()
     {
         using var host = Build();

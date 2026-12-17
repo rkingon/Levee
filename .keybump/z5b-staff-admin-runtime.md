@@ -31,7 +31,7 @@ bump: minor
 
 ## Levee.Admin
 - **New: staff's admin over what runs, a module of Levee's own** (jobs and the audit), composed by referencing it from the
-  project that declares the app's context; a Host composing it without Levee's jobs or its store doesn't start. Inbound
+  project that declares the app's context; a Host without Levee's jobs or its store answers its operations with the fix. Inbound
   deliveries', webhooks' and drains' admin come with their own modules. Its contracts are `Levee.Admin.Contracts`, which a
   client or a web references alone.
 

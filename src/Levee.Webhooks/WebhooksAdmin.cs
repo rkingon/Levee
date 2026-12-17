@@ -18,15 +18,12 @@ internal sealed partial class WebhooksAdmin(DbContext db, CurrentOperation curre
 {
     private const string Area = "tenants' webhooks";
 
-    /// <summary>The admin operations that reach it, as a refusal names them.</summary>
-    private const string Operations = "levee.webhooks.list or .replay";
-
     private string Schema => db.LeveeSchemaName();
 
     public async Task<IReadOnlyList<AdminWebhookDelivery>> ListAsync(string? scope, Guid? endpoint, WebhookDeliveryState? state, DateTimeOffset? beforeAt,
         Guid? beforeId, int take, CancellationToken ct)
     {
-        var rows = await CallAsync(write: false,
+        var rows = await CallAsync("levee.webhooks.list", write: false,
             $"select r::text from {Schema}.levee_webhook_admin_deliveries(@scope, @endpoint, @state, @before_at, @before_id, @take) r", c =>
             {
                 c.Parameters.Add(new NpgsqlParameter("scope", NpgsqlDbType.Text) { Value = (object?)scope ?? DBNull.Value });
@@ -52,7 +49,7 @@ internal sealed partial class WebhooksAdmin(DbContext db, CurrentOperation curre
     public async Task<WebhookReplayOutcome> ReplayAsync(string scope, Guid delivery, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(scope);
-        var rows = await CallAsync(write: true, $"select {Schema}.levee_webhook_admin_replay(@scope, @delivery)", c =>
+        var rows = await CallAsync("levee.webhooks.replay", write: true, $"select {Schema}.levee_webhook_admin_replay(@scope, @delivery)", c =>
         {
             c.Parameters.Add(new NpgsqlParameter<string>("scope", scope));
             c.Parameters.Add(new NpgsqlParameter<Guid>("delivery", delivery));
@@ -66,9 +63,9 @@ internal sealed partial class WebhooksAdmin(DbContext db, CurrentOperation curre
         } : WebhookReplayOutcome.NotFound;
     }
 
-    private async Task<List<string?>> CallAsync(bool write, string sql, Action<NpgsqlCommand> parameters, CancellationToken ct)
+    private async Task<List<string?>> CallAsync(string operation, bool write, string sql, Action<NpgsqlCommand> parameters, CancellationToken ct)
     {
-        var running = StaffAdmin.Running(current, Area, Operations, write);
+        var running = StaffAdmin.Running(current, Area, operation, write);
         try
         {
             return await StaffAdmin.ReadAsync(db.Database.GetDbConnection(), db.Database.CurrentTransaction?.GetDbTransaction(), sql,

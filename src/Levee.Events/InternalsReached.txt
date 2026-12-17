@@ -49,6 +49,7 @@ Levee.StaffAdmin.Below(string)
 Levee.StaffAdmin.Cursor(System.DateTimeOffset, string)
 Levee.StaffAdmin.Mark
 Levee.StaffAdmin.MostPage
+Levee.StaffAdmin.NotACursor
 Levee.StaffAdmin.ReadAsync(System.Data.Common.DbConnection, System.Data.Common.DbTransaction, string, System.Action<System.Data.Common.DbCommand>, System.Threading.CancellationToken)
 Levee.StaffAdmin.Running(Levee.CurrentOperation, string, string, bool)
 Levee.StaffAdmin.Setting

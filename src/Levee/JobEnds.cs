@@ -48,6 +48,12 @@ internal sealed record JobLink(string Table, long Id)
 {
     /// <summary>The attempt a run's link is held to, where the run marks what it sent: null for a link read back from its end.</summary>
     public DateTimeOffset? Attempted { get; init; }
+
+    /// <summary>
+    /// The execution Oxbow ended, for an end decided with no attempt holding it: recorded only while that execution is still
+    /// the job's, so a delayed decision never ends one staff ran again.
+    /// </summary>
+    public DateTimeOffset? Ended { get; init; }
 }
 
 /// <summary>

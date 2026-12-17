@@ -14,16 +14,13 @@ internal sealed partial class JobsAdmin(CurrentOperation current, IServiceProvid
 {
     private const string Area = "the queue";
 
-    /// <summary>The admin operations that reach it, as a refusal names them.</summary>
-    private const string Operations = "levee.jobs.list, .inspect, .retry or .cancel";
-
     private string Function(string name) => $"public.levee_{Prefix}admin_{name}";
 
     private string Prefix => table.Cancel["public.levee_".Length..^"cancel_job".Length];
 
     public async Task<IReadOnlyList<AdminJobRow>> ListAsync(IReadOnlyCollection<AdminJobState>? states, string? queue, string? target, long? before, int take, CancellationToken ct)
     {
-        var rows = await CallAsync(write: false, $"select r::text from {Function("jobs")}(@states, @queue, @target, @before, @take) r", c =>
+        var rows = await CallAsync("levee.jobs.list", write: false, $"select r::text from {Function("jobs")}(@states, @queue, @target, @before, @take) r", c =>
         {
             c.Parameters.Add(new NpgsqlParameter("states", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = states is null ? DBNull.Value : states.Select(StateName).ToArray() });
             c.Parameters.Add(new NpgsqlParameter("queue", NpgsqlDbType.Text) { Value = (object?)queue ?? DBNull.Value });
@@ -36,7 +33,7 @@ internal sealed partial class JobsAdmin(CurrentOperation current, IServiceProvid
 
     public async Task<AdminJobRow?> InspectAsync(long job, CancellationToken ct)
     {
-        var rows = await CallAsync(write: false, $"select {Function("job")}(@job)::text", c => c.Parameters.Add(new NpgsqlParameter<long>("job", job)), ct);
+        var rows = await CallAsync("levee.jobs.inspect", write: false, $"select {Function("job")}(@job)::text", c => c.Parameters.Add(new NpgsqlParameter<long>("job", job)), ct);
         return rows is [{ } row] ? Row(row, errors: true) : null;
     }
 
@@ -72,7 +69,7 @@ internal sealed partial class JobsAdmin(CurrentOperation current, IServiceProvid
 
     private async Task<string?> ChangeAsync(string change, long job, DateTimeOffset? attemptedAt, CancellationToken ct)
     {
-        var rows = await CallAsync(write: true, $"select {Function(change)}(@job, @attempted)", c =>
+        var rows = await CallAsync($"levee.jobs.{change}", write: true, $"select {Function(change)}(@job, @attempted)", c =>
         {
             c.Parameters.Add(new NpgsqlParameter<long>("job", job));
             c.Parameters.Add(new NpgsqlParameter("attempted", NpgsqlDbType.TimestampTz) { Value = attemptedAt is { } at ? at.ToUniversalTime() : DBNull.Value });
@@ -80,12 +77,12 @@ internal sealed partial class JobsAdmin(CurrentOperation current, IServiceProvid
         return rows is [var answer] ? answer : null;
     }
 
-    private async Task<List<string?>> CallAsync(bool write, string sql, Action<NpgsqlCommand> parameters, CancellationToken ct)
+    private async Task<List<string?>> CallAsync(string operation, bool write, string sql, Action<NpgsqlCommand> parameters, CancellationToken ct)
     {
-        var running = StaffAdmin.Running(current, Area, Operations, write);
+        var running = StaffAdmin.Running(current, Area, operation, write);
         if (services.GetService(typeof(IAmbientTransaction)) is not IAmbientTransaction { Current: ({ } connection, { } transaction) })
         {
-            throw new InvalidOperationException(StaffAdmin.OutsideHandler.Format(Area, Operations));
+            throw new InvalidOperationException(StaffAdmin.OutsideHandler.Format(Area, operation));
         }
         try
         {

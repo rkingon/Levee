@@ -19,6 +19,12 @@ with what's wrong, then `Fix:` and the shape to write. "…" is what the check n
 Staff's administration of … was asked for outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to the platform. Fix: send Levee's admin operation for it (…); it's answered from its own handler.
 ```
 
+### Unanswered
+
+```text wrap
+… reads …, and this Host doesn't register …. Fix: … where the Host composes, so staff's operation is answered here.
+```
+
 ## Aggregates
 
 ### Conflicts repeatable

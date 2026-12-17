@@ -1892,7 +1892,7 @@ there to write it with.
 
 ## Levee.Admin
 
-**`Levee.Admin.AdminModule`**: Levee's module of the platform's staff's admin over what its core and its jobs run: every tenant's jobs, and the audit. Its operations are staff's alone, in the catalog of every root that composes it, by referencing it from the project that declares the app's context; a Host composing it runs Levee's jobs and its store, or doesn't start.
+**`Levee.Admin.AdminModule`**: Levee's module of the platform's staff's admin over what its core and its jobs run: every tenant's jobs, and the audit. Its operations are staff's alone, in the catalog of every root that composes it, by referencing it from the project that declares the app's context; each is answered where the Host runs Levee's jobs and its store, and refused with the fix where it doesn't.
 
 - `AdminModule() -> void`
 
