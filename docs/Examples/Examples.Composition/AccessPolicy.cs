@@ -71,7 +71,7 @@ internal sealed class AccessPolicy : IAccessPolicy
     public ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor operation, CancellationToken ct) =>
         ValueTask.FromResult((operation.Access, principal) switch
         {
-            ("member", Member or TenantClient or OrganizationClient or ConnectedApp) or ("member" or "owner" or "person", Person) or ("platform-admin", Operator or Staff or BackOffice) or ({ } admin, Staff) when admin.StartsWith("levee.", StringComparison.Ordinal) or ("webhook", ConnectionUnderParent) or ("acme-events" or "acme-payments", ConnectionInScope) or ("system", SystemPrincipal) or ("member", Guest) or ("anyone", _) => true,
+            ("member", Member or TenantClient or OrganizationClient or ConnectedApp) or ("member" or "owner" or "person", Person) or ("platform-admin", Operator or Staff or BackOffice) or ("webhook", ConnectionUnderParent) or ("acme-events" or "acme-payments", ConnectionInScope) or ("system", SystemPrincipal) or ("member", Guest) or ("anyone", _) => true,
             _ => false,
         });
     // end-snippet

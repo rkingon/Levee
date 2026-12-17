@@ -27,6 +27,12 @@ Staff are the app's `[SignedIn(Caller.Staff)]` record, as the app's sign-in deci
 access policy grants the words to them:
 
 <!-- snippet: admin-policy -->
+```csharp
+// Levee's own administration, to the staff: a read's word apart from a write's, and nothing but staff passes its gate.
+("levee.directory.read" or "levee.credentials.read" or "levee.jobs.read" or "levee.deliveries.read" or "levee.audit.read" or "levee.events.read", Staff) => null,
+("levee.directory.write" or "levee.credentials.write" or "levee.jobs.write" or "levee.deliveries.write" or "levee.events.write", Staff) => null,
+```
+<!-- end-snippet -->
 
 Nothing else: the operations are in the catalog, at `/ops`, in `Levee.Client` and over MCP wherever their module is composed,
 and nowhere it isn't.
@@ -67,6 +73,24 @@ an owner (`scope.last_owner`), and a role named only if the app declares it.
 so a founding refused leaves no row, and a row the app refuses founds nothing:
 
 <!-- snippet: admin-parent-founding -->
+```csharp
+// The app's own row for an organization staff found through Levee's levee.orgs.found: in the founding's transaction, so a
+// founding refused leaves no row, and a row refused founds nothing.
+internal sealed class OrganizationFounding(AppDbContext db) : IParentFounding
+{
+    public async Task<Result<Unit>> FoundAsync(string parent, string owner, OperationContext context, CancellationToken ct)
+    {
+        await db.Database.ExecuteSqlAsync($"insert into organizations (id, created_by) values ({parent}, {owner})", ct);
+        return Unit.Value;
+    }
+}
+
+public static class OrganizationFoundingRegistration
+{
+    public static IServiceCollection AddOrganizationFounding(this IServiceCollection services) => services.AddScoped<IParentFounding, OrganizationFounding>();
+}
+```
+<!-- end-snippet -->
 
 **Held:** the founding hook runs in the founding's transaction, and a refusal on either side rolls both back; Levee refuses
 an owner role the caller's connection doesn't hold every word of (`access.beyond_issuer`). **You decide:** what the app's
