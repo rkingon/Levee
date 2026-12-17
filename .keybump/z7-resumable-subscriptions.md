@@ -2,7 +2,7 @@
 bump: minor
 ---
 
-**Upgrading:**
+## Upgrading
 
 - **Resumable subscriptions are opt-in and use the Host's shared key ring:** an `IResumableSubscriptionHandler`'s positions
   are sealed under Data Protection; a Host with none logs a warning with its `Fix:` and reads those streams whole, as
