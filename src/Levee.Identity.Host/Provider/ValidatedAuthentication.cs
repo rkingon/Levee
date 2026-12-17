@@ -14,6 +14,19 @@ internal sealed class ValidatedAuthentication(IAuthenticationSchemeProvider sche
     IClaimsTransformation transform, IOptions<AuthenticationOptions> options)
     : AuthenticationService(schemes, handlers, new Carrying(transform), options)
 {
+    /// <summary>
+    /// In place of ASP.NET Core's own, where it stands: an app's own service registered beside the Host's sign-in is left as
+    /// the app registered it, and refused at start only where the Host takes staff's connections.
+    /// </summary>
+    public static void Add(IServiceCollection services)
+    {
+        var at = Enumerable.Range(0, services.Count).LastOrDefault(i => services[i].ServiceType == typeof(IAuthenticationService) && !services[i].IsKeyedService, -1);
+        if (at >= 0 && services[at].ImplementationType?.Assembly == typeof(AuthenticationService).Assembly)
+        {
+            services[at] = ServiceDescriptor.Scoped<IAuthenticationService, ValidatedAuthentication>();
+        }
+    }
+
     private sealed class Carrying(IClaimsTransformation inner) : IClaimsTransformation
     {
         public async Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal principal)

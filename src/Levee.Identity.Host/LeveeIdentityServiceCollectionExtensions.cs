@@ -272,8 +272,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
             // An external provider's callback signs in to Identity's external cookie, which the ExternalLogin page reads.
             o.DefaultSignInScheme = IdentityConstants.ExternalScheme;
         });
-        // Inside it, the app's claims transformation runs as ever, and a staff delegate's token's mark is carried to what it makes.
-        services.Replace(ServiceDescriptor.Scoped<IAuthenticationService, ValidatedAuthentication>());
+        ValidatedAuthentication.Add(services);
         StartChecks.Add(services, ValidatedAuthenticationAtStart.Instance);
         services.AddScoped<ExternalSchemes>();
         services.AddScoped<AddressRoutes>();
