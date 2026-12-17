@@ -35,6 +35,7 @@
     <Compile Include="../Shared/PackageManager.cs" Link="Vite/PackageManager.cs" />
     <!-- A consent's browser side, shared with a Host part's. -->
     <Compile Include="../Shared/ConsentRoutes.cs" Link="Consent/ConsentRoutes.cs" />
+    <Compile Include="../Shared/ConsentMapping.cs" Link="Consent/ConsentMapping.cs" />
     <Compile Include="../Shared/MountedAddress.cs" Link="MountedAddress.cs" />
     <!-- Each package that maps endpoints refuses an app's that answers what it does. -->
     <Compile Include="../Shared/RouteClashes.cs" Link="RouteClashes.cs" />

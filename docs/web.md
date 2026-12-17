@@ -1143,6 +1143,8 @@ does: its first paint is the list, rendered with the page, and the stream pushes
   `<HxFeed Html="@event">`. Every item is sent, those it opens with too: the feed shows only what the stream sends.
 - **One stream per page,** which every live element on it shares; a page that opens more is said in the console in
   development.
+- **Opening as the web stops,** it's answered `503`, as the platform answers a stream opening as it stops, and the
+  browser opens it again.
 - **Ended for a reason that may pass** (the platform out of reach), the browser opens it again after
   `LeveeWebOptions.LiveRetry`, and the page is brought up to date once it follows, since what changed meanwhile isn't
   known: a push, or a signal.
@@ -1360,7 +1362,10 @@ else
 - **A failure, to htmx,** is the problem (`application/problem+json`) at its kind's status, which `<levee-failure>`
   shows with its trace. Signed out (a visitor posting a form whose operation needs a caller), the browser goes to the
   web's sign-in and back to the page, Development's or the identity provider's alike; a web with neither (a public
-  site) reloads the page. **To a whole page** it's the status alone, for the app's status pages
+  site) reloads the page. Signed in and refused as no one (the session's token no longer holds), the page reloads, so
+  the session's own sign-in refreshes or ends it; refused again within seconds of that reload, the platform refuses
+  whatever the web forwards (it trusts another issuer, or another audience), so the failure is shown instead and logged
+  with its `Fix:`, never reloaded without end. **To a whole page** it's the status alone, for the app's status pages
   (`UseStatusCodePagesWithReExecute`).
 - **Focus follows the refusal:** `<levee-focus>` moves to the first field marked `aria-invalid="true"` in the form the
   answer brought, whose description is its error: the element htmx settled, never the form the swap took away. Focus

@@ -84,6 +84,9 @@ static Levee.CredentialTarget.HolderIn(string! scopeKey, string! holder) -> Leve
 static Levee.CredentialTarget.Scope(string! scopeKey) -> Levee.CredentialTarget!
 static Levee.CredentialTarget.operator !=(Levee.CredentialTarget? left, Levee.CredentialTarget? right) -> bool
 static Levee.CredentialTarget.operator ==(Levee.CredentialTarget? left, Levee.CredentialTarget? right) -> bool
+Levee.SettingsAttribute.KeyOf.get -> System.Type?
+Levee.SettingsAttribute.KeyOf.set -> void
+Levee.SettingsRecord.KeyOf.init -> void
 Levee.LeveeOptions.BeyondStaff<TOperation>() -> Levee.LeveeOptions!
 Levee.OperationAttribute.Destructive.get -> bool
 Levee.OperationAttribute.Destructive.set -> void

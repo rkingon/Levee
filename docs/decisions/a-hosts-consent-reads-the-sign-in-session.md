@@ -29,3 +29,7 @@ caller, so a cookie never authenticates an operation by accident.
 - The app's sign-in decision (`o.SignIn.Decides`) asked: it decides who signs into a client, and the Host's own route is
   none; the connect operation's access policy decides who connects.
 - A redirect back to the form's page with an expired marker: the page is the app's, which reads no such marker.
+
+Built since: the form's page, the begin and the callback are mapped by one call, the begin marked and its token checked for the
+session by Levee, and the callback a literal path the begin holds the redirect URI to; `LeveeConsent.Begin` is gone
+([a consent mapped by one call](a-consent-mapped-by-one-call.md)).

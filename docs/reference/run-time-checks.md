@@ -1653,6 +1653,14 @@ AddLeveeSchemeSecrets reads the secret from ….…, which isn't [Secret]: a cli
 …, a write at a parent's level, read its caller's verified addresses, and an address a supplied scheme vouches for is judged by sending its source's read and …, which a parent's write can't send: it could wait on a membership row the write holds until it commits. Fix: read the caller's verified addresses (ICallerAddresses.MineAsync) in an operation that can send: a read, or a partition's write, an IScopedOperation.
 ```
 
+## Settings
+
+### Key taken
+
+```text wrap
+… is …'s key (KeyOf = typeof(…)), and something took it from the container: a provider's key is read by its registration alone, and put only on the sends that reach the vendor, so Development, which answers … itself, never needs it. Fix: send it with the provider, services.AddLeveeProvider<…>(http => http.BaseAddress = <YourVendorUri>).AddLeveeKey(ProviderKey.Bearer<…>(key => key.<YourKey>)), and take what else the code needs (an address, a limit) from a settings record of its own.
+```
+
 ## Sign-in
 
 ### Alone sends write
@@ -2179,10 +2187,22 @@ A billed send's record would be written somewhere else than the operation's own 
 … … is held to its key, and its SDK call was sent with none: every send of it (a retry, a job's, a run after a crash) would be a new act at the vendor. Fix: hand Levee the send id, and the SDK the key its call is handed as its idempotency key, <yourClient>.SendAsync<<YourSdkResult>>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct), the send id taken from what the operation was asked (its job's input).
 ```
 
+### Key moved
+
+```text wrap
+… … is addressed to …, and its key goes only to the address its registration made, …: a configuration of the client after its registration's moved it. Fix: set the address in AddLeveeProvider's own configure, or the settings record it reads, never on the client after.
+```
+
 ### Key query set by hand
 
 ```text wrap
 … … sends its key in the query's …, and was sent with … set by WithQuery or written into its path's query: a key has one value, the one it's held to. Fix: take … off the path and WithQuery, and send the key WithIdempotencyKey(...) alone: Levee puts it in the query.
+```
+
+### Key taken
+
+```text wrap
+… … carries the provider's key in …, and the request has it already (a handler's, or the action's own WithHeader or WithQuery): the vendor would read two. Fix: take the provider's key off what the handler or the action sets; it goes on every send that reaches the vendor.
 ```
 
 ### Key unexpected
@@ -2285,6 +2305,12 @@ A billed send's record would be written somewhere else than the operation's own 
 
 ```text wrap
 … … acts …, and was sent with a read of whether it landed, which only an Acts.Once action is sent with. Fix: send it SendAsync(<yourRequest>, ct); if the vendor holds it to no key, declare it [ProviderAction("…", Acts.Once)].
+```
+
+### Reached transport
+
+```text wrap
+… is answered in Development without its vendor, and a send of it reached its transport, which sends nothing: it's refused. Fix: none in the app; report it, with the send's trace, as a bug of Levee's.
 ```
 
 ### Read outside operation
