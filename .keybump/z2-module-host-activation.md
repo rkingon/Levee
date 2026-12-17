@@ -22,7 +22,9 @@ bump: major
   `("<your-access>", { Subject: InvitationSender.Subject, Kind: SubjectKind.System }) => null` and the same for `WebhookSender` are no
   longer what grants them; the module grants each sender the delivery operations configured for it (`ModuleGranted`) and refuses it
   anything else, whatever the policy grants by kind. Keep the `_ when request.ModuleGranted => null` arm, and take the sender arms
-  out (they grant nothing more now); refuse a delivery in an arm above to veto it.
+  out (they grant nothing more now); refuse a delivery in an arm above to veto it. A delivery's handler that sends another of the
+  app's operations as the sender (`context.Principal`) is refused it now (`access.not_granted`): send that operation as the platform
+  (`new SystemPrincipal("<your-sender>")`), which the policy grants as its own.
 
 ## Levee
 - **`LeveeOwnerPlan`:** what the owner grants for the modules an app composes, read from the options its Hosts compose with: each
