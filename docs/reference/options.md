@@ -117,7 +117,7 @@ What of sign-in is the app's to choose; the rest is composed the same way in eve
 |---|---|---|---|
 | `AccessTokenLifetime` | `TimeSpan` | `TimeSpan.FromMinutes(15)` | How long an access token is honored: a web refreshes it before then with its refresh token. |
 | `RefreshTokenLifetime` | `TimeSpan` | `TimeSpan.FromDays(14)` | How long a refresh token lasts unused: how long a session outlives its last request. |
-| `Issuer` | `Uri?` |  | The issuer tokens name, the provider's address under its mount (`https://example.com/auth/`); null takes the Host's own address, as each request reaches it. |
+| `Issuer` | `Uri?` |  | The issuer tokens name, the provider's address under its mount (`https://example.com/auth/`). Left unset, it's the `Identity:Issuer` setting; with neither, the Host's own address, as each request reaches it. |
 | `Paths` | `LeveeIdentityPaths` | `new()` | Where each of the provider's endpoints and pages is. |
 | `Pages` | `LeveeIdentityPageComponents` | `new()` | The sign-in pages the app renders itself, each its own component (`o.Pages.Login<SignIn>()`); a page it doesn't name is Levee's plain one. |
 | `Identity` | `Action<IdentityOptions>?` |  | Identity's own options: password rules, lockout's thresholds, what an account must confirm before signing in. |

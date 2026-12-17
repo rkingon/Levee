@@ -32,6 +32,10 @@ internal static class ThirdPartyComposition
         services.AddScoped<ConsentList>();
         services.AddScoped<PartitionNames>();
         services.AddScoped<IConsents, IdentityConsents>();
+        if (options.ThirdParty?.StaffConnections is not null)
+        {
+            services.AddScoped<IStaffStanding, StaffStanding>();
+        }
         services.AddHostedService<ThirdPartyAtStart>();
         // Once the Host has mapped its endpoints, which OpenIddict's options are first read after: the marks are the resources.
         services.AddSingleton<IPostConfigureOptions<OpenIddictServerOptions>, RegisteredResources>();

@@ -70,8 +70,19 @@ internal static class StaffDelegation
             : null;
 
     /// <summary>The third-party client that acts for <paramref name="principal"/>: a member's delegate's, or a staff delegate's connection's.</summary>
-    public static string? ClientOf(Principal principal) => (principal as IDelegatePrincipal)?.Client ?? Of(principal)?.Client;
+    public static string? ClientOf(Principal principal) =>
+        (principal as IDelegatePrincipal)?.Client ?? (principal as IStaffDelegatePrincipal)?.Client ?? Of(principal)?.Client;
 
     private static string? Single(ClaimsPrincipal user, string type) =>
         user.FindAll(type).Take(2).ToList() is [{ Value: { Length: > 0 } value }] && !string.IsNullOrWhiteSpace(value) ? value : null;
+}
+
+/// <summary>
+/// Whether a staff connection still holds, as the identity provider that issued it reads it now: its consent live, for that
+/// client and subject, and the grant it was issued under. Levee.Identity's Host side answers it where it takes staff's
+/// connections; anywhere else nothing does, and a caller that needs it refuses.
+/// </summary>
+internal interface IStaffStanding
+{
+    Task<bool> HoldsAsync(string subject, StaffConsent connection, CancellationToken ct);
 }

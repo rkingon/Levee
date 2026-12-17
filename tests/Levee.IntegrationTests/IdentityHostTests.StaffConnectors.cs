@@ -200,15 +200,34 @@ public sealed partial class IdentityHostTests
             Assert.True(await scope.ServiceProvider.GetRequiredService<ConsentList>().RevokeAsync(kim, consent, Ct));
         }
         var afterConsent = await McpAsync(http, "tools/call", Call("identity_ops_look", new { }), token);
+        bool standing;
+        using (var scope = app.Services.CreateScope())
+        {
+            standing = await scope.ServiceProvider.GetRequiredService<IStaffStanding>().HoldsAsync(kim, new StaffConsent(consent.ToString(), grant, Mcp, ClientId), Ct);
+        }
 
         var reconnected = await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-64", "ops.read", "ops.read");
+        StaffConsent live;
+        bool liveBefore, otherClient, liveAfter;
+        using (var scope = app.Services.CreateScope())
+        {
+            live = new(Assert.Single(await scope.ServiceProvider.GetRequiredService<ConsentList>().OfAsync(kim, Ct), c => c.Staff).Id.ToString(), grant, Mcp, ClientId);
+            liveBefore = await scope.ServiceProvider.GetRequiredService<IStaffStanding>().HoldsAsync(kim, live, Ct);
+            otherClient = await scope.ServiceProvider.GetRequiredService<IStaffStanding>().HoldsAsync(kim, live with { Client = "https://elsewhere.example/c.json" }, Ct);
+        }
         await StaffRevokedAsync(app, grant);
+        using (var scope = app.Services.CreateScope())
+        {
+            liveAfter = await scope.ServiceProvider.GetRequiredService<IStaffStanding>().HoldsAsync(kim, live, Ct);
+        }
         var afterGrant = await McpAsync(http, "tools/call", Call("identity_ops_look", new { }), reconnected.GetProperty("access_token").GetString());
 
         Assert.False(Failed(before.Body), before.Body.ToString());
         Assert.Contains("as staff", listed, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Unauthorized, afterConsent.Status);
         Assert.Equal(HttpStatusCode.Unauthorized, afterGrant.Status);
+        // Its standing, as an admin operation that ran through it asks again later: neither a revoked consent, another client's, nor a revoked grant holds.
+        Assert.Equal((false, true, false, false), (standing, liveBefore, otherClient, liveAfter));
     }
 
     [Fact]

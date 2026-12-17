@@ -109,6 +109,8 @@ Levee.ISealedKeyRing.Present
 Levee.ISealedRows
 Levee.ISealedRows.ReadAsync(System.Type, string, System.Guid, System.Threading.CancellationToken, string, bool)
 Levee.ISealedRows.Unmapped(System.Type, string)
+Levee.IStaffStanding
+Levee.IStaffStanding.HoldsAsync(string, Levee.StaffConsent, System.Threading.CancellationToken)
 Levee.IStaffStore
 Levee.IStaffStore.LiveAsync(System.Guid, string, System.Threading.CancellationToken)
 Levee.IStaffStore.MatchAsync(string, System.Collections.Generic.IReadOnlyList<string>, System.Threading.CancellationToken)
@@ -159,6 +161,10 @@ Levee.SentOnceState
 Levee.SentOnceState.Absent
 Levee.SentOnceState.Burned
 Levee.SentOnceState.Committed
+Levee.StaffConsent
+Levee.StaffConsent.Client
+Levee.StaffConsent.Consent
+Levee.StaffConsent.Grant
 Levee.StartChecks
 Levee.StartChecks.Add(Microsoft.Extensions.DependencyInjection.IServiceCollection, Levee.ILeveeStartCheck)
 Levee.StartedChecks

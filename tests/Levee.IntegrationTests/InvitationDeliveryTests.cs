@@ -151,11 +151,13 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
         using var host = Build(db);
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         var (organization, address) = ($"org-{Guid.NewGuid():N}", $"{Guid.NewGuid():N}@example.test");
-        var connected = new StaffConnection("sam", "https://client.example/oauth/client.json", new HashSet<string> { "org.platform" });
+        // Its words cover the role it invites to: a credential grants no more than it holds.
+        var connected = new StaffConnection("sam", "https://client.example/oauth/client.json", new HashSet<string> { "org.platform", "member.read" });
         StaffDelegation.Keep(connected, new StaffConsent("consent", Guid.NewGuid(), "https://app.test/mcp", connected.Client));
 
         // Sent before the queue's workers start, as a connection that's gone by the time they do: its delivery is the platform's.
-        var invited = await dispatcher.SendAsync(new PlatformInvite(organization, address, "owner"), connected, Ct);
+        var invited = await dispatcher.SendAsync(new PlatformInvite(organization, address, "reader"), connected, Ct);
+        Assert.True(invited.IsSuccess, invited.Error?.Message);
         await host.StartAsync(Ct);
         var deadline = DateTime.UtcNow.AddSeconds(30);
         while (!SendOrgInvitationHandler.Sent.Any(s => s.Sent.To == address))
@@ -167,7 +169,7 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
 
         Assert.True(invited.IsSuccess, invited.Error?.Message);
         var sent = Assert.Single(SendOrgInvitationHandler.Sent, s => s.Sent.To == address);
-        Assert.Equal(("sam", InvitationSender.Subject, SubjectKind.System), (sent.Sent.InvitedBy, sent.By, sent.Kind));
+        Assert.Equal(("sam", "reader", InvitationSender.Subject, SubjectKind.System), (sent.Sent.InvitedBy, sent.Sent.Role, sent.By, sent.Kind));
         Assert.Equal(1L, await CountAsync(db, $"select count(*) from levee_audit where client = '{connected.Client}' and subject = 'sam'"));
     }
 
