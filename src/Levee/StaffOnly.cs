@@ -42,3 +42,23 @@ internal static class StaffOnlyChecks
         "o.BeyondStaff<{0}>() opens {0} to callers who aren't staff, and the app composes no module of Levee's own contributing it, so it opens nothing: "
         + "an operation of the app's own is its access policy's already. Fix: name an operation a module the app composes contributes, or take the call out.");
 }
+
+/// <summary>
+/// A module's own sender (an invitation's, a webhook's): the platform acting as the module, by its system principal or a job
+/// that principal enqueued, never a person or a credential that shares its subject.
+/// </summary>
+internal static class ModuleSenders
+{
+    /// <summary>The sender's name where <paramref name="principal"/> is one a module declared, or null.</summary>
+    public static string? Of(Principal principal, LeveeOptions options) =>
+        principal is SystemPrincipal or JobPrincipal { System: true, Member: false, Guest: false } && options.ModuleSends.Any(s => s.Sender == principal.Subject)
+            ? principal.Subject
+            : null;
+
+    /// <summary>Whether the module declared <paramref name="operation"/> as one <paramref name="sender"/> runs.</summary>
+    public static bool Runs(string sender, OperationDescriptor operation, LeveeOptions options) =>
+        options.ModuleSends.Any(s => s.Sender == sender && s.Operation == operation.InputType);
+
+    public static Error Refusal(string sender, OperationDescriptor operation) =>
+        Error.Forbidden(LeveeErrors.AccessNotGranted, $"{operation.Name} isn't an operation the module sending as {sender} declares it runs.");
+}

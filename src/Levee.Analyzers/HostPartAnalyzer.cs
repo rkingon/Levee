@@ -22,7 +22,7 @@ public sealed class HostPartAnalyzer : DiagnosticAnalyzer
     private const string Pipeline = "Microsoft.AspNetCore.Builder.IApplicationBuilder";
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => ImmutableArray.Create(Descriptors.HostPartUnmapped, Descriptors.HostPartUncomposed,
-        Descriptors.ModuleHostUnmapped, Descriptors.ModuleHostInactive, Descriptors.ModuleHostUncomposed);
+        Descriptors.ModuleHostUnmapped, Descriptors.ModuleHostInactive, Descriptors.ModuleHostUncomposed, Descriptors.ModuleHostByHand);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -44,19 +44,36 @@ public sealed class HostPartAnalyzer : DiagnosticAnalyzer
             }
             var mapped = new ConcurrentDictionary<IAssemblySymbol, byte>(SymbolEqualityComparer.Default);
             var activated = new ConcurrentDictionary<IAssemblySymbol, byte>(SymbolEqualityComparer.Default);
+            // The sides the Host's generated activation serves: its own calls of theirs are the generated code's to make.
+            var served = OperationGenerator.ServedSides(start.Compilation).Select(s => s.Package).ToImmutableHashSet(StringComparer.Ordinal);
+            var generated = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
+            var byHand = new ConcurrentDictionary<(string Package, string Call), Location>();
             // Called: a method group kept for later maps nothing until it runs, which the build can't follow.
             start.RegisterOperationAction(c =>
             {
                 var method = ((IInvocationOperation)c.Operation).TargetMethod;
-                if ((method.ReducedFrom ?? method).OriginalDefinition is { } declared && (parts.Contains(declared.ContainingAssembly) || modules.Contains(declared.ContainingAssembly)))
+                if (method.Name is "AddLeveeHost" or "MapLeveeHost" && method.ContainingType is { Name: "LeveeHost" } host
+                    && SymbolEqualityComparer.Default.Equals(host.ContainingAssembly, c.Compilation.Assembly))
                 {
-                    if (Mapping(declared))
+                    generated.TryAdd(method.Name, 0);
+                    return;
+                }
+                if ((method.ReducedFrom ?? method).OriginalDefinition is { } declared && served.Contains(declared.ContainingAssembly.Name)
+                    && (Mapping(declared) || Activation(declared)))
+                {
+                    byHand.TryAdd((declared.ContainingAssembly.Name, declared.Name), c.Operation.Syntax.GetLocation());
+                    return;
+                }
+                if ((method.ReducedFrom ?? method).OriginalDefinition is { } other && (parts.Contains(other.ContainingAssembly) || modules.Contains(other.ContainingAssembly)))
+                {
+                    var declared2 = other;
+                    if (Mapping(declared2))
                     {
-                        mapped.TryAdd(declared.ContainingAssembly, 0);
+                        mapped.TryAdd(declared2.ContainingAssembly, 0);
                     }
-                    else if (Activation(declared))
+                    else if (Activation(declared2))
                     {
-                        activated.TryAdd(declared.ContainingAssembly, 0);
+                        activated.TryAdd(declared2.ContainingAssembly, 0);
                     }
                 }
             }, OperationKind.Invocation);
@@ -67,7 +84,35 @@ public sealed class HostPartAnalyzer : DiagnosticAnalyzer
                     c.ReportDiagnostic(Diagnostic.Create(Descriptors.HostPartUnmapped, Location.None, c.Compilation.AssemblyName, part.Name, Fix(part)));
                 }
                 Uncomposed(c, parts);
-                ModuleHosts(c, modules, mapped, activated);
+                foreach (var host in modules.Where(m => served.Contains(m.Name)))
+                {
+                    activated.TryAdd(host, 0);
+                    // A side that maps is mapped by MapLeveeHost, and one that only activates (API keys) needs none.
+                    if (generated.ContainsKey("MapLeveeHost") || !Members(host).Any(Mapping))
+                    {
+                        mapped.TryAdd(host, 0);
+                    }
+                }
+                foreach (var host in modules.Where(m => served.Contains(m.Name)).OrderBy(m => m.Name, StringComparer.Ordinal))
+                {
+                    if (!generated.ContainsKey("AddLeveeHost"))
+                    {
+                        c.ReportDiagnostic(Diagnostic.Create(Descriptors.ModuleHostInactive, Location.None, c.Compilation.AssemblyName, host.Name, LeveeModules.HostOf(host),
+                            "builder.AddLeveeHost(o => ...) where the Host registers its services (using Levee.Generated;), each side's choices in it"));
+                    }
+                    else if (!mapped.ContainsKey(host))
+                    {
+                        c.ReportDiagnostic(Diagnostic.Create(Descriptors.ModuleHostUnmapped, Location.None, c.Compilation.AssemblyName, host.Name, LeveeModules.HostOf(host),
+                            "app.MapLeveeHost() after app.UseAuthentication() and app.UseAuthorization()"));
+                    }
+                }
+                foreach (var called in byHand.OrderBy(b => b.Key.Package, StringComparer.Ordinal).ThenBy(b => b.Key.Call, StringComparer.Ordinal))
+                {
+                    var module = modules.FirstOrDefault(m => m.Name == called.Key.Package) is { } side ? LeveeModules.HostOf(side) : called.Key.Package;
+                    c.ReportDiagnostic(Diagnostic.Create(Descriptors.ModuleHostByHand, called.Value, c.Compilation.AssemblyName, called.Key.Call, module, ByHandFix(called.Key.Call)));
+                }
+                ModuleHosts(c, [.. modules.Where(m => !served.Contains(m.Name))], mapped, activated);
+                Composed(c, [.. modules.Where(m => served.Contains(m.Name))]);
             });
         });
     }
@@ -122,6 +167,31 @@ public sealed class HostPartAnalyzer : DiagnosticAnalyzer
                 c.ReportDiagnostic(Diagnostic.Create(Descriptors.ModuleHostInactive, Location.None, c.Compilation.AssemblyName, host.Name, module,
                     $"call its activation where the Host registers its services: {string.Join(", or ", activations)}"));
             }
+            if (!composed.Contains(module))
+            {
+                c.ReportDiagnostic(Diagnostic.Create(Descriptors.ModuleHostUncomposed, Location.None, c.Compilation.AssemblyName, host.Name, module, rootName));
+            }
+        }
+    }
+
+    /// <summary>Where a side's own call goes in the generated activation's choices.</summary>
+    private static string ByHandFix(string call) => call switch
+    {
+        "AddLeveeIdentity" => "move its options into builder.AddLeveeHost(o => o.Identity(i => ...)), what it added on the authentication into o.Identity(i => ..., auth => auth.AddGoogle(...)), and its mapping to app.MapLeveeHost()",
+        "AddLeveeApiKeys" => "take the call out: builder.AddLeveeHost(o => o.ApiKeys()) reads API keys, o.ApiKeys(asDefault: true) as the default scheme where Levee.Identity isn't served",
+        "MapLeveeWebhook" => "map each source in builder.AddLeveeHost(o => o.Webhook<<YourSource>>(\"<your-path>/{connection}\")) and call app.MapLeveeHost()",
+        _ => "take the call out: app.MapLeveeHost() maps it",
+    };
+
+    /// <summary>Each served side whose module the Host's composition root doesn't compose (LEVEE198), as the sides it calls by hand are held.</summary>
+    private static void Composed(CompilationAnalysisContext c, ImmutableHashSet<IAssemblySymbol> sides)
+    {
+        var root = c.Compilation.SourceModule.ReferencedAssemblySymbols.FirstOrDefault(a => Roles.Of(a) == Role.Composition) ?? c.Compilation.Assembly;
+        var rootName = SymbolEqualityComparer.Default.Equals(root, c.Compilation.Assembly) ? c.Compilation.AssemblyName : root.Name;
+        var composed = LeveeModules.ComposedBy(root);
+        foreach (var host in sides.OrderBy(p => p.Name, StringComparer.Ordinal))
+        {
+            var module = LeveeModules.HostOf(host)!;
             if (!composed.Contains(module))
             {
                 c.ReportDiagnostic(Diagnostic.Create(Descriptors.ModuleHostUncomposed, Location.None, c.Compilation.AssemblyName, host.Name, module, rootName));

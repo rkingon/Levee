@@ -70,6 +70,13 @@ public sealed class LeveeOptions
     /// </summary>
     internal List<ParentWriteJob> ParentWriteJobs { get; } = [];
 
+    /// <summary>
+    /// The operations a module's own sender runs, each declared by the module as it registers from what the app configured for it
+    /// (an invitation's delivery, a webhook's): the sender is granted those alone, by their types, never by a word they share,
+    /// and refused anything else; the app's policy still decides the ones it's granted.
+    /// </summary>
+    internal List<ModuleSend> ModuleSends { get; } = [];
+
     /// <summary>The roles a partition's members hold (<see cref="Membership"/>); empty until declared.</summary>
     internal MembershipRoles Roles { get; } = new();
 
@@ -125,6 +132,9 @@ public sealed class LeveeOptions
     /// <summary>Where the Host maps what Levee serves over HTTP: its operations and its health.</summary>
     public LeveePaths Paths { get; } = new();
 }
+
+/// <summary>An operation a module's sender runs: <paramref name="Operation"/>, sent as the system principal named <paramref name="Sender"/>.</summary>
+internal sealed record ModuleSend(string Sender, Type Operation);
 
 /// <summary>A platform job a write at a parent's level may enqueue: <paramref name="Operation"/>, sent as <paramref name="Sender"/> alone.</summary>
 internal sealed record ParentWriteJob(SystemPrincipal Sender, Type Operation);
