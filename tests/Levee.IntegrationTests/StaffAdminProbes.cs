@@ -22,5 +22,5 @@ internal sealed class ApproveAll : IApprovals
         return Task.FromResult(true);
     }
 
-    public Task<string> PendingAsync(ApprovalAsked asked, CancellationToken ct) => Task.FromResult(asked.Hash);
+    public Task<string?> PendingAsync(ApprovalAsked asked, CancellationToken ct) => Task.FromResult<string?>(asked.Hash);
 }

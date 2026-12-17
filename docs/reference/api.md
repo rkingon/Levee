@@ -225,17 +225,6 @@ there to write it with.
 - `Step { get; init; } -> string?`: The process's long step it was handed in; null outside one.
 - `Table { get; init; } -> string!`: Its table.
 
-**`Levee.CredentialReceipt`**: A credential asked for and not yet made: what an issuance answers where its secret is the human's to take, never the asking caller's (an AI's client acting for staff). The staff person who asked redeems it, signed in on the Host's own page, before `CredentialReceipt.RedeemBy`; the credential, and its secret, exist only from then.
-
-- `Access { get; init; } -> System.Collections.Generic.IReadOnlyList<string!>!`: The access words it will hold, in one order.
-- `Client { get; init; } -> string?`: The third-party client that asked for it, for a staff person's delegate; null where the staff person asked.
-- `CredentialReceipt(System.Guid Id, Levee.ReceiptKind Kind, Levee.CredentialTarget! Target, System.Collections.Generic.IReadOnlyList<string!>! Access, System.DateTimeOffset? ExpiresAt, System.DateTimeOffset RedeemBy) -> void`
-- `ExpiresAt { get; init; } -> System.DateTimeOffset?`: When a key will expire; null for none, and for a client.
-- `Id { get; init; } -> System.Guid`: The receipt's id, what the page redeems it by.
-- `Kind { get; init; } -> Levee.ReceiptKind`: The credential it's for.
-- `RedeemBy { get; init; } -> System.DateTimeOffset`: When the receipt lapses unredeemed.
-- `Target { get; init; } -> Levee.CredentialTarget!`: Where the credential will be bound.
-
 **`Levee.CredentialTarget`**: Where a credential the platform names is bound (`IApiKeys`, `IRegisteredClients` from a platform operation): a scope key, whole (mode and all); a holder in one; or, for a registered client, a parent.
 
 - `static AtParent(string! parent) -> Levee.CredentialTarget!`: The parent `parent` (an organization): a registered client alone is bound to one.
@@ -1541,11 +1530,6 @@ there to write it with.
 - `Platform = 4 -> Levee.QuotaBy`: One count across the platform, whoever calls, in any scope or none.
 - `Scope = 1 -> Levee.QuotaBy`: Each scope's count, whoever calls in it.
 - `Subject = 0 -> Levee.QuotaBy`: Each caller's own count (`Principal.Subject`), wherever it calls.
-
-**`Levee.ReceiptKind`**: Which credential a receipt is for.
-
-- `ApiKey = 0 -> Levee.ReceiptKind`: An API key (`IApiKeys`).
-- `RegisteredClient = 1 -> Levee.ReceiptKind`: A registered OAuth client (`IRegisteredClients`).
 
 **`Levee.RefusesAttribute`**: On an `IAccessPolicy` or `IAdmission`: the codes it refuses with. They apply to every operation, so the catalog lists them once (`OperationCatalog.Refusals`), and a literal code it doesn't declare fails the build (LEVEE111).
 

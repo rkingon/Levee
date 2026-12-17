@@ -680,9 +680,9 @@ public sealed partial class IdentityHostTests
         var note = Guid.NewGuid().ToString("N");
         var receipt = Receipt((await McpAsync(http, "tools/call", Call("identity_ops_forget", new { note }), token)).Body);
 
-        // Another staff member, signed in on this browser now, sees none of kim's and approves none of them.
+        // Another staff member, signed in on that browser now as they connected a client of theirs, sees none of kim's and approves none of them.
         using var lee = Connector(app);
-        await PasswordAsync(lee, "lee.ops@example.test", "Correct-horse-74");
+        await StaffConnectAsync(lee, "lee.ops@example.test", "Correct-horse-74", "ops.read", "ops.read");
         var (leesPage, byLee) = await ApproveAsync(lee, receipt);
         // Kim's sign-in, half an hour old, approves nothing until kim signs in again.
         clock.Advance(TimeSpan.FromMinutes(30));
@@ -700,6 +700,53 @@ public sealed partial class IdentityHostTests
         Assert.Contains("answered=approved", byKim.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.Single(both, b => !Failed(b.Body));
         Assert.Single(OpsForgetHandler.Ran, n => n == note);
+    }
+
+    /// <summary>
+    /// The Approvals page holds its person as the Credentials page does: a call waiting is shown and approved only while its staff
+    /// member's account can sign in and a live grant holds them, whatever their cookie; revoked, they read none of its input.
+    /// </summary>
+    [Fact]
+    public async Task An_approval_is_shown_and_given_only_while_its_staff_member_can_sign_in_under_a_live_grant()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StaffConnectorsHostAsync(db);
+        using var http = Connector(app);
+        var (kim, grant) = await StaffAsync(app, "kim.ops@example.test", "Correct-horse-77");
+        var token = (await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-77", "ops.read ops.write", "ops.read", "ops.write"))
+            .GetProperty("access_token").GetString();
+        var note = Guid.NewGuid().ToString("N");
+        var receipt = Receipt((await McpAsync(http, "tools/call", Call("identity_ops_forget", new { note }), token)).Body);
+        async Task LockedOutAsync(DateTimeOffset? until)
+        {
+            using var scope = app.Services.CreateScope();
+            var accounts = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
+            await accounts.SetLockoutEndDateAsync((await accounts.FindByIdAsync(kim))!, until);
+        }
+        Task<IReadOnlyList<StaffApproval>> WaitingAsync() => app.Services.GetRequiredService<StaffApprovalUnit>().PendingAsync(kim, Ct);
+
+        using var listed = await http.GetAsync("Identity/Account/Approvals", Ct);
+        var shown = await listed.Content.ReadAsStringAsync(Ct);
+        var antiforgery = Antiforgery().Match(shown).Groups[1].Value;
+        await LockedOutAsync(DateTimeOffset.UtcNow.AddHours(1));
+        using var lockedOutPage = await http.GetAsync("Identity/Account/Approvals", Ct);
+        using var lockedOutApproval = await http.PostAsync("Identity/Account/Approvals?handler=Approve", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["Id"] = Guid.ParseExact(receipt, "N").ToString(), ["__RequestVerificationToken"] = antiforgery,
+        }), Ct);
+        await LockedOutAsync(null);
+        var waitingWhileStaff = await WaitingAsync();
+        await StaffRevokedAsync(app, grant);
+        using var revokedPage = await http.GetAsync("Identity/Account/Approvals", Ct);
+        var waitingRevoked = await WaitingAsync();
+
+        Assert.Contains(note, shown, StringComparison.Ordinal);
+        Assert.StartsWith("/Identity/Account/Login", lockedOutPage.Headers.Location!.AbsolutePath, StringComparison.Ordinal);
+        Assert.StartsWith("/Identity/Account/Login", lockedOutApproval.Headers.Location!.AbsolutePath, StringComparison.Ordinal);
+        Assert.Equal(0L, await OwnerScalarAsync(db, "select count(*) from levee_staff_approval where approved_at is not null"));
+        Assert.Contains(waitingWhileStaff, a => a.Input.Contains(note, StringComparison.Ordinal));
+        Assert.StartsWith("/Identity/Account/Login", revokedPage.Headers.Location!.AbsolutePath, StringComparison.Ordinal);
+        Assert.Empty(waitingRevoked);
     }
 
     [Fact]
