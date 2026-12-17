@@ -40,6 +40,19 @@ public sealed class OwnerPlanTests
         Assert.Empty(LeveeOwnerPlan.Of(new ServiceCollection().AddLevee(LeveeComposition.Catalog)).DrainLogins);
 
     [Fact]
+    public void A_plan_of_no_drain_never_takes_the_place_of_a_compositions_whichever_is_registered_first()
+    {
+        void Declares(LeveeOptions o) => o.Events(e => Drain(e, "warehouse", d => d.Login = "drain"));
+        var configuration = new ConfigurationBuilder().Build();
+
+        var composedFirst = new ServiceCollection().AddLeveeOperations(configuration, Declares).AddLevee(LeveeComposition.Catalog);
+        var composedAfter = new ServiceCollection().AddLevee(LeveeComposition.Catalog).AddLeveeOperations(configuration, Declares);
+
+        Assert.Equal(["drain"], LeveeOwnerPlan.Of(composedFirst).DrainLogins);
+        Assert.Equal(["drain"], LeveeOwnerPlan.Of(composedAfter).DrainLogins);
+    }
+
+    [Fact]
     public void Services_with_no_composition_of_the_apps_hold_no_plan() =>
         Assert.Throws<InvalidOperationException>(() => LeveeOwnerPlan.Of(new ServiceCollection()));
 

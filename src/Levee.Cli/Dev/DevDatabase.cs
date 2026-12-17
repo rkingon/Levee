@@ -125,7 +125,7 @@ internal static partial class DevDatabase
     /// </summary>
     internal sealed record App(string Name, bool Jobs, IReadOnlyList<string> Tools, IReadOnlyList<Migration> Migrations, bool DotnetEf,
         bool ToolMakesLeveeSchema = false, bool ToolInstallsJobs = false, bool ToolGrants = false, bool ToolSetsUpIdentity = false,
-        bool ToolGrantsIdentity = false, bool Drains = false, ToolDrains ToolDrains = ToolDrains.None, bool OwnerWritesLeads = false, Levee.CredentialLeads? Leads = null,
+        bool ToolGrantsIdentity = false, bool Drains = false, bool OwnerWritesLeads = false, Levee.CredentialLeads? Leads = null,
         bool LeadsConditional = false, IReadOnlyList<ComposedModule>? Modules = null, bool LeadsDeclared = false)
     {
         /// <summary>
@@ -137,13 +137,6 @@ internal static partial class DevDatabase
         /// <summary>The Tool dev runs as the owner, or null; several are refused, since which is the owner's work isn't dev's to guess.</summary>
         public string? Tool => Tools.Count > 1 ? throw new CliException(SeveralTools(Tools)) : Tools.Count == 1 ? Tools[0] : null;
     }
-
-    /// <summary>
-    /// How the app's Tool grants the drains: as the app's registration declares them (<c>LeveeSchema.Drains</c> of
-    /// <c>LeveeOwnerPlan</c>'s roles), a role it names by hand (<c>LeveeSchema.DrainGrants</c>), or not at all. Which drains the
-    /// app declares is read by running its registration, which dev never does: the Tool's call is the only declaration dev sees.
-    /// </summary>
-    internal enum ToolDrains { None, ByHand, Planned }
 
     /// <summary>
     /// A module of Levee's own the app's Hosts compose, by name, at its schema's version (0 for one with no tables), and the ports
@@ -198,8 +191,6 @@ internal static partial class DevDatabase
             ToolGrants: owned.Contains("LeveeSchema.Grants(", StringComparison.Ordinal),
             ToolSetsUpIdentity: owned.Contains("LeveeIdentitySetup.MigrateAsync(", StringComparison.Ordinal),
             ToolGrantsIdentity: owned.Contains("LeveeIdentitySetup.Grants(", StringComparison.Ordinal),
-            ToolDrains: owned.Contains("LeveeSchema.Drains(", StringComparison.Ordinal) ? ToolDrains.Planned
-                : owned.Contains("LeveeSchema.DrainGrants(", StringComparison.Ordinal) ? ToolDrains.ByHand : ToolDrains.None,
             // A migration's Up is often apart from its [Migration], in the partial its designer file isn't.
             OwnerWritesLeads: owned.Contains("LeveeSchema.CredentialLeads(", StringComparison.Ordinal)
                 || sources.Any(f => f.Text.Contains("LeveeSchema.CredentialLeads(", StringComparison.Ordinal)
@@ -969,11 +960,11 @@ internal static partial class DevDatabase
     /// Refuses a kept database the Tool can't be run against as dev runs it: one dev hasn't set up (Levee's schema missing,
     /// as --reset-database leaves it), or whose app and jobs roles aren't the ones the Hosts name, granted.
     /// </summary>
-    internal static async Task KeptAsync(IOwner owner, Roles roles, ToolDrains drains, Names names, CancellationToken ct)
+    internal static async Task KeptAsync(IOwner owner, Roles roles, Names names, CancellationToken ct)
     {
         await owner.ReadyAsync(ct);
         var state = await owner.StateAsync(ct);
-        if (GrantedElsewhere(state, roles, drains) is { } elsewhere)
+        if (GrantedElsewhere(state, roles) is { } elsewhere)
         {
             throw new CliException(elsewhere);
         }
@@ -1343,7 +1334,7 @@ internal static partial class DevDatabase
     {
         await owner.ReadyAsync(ct);
         var state = await owner.StateAsync(ct);
-        if (GrantedElsewhere(state, roles, app.ToolDrains) is { } elsewhere)
+        if (GrantedElsewhere(state, roles) is { } elsewhere)
         {
             throw new CliException(elsewhere);
         }
@@ -1469,36 +1460,19 @@ internal static partial class DevDatabase
             }
             did.Add(app.ToolGrantsIdentity ? "sign-in's store granted by its Tool" : $"{identity} granted sign-in's store");
         }
-        switch (app.ToolDrains)
+        // Which drains the app declares is read by running its registration, the Tool's to do: dev grants none and takes none back,
+        // and says what the Tool left, as the database records it.
+        var drained = await owner.StateAsync(ct);
+        if (drained.Drains?.Count > 0)
         {
-            // Its Tool's LeveeSchema.Drains grants the roles the registration declares and takes back what one no longer declared held.
-            case ToolDrains.Planned when roles.Drain is not null:
-                did.Add("the drains it declares granted by its Tool");
-                break;
-            case ToolDrains.ByHand when roles.Drain is { } drain:
-                if ((await owner.StateAsync(ct)).Drains?.Contains(drain) != true)
-                {
-                    throw new CliException($"The app's Tool grants the drains (it calls LeveeSchema.DrainGrants), so dev doesn't, but once it ran {drain} couldn't read "
-                        + $"every scope's audit and move a drain's cursor. Fix: grant the drains the app declares in the Tool, LeveeSchema.Drains(<YourDrainRoles>), the roles "
-                        + $"of LeveeOwnerPlan.Of(<YourRegisteredServices>).DrainLogins, on every run of it, its drain declaring d.Login = \"{DrainLogin}\" (Postgres:Logins:{DrainLogin}:Username, {drain}).");
-                }
-                did.Add("the drains granted by its Tool");
-                break;
-            case ToolDrains.None:
-            {
-                // Granting none, as a deploy of this Tool does: a referenced events module declares no drain, and a Host that declares
-                // one doesn't start, naming the Tool's step. What an earlier run granted a drain is taken back, after Levee's grants.
-                var granted = await owner.StateAsync(ct);
-                if (granted.Drains?.Count > 0 || granted.DrainReaders?.Count > 0)
-                {
-                    await owner.ExecuteAsync(Levee.EntityFrameworkCore.LeveeSchema.Drains([], Schema), ct);
-                    did.Add("the drains' grants of an earlier run taken back, since its Tool grants none");
-                }
-                break;
-            }
+            did.Add(drained.DrainsDeclared is { } declared && drained.Drains.All(declared.Contains)
+                ? $"{Listed(drained.Drains)} granted by its Tool as the drains it declares"
+                : $"{Listed(drained.Drains)} granted as {(drained.Drains.Count == 1 ? "a drain" : "drains")}, which dev leaves as {(drained.Drains.Count == 1 ? "it is" : "they are")}");
         }
         return new(did, await owner.UnheldAsync(ct));
     }
+
+    private static string Listed(IEnumerable<string> roles) => string.Join(" and ", roles.Order(StringComparer.Ordinal));
 
     /// <summary>Why the app's Levee modules with tables would never be installed: it has no Tool to install them.</summary>
     internal static string ModulesUninstalled(IReadOnlyList<ComposedModule> modules) =>
@@ -1530,14 +1504,14 @@ internal static partial class DevDatabase
     }
 
     /// <summary>
-    /// Why a kept database can't be given <paramref name="roles"/>, or null: its grants name others. A drain's role is held to
-    /// the one the Hosts name only where the Tool grants that one by hand: a Tool granting the drains the app declares takes
-    /// back the rest itself, as dev does where the Tool grants none (<see cref="ToolDrains"/>).
+    /// Why a kept database can't be given <paramref name="roles"/>, or null: its grants name others. A drain's role the owner's
+    /// <c>LeveeSchema.Drains</c> recorded as the app declares it is the Tool's, which that takes back once no drain names it; any
+    /// other one reading the audit is held to the one the Hosts name.
     /// </summary>
-    internal static string? GrantedElsewhere(OwnerState state, Roles roles, ToolDrains drains)
+    internal static string? GrantedElsewhere(OwnerState state, Roles roles)
     {
         var others = new[] { (Role: state.Runtime, Named: roles.App, Login: AppLogin), (Role: state.Worker, Named: roles.Jobs, Login: JobsLogin) }
-            .Concat((drains == ToolDrains.ByHand ? state.DrainReaders ?? new HashSet<string>() : new HashSet<string>())
+            .Concat((state.DrainReaders ?? new HashSet<string>()).Where(d => state.DrainsDeclared?.Contains(d) != true)
                 .Select(d => (Role: (string?)d, Named: roles.Drain, Login: DrainLogin)))
             .Where(o => o.Role is not null && o.Named is not null && o.Role != o.Named).ToList();
         return others.Count == 0 ? null

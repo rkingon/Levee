@@ -18,8 +18,12 @@ public static class LeveeServiceCollectionExtensions
         // A composition of no module: options configured for one are for a module nothing composes.
         Uncomposed(options, []);
         Add(services, catalog, options);
-        // No module, so no drain: a Tool or a fixture reading the plan of an app that composes none grants nothing.
-        services.AddSingleton(LeveeOwnerPlan.None);
+        // No module, so no drain: a Tool or a fixture reading the plan of an app that composes none grants nothing. Never in
+        // place of a composition's, whichever was registered first: that would take back the drains it declares.
+        if (!services.Any(d => d.ServiceType == typeof(LeveeOwnerPlan)))
+        {
+            services.AddSingleton(LeveeOwnerPlan.None);
+        }
         return services;
     }
 
@@ -52,6 +56,8 @@ public static class LeveeServiceCollectionExtensions
         // The collection itself, read once the provider is built: what the Host registers after composing is the container's too.
         services.AddSingleton(new ComposedRegistrations(services));
         // What the owner grants for it, for a Tool that calls the same registration to read.
+        // In place of an earlier AddLevee's plan of no drain; a second composition is refused above, so it's the only declaration.
+        services.RemoveAll<LeveeOwnerPlan>();
         services.AddSingleton(LeveeOwnerPlan.Of(composed, options));
         ModuleRendezvous.Composed(services, composed);
         return services;
