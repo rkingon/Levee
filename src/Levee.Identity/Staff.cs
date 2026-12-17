@@ -100,7 +100,7 @@ internal sealed class PostgresStaff(DbContext db, CurrentOperation current, Staf
 }
 
 /// <summary>Levee's staff unit's match of a signing-in person and its check of a staff token's grant.</summary>
-internal sealed class PostgresStaffStore(DbContext db) : IStaffStore
+internal sealed class PostgresStaffStore(DbContext db, IAmbientTransaction ambient) : IStaffStore
 {
     private string Schema => db.LeveeSchemaName();
 
@@ -110,6 +110,22 @@ internal sealed class PostgresStaffStore(DbContext db) : IStaffStore
 
     public Task<bool> LiveAsync(Guid id, string subject, CancellationToken ct) =>
         db.Database.SqlQuery<bool>(FormattableStringFactory.Create($"select {Schema}.levee_staff_live({{0}}, {{1}}) as \"Value\"", id, subject)).SingleAsync(ct);
+
+    public async Task<bool> HoldAsync(Guid id, string subject, CancellationToken ct)
+    {
+        var (connection, transaction) = ambient.Current ?? throw new InvalidOperationException("A staff grant is held inside the call that spends under it.");
+        await using var hold = connection.CreateCommand();
+        hold.Transaction = transaction;
+        hold.CommandText = $"select {Schema}.levee_staff_hold($1, $2)";
+        foreach (var (value, type) in new (object, System.Data.DbType)[] { (id, System.Data.DbType.Guid), (subject, System.Data.DbType.String) })
+        {
+            var parameter = hold.CreateParameter();
+            parameter.Value = value;
+            parameter.DbType = type;
+            hold.Parameters.Add(parameter);
+        }
+        return await hold.ExecuteScalarAsync(ct) is true;
+    }
 }
 
 /// <summary>

@@ -61,6 +61,12 @@ internal interface IStaffStore
     Task<Guid?> MatchAsync(string subject, IReadOnlyList<string> addresses, CancellationToken ct);
 
     Task<bool> LiveAsync(Guid id, string subject, CancellationToken ct);
+
+    /// <summary>
+    /// Whether grant <paramref name="id"/> is live and matched <paramref name="subject"/>, held so in the asking call's own
+    /// transaction to its commit: a revocation commits before it's read, or after the call's write.
+    /// </summary>
+    Task<bool> HoldAsync(Guid id, string subject, CancellationToken ct);
 }
 
 /// <summary>

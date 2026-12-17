@@ -21,32 +21,70 @@ internal interface IApprovals
 {
     /// <summary>
     /// Spends an approval of exactly <paramref name="asked"/> through the call's own open transaction, in the app's database,
-    /// before its handler runs: true where one was spent. It commits with the call's write and rolls back with it, so a call
-    /// that fails leaves its approval for its retry. A destructive call keeps no answer under an idempotency key: a retry whose
-    /// answer was lost is approved again and runs again, harmlessly, as its operation declares (Idempotent or Conflicts).
+    /// before its handler runs. It commits with the call's write and rolls back with it, so a call that fails leaves its approval
+    /// for its retry. A destructive call keeps no answer under an idempotency key: a retry whose answer was lost is approved
+    /// again and runs again, harmlessly, as its operation declares (Idempotent or Conflicts).
     /// </summary>
-    Task<bool> ConsumeAsync(ApprovalAsked asked, CancellationToken ct);
+    Task<ApprovalSpend> ConsumeAsync(ApprovalAsked asked, CancellationToken ct);
 
     /// <summary>
     /// Records <paramref name="asked"/> for a person to approve, once the refused call's unit has rolled back, apart from it; and
-    /// answers the receipt the refusal carries, by which they find it in the approval the app serves them. Null where no one
-    /// approves a call of its caller, so nothing was recorded and there's no receipt to name.
+    /// answers the receipt the refusal carries, by which they find it in the approval the app serves them. Nothing is recorded
+    /// where no one approves a call of its caller, or where what its caller came through has ended.
     /// </summary>
-    Task<string?> PendingAsync(ApprovalAsked asked, CancellationToken ct);
+    Task<ApprovalPending> PendingAsync(ApprovalAsked asked, CancellationToken ct);
+}
+
+/// <summary>What spending a destructive call's approval came to.</summary>
+internal enum ApprovalSpend
+{
+    /// <summary>One of this very call's was spent: it runs.</summary>
+    Spent,
+
+    /// <summary>None of this very call's to spend: it's kept for a person to approve.</summary>
+    Unapproved,
+
+    /// <summary>
+    /// What its caller came through no longer holds (a client staff connected, its consent or the grant behind it revoked or
+    /// ended): answered as a revoked credential is, and nothing is kept for anyone to approve.
+    /// </summary>
+    CallerEnded,
+}
+
+/// <summary>What keeping a destructive call for a person's approval came to.</summary>
+internal abstract record ApprovalPending
+{
+    private ApprovalPending()
+    {
+    }
+
+    /// <summary>Kept, under the receipt the refusal names.</summary>
+    public sealed record Kept(string Receipt) : ApprovalPending;
+
+    /// <summary>No one approves a call of its caller: nothing kept.</summary>
+    public sealed record NoApprover : ApprovalPending;
+
+    /// <summary>What its caller came through no longer holds (<see cref="ApprovalSpend.CallerEnded"/>): nothing kept.</summary>
+    public sealed record CallerEnded : ApprovalPending;
 }
 
 internal static class Approvals
 {
-    /// <summary>The call as an approval is asked for, unspent; null where an approval of it was spent.</summary>
-    public static async Task<ApprovalAsked?> ConsumedAsync(IServiceProvider services, OperationDescriptor descriptor, IOperation operation, Principal principal,
-        WorkScope scope, CancellationToken ct)
+    /// <summary>The call as an approval is asked for, and what spending one of it came to.</summary>
+    public static async Task<(ApprovalSpend Spend, ApprovalAsked Asked)> ConsumedAsync(IServiceProvider services, OperationDescriptor descriptor, IOperation operation,
+        Principal principal, WorkScope scope, CancellationToken ct)
     {
         var input = JsonSerializer.SerializeToElement(operation, descriptor.InputType, LeveeJson.Options);
         // As a key's repeat is compared: members in one order, numbers by value, arrays as they are, where it was asked by kind.
         var asked = new ApprovalAsked(principal, descriptor, scope, input.GetRawText(), Convert.ToHexStringLower(Dispatcher.Hash(scope, input, byValue: true)));
         // None composed: no one can approve it, so nothing runs.
-        return services.GetService<IApprovals>() is { } approvals && await approvals.ConsumeAsync(asked, ct) ? null : asked;
+        return (services.GetService<IApprovals>() is { } approvals ? await approvals.ConsumeAsync(asked, ct) : ApprovalSpend.Unapproved, asked);
     }
+
+    /// <summary>A call whose caller's connection ended before its approval was spent or kept: answered as a revoked credential is.</summary>
+    public static Error Ended(string operation) =>
+        Error.Unauthenticated($"{operation} was sent through a connection that no longer holds (its consent or the grant behind it was revoked, or it ended): "
+            + "nothing was done, and nothing was kept for approval.");
 
     /// <summary>
     /// The refusal of an unapproved call, carrying its receipt where the app's approval kept it for a person, and the Fix where it
@@ -59,10 +97,13 @@ internal static class Approvals
         {
             return Error.Forbidden(LeveeErrors.ApprovalRequired, ApprovalChecks.Uncomposed.Format(asked.Operation.Name));
         }
-        return await approvals.PendingAsync(asked, ct) is { } receipt
-            ? Error.Forbidden(LeveeErrors.ApprovalRequired,
-                $"{asked.Operation.Name} needs a person's approval of this very call: nothing was done. Its receipt is {receipt}; once they approve it, send the same call again.")
-            : Error.Forbidden(LeveeErrors.ApprovalRequired, ApprovalChecks.NoApprover.Format(asked.Operation.Name));
+        return await approvals.PendingAsync(asked, ct) switch
+        {
+            ApprovalPending.Kept kept => Error.Forbidden(LeveeErrors.ApprovalRequired,
+                $"{asked.Operation.Name} needs a person's approval of this very call: nothing was done. Its receipt is {kept.Receipt}; once they approve it, send the same call again."),
+            ApprovalPending.CallerEnded => Ended(asked.Operation.Name),
+            _ => Error.Forbidden(LeveeErrors.ApprovalRequired, ApprovalChecks.NoApprover.Format(asked.Operation.Name)),
+        };
     }
 }
 

@@ -1010,10 +1010,18 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 observed.ReadCache(hit: false);
             }
             // In its unit, so the approval is spent with its write alone.
-            if (descriptor.Destructive && await Approvals.ConsumedAsync(services.ServiceProvider, descriptor, operation, principal, scope, ct) is { } unapproved)
+            if (descriptor.Destructive)
             {
-                turn.Unapproved = unapproved;
-                return Error.Forbidden(LeveeErrors.ApprovalRequired, $"{descriptor.Name} needs a person's approval of this very call.");
+                var (spend, asked) = await Approvals.ConsumedAsync(services.ServiceProvider, descriptor, operation, principal, scope, ct);
+                if (spend == ApprovalSpend.CallerEnded)
+                {
+                    return Approvals.Ended(descriptor.Name);
+                }
+                if (spend == ApprovalSpend.Unapproved)
+                {
+                    turn.Unapproved = asked;
+                    return Error.Forbidden(LeveeErrors.ApprovalRequired, $"{descriptor.Name} needs a person's approval of this very call.");
+                }
             }
             var seal = step?.Step.Run.Seal ?? child?.Seal;
             // A step's write is answered again to its rerun, so a secret it answers is kept only as its steps' results are: sealed.

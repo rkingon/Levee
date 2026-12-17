@@ -23,6 +23,17 @@ Levee.ApprovalAsked.Input
 Levee.ApprovalAsked.Operation
 Levee.ApprovalAsked.Principal
 Levee.ApprovalAsked.Scope
+Levee.ApprovalPending
+Levee.ApprovalPending.CallerEnded
+Levee.ApprovalPending.CallerEnded.CallerEnded()
+Levee.ApprovalPending.Kept
+Levee.ApprovalPending.Kept.Kept(string)
+Levee.ApprovalPending.NoApprover
+Levee.ApprovalPending.NoApprover.NoApprover()
+Levee.ApprovalSpend
+Levee.ApprovalSpend.CallerEnded
+Levee.ApprovalSpend.Spent
+Levee.ApprovalSpend.Unapproved
 Levee.BearerScheme
 Levee.BearerScheme.Scheme
 Levee.BearerScheme.Takes
@@ -139,6 +150,7 @@ Levee.IStaffApprovals.SpendAsync(Levee.StaffApproval, System.Threading.Cancellat
 Levee.IStaffStanding
 Levee.IStaffStanding.HoldsAsync(string, Levee.StaffConsent, System.Threading.CancellationToken)
 Levee.IStaffStore
+Levee.IStaffStore.HoldAsync(System.Guid, string, System.Threading.CancellationToken)
 Levee.IStaffStore.LiveAsync(System.Guid, string, System.Threading.CancellationToken)
 Levee.IStaffStore.MatchAsync(string, System.Collections.Generic.IReadOnlyList<string>, System.Threading.CancellationToken)
 Levee.LeveeClaims.Parse(string)
@@ -163,6 +175,7 @@ Levee.OnceSent.Done
 Levee.OnceSent.DoneBefore
 Levee.OnceSent.Failed
 Levee.OnceSent.Failed.Error
+Levee.OperationContext.SentBy
 Levee.OperationDescriptor.Cached
 Levee.ParentClientAdmitter.ParentClientAdmitter(string)
 Levee.RequestCredentials<TRequest>

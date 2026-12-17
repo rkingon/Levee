@@ -16,11 +16,11 @@ internal sealed class ApproveAll : IApprovals
 {
     public static readonly ConcurrentQueue<ApprovalAsked> Asked = new();
 
-    public Task<bool> ConsumeAsync(ApprovalAsked asked, CancellationToken ct)
+    public Task<ApprovalSpend> ConsumeAsync(ApprovalAsked asked, CancellationToken ct)
     {
         Asked.Enqueue(asked);
-        return Task.FromResult(true);
+        return Task.FromResult(ApprovalSpend.Spent);
     }
 
-    public Task<string?> PendingAsync(ApprovalAsked asked, CancellationToken ct) => Task.FromResult<string?>(asked.Hash);
+    public Task<ApprovalPending> PendingAsync(ApprovalAsked asked, CancellationToken ct) => Task.FromResult<ApprovalPending>(new ApprovalPending.Kept(asked.Hash));
 }
