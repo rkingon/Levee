@@ -1,0 +1,339 @@
+using System.Net;
+using System.Text.Json;
+using Levee.Identity;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
+using Npgsql;
+using OpenIddict.Abstractions;
+
+namespace Levee.IntegrationTests;
+
+/// <summary>
+/// A third-party client the platform's staff connect, as a member connects one: begun by a sign-in made for that very
+/// request whatever the client asked, for the words they select of those the resource offers staff (a write's never selected
+/// for them), under the grant they signed in by, and held to that grant and the connection as each token is used. An hour, no
+/// refresh, unless the app says otherwise.
+/// </summary>
+public sealed partial class IdentityHostTests
+{
+    private static readonly string[] OpsWords = ["ops.read", "ops.write"];
+
+    private Task<WebApplication> StaffConnectorsHostAsync(Database db, Action<LeveeStaffConnections>? connections = null, Action<IServiceCollection>? services = null) =>
+        ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.Staff(connections), staff: true, staffAccess: OpsWords, services: services);
+
+    /// <summary>A staff member under the platform's grant: their account, its address confirmed, granted by the platform's own server.</summary>
+    private static async Task<(string Subject, Guid Grant)> StaffAsync(WebApplication app, string email, string password)
+    {
+        var subject = await UserAsync(app, email, password);
+        await ConfirmedAsync(app, subject, email);
+        return (subject, (await StaffGrantAsync(app, email)).Id);
+    }
+
+    /// <summary>
+    /// The authorization request answered with a sign-in on the provider's page, the way back followed as the browser follows it:
+    /// where it goes on to (the consent page, or a refusal).
+    /// </summary>
+    private static async Task<HttpResponseMessage> FreshlyAsync(HttpClient http, string authorize, string email, string password)
+    {
+        using var first = await http.GetAsync(authorize, Ct);
+        Assert.True(first.StatusCode == HttpStatusCode.Redirect, await first.Content.ReadAsStringAsync(Ct));
+        var login = new Uri(new Uri(Origin), first.Headers.Location!);
+        Assert.StartsWith("/Identity/Account/Login", login.AbsolutePath, StringComparison.Ordinal);
+        var page = await http.GetStringAsync(login, Ct);
+        var back = System.Web.HttpUtility.ParseQueryString(login.Query)["ReturnUrl"]!;
+        using var signedIn = await http.PostAsync(login.AbsolutePath + "?handler=Password", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["Name"] = email, ["Password"] = password, ["ReturnUrl"] = back, ["__RequestVerificationToken"] = Antiforgery().Match(page).Groups[1].Value,
+        }), Ct);
+        Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
+        return await http.GetAsync(signedIn.Headers.Location!.ToString().TrimStart('/'), Ct);
+    }
+
+    /// <summary>The consent page's form, read: its fields as the page posts them back.</summary>
+    private static async Task<(string Page, List<KeyValuePair<string, string>> Form)> ConsentFormAsync(HttpClient http, HttpResponseMessage asked)
+    {
+        Assert.True(asked.StatusCode == HttpStatusCode.Redirect, await asked.Content.ReadAsStringAsync(Ct));
+        Assert.StartsWith("/Identity/Account/Consent", asked.Headers.Location!.ToString(), StringComparison.Ordinal);
+        var page = await http.GetStringAsync(asked.Headers.Location!.ToString().TrimStart('/'), Ct);
+        return (page, [.. Hidden().Matches(page).Select(m => KeyValuePair.Create(WebUtility.HtmlDecode(m.Groups[1].Value), WebUtility.HtmlDecode(m.Groups[2].Value)))]);
+    }
+
+    /// <summary>The staff member's answer: allowed, with the words they selected.</summary>
+    private static Task<HttpResponseMessage> SelectedAsync(HttpClient http, List<KeyValuePair<string, string>> form, params string[] words) =>
+        http.PostAsync("connect/authorize", new FormUrlEncodedContent([.. form, KeyValuePair.Create("levee_decision", "allow"),
+            .. words.Select(w => KeyValuePair.Create("levee_word", w))]), Ct);
+
+    /// <summary>The whole connection: a fresh sign-in, the words selected, the code exchanged.</summary>
+    private async Task<JsonElement> StaffConnectAsync(HttpClient http, string email, string password, string? scope, params string[] selected)
+    {
+        var flow = Start(scope: scope);
+        var (_, form) = await ConsentFormAsync(http, await FreshlyAsync(http, flow.Authorize, email, password));
+        var tokens = await ExchangeAsync(http, flow, Returned(await SelectedAsync(http, form, selected))["code"]!);
+        Assert.True(tokens.TryGetProperty("access_token", out _), tokens.ToString());
+        return tokens;
+    }
+
+    private static string Tool(JsonElement called) =>
+        called.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString()!;
+
+    private static bool Failed(JsonElement called) => called.GetProperty("result").TryGetProperty("isError", out var error) && error.GetBoolean();
+
+    [Fact]
+    public async Task Staff_connect_any_client_by_a_fresh_sign_in_for_the_words_they_select_and_its_calls_are_theirs()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StaffConnectorsHostAsync(db);
+        using var http = Connector(app);
+        var (kim, _) = await StaffAsync(app, "kim.ops@example.test", "Correct-horse-61");
+        // Signed in a moment ago, and the client asks neither prompt=login nor max_age: a connection is begun by a sign-in of its own.
+        await PasswordAsync(http, "kim.ops@example.test", "Correct-horse-61");
+
+        var flow = Start(scope: null);
+        var (page, form) = await ConsentFormAsync(http, await FreshlyAsync(http, flow.Authorize, "kim.ops@example.test", "Correct-horse-61"));
+        var tokens = await ExchangeAsync(http, flow, Returned(await SelectedAsync(http, form, "ops.read"))["code"]!);
+        var token = tokens.GetProperty("access_token").GetString();
+        var look = await McpAsync(http, "tools/call", Call("identity_ops_look", new { }), token);
+        var change = await McpAsync(http, "tools/call", Call("identity_ops_change", new { note = "n" }), token);
+        var tenant = await McpAsync(http, "tools/call", Call("identity_tenant_read", new { scope = "acme" }), token);
+        var listed = await McpAsync(http, "tools/list", new { }, token);
+
+        // Asked for nothing, the client is offered what staff only read, selected; the write isn't offered at all.
+        Assert.Contains("value=\"ops.read\" checked=\"checked\"", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("ops.write", page, StringComparison.Ordinal);
+        Assert.Contains("who runs it hasn't been verified", page, StringComparison.Ordinal);
+        // An hour, and no refresh token: the app said nothing else.
+        Assert.False(tokens.TryGetProperty("refresh_token", out _));
+        Assert.InRange(tokens.GetProperty("expires_in").GetInt32(), 3500, 3600);
+        Assert.False(Failed(look.Body), look.Body.ToString());
+        Assert.Contains("\"kind\":\"StaffConnection\"", Tool(look.Body), StringComparison.Ordinal);
+        Assert.Contains($"\"subject\":\"{kim}\"", Tool(look.Body), StringComparison.Ordinal);
+        Assert.Contains("\"recorded\":\"operator\"", Tool(look.Body), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Forbidden, change.Status);
+        Assert.Contains("error=\"insufficient_scope\", scope=\"ops.write\"", change.Challenge, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Forbidden, tenant.Status);
+        Assert.Equal(["identity_ops_look"], listed.Body.GetProperty("result").GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString())
+            .Where(n => n!.StartsWith("identity_", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task A_write_asked_for_is_offered_unselected_and_granted_only_when_staff_select_it_and_its_audit_names_the_client()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StaffConnectorsHostAsync(db);
+        using var http = Connector(app);
+        var (kim, _) = await StaffAsync(app, "kim.ops@example.test", "Correct-horse-62");
+
+        var flow = Start(scope: "ops.read ops.write");
+        var (page, form) = await ConsentFormAsync(http, await FreshlyAsync(http, flow.Authorize, "kim.ops@example.test", "Correct-horse-62"));
+        var none = await SelectedAsync(http, form);
+        var (_, again) = await ConsentFormAsync(http, await FreshlyAsync(http, flow.Authorize, "kim.ops@example.test", "Correct-horse-62"));
+        var tokens = await ExchangeAsync(http, flow, Returned(await SelectedAsync(http, again, "ops.read", "ops.write"))["code"]!);
+        var change = await McpAsync(http, "tools/call", Call("identity_ops_change", new { note = "n" }), tokens.GetProperty("access_token").GetString());
+
+        Assert.Contains("value=\"ops.read\" checked=\"checked\"", page, StringComparison.Ordinal);
+        Assert.Contains("value=\"ops.write\" /> <code>ops.write</code>", page, StringComparison.Ordinal);
+        Assert.Contains("(changes data)", page, StringComparison.Ordinal);
+        Assert.Equal("invalid_scope", System.Web.HttpUtility.ParseQueryString(none.Headers.Location!.Query)["error"]);
+        Assert.False(Failed(change.Body), change.Body.ToString());
+        await using var owner = new NpgsqlConnection(db.Owner);
+        await owner.OpenAsync(Ct);
+        await using var audit = new NpgsqlCommand("select subject, client, subject_kind from levee_audit where operation = 'identity.ops_change'", owner);
+        await using var row = await audit.ExecuteReaderAsync(Ct);
+        Assert.True(await row.ReadAsync(Ct));
+        Assert.Equal((kim, ClientId, "operator"), (row.GetString(0), row.GetString(1), row.GetString(2)));
+    }
+
+    [Fact]
+    public async Task A_proof_of_another_sign_in_a_word_not_offered_a_replayed_answer_and_the_providers_own_fields_are_refused()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StaffConnectorsHostAsync(db);
+        using var http = Connector(app);
+        await StaffAsync(app, "kim.ops@example.test", "Correct-horse-63");
+        var flow = Start(scope: "ops.read");
+
+        // Signed in for this request, then again in another tab, by the same person: the first way back names a sign-in this browser no longer holds.
+        using var first = await http.GetAsync(flow.Authorize, Ct);
+        var login = new Uri(new Uri(Origin), first.Headers.Location!);
+        var loginPage = await http.GetStringAsync(login, Ct);
+        using var signedIn = await http.PostAsync(login.AbsolutePath + "?handler=Password", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["Name"] = "kim.ops@example.test", ["Password"] = "Correct-horse-63", ["ReturnUrl"] = System.Web.HttpUtility.ParseQueryString(login.Query)["ReturnUrl"]!,
+            ["__RequestVerificationToken"] = Antiforgery().Match(loginPage).Groups[1].Value,
+        }), Ct);
+        var wayBack = signedIn.Headers.Location!.ToString().TrimStart('/');
+        await PasswordAsync(http, "kim.ops@example.test", "Correct-horse-63");
+        using var stale = await http.GetAsync(wayBack, Ct);
+
+        var (_, form) = await ConsentFormAsync(http, await FreshlyAsync(http, flow.Authorize, "kim.ops@example.test", "Correct-horse-63"));
+        var beyond = await SelectedAsync(http, form, "ops.write");
+        var (_, retried) = await ConsentFormAsync(http, await FreshlyAsync(http, flow.Authorize, "kim.ops@example.test", "Correct-horse-63"));
+        var answers = await Task.WhenAll(SelectedAsync(http, retried, "ops.read"), SelectedAsync(http, retried, "ops.read"));
+        using var named = await http.GetAsync(flow.Authorize + "&levee_staff=" + Guid.NewGuid(), Ct);
+
+        Assert.StartsWith("/Identity/Account/Login", stale.Headers.Location!.AbsolutePath, StringComparison.Ordinal);
+        Assert.Equal("invalid_scope", System.Web.HttpUtility.ParseQueryString(beyond.Headers.Location!.Query)["error"]);
+        // One answer of the two is the code; the other finds the consent already answered.
+        Assert.Equal([null, "access_denied"], answers.Select(a => System.Web.HttpUtility.ParseQueryString(a.Headers.Location!.Query)["error"]).Order());
+        Assert.Single(answers, a => System.Web.HttpUtility.ParseQueryString(a.Headers.Location!.Query)["code"] is not null);
+        Assert.Equal("invalid_request", System.Web.HttpUtility.ParseQueryString(named.Headers.Location!.Query)["error"]);
+    }
+
+    [Fact]
+    public async Task A_staff_connection_ends_once_its_consent_or_its_grant_is_revoked_on_a_request_and_on_an_open_stream_alike()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StaffConnectorsHostAsync(db);
+        using var http = Connector(app);
+        var (kim, grant) = await StaffAsync(app, "kim.ops@example.test", "Correct-horse-64");
+        var connected = await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-64", "ops.read", "ops.read");
+        var token = connected.GetProperty("access_token").GetString();
+        var before = await McpAsync(http, "tools/call", Call("identity_ops_look", new { }), token);
+
+        // Revoked on the connected apps page, which lists it as staff's.
+        var listed = await http.GetStringAsync("Identity/Account/Consents", Ct);
+        Guid consent;
+        using (var scope = app.Services.CreateScope())
+        {
+            consent = Assert.Single(await scope.ServiceProvider.GetRequiredService<ConsentList>().OfAsync(kim, Ct), c => c.Staff).Id;
+            Assert.True(await scope.ServiceProvider.GetRequiredService<ConsentList>().RevokeAsync(kim, consent, Ct));
+        }
+        var afterConsent = await McpAsync(http, "tools/call", Call("identity_ops_look", new { }), token);
+
+        var reconnected = await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-64", "ops.read", "ops.read");
+        await StaffRevokedAsync(app, grant);
+        var afterGrant = await McpAsync(http, "tools/call", Call("identity_ops_look", new { }), reconnected.GetProperty("access_token").GetString());
+
+        Assert.False(Failed(before.Body), before.Body.ToString());
+        Assert.Contains("as staff", listed, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Unauthorized, afterConsent.Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, afterGrant.Status);
+    }
+
+    [Fact]
+    public async Task A_refreshing_connection_lasts_to_its_deadline_from_the_sign_in_however_its_refreshed_and_never_broadens()
+    {
+        var db = await DatabaseAsync();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var app = await StaffConnectorsHostAsync(db, s => s.Refreshes(TimeSpan.FromHours(3)), services: s => s.AddSingleton<TimeProvider>(clock));
+        using var http = Connector(app);
+        await StaffAsync(app, "kim.ops@example.test", "Correct-horse-65");
+        var connected = await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-65", "ops.read ops.write offline_access", "ops.read");
+
+        var broadened = await TokenAsync(http, ("grant_type", "refresh_token"), ("refresh_token", connected.GetProperty("refresh_token").GetString()!),
+            ("client_id", ClientId), ("resource", Mcp), ("scope", "ops.read ops.write"));
+        var elsewhere = await RenewAsync(http, connected, resource: "https://app.test/other");
+        clock.Advance(TimeSpan.FromHours(2) + TimeSpan.FromMinutes(59));
+        var late = await RenewAsync(http, connected);
+        clock.Advance(TimeSpan.FromMinutes(2));
+        var past = await RenewAsync(http, late);
+
+        Assert.True(broadened.TryGetProperty("error", out _), broadened.ToString());
+        Assert.Equal("invalid_target", Error(elsewhere));
+        // A minute before the deadline: a token of that minute, never the connection's hour.
+        Assert.InRange(late.GetProperty("expires_in").GetInt32(), 1, 60);
+        Assert.Equal("invalid_grant", Error(past));
+    }
+
+    [Fact]
+    public async Task Refresh_the_app_turns_off_ends_the_connections_it_was_on_for_and_off_by_default_offline_access_gets_none()
+    {
+        var db = await DatabaseAsync();
+        JsonElement connected;
+        await using (var refreshing = await StaffConnectorsHostAsync(db, s => s.Refreshes(TimeSpan.FromDays(1))))
+        {
+            using var http = Connector(refreshing);
+            await StaffAsync(refreshing, "kim.ops@example.test", "Correct-horse-66");
+            connected = await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-66", "ops.read offline_access", "ops.read");
+        }
+        await using var app = await StaffConnectorsHostAsync(db);
+        using var browser = Connector(app);
+
+        var refused = await RenewAsync(browser, connected);
+        var asked = await StaffConnectAsync(browser, "kim.ops@example.test", "Correct-horse-66", "ops.read offline_access", "ops.read");
+
+        Assert.Equal("invalid_grant", Error(refused));
+        Assert.False(asked.TryGetProperty("refresh_token", out _));
+    }
+
+    [Fact]
+    public async Task A_staff_connection_is_refused_where_the_app_takes_none_and_a_member_still_connects_as_a_member()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), staff: true);
+        using var http = Connector(app);
+        await StaffAsync(app, "kim.ops@example.test", "Correct-horse-67");
+        var ada = await UserAsync(app, "ada@example.test", "Correct-horse-1");
+        await MemberAsync(db, "acme", ada, "owner");
+
+        var staff = await SignedInAsync(http, Start().Authorize, "kim.ops@example.test", "Correct-horse-67");
+        using var member = Connector(app);
+        var tokens = await ConnectAsync(member, "ada@example.test", "Correct-horse-1");
+
+        Assert.Equal("access_denied", System.Web.HttpUtility.ParseQueryString(staff.Headers.Location!.Query)["error"]);
+        Assert.True(tokens.TryGetProperty("refresh_token", out _));
+    }
+
+    [Theory]
+    [InlineData("untaken")]
+    [InlineData("ungranted")]
+    [InlineData("unmarked")]
+    public async Task A_host_offering_staff_words_starts_only_taking_staff_connections_under_platform_grants(string wrong)
+    {
+        var db = await DatabaseAsync();
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+        {
+            await using var app = wrong switch
+            {
+                "untaken" => await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), staff: true, staffAccess: OpsWords),
+                "ungranted" => await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.Staff(), staffAccess: OpsWords),
+                _ => await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.Staff(), staff: true,
+                    map: a => a.MapPost("/staff-only", () => "").LeveeStaffAccess("ops.read")),
+            };
+        });
+
+        Assert.StartsWith(wrong switch
+        {
+            "untaken" => "The resource Example tenant offers staff access words (.LeveeStaffAccess), and AddLeveeIdentity takes no connections of staff's",
+            "ungranted" => "AddLeveeIdentity takes connections of staff's (t.Staff()), and the app doesn't declare that Levee keeps the platform's staff",
+            _ => "HTTP: POST /staff-only offers staff access words (.LeveeStaffAccess) and isn't a resource",
+        }, refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_read_through_a_client_staff_connected_is_observed_with_the_client_and_its_write_audited_with_it()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StaffConnectorsHostAsync(db);
+        using var traced = new Traced();
+        var connection = new StaffConnection("kim", ClientId, new HashSet<string>(OpsWords));
+        var dispatcher = app.Services.GetRequiredService<Dispatcher>();
+
+        using var root = Traced.Root();
+        var looked = await dispatcher.SendAsync(new OpsLook(), connection, Ct);
+        var changed = await dispatcher.SendAsync(new OpsChange("n"), connection, Ct);
+        root.Stop();
+
+        Assert.True(looked.IsSuccess && changed.IsSuccess);
+        Assert.Equal([ClientId, ClientId], traced.InTrace(root.TraceId).Where(s => s.DisplayName is "identity.ops_look" or "identity.ops_change")
+            .Select(s => s.GetTagItem("levee.client") as string));
+        await using var owner = new NpgsqlConnection(db.Owner);
+        await owner.OpenAsync(Ct);
+        await using var audit = new NpgsqlCommand("select string_agg(operation || ' ' || client, ',') from levee_audit where subject = 'kim'", owner);
+        Assert.Equal($"identity.ops_change {ClientId}", await audit.ExecuteScalarAsync(Ct));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(25 * 60)]
+    public void A_connections_duration_and_refresh_are_held_to_what_a_connection_may_last(int minutes)
+    {
+        var connections = new LeveeStaffConnections();
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => connections.Duration = TimeSpan.FromMinutes(minutes));
+        Assert.Throws<ArgumentOutOfRangeException>(() => connections.Refreshes(TimeSpan.FromMinutes(30)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => connections.Refreshes(TimeSpan.FromDays(91)));
+        Assert.Equal(TimeSpan.FromHours(1), connections.Duration);
+    }
+}

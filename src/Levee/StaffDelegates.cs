@@ -1,0 +1,77 @@
+using System.ComponentModel;
+using System.Security.Claims;
+
+namespace Levee;
+
+/// <summary>
+/// A third-party client the platform's staff connected (an MCP client), acting for them: the staff's subject, held to the
+/// access words they selected (<see cref="IAccessLimitedPrincipal.Access"/>), holding no membership and no scope.
+/// <see cref="Client"/> is the client's id, which the audit keeps beside them. Levee holds it to the staff grant it was issued
+/// under and to the connection the staff made, read as each token is used.
+/// </summary>
+[Brief("A third-party MCP client the platform's staff connect, for staff-only work",
+    Shape = "o.ThirdPartyClients(t => t.Staff()) on AddLeveeIdentity, beside o.Staff(); MapMcp(...).LeveeResource(\"<YourName>\", \"<your.access>\").LeveeStaffAccess(\"levee.<set>.read\", ...); [SignedIn(Caller.StaffDelegate)] record (string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal with Kind => SubjectKind.Operator.",
+    Index = "`t.Staff()`, `.LeveeStaffAccess(...)`, a `[SignedIn(Caller.StaffDelegate)]` record",
+    Doc = "docs/sign-in.md#Staff through any MCP client")]
+public interface IStaffDelegatePrincipal : IAccessLimitedPrincipal
+{
+    string Client { get; }
+}
+
+/// <summary>
+/// Binds the app's staff-delegate record to what its token was validated as carrying. Called by the generated mapping
+/// (<c>LeveeSignIn.Principal</c>) alone; a call written by hand is refused at build (LEVEE020).
+/// </summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public static class LeveeDelegation
+{
+    /// <summary><paramref name="principal"/>, bound to the connection <paramref name="user"/>'s token carries where they agree; unbound otherwise.</summary>
+    public static Principal Bound(Principal principal, ClaimsPrincipal user)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        ArgumentNullException.ThrowIfNull(user);
+        if (principal is IStaffDelegatePrincipal held && StaffDelegation.Read(user) is { } connection
+            && connection.Client == held.Client && user.FindFirst(LeveeClaims.Subject)?.Value == principal.Subject)
+        {
+            StaffDelegation.Keep(principal, connection);
+        }
+        return principal;
+    }
+}
+
+/// <summary>
+/// A staff delegate's connection, as its token was validated: the consent the staff gave the client, the platform's staff
+/// grant they signed in under, the resource the token is for, and the client. Never the app's to make: bound to the principal
+/// the generated mapping made, or to a job restored from one.
+/// </summary>
+internal sealed record StaffConsent(string Consent, Guid Grant, string Resource, string Client);
+
+internal static class StaffDelegation
+{
+    /// <summary>The token's claim naming the platform's staff grant it was issued under.</summary>
+    public const string GrantClaim = "levee_staff";
+
+    /// <summary>OpenIddict's claim naming the authorization (the consent) a token was issued under.</summary>
+    public const string ConsentClaim = "oi_au_id";
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Principal, StaffConsent> Kept = [];
+
+    public static void Keep(Principal principal, StaffConsent connection) => Kept.AddOrUpdate(principal, connection);
+
+    /// <summary>The connection <paramref name="principal"/> was bound to; null for any principal that isn't a bound staff delegate's.</summary>
+    public static StaffConsent? Of(Principal principal) => Kept.TryGetValue(principal, out var connection) ? connection : null;
+
+    /// <summary>The connection a staff delegate's token carries, each claim once and well formed; null otherwise.</summary>
+    public static StaffConsent? Read(ClaimsPrincipal user) =>
+        Single(user, LeveeClaims.Caller) == LeveeClaims.Of(Caller.StaffDelegate)
+        && Single(user, ConsentClaim) is { } consent && Guid.TryParse(Single(user, GrantClaim), out var grant)
+        && Single(user, "aud") is { } resource && Single(user, LeveeClaims.Client) is { } client
+            ? new(consent, grant, resource, client)
+            : null;
+
+    /// <summary>The third-party client that acts for <paramref name="principal"/>: a member's delegate's, or a staff delegate's connection's.</summary>
+    public static string? ClientOf(Principal principal) => (principal as IDelegatePrincipal)?.Client ?? Of(principal)?.Client;
+
+    private static string? Single(ClaimsPrincipal user, string type) =>
+        user.FindAll(type).Take(2).ToList() is [{ Value: { Length: > 0 } value }] && !string.IsNullOrWhiteSpace(value) ? value : null;
+}

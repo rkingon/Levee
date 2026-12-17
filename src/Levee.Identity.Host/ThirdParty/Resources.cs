@@ -45,12 +45,44 @@ public static class LeveeResourceExtensions
     }
 }
 
+/// <summary>The access words the platform's staff may consent a client to, on a resource the Host marks.</summary>
+public static class LeveeStaffAccessExtensions
+{
+    /// <summary>
+    /// Offers the platform's staff <paramref name="access"/> on the resource <paramref name="builder"/> marks
+    /// (<c>.LeveeResource(...)</c>): a client a staff member connects there is issued only the words they select of these,
+    /// a word any write declares never selected for them. Needs <c>o.ThirdPartyClients(t =&gt; t.Staff())</c>.
+    /// </summary>
+    public static TBuilder LeveeStaffAccess<TBuilder>(this TBuilder builder, params string[] access) where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(access);
+        if (access.Length == 0 || access.Any(a => a is null) || access.FirstOrDefault(a => !ThirdParty.ScopeToken(a)) is not null)
+        {
+            throw new ArgumentException("A resource offers staff one access word or more, each an OAuth scope (no spaces, quotes or backslashes) "
+                + $"and none of {string.Join(", ", ThirdParty.Reserved)}.", nameof(access));
+        }
+        var mark = new StaffAccessMark([.. access.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)]);
+        builder.Add(endpoint => endpoint.Metadata.Add(mark));
+        return builder;
+    }
+}
+
 /// <summary>A resource as it was marked: its name and the access words a client may be consented to for it.</summary>
 internal sealed record ResourceMark(string Name, string[] Access);
 
-/// <summary>A marked resource, where it is: its path on the Host and its URL, that path under the issuer's.</summary>
-internal sealed record Resource(ResourceMark Mark, string Path, Uri Uri)
+/// <summary>The access words the platform's staff may consent a client to on a resource, marked beside it.</summary>
+internal sealed record StaffAccessMark(string[] Access);
+
+/// <summary>
+/// A marked resource, where it is: its path on the Host and its URL, that path under the issuer's; and the words staff may
+/// consent a client to there, none where it offers staff nothing.
+/// </summary>
+internal sealed record Resource(ResourceMark Mark, string Path, Uri Uri, string[] Staff)
 {
+    /// <summary>Every word a client may be issued for it, a member's or staff's: what it says it supports and what a client may ask.</summary>
+    public IEnumerable<string> Offered => Mark.Access.Concat(Staff).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
+
     /// <summary>Its URL as OAuth compares it (RFC 8707's resource, a token's audience).</summary>
     public string Id => Uri.AbsoluteUri;
 
@@ -83,18 +115,19 @@ internal sealed class ThirdPartyResources(EndpointDataSource endpoints, LeveeIde
     public Resource? AtPath(string path, bool atOrigin) =>
         All.FirstOrDefault(r => string.Equals(atOrigin ? Uri.UnescapeDataString(r.Uri.AbsolutePath) : r.Path, path, StringComparison.OrdinalIgnoreCase));
 
-    public IEnumerable<string> Words => All.SelectMany(r => r.Mark.Access).Distinct(StringComparer.Ordinal);
+    public IEnumerable<string> Words => All.SelectMany(r => r.Offered).Distinct(StringComparer.Ordinal);
 
     // One mark covers every endpoint its builder maps (an MCP server's POST, GET and DELETE, a legacy stream): the resource is
     // the shortest of their paths.
     private List<Resource> Find()
     {
         return [.. endpoints.Endpoints.OfType<RouteEndpoint>()
-            .Select(e => (Mark: e.Metadata.GetMetadata<ResourceMark>(), Path: "/" + (e.RoutePattern.RawText ?? "").Trim('/')))
+            .Select(e => (Mark: e.Metadata.GetMetadata<ResourceMark>(), Staff: e.Metadata.GetMetadata<StaffAccessMark>(), Path: "/" + (e.RoutePattern.RawText ?? "").Trim('/')))
             .Where(e => e.Mark is not null)
             .GroupBy(e => e.Mark!)
-            .Select(g => (Mark: g.Key, Path: g.Select(e => e.Path).OrderBy(p => p.Length).First()))
-            .Select(r => new Resource(r.Mark, r.Path, new Uri(IssuerUri.Directory(Issuer), r.Path.TrimStart('/'))))];
+            .Select(g => (Mark: g.Key, Path: g.Select(e => e.Path).OrderBy(p => p.Length).First(),
+                Staff: g.SelectMany(e => e.Staff?.Access ?? []).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray()))
+            .Select(r => new Resource(r.Mark, r.Path, new Uri(IssuerUri.Directory(Issuer), r.Path.TrimStart('/')), r.Staff))];
     }
 }
 
@@ -128,7 +161,7 @@ internal static class ResourceGate
                 error: authenticated.Failure is not null || http.Request.Headers.Authorization.Count > 0 ? "invalid_token" : null, scope: resource.Mark.Access);
             return;
         }
-        if (user.FindFirstValue(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Delegate) && await NeededAsync(http, user) is { } needed)
+        if (ThirdParty.Delegated(user) && await NeededAsync(http, user) is { } needed)
         {
             Challenge(http, resources, resource, StatusCodes.Status403Forbidden, "insufficient_scope", [needed]);
             return;
@@ -210,7 +243,7 @@ internal static class ResourceMetadata
     {
         ["resource"] = resource.Id,
         ["authorization_servers"] = new[] { resources.Issuer.AbsoluteUri },
-        ["scopes_supported"] = resource.Mark.Access,
+        ["scopes_supported"] = resource.Offered.ToArray(),
         ["bearer_methods_supported"] = Header,
         ["resource_name"] = resource.Mark.Name,
     });

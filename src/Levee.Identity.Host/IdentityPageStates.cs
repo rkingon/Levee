@@ -325,9 +325,18 @@ public sealed class SignedOutState
 public sealed class ConsentState
 {
     internal ConsentState(string? refused, string clientName, string clientHost, string redirectHost, bool loopback, bool registered, string resourceName,
-        IReadOnlyList<ConsentWord> words, IReadOnlyList<ConsentPartition> partitions, PostTarget? answer, string consents) =>
-        (Refused, ClientName, ClientHost, RedirectHost, Loopback, Registered, ResourceName, Words, Partitions, Answer, Consents) =
-        (refused, clientName, clientHost, redirectHost, loopback, registered, resourceName, words, partitions, answer, consents);
+        IReadOnlyList<ConsentWord> words, IReadOnlyList<ConsentPartition> partitions, PostTarget? answer, string consents, bool staff = false) =>
+        (Refused, ClientName, ClientHost, RedirectHost, Loopback, Registered, ResourceName, Words, Partitions, Answer, Consents, Staff) =
+        (refused, clientName, clientHost, redirectHost, loopback, registered, resourceName, words, partitions, answer, consents, staff);
+
+    /// <summary>
+    /// Staff connect it, for themselves, in no partition: each word is a checkbox named <see cref="WordField"/>, valued the word,
+    /// checked where <see cref="ConsentWord.Selected"/>; what's checked is all it's granted. <see cref="Partitions"/> is empty.
+    /// </summary>
+    public bool Staff { get; }
+
+    /// <summary>A word's field, one per word staff select.</summary>
+    public const string WordField = ThirdParty.WordField;
 
     /// <summary>Why there's nothing to answer; null otherwise.</summary>
     public string? Refused { get; }
@@ -381,13 +390,19 @@ public sealed class ConsentState
 /// <summary>An access word a consent would allow, and what it lets the client do.</summary>
 public sealed class ConsentWord
 {
-    internal ConsentWord(string word, string line) => (Word, Line) = (word, line);
+    internal ConsentWord(string word, string line, bool mutates = false) => (Word, Line, Mutates) = (word, line, mutates);
 
     /// <summary>The word.</summary>
     public string Word { get; }
 
     /// <summary>What it lets a caller do, in the app's one line.</summary>
     public string Line { get; }
+
+    /// <summary>An operation declaring it writes: a staff member selects it by hand, never by default.</summary>
+    public bool Mutates { get; }
+
+    /// <summary>Whether its checkbox starts checked, for staff: a word that only reads.</summary>
+    public bool Selected => !Mutates;
 }
 
 /// <summary>A partition a consent could be given in.</summary>

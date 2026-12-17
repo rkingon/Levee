@@ -1,1 +1,13 @@
 #nullable enable
+Levee.Identity.LeveeStaffAccessExtensions
+Levee.Identity.LeveeStaffConnections
+Levee.Identity.LeveeStaffConnections.Duration.get -> System.TimeSpan
+Levee.Identity.LeveeStaffConnections.Duration.set -> void
+Levee.Identity.LeveeStaffConnections.LeveeStaffConnections() -> void
+Levee.Identity.LeveeStaffConnections.Refreshes(System.TimeSpan lasting) -> Levee.Identity.LeveeStaffConnections!
+Levee.Identity.LeveeThirdPartyClients.Staff(System.Action<Levee.Identity.LeveeStaffConnections!>? configure = null) -> Levee.Identity.LeveeThirdPartyClients!
+static Levee.Identity.LeveeStaffAccessExtensions.LeveeStaffAccess<TBuilder>(this TBuilder builder, params string![]! access) -> TBuilder
+Levee.Identity.ConsentState.Staff.get -> bool
+Levee.Identity.ConsentWord.Mutates.get -> bool
+Levee.Identity.ConsentWord.Selected.get -> bool
+const Levee.Identity.ConsentState.WordField = "levee_word" -> string!

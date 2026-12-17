@@ -1,1 +1,9 @@
 #nullable enable
+Levee.Caller.StaffDelegate = 7 -> Levee.Caller
+Levee.IStaffDelegatePrincipal
+Levee.IStaffDelegatePrincipal.Client.get -> string!
+Levee.LeveeDelegation
+static Levee.LeveeDelegation.Bound(Levee.Principal! principal, System.Security.Claims.ClaimsPrincipal! user) -> Levee.Principal!
+const Levee.LeveeErrors.StaffConnectionQueued = "staff.connection_queued" -> string!
+Levee.Consent.Staff.get -> bool
+Levee.Consent.Staff.init -> void

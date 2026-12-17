@@ -17,9 +17,9 @@ namespace Levee.Identity;
 /// A third-party client acting for a member who consented to it: asked on the consent page, the member's choice of partition
 /// and the words they hold there, kept as a permanent authorization, and issued as a delegate's token for one resource.
 /// </summary>
-internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resources, Dispatcher dispatcher, IOpenIddictApplicationManager applications,
+internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResources resources, Dispatcher dispatcher, IOpenIddictApplicationManager applications,
     IOpenIddictAuthorizationManager authorizations, IOpenIddictTokenManager tokens, UserManager<IdentityUser> users, IAntiforgery antiforgery,
-    Microsoft.Extensions.Options.IOptions<IdentityOptions> identity)
+    Microsoft.Extensions.Options.IOptions<IdentityOptions> identity, LeveeIdentityOptions options, OperationCatalog catalog, TimeProvider time)
 {
     /// <summary>
     /// An authorization request of a third-party client, from a member signed in here (<paramref name="user"/>, by
@@ -261,8 +261,7 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
 
     // The authorization request as the client sent it, without the consent's own fields or a prompt the sign-in answered.
     private static Dictionary<string, string> Original(HttpContext http) =>
-        (http.Request.HasFormContentType ? http.Request.Form.AsEnumerable() : http.Request.Query.AsEnumerable())
-            .Where(p => !ThirdParty.Answers(http, p.Key) && p.Key != Parameters.Prompt)
+        ThirdParty.ClientParameters(http, proof: true).Where(p => p.Key != Parameters.Prompt)
             .ToDictionary(p => p.Key, p => p.Value.ToString(), StringComparer.Ordinal);
 
     // The access words a request names, the protocol's scopes beside them taken out.
@@ -271,8 +270,12 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
     // The OpenID Connect scopes a request names, which the client is granted as it asked; offline_access is every delegate's.
     private static ImmutableArray<string> Asked(ImmutableArray<string> scopes) => [.. scopes.Where(s => s is Scopes.OpenId or Scopes.Profile).Distinct(StringComparer.Ordinal)];
 
-    private static bool Same(IReadOnlyDictionary<string, string> kept, IReadOnlyDictionary<string, string> posted) =>
-        kept.Count == posted.Count && kept.All(p => posted.TryGetValue(p.Key, out var value) && value == p.Value);
+    // The client's request as it was kept, against the one posted back: what the provider added to it is read from the row alone.
+    private static bool Same(IReadOnlyDictionary<string, string> kept, IReadOnlyDictionary<string, string> posted)
+    {
+        var client = kept.Where(p => !ThirdParty.ServerAdded.Contains(p.Key, StringComparer.Ordinal)).ToList();
+        return client.Count == posted.Count && client.All(p => posted.TryGetValue(p.Key, out var value) && value == p.Value);
+    }
 
     private static string? Text(ImmutableDictionary<string, JsonElement> properties, string name) =>
         properties.TryGetValue(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;

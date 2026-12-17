@@ -17,6 +17,13 @@ public sealed record StaffMember(string Subject, string SessionId) : Principal(S
     public override SubjectKind Kind => SubjectKind.Operator;
 }
 
+/// <summary>A third-party client the platform's staff connected: their words, and the client acting.</summary>
+[SignedIn(Caller.StaffDelegate)]
+public sealed record StaffConnection(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal
+{
+    public override SubjectKind Kind => SubjectKind.Operator;
+}
+
 /// <summary>
 /// A tenant's server, its client registered for one scope key (one mode of one tenant), or a key issued for one of its holders (a
 /// source, an agent), held to that holder there; none for the scope's own.

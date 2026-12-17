@@ -11,15 +11,16 @@ namespace Levee.Identity;
 /// <summary>
 /// What a token Levee issued is held to beyond its signature and lifetime, read as it's used: a guest's, that it's still a
 /// guest; a registered client's, that its row is live; one of a provider sign-in (<c>sid</c>), that it hasn't ended; a staff
-/// token under the platform's grant, that the grant is live. One
+/// token under the platform's grant, that the grant is live; a staff delegate's, its grant and its connection. One
 /// answer for every place a token is used (a request, a stream's recheck, introspection, a code's or refresh token's
 /// redemption), so no place holds a token to less than another.
 /// </summary>
-internal sealed class TokenHolds(GuestStore guests, RegisteredClientUnit registered, StaffUnit staff, SessionEnds sessions)
+internal sealed class TokenHolds(GuestStore guests, RegisteredClientUnit registered, StaffUnit staff, SessionEnds sessions, IServiceProvider services)
 {
     /// <summary>Whether anything holds <paramref name="token"/> beyond its signature, so a long-lived response asks again.</summary>
     public static bool Held(ClaimsPrincipal token) =>
         token.GetClaim(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Guest)
+        || ThirdParty.Staff(token)
         || token.GetClaim(RegisteredClientUnit.RegisteredProperty) is not null
         || token.GetClaim(StaffUnit.Claim) is not null
         || token.GetClaim(LeveeClaims.SessionId) is not null;
@@ -46,10 +47,16 @@ internal sealed class TokenHolds(GuestStore guests, RegisteredClientUnit registe
         {
             return "The sign-in this token was issued under has ended.";
         }
-        if (token.GetClaim(StaffUnit.Claim) is not null
+        // A staff delegate is held to its grant and its connection whatever else it carries: without either it holds nothing.
+        if ((token.GetClaim(StaffUnit.Claim) is not null || ThirdParty.Staff(token))
             && (subject is null || StaffUnit.HeldBy(token) is not { } grant || !await staff.LiveAsync(grant, subject, ct)))
         {
             return "The staff grant this token was issued under is revoked.";
+        }
+        if (ThirdParty.Staff(token) && (token.GetAuthorizationId() is not { } consent
+            || services.GetService<ThirdPartyStore>() is not { } store || !await store.ValidAsync(consent, ct)))
+        {
+            return "The connection this token was issued under was revoked.";
         }
         return null;
     }

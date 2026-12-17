@@ -112,6 +112,14 @@ internal sealed record Staff(string Subject, string SessionId) : Principal(Subje
 [SignedIn(Caller.Delegate)]
 internal sealed record ConnectedApp(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;
 
+// A third-party client (an MCP connector) the platform's staff connected: no membership and no tenant, the words they
+// selected, and the client; recorded as an operator, as they are.
+[SignedIn(Caller.StaffDelegate)]
+internal sealed record StaffConnection(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal
+{
+    public override SubjectKind Kind => SubjectKind.Operator;
+}
+
 // An organization's server: each project under it a call names, held there by the database, and the access words it was issued.
 [SignedIn(Caller.ParentClient)]
 internal sealed record OrganizationClient(string Subject, string ParentKey, IReadOnlySet<string> Access) : Principal(Subject), IParentScopedPrincipal, IAccessLimitedPrincipal;
@@ -1206,12 +1214,13 @@ public sealed record DecideSignIn(string Subject, string Client, bool Guest, boo
 internal sealed class DecideSignInHandler(IOperatorAccounts operators) : IOperationHandler<DecideSignIn, SignInAs>
 {
     // Admin is the platform's staff's alone (its grant, or the operators table), the portal its people's and guests', the
-    // partners' console only someone who belongs to a tenant or is invited to one, and a connector a member consents to acts
-    // for them as a member. What it reads is read at every token, so standing taken away ends a session at its next refresh.
+    // partners' console only someone who belongs to a tenant or is invited to one, and a connector acts for whoever connects it:
+    // staff under the platform's grant as staff, anyone else as a member. What it reads is read at every token, so standing taken
+    // away ends a session at its next refresh.
     public async Task<Result<SignInAs>> HandleAsync(DecideSignIn operation, OperationContext context, CancellationToken ct) =>
         (operation.Client, operation.Guest, operation.Granted || await operators.HoldsAsync(operation.Subject, ct)) switch
         {
-            (_, false, _) when operation.ThirdParty => SignInAs.Person,
+            (_, false, _) when operation.ThirdParty => operation.Granted ? SignInAs.Staff : SignInAs.Person,
             ("admin", false, true) => SignInAs.Staff,
             ("portal", false, false) => SignInAs.Person,
             ("portal", true, _) => SignInAs.Guest,
@@ -1253,10 +1262,12 @@ decision needs into its operation, `Belongs: attempt.Memberships.Count > 0 || at
   and past that token's expiry keeps the session still, refusing the request (`session.unavailable`) until it's answered.
 
 A person is admitted as `SignInAs.Person` or `SignInAs.Staff`, a guest only as `SignInAs.Guest`, and anything else is a
-refusal, the default (`Refused`) included. A member consenting to a third-party client (`attempt.ThirdParty`, its client
-id a metadata document's or a registration's, never one the app lists ahead) is admitted only as `SignInAs.Person`: the
-delegate holds no more than their memberships, so staff consent to nothing, and a refusal at a refresh revokes the consent. Undeclared, every account signs in as a person, every guest as a guest, and no
-one as staff. The operation is never `[Cached]`: an answer kept would outlive the standing it read. The provider keeps
+refusal, the default (`Refused`) included. Someone connecting a third-party client (`attempt.ThirdParty`, its client id a
+metadata document's or a registration's, never one the app lists ahead) is admitted as `SignInAs.Person`, a member's
+delegate holding no more than their memberships, or, where the Host takes staff's connections, as `SignInAs.Staff` under
+the platform's grant ([Staff through any MCP client](#staff-through-any-mcp-client)); any other answer, or `Staff` with no
+grant, refuses it, and at a refresh revokes the consent. Undeclared, every account signs in as a person, every guest as a
+guest, and no one as staff. The operation is never `[Cached]`: an answer kept would outlive the standing it read. The provider keeps
 what the decision is asked with (how the sign-in was proved, the login's claims) in its cookie and in the code and the
 refresh token, never in a token a client or a resource server reads; a provider's claims past 2 KB refuse that sign-in,
 with the fix in the log (keep fewer, on the provider's `ClaimActions`).
@@ -2228,8 +2239,8 @@ authorization specification](https://modelcontextprotocol.io/specification/2026-
 opt-in, and an app that takes none has no consent page, no metadata route and no client but the Tool's. Taking them is
 four pieces, each where the app already composes that part:
 
-- **The Host's options:** `o.Issuer`, the Host's public origin, and `o.ThirdPartyClients()` on `AddLeveeIdentity`. With no
-  https issuer the Host doesn't start.
+- **The Host's options:** `o.ThirdPartyClients()` on `AddLeveeIdentity`, and the Host's public origin as its issuer: the
+  `Identity:Issuer` setting, read where `o.Issuer` isn't set. With no https issuer the Host doesn't start.
 - **The resource:** a mark on each endpoint a client may be issued a token for, `.LeveeResource(name, words)`, in the Host.
   A word it's marked for that no operation declares, or no line describes, doesn't start; a Host that marks none starts,
   and issues no third-party client a token.
@@ -2245,12 +2256,8 @@ no client's metadata document is fetched from this machine. Where the Host compo
 <!-- snippet: third-party-clients -->
 ```csharp
 // Third-party clients (an MCP connector) a member lets act for them: every URL they're told is the Host's public https
-// origin (Identity:Issuer; in Development, its https launch URL).
-public static LeveeIdentityOptions TakeConnectors(this LeveeIdentityOptions o, WebApplicationBuilder builder)
-{
-    o.Issuer = builder.Configuration["Identity:Issuer"] is { Length: > 0 } issuer ? new Uri(issuer) : null;
-    return o.ThirdPartyClients();
-}
+// origin, Identity:Issuer (in Development, its https launch URL).
+public static LeveeIdentityOptions TakeConnectors(this LeveeIdentityOptions o) => o.ThirdPartyClients();
 ```
 <!-- end-snippet -->
 
@@ -2268,8 +2275,9 @@ builder.Services.AddMcpServer().WithHttpTransport()
 
 <!-- snippet: mcp-http-resource -->
 ```csharp
-// A resource third-party clients may be consented to, for what a member may do: its metadata served, a token for it taken here alone.
-app.MapMcp("/mcp").LeveeResource("Examples", "member");
+// A resource third-party clients may be consented to, for what a member may do, and what staff may connect a client for: its
+// metadata served, a token for it taken here alone.
+app.MapMcp("/mcp").LeveeResource("Examples", "member").LeveeStaffAccess("platform-admin");
 ```
 <!-- end-snippet -->
 
@@ -2377,12 +2385,9 @@ the system (`levee.identity`), for each partition the member belongs to as the p
 <!-- snippet: third-party-clients-named -->
 ```csharp
 // As above, each tenant named by the app's own read where a member picks one, and in Development a connector's
-// metadata document served from this machine.
-public static LeveeIdentityOptions TakeNamedConnectors(this LeveeIdentityOptions o, WebApplicationBuilder builder)
-{
-    o.Issuer = builder.Configuration["Identity:Issuer"] is { Length: > 0 } issuer ? new Uri(issuer) : null;
-    return o.ThirdPartyClients(t => t.PartitionNames(tenant => new NameTenant(tenant)), localhost: builder.Environment.IsDevelopment());
-}
+// metadata document served from this machine; and the platform's staff connecting clients of their own (TakeStaffConnections).
+public static LeveeIdentityOptions TakeNamedConnectors(this LeveeIdentityOptions o, WebApplicationBuilder builder) =>
+    o.ThirdPartyClients(t => t.PartitionNames(tenant => new NameTenant(tenant)).TakeStaffConnections(), localhost: builder.Environment.IsDevelopment());
 ```
 <!-- end-snippet -->
 
@@ -2404,6 +2409,66 @@ for a partition the member has left, which is never asked; whatever is shown, th
 **Held:** a naming read that isn't an internal read in the partition it names doesn't start
 ([startup checks](reference/startup-checks.md#security)), and one made for another partition is never sent. **You decide:**
 whether to name partitions, and what a partition is called.
+
+### Staff through any MCP client
+
+The platform's own staff connect a client too, any client a member could (Claude's or ChatGPT's connector, a CLI), for
+the platform's work: a connection of theirs is a staff delegate, `Caller.StaffDelegate`, beside the member's. It's opt-in,
+on top of third-party clients and of staff the platform grants ([Staff granted by the platform](#staff-granted-by-the-platform)):
+`t.Staff()` where the Host takes third-party clients, `.LeveeStaffAccess(words)` on the resource beside its mark, the
+app's `[SignedIn(Caller.StaffDelegate)]` record, and its decision answering `SignInAs.Staff` for a third-party client:
+
+<!-- snippet: staff-connections -->
+```csharp
+// The platform's staff connecting a client of their own (any MCP client), for the words the resource offers staff: each
+// connection begun by a sign-in of its own, under their staff grant. An hour and no refresh unless set otherwise, as here
+// a working day's, kept going by refresh tokens.
+public static LeveeThirdPartyClients TakeStaffConnections(this LeveeThirdPartyClients t) =>
+    t.Staff(s => s.Refreshes(TimeSpan.FromHours(8)));
+```
+<!-- end-snippet -->
+
+The resource offers staff its words beside its mark, as the MCP server's mark above does (`.LeveeStaffAccess("platform-admin")`).
+
+- **The connection begins with a sign-in of its own.** Whatever the client asks (no `prompt=login`, no `max_age`), staff
+  are signed in on the provider's pages for that very request, as their account signs in (its second factor included),
+  and the request goes on only for that sign-in of that browser: a cookie from before, another tab's sign-in since, even
+  their own, or a proof made for another request, asks again. The app's decision is asked as for any client, and only
+  `SignInAs.Staff` under the platform's grant connects them; `Staff` from a table of the app's own connects nothing, since
+  nothing could hold the connection to it as it's used.
+- **They select its words.** The consent page names the client, its host and where it returns, how it became known and
+  that who runs it hasn't been verified, and offers the words the client asked for of those the resource offers staff,
+  each a checkbox: a word only reads selected, a word any write declares never selected for them, to be ticked by hand.
+  A client that asks for none is offered the reads alone. What's ticked is all it's granted, in no partition.
+- **How long it lasts is the app's.** A connection ends at a deadline counted from its sign-in, however it's used:
+  `s.Duration`, an hour by default, with no refresh token; `s.Refreshes(lasting)` issues one, keeping the connection
+  going to `lasting` from the sign-in, never past it, each access token `s.Duration` at most. Both are bound to the
+  connection as it's granted, so the app shortening them or turning refresh off since ends what outlives the new terms,
+  and lengthening them extends nothing already issued.
+- **The token:** the app's record, `(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject),
+  IStaffDelegatePrincipal` with `Kind => SubjectKind.Operator`: no membership and no scope, granted by the access policy as
+  staff are, within the words selected (`access.not_granted`, and an MCP tool it lacks is 403 `insufficient_scope`). It's
+  held as each token is used, on the Host, a stream's recheck and its code's and refresh token's redemption alike, to the
+  platform's grant it was issued under (a grant revoked, or another matched since, ends it) and to the connection, revoked
+  on Connected apps (listed "as staff") or by the grant. No other server is told of it at introspection. The audit names
+  the staff member, as an operator, and the client; a read through it is observed with the client too, the operation's
+  span's `levee.client` ([telemetry](telemetry.md#operation-spans)).
+- **Its work runs as it's asked.** A staff delegate queues nothing of its own: a job enqueued, or a process started, as
+  it is refused (`staff.connection_queued`), the write rolled back, since queued work would run later, in a worker, where
+  neither its consent nor its grant is read. The same write sent from the staff's own session queues as before, and what
+  Levee's own modules queue as the platform (an invitation's email) runs as the platform, whatever becomes of the
+  connection that sent the write.
+
+**Held:** a Host taking staff's connections whose mapping can make no staff delegate's record doesn't build
+([LEVEE180](rules.md#levee180-third-party-clients-act-as-a-record-the-app-marks)), nor a record of the wrong shape
+([LEVEE044](rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)); staff words on a
+Host taking no staff connections, staff connections with no platform staff (`o.Staff()`), or staff words on an endpoint that
+isn't a resource don't start ([startup checks](reference/startup-checks.md#security)); a Duration or a refresh's lasting
+beyond what a connection may last is refused as it's set. **You decide:** whether staff connect clients, the words a
+resource offers them, which of your staff your decision admits, and how long a connection lasts and whether it refreshes.
+
+**Rolling it out:** every Host that validates or introspects tokens, and every queue worker, runs 0.18 before any Host
+takes staff's connections (`t.Staff()`): an earlier Host doesn't hold a staff delegate's token to its connection.
 
 ### An access word's line
 
@@ -2463,7 +2528,8 @@ used (below):
   expires (`AccessTokenLifetime`, 15 minutes by default): the lever for a faster cut-off is a shorter lifetime, or ending
   its sign-in. Client credentials
   issue no refresh token, so a server's access is its access token's lifetime at most once it's removed.
-- **A delegate's token** is read against its consent as it's used, so a consent revoked ends it at once.
+- **A delegate's token** is read against its consent as it's used, so a consent revoked ends it at once; a staff
+  delegate's against its connection and its staff grant alike.
 - **A guest's token** is read against its guest as it's used: once the guest is merged away, a token still
   claiming it's a guest is refused at once, so the partition it handed over takes no more of its writes.
 - **A sign-in ended** (its web revoked it, or its person signed out) is read as each token carrying its `sid` is used, so

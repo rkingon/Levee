@@ -12,10 +12,13 @@ public sealed class LeveeIdentityOptions
     public TimeSpan RefreshTokenLifetime { get; set; } = TimeSpan.FromDays(14);
 
     /// <summary>
-    /// The issuer tokens name, the provider's address under its mount (<c>https://example.com/auth/</c>); null takes the
-    /// Host's own address, as each request reaches it.
+    /// The issuer tokens name, the provider's address under its mount (<c>https://example.com/auth/</c>). Left unset, it's the
+    /// <c>Identity:Issuer</c> setting; with neither, the Host's own address, as each request reaches it.
     /// </summary>
     public Uri? Issuer { get; set; }
+
+    /// <summary>The setting read for <see cref="Issuer"/> where the app sets none.</summary>
+    internal const string IssuerSetting = "Identity:Issuer";
 
     /// <summary>Where each of the provider's endpoints and pages is.</summary>
     public LeveeIdentityPaths Paths { get; } = new();

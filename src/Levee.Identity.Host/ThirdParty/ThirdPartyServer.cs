@@ -160,7 +160,7 @@ internal sealed class ResourceChallenge(ThirdPartyResources resources) : IOpenId
     }
 }
 
-/// <summary>A delegate's token is honored while its consent is, read from its row as it's used: a consent revoked ends it at once.</summary>
+/// <summary>A delegate's token, a member's or staff's, is honored while its consent is, read from its row as it's used: a consent revoked ends it at once.</summary>
 internal sealed class DelegateConsents(ThirdPartyStore store) : IOpenIddictValidationHandler<OpenIddictValidationEvents.ProcessAuthenticationContext>
 {
     public static OpenIddictValidationHandlerDescriptor Descriptor { get; } = OpenIddictValidationHandlerDescriptor
@@ -172,7 +172,7 @@ internal sealed class DelegateConsents(ThirdPartyStore store) : IOpenIddictValid
 
     public async ValueTask HandleAsync(OpenIddictValidationEvents.ProcessAuthenticationContext context)
     {
-        if (context.IsRejected || context.AccessTokenPrincipal is not { } principal || principal.GetClaim(LeveeClaims.Caller) != LeveeClaims.Of(Caller.Delegate))
+        if (context.IsRejected || context.AccessTokenPrincipal is not { } principal || !ThirdParty.Delegated(principal))
         {
             return;
         }
@@ -220,17 +220,32 @@ internal sealed class ThirdPartyAtStart(LeveeIdentityOptions options, IServicePr
                 d => !d.Platform && !d.Unscoped && !d.CallerScoped && d.Effects == Effects.Read, typeof(string));
         }
         var dispatcher = services.GetService<Dispatcher>();
-        foreach (var resource in services.GetRequiredService<ThirdPartyResources>().All)
+        var all = services.GetRequiredService<ThirdPartyResources>().All;
+        foreach (var resource in all)
         {
-            if (resource.Mark.Access.FirstOrDefault(w => dispatcher?.Declares(w) != true) is { } unknown)
+            if (resource.Offered.FirstOrDefault(w => dispatcher?.Declares(w) != true) is { } unknown)
             {
                 throw new InvalidOperationException(ThirdPartyChecks.UnknownWord.Format(resource.Mark.Name, unknown));
             }
             // The line is all the consent page says of a word: an operation's summary says what the code does, and an internal one's is shown to no one.
-            if (resource.Mark.Access.FirstOrDefault(w => dispatcher?.Line(w) is null) is { } undescribed)
+            if (resource.Offered.FirstOrDefault(w => dispatcher?.Line(w) is null) is { } undescribed)
             {
                 throw new InvalidOperationException(ThirdPartyChecks.UndescribedWord.Format(resource.Mark.Name, undescribed));
             }
+        }
+        if (options.ThirdParty?.StaffConnections is null && all.FirstOrDefault(r => r.Staff.Length > 0) is { } offering)
+        {
+            throw new InvalidOperationException(ThirdPartyChecks.StaffUntaken.Format(offering.Mark.Name));
+        }
+        // A connection is held to the platform's staff grant as it's used: staff an app decides from a table of its own hold none.
+        if (options.ThirdParty?.StaffConnections is not null && services.GetService<StaffOptions>() is not { Declared: true })
+        {
+            throw new InvalidOperationException(ThirdPartyChecks.StaffUngranted.Format());
+        }
+        if (services.GetService<EndpointDataSource>()?.Endpoints
+            .FirstOrDefault(e => e.Metadata.GetMetadata<StaffAccessMark>() is not null && e.Metadata.GetMetadata<ResourceMark>() is null) is { } unmarked)
+        {
+            throw new InvalidOperationException(ThirdPartyChecks.StaffAccessUnmarked.Format(unmarked.DisplayName ?? "An endpoint"));
         }
         return Task.CompletedTask;
     }
@@ -255,6 +270,8 @@ internal sealed class ResourcesUntaken(EndpointDataSource endpoints) : IHostedLi
     public Task StartedAsync(CancellationToken cancellationToken) =>
         endpoints.Endpoints.FirstOrDefault(e => e.Metadata.GetMetadata<ResourceMark>() is not null) is { } marked
             ? throw new InvalidOperationException(ThirdPartyChecks.Untaken.Format(marked.Metadata.GetMetadata<ResourceMark>()!.Name))
+            : endpoints.Endpoints.FirstOrDefault(e => e.Metadata.GetMetadata<StaffAccessMark>() is not null) is { } staff
+            ? throw new InvalidOperationException(ThirdPartyChecks.StaffAccessUnmarked.Format(staff.DisplayName ?? "An endpoint"))
             : Task.CompletedTask;
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
@@ -264,8 +281,8 @@ internal static class ThirdPartyChecks
 {
     public static readonly StartupCheck IssuerUnset = new("Security",
         "AddLeveeIdentity takes third-party clients and its issuer isn't an https address with no query, so the URLs it tells them (its discovery, a resource's metadata, the "
-        + "resource a token is for) would be whatever host a request names. Fix: set the issuer to the Host's public address, under the path a proxy mounts it at if it does, "
-        + "AddLeveeIdentity(configuration, environment, o => {{ o.Issuer = new Uri(\"https://<your-host>/<your-mount>/\"); o.ThirdPartyClients(); }}).");
+        + "resource a token is for) would be whatever host a request names. Fix: set Identity:Issuer to the Host's public https address, under the path a proxy mounts it at if it does "
+        + "(\"Identity\": {{ \"Issuer\": \"https://<your-host>/<your-mount>/\" }}), or o.Issuer where AddLeveeIdentity composes.");
 
     public static readonly StartupCheck LocalhostOutsideDevelopment = new("Security",
         "AddLeveeIdentity fetches third-party clients' metadata documents from this machine (ThirdPartyClients(localhost: true)), and the environment is {0}, "
@@ -280,6 +297,18 @@ internal static class ThirdPartyChecks
         "The resource {0} offers '{1}', and no [assembly: AccessWord] describes it, so a member asked to let a client do it would be shown the word "
         + "and nothing a person reads. Fix: describe it once, in the project whose own operations declare it, "
         + "[assembly: AccessWord(\"{1}\", \"<YourLine>\")], a line saying what they let an app do (LEVEE154).");
+
+    public static readonly StartupCheck StaffUntaken = new("Security",
+        "The resource {0} offers staff access words (.LeveeStaffAccess), and AddLeveeIdentity takes no connections of staff's, so no staff member could connect a client to it. "
+        + "Fix: take them where sign-in composes, o.ThirdPartyClients(t => t.Staff()), or take .LeveeStaffAccess off.");
+
+    public static readonly StartupCheck StaffUngranted = new("Security",
+        "AddLeveeIdentity takes connections of staff's (t.Staff()), and the app doesn't declare that Levee keeps the platform's staff, so no grant could hold a connection "
+        + "as it's used. Fix: declare staff where the app composes, AddLevee(o => o.Staff()), and grant them in the platform's write (IStaff.GrantAsync).");
+
+    public static readonly StartupCheck StaffAccessUnmarked = new("Security",
+        "{0} offers staff access words (.LeveeStaffAccess) and isn't a resource, so no client could be issued a token for it. "
+        + "Fix: mark it a resource first, .LeveeResource(\"<YourName>\", \"<your.access>\").LeveeStaffAccess(\"<your.staff.access>\").");
 
     public static readonly StartupCheck Untaken = new("Security",
         "The resource {0} is marked (.LeveeResource), and AddLeveeIdentity takes no third-party clients, so no client could be issued a token for it. "

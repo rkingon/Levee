@@ -824,6 +824,22 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public async Task Staff_connections_with_no_staff_delegates_record_are_told_the_record_that_makes_their_Host_build_clean()
+    {
+        const string Host = GuestRecordTests.Maps + "\n" + MappingRuleTests.TakesStaff;
+        const string Records = GuestRecordTests.Person + "\n" + MappingRuleTests.Connected;
+        var refused = await MappingRuleTests.ConsumerAsync("Host", Host, await MappingRuleTests.PartAsync("Composition", Records, "App.Composition"));
+
+        var record = Pasted(Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE180")),
+            @"in App\.Composition, beside the app's other \[SignedIn\] records, (?<code>\[SignedIn\(Caller\.StaffDelegate\)\] internal sealed record <YourStaffConnection>"
+            + @"\(string Subject, string Client, IReadOnlySet<string> Access\) : Principal\(Subject\), IStaffDelegatePrincipal \{ public override SubjectKind Kind => SubjectKind\.Operator; \})",
+            ("<YourStaffConnection>", "StaffConnection"));
+        var output = await MappingRuleTests.ConsumerAsync("Host", Host, await MappingRuleTests.PartAsync("Composition", Records + "\n" + record, "App.Composition"));
+
+        Assert.Empty(output.Errors);
+    }
+
+    [Fact]
     public async Task An_unmarked_delegates_record_is_told_the_mark_that_makes_its_Host_build_clean()
     {
         const string Host = GuestRecordTests.Maps + "\n" + MappingRuleTests.TakesClients;

@@ -424,6 +424,19 @@ public sealed partial class IdentityHostTests
         Assert.Throws<ArgumentException>(() => SignInMethodsOf(m => m.EmailVouchedBy("Test", Vouched).EmailVouchedBy("Test", Vouched)));
     }
 
+    [Fact]
+    public async Task A_scheme_added_where_no_external_logins_are_declared_refuses_the_Hosts_start()
+    {
+        var db = await DatabaseAsync();
+
+        var refused = await Record.ExceptionAsync(() => HostAsync(db, m => Codes(m), services: TestProviderAdded));
+        await using var declared = await HostAsync(db, m => Codes(m.ExternalLogins()), services: TestProviderAdded);
+
+        Assert.StartsWith("The Host adds the external sign-in scheme Test and AddLeveeIdentity declares no external logins",
+            Assert.IsType<InvalidOperationException>(refused).Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: declare them where sign-in composes", refused.Message, StringComparison.Ordinal);
+    }
+
     private static SignInMethods SignInMethodsOf(Action<SignInMethods> declare)
     {
         var options = new LeveeIdentityOptions();
