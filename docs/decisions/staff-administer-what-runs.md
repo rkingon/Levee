@@ -1,7 +1,7 @@
 ---
 status: built
 release: next
-from: the owner
+from: the maintainer
 ---
 
 # Staff administer what runs
