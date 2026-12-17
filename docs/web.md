@@ -1143,8 +1143,8 @@ does: its first paint is the list, rendered with the page, and the stream pushes
   `<HxFeed Html="@event">`. Every item is sent, those it opens with too: the feed shows only what the stream sends.
 - **One stream per page,** which every live element on it shares; a page that opens more is said in the console in
   development.
-- **Opening as the web stops,** it's answered `503` (`operation.cancelled`), as the platform answers a stream opening
-  as it stops, and the browser opens it again on another replica.
+- **Opening as the web stops,** it's answered `503`, as the platform answers a stream opening as it stops, and the
+  browser opens it again.
 - **Ended for a reason that may pass** (the platform out of reach), the browser opens it again after
   `LeveeWebOptions.LiveRetry`, and the page is brought up to date once it follows, since what changed meanwhile isn't
   known: a push, or a signal.

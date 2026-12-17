@@ -497,12 +497,15 @@ public sealed class HttpTests : IAsyncDisposable
         using var ending = CancellationTokenSource.CreateLinkedTokenSource(aborted.Token);
         var http = new DefaultHttpContext { RequestServices = new ServiceCollection().AddLogging().BuildServiceProvider() };
         http.Response.Body = new MemoryStream();
+        // What the app set before the stream (a request's id) is kept, whatever answers.
+        http.Response.Headers["X-Request-Id"] = "r1";
         await (clientGone ? aborted : ending).CancelAsync();
 
         await new LeveeEndpointRouteBuilderExtensions.Streamed(new Throwing(ending.Token), aborted.Token, ending.Token).ExecuteAsync(http);
 
         Assert.Equal(status, http.Response.StatusCode);
         Assert.Equal(clientGone ? 0 : 1, http.Response.Body.Length > 0 ? 1 : 0);
+        Assert.Equal("r1", http.Response.Headers["X-Request-Id"]);
     }
 
     /// <summary>A stream's write, cancelled as its writer's is.</summary>
@@ -515,7 +518,6 @@ public sealed class HttpTests : IAsyncDisposable
         }
     }
 
-    /// <summary>Allows the stream, stopping the host as it does.</summary>
     private sealed class StoppingAccess : IAccessPolicy
     {
         public Action? Stop { get; set; }

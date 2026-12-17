@@ -137,8 +137,9 @@ internal sealed class PostNoteHandler(INotes notes, IJobs jobs, IChangeSignals s
   listening connection comes back (what committed meanwhile wasn't heard), and a watcher that fell behind gets one before
   the next signal it reads (it kept the newest 1,024 and lost the older ones).
 - **One listening connection per process,** Levee's: an app opens none of its own (LEVEE018) and names Levee's channel in
-  no SQL (LEVEE022). It waits a second at a time, so a Host stops within one; where its connection sets `KeepAlive`, it
-  keeps the connection alive itself at that interval, and what commits meanwhile is still heard.
+  no SQL (LEVEE022). It waits for a notification a second at a time, so a stop never waits on it for longer; where its
+  connection sets `KeepAlive`, it keeps the connection alive itself at that interval, and what commits meanwhile is still
+  heard.
 
 **Held:** a signal raised outside an operation, by one declaring no write, into another scope by an operation that isn't a platform one,
 or by a platform one naming none, and a watch outside a subscription's handler, are thrown

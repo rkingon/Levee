@@ -354,6 +354,7 @@ public sealed class FragmentSignInTests : IAsyncDisposable
         Assert.Equal(HttpStatusCode.Unauthorized, first.StatusCode);
         Assert.Equal("true", first.Headers.GetValues("HX-Refresh").Single());
         Assert.Contains("path=/app;", reloaded, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("max-age=10", reloaded, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(HttpStatusCode.Unauthorized, again.StatusCode);
         Assert.False(again.Headers.Contains("HX-Refresh"));
         Assert.False(again.Headers.Contains("HX-Redirect"));

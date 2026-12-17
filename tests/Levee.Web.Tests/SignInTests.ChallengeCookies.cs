@@ -1,4 +1,8 @@
 using System.Net;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Net.Http.Headers;
@@ -95,5 +99,21 @@ public sealed partial class SignInTests
         Assert.Single(Asked, a => a.Contains("code=first", StringComparison.Ordinal));
         Assert.DoesNotContain(logs.Entries, e => e.Category.StartsWith("Microsoft.AspNetCore.Authentication", StringComparison.Ordinal)
             && e.Message.Contains("RemoteAuthentication", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_challenge_answered_here_takes_back_its_own_pair_alone_and_keeps_the_apps_cookies_however_named()
+    {
+        await WebAsync(map: web => web.MapGet("/account/prefs", (HttpContext http) =>
+        {
+            // The app's own, named as a correlation cookie's prefix is.
+            http.Response.Cookies.Append(".AspNetCore.Correlation.prefs", "dark");
+            return Results.Challenge(new AuthenticationProperties { RedirectUri = "/paid" }, [OpenIdConnectDefaults.AuthenticationScheme]);
+        }));
+
+        using var step = await SendAsync("/account/prefs", cookie: null, browser: null);
+
+        Assert.Equal(HttpStatusCode.OK, step.StatusCode);
+        Assert.Equal([".AspNetCore.Correlation.prefs"], ChallengeCookies(step));
     }
 }

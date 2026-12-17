@@ -99,9 +99,14 @@ public static partial class LeveeResults
             {
                 response.HxRedirect($"{httpContext.Request.PathBase}{LeveeSignIn.SignInPathOf(httpContext.RequestServices)}?returnUrl={Uri.EscapeDataString(SessionGuard.Page(httpContext.Request))}");
             }
-            else if (error.Kind == ErrorKind.Unauthenticated)
+            // Signed in, the reload is bounded: refused again as it loads, the platform refuses what the web forwards.
+            else if (error.Kind == ErrorKind.Unauthenticated && httpContext.User.SignedIn())
             {
                 Reload(httpContext);
+            }
+            else if (error.Kind == ErrorKind.Unauthenticated)
+            {
+                response.HxRefresh();
             }
             response.ContentType = "application/problem+json";
             await JsonSerializer.SerializeAsync(response.Body, problem, LeveeJson.Options, httpContext.RequestAborted);
