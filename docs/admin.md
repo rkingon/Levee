@@ -135,7 +135,7 @@ does.
 - **The staff's alone.** Each operation is a module's own (its handler the module's, registered as its package declares), and
   the dispatcher runs it only for the app's staff record or a staff person's connection, whatever the policy grants
   (`access.staff_only`), unless the app opens one with `o.BeyondStaff<TOperation>()`. An app's own operation or word can't
-  take a `levee.` name ([LEVEE261](rules.md)).
+  take a `levee.` name ([LEVEE261](rules.md#levee261-levees-own-operations-are-named-for-levee)).
 - **A person approves what can't be taken back**, each call by its whole input (`approval.required`).
 - **A connection's words are its ceiling.** A staff person's connection runs only the words they consented to, and grants,
   invites or founds no role, and asks for no credential, beyond them (`access.beyond_issuer`).
