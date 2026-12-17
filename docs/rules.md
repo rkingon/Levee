@@ -4665,7 +4665,9 @@ begin binding its form was checked against the bearer scheme's no one), a form p
 begin acts for (its token then held for no one), and a return address built by hand from the path base. One call now
 maps all three: `MapLeveeConsent<TPage>(path, begin, callback, finish)` in a web, the session's scheme and mapper after it
 in a Host. `LeveeConsent.Begin` and the callback-only `MapLeveeConsent` are gone, so a call to either no longer binds;
-the compiler says only that (CS0103, CS1501), and this rule names the shape it moved to.
+the compiler says only that (CS0103, CS1501), and this rule names the shape it moved to, as the project's package takes
+it: a web's (Levee.Web), or a Host's (Levee.AspNetCore) with `LeveeIdentitySession.Scheme, LeveeSignIn.Principal` where
+it serves Levee.Identity, else its own session cookie's scheme and mapper; each, where a project references both.
 
 Wrong: 0.17's three pieces.
 
