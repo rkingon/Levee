@@ -119,7 +119,7 @@ public sealed class ToolTests
         Assert.Equal(true, unmigrated);
         Assert.Equal(1L, readOn);
         Assert.Equal(1, settled);
-        Assert.Equal((before.App + ",20261213120000_CredentialLeads,20261214120000_LeveeModules,20261214130000_ConsentAttempts",
+        Assert.Equal((before.App + ",20261213120000_CredentialLeads,20261214120000_LeveeModules,20261214130000_ConsentAttempts,20261216000000_ReadOncePolicies",
             before.Identity + ",20261216000000_WebSessions,20261217000000_GuestMoves,20261218000000_ClientHeld", before.Server), upgraded);
         Assert.Equal(upgraded, await HistoriesAsync(owner));
         Assert.Equal(1L, await NotesAsync(app));
@@ -270,5 +270,81 @@ public sealed class ToolTests
         await using var read = await state.ExecuteReaderAsync(Ct);
         Assert.True(await read.ReadAsync(Ct));
         Assert.Equal((1L, true, true, true), (read.GetInt64(0), read.GetBoolean(1), read.GetBoolean(2), read.GetBoolean(3)));
+    }
+
+    /// <summary>Every policy of Levee's on the app's tables, by name, and how many of them read each call once a statement and how many still once a row.</summary>
+    private const string PolicyForms = """
+        select count(*) || '|' || count(*) filter (where pg_get_expr(p.polqual, p.polrelid) like '%( SELECT levee_%'
+            and coalesce(pg_get_expr(p.polwithcheck, p.polrelid), '( SELECT levee_') like '%( SELECT levee_%')
+          || '|' || count(*) filter (where (select o.o_using from levee_policy_read_once(p.oid) o) is not null)
+        from pg_policy p join pg_class c on c.oid = p.polrelid
+        where c.relname not like 'levee\_%' and p.polname in ('levee_scope', 'levee_partition_read', 'levee_partition_write', 'levee_parent_read',
+          'levee_parent_write', 'levee_shared_write', 'levee_platform_only', 'levee_holder')
+        """;
+
+    /// <summary>
+    /// The Tool run twice, as two deploys: on a fresh database, then on one whose policies are put back as 0.17.2 wrote them and
+    /// whose release migration is undone, as a 0.17.2 installation is before its first 0.18 deploy. Each time, every policy of
+    /// Levee's on the app's tables reads each call once a statement, none once a row, and a tenant reads its own notes alone.
+    /// </summary>
+    [Fact]
+    public async Task The_tool_run_twice_leaves_every_policy_reading_each_call_once_a_statement_fresh_and_upgraded()
+    {
+        await using var container = new Testcontainers.PostgreSql.PostgreSqlBuilder(Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine").Build();
+        await container.StartAsync(Ct);
+        var owner = container.GetConnectionString();
+        await using (var connection = new NpgsqlConnection(owner))
+        {
+            await connection.OpenAsync(Ct);
+            await using var roles = new NpgsqlCommand("create role app login password 'app' nosuperuser nobypassrls; create role jobs login password 'jobs' nosuperuser nobypassrls;", connection);
+            await roles.ExecuteNonQueryAsync(Ct);
+        }
+        async Task<object?> ScalarAsync(string connectionString, string sql)
+        {
+            await using var connection = new NpgsqlConnection(connectionString);
+            await connection.OpenAsync(Ct);
+            await using var command = new NpgsqlCommand(sql, connection);
+            return await command.ExecuteScalarAsync(Ct);
+        }
+        var app = new NpgsqlConnectionStringBuilder(owner) { Username = "app", Password = "app" }.ConnectionString;
+        async Task DeployTwiceAsync()
+        {
+            await using var source = Owner(owner);
+            await OwnerWork.RunAsync(source, "app", "jobs", "identity", null, null, null, [], Ct);
+            await OwnerWork.RunAsync(source, "app", "jobs", "identity", null, null, null, [], Ct);
+        }
+
+        await DeployTwiceAsync();
+        await ScalarAsync(owner, """
+            select set_config('levee.platform', 'on', false);
+            insert into notes values (gen_random_uuid(), 'acme', 'kept', now()), (gen_random_uuid(), 'globex', 'kept', now());
+            """);
+        var fresh = ((string)(await ScalarAsync(owner, PolicyForms))!).Split('|');
+        // As 0.17.2 wrote each: every call of Levee's evaluated again for each row, its parent's alone in a subquery.
+        await ScalarAsync(owner, """
+            do $$
+            declare p record;
+            declare v_using text;
+            begin
+              for p in select c.oid::regclass as relation, p.polname, pg_get_expr(p.polqual, p.polrelid) as qual, p.polwithcheck is not null as checked
+                       from pg_policy p join pg_class c on c.oid = p.polrelid
+                       where c.relname not like 'levee\_%' and pg_get_expr(p.polqual, p.polrelid) like '%( SELECT levee_%' loop
+                v_using := replace(replace(replace(p.qual, '( SELECT levee_platform() AS levee_platform)', 'levee_platform()'),
+                  '( SELECT levee_holders_any() AS levee_holders_any)', 'levee_holders_any()'),
+                  '( SELECT NULLIF(levee_parent(), ''::text) AS "nullif")', 'NULLIF(( SELECT levee_parent() AS levee_parent), ''::text)');
+                v_using := regexp_replace(v_using, '\( SELECT (NULLIF\([^"]*\)) AS "nullif"\)', '\1', 'g');
+                execute format('alter policy %I on %s using (%s)', p.polname, p.relation, v_using) || case when p.checked then format(' with check (%s)', v_using) else '' end;
+              end loop;
+            end $$;
+            delete from "__EFMigrationsHistory" where "MigrationId" = '20261216000000_ReadOncePolicies';
+            """);
+        var before = ((string)(await ScalarAsync(owner, PolicyForms))!).Split('|');
+        await DeployTwiceAsync();
+
+        Assert.True(int.Parse(fresh[0], System.Globalization.CultureInfo.InvariantCulture) > 0);
+        Assert.Equal(new[] { fresh[0], fresh[0], "0" }, fresh);
+        Assert.Equal(new[] { fresh[0], "0", fresh[0] }, before);
+        Assert.Equal(string.Join('|', fresh), await ScalarAsync(owner, PolicyForms));
+        Assert.Equal(1L, await ScalarAsync(app, "begin; select set_config('levee.scope', 'acme', true); select count(*) from notes;"));
     }
 }

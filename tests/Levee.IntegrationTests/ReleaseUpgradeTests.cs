@@ -38,6 +38,7 @@ public sealed partial class ReleaseUpgradeTests(OwnPostgresFixture postgres) : I
     [InlineData("0.16.0")]
     [InlineData("0.17.0")]
     [InlineData("0.17.1")]
+    [InlineData("0.17.2")]
     public async Task An_installation_of_the_release_before_upgraded_twice_and_granted_is_what_this_release_installs(string release)
     {
         // Composing Levee's invitations and API access, as every release before had them, so their tables and functions are on both
@@ -485,6 +486,8 @@ public sealed partial class ReleaseUpgradeTests(OwnPostgresFixture postgres) : I
             await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct),
             await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
         var app = new NpgsqlConnectionStringBuilder(postgres.App) { Database = new NpgsqlConnectionStringBuilder(owner).Database }.ConnectionString;
+        // The hour's count is read in the same hour's window as it's kept in.
+        await postgres.InOneQuotaWindowAsync(TimeSpan.FromHours(1));
         await OwnerAsync(owner, """
             insert into levee_quota (name, key, window_start, expires_at, count)
             select 'probe.kept', 'c:acme', w, w + interval '3600 seconds', 2
@@ -580,6 +583,7 @@ public sealed partial class ReleaseUpgradeTests(OwnPostgresFixture postgres) : I
               with check (levee_platform() or tenant::text = nullif(levee_scope(), ''));
             create table legacy_projects (id text primary key, org uuid not null);
             {LeveeSchema.Shared("legacy_projects")}
+            {Bare.Alter("levee_shared_write", "legacy_projects", Bare.Platform)}
             {LeveeSchema.ScopeParents("legacy_projects", "id", "org")}
             create table custom_rows (id uuid primary key, tenant text not null);
             alter table custom_rows enable row level security;

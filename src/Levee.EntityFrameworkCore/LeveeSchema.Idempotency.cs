@@ -47,8 +47,8 @@ public static partial class LeveeSchema
             alter table {schema}.{IdempotencyTable} force row level security;
             drop policy if exists levee_idempotency_scope on {schema}.{IdempotencyTable};
             create policy levee_idempotency_scope on {schema}.{IdempotencyTable}
-              using ({schema}.levee_platform() or scope = {schema}.levee_scope())
-              with check (scope = {schema}.levee_scope());
+              using ({Platform(schema)} or scope = (select {schema}.levee_scope()))
+              with check (scope = (select {schema}.levee_scope()));
             -- Claims the key for this transaction, or says what an earlier request with it committed. An equal claim still in
             -- flight is waited for: if it commits, this one reads its row; if it rolls back, this one takes the key. A row that
             -- goes between the two (swept, or rolled back) is claimed again. Time is the clock's, not the transaction's start. A

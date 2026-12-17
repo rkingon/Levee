@@ -382,6 +382,40 @@ public sealed partial class ReleaseUpgradeTests
         Assert.Equal("PRIMARY KEY (ledger_key)|UNIQUE NULLS NOT DISTINCT (ledger_key)|t|t|2", await OwnerScalarAsync(owner, keyed));
     }
 
+    /// <summary>
+    /// The upgrade's fill of a release's ledgers computes each row's keys once, by the triggers that keep them: each digest of
+    /// Levee's evaluated once a row, where computing them in the fill's own update too evaluated each twice.
+    /// </summary>
+    [Theory]
+    [InlineData("0.17.0")]
+    [InlineData("0.17.1")]
+    public async Task The_upgrades_fill_computes_each_ledger_rows_keys_once(string release)
+    {
+        var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", release);
+        var owner = await InstalledAsync("fill_once",
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct),
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
+        await OwnerAsync(owner, """
+            insert into levee_idempotency (scope, subject, operation, key, input_hash, expires_at)
+              select 'acme', 'ada', 'notes.create', 'k' || g, '\x01', 'infinity' from generate_series(1, 40) g;
+            insert into levee_once (id, scope, effect, key, state, at) select gen_random_uuid(), 'acme', 'meter.charge', 'e' || g, 'landed', now() from generate_series(1, 30) g;
+            """);
+
+        await using var connection = new NpgsqlConnection(owner);
+        await connection.OpenAsync(Ct);
+        await using var upgrade = await connection.BeginTransactionAsync(Ct);
+        await using (var counted = new NpgsqlCommand("set local track_functions = 'all';\n" + LeveeSchema.Upgrade(), connection, upgrade))
+        {
+            await counted.ExecuteNonQueryAsync(Ct);
+        }
+        await using var calls = new NpgsqlCommand("""
+            select pg_stat_get_xact_function_calls('levee_ledger_key(text, text, text, text, text)'::regprocedure)
+              || '|' || pg_stat_get_xact_function_calls('levee_holder_key(text)'::regprocedure)
+            """, connection, upgrade);
+        Assert.Equal("70|70", await calls.ExecuteScalarAsync(Ct));
+        await upgrade.CommitAsync(Ct);
+    }
+
     /// <summary>A letter sent once through a release's installation is landed through it upgraded: asked again, it's read, never sent.</summary>
     [Theory]
     [InlineData("0.17.0")]
