@@ -135,16 +135,16 @@ internal sealed class IdentityModuleSchema : ModuleSchema
                 if coalesce(current_setting('levee.subject', true), '') is distinct from p_subject then
                   raise exception 'An approval is spent by the call it approves, as its caller' using errcode = '42501';
                 end if;
-                if not exists (select from {{schema}}.{{StaffTable}} s where s.revoked_at is null and (p_grant is null or s.id = p_grant)
-                    and (s.subject = p_subject or exists (select from {{schema}}.{{StaffLinkTable}} l where l.staff = s.id and l.subject = p_subject))) then
-                  return false;
-                end if;
+                -- One statement, one snapshot: the grant live and the approval waiting as it's claimed; its lifetime by the clock
+                -- as it's spent, never as the call's transaction began.
                 select a.id into v_id from {{schema}}.{{ApprovalTable}} a
                   where a.subject = p_subject and a.client is not distinct from p_client and a.consent is not distinct from p_consent
                     and a.grant_id is not distinct from p_grant and a.operation = p_operation and a.scope = p_scope and a.hash = p_hash and a.input = p_input
                     and a.approved_at is not null and a.spent_at is null
-                    and a.asked_at > now() - interval '{{(int)ApprovalLifetime.TotalMinutes}} minutes'
-                  order by a.approved_at limit 1 for update skip locked;
+                    and a.asked_at > clock_timestamp() - interval '{{(int)ApprovalLifetime.TotalMinutes}} minutes'
+                    and exists (select from {{schema}}.{{StaffTable}} s where s.revoked_at is null and (p_grant is null or s.id = p_grant)
+                      and (s.subject = p_subject or exists (select from {{schema}}.{{StaffLinkTable}} l where l.staff = s.id and l.subject = p_subject)))
+                  order by a.approved_at limit 1 for update of a skip locked;
                 if v_id is null then
                   return false;
                 end if;
