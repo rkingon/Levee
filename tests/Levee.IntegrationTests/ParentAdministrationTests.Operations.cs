@@ -63,11 +63,11 @@ public sealed partial class ParentAdministrationTests
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         var sam = new StaffMember("sam", "s1");
 
-        var listed = await dispatcher.SendAsync(new ListOrganizations(), sam, Ct);
-        var founded = await dispatcher.SendAsync(new FoundOrganization(Globex, "gus"), sam, Ct);
+        var listed = await dispatcher.SendAsync(new Levee.Admin.ListOrganizations(), sam, Ct);
+        var founded = await dispatcher.SendAsync(new Levee.Admin.FoundOrganization(Globex, "gus"), sam, Ct);
         var members = await dispatcher.SendAsync(new Levee.Admin.ListMembers(Acme), sam, Ct);
-        var tooMany = await dispatcher.SendAsync(new ListOrganizations(Limit: 101), sam, Ct);
-        var notStaff = await dispatcher.SendAsync(new ListOrganizations(), new OrgStaff("sam"), Ct);
+        var tooMany = await dispatcher.SendAsync(new Levee.Admin.ListOrganizations(Limit: 101), sam, Ct);
+        var notStaff = await dispatcher.SendAsync(new Levee.Admin.ListOrganizations(), new OrgStaff("sam"), Ct);
         var member = await dispatcher.SendAsync(new Levee.Admin.ListMembers(Acme), new Person("ada"), Ct);
 
         Assert.Equal(["acme:2:ada:1:0"], listed.Value.Organizations.Select(Shown));
@@ -88,8 +88,8 @@ public sealed partial class ParentAdministrationTests
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         var sam = new StaffMember("sam", "s1");
 
-        var taken = await dispatcher.SendAsync(new FoundOrganization(Acme, "gus"), sam, Ct);
-        var refused = await dispatcher.SendAsync(new FoundOrganization(Initech, "refused"), sam, Ct);
+        var taken = await dispatcher.SendAsync(new Levee.Admin.FoundOrganization(Acme, "gus"), sam, Ct);
+        var refused = await dispatcher.SendAsync(new Levee.Admin.FoundOrganization(Initech, "refused"), sam, Ct);
 
         Assert.Equal(LeveeErrors.Taken, taken.Error?.Code);
         Assert.Equal("orgs.refused", refused.Error?.Code);
@@ -107,13 +107,14 @@ public sealed partial class ParentAdministrationTests
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         var sam = new StaffMember("sam", "s1");
 
-        var unapproved = await dispatcher.SendAsync(new GrantMember(Acme, "cy", "reader"), sam, Ct);
+        var unapproved = await dispatcher.SendAsync(new Levee.Admin.GrantMember(Acme, "cy", "reader"), sam, Ct);
+        Assert.True(unapproved.Error?.Code == LeveeErrors.ApprovalRequired, unapproved.Error?.Message);
         ApprovedCalls.Approved[ApprovedCalls.Asked.Single(a => a.Key.Contains("\"cy\"", StringComparison.Ordinal) && a.Key.Contains("reader", StringComparison.Ordinal)).Value] = true;
-        var changed = await dispatcher.SendAsync(new GrantMember(Acme, "cy", "owner"), sam, Ct);
-        var approved = await dispatcher.SendAsync(new GrantMember(Acme, "cy", "reader"), sam, Ct);
-        var again = await dispatcher.SendAsync(new GrantMember(Acme, "cy", "reader"), sam, Ct);
-        var undeclared = await dispatcher.SendAsync(new GrantMember(Acme, "cy", "admin"), sam, Ct);
-        var revoke = await dispatcher.SendAsync(new RevokeMember(Acme, "ada"), sam, Ct);
+        var changed = await dispatcher.SendAsync(new Levee.Admin.GrantMember(Acme, "cy", "owner"), sam, Ct);
+        var approved = await dispatcher.SendAsync(new Levee.Admin.GrantMember(Acme, "cy", "reader"), sam, Ct);
+        var again = await dispatcher.SendAsync(new Levee.Admin.GrantMember(Acme, "cy", "reader"), sam, Ct);
+        var undeclared = await dispatcher.SendAsync(new Levee.Admin.GrantMember(Acme, "cy", "admin"), sam, Ct);
+        var revoke = await dispatcher.SendAsync(new Levee.Admin.RevokeMember(Acme, "ada"), sam, Ct);
 
         Assert.Equal(LeveeErrors.ApprovalRequired, unapproved.Error?.Code);
         Assert.Equal(LeveeErrors.ApprovalRequired, changed.Error?.Code);
@@ -132,18 +133,18 @@ public sealed partial class ParentAdministrationTests
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         var sam = new StaffMember("sam", "s1");
 
-        var invited = await dispatcher.SendAsync(new InviteMember(Globex, "Gia@Example.test", "owner"), sam, Ct);
-        var tooLong = await dispatcher.SendAsync(new InviteMember(Globex, "gia@example.test", "owner", Days: 31), sam, Ct);
-        var noRole = await dispatcher.SendAsync(new InviteMember(Globex, "gia@example.test", "admin"), sam, Ct);
+        var invited = await dispatcher.SendAsync(new Levee.Admin.InviteMember(Globex, "Gia@Example.test", "owner"), sam, Ct);
+        var tooLong = await dispatcher.SendAsync(new Levee.Admin.InviteMember(Globex, "gia@example.test", "owner", Days: 31), sam, Ct);
+        var noRole = await dispatcher.SendAsync(new Levee.Admin.InviteMember(Globex, "gia@example.test", "admin"), sam, Ct);
         var listed = await dispatcher.SendAsync(new Levee.Admin.ListInvitations(Globex), sam, Ct);
-        var directory = await dispatcher.SendAsync(new ListOrganizations(), sam, Ct);
-        var revoke = await dispatcher.SendAsync(new RevokeInvitation(Globex, invited.Value), sam, Ct);
+        var directory = await dispatcher.SendAsync(new Levee.Admin.ListOrganizations(), sam, Ct);
+        var revoke = await dispatcher.SendAsync(new Levee.Admin.RevokeInvitation(Globex, invited.Value), sam, Ct);
 
         Assert.True(invited.IsSuccess, invited.Error?.Message);
         Assert.Equal(LeveeErrors.InvalidInput, tooLong.Error?.Code);
         Assert.Equal(LeveeErrors.InvalidInput, noRole.Error?.Code);
         Assert.Equal([(invited.Value, "Gia@Example.test", "owner", "sam", "pending")], listed.Value.Select(i => (i.Id, i.Address, i.Role, i.InvitedBy, i.State)));
         Assert.Contains("globex:0::0:1", directory.Value.Organizations.Select(Shown));
-        Assert.Equal(LeveeErrors.ApprovalRequired, revoke.Error?.Code);
+        Assert.True(revoke.Error?.Code == LeveeErrors.ApprovalRequired, revoke.Error?.Message);
     }
 }

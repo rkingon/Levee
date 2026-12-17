@@ -31,12 +31,12 @@ internal sealed class DirectoryOutsideHandler(IMemberships memberships) : IOpera
 [Operation("org_admin.directory_uninvited", "org.platform", Platform = true)]
 public sealed record PlatformDirectoryUninvited : IOperation<IReadOnlyList<string>>;
 
-internal sealed class PlatformDirectoryUninvitedHandler(OrgDb db, CurrentOperation current, LeveeOptions options, OperationCatalog catalog, ComposedModules composed)
+internal sealed class PlatformDirectoryUninvitedHandler(Microsoft.EntityFrameworkCore.DbContext db, CurrentOperation current, LeveeOptions options, OperationCatalog catalog, ComposedModules composed)
     : IOperationHandler<PlatformDirectoryUninvited, IReadOnlyList<string>>
 {
     public async Task<Result<IReadOnlyList<string>>> HandleAsync(PlatformDirectoryUninvited operation, OperationContext context, CancellationToken ct)
     {
-        var bare = new Levee.EntityFrameworkCore.PostgresMemberships<OrgDb>(db, current, options, catalog,
+        var bare = new Levee.EntityFrameworkCore.PostgresMemberships<Microsoft.EntityFrameworkCore.DbContext>(db, current, options, catalog,
             new ComposedModules(composed.All.Where(m => m is not Levee.Invitations.InvitationsModule)));
         var page = await bare.ParentsAsync(null, 100, ct);
         return Result<IReadOnlyList<string>>.Success([
