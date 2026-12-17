@@ -1466,7 +1466,7 @@ The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address 
 ### No approver
 
 ```text wrap
-… is destructive, so a person approves each call of it, and no one approves a call of this caller's, so none can be: nothing was done. Fix: send … as a caller the app's approval serves: with Levee.Identity's, a staff member of the platform's staff the app keeps (AddLevee(o => o.Staff()), a live grant matching them), or a client one connected; opened beyond staff (o.BeyondStaff), it's still approved for staff alone.
+… is destructive, so a person approves each call of it, and no one approves a call of this caller's, so none can be: nothing was done. Fix: send … as a caller the app's approval serves: with Levee.Identity's, a staff member of the platform's staff the app keeps (services.AddLeveeOperations(configuration, o => o.Staff()), a live grant matching them), or a client one connected; opened beyond staff (o.BeyondStaff), it's still approved for staff alone.
 ```
 
 ### No verified addresses
@@ -1652,13 +1652,13 @@ AddLeveeSchemeSecrets reads the secret from ….…, which isn't [Secret]: a cli
 ### Undeclared
 
 ```text wrap
-… was asked to issue a credential, and the app declares no lead for its kind (…), so it has no prefix of the app's to carry. Fix: declare the app's leads once, in a property the app composes with, o.CredentialLeads(<YourApp>Credentials.Leads), public static CredentialLeads Leads { get; } = new CredentialLeads { … = new("<your-lead>_") }; and the owner writes the same after migrating: its Tool, every run, from that one declaration, LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads), or, where the app's migrations write the leads instead, a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(...)), each lead written there as it is.
+… was asked to issue a credential, and the app declares no lead for its kind (…), so it has no prefix of the app's to carry. Fix: declare the app's leads once, in a property the app composes with, o.CredentialLeads(<YourApp>Credentials.Leads), public static CredentialLeads Leads { get; } = new CredentialLeads { … = new("<your-lead>_") }; and the owner writes the same after migrating: its Tool, every run, from that one declaration, LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads), or, where the app's migrations write the leads instead, a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads)), each lead written there as it is.
 ```
 
 ### Undeclared
 
 ```text wrap
-… ran as … and asked for a partition's membership, and no membership roles are declared, so none grants anything. Fix: declare the roles once where the app composes, AddLevee(o => o.Membership(m => m.Role("<YourTopRole>", "<YourAccess>"))), the first the role no partition is left without.
+… ran as … and asked for a partition's membership, and no membership roles are declared, so none grants anything. Fix: declare the roles once where the app composes, services.AddLeveeOperations(configuration, o => o.Membership(m => m.Role("<YourTopRole>", "<YourAccess>"))), the first the role no partition is left without.
 ```
 
 ### Undeclared

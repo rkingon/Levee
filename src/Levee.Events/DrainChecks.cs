@@ -30,7 +30,7 @@ internal static class DrainChecks
     public static readonly StartupCheck Ungranted = new(Area,
         "The drain {0} connects as {1}, which lacks what the drains' grants give it ({2}), so it couldn't place its cursor or read every scope's audit. "
         + "Its role's name is the app's, so its grants are the owner's deploy step, after Levee's grants: no module's install makes them. "
-        + "Fix: in the Tool, make the role with the app's, LeveeSchema.Roles(<yourAppRole>, ..., \"{1}\"), and grant the drains the app declares, "
+        + "Fix: in the Tool, make the role with the app's, LeveeSchema.Roles(<yourAppRole>, <yourJobsRole>, \"{1}\"), and grant the drains the app declares, "
         + Granted + ", after LeveeSchema.Grants(<yourAppRole>) on every deploy, on the database the drain connects to, in schema {3} "
         + "(a drain kept on a connection string: LeveeSchema.DrainGrants(\"{1}\", \"{3}\"), which dotnet levee db drain {1} prints); "
         + "the role is one of its own, never the app's runtime role or the jobs role, which the drains' grants refuse; " + Fixture + ".");

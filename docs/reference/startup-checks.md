@@ -1156,7 +1156,7 @@ The drain … is given more than one of d.Login, d.ConnectionString and d.DataSo
 ### Ungranted
 
 ```text wrap
-The drain … connects as …, which lacks what the drains' grants give it (…), so it couldn't place its cursor or read every scope's audit. Its role's name is the app's, so its grants are the owner's deploy step, after Levee's grants: no module's install makes them. Fix: in the Tool, make the role with the app's, LeveeSchema.Roles(<yourAppRole>, ..., "…"), and grant the drains the app declares, LeveeSchema.Drains(<YourDrainRoles>), the roles of LeveeOwnerPlan.Of(<YourRegisteredServices>).DrainLogins, after LeveeSchema.Grants(<yourAppRole>) on every deploy, on the database the drain connects to, in schema … (a drain kept on a connection string: LeveeSchema.DrainGrants("…", "…"), which dotnet levee db drain … prints); the role is one of its own, never the app's runtime role or the jobs role, which the drains' grants refuse; in a pipeline test, LeveePostgresOptions.Plan = LeveeOwnerPlan.Of(<YourRegisteredServices>) makes and grants each drain's role the app declares, as the Tool does (LeveePostgresOptions.DrainRole for a drain kept on a connection string), its login (Postgres:Logins:drain) in the LeveePostgres.Settings the fixture copies into the Host.
+The drain … connects as …, which lacks what the drains' grants give it (…), so it couldn't place its cursor or read every scope's audit. Its role's name is the app's, so its grants are the owner's deploy step, after Levee's grants: no module's install makes them. Fix: in the Tool, make the role with the app's, LeveeSchema.Roles(<yourAppRole>, <yourJobsRole>, "…"), and grant the drains the app declares, LeveeSchema.Drains(<YourDrainRoles>), the roles of LeveeOwnerPlan.Of(<YourRegisteredServices>).DrainLogins, after LeveeSchema.Grants(<yourAppRole>) on every deploy, on the database the drain connects to, in schema … (a drain kept on a connection string: LeveeSchema.DrainGrants("…", "…"), which dotnet levee db drain … prints); the role is one of its own, never the app's runtime role or the jobs role, which the drains' grants refuse; in a pipeline test, LeveePostgresOptions.Plan = LeveeOwnerPlan.Of(<YourRegisteredServices>) makes and grants each drain's role the app declares, as the Tool does (LeveePostgresOptions.DrainRole for a drain kept on a connection string), its login (Postgres:Logins:drain) in the LeveePostgres.Settings the fixture copies into the Host.
 ```
 
 ### Uninstalled
@@ -1392,7 +1392,7 @@ The Host's sign-in declares a password's second factor and no code to send for i
 ### Staff ungranted
 
 ```text wrap
-The Host's sign-in takes connections of staff's (t.Staff()), and the app doesn't declare that Levee keeps the platform's staff, so no grant could hold a connection as it's used. Fix: declare staff where the app composes, AddLevee(o => o.Staff()), and grant them in the platform's write (IStaff.GrantAsync).
+The Host's sign-in takes connections of staff's (t.Staff()), and the app doesn't declare that Levee keeps the platform's staff, so no grant could hold a connection as it's used. Fix: declare staff where the app composes, services.AddLeveeOperations(configuration, o => o.Staff()), and grant them in the platform's write (IStaff.GrantAsync).
 ```
 
 ### Staff untaken
@@ -1404,7 +1404,7 @@ The resource … offers staff access words (.LeveeStaffAccess), and the Host's s
 ### Undeclared at start
 
 ```text wrap
-The Host …, and the app declares no lead for those credentials (…), so none it hands out or reads carries the app's prefix. Fix: declare the app's leads once, in a property the app composes with, o.CredentialLeads(<YourApp>Credentials.Leads), public static CredentialLeads Leads { get; } = new CredentialLeads { … = new("<your-lead>_") }; and the owner writes the same after migrating: its Tool, every run, from that one declaration, LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads), or, where the app's migrations write the leads instead, a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(...)), each lead written there as it is.
+The Host …, and the app declares no lead for those credentials (…), so none it hands out or reads carries the app's prefix. Fix: declare the app's leads once, in a property the app composes with, o.CredentialLeads(<YourApp>Credentials.Leads), public static CredentialLeads Leads { get; } = new CredentialLeads { … = new("<your-lead>_") }; and the owner writes the same after migrating: its Tool, every run, from that one declaration, LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads), or, where the app's migrations write the leads instead, a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads)), each lead written there as it is.
 ```
 
 ### Undescribed word
