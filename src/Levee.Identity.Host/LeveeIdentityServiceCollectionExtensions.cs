@@ -139,8 +139,6 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         services.AddSingleton<IPostConfigureOptions<OpenIddict.Server.OpenIddictServerOptions>, ClientScopes>();
         services.TryAddSingleton<RegisteredClientUnit>();
         services.AddHttpContextAccessor();
-        // The generated mapping makes a staff delegate of what this Host's validation set on the request, read where it is.
-        StaffDelegation.ReadFrom(HeldTokens.Requested);
         services.TryAddScoped<IRequestCredential, IdentityRequestCredential>();
         services.AddScoped<Accounts>();
         services.AddScoped<LoginEvidence>();
@@ -274,6 +272,9 @@ public static partial class LeveeIdentityServiceCollectionExtensions
             // An external provider's callback signs in to Identity's external cookie, which the ExternalLogin page reads.
             o.DefaultSignInScheme = IdentityConstants.ExternalScheme;
         });
+        // Inside it, the app's claims transformation runs as ever, and a staff delegate's token's mark is carried to what it makes.
+        services.Replace(ServiceDescriptor.Scoped<IAuthenticationService, ValidatedAuthentication>());
+        StartChecks.Add(services, ValidatedAuthenticationAtStart.Instance);
         services.AddScoped<ExternalSchemes>();
         services.AddScoped<AddressRoutes>();
         if (methods.Source is not null)

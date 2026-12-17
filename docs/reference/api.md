@@ -948,9 +948,9 @@ there to write it with.
 - `LeveeCredentialAttribute(System.Type! type) -> void`
 - `Type { get; } -> System.Type!`
 
-**`Levee.LeveeDelegation`**: Holds the generated mapping (`LeveeSignIn.Principal`) to what the request's token was validated as: a request whose token the Host validated as a staff delegate's makes that delegate, from what was validated, whatever its claims say since. Called by that mapping alone; a call written by hand is refused at build (LEVEE020).
+**`Levee.LeveeDelegation`**: Holds the generated mapping (`LeveeSignIn.Principal`) to what a token was validated as: the principal a staff delegate's token authenticated, as the Host's claims transformation left it, makes that delegate, from what was validated, whatever its claims say since. Called by that mapping alone; a call written by hand is refused at build (LEVEE020).
 
-- `static Validated(System.Func<string!, string!, System.Collections.Generic.IReadOnlySet<string!>!, Levee.Principal!>? make, out Levee.Principal? principal) -> bool`: Whether the current request's token was validated as a staff delegate's. Where it was, `principal` is the app's record `make` makes of what was validated (subject, client, access words), bound to its connection; null where the app marks no record for a staff delegate, or its record doesn't hold what it was made of.
+- `static Validated(System.Security.Claims.ClaimsPrincipal! user, System.Func<string!, string!, System.Collections.Generic.IReadOnlySet<string!>!, Levee.Principal!>? make, out Levee.Principal? principal) -> bool`: Whether `user` carries a staff delegate's validated token. Where it's that token's authentication result, `principal` is the app's record `make` makes of what was validated (subject, client, access words), bound to its connection; null where the app marks no record for a staff delegate, its record doesn't hold what it was made of, or `user` merges that result with another's, which is no one.
 
 **`Levee.LeveeErrors`**: The codes Levee fails with itself. Any operation may fail with these, besides those it declares.
 

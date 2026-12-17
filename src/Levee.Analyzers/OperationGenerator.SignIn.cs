@@ -147,11 +147,11 @@ public sealed partial class OperationGenerator
             .AppendLine("        /// </summary>")
             .AppendLine("        public static global::Levee.Principal? Principal(global::System.Security.Claims.ClaimsPrincipal user)")
             .AppendLine("        {");
-        // A request whose token the Host validated as a staff delegate's makes that delegate, of what was validated, or no one:
-        // never what its claims say since, whatever the Host's claims transformation made of them.
+        // A staff delegate's token's authentication result makes that delegate, of what was validated, or no one: never what its
+        // claims say since, whatever the Host's claims transformation made of them; one merged with another scheme's is no one.
         var delegated = mapped.FirstOrDefault(m => Callers.First(c => c.Kind == m.Kind).Name == "StaffDelegate").Type;
         source
-            .AppendLine($"            if (global::Levee.LeveeDelegation.Validated({(delegated is null ? "null" : $"static (s, c, a) => new {delegated.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}(Subject: s, Client: c, Access: a)")}, out var delegated))")
+            .AppendLine($"            if (global::Levee.LeveeDelegation.Validated(user, {(delegated is null ? "null" : $"static (s, c, a) => new {delegated.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}(Subject: s, Client: c, Access: a)")}, out var delegated))")
             .AppendLine("            {")
             .AppendLine("                return delegated;")
             .AppendLine("            }")
