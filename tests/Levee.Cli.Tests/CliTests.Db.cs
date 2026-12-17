@@ -262,6 +262,14 @@ public sealed partial class CliTests
         var parent = (await Run(_dir, "db", "isolate", "org_members", "organization_id", "--parent")).Output;
         Assert.Contains("(\"organization_id\")::text operator(pg_catalog.=) nullif((select public.levee_parent()), '') collate pg_catalog.\"C\"", parent, StringComparison.Ordinal);
         Assert.Contains("create policy levee_parent_write on \"public\".\"org_members\" for all\n  using (public.levee_platform()) with check (public.levee_platform());", parent.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        // A parent's rows its members write at its level too; --members-write is a parent's only.
+        var members = (await Run(_dir, "db", "isolate", "org_profiles", "organization_id", "--parent", "--members-write")).Output.ReplaceLineEndings("\n");
+        Assert.Contains("create policy levee_parent_member_write on \"public\".\"org_profiles\" for all\n", members, StringComparison.Ordinal);
+        Assert.Contains("(\"organization_id\")::text operator(pg_catalog.=) nullif((select public.levee_parent_writer()), '') collate pg_catalog.\"C\"", members, StringComparison.Ordinal);
+        Assert.DoesNotContain("create policy levee_parent_write ", members, StringComparison.Ordinal);
+        var unparented = await Run(_dir, "db", "isolate", "org_profiles", "organization_id", "--members-write");
+        Assert.NotEqual(0, unparented.Code);
+        Assert.Contains("--members-write is a parent's", unparented.Error, StringComparison.Ordinal);
         var parents = (await Run(_dir, "db", "parents", "projects", "id", "organization_id")).Output;
         Assert.Contains("after update on %s referencing old table as old_rows new table as new_rows", parents, StringComparison.Ordinal);
         // The app's roles, made or held to what the grants accept, never with a password of Levee's.

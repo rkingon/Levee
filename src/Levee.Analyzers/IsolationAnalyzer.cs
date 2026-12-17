@@ -17,8 +17,8 @@ public sealed class IsolationAnalyzer : DiagnosticAnalyzer
     private static readonly ImmutableDictionary<string, ImmutableHashSet<string>> Installers = new Dictionary<string, ImmutableHashSet<string>>
     {
         ["Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions"] = ImmutableHashSet.Create(
-            "EnableScopeIsolation", "EnableScopePartitionIsolation", "EnableScopePartitionReadOnly", "EnableScopeParentIsolation"),
-        ["Levee.EntityFrameworkCore.LeveeSchema"] = ImmutableHashSet.Create("Isolation", "PartitionIsolation", "PartitionReadOnly", "ParentIsolation"),
+            "EnableScopeIsolation", "EnableScopePartitionIsolation", "EnableScopePartitionReadOnly", "EnableScopeParentIsolation", "EnableScopeParentWrites"),
+        ["Levee.EntityFrameworkCore.LeveeSchema"] = ImmutableHashSet.Create("Isolation", "PartitionIsolation", "PartitionReadOnly", "ParentIsolation", "ParentWrites"),
     }.ToImmutableDictionary();
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => ImmutableArray.Create(Descriptors.IsolationSchemaByPosition);

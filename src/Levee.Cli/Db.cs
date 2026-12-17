@@ -64,12 +64,18 @@ internal static partial class Db
                     throw new CliException("--read-only is a partition's: dotnet levee db isolate <table> <column> --partition --read-only, read by every scope of "
                         + "the partition and written by the platform alone. A parent's rows (--parent) are written by the platform already.");
                 }
+                if (args.Flag("members-write") && !args.Flag("parent"))
+                {
+                    throw new CliException("--members-write is a parent's: dotnet levee db isolate <table> <column> --parent --members-write, written by a member's "
+                        + "write at the parent's level (Level = ScopeLevel.Parent) and by the platform.");
+                }
                 if (args.Option("type") is not null)
                 {
                     throw new CliException("--type is gone: every isolation compares the column's own text with the key, whatever its type, so two spellings of one key "
                         + "('01' and '1', a uuid's case) never reach the same rows. Drop it: dotnet levee db isolate <table> <column>.");
                 }
-                var isolate = args.Flag("parent") ? LeveeSchema.ParentIsolation
+                var isolate = args.Flag("members-write") ? LeveeSchema.ParentWrites
+                    : args.Flag("parent") ? LeveeSchema.ParentIsolation
                     : args.Flag("read-only") ? LeveeSchema.PartitionReadOnly
                     : args.Flag("partition") ? (Func<string, string, string, string>)LeveeSchema.PartitionIsolation : LeveeSchema.Isolation;
                 output.WriteLine(isolate(

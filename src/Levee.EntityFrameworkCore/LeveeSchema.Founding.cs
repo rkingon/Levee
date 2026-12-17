@@ -60,7 +60,9 @@ public static partial class LeveeSchema
                     and c.refclassid = 'pg_catalog.pg_class'::regclass and c.refobjid = p.polrelid and c.refobjsubid > 0
                   join pg_catalog.pg_attribute a on a.attrelid = p.polrelid and a.attnum = c.refobjsubid
                   join pg_catalog.pg_type t on t.oid = a.atttypid
-                  where p.polname in ('levee_scope', 'levee_partition_read') and p.polrelid <> '{{schema}}.{{AuditTable}}'::regclass
+                  where p.polname in ('levee_scope', 'levee_partition_read')
+                    -- The audit's are read above by its own scope alone: their policies read a parent beside it.
+                    and p.polrelid not in ('{{schema}}.{{AuditTable}}'::regclass, '{{schema}}.{{AuditAggregateTable}}'::regclass, '{{schema}}.{{AuditPartTable}}'::regclass)
                 loop
                   exit when v_written;
                   -- Judged by the column's own text, byte for byte, as its policy reads it (LeveeSchema.Keyed): a row of '1' is

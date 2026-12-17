@@ -18,6 +18,9 @@ public static partial class LeveeSchema
     /// </summary>
     internal const string PinnedParent = "=";
 
+    /// <summary>A write that isn't the platform's made, moved or removed a partition.</summary>
+    internal const string ParentMovedState = "LVP01";
+
     /// <summary>
     /// A predicate admitting the platform alone, as Postgres prints it with Levee's schema on the search path or off it: the
     /// call as it is, or read once a statement.
@@ -127,6 +130,33 @@ public static partial class LeveeSchema
               as $$ select not {{schema}}.levee_platform() and {{schema}}.levee_scope() = ''
                 and starts_with(coalesce(current_setting('levee.parent', true), ''), '{{PinnedParent}}')
                 and length(current_setting('levee.parent', true)) > {{PinnedParent.Length}} $$;
+            -- The parent a member's transaction at its level is pinned to, their membership there pinned it, a read's or a write's;
+            -- null for every other, a caller held to the parent by its credentials and a partition's member included: what the
+            -- audit's own records at a parent are read by (0.18.0). Settings alone, as levee_parent_level() reads them.
+            create or replace function {{schema}}.levee_parent_member_read() returns text language sql stable security invoker
+              set search_path = {{schema}}, pg_temp
+              as $$ select case when not {{schema}}.levee_platform()
+                  and coalesce(current_setting('levee.membered', true), '') = 'on'
+                  and coalesce(current_setting('levee.scope', true), '') = ''
+                  and length(coalesce(current_setting('levee.parent_member', true), '')) > {{PinnedParent.Length}}
+                  and current_setting('levee.parent_member', true) = coalesce(current_setting('levee.parent', true), '')
+                then substr(current_setting('levee.parent_member', true), {{PinnedParent.Length + 1}}) end $$;
+            -- The parent whose own rows a member's write at its level writes (0.18.0): their membership there pinned it, the unit
+            -- of work declared the write a member's (levee.parent_write, which no earlier Host sets) and it joins no one (an
+            -- invitee's acceptance is no role's grant). The raw scope, never levee_scope(), which reads '' for a partition's
+            -- member nothing pinned. Null for every other transaction, the platform's included: its own predicate admits it.
+            -- Settings alone, as levee_parent_level() reads them, so every role a policy that calls it holds may.
+            create or replace function {{schema}}.levee_parent_writer() returns text language sql stable security invoker
+              set search_path = {{schema}}, pg_temp
+              as $$ select case when not {{schema}}.levee_platform()
+                  and coalesce(current_setting('levee.membered', true), '') = 'on'
+                  and coalesce(current_setting('levee.scope', true), '') = ''
+                  and coalesce(current_setting('levee.joining', true), '') = ''
+                  and coalesce(current_setting('levee.parent_write', true), '') = 'on'
+                  and current_setting('transaction_read_only') = 'off'
+                  and length(coalesce(current_setting('levee.parent_member', true), '')) > {{PinnedParent.Length}}
+                  and current_setting('levee.parent_member', true) = coalesce(current_setting('levee.parent', true), '')
+                then substr(current_setting('levee.parent_member', true), {{PinnedParent.Length + 1}}) end $$;
             -- A claim of p_key under the transaction's held parent, for its partition: made, or the partition holding it. Its
             -- partition's row is held for share again and must still be the held parent's (a transient refusal, retried,
             -- otherwise), so a move waits for this transaction and its claims commit or roll back with its write.
@@ -168,9 +198,38 @@ public static partial class LeveeSchema
             create or replace function {{schema}}.levee_scope_parents_declared() returns boolean language sql stable security definer
               set search_path = {{schema}}, pg_temp
               as $$ select exists (select 1 from {{schema}}.{{ScopeParentsSourceTable}}) $$;
+            -- Whether p_policy is the member-write policy EnableScopeParentWrites makes on p_column: for every command, its check
+            -- its using, depending on that one column and Levee's two functions alone, printed as the installer writes it, each
+            -- call as it is or read once a statement. A policy is held by what it says, not by its name.
+            create or replace function {{schema}}.levee_parent_member_write_held(p_policy oid, p_column name) returns boolean language sql stable security definer
+              set search_path = {{schema}}, pg_temp set quote_all_identifiers = off
+              as $$
+                with policy as (
+                  select p.oid, p.polrelid, p.polcmd, p.polpermissive, p.polroles,
+                    replace(pg_catalog.pg_get_expr(p.polqual, p.polrelid), '{{schema}}.levee_', 'levee_') as qual,
+                    replace(pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid), '{{schema}}.levee_', 'levee_') as checked
+                  from pg_catalog.pg_policy p where p.oid = p_policy and p.polname = 'levee_parent_member_write'),
+                owner as (
+                  select case when a.atttypid = 'text'::regtype then pg_catalog.quote_ident(a.attname::text)
+                    else '(' || pg_catalog.quote_ident(a.attname::text) || ')::text' end as printed, a.attnum
+                  from policy x join pg_catalog.pg_attribute a on a.attrelid = x.polrelid and a.attname = p_column)
+                select exists (select 1 from policy x cross join owner o
+                  where x.polcmd = '*' and x.polpermissive and x.polroles = '{0}'::oid[] and x.checked = x.qual
+                    and x.qual in (
+                      '(levee_platform() OR (' || o.printed || ' = (NULLIF(( SELECT levee_parent_writer() AS levee_parent_writer), ''''::text) COLLATE "C")))',
+                      '(( SELECT levee_platform() AS levee_platform) OR (' || o.printed || ' = (( SELECT NULLIF(levee_parent_writer(), ''''::text) AS "nullif") COLLATE "C")))')
+                    and not exists (select 1 from pg_catalog.pg_depend d where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = x.oid
+                      and not (d.refclassid = 'pg_catalog.pg_proc'::regclass
+                          and d.refobjid in (to_regprocedure('{{schema}}.levee_platform()'), to_regprocedure('{{schema}}.levee_parent_writer()'))
+                        or d.refclassid = 'pg_catalog.pg_class'::regclass and d.refobjid = x.polrelid and d.refobjsubid in (0, o.attnum)))
+                    and exists (select 1 from pg_catalog.pg_depend d where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = x.oid
+                      and d.refclassid = 'pg_catalog.pg_class'::regclass and d.refobjid = x.polrelid and d.refobjsubid = o.attnum))
+              $$;
             -- What lets a partition write the table naming its parent: a permissive policy that admits a write to anyone but the
-            -- platform (a policy is held by what it says, not its name), or no forced row-level security at all.
-            create or replace function {{schema}}.levee_scope_parents_unheld(p_source regclass) returns setof text language sql stable security definer
+            -- platform, or no forced row-level security at all. A member's write at the parent's level is held by its parent
+            -- column, p_parent_column, and makes, moves and removes no partition, which the table's triggers refuse: only where
+            -- every write fires them, so never on a table whose partitions or inheriting tables are written apart.
+            create or replace function {{schema}}.levee_scope_parents_unheld(p_source regclass, p_parent_column name) returns setof text language sql stable security definer
               set search_path = {{schema}}, pg_temp set quote_all_identifiers = off
               as $$
                 select p_source::text || ': not held by forced row-level security, so a partition could write its own parent'
@@ -181,11 +240,23 @@ public static partial class LeveeSchema
                 select p_source::text || ': its policy ' || p.polname || ' admits a write to more than the platform, so a partition could write its own parent'
                 from pg_catalog.pg_policy p
                 where p.polrelid = p_source and p.polpermissive and p.polcmd <> 'r'
+                  and not {{schema}}.levee_parent_member_write_held(p.oid, p_parent_column)
                   and (coalesce(pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid), pg_catalog.pg_get_expr(p.polqual, p.polrelid), '')
                          not in ({{PlatformPrinted(schema)}})
                     or coalesce(pg_catalog.pg_get_expr(p.polqual, p.polrelid), '{{schema}}.levee_platform()')
                          not in ({{PlatformPrinted(schema)}}))
+                union all
+                select p_source::text || ': its members write it at the parent''s level, and it''s partitioned or inherits, and a write through another of its tables fires none of its triggers'
+                from pg_catalog.pg_class c
+                where c.oid = p_source
+                  and exists (select 1 from pg_catalog.pg_policy p where p.polrelid = p_source and p.polname = 'levee_parent_member_write')
+                  and (c.relkind = 'p' or exists (select 1 from pg_catalog.pg_inherits i where i.inhparent = p_source or i.inhrelid = p_source))
               $$;
+            -- By the parent column the table is declared with; before it's declared, by none, so only the platform may write it.
+            create or replace function {{schema}}.levee_scope_parents_unheld(p_source regclass) returns setof text language sql stable security definer
+              set search_path = {{schema}}, pg_temp
+              as $$ select {{schema}}.levee_scope_parents_unheld(p_source,
+                    (select s.parent_column from {{schema}}.{{ScopeParentsSourceTable}} s where s.relation = p_source)) $$;
             -- Each parent's table whose column isn't the parent column's type: the two could spell one parent differently ('01'
             -- and 1), whichever was declared first.
             create or replace function {{schema}}.levee_scope_parents_mistyped(p_source regclass, p_parent_column name) returns setof text language sql stable security definer
@@ -206,14 +277,16 @@ public static partial class LeveeSchema
               set search_path = {{schema}}, pg_temp
               as $$
                 -- A trigger fires in an ordinary session only enabled as origin or always: a replica's, or a disabled one, doesn't.
-                select s.relation::text || ': its trigger ' || t.name || ' is missing, disabled, fires on a replica alone, or runs another function'
+                -- Each as its installer makes it: after the statement, for its one event, with no condition, its transition tables named.
+                select s.relation::text || ': its trigger ' || t.name || ' is missing, disabled, fires on a replica alone, runs another function, or isn''t the one EnableScopeParents makes'
                 from {{schema}}.{{ScopeParentsSourceTable}} s
-                cross join (values ('levee_scope_parent_insert'), ('levee_scope_parent_update'), ('levee_scope_parent_delete'),
-                  ('levee_scope_parent_truncate')) t(name)
+                cross join (values ('levee_scope_parent_insert', 4, null, 'new_rows'), ('levee_scope_parent_update', 16, 'old_rows', 'new_rows'),
+                  ('levee_scope_parent_delete', 8, 'old_rows', null), ('levee_scope_parent_truncate', 32, null, null)) t(name, type, old, new)
                 where not exists (select 1 from pg_catalog.pg_trigger g where g.tgrelid = s.relation and g.tgname = t.name
-                  and g.tgenabled in ('O', 'A') and g.tgfoid = to_regprocedure('{{schema}}.levee_scope_parent_sync()'))
+                  and g.tgenabled in ('O', 'A') and g.tgfoid = to_regprocedure('{{schema}}.levee_scope_parent_sync()')
+                  and g.tgtype = t.type and g.tgqual is null and g.tgoldtable is not distinct from t.old and g.tgnewtable is not distinct from t.new)
                 union all
-                select u from {{schema}}.{{ScopeParentsSourceTable}} s cross join lateral {{schema}}.levee_scope_parents_unheld(s.relation) u
+                select u from {{schema}}.{{ScopeParentsSourceTable}} s cross join lateral {{schema}}.levee_scope_parents_unheld(s.relation, s.parent_column) u
                 union all
                 select m from {{schema}}.{{ScopeParentsSourceTable}} s cross join lateral {{schema}}.levee_scope_parents_mistyped(s.relation, s.parent_column) m
                 union all
@@ -226,7 +299,10 @@ public static partial class LeveeSchema
             -- The app's table, statement by statement: each partition the statement touched is mapped again from the table as it
             -- now is, never from the statement's own rows, which a nested write (an app's trigger moving the row it inserted)
             -- may have changed since. Read as the platform, past the table's own policy, for this function alone. Every kept
-            -- read moves on (a write of no tenant's), since what any partition's parent is may have changed.
+            -- read moves on (a write of no tenant's), since what any partition's parent is may have changed. An update that
+            -- leaves every row's partition and parent as they were (a project renamed) maps nothing anew and locks nothing,
+            -- so a partition's write that holds its mapping row for share never waits on it. Making, moving or removing a partition
+            -- is the platform's alone, a member's write at the parent's level and a cascade from one included.
             create or replace function {{schema}}.levee_scope_parent_sync() returns trigger language plpgsql security definer
               set search_path = {{schema}}, pg_temp
               as $$
@@ -235,11 +311,38 @@ public static partial class LeveeSchema
               declare v_partitions text[];
               declare v_parents text[];
               declare v_empty text;
+              declare v_moved boolean;
+              declare v_rows boolean;
               declare v_was text := current_setting('levee.platform', true);
+              -- Read before this function makes itself the platform: the platform's write, or the table owner's own (a migration).
+              declare v_platform boolean := {{schema}}.levee_platform()
+                or pg_catalog.pg_has_role(session_user, (select c.relowner from pg_catalog.pg_class c where c.oid = tg_relid), 'MEMBER');
               begin
                 select * into s from {{schema}}.{{ScopeParentsSourceTable}};
                 if s is null or s.relation <> tg_relid then
                   return null;
+                end if;
+                if tg_op = 'UPDATE' then
+                  execute format('select exists (select %1$I::text collate "C", %2$I::text collate "C" from old_rows except select %1$I::text collate "C", %2$I::text collate "C" from new_rows) '
+                      || 'or exists (select %1$I::text collate "C", %2$I::text collate "C" from new_rows except select %1$I::text collate "C", %2$I::text collate "C" from old_rows)',
+                    s.partition_column, s.parent_column) into v_moved;
+                  if not v_moved then
+                    execute 'select exists (select 1 from new_rows)' into v_rows;
+                    if v_rows and to_regprocedure('{{schema}}.levee_read_generation_count(text)') is not null then
+                      perform {{schema}}.levee_read_generation_count('');
+                    end if;
+                    return null;
+                  end if;
+                elsif tg_op <> 'TRUNCATE' then
+                  -- Each transition table read by a statement of its own, as every one here is: one trigger's has no other's.
+                  execute format('select exists (select 1 from %s)', case tg_op when 'INSERT' then 'new_rows' else 'old_rows' end) into v_rows;
+                  if not v_rows then
+                    return null;
+                  end if;
+                end if;
+                if not v_platform then
+                  raise exception 'A write that isn''t the platform''s made, moved or removed a partition in %', tg_relid::regclass
+                    using errcode = '{{ParentMovedState}}';
                 end if;
                 if tg_op = 'TRUNCATE' then
                   delete from {{schema}}.{{ScopeParentTable}};
@@ -288,6 +391,8 @@ public static partial class LeveeSchema
             revoke all on function {{schema}}.levee_scope_parents_declared() from public;
             revoke all on function {{schema}}.levee_scope_parents_problems() from public;
             revoke all on function {{schema}}.levee_scope_parents_unheld(regclass) from public;
+            revoke all on function {{schema}}.levee_scope_parents_unheld(regclass, name) from public;
+            revoke all on function {{schema}}.levee_parent_member_write_held(oid, name) from public;
             revoke all on function {{schema}}.levee_scope_parents_mistyped(regclass, name) from public;
             revoke all on function {{schema}}.levee_scope_parent_sync() from public;
             revoke all on function {{schema}}.levee_scope_parent_hold(text) from public;
@@ -356,7 +461,7 @@ public static partial class LeveeSchema
                 raise exception '%''s {{partitionColumn}} isn''t unique by itself, so one partition could have two parents', v_table
                   using hint = 'Fix: a primary key or a unique index on ' || v_table::text || ' ({{partitionColumn}}) alone.';
               end if;
-              select string_agg(u, '; ') into v_problems from {{schema}}.levee_scope_parents_unheld(v_table) u;
+              select string_agg(u, '; ') into v_problems from {{schema}}.levee_scope_parents_unheld(v_table, '{{parentColumn}}') u;
               if v_problems is not null then
                 raise exception '%', v_problems
                   using hint = 'Fix: EnableScopeParentIsolation (or ShareAcrossScopes, or EnableScopePartitionReadOnly) on ' || v_table::text || ' first, in the same migration, and no policy of its own that lets a partition write.';
@@ -403,12 +508,51 @@ public static partial class LeveeSchema
     /// (<see cref="ScopeParents"/>), <paramref name="column"/> is the type of its parent column. Forced, and checked as the
     /// app starts as any policy is.
     /// </summary>
-    public static string ParentIsolation(string table, string column, string schema = "public")
+    public static string ParentIsolation(string table, string column, string schema = "public") => ParentHeld(table, column, schema, members: false);
+
+    /// <summary>
+    /// <see cref="ParentIsolation"/>'s reads, and a parent's own table its members write (0.18.0): a member's write at the
+    /// parent's level (<c>Level = ScopeLevel.Parent</c>, its input naming the parent) inserts, changes and deletes the rows of
+    /// the parent their membership there pins, and of no other, as the platform does every parent's. No partition's write and
+    /// no caller held to the parent by its credentials writes them. On the table naming each partition's parent
+    /// (<see cref="ScopeParents"/>), <paramref name="column"/> is its parent column, and a member changes a partition's other
+    /// columns alone: making, moving or removing a partition stays the platform's. Takes the place of Levee's own policies on
+    /// the table; any other is refused. Every Host, worker and image the app could roll back to runs 0.18.0 or later before a
+    /// table is moved to it.
+    /// </summary>
+    public static string ParentWrites(string table, string column, string schema = "public") => ParentHeld(table, column, schema, members: true);
+
+    private static string ParentHeld(string table, string column, string schema, bool members)
     {
         Identifier(schema, nameof(schema));
         var relation = Relation(table, nameof(table));
         var quoted = Quoted(column, nameof(column));
         var literal = relation.Replace("'", "''", StringComparison.Ordinal);
+        var write = members
+            ? $$"""
+                create policy levee_parent_member_write on {{relation}} for all
+                  using ({{schema}}.levee_platform() or {{Keyed(quoted, $"(select {schema}.levee_parent_writer())")}})
+                  with check ({{schema}}.levee_platform() or {{Keyed(quoted, $"(select {schema}.levee_parent_writer())")}});
+                """
+            : $$"""
+                create policy levee_parent_write on {{relation}} for all
+                  using ({{schema}}.levee_platform()) with check ({{schema}}.levee_platform());
+                """;
+        // On the table naming each partition's parent, the policy's column is that one, or a member of the parent a row's other
+        // column spells would write it.
+        var bySource = members
+            ? $$"""
+                  if v_source.relation = v_table and v_source.parent_column <> '{{column}}' then
+                    raise exception '% names each partition''s parent in %, not {{column}}', v_table, v_source.parent_column
+                      using hint = 'Fix: EnableScopeParentWrites("' || v_table::text || '", "' || v_source.parent_column || '"): a member writes the rows of the parent it pins, as that column names it.';
+                  end if;
+                  if v_source.relation = v_table and exists (select 1 from pg_catalog.pg_class c where c.oid = v_table
+                       and (c.relkind = 'p' or exists (select 1 from pg_catalog.pg_inherits i where i.inhparent = v_table or i.inhrelid = v_table))) then
+                    raise exception '% is partitioned or inherits, and a write through another of its tables fires none of its triggers, so a member could move a partition through one', v_table
+                      using hint = 'Fix: keep ' || v_table::text || ' a plain table under EnableScopeParentIsolation, and its partitions'' changes the platform''s.';
+                  end if;
+                """
+            : "";
         return $$"""
             {{KeyColumnHeld(relation, column)}}
             do $levee$
@@ -416,8 +560,8 @@ public static partial class LeveeSchema
             declare v_other text;
             declare v_source record;
             begin
-              if to_regprocedure('{{schema}}.levee_parent()') is null then
-                raise exception 'Levee''s schema has no parents yet' using hint = 'Fix: run LeveeSchema.Upgrade (UpgradeLeveeSchema in a migration) as the owner first.';
+              if to_regprocedure('{{schema}}.{{(members ? "levee_parent_writer" : "levee_parent")}}()') is null then
+                raise exception 'Levee''s schema has no {{(members ? "parent''s own writes" : "parents")}} yet' using hint = 'Fix: run LeveeSchema.Upgrade (UpgradeLeveeSchema in a migration) as the owner first.';
               end if;
               select s.relation, s.parent_column into v_source from {{schema}}.{{ScopeParentsSourceTable}} s;
               if v_source.relation is not null and (select pg_catalog.format_type(a.atttypid, a.atttypmod) from pg_catalog.pg_attribute a
@@ -427,6 +571,7 @@ public static partial class LeveeSchema
                 raise exception '%.{{column}} isn''t the type of %.%, so the two could name one parent differently', v_table, v_source.relation, v_source.parent_column
                   using hint = 'Fix: give ' || v_table::text || '.{{column}} the parent column''s type.';
               end if;
+            {{bySource}}
               select string_agg(p.polname, ', ') into v_other from pg_catalog.pg_policy p where p.polrelid = v_table;
               if v_other is not null then
                 raise exception '% has policies of its own (%), and Postgres admits a row any one of them admits', v_table, v_other
@@ -437,8 +582,7 @@ public static partial class LeveeSchema
             alter table {{relation}} force row level security;
             create policy levee_parent_read on {{relation}} for select
               using ({{schema}}.levee_platform() or {{Keyed(quoted, $"(select {schema}.levee_parent())")}});
-            create policy levee_parent_write on {{relation}} for all
-              using ({{schema}}.levee_platform()) with check ({{schema}}.levee_platform());
+            {{write}}
             {{Admit(relation, schema, "select, insert, update, delete")}}
             {{ReadsMoveOn(schema)}}
             """;

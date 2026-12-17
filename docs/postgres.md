@@ -119,6 +119,7 @@ dotnet levee db isolate plans Tenant --partition --read-only   # read by the par
 dotnet levee db share plans                         # every scope reads, only platform operations write: ShareAcrossScopes
 dotnet levee db platform staff_secrets              # only platform operations read and write: EnablePlatformOnly
 dotnet levee db isolate org_members OrganizationId --parent   # a parent's rows, read by its partitions: EnableScopeParentIsolation
+dotnet levee db isolate org_profiles OrganizationId --parent --members-write   # written by its members at its level too: EnableScopeParentWrites
 dotnet levee db parents projects Id OrganizationId  # where each partition's parent is: EnableScopeParents
 dotnet levee db child team_members team_id teams id tenant_id   # a child table held to its root's scope: HoldChildToRoot
 dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime role needs; with jobs, enqueuing, and the jobs role's
@@ -161,7 +162,11 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
   under a policy only the platform writes, so no partition chooses its own parent: `EnableScopePartitionReadOnly` (each
   project reads its own row), `EnableScopeParentIsolation` or `ShareAcrossScopes`. A schema has one such table, and a
   parent's table has its column's type. Run on a table that was shared, `EnableScopeParentIsolation` takes its policy's place.
-  [Why, and what isn't built yet](decisions/a-parent-above-the-partition.md).
+  A parent's table its members change at its level (its profile, its settings) is under
+  `EnableScopeParentWrites(table, "OrganizationId")` instead: read the same, and written by a member's write at the
+  parent's level, only its own parent's rows, as well as by the platform; on the table naming the parents, by its parent
+  column, a member changes a partition's other columns and never makes, moves or removes one
+  ([Security](security.md#an-organizations-own-rows)). [Why](decisions/a-parent-above-the-partition.md).
 - **Work a parent hands its partitions.** A caller held to a parent (an organization's webhook, an
   `IParentScopedPrincipal`) runs a partition's operation only where the partition's parent is its own as the unit of work
   pins it, and a write holds the partition's mapping row for share until it commits, so a move waits for it. A read at the

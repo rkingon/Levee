@@ -32,11 +32,12 @@ public interface IScopedOperation
 /// <summary>
 /// An operation at a parent's level (<c>Level = ScopeLevel.Parent</c>) that names its parent (an organization): sent by a
 /// member of that parent (<see cref="IMemberPrincipal"/>), whose membership there the database pins as its unit of work opens,
-/// or by a caller held to that parent (<see cref="IParentScopedPrincipal"/>), a read only. A write at a parent's level changes
-/// its memberships and invitations (<see cref="IMemberships"/>, <see cref="IInvitations"/>) and nothing else (LEVEE124).
+/// or by a caller held to that parent (<see cref="IParentScopedPrincipal"/>), a read only. A member's write at a parent's level
+/// writes its own rows (<c>EnableScopeParentWrites</c>) and its memberships and invitations (<see cref="IMemberships"/>,
+/// <see cref="IInvitations"/>), held to their role there, and nothing kept under a scope's key (LEVEE124).
 /// </summary>
 [Brief("Who may do what",
-    Shape = "An organization's own operation: [Operation(..., Level = ScopeLevel.Parent)] on an IParentScopedOperation input (ParentKey); its members grant, revoke and invite there (IMemberships, IInvitations), reaching every project under it.",
+    Shape = "An organization's own operation: [Operation(..., Level = ScopeLevel.Parent)] on an IParentScopedOperation input (ParentKey); its members write its own rows there (tables under EnableScopeParentWrites), and grant, revoke and invite (IMemberships, IInvitations), reaching every project under it.",
     Index = "an `IParentScopedOperation`, `Level = ScopeLevel.Parent`",
     Doc = "docs/security.md#Membership at a parent's level")]
 public interface IParentScopedOperation
@@ -226,8 +227,8 @@ public sealed class OperationAttribute(string name, string access) : Attribute
     /// <summary>
     /// <see cref="ScopeLevel.Parent"/>: runs at a parent's level, its caller's (<see cref="IParentScopedPrincipal"/>) or the one
     /// its input names (<see cref="IParentScopedOperation"/>), reading the parent's own rows and none of a partition's: never a
-    /// subscription or <c>[Cached]</c>, and a write only where its input names the parent, changing its memberships (LEVEE124);
-    /// its scope's one declaration, in place of the four above (LEVEE106).
+    /// subscription or <c>[Cached]</c>, and a write only where its input names the parent, a member's write of its own rows and
+    /// memberships (LEVEE124); its scope's one declaration, in place of the four above (LEVEE106).
     /// </summary>
     public ScopeLevel Level { get; set; }
 

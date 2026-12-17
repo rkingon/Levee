@@ -669,7 +669,7 @@ internal static class Descriptors
         "{0}'s discard {1} {2}: a discard is sent at least once, as the job's caller, in the scope the job was authorized in, and recorded delivered as it commits. Fix: declare {1} [Operation(\"<your-area>.<your-verb>\", \"<your-access>\", Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent{3})]{4}, as {0} is, its handler recording the end through its ports and sending nothing else");
 
     public static readonly DiagnosticDescriptor ParentLevelActs = Rule(
-        "LEVEE124", "A parent's level reads, and writes only its memberships",
+        "LEVEE124", "A parent's level reads, or writes the parent its input names",
         "{0} runs at a parent's level (Level = ScopeLevel.Parent) and {1}. Fix: {2}");
 
     public static readonly DiagnosticDescriptor JoinUnfit = Rule(

@@ -1,1 +1,3 @@
 #nullable enable
+Levee.ProductEvent.Parent.get -> string?
+Levee.ProductEvent.Parent.init -> void

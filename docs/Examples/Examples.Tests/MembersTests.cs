@@ -210,6 +210,31 @@ public sealed class MembersTests(PipelineFixture pipeline)
     }
 
     [Fact]
+    public async Task An_organizations_owner_renames_it_at_its_level_and_a_member_whose_role_grants_no_rename_doesnt()
+    {
+        var (acme, globex) = ($"org-{Guid.NewGuid():N}", $"org-{Guid.NewGuid():N}");
+        var (ada, bo) = (new Person($"ada-{Guid.NewGuid():N}"), new Person($"bo-{Guid.NewGuid():N}"));
+        await Owner.RunAsync(pipeline, $"""
+            create table if not exists organization_profiles (organization_id text primary key, name text not null);
+            {LeveeSchema.ParentWrites("organization_profiles", "organization_id")}
+            insert into organization_profiles values ('{acme}', 'Acme'), ('{globex}', 'Globex');
+            """, Ct);
+        await Dispatcher.SendAsync(new CreateOrganization(acme, ada.Subject), new SystemPrincipal("signup"), Ct);
+        await Dispatcher.SendAsync(new CreateOrganization(globex, $"dee-{Guid.NewGuid():N}"), new SystemPrincipal("signup"), Ct);
+        await Dispatcher.SendAsync(new GrantOrganizationMember(acme, bo.Subject, MemberRole.Member), ada, Ct);
+
+        var renamed = await Dispatcher.SendAsync(new RenameOrganization(acme, "Acme Inc"), ada, Ct);
+        var byMember = await Dispatcher.SendAsync(new RenameOrganization(acme, "Bo's"), bo, Ct);
+        var elsewhere = await Dispatcher.SendAsync(new RenameOrganization(globex, "Ada's"), ada, Ct);
+
+        Assert.Equal(1, renamed.Value);
+        Outcomes.Failed(byMember, ErrorKind.Forbidden, LeveeErrors.RoleRefused);
+        Outcomes.Failed(elsewhere, ErrorKind.Forbidden, LeveeErrors.NotAMember);
+        Assert.Equal("Acme Inc|Globex", await Owner.RunAsync(pipeline,
+            $"select string_agg(name, '|' order by name) from organization_profiles where organization_id in ('{acme}', '{globex}')", Ct));
+    }
+
+    [Fact]
     public async Task The_platforms_staff_invite_a_new_organizations_first_owner_who_accepts_at_its_level()
     {
         var organization = $"org-{Guid.NewGuid():N}";
