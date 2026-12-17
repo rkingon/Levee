@@ -68,11 +68,12 @@ internal sealed class PostgresCredentialReceipts(DbContext db, CurrentOperation 
         {
             return issuable.Error;
         }
-        var (client, consent) = Delegation(context.Principal);
+        var delegated = Delegation(context.Principal);
         var row = await db.Database.SqlQuery<IssuedRow>(FormattableStringFactory.Create(
-            $"select o_id as \"Id\", o_parent as \"Parent\", o_redeem_by as \"RedeemBy\" from {Schema}.levee_credential_receipt_issue({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}, {{8}}, {{9}}, {{10}})",
-            context.NewId(), request, KindText(kind), target.ScopeKey, target.Holder, target.Parent, issuable.Value, expiresAt?.ToUniversalTime(), client, consent, Window)).SingleAsync(ct);
-        return new CredentialReceipt(row.Id, kind, row.Parent is { } parent ? CredentialTarget.AtParent(parent) : target, issuable.Value, expiresAt, row.RedeemBy) { Client = client };
+            $"select o_id as \"Id\", o_parent as \"Parent\", o_redeem_by as \"RedeemBy\" from {Schema}.levee_credential_receipt_issue({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}, {{8}}, {{9}}, {{10}}, {{11}}, {{12}})",
+            context.NewId(), request, KindText(kind), target.ScopeKey, target.Holder, target.Parent, issuable.Value, expiresAt?.ToUniversalTime(), delegated?.Client,
+            delegated?.Consent, delegated?.Grant, delegated?.Resource, Window)).SingleAsync(ct);
+        return new CredentialReceipt(row.Id, kind, row.Parent is { } parent ? CredentialTarget.AtParent(parent) : target, issuable.Value, expiresAt, row.RedeemBy) { Client = delegated?.Client };
     }
 
     public async Task<IReadOnlyList<CredentialReceipt>> PendingAsync(CancellationToken ct)
@@ -95,7 +96,7 @@ internal sealed class PostgresCredentialReceipts(DbContext db, CurrentOperation 
         }
         var taken = await db.Database.SqlQuery<TakenRow>(FormattableStringFactory.Create(
             $"select kind as \"Kind\", scope_key as \"ScopeKey\", holder as \"Holder\", parent as \"Parent\", access as \"Access\", expires_at as \"ExpiresAt\", "
-            + $"client as \"Client\", consent as \"Consent\" from {Schema}.levee_credential_receipt_take({{0}})", receipt)).ToListAsync(ct);
+            + $"client as \"Client\", consent as \"Consent\", consent_grant as \"Grant\", consent_resource as \"Resource\" from {Schema}.levee_credential_receipt_take({{0}})", receipt)).ToListAsync(ct);
         if (taken is not [var row])
         {
             return unavailable;
@@ -139,8 +140,10 @@ internal sealed class PostgresCredentialReceipts(DbContext db, CurrentOperation 
     private static bool Human(Principal principal) =>
         CredentialLimits.Of(principal) is null && principal is not IMemberPrincipal && principal.Kind == SubjectKind.Operator;
 
-    /// <summary>The third-party client a staff person's delegate acts through, and the consent it holds: none where the person asked.</summary>
-    private static (string? Client, string? Consent) Delegation(Principal principal) => (null, null);
+    /// <summary>The connection a staff person's delegate holds (its client, consent and grant): none where the person asked themselves.</summary>
+    private static Connection? Delegation(Principal principal) => null;
+
+    private sealed record Connection(string Consent, Guid Grant, string Resource, string Client);
 
     internal static Error? Unfit(ReceiptKind kind, CredentialTarget target, DateTimeOffset? expiresAt, DateTimeOffset now) => kind switch
     {
@@ -201,5 +204,7 @@ internal sealed class PostgresCredentialReceipts(DbContext db, CurrentOperation 
         public DateTimeOffset? ExpiresAt { get; init; }
         public string? Client { get; init; }
         public string? Consent { get; init; }
+        public Guid? Grant { get; init; }
+        public string? Resource { get; init; }
     }
 }

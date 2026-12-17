@@ -24,6 +24,8 @@ public static partial class LeveeSchema
               issued_by text not null check (issued_by <> ''),
               client text check (client <> ''),
               consent text check (consent <> ''),
+              consent_grant uuid,
+              consent_resource text check (consent_resource <> ''),
               issued_at timestamptz not null default now(),
               redeem_by timestamptz not null,
               ended text check (ended in ('redeemed', 'cancelled')),
@@ -157,7 +159,7 @@ public static partial class LeveeSchema
             -- A receipt for the caller's request p_request: its own where it asked the same before, made where it didn't; refused
             -- where it asked something else under that request. One request at a time per caller, so two never both make one.
             create or replace function {{schema}}.levee_credential_receipt_issue(p_id uuid, p_request uuid, p_kind text, p_scope_key text, p_holder text,
-                p_parent text, p_access text[], p_expires timestamptz, p_client text, p_consent text, p_window interval)
+                p_parent text, p_access text[], p_expires timestamptz, p_client text, p_consent text, p_grant uuid, p_resource text, p_window interval)
               returns table (o_id uuid, o_parent text, o_redeem_by timestamptz) language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
               as $$
@@ -173,15 +175,15 @@ public static partial class LeveeSchema
                 if found then
                   if v_was.kind is distinct from p_kind or v_was.scope_key is distinct from nullif(p_scope_key, '') or v_was.holder is distinct from p_holder
                       or v_was.parent is distinct from v_parent or v_was.access is distinct from p_access or v_was.expires_at is distinct from p_expires
-                      or v_was.client is distinct from p_client then
+                      or v_was.client is distinct from p_client or v_was.consent is distinct from p_consent then
                     raise exception 'The request % asked for another credential', p_request using errcode = '{{ReceiptMismatchState}}';
                   end if;
                   return query select v_was.id, v_was.parent, v_was.redeem_by;
                   return;
                 end if;
                 insert into {{schema}}.{{CredentialReceiptTable}} as r (id, request, kind, scope_key, holder, parent, access, expires_at, issued_by,
-                    client, consent, redeem_by)
-                  values (p_id, p_request, p_kind, nullif(p_scope_key, ''), p_holder, v_parent, p_access, p_expires, v_subject, p_client, p_consent,
+                    client, consent, consent_grant, consent_resource, redeem_by)
+                  values (p_id, p_request, p_kind, nullif(p_scope_key, ''), p_holder, v_parent, p_access, p_expires, v_subject, p_client, p_consent, p_grant, p_resource,
                     now() + p_window)
                   returning r.* into v_was;
                 return query select v_was.id, v_was.parent, v_was.redeem_by;
@@ -203,13 +205,13 @@ public static partial class LeveeSchema
             -- The caller's open receipt p_id, locked until this commits: nothing where it isn't one, read after the lock, so a
             -- redemption or a cancellation that committed while this waited ended it.
             create or replace function {{schema}}.levee_credential_receipt_take(p_id uuid)
-              returns table (kind text, scope_key text, holder text, parent text, access text[], expires_at timestamptz, client text, consent text)
+              returns table (kind text, scope_key text, holder text, parent text, access text[], expires_at timestamptz, client text, consent text, consent_grant uuid, consent_resource text)
               language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
               as $$
               declare v_subject text := {{schema}}.levee_credential_named(true);
               begin
-                return query select r.kind, r.scope_key, r.holder, r.parent, r.access, r.expires_at, r.client, r.consent
+                return query select r.kind, r.scope_key, r.holder, r.parent, r.access, r.expires_at, r.client, r.consent, r.consent_grant, r.consent_resource
                   from {{schema}}.{{CredentialReceiptTable}} r
                   where r.id = p_id and r.issued_by = v_subject and r.ended is null and r.redeem_by > clock_timestamp()
                     and (r.expires_at is null or r.expires_at > clock_timestamp())
@@ -271,7 +273,7 @@ public static partial class LeveeSchema
         $"{schema}.levee_api_key_admin_list(text, text)",
         $"{schema}.levee_registered_client_admin_issue(text, text, uuid, text, bytea, text[])", $"{schema}.levee_registered_client_admin_revoke(text, text, uuid)",
         $"{schema}.levee_registered_client_admin_list(text, text)",
-        $"{schema}.levee_credential_receipt_issue(uuid, uuid, text, text, text, text, text[], timestamptz, text, text, interval)",
+        $"{schema}.levee_credential_receipt_issue(uuid, uuid, text, text, text, text, text[], timestamptz, text, text, uuid, text, interval)",
         $"{schema}.levee_credential_receipt_pending()", $"{schema}.levee_credential_receipt_take(uuid)",
         $"{schema}.levee_credential_receipt_redeem(uuid, uuid, text, text, bytea)", $"{schema}.levee_credential_receipt_cancel(uuid)",
     ];

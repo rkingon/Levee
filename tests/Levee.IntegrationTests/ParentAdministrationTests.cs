@@ -25,7 +25,7 @@ public sealed class ParentAdministrationTests(PostgresFixture postgres) : IClass
     private sealed record Database(string Owner, string App);
 
     /// <summary>Acme over Rocket, Globex and Initech with no project yet. Ada owns acme and bo reads it; Globex and Initech have no member.</summary>
-    private async Task<Database> DatabaseAsync(string keyType = "text")
+    private async Task<Database> DatabaseAsync(string keyType = "text", bool mapped = true)
     {
         var name = $"parent_admin_{Guid.CreateVersion7():N}";
         var app = await postgres.DatabaseAsync(name);
@@ -33,14 +33,14 @@ public sealed class ParentAdministrationTests(PostgresFixture postgres) : IClass
         await OwnerAsync(owner, $"""
             create table projects (id text primary key, organization_id {keyType} not null);
             {LeveeSchema.ParentIsolation("projects", "organization_id")}
-            {LeveeSchema.ScopeParents("projects", "id", "organization_id")}
+            {(mapped ? LeveeSchema.ScopeParents("projects", "id", "organization_id") : "")}
             create table org_notes (id uuid primary key, organization_id {keyType} not null, text text not null);
             {LeveeSchema.ParentIsolation("org_notes", "organization_id")}
             create table project_notes (id uuid primary key, project text not null, text text not null);
             {LeveeSchema.PartitionIsolation("project_notes", "project")}
             {LeveeSchema.Grants("app")}
             """);
-        if (keyType == "text")
+        if (keyType == "text" && mapped)
         {
             await OwnerAsync(owner, $"""
                 select set_config('levee.platform', 'on', true);
@@ -567,5 +567,23 @@ public sealed class ParentAdministrationTests(PostgresFixture postgres) : IClass
         Assert.Equal(LeveeErrors.Internal, refused.Error?.Code);
         Assert.Empty(started);
         Assert.Equal(["acme:2:ada:1:0", "globex:0::0:1", "next:"], listed.Value);
+    }
+
+    /// <summary>With no parent mapped, the directory still lists a parent founded or invited by naming it.</summary>
+    [Fact]
+    public async Task With_no_parent_mapped_the_directory_lists_a_parent_founded_or_invited_by_naming_it()
+    {
+        var db = await DatabaseAsync(mapped: false);
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var staff = new OrgStaff("sam");
+
+        var empty = await dispatcher.SendAsync(new PlatformDirectory(null, 10), staff, Ct);
+        await dispatcher.SendAsync(new PlatformFound("solo", "ada"), staff, Ct);
+        await dispatcher.SendAsync(new PlatformInvite("lone", "gia@example.test", "owner"), staff, Ct);
+        var listed = await dispatcher.SendAsync(new PlatformDirectory(null, 10), staff, Ct);
+
+        Assert.Equal(["next:"], empty.Value);
+        Assert.Equal(["lone:0::0:1", "solo:1:ada:0:0", "next:"], listed.Value);
     }
 }
