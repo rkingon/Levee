@@ -14,11 +14,15 @@ public static partial class LeveeSchema
     /// installation from before, its records take the upgrade's own transaction, so a drain reads them too, first.
     /// </summary>
     private static string Audit(string schema) => $"""
-            -- Read as any isolated table is. Added to with the transaction's own scope, or none for an unscoped operation's
-            -- record, which no tenant reads: forced, so the writer function's owner is held to it too.
+            -- Read as any isolated table is, and a member's write at a parent's level by that parent's members there. Added to
+            -- with the transaction's own scope, or none for an unscoped operation's record, which no tenant reads: forced, so the
+            -- writer function's owner is held to it too. The parent a member's write at its level changed (0.10.0), from the pin
+            -- alone, never the input: its scope is no one's.
+            alter table {schema}.{AuditTable} add column if not exists parent text;
             drop policy if exists levee_scope on {schema}.{AuditTable};
             create policy levee_scope on {schema}.{AuditTable} for select
-              using ({Platform(schema)} or scope = (select nullif({schema}.levee_scope(), '')));
+              using ({Platform(schema)} or scope = (select nullif({schema}.levee_scope(), ''))
+                or (scope is null and parent = (select {schema}.levee_parent_member_read())));
             drop policy if exists levee_audit_insert on {schema}.{AuditTable};
             create policy levee_audit_insert on {schema}.{AuditTable} for insert
               with check ({Platform(schema)} or scope is not distinct from (select nullif({schema}.levee_scope(), '')));
@@ -30,6 +34,8 @@ public static partial class LeveeSchema
               root_id text not null,
               primary key (audit_id, root_schema, root_table, root_id)
             );
+            -- Its record's parent (0.18.0), so a parent's members read an aggregate's history at its level.
+            alter table {schema}.{AuditAggregateTable} add column if not exists parent text;
             create index if not exists {AuditAggregateTable}_root on {schema}.{AuditAggregateTable} (root_id, root_table, root_schema);
             drop trigger if exists {AuditAggregateTable}_append_only on {schema}.{AuditAggregateTable};
             {AppendOnly($"{schema}.{AuditAggregateTable}", schema)}
@@ -37,7 +43,8 @@ public static partial class LeveeSchema
             alter table {schema}.{AuditAggregateTable} force row level security;
             drop policy if exists levee_scope on {schema}.{AuditAggregateTable};
             create policy levee_scope on {schema}.{AuditAggregateTable} for select
-              using ({Platform(schema)} or scope = (select nullif({schema}.levee_scope(), '')));
+              using ({Platform(schema)} or scope = (select nullif({schema}.levee_scope(), ''))
+                or (scope is null and parent = (select {schema}.levee_parent_member_read())));
             drop policy if exists levee_audit_insert on {schema}.{AuditAggregateTable};
             create policy levee_audit_insert on {schema}.{AuditAggregateTable} for insert
               with check ({Platform(schema)} or scope is not distinct from (select nullif({schema}.levee_scope(), '')));
@@ -58,6 +65,7 @@ public static partial class LeveeSchema
               foreign key (audit_id, root_schema, root_table, root_id)
                 references {schema}.{AuditAggregateTable} (audit_id, root_schema, root_table, root_id)
             );
+            alter table {schema}.{AuditPartTable} add column if not exists parent text;
             create index if not exists {AuditPartTable}_root on {schema}.{AuditPartTable} (root_id, root_table, root_schema);
             drop trigger if exists {AuditPartTable}_append_only on {schema}.{AuditPartTable};
             {AppendOnly($"{schema}.{AuditPartTable}", schema)}
@@ -65,7 +73,8 @@ public static partial class LeveeSchema
             alter table {schema}.{AuditPartTable} force row level security;
             drop policy if exists levee_scope on {schema}.{AuditPartTable};
             create policy levee_scope on {schema}.{AuditPartTable} for select
-              using ({Platform(schema)} or scope = (select nullif({schema}.levee_scope(), '')));
+              using ({Platform(schema)} or scope = (select nullif({schema}.levee_scope(), ''))
+                or (scope is null and parent = (select {schema}.levee_parent_member_read())));
             drop policy if exists levee_audit_insert on {schema}.{AuditPartTable};
             create policy levee_audit_insert on {schema}.{AuditPartTable} for insert
               with check ({Platform(schema)} or scope is not distinct from (select nullif({schema}.levee_scope(), '')));
@@ -94,8 +103,6 @@ public static partial class LeveeSchema
             alter table {schema}.{AuditAggregateTable}
               add column if not exists version_from bigint,
               add column if not exists version_to bigint;
-            -- The parent a member's write at its level changed (0.10.0), from the pin alone, never the input: its scope is no one's.
-            alter table {schema}.{AuditTable} add column if not exists parent text;
             -- The holder the write held inside its scope, and whether it reached every holder's (0.17.0): its transaction's own, never the input's.
             {HeldRecord(schema, AuditTable)}
             {HeldRecord(schema, AuditAggregateTable)}
@@ -113,11 +120,11 @@ public static partial class LeveeSchema
                   values (p_id, now(), p_scope, p_subject, p_operation, p_input, p_facts->'result', p_facts->>'subject_kind', p_facts->>'entry',
                     p_facts->>'credential', p_facts->>'trace_id', p_facts->>'app_version', p_facts->'events', p_facts->'http', p_facts->'ui',
                     nullif(substr(coalesce(current_setting('levee.parent_member', true), ''), 2), ''), p_facts->>'client');
-                insert into {schema}.{AuditAggregateTable} (audit_id, scope, root_schema, root_table, root_id, version_from, version_to)
-                  select p_id, p_scope, a.root_schema, a.root_table, a.root_id, a.version_from, a.version_to
+                insert into {schema}.{AuditAggregateTable} (audit_id, scope, parent, root_schema, root_table, root_id, version_from, version_to)
+                  select p_id, p_scope, nullif(substr(coalesce(current_setting('levee.parent_member', true), ''), 2), ''), a.root_schema, a.root_table, a.root_id, a.version_from, a.version_to
                   from jsonb_to_recordset(p_aggregates) as a(root_schema text, root_table text, root_id text, version_from bigint, version_to bigint);
-                insert into {schema}.{AuditPartTable} (audit_id, seq, scope, root_schema, root_table, root_id, part_schema, part_table, part_id, change, changes)
-                  select p_id, p.seq, p_scope, a.root_schema, a.root_table, a.root_id, p.part_schema, p.part_table, p.part_id, p.change, p.changes
+                insert into {schema}.{AuditPartTable} (audit_id, seq, scope, parent, root_schema, root_table, root_id, part_schema, part_table, part_id, change, changes)
+                  select p_id, p.seq, p_scope, nullif(substr(coalesce(current_setting('levee.parent_member', true), ''), 2), ''), a.root_schema, a.root_table, a.root_id, p.part_schema, p.part_table, p.part_id, p.change, p.changes
                   from jsonb_to_recordset(p_aggregates) as a(root_schema text, root_table text, root_id text, parts jsonb)
                   cross join lateral jsonb_to_recordset(coalesce(a.parts, '[]'::jsonb))
                     as p(seq integer, part_schema text, part_table text, part_id text, change text, changes jsonb);

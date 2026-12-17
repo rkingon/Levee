@@ -40,8 +40,14 @@ public sealed record ProductEvent
     /// <summary>The operation that ran (its catalog name), or that a declared event was tracked in.</summary>
     public string? Operation { get; init; }
 
-    /// <summary>The scope it ran in; null at platform scope, in no scope, or before it had one.</summary>
+    /// <summary>The scope it ran in; null at platform scope, in no scope, at a parent's level, or before it had one.</summary>
     public string? Scope { get; init; }
+
+    /// <summary>
+    /// The parent (an organization) a member's write at its level committed under, as the database pinned it and spells it;
+    /// null for every other event, an observed call's included: an input's spelling of a parent isn't one its caller was held to.
+    /// </summary>
+    public string? Parent { get; init; }
 
     /// <summary>
     /// The holder it ran as inside its scope (<see cref="IHeldPrincipal"/>), opaque as the scope is: the app's own key

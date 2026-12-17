@@ -26,5 +26,6 @@ Not taken:
 - **A parent named by the caller**, in an input or a principal: forgeable. Proving a project belongs to the organization
   named would take the database lookup this does once, in the policy.
 
-Not yet: [a scope at the parent level](a-scope-at-the-parent-level.md), so that an organization's own writes are held
-to it rather than run as the platform's; its membership is [built](membership-at-a-parents-level.md).
+An organization's own writes by its members, held to it rather than run as the platform's, are
+[built](a-scope-at-the-parent-level.md) on a table opened to them (`EnableScopeParentWrites`); its membership is
+[built](membership-at-a-parents-level.md).

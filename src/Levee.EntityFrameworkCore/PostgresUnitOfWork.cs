@@ -96,6 +96,9 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
 
     public Joined Joined { get; init; }
 
+    /// <summary>An invitee's acceptance at a parent's level: its membership is pinned there, and it writes none of the parent's rows.</summary>
+    internal bool JoinsAtParent { get; init; }
+
     public void Name(IVersionedOperation operation) => Aggregates.Name(db, operation);
 
     public void NameRead(IOperation operation) => Aggregates.NameRead(db, operation);
@@ -357,13 +360,6 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
 
     public async Task CommitAsync(CancellationToken ct)
     {
-        // A write at a parent's level changes its memberships and invitations alone, through Levee's functions.
-        if (scope.Parent is not null && !scope.ReadOnly && db.ChangeTracker.HasChanges())
-        {
-            throw new InvalidOperationException(MembershipChecks.AtParentWrite.Format("The operation",
-                $"saves {string.Join(", ", db.ChangeTracker.Entries().Where(e => e.State is not (EntityState.Unchanged or EntityState.Detached)).Select(e => e.Metadata.ClrType.Name).Distinct().Order(StringComparer.Ordinal))}",
-                "write the parent's own rows from a platform operation, and a partition's from a write in that partition"));
-        }
         await Aggregates.SaveAsync(db, ct);
         // After the last save, so a write of the root it read is held too; before the audit, so a refusal records nothing.
         await Aggregates.HoldReadAsync(db, ct);
