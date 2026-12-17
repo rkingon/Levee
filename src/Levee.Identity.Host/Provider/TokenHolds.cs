@@ -55,7 +55,8 @@ internal sealed partial class TokenHolds(GuestStore guests, RegisteredClientUnit
         }
         // A staff delegate is held to its grant and its connection whatever else it carries: without either it holds nothing.
         if (ThirdParty.Staff(token) && (subject is null || Connection(token) is not { } connection
-            || services.GetService<IStaffStanding>() is not { } standing || !await standing.HoldsAsync(subject, connection, ct)))
+            || services.GetService<StaffStanding>() is not { } standing
+            || !await standing.HoldsAsync(subject, connection, grant: true, Issued(token), ct)))
         {
             return "The connection this token was issued under was revoked, or has ended.";
         }
@@ -65,6 +66,10 @@ internal sealed partial class TokenHolds(GuestStore guests, RegisteredClientUnit
 
 internal sealed partial class TokenHolds
 {
+    // An access token's issue, which the connection's duration counts from; a code or a refresh token lasts to its deadline.
+    private static DateTimeOffset? Issued(ClaimsPrincipal token) =>
+        token.HasTokenType(TokenTypeIdentifiers.AccessToken) ? token.GetCreationDate() ?? DateTimeOffset.MinValue : null;
+
     // A staff delegate's connection as any of its tokens names it: an access token's resource is its audience, a code's or a
     // refresh token's the resource it was issued for.
     private static StaffConsent? Connection(ClaimsPrincipal token) =>
@@ -112,7 +117,8 @@ internal sealed class HeldTokens(TokenHolds holds, IServiceScopeFactory scopes, 
         StaffDelegation.Validate(principal);
         if (TokenHolds.Held(principal) && context.Transaction.GetHttpRequest()?.HttpContext is { } http)
         {
-            http.Features.Set<IRecheckedCredential>(new Rechecked(scopes, principal, principal.GetExpirationDate(), time));
+            // A copy as it was validated: whatever the Host changes of the request's claims since is no part of what's rechecked.
+            http.Features.Set<IRecheckedCredential>(new Rechecked(scopes, principal.Clone(), principal.GetExpirationDate(), time));
         }
     }
 

@@ -77,14 +77,14 @@ public sealed partial class Dispatcher
 
     /// <summary>
     /// What a position a resumable stream hands its reader is bound to, as a digest: the stream's name, who opened it (its subject,
-    /// a delegate's client, its credential's access words, the holder it held and where), the scope it reads in, the caller's roles
+    /// the client acting for it, its credential's access words, the holder it held and where), the scope it reads in, the caller's roles
     /// there, and its input as the wire carried it. A reader resuming as anyone else, elsewhere or with another input, reads whole.
     /// </summary>
     internal static string ResumeBinding(OpenedSubscription opened, Principal caller)
     {
         var facts = JsonSerializer.Serialize(new object?[]
         {
-            opened.Descriptor.Name, opened.Subject, (caller as IDelegatePrincipal)?.Client,
+            opened.Descriptor.Name, opened.Subject, StaffDelegation.ClientOf(caller),
             CredentialLimits.Of(caller)?.Order(StringComparer.Ordinal).ToArray(), opened.Held?.Scope, opened.Held?.Holder,
             opened.Scope.Key, opened.Scope.Parent, opened.Scope.Platform, opened.View.Role, opened.View.ParentRole, opened.Input,
         });

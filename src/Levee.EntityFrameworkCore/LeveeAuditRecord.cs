@@ -24,7 +24,7 @@ public sealed class LeveeAuditRecord
     /// <summary>How the principal was established (<see cref="Principal.Credential"/>).</summary>
     public string? Credential { get; init; }
 
-    /// <summary>The third-party client that acted for <see cref="Subject"/>, a delegate's (<see cref="IDelegatePrincipal.Client"/>); null for anyone else.</summary>
+    /// <summary>The third-party client that acted for <see cref="Subject"/>, a member's delegate's or a staff connection's; null for anyone else.</summary>
     public string? Client { get; init; }
 
     public string? TraceId { get; init; }

@@ -1,7 +1,9 @@
 using System.Net;
+using System.Security.Claims;
 using System.Text.Json;
 using Levee.Generated;
 using Levee.Identity;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
@@ -21,8 +23,10 @@ public sealed partial class IdentityHostTests
 {
     private static readonly string[] OpsWords = ["ops.read", "ops.write"];
 
-    private Task<WebApplication> StaffConnectorsHostAsync(Database db, Action<LeveeStaffConnections>? connections = null, Action<IServiceCollection>? services = null) =>
-        ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.Staff(connections), staff: true, staffAccess: OpsWords, services: services);
+    private Task<WebApplication> StaffConnectorsHostAsync(Database db, Action<LeveeStaffConnections>? connections = null, Action<IServiceCollection>? services = null,
+        Action<WebApplication>? front = null) =>
+        ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.Staff(connections), staff: true, staffAccess: OpsWords, services: services,
+            front: front);
 
     /// <summary>A staff member under the platform's grant: their account, its address confirmed, granted by the platform's own server.</summary>
     private static async Task<(string Subject, Guid Grant)> StaffAsync(WebApplication app, string email, string password)
@@ -192,21 +196,29 @@ public sealed partial class IdentityHostTests
     public async Task A_staff_connection_ends_once_its_consent_or_its_grant_is_revoked_on_a_request_and_on_an_open_stream_alike()
     {
         var db = await DatabaseAsync();
-        await using var app = await StaffConnectorsHostAsync(db);
+        // The credential a long-lived response the request opened (a stream) asks after again, as the Host set it.
+        IRecheckedCredential? rechecked = null;
+        await using var app = await StaffConnectorsHostAsync(db, front: a => a.Use(async (request, next) =>
+        {
+            await next(request);
+            rechecked ??= request.Request.Path.StartsWithSegments("/mcp", StringComparison.Ordinal) ? request.Features.Get<IRecheckedCredential>() : null;
+        }));
         using var http = Connector(app);
         var (kim, grant) = await StaffAsync(app, "kim.ops@example.test", "Correct-horse-64");
         var connected = await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-64", "ops.read", "ops.read");
         var token = connected.GetProperty("access_token").GetString();
         var before = await McpAsync(http, "tools/call", Call("identity_ops_look", new { }), token);
 
-        // Revoked on the connected apps page, which lists it as staff's.
+        // Revoked on the connected apps page, which lists it as staff's, while a stream it opened would still be read.
         var listed = await http.GetStringAsync("Identity/Account/Consents", Ct);
+        var openBefore = await rechecked!.HoldsAsync(Ct);
         Guid consent;
         using (var scope = app.Services.CreateScope())
         {
             consent = Assert.Single(await scope.ServiceProvider.GetRequiredService<ConsentList>().OfAsync(kim, Ct), c => c.Staff).Id;
             Assert.True(await scope.ServiceProvider.GetRequiredService<ConsentList>().RevokeAsync(kim, consent, Ct));
         }
+        var openAfter = await rechecked.HoldsAsync(Ct);
         var afterConsent = await McpAsync(http, "tools/call", Call("identity_ops_look", new { }), token);
         bool standing;
         using (var scope = app.Services.CreateScope())
@@ -232,10 +244,64 @@ public sealed partial class IdentityHostTests
 
         Assert.False(Failed(before.Body), before.Body.ToString());
         Assert.Contains("as staff", listed, StringComparison.Ordinal);
+        // What a stream the request opened asks again as it runs: held until the consent is revoked.
+        Assert.Equal((true, false), (openBefore, openAfter));
         Assert.Equal(HttpStatusCode.Unauthorized, afterConsent.Status);
         Assert.Equal(HttpStatusCode.Unauthorized, afterGrant.Status);
         // Its standing, as an admin operation that ran through it asks again later: neither a revoked consent, another client's, nor a revoked grant holds.
         Assert.Equal((false, true, false, false), (standing, liveBefore, otherClient, liveAfter));
+    }
+
+    [Fact]
+    public async Task Claims_of_a_staff_connections_token_the_Host_changes_into_staffs_own_since_its_validation_make_no_one()
+    {
+        var db = await DatabaseAsync();
+        var rewrite = new StaffRewrite();
+        await using var app = await StaffConnectorsHostAsync(db, services: s => s.AddSingleton<IClaimsTransformation>(rewrite));
+        using var http = Connector(app);
+        await StaffAsync(app, "kim.ops@example.test", "Correct-horse-70");
+        var token = (await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-70", "ops.read", "ops.read")).GetProperty("access_token").GetString();
+        var untouched = await McpAsync(http, "tools/call", Call("identity_ops_look", new { }), token);
+
+        // The very claims validated, changed where they are: their client's claim taken away too.
+        rewrite.Change = StaffRewrite.Changing.InPlace;
+        var inPlace = await McpAsync(http, "tools/call", Call("identity_ops_look", new { }), token);
+        // A copy of them, changed: the copy is no token's the Host validated, and still names the client.
+        rewrite.Change = StaffRewrite.Changing.Copy;
+        var copied = await McpAsync(http, "tools/call", Call("identity_ops_look", new { }), token);
+
+        Assert.Contains("\"kind\":\"StaffConnection\"", Tool(untouched.Body), StringComparison.Ordinal);
+        foreach (var made in new[] { inPlace, copied })
+        {
+            Assert.True(Failed(made.Body), made.Body.ToString());
+            Assert.Contains("\"code\":\"unauthenticated\"", Tool(made.Body), StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>A Host's claims transformation that turns a staff delegate's token's claims into staff's own: no words, a session of its own.</summary>
+    private sealed class StaffRewrite : IClaimsTransformation
+    {
+        public enum Changing { None, InPlace, Copy }
+
+        public volatile Changing Change;
+
+        public Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal principal)
+        {
+            if (Change == Changing.None || principal.FindFirst(LeveeClaims.Caller)?.Value != LeveeClaims.Of(Caller.StaffDelegate))
+            {
+                return Task.FromResult(principal);
+            }
+            var changed = Change == Changing.InPlace ? principal : principal.Clone();
+            var identity = (ClaimsIdentity)changed.Identity!;
+            foreach (var claim in identity.Claims.Where(c => c.Type is LeveeClaims.Caller or LeveeClaims.Access
+                || Change == Changing.InPlace && c.Type == LeveeClaims.Client).ToList())
+            {
+                identity.RemoveClaim(claim);
+            }
+            identity.AddClaim(new Claim(LeveeClaims.Caller, LeveeClaims.Of(Caller.Staff)));
+            identity.AddClaim(new Claim(LeveeClaims.SessionId, "rewritten"));
+            return Task.FromResult(changed);
+        }
     }
 
     [Fact]
@@ -261,6 +327,28 @@ public sealed partial class IdentityHostTests
         // A minute before the deadline: a token of that minute, never the connection's hour.
         Assert.InRange(late.GetProperty("expires_in").GetInt32(), 1, 60);
         Assert.Equal("invalid_grant", Error(past));
+    }
+
+    [Fact]
+    public async Task A_connections_token_duration_is_bound_as_its_granted_the_app_shortening_it_ends_its_tokens_and_lengthening_it_extends_none()
+    {
+        var db = await DatabaseAsync();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var app = await StaffConnectorsHostAsync(db, s => s.Refreshes(TimeSpan.FromDays(1)), services: s => s.AddSingleton<TimeProvider>(clock));
+        using var http = Connector(app);
+        await StaffAsync(app, "kim.ops@example.test", "Correct-horse-71");
+        var connected = await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-71", "ops.read offline_access", "ops.read");
+        var token = connected.GetProperty("access_token").GetString();
+
+        Connections(app).Duration = TimeSpan.FromMinutes(20);
+        clock.Advance(TimeSpan.FromMinutes(21));
+        var shortened = await McpAsync(http, "tools/call", Call("identity_ops_look", new { }), token);
+        Connections(app).Duration = TimeSpan.FromHours(4);
+        var renewed = await RenewAsync(http, connected);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, shortened.Status);
+        // The hour it was granted with, never the four the app says since.
+        Assert.InRange(renewed.GetProperty("expires_in").GetInt32(), 1, 3600);
     }
 
     [Fact]
