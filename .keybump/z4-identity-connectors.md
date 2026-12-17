@@ -1,11 +1,12 @@
 ---
-bump: minor
+bump: major
 ---
 
 ## Upgrading
-- **A Host that adds an external sign-in scheme declares external logins:** `.AddGoogle(...)` (any scheme with a display
-  name) on a Host whose `AddLeveeIdentity` doesn't declare `o.SignIn.ExternalLogins()` no longer starts, its message
-  naming the scheme and the fix. Under 0.17 the scheme had no page to reach it, and every request it was asked for, under
+- **A Host that adds an external sign-in scheme declares external logins:** `auth.AddGoogle(...)` (any scheme with a
+  display name) on a Host whose `host.Identity(o => ...)` doesn't declare `o.SignIn.ExternalLogins()` fails the build
+  where it sees the scheme added (LEVEE280) and, added out of its sight, no longer starts, its message naming the scheme
+  and the fix. Under 0.17 the scheme had no page to reach it, and every request it was asked for, under
   `dotnet levee dev` each one, failed on its unset options. Declare them, or take the scheme out
   ([External logins the app supplies](docs/sign-in.md#external-logins-the-app-supplies)).
 - **`Identity:Issuer` is the issuer where `o.Issuer` isn't set:** a Host whose configuration sets it, and whose code

@@ -57,7 +57,7 @@ public interface ICallerAddresses
 
 /// <summary>
 /// Who holds an address confirmed on their account: Levee.Identity's accounts, for the platform's own caller alone, never an
-/// address only vouched for. Answered where the Host activates sign-in's Host side (<c>AddLeveeIdentity</c>), refused at its call
+/// address only vouched for. Answered where the Host activates sign-in's Host side (<c>o.Identity</c> in <c>AddLeveeHost</c>), refused at its call
 /// in a process that doesn't; on another provider, that provider's own directory is it.
 /// </summary>
 [Brief("Who holds an email or phone number, for the platform's own work (suppression by address, a support lookup)",
@@ -206,7 +206,7 @@ internal static class AddressChecks
 
     public static readonly RunTimeCheck HoldersUnserved = new(Area,
         "{0} asked IAddressHolders who holds an address in a process that signs no one in: the accounts are the identity provider's, read where the Host "
-        + "activates Levee.Identity's Host side. Fix: serve the operation from the Host that calls AddLeveeIdentity, referencing Levee.Identity.Host; "
+        + "activates Levee.Identity's Host side. Fix: serve the operation from the Host that serves sign-in, referencing Levee.Identity.Host, " + HostComposition.SignIn + "; "
         + "on another provider, register its own directory as IAddressHolders.");
 
     public static readonly RunTimeCheck OutsideHandler = new(Area,
@@ -227,6 +227,6 @@ internal static class AddressChecks
 
     public static readonly RunTimeCheck NoVerifiedAddresses = new(Area,
         "{0} needs the calling person's verified addresses, and no IVerifiedAddresses is registered. "
-        + "Fix: sign people in with Levee.Identity (AddLeveeIdentity registers it), or read them from the caller the Host makes from another provider's token, "
+        + "Fix: sign people in with Levee.Identity (" + HostComposition.SignIn + " registers it), or read them from the caller the Host makes from another provider's token, "
         + "services.AddLeveeVerifiedAddresses<<YourMember>>(m => [m.<YourVerifiedEmail>]), its record carrying only addresses the provider verified.");
 }

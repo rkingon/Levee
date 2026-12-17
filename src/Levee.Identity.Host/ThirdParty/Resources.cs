@@ -19,7 +19,7 @@ public static class LeveeResourceExtensions
     /// Marks the endpoints <paramref name="builder"/> maps as the resource <paramref name="name"/>, which a third-party client
     /// may be consented to for <paramref name="access"/> (operations' access words; its <c>scopes_supported</c>, and what a client
     /// that asks for none is asked for). Its URL is the issuer's origin and the endpoint's path. Needs
-    /// <c>o.ThirdPartyClients()</c> on <c>AddLeveeIdentity</c>.
+    /// <c>o.ThirdPartyClients()</c> in <c>builder.AddLeveeHost(host =&gt; host.Identity(o =&gt; ...))</c>.
     /// </summary>
     public static TBuilder LeveeResource<TBuilder>(this TBuilder builder, string name, params string[] access) where TBuilder : IEndpointConventionBuilder
     {

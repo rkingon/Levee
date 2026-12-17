@@ -106,7 +106,7 @@ internal static class SchemeSecretChecks
         + "Fix: mark it, [property: Secret] string {1}, in {0}, the client's own [Credential] record.");
 
     public static readonly StartupCheck NoSource = new(Area,
-        "AddLeveeSchemeSecrets says where the secrets of {0}'s providers are sealed, and AddLeveeIdentity supplies no scheme as it runs, so none is ever sent. "
+        "AddLeveeSchemeSecrets says where the secrets of {0}'s providers are sealed, and the Host's sign-in supplies no scheme as it runs, so none is ever sent. "
         + "Fix: o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>) {{ Confidential = <YourHasSecret> }}); or take AddLeveeSchemeSecrets out.");
 
     public static readonly StartupCheck NoStore = new(Area,

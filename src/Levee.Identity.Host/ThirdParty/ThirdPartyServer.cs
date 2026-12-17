@@ -287,12 +287,12 @@ internal sealed class ResourcesUntaken(EndpointDataSource endpoints) : IHostedLi
 internal static class ThirdPartyChecks
 {
     public static readonly StartupCheck IssuerUnset = new("Security",
-        "AddLeveeIdentity takes third-party clients and its issuer isn't an https address with no query, so the URLs it tells them (its discovery, a resource's metadata, the "
+        "The Host's sign-in takes third-party clients and its issuer isn't an https address with no query, so the URLs it tells them (its discovery, a resource's metadata, the "
         + "resource a token is for) would be whatever host a request names. Fix: set Identity:Issuer to the Host's public https address, under the path a proxy mounts it at if it does "
-        + "(\"Identity\": {{ \"Issuer\": \"https://<your-host>/<your-mount>/\" }}), or o.Issuer where AddLeveeIdentity composes.");
+        + "(\"Identity\": {{ \"Issuer\": \"https://<your-host>/<your-mount>/\" }}), or where the Host composes sign-in, " + HostComposition.SignInWith("o.Issuer = \"https://<your-host>/<your-mount>/\"") + ".");
 
     public static readonly StartupCheck LocalhostOutsideDevelopment = new("Security",
-        "AddLeveeIdentity fetches third-party clients' metadata documents from this machine (ThirdPartyClients(localhost: true)), and the environment is {0}, "
+        "The Host's sign-in fetches third-party clients' metadata documents from this machine (ThirdPartyClients(localhost: true)), and the environment is {0}, "
         + "its issuer and what it listens on {1}: a client's document reaches no address of the platform's own except in Development, with the provider on loopback alone. "
         + "Fix: take it in Development alone, o.ThirdPartyClients(localhost: builder.Environment.IsDevelopment()), the issuer https://localhost:<your-port>/ there.");
 
@@ -306,11 +306,11 @@ internal static class ThirdPartyChecks
         + "[assembly: AccessWord(\"{1}\", \"<YourLine>\")], a line saying what they let an app do (LEVEE154).");
 
     public static readonly StartupCheck StaffUntaken = new("Security",
-        "The resource {0} offers staff access words (.LeveeStaffAccess), and AddLeveeIdentity takes no connections of staff's, so no staff member could connect a client to it. "
+        "The resource {0} offers staff access words (.LeveeStaffAccess), and the Host's sign-in takes no connections of staff's, so no staff member could connect a client to it. "
         + "Fix: take them where sign-in composes, o.ThirdPartyClients(t => t.Staff()), or take .LeveeStaffAccess off.");
 
     public static readonly StartupCheck StaffUngranted = new("Security",
-        "AddLeveeIdentity takes connections of staff's (t.Staff()), and the app doesn't declare that Levee keeps the platform's staff, so no grant could hold a connection "
+        "The Host's sign-in takes connections of staff's (t.Staff()), and the app doesn't declare that Levee keeps the platform's staff, so no grant could hold a connection "
         + "as it's used. Fix: declare staff where the app composes, AddLevee(o => o.Staff()), and grant them in the platform's write (IStaff.GrantAsync).");
 
     public static readonly StartupCheck StaffAccessUnmarked = new("Security",
@@ -318,6 +318,6 @@ internal static class ThirdPartyChecks
         + "Fix: mark it a resource first, .LeveeResource(\"<YourName>\", \"<your.access>\").LeveeStaffAccess(\"<your.staff.access>\").");
 
     public static readonly StartupCheck Untaken = new("Security",
-        "The resource {0} is marked (.LeveeResource), and AddLeveeIdentity takes no third-party clients, so no client could be issued a token for it. "
-        + "Fix: take them where sign-in composes, AddLeveeIdentity(configuration, environment, o => o.ThirdPartyClients()), or take the mark off.");
+        "The resource {0} is marked (.LeveeResource), and the Host's sign-in takes no third-party clients, so no client could be issued a token for it. "
+        + "Fix: take them where the Host composes sign-in, " + HostComposition.SignInWith("o.ThirdPartyClients()") + ", or take the mark off.");
 }
