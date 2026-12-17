@@ -39,4 +39,13 @@ internal static class Bare
     public static string Holder(string column) => $"public.levee_holders_any() or {column} is null or {Keyed(column, "public.levee_holder()")}";
 
     public static string Alter(string policy, string table, string predicate, bool check = true) => ReadOnce.Alter(policy, table, predicate, check);
+
+    /// <summary><paramref name="sql"/>, this release's installers' output, as 0.17.2's wrote it: what an earlier installation holds.</summary>
+    public static string Of(string sql) => sql
+        .Replace("(select nullif(public.levee_parent(), ''))", "nullif((select public.levee_parent()), '')", StringComparison.Ordinal)
+        .Replace("(select public.levee_platform())", Platform, StringComparison.Ordinal)
+        .Replace("(select public.levee_holders_any())", "public.levee_holders_any()", StringComparison.Ordinal)
+        .Replace("(select nullif(public.levee_scope(), ''))", "nullif(public.levee_scope(), '')", StringComparison.Ordinal)
+        .Replace("(select nullif(split_part(public.levee_scope(), ':', 1), ''))", "nullif(split_part(public.levee_scope(), ':', 1), '')", StringComparison.Ordinal)
+        .Replace("(select nullif(public.levee_holder(), ''))", "nullif(public.levee_holder(), '')", StringComparison.Ordinal);
 }

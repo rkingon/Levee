@@ -582,8 +582,7 @@ public sealed partial class ReleaseUpgradeTests(OwnPostgresFixture postgres) : I
             create policy levee_scope on legacy_declared using (levee_platform() or tenant::text = nullif(levee_scope(), ''))
               with check (levee_platform() or tenant::text = nullif(levee_scope(), ''));
             create table legacy_projects (id text primary key, org uuid not null);
-            {LeveeSchema.Shared("legacy_projects")}
-            {Bare.Alter("levee_shared_write", "legacy_projects", Bare.Platform)}
+            {Bare.Of(LeveeSchema.Shared("legacy_projects"))}
             {LeveeSchema.ScopeParents("legacy_projects", "id", "org")}
             create table custom_rows (id uuid primary key, tenant text not null);
             alter table custom_rows enable row level security;

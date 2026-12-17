@@ -323,17 +323,17 @@ public sealed class ToolTests
         // As 0.17.2 wrote each: every call of Levee's evaluated again for each row, its parent's alone in a subquery.
         await ScalarAsync(owner, """
             do $$
-            declare p record;
+            declare r record;
             declare v_using text;
             begin
-              for p in select c.oid::regclass as relation, p.polname, pg_get_expr(p.polqual, p.polrelid) as qual, p.polwithcheck is not null as checked
+              for r in select c.oid::regclass as relation, p.polname, pg_get_expr(p.polqual, p.polrelid) as qual, p.polwithcheck is not null as checked
                        from pg_policy p join pg_class c on c.oid = p.polrelid
                        where c.relname not like 'levee\_%' and pg_get_expr(p.polqual, p.polrelid) like '%( SELECT levee_%' loop
-                v_using := replace(replace(replace(p.qual, '( SELECT levee_platform() AS levee_platform)', 'levee_platform()'),
+                v_using := replace(replace(replace(r.qual, '( SELECT levee_platform() AS levee_platform)', 'levee_platform()'),
                   '( SELECT levee_holders_any() AS levee_holders_any)', 'levee_holders_any()'),
                   '( SELECT NULLIF(levee_parent(), ''::text) AS "nullif")', 'NULLIF(( SELECT levee_parent() AS levee_parent), ''::text)');
                 v_using := regexp_replace(v_using, '\( SELECT (NULLIF\([^"]*\)) AS "nullif"\)', '\1', 'g');
-                execute format('alter policy %I on %s using (%s)', p.polname, p.relation, v_using) || case when p.checked then format(' with check (%s)', v_using) else '' end;
+                execute format('alter policy %I on %s using (%s)', r.polname, r.relation, v_using) || case when r.checked then format(' with check (%s)', v_using) else '' end;
               end loop;
             end $$;
             delete from "__EFMigrationsHistory" where "MigrationId" = '20261216000000_ReadOncePolicies';
