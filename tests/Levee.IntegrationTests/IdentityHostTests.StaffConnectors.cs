@@ -547,17 +547,23 @@ public sealed partial class IdentityHostTests
         var note = Guid.NewGuid().ToString("N");
         object Forget(string which) => Call("identity_ops_forget", new { note = which });
 
-        var first = Receipt((await McpAsync(http, "tools/call", Forget(note), token)).Body);
+        // Two first asks at once are one call waiting: one receipt.
+        var firsts = await Task.WhenAll(McpAsync(http, "tools/call", Forget(note), token), McpAsync(http, "tools/call", Forget(note), token));
+        var first = Receipt(firsts[0].Body);
         var again = Receipt((await McpAsync(http, "tools/call", Forget(note), token)).Body);
         var (page, approved) = await ApproveAsync(http, first);
         var changed = Receipt((await McpAsync(http, "tools/call", Forget(note + "-other"), token)).Body);
+        // A number the canonical hash rounds to the same, its value another: an approval of its own.
+        var tiny = Receipt((await McpAsync(http, "tools/call", Call("identity_ops_forget", new { note, weight = 1e-30 }), token)).Body);
         // Approved, and its first run fails after the approval was spent: the approval rolls back with it, for the retry.
         OpsForgetHandler.FailingOnce[note] = true;
         var failed = await McpAsync(http, "tools/call", Forget(note), token);
         var ran = await McpAsync(http, "tools/call", Forget(note), token);
         var spent = Receipt((await McpAsync(http, "tools/call", Forget(note), token)).Body);
 
+        Assert.Equal(first, Receipt(firsts[1].Body));
         Assert.Equal(first, again);
+        Assert.NotEqual(first, tiny);
         Assert.Contains("identity.ops_forget", page, StringComparison.Ordinal);
         Assert.Contains("Forgets a probe&#x27;s line for good.", page, StringComparison.Ordinal);
         Assert.Contains("Example connector", page, StringComparison.Ordinal);
@@ -592,6 +598,7 @@ public sealed partial class IdentityHostTests
         // Kim's sign-in, half an hour old, approves nothing until kim signs in again.
         clock.Advance(TimeSpan.FromMinutes(30));
         using var stale = await http.GetAsync("Identity/Account/Approvals", Ct);
+        var (_, staleApproval) = await ApproveAsync(http, receipt);
         await PasswordAsync(http, "kim.ops@example.test", "Correct-horse-73");
         var (_, byKim) = await ApproveAsync(http, receipt);
         var both = await Task.WhenAll(McpAsync(http, "tools/call", Call("identity_ops_forget", new { note }), token),
@@ -600,6 +607,7 @@ public sealed partial class IdentityHostTests
         Assert.DoesNotContain(note, leesPage, StringComparison.Ordinal);
         Assert.Contains("answered=unanswerable", byLee.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.StartsWith("/Identity/Account/Login", stale.Headers.Location!.AbsolutePath, StringComparison.Ordinal);
+        Assert.StartsWith("/Identity/Account/Login", staleApproval.Headers.Location!.AbsolutePath, StringComparison.Ordinal);
         Assert.Contains("answered=approved", byKim.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.Single(both, b => !Failed(b.Body));
         Assert.Single(OpsForgetHandler.Ran, n => n == note);

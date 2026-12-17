@@ -36,8 +36,8 @@ internal sealed class IdentityModuleSchema : ModuleSchema
     /// <summary>The functions the runtime role asks for, approves and spends approvals through.</summary>
     internal static string[] ApprovalFunctions(string schema) =>
     [
-        $"{schema}.levee_staff_approval_ask(uuid, text, text, text, text, text, text, jsonb)", $"{schema}.levee_staff_approval_pending(text)",
-        $"{schema}.levee_staff_approval_approve(uuid, text)", $"{schema}.levee_staff_approval_spend(text, text, text, text, text, text)",
+        $"{schema}.levee_staff_approval_ask(uuid, text, text, text, uuid, text, text, text, jsonb)", $"{schema}.levee_staff_approval_pending(text)",
+        $"{schema}.levee_staff_approval_approve(uuid, text)", $"{schema}.levee_staff_approval_spend(text, text, text, uuid, text, text, text, jsonb)",
     ];
 
     /// <summary>
@@ -52,6 +52,7 @@ internal sealed class IdentityModuleSchema : ModuleSchema
               subject text not null check (subject <> ''),
               client text check (client <> ''),
               consent text check (consent <> ''),
+              grant_id uuid,
               operation text not null check (operation <> ''),
               scope text not null,
               hash text not null check (hash <> ''),
@@ -60,10 +61,15 @@ internal sealed class IdentityModuleSchema : ModuleSchema
               approved_at timestamptz,
               spent_at timestamptz
             );
+            alter table {{schema}}.{{ApprovalTable}} add column if not exists grant_id uuid;
             create index if not exists {{ApprovalTable}}_subject on {{schema}}.{{ApprovalTable}} (subject, asked_at);
             revoke all on table {{schema}}.{{ApprovalTable}} from public;
-            create or replace function {{schema}}.levee_staff_approval_ask(p_id uuid, p_subject text, p_client text, p_consent text, p_operation text,
-              p_scope text, p_hash text, p_input jsonb) returns uuid language plpgsql volatile security definer
+            drop function if exists {{schema}}.levee_staff_approval_ask(uuid, text, text, text, text, text, text, jsonb);
+            drop function if exists {{schema}}.levee_staff_approval_spend(text, text, text, text, text, text);
+            -- One call waiting is answered one receipt, however many ask at once: asked again while it waits, the same; once it's
+            -- approved, a call that found it spent elsewhere (or in flight) is kept anew, for an approval of its own.
+            create or replace function {{schema}}.levee_staff_approval_ask(p_id uuid, p_subject text, p_client text, p_consent text, p_grant uuid,
+              p_operation text, p_scope text, p_hash text, p_input jsonb) returns uuid language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
               as $$
               declare v_id uuid;
@@ -71,15 +77,16 @@ internal sealed class IdentityModuleSchema : ModuleSchema
                 if not {{schema}}.levee_staff_reader() then
                   raise exception 'Approvals are asked for by Levee''s staff unit' using errcode = '42501';
                 end if;
+                perform pg_advisory_xact_lock(hashtextextended('levee_staff_approval:' || p_subject || ':' || p_operation || ':' || p_hash, 0));
                 delete from {{schema}}.{{ApprovalTable}} a where a.asked_at < now() - interval '1 day';
                 select a.id into v_id from {{schema}}.{{ApprovalTable}} a
                   where a.subject = p_subject and a.client is not distinct from p_client and a.consent is not distinct from p_consent
-                    and a.operation = p_operation and a.scope = p_scope and a.hash = p_hash
-                    and a.spent_at is null and a.asked_at > now() - interval '{{(int)ApprovalLifetime.TotalMinutes}} minutes'
+                    and a.grant_id is not distinct from p_grant and a.operation = p_operation and a.scope = p_scope and a.hash = p_hash and a.input = p_input
+                    and a.approved_at is null and a.spent_at is null and a.asked_at > now() - interval '{{(int)ApprovalLifetime.TotalMinutes}} minutes'
                   order by a.asked_at desc limit 1;
                 if v_id is null then
-                  insert into {{schema}}.{{ApprovalTable}} (id, subject, client, consent, operation, scope, hash, input)
-                    values (p_id, p_subject, p_client, p_consent, p_operation, p_scope, p_hash, p_input);
+                  insert into {{schema}}.{{ApprovalTable}} (id, subject, client, consent, grant_id, operation, scope, hash, input)
+                    values (p_id, p_subject, p_client, p_consent, p_grant, p_operation, p_scope, p_hash, p_input);
                   v_id := p_id;
                 end if;
                 return v_id;
@@ -116,9 +123,11 @@ internal sealed class IdentityModuleSchema : ModuleSchema
                       and (s.subject = p_subject or exists (select from {{schema}}.{{StaffLinkTable}} l where l.staff = s.id and l.subject = p_subject)));
                 return found;
               end $$;
-            -- Spent by the call as its own caller, in its own transaction: the transaction's subject must be the one it was asked of.
-            create or replace function {{schema}}.levee_staff_approval_spend(p_subject text, p_client text, p_consent text, p_operation text,
-              p_scope text, p_hash text) returns boolean language plpgsql volatile security definer
+            -- Spent by the call as its own caller, in its own transaction: the transaction's subject must be the one it was asked of,
+            -- the input the very one (as written, numbers by their exact value), and the staff member still under a live grant: the
+            -- grant it was asked under, where a connection asked.
+            create or replace function {{schema}}.levee_staff_approval_spend(p_subject text, p_client text, p_consent text, p_grant uuid,
+              p_operation text, p_scope text, p_hash text, p_input jsonb) returns boolean language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
               as $$
               declare v_id uuid;
@@ -126,9 +135,13 @@ internal sealed class IdentityModuleSchema : ModuleSchema
                 if coalesce(current_setting('levee.subject', true), '') is distinct from p_subject then
                   raise exception 'An approval is spent by the call it approves, as its caller' using errcode = '42501';
                 end if;
+                if not exists (select from {{schema}}.{{StaffTable}} s where s.revoked_at is null and (p_grant is null or s.id = p_grant)
+                    and (s.subject = p_subject or exists (select from {{schema}}.{{StaffLinkTable}} l where l.staff = s.id and l.subject = p_subject))) then
+                  return false;
+                end if;
                 select a.id into v_id from {{schema}}.{{ApprovalTable}} a
                   where a.subject = p_subject and a.client is not distinct from p_client and a.consent is not distinct from p_consent
-                    and a.operation = p_operation and a.scope = p_scope and a.hash = p_hash
+                    and a.grant_id is not distinct from p_grant and a.operation = p_operation and a.scope = p_scope and a.hash = p_hash and a.input = p_input
                     and a.approved_at is not null and a.spent_at is null
                     and a.asked_at > now() - interval '{{(int)ApprovalLifetime.TotalMinutes}} minutes'
                   order by a.approved_at limit 1 for update skip locked;
@@ -138,10 +151,10 @@ internal sealed class IdentityModuleSchema : ModuleSchema
                 update {{schema}}.{{ApprovalTable}} a set spent_at = now() where a.id = v_id;
                 return true;
               end $$;
-            revoke all on function {{schema}}.levee_staff_approval_ask(uuid, text, text, text, text, text, text, jsonb) from public;
+            revoke all on function {{schema}}.levee_staff_approval_ask(uuid, text, text, text, uuid, text, text, text, jsonb) from public;
             revoke all on function {{schema}}.levee_staff_approval_pending(text) from public;
             revoke all on function {{schema}}.levee_staff_approval_approve(uuid, text) from public;
-            revoke all on function {{schema}}.levee_staff_approval_spend(text, text, text, text, text, text) from public;
+            revoke all on function {{schema}}.levee_staff_approval_spend(text, text, text, uuid, text, text, text, jsonb) from public;
             do $levee$
             begin
               if to_regprocedure('{{schema}}.levee_runtime()') is not null then

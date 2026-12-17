@@ -33,12 +33,13 @@ Levee.SealedPayload.Members(System.Type)
 Levee.StaffApproval
 Levee.StaffApproval.Client
 Levee.StaffApproval.Consent
+Levee.StaffApproval.Grant
 Levee.StaffApproval.Hash
 Levee.StaffApproval.Id
 Levee.StaffApproval.Input
 Levee.StaffApproval.Operation
 Levee.StaffApproval.Scope
-Levee.StaffApproval.StaffApproval(System.Guid, string, string, string, string, string, string, string, System.DateTimeOffset)
+Levee.StaffApproval.StaffApproval(System.Guid, string, string, string, System.Guid?, string, string, string, string, System.DateTimeOffset)
 Levee.StaffApproval.Subject
 Levee.StartupCheck
 Levee.StartupCheck.StartupCheck(string, string)

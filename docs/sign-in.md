@@ -2481,7 +2481,7 @@ An operation declared `Destructive = true` runs only once a person approved that
 ([LEVEE260](rules.md#levee260-a-destructive-operation-is-a-write-a-person-approves)). Where the Host composes sign-in and
 declares the platform's staff (`o.Staff()`), Levee.Identity is that approval: a staff member approves what their callers
 asked for, a client they connected or a session of their own, on the provider's Approvals page
-(`/Identity/Account/Approvals`, moved by `o.Paths.Approvals`, the app's own page by `o.Pages.Approvals<T>()`).
+(`/Identity/Account/Approvals`, moved by `o.Paths.Pages.Approvals`, the app's own page by `o.Pages.Approvals<T>()`).
 
 - **Refused, then kept for them.** The first call is refused `approval.required`, nothing done, its message carrying the
   receipt; the call is kept in the app's database for the staff member who asked (their subject, and the client and
@@ -2491,10 +2491,11 @@ asked for, a client they connected or a session of their own, on the provider's 
   operation and summary, where it runs, the client that asked and its whole input, read from what was kept, never from the
   client; it shows nothing to anyone else, and approves only for someone signed in on the provider's pages within the last
   minutes (otherwise it asks them to sign in again) who is staff under a live grant.
-- **Spent once, by that very call.** Sent again unchanged by the same caller through the same connection, the call spends the
-  approval in its own transaction and runs: a call that fails rolls the approval back for its retry, two at once spend it
-  once, a call with any other input asks for an approval of its own, and a connection revoked since spends nothing. An
-  approval lasts a quarter of an hour from its asking.
+- **Spent once, by that very call.** Sent again unchanged (its input to the exact value of every number) by the same
+  staff member, through the same connection and grant where a client of theirs asked, or from any session of their own
+  where they asked themselves, the call spends the approval in its own transaction and runs: a call that fails rolls the
+  approval back for its retry, two at once spend it once, a call with any other input asks for an approval of its own, and
+  a connection revoked, or a grant ended, since spends nothing. An approval lasts a quarter of an hour from its asking.
 
 **Held:** a destructive call runs only through an approval of that call, spent in its transaction; an approval is given only
 by the staff member it was asked of, signed in afresh, under a live grant. **You decide:** which operations are

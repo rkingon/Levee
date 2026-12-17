@@ -530,7 +530,7 @@ internal sealed class OpsChangeHandler : IOperationHandler<OpsChange, Unit>
 /// <summary>What staff undo for good: each call approved by a person before it runs; one that fails leaves its approval for its retry.</summary>
 [Operation("identity.ops_forget", "ops.write", Summary = "Forgets a probe's line for good.", Platform = true, Effects = Effects.Write,
     Idempotency = Idempotency.Idempotent, Destructive = true, Errors = ["probe.failed"])]
-public sealed record OpsForget(string Note) : IOperation<Unit>;
+public sealed record OpsForget(string Note, double Weight = 0) : IOperation<Unit>;
 
 internal sealed class OpsForgetHandler : IOperationHandler<OpsForget, Unit>
 {

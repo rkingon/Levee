@@ -68,7 +68,7 @@ internal interface IStaffStore
 /// client and consent where a client they connected asked), the operation, where it runs, its input as the wire wrote it and
 /// that input's hash.
 /// </summary>
-internal sealed record StaffApproval(Guid Id, string Subject, string? Client, string? Consent, string Operation, string Scope, string Hash, string Input,
+internal sealed record StaffApproval(Guid Id, string Subject, string? Client, string? Consent, Guid? Grant, string Operation, string Scope, string Hash, string Input,
     DateTimeOffset AskedAt);
 
 /// <summary>

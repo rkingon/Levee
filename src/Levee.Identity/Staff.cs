@@ -122,15 +122,15 @@ internal sealed class PostgresStaffApprovals(DbContext db, IAmbientTransaction a
 
     public Task<Guid> AskAsync(StaffApproval asked, CancellationToken ct) =>
         db.Database.SqlQuery<Guid>(FormattableStringFactory.Create(
-            $"select {Schema}.levee_staff_approval_ask({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}::jsonb) as \"Value\"",
-            asked.Id, asked.Subject, (object?)asked.Client ?? DBNull.Value, (object?)asked.Consent ?? DBNull.Value, asked.Operation, asked.Scope, asked.Hash,
-            asked.Input)).SingleAsync(ct);
+            $"select {Schema}.levee_staff_approval_ask({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}, {{8}}::jsonb) as \"Value\"",
+            asked.Id, asked.Subject, (object?)asked.Client ?? DBNull.Value, (object?)asked.Consent ?? DBNull.Value, (object?)asked.Grant ?? DBNull.Value,
+            asked.Operation, asked.Scope, asked.Hash, asked.Input)).SingleAsync(ct);
 
     public async Task<IReadOnlyList<StaffApproval>> PendingAsync(string subject, CancellationToken ct) =>
         [.. (await db.Database.SqlQuery<PendingRow>(FormattableStringFactory.Create(
                 $"select id as \"Id\", subject as \"Subject\", client as \"Client\", consent as \"Consent\", operation as \"Operation\", scope as \"Scope\", "
                 + $"hash as \"Hash\", input as \"Input\", asked_at as \"AskedAt\" from {Schema}.levee_staff_approval_pending({{0}})", subject)).ToListAsync(ct))
-            .Select(r => new StaffApproval(r.Id, r.Subject, r.Client, r.Consent, r.Operation, r.Scope, r.Hash, r.Input, r.AskedAt))];
+            .Select(r => new StaffApproval(r.Id, r.Subject, r.Client, r.Consent, null, r.Operation, r.Scope, r.Hash, r.Input, r.AskedAt))];
 
     public Task<bool> ApproveAsync(Guid id, string subject, CancellationToken ct) =>
         db.Database.SqlQuery<bool>(FormattableStringFactory.Create($"select {Schema}.levee_staff_approval_approve({{0}}, {{1}}) as \"Value\"", id, subject)).SingleAsync(ct);
@@ -140,12 +140,17 @@ internal sealed class PostgresStaffApprovals(DbContext db, IAmbientTransaction a
         var (connection, transaction) = ambient.Current ?? throw new InvalidOperationException("An approval is spent inside the call it approves.");
         await using var spend = connection.CreateCommand();
         spend.Transaction = transaction;
-        spend.CommandText = $"select {Schema}.levee_staff_approval_spend($1, $2, $3, $4, $5, $6)";
-        foreach (var value in new object?[] { call.Subject, call.Client, call.Consent, call.Operation, call.Scope, call.Hash })
+        spend.CommandText = $"select {Schema}.levee_staff_approval_spend($1, $2, $3, $4, $5, $6, $7, $8::jsonb)";
+        foreach (var (value, type) in new (object?, System.Data.DbType)[]
+        {
+            (call.Subject, System.Data.DbType.String), (call.Client, System.Data.DbType.String), (call.Consent, System.Data.DbType.String),
+            (call.Grant, System.Data.DbType.Guid), (call.Operation, System.Data.DbType.String), (call.Scope, System.Data.DbType.String),
+            (call.Hash, System.Data.DbType.String), (call.Input, System.Data.DbType.String),
+        })
         {
             var parameter = spend.CreateParameter();
             parameter.Value = value ?? DBNull.Value;
-            parameter.DbType = System.Data.DbType.String;
+            parameter.DbType = type;
             spend.Parameters.Add(parameter);
         }
         return await spend.ExecuteScalarAsync(ct) is true;
