@@ -91,6 +91,9 @@ public sealed class LeveeIdentityPages
     public string? Consent { get; set; }
     public string? Consents { get; set; }
 
+    /// <summary>Where staff approve a destructive call their caller asked for.</summary>
+    public string? Approvals { get; set; }
+
     /// <summary>A device's approval, OpenIddict's end-user verification endpoint.</summary>
     public string? Device { get; set; }
 
@@ -100,7 +103,7 @@ public sealed class LeveeIdentityPages
         (nameof(Login), Login), (nameof(Code), Code), (nameof(Register), Register), (nameof(Passkeys), Passkeys), (nameof(Password), Password),
         (nameof(ExternalLogin), ExternalLogin), (nameof(Logins), Logins), (nameof(Logout), Logout), (nameof(Lockout), Lockout),
         (nameof(AccessDenied), AccessDenied), (nameof(SignedOut), SignedOut), (nameof(Consent), Consent), (nameof(Consents), Consents),
-        (nameof(Device), Device),
+        (nameof(Approvals), Approvals), (nameof(Device), Device),
     ];
 }
 

@@ -26,6 +26,7 @@ public sealed class IdentityModule : LeveeModule, ISchemaModule
         // In place of core's refusal, whichever of the two is registered first.
         services.Replace(ServiceDescriptor.Scoped<IStaff, PostgresStaff>());
         services.TryAddScoped<IStaffStore, PostgresStaffStore>();
+        services.TryAddScoped<IStaffApprovals, PostgresStaffApprovals>();
     }
 }
 

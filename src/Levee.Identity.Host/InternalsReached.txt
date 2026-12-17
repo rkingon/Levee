@@ -17,6 +17,12 @@ Levee.ApiKeyText.Hash(string)
 Levee.AppPaths
 Levee.AppPaths.Problem(string)
 Levee.AppPaths.Within(string, string)
+Levee.ApprovalAsked
+Levee.ApprovalAsked.Hash
+Levee.ApprovalAsked.Input
+Levee.ApprovalAsked.Operation
+Levee.ApprovalAsked.Principal
+Levee.ApprovalAsked.Scope
 Levee.BearerScheme
 Levee.BearerScheme.Scheme
 Levee.BearerScheme.Takes
@@ -88,6 +94,9 @@ Levee.GuardedTransport.Make(Levee.EndpointGuard, bool)
 Levee.HostStarted
 Levee.HostStarted.At
 Levee.HostStarted.Past(System.TimeSpan, System.DateTimeOffset)
+Levee.IApprovals
+Levee.IApprovals.ConsumeAsync(Levee.ApprovalAsked, System.Threading.CancellationToken)
+Levee.IApprovals.PendingAsync(Levee.ApprovalAsked, System.Threading.CancellationToken)
 Levee.IEndpointResolver
 Levee.IGuestWrites
 Levee.IGuestWrites.HoldsAsync(string, System.Threading.CancellationToken)
@@ -109,6 +118,11 @@ Levee.ISealedKeyRing.Present
 Levee.ISealedRows
 Levee.ISealedRows.ReadAsync(System.Type, string, System.Guid, System.Threading.CancellationToken, string, bool)
 Levee.ISealedRows.Unmapped(System.Type, string)
+Levee.IStaffApprovals
+Levee.IStaffApprovals.ApproveAsync(System.Guid, string, System.Threading.CancellationToken)
+Levee.IStaffApprovals.AskAsync(Levee.StaffApproval, System.Threading.CancellationToken)
+Levee.IStaffApprovals.PendingAsync(string, System.Threading.CancellationToken)
+Levee.IStaffApprovals.SpendAsync(Levee.StaffApproval, System.Threading.CancellationToken)
 Levee.IStaffStanding
 Levee.IStaffStanding.HoldsAsync(string, Levee.StaffConsent, System.Threading.CancellationToken)
 Levee.IStaffStore
@@ -161,6 +175,16 @@ Levee.SentOnceState
 Levee.SentOnceState.Absent
 Levee.SentOnceState.Burned
 Levee.SentOnceState.Committed
+Levee.StaffApproval
+Levee.StaffApproval.AskedAt
+Levee.StaffApproval.Client
+Levee.StaffApproval.Id
+Levee.StaffApproval.Input
+Levee.StaffApproval.Operation
+Levee.StaffApproval.Scope
+Levee.StaffApproval.StaffApproval(System.Guid, string, string, string, System.Guid?, string, string, string, string, System.DateTimeOffset)
+Levee.StaffCallers
+Levee.StaffCallers.Are(Levee.Principal)
 Levee.StaffConsent
 Levee.StaffConsent.Client
 Levee.StaffConsent.Consent
@@ -168,6 +192,7 @@ Levee.StaffConsent.Grant
 Levee.StaffConsent.Resource
 Levee.StaffConsent.StaffConsent(string, System.Guid, string, string)
 Levee.StaffDelegation
+Levee.StaffDelegation.Of(Levee.Principal)
 Levee.StaffDelegation.Validate(System.Security.Claims.ClaimsPrincipal)
 Levee.StartChecks
 Levee.StartChecks.Add(Microsoft.Extensions.DependencyInjection.IServiceCollection, Levee.ILeveeStartCheck)

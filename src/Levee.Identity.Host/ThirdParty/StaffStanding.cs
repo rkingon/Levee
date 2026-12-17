@@ -41,7 +41,10 @@ internal sealed record StaffTerms(Guid Grant, string Resource, DateTimeOffset Si
 internal sealed class StaffStanding(ThirdPartyStore store, StaffUnit staff, IOpenIddictAuthorizationManager authorizations,
     IOpenIddictApplicationManager applications, LeveeIdentityOptions options, TimeProvider time) : IStaffStanding
 {
-    public async Task<bool> HoldsAsync(string subject, StaffConsent connection, CancellationToken ct)
+    public Task<bool> HoldsAsync(string subject, StaffConsent connection, CancellationToken ct) => HoldsAsync(subject, connection, grant: true, ct);
+
+    /// <summary>As <see cref="HoldsAsync(string, StaffConsent, CancellationToken)"/>; with no <paramref name="grant"/>, its grant is the caller's to read.</summary>
+    public async Task<bool> HoldsAsync(string subject, StaffConsent connection, bool grant, CancellationToken ct)
     {
         if (!await store.ValidAsync(connection.Consent, ct) || await authorizations.FindByIdAsync(connection.Consent, ct) is not { } authorization
             || await authorizations.GetSubjectAsync(authorization, ct) != subject
@@ -53,6 +56,6 @@ internal sealed class StaffStanding(ThirdPartyStore store, StaffUnit staff, IOpe
         {
             return false;
         }
-        return await staff.LiveAsync(connection.Grant, subject, ct);
+        return !grant || await staff.LiveAsync(connection.Grant, subject, ct);
     }
 }

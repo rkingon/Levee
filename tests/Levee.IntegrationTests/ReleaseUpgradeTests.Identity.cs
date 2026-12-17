@@ -45,10 +45,12 @@ public sealed partial class ReleaseUpgradeTests
         await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
 
         Assert.Equal(before, await OwnerScalarAsync(owner, Staffed));
-        Assert.Equal(1, await OwnerScalarAsync(owner, $"select version from levee_module where name = '{IdentityModuleSchema.Name}'"));
+        Assert.Equal(IdentityModuleSchema.Version, await OwnerScalarAsync(owner, $"select version from levee_module where name = '{IdentityModuleSchema.Name}'"));
         Assert.Equal(true, await AppStepsAsync(app, StaffUnit, $"select levee_staff_live('{address}', 'ada')"));
         Assert.Equal(true, await AppStepsAsync(app, StaffUnit, $"select levee_staff_live('{domain}', 'bo')"));
         Assert.Equal(domain, await AppStepsAsync(app, StaffUnit, "select levee_staff_match('cy', array['CY@TEAM.CORP.TEST'])"));
+        // The approvals of 0.18.0 installed beside them, the runtime role's to ask through Levee's staff unit.
+        Assert.Equal(0, await AppStepsAsync(app, StaffUnit, "select count(*)::int from levee_staff_approval_pending('ada')"));
     }
 
     /// <summary>

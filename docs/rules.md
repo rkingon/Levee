@@ -165,6 +165,8 @@ Only `IWebhooks` and Levee's webhooks job reach a tenant's webhooks (`levee_webh
 open or settle a tenant's delivery.
 Only `IApiKeys` and `IRegisteredClients` issue, list and revoke a key or a client (`levee_api_key_*`,
 `levee_registered_client_*`): the app's SQL could otherwise issue one beyond the words its caller holds.
+Only Levee.Identity asks for, approves and spends a staff member's approval of a destructive call (`levee_staff_approval_*`):
+the app's SQL could otherwise spend one on a write whose handler never ran.
 Only Levee's admin operations reach staff's administration of what runs (`levee.admin`, and the functions that read it,
 `levee_*admin_*`, at any table prefix): a platform operation's SQL could otherwise retry or cancel any tenant's job, or
 replay any tenant's delivery, and the database refuses it too.
