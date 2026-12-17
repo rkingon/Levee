@@ -87,7 +87,7 @@ internal sealed class TokenHolds(GuestStore guests, RegisteredClientUnit registe
 /// <summary>
 /// Every token the Host is presented, and every one a resource server introspects, held to <see cref="TokenHolds"/>: refused
 /// once what it's held to is gone. A request's token is held as it was validated: what it's held to, the one credential its
-/// long-lived response (a stream) asks after again; and a staff delegate's, what the generated mapping makes the delegate of.
+/// long-lived response (a stream) asks after again; and a staff delegate's result, marked with what the delegate is made of.
 /// </summary>
 internal sealed class HeldTokens(TokenHolds holds, IServiceScopeFactory scopes, TimeProvider time)
     : IOpenIddictValidationHandler<OpenIddictValidationEvents.ProcessAuthenticationContext>,
@@ -107,9 +107,6 @@ internal sealed class HeldTokens(TokenHolds holds, IServiceScopeFactory scopes, 
         .SetType(OpenIddictServerHandlerType.Custom)
         .Build();
 
-    /// <summary>What the current request's token was validated as, where it's a staff delegate's: read where the request is.</summary>
-    public static StaffDelegation.Token? Requested() => new HttpContextAccessor().HttpContext?.Features.Get<StaffDelegation.Token>();
-
     public async ValueTask HandleAsync(OpenIddictValidationEvents.ProcessAuthenticationContext context)
     {
         if (context.IsRejected || context.AccessTokenPrincipal is not { } principal)
@@ -122,12 +119,17 @@ internal sealed class HeldTokens(TokenHolds holds, IServiceScopeFactory scopes, 
             context.Reject(Errors.InvalidToken, why);
             return;
         }
+        // Marked on this authentication result, never on its claims, which the Host's claims transformation may change or replace
+        // after this (ValidatedAuthentication carries the mark to what it makes), nor on the request, which may hold another
+        // scheme's result beside it.
+        if (held.Delegate && StaffDelegation.Token.Of(principal) is { } token)
+        {
+            StaffDelegation.Validate(principal, token);
+        }
         if (context.Transaction.GetHttpRequest()?.HttpContext is not { } http)
         {
             return;
         }
-        // Set on the request, never on its claims, which the Host's claims transformation may change or replace after this.
-        http.Features.Set(held.Delegate ? StaffDelegation.Token.Of(principal) : null);
         if (held.Held)
         {
             http.Features.Set<IRecheckedCredential>(new Rechecked(scopes, held, time));

@@ -6,6 +6,7 @@ using Levee.Identity;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
@@ -25,9 +26,9 @@ public sealed partial class IdentityHostTests
     private static readonly string[] OpsWords = ["ops.read", "ops.write"];
 
     private Task<WebApplication> StaffConnectorsHostAsync(Database db, Action<LeveeStaffConnections>? connections = null, Action<IServiceCollection>? services = null,
-        Action<WebApplication>? front = null, Action<RouteGroupBuilder>? ops = null) =>
+        Action<WebApplication>? front = null, Action<RouteGroupBuilder>? ops = null, Action<WebApplication>? map = null) =>
         ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.Staff(connections), staff: true, staffAccess: OpsWords, services: services,
-            front: front, ops: ops);
+            front: front, ops: ops, map: map);
 
     /// <summary>A staff member under the platform's grant: their account, its address confirmed, granted by the platform's own server.</summary>
     private static async Task<(string Subject, Guid Grant)> StaffAsync(WebApplication app, string email, string password)
@@ -249,6 +250,9 @@ public sealed partial class IdentityHostTests
     /// <summary>A resource of staff's that streams: the Host's operations, marked as one staff may connect a client to.</summary>
     private const string Ops = "https://app.test/ops";
 
+    /// <summary>A resource of staff's whose routes read a bearer token and a session beside it.</summary>
+    private const string Both = "https://app.test/both";
+
     [Theory(Timeout = 120_000)]
     [InlineData("None", "consent")]
     [InlineData("None", "grant")]
@@ -305,12 +309,26 @@ public sealed partial class IdentityHostTests
         Assert.DoesNotContain(said.Skip(after), l => l.StartsWith("data: 1", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public async Task A_staff_connections_token_makes_its_delegate_of_what_was_validated_whatever_the_Hosts_claims_transformation_makes_of_its_claims()
+    /// <summary>
+    /// The delegate a staff connection's token makes is what its validation took, whatever the Host's claims transformation makes
+    /// of its claims, and whichever request accessor the Host registers: the mark is the authentication result's, never read
+    /// through an accessor of the request.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_staff_connections_token_makes_its_delegate_of_what_was_validated_whatever_the_Hosts_claims_transformation_makes_of_its_claims(bool ownAccessor)
     {
         var db = await DatabaseAsync();
         var rewrite = new StaffRewrite();
-        await using var app = await StaffConnectorsHostAsync(db, services: s => s.AddSingleton<IClaimsTransformation>(rewrite));
+        await using var app = await StaffConnectorsHostAsync(db, services: s =>
+        {
+            s.AddSingleton<IClaimsTransformation>(rewrite);
+            if (ownAccessor)
+            {
+                s.AddSingleton<Microsoft.AspNetCore.Http.IHttpContextAccessor, OwnAccessor>();
+            }
+        });
         using var http = Connector(app);
         var (kim, _) = await StaffAsync(app, "kim.ops@example.test", "Correct-horse-70");
         var token = (await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-70", "ops.read", "ops.read")).GetProperty("access_token").GetString();
@@ -324,6 +342,77 @@ public sealed partial class IdentityHostTests
 
         // The delegate its token was validated as, held to its connection, every time: never staff's own.
         Assert.All(made, m => Assert.Contains($$"""{"kind":"StaffConnection","subject":"{{kim}}","recorded":"operator","staff":true}""", m, StringComparison.Ordinal));
+    }
+
+    /// <summary>A Host's own request accessor, which the request's factory sets in place of ASP.NET Core's.</summary>
+    private sealed class OwnAccessor : Microsoft.AspNetCore.Http.IHttpContextAccessor
+    {
+        private static readonly AsyncLocal<Microsoft.AspNetCore.Http.HttpContext?> Current = new();
+
+        public Microsoft.AspNetCore.Http.HttpContext? HttpContext
+        {
+            get => Current.Value;
+            set => Current.Value = value;
+        }
+    }
+
+    /// <summary>
+    /// One request carrying a staff connection's bearer token and another person's session cookie: a route reading the session
+    /// by its own scheme (as a Host's consent route does) sends as that person, under their own authority; a policy merging both
+    /// schemes' results makes no one, never the delegate nor staff.
+    /// </summary>
+    [Fact]
+    public async Task A_session_read_beside_a_staff_connections_bearer_is_its_own_persons_and_a_principal_merging_both_is_no_ones()
+    {
+        var db = await DatabaseAsync();
+        static string Said(Principal? made) => made is null ? "no one" : $"{made.GetType().Name}:{made.Subject}";
+        // Each read on the resource the connection's token is for, its shortest path the resource's: a token is taken only there.
+        await using var app = await StaffConnectorsHostAsync(db, map: a =>
+        {
+            var both = a.MapGroup("/both");
+            both.LeveeResource("Both", "integration").LeveeStaffAccess(OpsWords);
+            both.MapGet("/session", async (Microsoft.AspNetCore.Http.HttpContext http) => await Microsoft.AspNetCore.Http.HttpResponseWritingExtensions.WriteAsync(http.Response,
+                Said(await http.AuthenticateAsync(LeveeIdentitySession.Scheme) is { Succeeded: true, Principal: { } session } ? LeveeSignIn.Principal(session) : null)));
+            both.MapGet("/merged", async (Microsoft.AspNetCore.Http.HttpContext http) => await Microsoft.AspNetCore.Http.HttpResponseWritingExtensions.WriteAsync(http.Response,
+                Said(LeveeSignIn.Principal(http.User))))
+                .RequireAuthorization(new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder(
+                    OpenIddict.Validation.AspNetCore.OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme, LeveeIdentitySession.Scheme).RequireAuthenticatedUser().Build());
+            both.MapGet("", async (Microsoft.AspNetCore.Http.HttpContext http) => await Microsoft.AspNetCore.Http.HttpResponseWritingExtensions.WriteAsync(http.Response,
+                Said(LeveeSignIn.Principal(http.User))));
+        });
+        using var http = Connector(app);
+        var (kim, _) = await StaffAsync(app, "kim.ops@example.test", "Correct-horse-70");
+        var token = (await StaffConnectToAsync(Both, http, "kim.ops@example.test", "Correct-horse-70", "ops.read", "ops.read")).GetProperty("access_token").GetString();
+        var lee = await UserAsync(app, "lee.person@example.test", "Correct-horse-71");
+        await ConfirmedAsync(app, lee, "lee.person@example.test");
+        using var browser = Connector(app);
+        await PasswordAsync(browser, "lee.person@example.test", "Correct-horse-71");
+        Assert.True(Jars.TryGetValue(browser, out var jar));
+        using var raw = app.GetTestServer().CreateClient();
+        async Task<string> BothAsync(string path)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(new Uri(Origin), path));
+            request.Headers.Authorization = new("Bearer", token);
+            request.Headers.Add("Cookie", jar.Header(new Uri(Origin)));
+            using var answered = await raw.SendAsync(request, Ct);
+            return $"{(int)answered.StatusCode} {await answered.Content.ReadAsStringAsync(Ct)}";
+        }
+
+        // The bearer alone, as the default reads it: the delegate.
+        Assert.Equal($"200 StaffConnection:{kim}", await BothAsync("both"));
+        Assert.Equal($"200 Person:{lee}", await BothAsync("both/session"));
+        Assert.Equal("200 no one", await BothAsync("both/merged"));
+    }
+
+    [Fact]
+    public async Task A_host_taking_staff_connections_starts_only_authenticating_through_the_service_that_carries_a_tokens_validation()
+    {
+        var db = await DatabaseAsync();
+
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => StaffConnectorsHostAsync(db, services: s =>
+            s.AddScoped<IAuthenticationService, AuthenticationService>()));
+
+        Assert.Contains(ValidatedAuthenticationChecks.Replaced.Format(typeof(AuthenticationService).FullName).Split(" Fix:")[0], refused.ToString(), StringComparison.Ordinal);
     }
 
     /// <summary>A Host's claims transformation that turns a staff delegate's token's claims into staff's own: no words, a session of its own.</summary>
@@ -493,37 +582,39 @@ public sealed partial class IdentityHostTests
         Assert.Equal($"identity.ops_change {ClientId}", await audit.ExecuteScalarAsync(Ct));
     }
 
+    /// <summary>
+    /// The delegate is made of an authentication result its token's validation marked, carried to whatever the Host's claims
+    /// transformation made of it; claims alone make none, and a principal merging that result with another scheme's is no one.
+    /// </summary>
     [Fact]
-    public async Task Claims_naming_a_staff_delegate_make_no_one_where_the_Host_validated_no_such_token_and_a_request_it_validated_makes_the_delegate_whatever_its_claims_say()
+    public void Claims_naming_a_staff_delegate_make_no_one_its_validated_result_makes_the_delegate_whatever_its_claims_say_and_one_merged_with_another_no_one()
     {
-        var db = await DatabaseAsync();
-        await using var app = await StaffConnectorsHostAsync(db);
-        var named = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+        ClaimsPrincipal Named() => new(new ClaimsIdentity(
         [
             new("sub", "kim"), new(LeveeClaims.Caller, "staff_delegate"), new(LeveeClaims.Client, ClientId), new(LeveeClaims.Access, "ops.write"),
             new("levee_staff", Guid.NewGuid().ToString()), new("oi_au_id", "consent"), new("aud", Mcp),
         ], "Bearer"));
-        var staffs = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
-            [new("sub", "kim"), new(LeveeClaims.Caller, "staff"), new(LeveeClaims.SessionId, "s1")], "Bearer"));
         var validated = new StaffDelegation.Token(new StaffConsent("consent", Guid.NewGuid(), Mcp, ClientId), "kim",
             System.Collections.Frozen.FrozenSet.ToFrozenSet(["ops.read"], StringComparer.Ordinal));
+        var token = Named();
+        StaffDelegation.Validate(token, validated);
+        // What the Host's claims transformation made of the validated result: staff's own claims, a principal of its own.
+        var staffs = new ClaimsPrincipal(new ClaimsIdentity([new("sub", "kim"), new(LeveeClaims.Caller, "staff"), new(LeveeClaims.SessionId, "s1")], "Bearer"));
+        StaffDelegation.Carry(token, staffs);
+        // Another scheme's result on the same request: a person's session.
+        var session = new ClaimsPrincipal(new ClaimsIdentity([new("sub", "lee"), new(LeveeClaims.Caller, "person"), new(LeveeClaims.SessionId, "s2")], "Session"));
+        var merged = new ClaimsPrincipal(session.Identities);
+        merged.AddIdentities(staffs.Identities);
 
-        var outside = LeveeSignIn.Principal(named);
-        // A request the Host validated a staff delegate's token on, as its validation sets it.
-        var request = new Microsoft.AspNetCore.Http.DefaultHttpContext();
-        request.Features.Set(validated);
-        var ambient = new Microsoft.AspNetCore.Http.HttpContextAccessor { HttpContext = request };
-        var broadened = LeveeSignIn.Principal(named);
-        var asStaff = LeveeSignIn.Principal(staffs);
-        ambient.HttpContext = null;
-
-        Assert.Null(outside);
-        foreach (var made in new[] { broadened, asStaff })
+        Assert.Null(LeveeSignIn.Principal(Named()));
+        foreach (var made in new[] { LeveeSignIn.Principal(token), LeveeSignIn.Principal(staffs) })
         {
             var connection = Assert.IsType<StaffConnection>(made);
             Assert.Equal(("kim", ClientId, "ops.read"), (connection.Subject, connection.Client, string.Join(' ', connection.Access.Order())));
             Assert.Equal(validated.Connection, StaffDelegation.Of(connection));
         }
+        Assert.Equal("lee", Assert.IsAssignableFrom<Principal>(LeveeSignIn.Principal(session)).Subject);
+        Assert.Null(LeveeSignIn.Principal(merged));
     }
 
     [Fact]

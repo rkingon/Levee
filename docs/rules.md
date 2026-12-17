@@ -663,7 +663,7 @@ writes descriptors only from `[Operation(...)]`, after LEVEE104–106 have check
 built by hand (`OperationDescriptor.Create`, `new OperationCatalog`, `AddLeveePart`) skips every one of those checks, so
 outside tests it fails the build. So does calling the composition's own plumbing by hand (an assembly's generated
 `LeveeRegistration_*`, `PortSelection`, and `LeveeDelegation`, which makes a staff delegate's record of what its
-request's token was validated as): public only because the root's generated code, in another assembly, calls it.
+token was validated as): public only because the root's generated code, in another assembly, calls it.
 And so does writing what the generator writes on an assembly (`[assembly: LeveeHandles(...)]`, `LeveeAdapts`,
 `LeveeRefuses`, `LeveeContract`, `LeveeServes`, `LeveeHeldSecret`): the composition takes each as the assembly's word, and
 `dotnet levee catalog` publishes what a host serves, and each operation's contract, from them. Settings are bound the same

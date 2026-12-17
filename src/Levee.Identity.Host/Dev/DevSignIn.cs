@@ -885,6 +885,9 @@ internal sealed class DevChallenges(IAuthenticationService inner, DevSignIn prov
     // SignInManager's mark on the properties of a challenge that adds a login to the account signed in.
     private const string LinkItem = "XsrfId";
 
+    /// <summary>The authentication it challenges beside, which authenticates every scheme.</summary>
+    public IAuthenticationService Inner => inner;
+
     public Task<AuthenticateResult> AuthenticateAsync(HttpContext context, string? scheme) => inner.AuthenticateAsync(context, scheme);
 
     public async Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties)

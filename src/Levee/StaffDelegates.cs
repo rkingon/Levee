@@ -19,26 +19,29 @@ public interface IStaffDelegatePrincipal : IAccessLimitedPrincipal
 }
 
 /// <summary>
-/// Holds the generated mapping (<c>LeveeSignIn.Principal</c>) to what the request's token was validated as: a request whose
-/// token the Host validated as a staff delegate's makes that delegate, from what was validated, whatever its claims say since.
-/// Called by that mapping alone; a call written by hand is refused at build (LEVEE020).
+/// Holds the generated mapping (<c>LeveeSignIn.Principal</c>) to what a token was validated as: the principal a staff
+/// delegate's token authenticated, as the Host's claims transformation left it, makes that delegate, from what was validated,
+/// whatever its claims say since. Called by that mapping alone; a call written by hand is refused at build (LEVEE020).
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
 public static class LeveeDelegation
 {
     /// <summary>
-    /// Whether the current request's token was validated as a staff delegate's. Where it was, <paramref name="principal"/> is
-    /// the app's record <paramref name="make"/> makes of what was validated (subject, client, access words), bound to its
-    /// connection; null where the app marks no record for a staff delegate, or its record doesn't hold what it was made of.
+    /// Whether <paramref name="user"/> carries a staff delegate's validated token. Where it's that token's authentication
+    /// result, <paramref name="principal"/> is the app's record <paramref name="make"/> makes of what was validated (subject,
+    /// client, access words), bound to its connection; null where the app marks no record for a staff delegate, its record
+    /// doesn't hold what it was made of, or <paramref name="user"/> merges that result with another's, which is no one.
     /// </summary>
-    public static bool Validated(Func<string, string, IReadOnlySet<string>, Principal>? make, out Principal? principal)
+    public static bool Validated(ClaimsPrincipal user, Func<string, string, IReadOnlySet<string>, Principal>? make, out Principal? principal)
     {
+        ArgumentNullException.ThrowIfNull(user);
         principal = null;
-        if (StaffDelegation.Requested() is not { } taken)
+        var (carried, taken) = StaffDelegation.Evidence(user);
+        if (carried == StaffDelegation.Carried.None)
         {
             return false;
         }
-        if (make?.Invoke(taken.Subject, taken.Connection.Client, taken.Access) is IStaffDelegatePrincipal held and Principal made
+        if (taken is not null && make?.Invoke(taken.Subject, taken.Connection.Client, taken.Access) is IStaffDelegatePrincipal held and Principal made
             && made.Subject == taken.Subject && held.Client == taken.Connection.Client && held.Access.SetEquals(taken.Access))
         {
             StaffDelegation.Keep(made, taken.Connection);
@@ -65,10 +68,7 @@ internal static class StaffDelegation
 
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Principal, StaffConsent> Kept = [];
 
-    /// <summary>
-    /// What a token validation took of a staff delegate's token: its connection, its subject and its words, as they were then.
-    /// Set on its request by the Host that validated it, never on the claims the request carries on to the app.
-    /// </summary>
+    /// <summary>What a token validation took of a staff delegate's token: its connection, its subject and its words, as they were then.</summary>
     internal sealed record Token(StaffConsent Connection, string Subject, IReadOnlySet<string> Access)
     {
         /// <summary>What <paramref name="user"/>, a staff delegate's token's claims just validated, carries; null for any other token's.</summary>
@@ -78,17 +78,63 @@ internal static class StaffDelegation
                 : null;
     }
 
-    private static Func<Token?> _requested = () => null;
+    /// <summary>What a principal carries of a staff delegate's validated token.</summary>
+    internal enum Carried
+    {
+        /// <summary>Nothing: its claims are all it is.</summary>
+        None,
+
+        /// <summary>It's the authentication result of such a token, as validated or as the Host's claims transformation left it.</summary>
+        Result,
+
+        /// <summary>It holds an identity of such a result beside others, merged by a policy of several schemes: no one's.</summary>
+        Merged,
+    }
+
+    // Keyed by the authentication result itself, never by the request: the request may hold another scheme's result too (a
+    // route reading its session's cookie beside the bearer default), which is mapped of its own claims.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ClaimsPrincipal, Token> Results = [];
+
+    // Each identity of such a result, so a principal merging one with another scheme's is told apart from either.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ClaimsIdentity, Token> Identities = [];
+
+    /// <summary>Marks <paramref name="validated"/>, the principal a staff delegate's token was just validated as, with what it took.</summary>
+    public static void Validate(ClaimsPrincipal validated, Token token)
+    {
+        Results.AddOrUpdate(validated, token);
+        foreach (var identity in validated.Identities)
+        {
+            Identities.AddOrUpdate(identity, token);
+        }
+    }
 
     /// <summary>
-    /// What the current request's token was validated as, where it was a staff delegate's; null for any other request, or
-    /// outside one. Read from the request the Host's validation set it on (<see cref="ReadFrom"/>); a Host that validates no
-    /// staff delegate's token sets nothing, and none is ever made.
+    /// Carries what <paramref name="from"/> was validated as to <paramref name="to"/>, the principal the Host's claims transformation
+    /// made of it, whether changed in place, copied or made anew.
     /// </summary>
-    public static Token? Requested() => _requested();
+    public static void Carry(ClaimsPrincipal from, ClaimsPrincipal to)
+    {
+        if (Evidence(from) is (Carried.Result, { } token))
+        {
+            Validate(to, token);
+        }
+    }
 
-    /// <summary>Where <see cref="Requested"/> reads the current request's: the Host that validates staff delegates' tokens names it, the same for each.</summary>
-    public static void ReadFrom(Func<Token?> requested) => _requested = requested;
+    /// <summary>
+    /// What <paramref name="user"/> carries: a result, the principal marked as validated or one of that result's identities
+    /// alone (the same identities wrapped anew); merged, one of them beside an identity of anything else.
+    /// </summary>
+    public static (Carried Carried, Token? Token) Evidence(ClaimsPrincipal user)
+    {
+        if (Results.TryGetValue(user, out var result))
+        {
+            return (Carried.Result, result);
+        }
+        var marked = user.Identities.Select(i => Identities.TryGetValue(i, out var token) ? token : null).ToList();
+        return marked.All(t => t is null) ? (Carried.None, null)
+            : marked.Distinct().Count() == 1 ? (Carried.Result, marked[0])
+            : (Carried.Merged, null);
+    }
 
     public static void Keep(Principal principal, StaffConsent connection) => Kept.AddOrUpdate(principal, connection);
 

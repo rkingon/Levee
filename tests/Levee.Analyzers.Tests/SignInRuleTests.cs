@@ -145,13 +145,13 @@ public sealed class SignInRuleTests
         Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal) || e.Id is "LEVEE044" or "LEVEE020");
         var mapping = Assert.Single(output.Compilation.SyntaxTrees, t => t.FilePath.EndsWith("Levee.SignIn.g.cs", StringComparison.Ordinal)).ToString();
         // First, whatever the claims say: a request whose token was validated as a staff delegate's is that delegate, of what was validated.
-        Assert.Contains("if (global::Levee.LeveeDelegation.Validated(static (s, c, a) => new global::App.StaffConnection(Subject: s, Client: c, Access: a), out var delegated))", mapping, StringComparison.Ordinal);
+        Assert.Contains("if (global::Levee.LeveeDelegation.Validated(user, static (s, c, a) => new global::App.StaffConnection(Subject: s, Client: c, Access: a), out var delegated))", mapping, StringComparison.Ordinal);
         Assert.True(mapping.IndexOf("LeveeDelegation.Validated", StringComparison.Ordinal) < mapping.IndexOf("IsAuthenticated", StringComparison.Ordinal));
         // Never of claims: no claim names a staff delegate into being.
         Assert.DoesNotContain("\"staff_delegate\"", mapping, StringComparison.Ordinal);
         // An app that marks no record for one makes no one of such a request.
         var unmarked = Assert.Single(none.Compilation.SyntaxTrees, t => t.FilePath.EndsWith("Levee.SignIn.g.cs", StringComparison.Ordinal)).ToString();
-        Assert.Contains("if (global::Levee.LeveeDelegation.Validated(null, out var delegated))", unmarked, StringComparison.Ordinal);
+        Assert.Contains("if (global::Levee.LeveeDelegation.Validated(user, null, out var delegated))", unmarked, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -160,7 +160,7 @@ public sealed class SignInRuleTests
         var output = await Compile("Host", """
             public static class Mapping
             {
-                public static Principal? Of() => LeveeDelegation.Validated(null, out var made) ? made : null;
+                public static Principal? Of(System.Security.Claims.ClaimsPrincipal user) => LeveeDelegation.Validated(user, null, out var made) ? made : null;
             }
             """);
 
