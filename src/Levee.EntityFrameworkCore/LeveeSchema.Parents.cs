@@ -461,7 +461,12 @@ public static partial class LeveeSchema
                 raise exception '%''s {{partitionColumn}} isn''t unique by itself, so one partition could have two parents', v_table
                   using hint = 'Fix: a primary key or a unique index on ' || v_table::text || ' ({{partitionColumn}}) alone.';
               end if;
-              select string_agg(u, '; ') into v_problems from {{schema}}.levee_scope_parents_unheld(v_table, '{{parentColumn}}') u;
+              -- By its parent column where the schema reads one (0.18.0); an earlier schema's, as it reads it.
+              if to_regprocedure('{{schema}}.levee_scope_parents_unheld(regclass, name)') is not null then
+                select string_agg(u, '; ') into v_problems from {{schema}}.levee_scope_parents_unheld(v_table, '{{parentColumn}}') u;
+              else
+                select string_agg(u, '; ') into v_problems from {{schema}}.levee_scope_parents_unheld(v_table) u;
+              end if;
               if v_problems is not null then
                 raise exception '%', v_problems
                   using hint = 'Fix: EnableScopeParentIsolation (or ShareAcrossScopes, or EnableScopePartitionReadOnly) on ' || v_table::text || ' first, in the same migration, and no policy of its own that lets a partition write.';
