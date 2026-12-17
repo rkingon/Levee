@@ -232,7 +232,7 @@ public static class LeveeProviderServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(key);
         var provider = builder.Services.Select(d => d.ImplementationInstance).OfType<ProviderRegistration>().FirstOrDefault(p => p.ClientName == builder.Name)
             ?? throw new InvalidOperationException(
-                $"AddLeveeKey is called on {builder.Name}, which isn't a typed provider client's. Fix: call it on what AddLeveeProvider returns, services.AddLeveeProvider<<YourApi>, <YourSettings>>(...).AddLeveeKey(ProviderKey.Bearer<<YourKey>>(key => key.<YourKey>)).");
+                $"AddLeveeKey is called on {builder.Name}, which isn't a typed provider client's. Fix: call it on what AddLeveeProvider returns, services.AddLeveeProvider<YourApi, YourSettings>(...).AddLeveeKey(ProviderKey.Bearer<YourKey>(key => key.<YourKey>)).");
         if (provider.Endpoint)
         {
             throw new InvalidOperationException(ProviderKeyChecks.EndpointKeyed.Format(provider.Client.Name));
@@ -284,7 +284,7 @@ public static class LeveeProviderServiceCollectionExtensions
     {
         var provider = builder.Services.Select(d => d.ImplementationInstance).OfType<ProviderRegistration>().FirstOrDefault(p => p.ClientName == builder.Name)
             ?? throw new InvalidOperationException(
-                $"AddLeveeClientCredentials is called on {builder.Name}, which isn't a typed provider client's. Fix: call it on what AddLeveeProvider returns, services.AddLeveeProvider<<YourApi>, <YourSettings>>(...).AddLeveeClientCredentials<<YourSettings>>(...).");
+                $"AddLeveeClientCredentials is called on {builder.Name}, which isn't a typed provider client's. Fix: call it on what AddLeveeProvider returns, services.AddLeveeProvider<YourApi, YourSettings>(...).AddLeveeClientCredentials<YourSettings>(...).");
         if (builder.Services.Any(d => d.ImplementationInstance is ClientCredentialsRegistration { ClientName: var named } && named == provider.ClientName))
         {
             throw new InvalidOperationException($"{provider.Name}'s client credentials are registered twice. Fix: call AddLeveeClientCredentials once, where its typed client is registered.");
@@ -337,7 +337,7 @@ public static class LeveeProviderServiceCollectionExtensions
         }
         var provider = builder.Services.Select(d => d.ImplementationInstance).OfType<ProviderRegistration>().FirstOrDefault(p => p.ClientName == builder.Name)
             ?? throw new InvalidOperationException(
-                $"AddLeveeConnectionClientCredentials is called on {builder.Name}, which isn't a typed provider client's. Fix: call it on what AddLeveeProvider returns, services.AddLeveeProvider<<YourApi>, <YourSettings>>(...).AddLeveeConnectionClientCredentials<<YourSettings>, <YourClient>>(...).");
+                $"AddLeveeConnectionClientCredentials is called on {builder.Name}, which isn't a typed provider client's. Fix: call it on what AddLeveeProvider returns, services.AddLeveeProvider<YourApi, YourSettings>(...).AddLeveeConnectionClientCredentials<YourSettings, YourClient>(...).");
         if (builder.Services.Any(d => d.ImplementationInstance is ClientCredentialsRegistration { ClientName: var named } && named == provider.ClientName))
         {
             throw new InvalidOperationException(ProviderChecks.ClientsOfBothKinds.Format(provider.Name));
@@ -383,7 +383,7 @@ public static class LeveeProviderServiceCollectionExtensions
         }
         var provider = builder.Services.Select(d => d.ImplementationInstance).OfType<ProviderRegistration>().FirstOrDefault(p => p.ClientName == builder.Name)
             ?? throw new InvalidOperationException(
-                $"AddLeveeAuthorizationCode is called on {builder.Name}, which isn't a typed provider client's. Fix: call it on what AddLeveeProvider returns, services.AddLeveeProvider<<YourApi>, <YourSettings>>(...).AddLeveeAuthorizationCode<<YourSettings>>(...).");
+                $"AddLeveeAuthorizationCode is called on {builder.Name}, which isn't a typed provider client's. Fix: call it on what AddLeveeProvider returns, services.AddLeveeProvider<YourApi, YourSettings>(...).AddLeveeAuthorizationCode<YourSettings>(...).");
         if (builder.Services.Any(d => d.ImplementationInstance is AuthorizationCodeRegistration { ClientName: var named } && named == provider.ClientName))
         {
             throw new InvalidOperationException($"{provider.Name}'s authorization code is registered twice. Fix: call AddLeveeAuthorizationCode once, where its typed client is registered.");

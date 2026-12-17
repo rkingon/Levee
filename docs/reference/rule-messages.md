@@ -268,7 +268,7 @@ This SQL calls levee_oxbow_cancel_job, which IJobs.CancelAsync alone calls, from
 ## LEVEE023: A vendor is called only through its typed provider client
 
 ```text wrap
-… in an … project sends HTTP around a typed provider client: its calls have no total timeout, retry whatever they send whatever it does at the vendor, aren't told per attempt, and fail as exceptions instead of Levee's errors. Fix: declare a typed provider client, a class marked [Provider("<your-vendor>")] taking ProviderClient<itself>, each vendor action a method marked [ProviderAction("<your-action>", Acts.Reads)], Acts.Idempotently or Acts.ByKey sending through it; register it in the adapter's registration, services.AddLeveeProvider<<YourVendorClient>>(http => http.BaseAddress = <YourVendorUri>), authentication a DelegatingHandler added to what that returns; the adapter takes the typed client
+… in an … project sends HTTP around a typed provider client: its calls have no total timeout, retry whatever they send whatever it does at the vendor, aren't told per attempt, and fail as exceptions instead of Levee's errors. Fix: declare a typed provider client, a class marked [Provider("<your-vendor>")] taking ProviderClient<itself>, each vendor action a method marked [ProviderAction("<your-action>", Acts.Reads)], Acts.Idempotently or Acts.ByKey sending through it; register it in the adapter's registration, services.AddLeveeProvider<YourVendorClient>(http => http.BaseAddress = <YourVendorUri>), authentication a DelegatingHandler added to what that returns; the adapter takes the typed client
 ```
 
 ```text wrap
@@ -340,11 +340,11 @@ This SQL calls levee_oxbow_cancel_job, which IJobs.CancelAsync alone calls, from
 ```
 
 ```text wrap
-… is held to its key, and makes its SDK call with none: every run of it (Levee's retry, a job's, a run after a crash) would be a new act at the vendor, or one keyed by a key the SDK made. Fix: hand Levee the send id, a [SendId] parameter, and the SDK the key its call is handed: ….SendAsync<<YourSdkResult>>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct); if it changes nothing at the vendor, declare it Acts.Reads
+… is held to its key, and makes its SDK call with none: every run of it (Levee's retry, a job's, a run after a crash) would be a new act at the vendor, or one keyed by a key the SDK made. Fix: hand Levee the send id, a [SendId] parameter, and the SDK the key its call is handed: ….SendAsync<YourSdkResult>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct); if it changes nothing at the vendor, declare it Acts.Reads
 ```
 
 ```text wrap
-… acts once (Acts.Once), and makes its call through its vendor's SDK, which has no read of the vendor's Levee can run before it sends: a run after a lost answer would send it again blind, and the call is thrown. Fix: if the SDK sends the vendor's key, declare it Acts.ByKey, hand Levee the send id and the SDK the key its call is handed, ….SendAsync<<YourSdkResult>>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct); otherwise send it as a typed request with its landed read
+… acts once (Acts.Once), and makes its call through its vendor's SDK, which has no read of the vendor's Levee can run before it sends: a run after a lost answer would send it again blind, and the call is thrown. Fix: if the SDK sends the vendor's key, declare it Acts.ByKey, hand Levee the send id and the SDK the key its call is handed, ….SendAsync<YourSdkResult>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct); otherwise send it as a typed request with its landed read
 ```
 
 ```text wrap
@@ -358,7 +358,7 @@ This SQL calls levee_oxbow_cancel_job, which IJobs.CancelAsync alone calls, from
 ```
 
 ```text wrap
-… streams its render ([StreamRendering]): what it renders after its first await reaches the browser only as an update Blazor's script applies, and a Levee web loads none, so the page shows what it rendered before its data for good, a boosted navigation too. Fix: render … at once, its stream rendering gone, what it waits on the platform for a region that fetches itself once shown, around what shows meanwhile: <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)"><p>Loading</p></HxRegion>, <YourFragment> a fragment loading it (@attribute [Fragment("/<your-route>")], @inherits Fragment<<YourData>> and its LoadAsync, the markup reading Data)
+… streams its render ([StreamRendering]): what it renders after its first await reaches the browser only as an update Blazor's script applies, and a Levee web loads none, so the page shows what it rendered before its data for good, a boosted navigation too. Fix: render … at once, its stream rendering gone, what it waits on the platform for a region that fetches itself once shown, around what shows meanwhile: <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)"><p>Loading</p></HxRegion>, <YourFragment> a fragment loading it (@attribute [Fragment("/<your-route>")], @inherits Fragment<YourData> and its LoadAsync, the markup reading Data)
 ```
 
 ```text wrap
@@ -546,7 +546,7 @@ ui/src/elements/….ts declares its tag in HTMLElementTagNameMap by hand, which 
 ## LEVEE043: Sign-in is the Host's
 
 ```text wrap
-… holds …, sign-in's own, where an operation runs: a handler or an adapter that reads a user's password, tokens or roles decides who someone is past the token the Host verified, and keeps a second answer to who belongs where beside the scope's. Fix: read the caller from the operation, context.PrincipalAs<<YourMember>>(); add someone to a scope in the partition's write, memberships.GrantAsync(<yourSubject>, "<YourRole>", ct), the handler taking IMemberships; users, passwords and tokens stay the Host's, builder.AddLeveeHost(host => host.Identity(o => <YourSignIn>))
+… holds …, sign-in's own, where an operation runs: a handler or an adapter that reads a user's password, tokens or roles decides who someone is past the token the Host verified, and keeps a second answer to who belongs where beside the scope's. Fix: read the caller from the operation, context.PrincipalAs<YourMember>(); add someone to a scope in the partition's write, memberships.GrantAsync(<yourSubject>, "<YourRole>", ct), the handler taking IMemberships; users, passwords and tokens stay the Host's, builder.AddLeveeHost(host => host.Identity(o => <YourSignIn>))
 ```
 
 ## LEVEE044: A signed-in caller is one record of each kind, where the app composes
@@ -654,7 +654,7 @@ Process input … is run by … processes (…), and a queued job names only its
 ```
 
 ```text wrap
-… is held to the version its caller saw (IVersionedOperation) but doesn't name the root it edits, so a stale edit can't be refused before its handler acts on it. Fix: implement IVersionedOperation<TId> over the root's id, as it implements ExpectedVersion: <YourRootId> IVersionedOperation<<YourRootId>>.RootId => <YourIdMember>; where <YourRootId> is the type the root is keyed by (a typed id in Kernel when two roots share a key type)
+… is held to the version its caller saw (IVersionedOperation) but doesn't name the root it edits, so a stale edit can't be refused before its handler acts on it. Fix: implement IVersionedOperation<TId> over the root's id, as it implements ExpectedVersion: <YourRootId> IVersionedOperation<YourRootId>.RootId => <YourIdMember>; where <YourRootId> is the type the root is keyed by (a typed id in Kernel when two roots share a key type)
 ```
 
 ```text wrap
@@ -774,7 +774,7 @@ ProductEvent.… is compared to "…", a kind written by hand: a typo compiles, 
 ## LEVEE126: A webhook key the connection keeps is opened by Levee
 
 ```text wrap
-…'s Connect reaches the key ring itself (…): a webhook key the app opens by hand is a second way to its secrets, beside the sealed one Levee opens and holds to its row. Fix: keep the key on the connection's root as a [Credential] record of its own, Sealed<<YourWebhookKey>>, and connect from the root, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>([r => r.<YourKeySlot>], k => k.<YourSecret>), with no Connect; a key the app's settings hold is read from its [Settings] record, never decrypted in Connect
+…'s Connect reaches the key ring itself (…): a webhook key the app opens by hand is a second way to its secrets, beside the sealed one Levee opens and holds to its row. Fix: keep the key on the connection's root as a [Credential] record of its own, Sealed<YourWebhookKey>, and connect from the root, o.ConnectFrom<YourRoot, YourWebhookKey>([r => r.<YourKeySlot>], k => k.<YourSecret>), with no Connect; a key the app's settings hold is read from its [Settings] record, never decrypted in Connect
 ```
 
 ## LEVEE127: What the catalog declares, a test asserts
@@ -850,19 +850,19 @@ Outcomes.Failed asserts a code that isn't a constant, so the build can't read wh
 ```
 
 ```text wrap
-….… takes no CancellationToken, and … runs for minutes outside the platform: nothing stops it when its run times out, its node shuts down, or the run is cancelled. Fix: take the step's token, last, and stop on it: Task<Result<<YourResult>>> …(<YourArguments>, CancellationToken ct);
+….… takes no CancellationToken, and … runs for minutes outside the platform: nothing stops it when its run times out, its node shuts down, or the run is cancelled. Fix: take the step's token, last, and stop on it: Task<Result<YourResult>> …(<YourArguments>, CancellationToken ct);
 ```
 
 ```text wrap
-….… returns …, and … runs for minutes outside the platform: the long step waits only for a task, so an adapter's … that answers anything else, an async void above all, may still run when the step ends and disposes it. Fix: return a task the step awaits, and take the step's token, last: Task<Result<<YourResult>>> …(<YourArguments>, CancellationToken ct);
+….… returns …, and … runs for minutes outside the platform: the long step waits only for a task, so an adapter's … that answers anything else, an async void above all, may still run when the step ends and disposes it. Fix: return a task the step awaits, and take the step's token, last: Task<Result<YourResult>> …(<YourArguments>, CancellationToken ct);
 ```
 
 ```text wrap
-…'s indexer takes no CancellationToken, and … runs for minutes outside the platform: nothing stops it when its run times out, its node shuts down, or the run is cancelled. Fix: take the step's token, last, and stop on it: Task<Result<<YourResult>>> this[<YourArguments>, CancellationToken ct] { get; }
+…'s indexer takes no CancellationToken, and … runs for minutes outside the platform: nothing stops it when its run times out, its node shuts down, or the run is cancelled. Fix: take the step's token, last, and stop on it: Task<Result<YourResult>> this[<YourArguments>, CancellationToken ct] { get; }
 ```
 
 ```text wrap
-….… is …, whose accessors take no CancellationToken, and … runs for minutes outside the platform: a port that runs long declares only methods and indexers, each taking the step's token, so nothing on it runs past its run's timeout, its node's shutdown or the run's cancellation. Fix: declare a method that takes the step's token, last, and answers what the step waits for: Task<Result<<YourResult>>> …Async(<YourArguments>, CancellationToken ct);
+….… is …, whose accessors take no CancellationToken, and … runs for minutes outside the platform: a port that runs long declares only methods and indexers, each taking the step's token, so nothing on it runs past its run's timeout, its node's shutdown or the run's cancellation. Fix: declare a method that takes the step's token, last, and answers what the step waits for: Task<Result<YourResult>> …Async(<YourArguments>, CancellationToken ct);
 ```
 
 ```text wrap
@@ -878,7 +878,7 @@ Outcomes.Failed asserts a code that isn't a constant, so the build can't read wh
 ```
 
 ```text wrap
-… …, and it's handed …, so the long step that calls it can't wait for it: the step ends, and its adapter is disposed, while … still runs. Fix: return a Task the step awaits: async Task<Result<<YourResult>>> …(… port, <YourArguments>, CancellationToken ct)
+… …, and it's handed …, so the long step that calls it can't wait for it: the step ends, and its adapter is disposed, while … still runs. Fix: return a Task the step awaits: async Task<Result<YourResult>> …(… port, <YourArguments>, CancellationToken ct)
 ```
 
 ## LEVEE143: A long step calls a port marked to run long, through an adapter of its own
@@ -896,7 +896,7 @@ Outcomes.Failed asserts a code that isn't a constant, so the build can't read wh
 ```
 
 ```text wrap
-Long step … calls …, a type parameter, and the port a long step runs is the one it names, read for [Port(RunsLong = true)] as it's closed, which nothing here can see. Fix: name the marked port: context.LongStepAsync<<YourPort>, <YourResult>>("…", (port, ct) => port.<YourCall>(<YourArguments>, ct), ct);
+Long step … calls …, a type parameter, and the port a long step runs is the one it names, read for [Port(RunsLong = true)] as it's closed, which nothing here can see. Fix: name the marked port: context.LongStepAsync<YourPort, YourResult>("…", (port, ct) => port.<YourCall>(<YourArguments>, ct), ct);
 ```
 
 ```text wrap
@@ -932,13 +932,13 @@ Long step … answers …, which carries a secret (…), and what a long step an
 ## LEVEE150: A user's refresh token is exchanged by Levee
 
 ```text wrap
-… sends OAuth's refresh-token grant by hand (grant_type refresh_token): a retry, a job's next run or another node sends the same refresh token again, a reuse the vendor may answer by revoking the user's grant, and the token is kept wherever the app keeps it. Fix: register the provider's users' grants, .AddLeveeAuthorizationCode<<YourSettings>>(s => new AuthorizationCodeClient(s.<YourTokenUrl>, s.<YourClientId>, s.<YourClientSecret>, s.<YourRedirectUrl>)), and send the action WithCredential(ProviderCredential.Granted(<yourConnection>.Grant)): Levee refreshes the token, once across nodes
+… sends OAuth's refresh-token grant by hand (grant_type refresh_token): a retry, a job's next run or another node sends the same refresh token again, a reuse the vendor may answer by revoking the user's grant, and the token is kept wherever the app keeps it. Fix: register the provider's users' grants, .AddLeveeAuthorizationCode<YourSettings>(s => new AuthorizationCodeClient(s.<YourTokenUrl>, s.<YourClientId>, s.<YourClientSecret>, s.<YourRedirectUrl>)), and send the action WithCredential(ProviderCredential.Granted(<yourConnection>.Grant)): Levee refreshes the token, once across nodes
 ```
 
 ## LEVEE151: A user's authorization code is exchanged by Levee
 
 ```text wrap
-… sends OAuth's authorization-code grant by hand (grant_type authorization_code): a callback delivered twice exchanges the code twice, and what it's exchanged for is kept wherever the app keeps it. Fix: take AuthorizationCode<<YourApi>> in the adapter and finish the consent its attempt began, await <yourAuthorizationCode>.FinishAsync(<yourCallback>, <yourCancellationToken>), the consent begun with BeginAsync and the provider registered .AddLeveeAuthorizationCode<<YourSettings>>(s => new AuthorizationCodeClient(s.<YourAuthorizeUrl>, s.<YourTokenUrl>, s.<YourClientId>, s.<YourClientSecret>, s.<YourRedirectUrl>))
+… sends OAuth's authorization-code grant by hand (grant_type authorization_code): a callback delivered twice exchanges the code twice, and what it's exchanged for is kept wherever the app keeps it. Fix: take AuthorizationCode<YourApi> in the adapter and finish the consent its attempt began, await <yourAuthorizationCode>.FinishAsync(<yourCallback>, <yourCancellationToken>), the consent begun with BeginAsync and the provider registered .AddLeveeAuthorizationCode<YourSettings>(s => new AuthorizationCodeClient(s.<YourAuthorizeUrl>, s.<YourTokenUrl>, s.<YourClientId>, s.<YourClientSecret>, s.<YourRedirectUrl>))
 ```
 
 ## LEVEE152: A credential is handed only to an adapter marked for it
@@ -1173,6 +1173,12 @@ AddLeveePostgres<…> makes … the unit of work, and Levee's module …, which 
 This LeveePostgresOptions installs the app's modules (Modules) where Levee.Events, the module a drain reads, is referenced, and says neither which drains it grants (Plan) nor a drain's role (DrainRole): it grants no drain, as the Tool grants only the drains the app declares, so a Host under test that composes a drain would be refused as it starts. Before 0.18 it made a drain role from the modules alone. Fix: Plan = LeveeOwnerPlan.Of(<YourRegisteredServices>), the app's registration as its Tool reads it, to grant the drains it declares; DrainRole = "<yourDrainRole>" for a drain kept on a connection string of its own; or DrainRole = null where no Host under test runs a drain
 ```
 
+## LEVEE212: A composition that delivers a partition's invitations delivers an organization's
+
+```text wrap
+The app composes Levee.Invitations, whose staff's levee.invitations.invite invites to an organization, and declares Deliver (…) for a partition's invitations alone: an organization's invitation would be made and never sent, so the Host refuses to start. Fix: declare its email apart, an operation of its own declared as … is, beside the partition's: .DeliverToParents(invite => new <YourSendOrganizationInvitation>(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))
+```
+
 ## LEVEE215: A holder named by the input is the platform's own operation's
 
 ```text wrap
@@ -1220,7 +1226,7 @@ This LeveePostgresOptions installs the app's modules (Modules) where Levee.Event
 ## LEVEE250: A user's authorization request is begun by Levee
 
 ```text wrap
-… builds OAuth's authorization request by hand (…): its state and PKCE verifier are then the app's to make, keep and check, where a lost check lets another browser's or another member's callback finish the consent. Fix: begin it on the platform and send the browser on from the web: in the connect operation's handler, return await <yourPort>.BeginConsentAsync(<yourConnection>.Grant, ct) (the adapter's AuthorizationCode<<YourApi>>.BeginAsync, the vendor's authorization endpoint, scope and parameters registered with AddLeveeAuthorizationCode), and map the browser's side by one call, app.MapLeveeConsent<<YourFormPage>>("<your-form-path>", (string <yourKey>) => new <YourConnect>(<yourKey>), "<your-callback>", callback => new <YourFinish>(callback))
+… builds OAuth's authorization request by hand (…): its state and PKCE verifier are then the app's to make, keep and check, where a lost check lets another browser's or another member's callback finish the consent. Fix: begin it on the platform and send the browser on from the web: in the connect operation's handler, return await <yourPort>.BeginConsentAsync(<yourConnection>.Grant, ct) (the adapter's AuthorizationCode<YourApi>.BeginAsync, the vendor's authorization endpoint, scope and parameters registered with AddLeveeAuthorizationCode), and map the browser's side by one call, app.MapLeveeConsent<YourFormPage>("<your-form-path>", (string <yourKey>) => new <YourConnect>(<yourKey>), "<your-callback>", callback => new <YourFinish>(callback))
 ```
 
 ## LEVEE251: A user's PKCE verifier is made and kept by Levee
@@ -1232,7 +1238,7 @@ This LeveePostgresOptions installs the app's modules (Modules) where Levee.Event
 ## LEVEE252: A consent's callback is mapped by Levee
 
 ```text wrap
-… makes an OAuthConsentCallback by hand: one that didn't come through MapLeveeConsent skipped the check that this browser began the attempt it finishes. Fix: map the consent by one call, app.MapLeveeConsent<<YourFormPage>>("<your-form-path>", (string <yourKey>) => new <YourConnect>(<yourKey>), "<your-callback>", callback => new <YourFinish>(callback)), and take the callback the operation carries
+… makes an OAuthConsentCallback by hand: one that didn't come through MapLeveeConsent skipped the check that this browser began the attempt it finishes. Fix: map the consent by one call, app.MapLeveeConsent<YourFormPage>("<your-form-path>", (string <yourKey>) => new <YourConnect>(<yourKey>), "<your-callback>", callback => new <YourFinish>(callback)), and take the callback the operation carries
 ```
 
 ## LEVEE253: A consent's form, begin and callback are mapped by one call

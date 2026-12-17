@@ -186,10 +186,11 @@ internal static class CredentialLeadChecks
         "The credential leads '{0}' ({1}) and '{2}' ({3}) are one, or one starts the other, so a credential under one could be read as the "
         + "other's. Fix: a lead of its own for each kind, current and retired alike, none the start of another: new(\"<your-lead>_\").");
 
-    /// <summary>Who writes the leads into the database, as each Fix that names them says it.</summary>
+    /// <summary>Who writes the leads into the database, as each Fix that names them says it; its <c>{2}</c> the kind undeclared.</summary>
     internal const string OwnerWrites = "the owner writes the same after migrating: its Tool, every run, from that one declaration, "
         + "LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads), or, where the app's migrations write the leads instead, a migration of their own, "
-        + "migrationBuilder.Sql(LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads)), each lead written there as it is";
+        + "migrationBuilder.Sql(LeveeSchema.CredentialLeads(new CredentialLeads {{ {2} = new(\"<your-lead>_\") }})), each lead written there as a literal, "
+        + "never the declaration, which a migration replayed later would read as it is then";
 
     public static readonly StartupCheck UndeclaredAtStart = new(Area,
         "The Host {0}, and the app declares no lead for those credentials ({1}), so none it hands out or reads carries the app's prefix. "

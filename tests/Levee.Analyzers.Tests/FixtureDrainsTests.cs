@@ -39,6 +39,12 @@ public sealed class FixtureDrainsTests
             {
                 public static IReadOnlyList<LeveeModule> Modules { get; } = [];
 
+                {{(options.Contains("Migrated", StringComparison.Ordinal) ? "internal static LeveePostgresOptions Migrated { get; } = new() { Modules = Modules };" : "")}}
+
+                {{(options.Contains("Planned", StringComparison.Ordinal) ? "internal static readonly LeveePostgresOptions Planned = new() { Modules = Modules, DrainRole = \"drain\" };" : "")}}
+
+                private static LeveePostgresOptions Elsewhere() => new() { Jobs = true };
+
                 public static LeveePostgresOptions Options() => {{options}};
             }
             """, "App.Tests", events ? [Levee, testing, drains] : [Levee, testing]);
@@ -49,6 +55,9 @@ public sealed class FixtureDrainsTests
     [InlineData("new LeveePostgresOptions { Modules = Modules }")]
     [InlineData("new LeveePostgresOptions { Modules = Modules, Jobs = true }")]
     [InlineData("new() { Jobs = true, Modules = Modules }")]
+    [InlineData("Migrated with { Jobs = true }")]
+    [InlineData("new LeveePostgresOptions { Jobs = true } with { Modules = Modules }")]
+    [InlineData("Migrated with { Jobs = true } with { Jobs = false }")]
     public async Task A_database_installing_the_modules_that_says_no_drains_is_told_the_settings_that_do(string options)
     {
         var message = Assert.Single(await FixtureAsync(options));
@@ -63,6 +72,13 @@ public sealed class FixtureDrainsTests
     [InlineData("new LeveePostgresOptions { Modules = Modules, DrainRole = null }", true)]
     [InlineData("new LeveePostgresOptions { Jobs = true }", true)]
     [InlineData("new LeveePostgresOptions { Modules = Modules }", false)]
+    [InlineData("new LeveePostgresOptions { Modules = [] }", true)]
+    [InlineData("new LeveePostgresOptions { Modules = new LeveeModule[0] }", true)]
+    [InlineData("new LeveePostgresOptions { Modules = System.Array.Empty<LeveeModule>() }", true)]
+    [InlineData("Migrated with { DrainRole = null }", true)]
+    [InlineData("Planned with { Jobs = true }", true)]
+    [InlineData("new LeveePostgresOptions { Modules = Modules } with { Plan = null }", true)]
+    [InlineData("Elsewhere() with { Modules = Modules }", true)]
     public async Task A_database_that_says_its_drains_or_installs_no_modules_or_reaches_no_drains_module_builds(string options, bool events) =>
         Assert.Empty(await FixtureAsync(options, events));
 }

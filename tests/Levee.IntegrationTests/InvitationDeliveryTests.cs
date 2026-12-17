@@ -255,7 +255,8 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
 
         Assert.Contains("levee.invitations.invite invites to an organization, and LeveeOptions.Invitations declares Deliver (SendInvitation) for a partition's invitations alone",
             refused.Message, StringComparison.Ordinal);
-        Assert.Contains("Fix: declare its email apart, o.Invitations(i => i.Deliver(...).DeliverToParents(", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: declare its email apart, an operation of its own declared as SendInvitation is, beside the partition's: o.Invitations(i => i.Deliver(", refused.Message, StringComparison.Ordinal);
+        Assert.Contains(".DeliverToParents(invite => new <YourSendOrganizationInvitation>(", refused.Message, StringComparison.Ordinal);
 
         var (organization, address) = ($"org-{Guid.NewGuid():N}", $"{Guid.NewGuid():N}@example.test");
         var made = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new PlatformInvite(organization, address, "owner"), new OrgStaff("sam"), Ct);

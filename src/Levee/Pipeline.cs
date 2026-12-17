@@ -1007,9 +1007,10 @@ internal interface IUnitOfWorkFactory
 
     /// <summary>
     /// What a failure from the store, beginning or inside a unit of work, means for the caller: an undeclared write, a
-    /// conflict, a scope violation, contention or an unreachable store (<see cref="LeveeErrors"/>). Null for a bug.
+    /// conflict, a scope violation, contention or an unreachable store (<see cref="LeveeErrors"/>). Null for a bug. A write
+    /// refused by a row's policy is told for the <paramref name="level"/> it wrote at, the store's to know why.
     /// </summary>
-    Error? Classify(Exception exception);
+    Error? Classify(Exception exception, ScopeLevel level = ScopeLevel.Partition);
 }
 
 /// <summary>

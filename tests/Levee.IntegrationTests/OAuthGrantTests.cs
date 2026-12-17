@@ -594,7 +594,7 @@ public sealed partial class OAuthGrantTests(OwnPostgresFixture postgres) : IClas
 
         Assert.Empty(await ProblemsAsync(held, OAuthGrantStoreAtStart.Instance));
         Assert.Equal(["acme_files authenticates by each connection's OAuth grant, kept here in a store that a restart loses (one in memory, a test's), and a rotated "
-            + "refresh token lost is a grant lost. Fix: compose the app's database with AddLeveePostgres<<YourDbContext>>(); keep the in-memory store to tests."],
+            + "refresh token lost is a grant lost. Fix: compose the app's database with AddLeveePostgres<YourDbContext>(); keep the in-memory store to tests."],
             await ProblemsAsync(memory, OAuthGrantStoreAtStart.Instance));
         Assert.StartsWith("acme_files authenticates by each connection's OAuth grant, and no store of Levee's keeps grants between nodes here.",
             Assert.Single(await OAuthGrantStoreAtStart.Instance.ProblemsAsync(nowhere, Ct)), StringComparison.Ordinal);

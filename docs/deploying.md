@@ -274,9 +274,17 @@ start until the database holds it at its package's version, naming the fix. In o
      services.Add<YourApp>(configuration, environment))` beside `Modules`, the Composition's registration over the settings
      its `WebApplicationFactory<Entry>` Host reads, and one whose drain reads on
      `d.ConnectionString = postgres.Drain` sets `DrainRole = "drain"`; one whose Hosts run no drain sets `DrainRole =
-     null`. Where Levee.Events is referenced, options that set `Modules` and neither fail the build (LEVEE211), and a
-     Host given neither doesn't start, naming `LeveePostgresOptions.Plan`
-     ([What the database holds](testing.md#what-the-database-holds)).
+     null`. Where Levee.Events is referenced, options that install modules and say neither fail the build (LEVEE211):
+     an initializer, or a `with` on options the build sees made (a `new`, or a field or property of the project's own
+     initialized with one); options made from options it can't see, and a Host given neither, don't start, naming
+     `LeveePostgresOptions.Plan` ([What the database holds](testing.md#what-the-database-holds)).
+   - **An organization's invitation has its own delivery where a partition's is declared.** Levee.Invitations serves the
+     staff's invite to an organization (`levee.invitations.invite`), and an organization's invitation is delivered by
+     `DeliverToParents` alone, never a partition's `Deliver`. A composition declaring `Deliver` alone fails the build
+     (LEVEE212) where the build sees its whole `o.Invitations(i => ...)`, and doesn't start where it doesn't: declare
+     the organization's email beside it, `.DeliverToParents(invite => new <YourSendOrganizationInvitation>(invite.Id,
+     invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))`, an operation of its own declared
+     as the partition's is.
    - **An operation or access word beginning `levee.` is Levee's** (LEVEE261): an app's operation named `levee.…` or
      `levee_…`, or declared with a word `levee.…`, fails the build. Rename it for the app's own area, minding its old
      name's clients (`dotnet levee diff`). No key or client is issued a `levee.` word either (`access.reserved`, and

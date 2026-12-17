@@ -382,7 +382,7 @@ internal static class SettingsChecks
         + "because its record is one Levee can't prove only that provider reads (a handler's, or the address's beside it). "
         + "Fix: where it is, move it to a record of its own under the same section, its key unchanged, [Settings(\"{2}\", KeyOf = typeof(<YourProviderApi>))] "
         + "internal sealed partial record <YourProviderKey>([property: Secret] string {3}), sent by the provider's registration, "
-        + ".AddLeveeKey(ProviderKey.Bearer<<YourProviderKey>>(key => key.{3})) in place of the handler that sends it: Development then doesn't ask for it.");
+        + ".AddLeveeKey(ProviderKey.Bearer<YourProviderKey>(key => key.{3})) in place of the handler that sends it: Development then doesn't ask for it.");
 
     public static readonly StartupCheck KeyUnread = new(Area,
         "{0} is {1}'s key (KeyOf = typeof({1})), and no registration of {1} reads it, so no send carries it. "

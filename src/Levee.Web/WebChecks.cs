@@ -39,7 +39,7 @@ internal static class WebChecks
     public static readonly StartupCheck PageMissing = new(Area,
         "{0} answers with the {1} page, which the web doesn't name: a page a person reads is the app's, rendered in its own layout. "
         + "Fix: write it as a component of the web's, @inherits LeveePage<{2}>, saying what its State holds in the app's layout, and "
-        + "name it where the web composes, your page's type in place of <Your{1}Page>: builder.Services.AddLeveeWeb(o => o.Pages.{1}<<Your{1}Page>>()).");
+        + "name it where the web composes, your page's type in place of Your{1}Page: builder.Services.AddLeveeWeb(o => o.Pages.{1}<Your{1}Page>()).");
 
     public static readonly StartupCheck ManifestMissing = new(Area,
         "This web has no Vite manifest at {0}, so <ViteAssets> has nothing to link and its pages would load without their scripts "
@@ -114,7 +114,7 @@ internal static class WebChecks
         "{0} is a fragment ([Fragment(\"{1}\")]) whose route ASP.NET's routing refuses, so MapLeveeWeb can't map it: {2} Fix: write "
         + "it as routing reads it, literal segments and {{name}} or {{name:constraint}} ones, each constraint one routing knows (int, guid, "
         + "alpha, min(1), length(1,64), regex(...) of a pattern .NET's Regex parses) given the arguments it takes, or your own registered before builder.Build(), "
-        + "its type in place of <YourConstraint>: builder.Services.Configure<RouteOptions>(o => o.SetParameterPolicy<<YourConstraint>>(\"<your-name>\")).");
+        + "its type in place of YourConstraint: builder.Services.Configure<RouteOptions>(o => o.SetParameterPolicy<YourConstraint>(\"<your-name>\")).");
 
     public static readonly StartupCheck FragmentFieldUnbound = new(Area,
         "{0} is a post fragment ([Fragment(\"{1}\", Method = FragmentMethod.Post)]) whose [Parameter] {2} is a {3}, which no field of a form "
@@ -124,20 +124,20 @@ internal static class WebChecks
 
     public static readonly StartupCheck ConsentBeginNotAConsent = new(Area,
         "The consent's begin at {0} returns {1}, and a begin answers the operation that begins the consent, which the web sends as the signed-in caller. "
-        + "Fix: return the connect operation from what the route binds, your page's type in place of <YourFormPage>: app.MapLeveeConsent<<YourFormPage>>(\"{0}\", (string <yourKey>) => new <YourConnect>(<yourKey>), "
+        + "Fix: return the connect operation from what the route binds, your page's type in place of YourFormPage: app.MapLeveeConsent<YourFormPage>(\"{0}\", (string <yourKey>) => new <YourConnect>(<yourKey>), "
         + "\"<your-callback>\", callback => new <YourFinish>(callback)), its operation answering OAuthConsentRequest.");
 
     public static readonly StartupCheck ConsentNoAntiforgery = new(Area,
         "A consent's callback is mapped at {0}, and its begin is a form's POST checked by antiforgery, which isn't registered here. "
-        + "Fix: compose the web before it maps, your page's type in place of <YourConsentRefusedPage>: builder.Services.AddLeveeWeb(o => o.Pages.ConsentRefused<<YourConsentRefusedPage>>()), which registers it.");
+        + "Fix: compose the web before it maps, your page's type in place of YourConsentRefusedPage: builder.Services.AddLeveeWeb(o => o.Pages.ConsentRefused<YourConsentRefusedPage>()), which registers it.");
 
     public static readonly StartupCheck ConsentCallbackNotLiteral = new(Area,
         "A consent's callback is mapped at {0}, which isn't a literal path, and the begin holds the vendor's redirect URI to the very path its callback answers. "
-        + "Fix: one literal path for each provider's callback, under a literal prefix, the path its redirect URI names, your page's type in place of <YourFormPage>: app.MapLeveeConsent<<YourFormPage>>(\"<your-form-path>\", "
+        + "Fix: one literal path for each provider's callback, under a literal prefix, the path its redirect URI names, your page's type in place of YourFormPage: app.MapLeveeConsent<YourFormPage>(\"<your-form-path>\", "
         + "(string <yourKey>) => new <YourConnect>(<yourKey>), \"/<your-provider>/callback\", callback => new <YourFinish>(callback)).");
 
     public static readonly StartupCheck ConsentCallbackTwice = new(Area,
         "Two consents map their callback at {0}, so the vendor's return would reach one of them, or neither. "
-        + "Fix: one MapLeveeConsent for each callback, every other form that begins it added to it, your page's type in place of <YourFormPage> and the other's in place of <YourOtherFormPage>: app.MapLeveeConsent<<YourFormPage>>(\"<your-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>), \"{0}\", callback => new <YourFinish>(callback))"
-        + ".Form<<YourOtherFormPage>>(\"<your-other-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>)).");
+        + "Fix: one MapLeveeConsent for each callback, every other form that begins it added to it, your page's type in place of YourFormPage and the other's in place of YourOtherFormPage: app.MapLeveeConsent<YourFormPage>(\"<your-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>), \"{0}\", callback => new <YourFinish>(callback))"
+        + ".Form<YourOtherFormPage>(\"<your-other-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>)).");
 }

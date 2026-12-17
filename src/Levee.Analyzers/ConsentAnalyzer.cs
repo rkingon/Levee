@@ -200,7 +200,14 @@ public sealed class ConsentAnalyzer : DiagnosticAnalyzer
         {
             return;
         }
-        if (!Removed([.. call.ArgumentList.Arguments], extensions is not null, model, web, host, ct))
+        // The extension's class named is its package's: only that package's removed overloads are the call's.
+        var (fromWeb, fromHost) = extensions?.ContainingNamespace.ToDisplayString() switch
+        {
+            "Levee.Web" => (true, false),
+            "Levee.AspNetCore" => (false, true),
+            _ => (web, host),
+        };
+        if (!Removed([.. call.ArgumentList.Arguments], extensions is not null, model, fromWeb, fromHost, ct))
         {
             return;
         }
@@ -240,8 +247,8 @@ public sealed class ConsentAnalyzer : DiagnosticAnalyzer
 
     /// <summary>
     /// The overloads 0.17.2 held, past their endpoints: Levee.Web's took the callback and its finish; Levee.AspNetCore's those
-    /// and its caller, or its scheme and mapper. Where both are referenced, a call is either package's but the scheme's, which
-    /// the new web call's arity takes.
+    /// and its caller, or its scheme and mapper. Where both are referenced and the call doesn't name its package's class, it's
+    /// either package's but the scheme's, which the new web call's arity takes.
     /// </summary>
     private static IEnumerable<ImmutableArray<string>> RemovedOverloads(bool web, bool host)
     {
@@ -305,19 +312,25 @@ public sealed class ConsentAnalyzer : DiagnosticAnalyzer
 
     private const string RouteBuilder = "Microsoft.AspNetCore.Routing.IEndpointRouteBuilder";
 
+    /// <summary>The one call's arguments, past its form's path and before a Host's session: the begin, the callback and its finish.</summary>
+    private const string Arguments = "(\"<your-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>), \"<your-callback>\", callback => new <YourFinish>(callback)";
+
     /// <summary>The one call, as the package referenced writes it: a Host's after its finish names the session's scheme and mapper.</summary>
-    private const string OneCall = "app.MapLeveeConsent<<YourFormPage>>(\"<your-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>), \"<your-callback>\", callback => new <YourFinish>(callback)";
+    private const string OneCall = "app.MapLeveeConsent<YourFormPage>" + Arguments;
 
     /// <summary>
     /// The one call as the package referenced takes it: a web's (Levee.Web) reads the web's session; a Host's (Levee.AspNetCore)
-    /// names its session's scheme and mapper, Levee.Identity's where the Host serves it, else its own cookie's.
+    /// names its session's scheme and mapper, Levee.Identity's where the Host serves it, else its own cookie's, its form the
+    /// Host's own page or, where it has none, Levee's plain one.
     /// </summary>
     private static string Fix(bool web, bool host, bool identity)
     {
         var inWeb = OneCall + ")";
-        var inHost = identity
-            ? OneCall + ", LeveeIdentitySession.Scheme, LeveeSignIn.Principal)"
-            : OneCall + ", \"<your-cookie-scheme>\", <YourCaller>), the scheme of the Host's session cookie and what makes its ClaimsPrincipal the app's Principal (LeveeSignIn.Principal)";
+        var session = identity
+            ? ", LeveeIdentitySession.Scheme, LeveeSignIn.Principal)"
+            : ", \"<your-cookie-scheme>\", <YourCaller>)";
+        var inHost = OneCall + session + ", or, where the Host has no page of its own for the form, Levee's plain one, app.MapLeveeConsent" + Arguments + session
+            + (identity ? "" : ", the scheme of the Host's session cookie and what makes its ClaimsPrincipal the app's Principal (LeveeSignIn.Principal)");
         return (web, host) switch
         {
             (true, true) => $"in a web (Levee.Web), {inWeb}; in a Host (Levee.AspNetCore), {inHost}",

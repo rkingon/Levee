@@ -103,7 +103,7 @@ public sealed class InboundConnectTests
 
         var error = Assert.Single(output.Errors, d => d.Id == "LEVEE126");
         Assert.StartsWith($"HookSource's Connect reaches the key ring itself ({reached})", Message(error), StringComparison.Ordinal);
-        Assert.Contains("o.ConnectFrom<<YourRoot>, <YourWebhookKey>>([r => r.<YourKeySlot>], k => k.<YourSecret>)", Message(error), StringComparison.Ordinal);
+        Assert.Contains("o.ConnectFrom<YourRoot, YourWebhookKey>([r => r.<YourKeySlot>], k => k.<YourSecret>)", Message(error), StringComparison.Ordinal);
     }
 
     [Fact]

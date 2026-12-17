@@ -286,8 +286,8 @@ public sealed class MessageTests
 
         Assert.Contains("new <YourSdkClient>(<yourClient>.Transport())", kept, StringComparison.Ordinal);
         Assert.Contains("=> <yourClient>.Transport() from the SDK's HTTP client factory", kept, StringComparison.Ordinal);
-        Assert.Contains("{1}.SendAsync<<YourSdkResult>>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct)", keyless, StringComparison.Ordinal);
-        Assert.Contains("declare it Acts.ByKey, hand Levee the send id and the SDK the key its call is handed, {1}.SendAsync<<YourSdkResult>>(", once, StringComparison.Ordinal);
+        Assert.Contains("{1}.SendAsync<YourSdkResult>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct)", keyless, StringComparison.Ordinal);
+        Assert.Contains("declare it Acts.ByKey, hand Levee the send id and the SDK the key its call is handed, {1}.SendAsync<YourSdkResult>(", once, StringComparison.Ordinal);
         Assert.Contains("Error.Unavailable(\"<your-area>.<your-reason>\", \"<your-message>\", <yourRetryAfter>)", transient, StringComparison.Ordinal);
         // The SDK's call is handed no reply: a refusal it reads is answered by what it is.
         Assert.DoesNotContain("reply.", transient, StringComparison.Ordinal);
@@ -418,7 +418,7 @@ public sealed class MessageTests
         Assert.Contains("app.MapLeveeWeb<App>()", Fix("LEVEE025", "Razor Pages or MVC view"), StringComparison.Ordinal);
         Assert.StartsWith("Fix: render {1} at once, its stream rendering gone", Fix("LEVEE025", "streams its render"), StringComparison.Ordinal);
         Assert.Contains("<HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\"><p>Loading</p></HxRegion>", Fix("LEVEE025", "streams its render"), StringComparison.Ordinal);
-        Assert.Contains("@inherits Fragment<<YourData>> and its LoadAsync", Fix("LEVEE025", "streams its render"), StringComparison.Ordinal);
+        Assert.Contains("@inherits Fragment<YourData> and its LoadAsync", Fix("LEVEE025", "streams its render"), StringComparison.Ordinal);
         Assert.Contains("ui/src/main.css, under @layer components", Fix("LEVEE026", "is scoped CSS"), StringComparison.Ordinal);
         Assert.Contains("@import \"{2}\";", Fix("LEVEE026", "a stylesheet, from a script"), StringComparison.Ordinal);
         Assert.StartsWith("Fix: add ui/src/elements/{0}.ts (in the shared Web project when several webs show it), export default class {2} extends LeveeElement", Fix("LEVEE027", "nothing ever defines it"), StringComparison.Ordinal);
@@ -1204,14 +1204,14 @@ public sealed class MessageTests
             .Single(m => m.Contains("whose accessors take no CancellationToken", StringComparison.Ordinal));
 
         Assert.Contains("a port that runs long declares only methods and indexers, each taking the step's token", message, StringComparison.Ordinal);
-        Assert.Contains("Fix: declare a method that takes the step's token, last, and answers what the step waits for: Task<Result<<YourResult>>> {1}Async(<YourArguments>, CancellationToken ct);",
+        Assert.Contains("Fix: declare a method that takes the step's token, last, and answers what the step waits for: Task<Result<YourResult>> {1}Async(<YourArguments>, CancellationToken ct);",
             message, StringComparison.Ordinal);
     }
 
     [Fact]
     public void A_long_ports_method_that_answers_no_task_is_told_to_answer_one()
     {
-        Assert.StartsWith("Fix: return a task the step awaits, and take the step's token, last: Task<Result<<YourResult>>> {1}(<YourArguments>, CancellationToken ct);",
+        Assert.StartsWith("Fix: return a task the step awaits, and take the step's token, last: Task<Result<YourResult>> {1}(<YourArguments>, CancellationToken ct);",
             Fix("LEVEE142", "the long step waits only for a task"), StringComparison.Ordinal);
     }
 
@@ -1233,7 +1233,7 @@ public sealed class MessageTests
         Assert.Contains("then delete this route, the form page's route and the callback's MapLeveeConsent", begin, StringComparison.Ordinal);
         // What made the consent's request by hand, or its callback, is sent to the same one call.
         Assert.All([Fix("LEVEE250"), Fix("LEVEE252")], fix =>
-            Assert.Contains("app.MapLeveeConsent<<YourFormPage>>(\"<your-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>), \"<your-callback>\", "
+            Assert.Contains("app.MapLeveeConsent<YourFormPage>(\"<your-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>), \"<your-callback>\", "
                 + "callback => new <YourFinish>(callback))", fix, StringComparison.Ordinal));
     }
 
@@ -1354,6 +1354,15 @@ public sealed class MessageTests
         Assert.Contains("Plan = LeveeOwnerPlan.Of(<YourRegisteredServices>)", fix, StringComparison.Ordinal);
         Assert.Contains("DrainRole = \"<yourDrainRole>\" for a drain kept on a connection string of its own", fix, StringComparison.Ordinal);
         Assert.Contains("DrainRole = null where no Host under test runs a drain", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_partitions_delivery_alone_is_told_the_organizations_beside_it()
+    {
+        var fix = Fix("LEVEE212");
+
+        Assert.Contains("an operation of its own declared as {0} is, beside the partition's: .DeliverToParents(invite => new <YourSendOrganizationInvitation>(", fix,
+            StringComparison.Ordinal);
     }
 
     [Fact]

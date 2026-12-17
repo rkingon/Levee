@@ -298,19 +298,19 @@ A sealed …'s credential was made from …, which isn't one of its record's mem
 ### Aged unchilded
 
 ```text wrap
-The inbound source … is polled by age (InboundCadence.ByAge), but … isn't polled per child with an age: nothing says how old its connection is. Fix: o.PolledPer<…, <YourItem>>(i => i.<YourRootKey>, i => i.<YourVendorId>, where: i => !i.<YourSettled>, age: i => i.<YourSentAt>); or poll it every so often, o.PolledBy<<YourPoll>>(<YourInterval>).
+The inbound source … is polled by age (InboundCadence.ByAge), but … isn't polled per child with an age: nothing says how old its connection is. Fix: o.PolledPer<…, <YourItem>>(i => i.<YourRootKey>, i => i.<YourVendorId>, where: i => !i.<YourSettled>, age: i => i.<YourSentAt>); or poll it every so often, o.PolledBy<YourPoll>(<YourInterval>).
 ```
 
 ### Child not a property
 
 ```text wrap
-The inbound source …'s PolledPer names …, which isn't one of …'s own properties: Levee reads a child's root key, name and age from its row's columns. Fix: name each property itself, o.PolledPer<<YourRoot>, …>(c => c.<YourRootKey>, c => c.<YourVendorName>).
+The inbound source …'s PolledPer names …, which isn't one of …'s own properties: Levee reads a child's root key, name and age from its row's columns. Fix: name each property itself, o.PolledPer<YourRoot, …>(c => c.<YourRootKey>, c => c.<YourVendorName>).
 ```
 
 ### Child of no root
 
 ```text wrap
-The inbound source … polls … per child of …, which isn't one of its roots: a child is polled as its root's connection. Fix: connect from … beside PolledPer, o.PollFrom<…>("<your-root>", where: r => r.<YourEnabled>), or name the root it's under, o.PolledPer<<YourRoot>, …>(c => c.<YourRootKey>, c => c.<YourVendorName>).
+The inbound source … polls … per child of …, which isn't one of its roots: a child is polled as its root's connection. Fix: connect from … beside PolledPer, o.PollFrom<…>("<your-root>", where: r => r.<YourEnabled>), or name the root it's under, o.PolledPer<YourRoot, …>(c => c.<YourRootKey>, c => c.<YourVendorName>).
 ```
 
 ### Child twice
@@ -322,7 +322,7 @@ The inbound source … names …'s children twice: each root is polled per one k
 ### Child unpolled
 
 ```text wrap
-The inbound source … names … as children to poll, but no poll: nothing would read them. Fix: o.PolledBy<<YourPoll>>(<YourInterval>) beside PolledPer, <YourPoll> an IInboundPoll<TRecord> of the source's record.
+The inbound source … names … as children to poll, but no poll: nothing would read them. Fix: o.PolledBy<YourPoll>(<YourInterval>) beside PolledPer, <YourPoll> an IInboundPoll<TRecord> of the source's record.
 ```
 
 ### Connect twice
@@ -364,19 +364,19 @@ The inbound source … is held open, but tells deliveries apart by their body's 
 ### Held by unmarked
 
 ```text wrap
-The inbound source … is held by …, which isn't an interface marked [Port(RunsLong = true)] (and not Many): its adapter holds the vendor's socket for minutes outside any transaction, as a long step, bound by the generated composition. Fix: [Port(RunsLong = true)] public interface <YourSocketPort> : IInboundSocket; in Application, implemented by its adapter, and o.HeldBy<<YourSocketPort>>(<YourTerm>, "<your-socket-queue>").
+The inbound source … is held by …, which isn't an interface marked [Port(RunsLong = true)] (and not Many): its adapter holds the vendor's socket for minutes outside any transaction, as a long step, bound by the generated composition. Fix: [Port(RunsLong = true)] public interface <YourSocketPort> : IInboundSocket; in Application, implemented by its adapter, and o.HeldBy<YourSocketPort>(<YourTerm>, "<your-socket-queue>").
 ```
 
 ### Held from settings
 
 ```text wrap
-The inbound source … is held open (HeldBy), but connects with Connect: a connection the app's settings hold has no row Levee claims, binds and fences its holder by. Fix: connect from the connection's root, o.HoldFrom<<YourRoot>>(where: r => r.<YourEnabled>) beside HeldBy.
+The inbound source … is held open (HeldBy), but connects with Connect: a connection the app's settings hold has no row Levee claims, binds and fences its holder by. Fix: connect from the connection's root, o.HoldFrom<YourRoot>(where: r => r.<YourEnabled>) beside HeldBy.
 ```
 
 ### Held from several
 
 ```text wrap
-The inbound source … is held open (HeldBy), but connects from several roots (…): its socket's adapter opens one root's credential. Fix: hold it from one root, o.HoldFrom<<YourRoot>>(where: r => r.<YourEnabled>), and register a source of its own for another.
+The inbound source … is held open (HeldBy), but connects from several roots (…): its socket's adapter opens one root's credential. Fix: hold it from one root, o.HoldFrom<YourRoot>(where: r => r.<YourEnabled>), and register a source of its own for another.
 ```
 
 ### Held out of bounds
@@ -388,19 +388,19 @@ The inbound source …'s held socket is out of bounds: its term from a minute to
 ### Held queue shared
 
 ```text wrap
-The inbound sources … and … share a queue between one's socket holders and the other's deliveries: each holder takes a worker for its term, so the deliveries and their supervisor would wait behind it. Fix: give the holders a queue of their own, o.HeldBy<<YourSocketPort>>(<YourTerm>, "<your-socket-queue>"), apart from every source's Queue.
+The inbound sources … and … share a queue between one's socket holders and the other's deliveries: each holder takes a worker for its term, so the deliveries and their supervisor would wait behind it. Fix: give the holders a queue of their own, o.HeldBy<YourSocketPort>(<YourTerm>, "<your-socket-queue>"), apart from every source's Queue.
 ```
 
 ### Held under parent
 
 ```text wrap
-The inbound source … holds its connections open from …, whose table is isolated under a parent: its holder's credential is read as the connection, and a parent's level reads only in a transaction that can't hold the holder's claim. Fix: hold it from a scope's, a partition's or the platform's root, o.HoldFrom<<YourRoot>>(where: r => r.<YourEnabled>), its table isolated by EnableScopeIsolation, EnableScopePartitionIsolation or ShareAcrossScopes.
+The inbound source … holds its connections open from …, whose table is isolated under a parent: its holder's credential is read as the connection, and a parent's level reads only in a transaction that can't hold the holder's claim. Fix: hold it from a scope's, a partition's or the platform's root, o.HoldFrom<YourRoot>(where: r => r.<YourEnabled>), its table isolated by EnableScopeIsolation, EnableScopePartitionIsolation or ShareAcrossScopes.
 ```
 
 ### Holder unbound
 
 ```text wrap
-The inbound source …'s connection makes its caller a … holding …, and binds its deliveries to …: a delivery runs as the holder its root's row is held by, and as none where there's none. Fix: connect a holder's deliveries from its own row, o.ConnectFrom<<YourRoot>, <YourKey>>([r => r.<YourKeyA>, r => r.<YourKeyB>], k => k.<YourSecret>) on a table held by migrationBuilder.EnableScopeHolderIsolation, whose rows Levee binds to their holder; a Connect from settings makes a caller that holds none.
+The inbound source …'s connection makes its caller a … holding …, and binds its deliveries to …: a delivery runs as the holder its root's row is held by, and as none where there's none. Fix: connect a holder's deliveries from its own row, o.ConnectFrom<YourRoot, YourKey>([r => r.<YourKeyA>, r => r.<YourKeyB>], k => k.<YourSecret>) on a table held by migrationBuilder.EnableScopeHolderIsolation, whose rows Levee binds to their holder; a Connect from settings makes a caller that holds none.
 ```
 
 ### Kept unrooted
@@ -418,7 +418,7 @@ The inbound source …'s connection … couldn't open its webhook key: the key r
 ### No connect
 
 ```text wrap
-The inbound source … has no Connect: nothing reads the connection a delivery names. Fix: o.ConnectFrom<<YourRoot>, <YourWebhookKey>>([r => r.<YourKeySlot>], k => k.<YourSecret>), for a webhook key the connection's root keeps sealed; or o.Connect = (services, connection, ct) => ..., for one the app's settings hold; or o.PollFrom<<YourRoot>>(where: r => r.<YourEnabled>) with o.PolledBy<<YourPoll>>(<YourInterval>), for a vendor with no webhook.
+The inbound source … has no Connect: nothing reads the connection a delivery names. Fix: o.ConnectFrom<YourRoot, YourWebhookKey>([r => r.<YourKeySlot>], k => k.<YourSecret>), for a webhook key the connection's root keeps sealed; or o.Connect = (services, connection, ct) => ..., for one the app's settings hold; or o.PollFrom<YourRoot>(where: r => r.<YourEnabled>) with o.PolledBy<YourPoll>(<YourInterval>), for a vendor with no webhook.
 ```
 
 ### No connection
@@ -436,7 +436,7 @@ The webhook … for … names no {connection}: a delivery is verified and kept a
 ### Not a webhook
 
 ```text wrap
-… is mapped as a webhook, but its source takes none: it polls a vendor with no webhook (PollFrom), or verifies nothing. Fix: drop o.Webhook<…>("<your-path>") from AddLeveeHost, since its connections are polled; or connect it from its root's webhook key, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>(...).
+… is mapped as a webhook, but its source takes none: it polls a vendor with no webhook (PollFrom), or verifies nothing. Fix: drop o.Webhook<…>("<your-path>") from AddLeveeHost, since its connections are polled; or connect it from its root's webhook key, o.ConnectFrom<YourRoot, YourWebhookKey>(...).
 ```
 
 ### Not registered
@@ -478,7 +478,7 @@ The inbound source … is polled, but tells deliveries apart by their body's has
 ### Poll from settings
 
 ```text wrap
-The inbound source … is polled, but connects with Connect: a connection the app's settings hold has no row Levee enumerates, binds and keeps a cursor for. Fix: connect from the connection's root, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>(...) beside PolledBy, or o.PollFrom<<YourRoot>>(where: ...) for a vendor with no webhook.
+The inbound source … is polled, but connects with Connect: a connection the app's settings hold has no row Levee enumerates, binds and keeps a cursor for. Fix: connect from the connection's root, o.ConnectFrom<YourRoot, YourWebhookKey>(...) beside PolledBy, or o.PollFrom<YourRoot>(where: ...) for a vendor with no webhook.
 ```
 
 ### Poll of another
@@ -496,7 +496,7 @@ The inbound source … is polled by …, which isn't an IInboundPoll<…>: what 
 ### Polled by nothing
 
 ```text wrap
-The inbound source … polls or holds from …, but names no poll and no socket: nothing would read its connections. Fix: o.PolledBy<<YourPoll>>(<YourInterval>) beside PollFrom, <YourPoll> an IInboundPoll<TRecord> of the source's record; or o.HeldBy<<YourSocketPort>>(<YourTerm>, "<your-socket-queue>") beside HoldFrom, for a vendor that pushes over a socket.
+The inbound source … polls or holds from …, but names no poll and no socket: nothing would read its connections. Fix: o.PolledBy<YourPoll>(<YourInterval>) beside PollFrom, <YourPoll> an IInboundPoll<TRecord> of the source's record; or o.HeldBy<YourSocketPort>(<YourTerm>, "<your-socket-queue>") beside HoldFrom, for a vendor that pushes over a socket.
 ```
 
 ### Read writes
@@ -526,7 +526,7 @@ The inbound source …'s ConnectFrom names … as a webhook key, which isn't one
 ### Root named twice
 
 ```text wrap
-The inbound source … names two of its roots alike, or one blank (…): a poll, a hook and a webhook's route would read one as the other. Fix: give each root a name of its own, o.PollFrom<<YourRoot>>("<your-root>", where: r => r.<YourEnabled>).
+The inbound source … names two of its roots alike, or one blank (…): a poll, a hook and a webhook's route would read one as the other. Fix: give each root a name of its own, o.PollFrom<YourRoot>("<your-root>", where: r => r.<YourEnabled>).
 ```
 
 ### Root secret not a member
@@ -544,13 +544,13 @@ The inbound source …'s ConnectFrom reads its key from ….…, which isn't [Se
 ### Root unknown
 
 ```text wrap
-The webhook … for … names the root …, which isn't one its source takes webhooks for (…). Fix: name a root the source connects from with a key, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>("…", [r => r.<YourKeySlot>], k => k.<YourSecret>), or map the route to one of ….
+The webhook … for … names the root …, which isn't one its source takes webhooks for (…). Fix: name a root the source connects from with a key, o.ConnectFrom<YourRoot, YourWebhookKey>("…", [r => r.<YourKeySlot>], k => k.<YourSecret>), or map the route to one of ….
 ```
 
 ### Root unnamed
 
 ```text wrap
-The inbound source … connects from several roots (…), and … isn't named: a poll, a hook and a webhook's route say which root a connection is by its name. Fix: name each root, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>("<your-root>", [r => r.<YourKeySlot>], k => k.<YourSecret>) or o.PollFrom<<YourRoot>>("<your-root>", where: r => r.<YourEnabled>).
+The inbound source … connects from several roots (…), and … isn't named: a poll, a hook and a webhook's route say which root a connection is by its name. Fix: name each root, o.ConnectFrom<YourRoot, YourWebhookKey>("<your-root>", [r => r.<YourKeySlot>], k => k.<YourSecret>) or o.PollFrom<YourRoot>("<your-root>", where: r => r.<YourEnabled>).
 ```
 
 ### Root unnamed
@@ -562,7 +562,7 @@ The webhook … for … names no root, and its source takes webhooks for several
 ### Root unstored
 
 ```text wrap
-The inbound source … connects from …, but no store of Levee's reads it here. Fix: AddLeveePostgres<<YourDbContext>>() in every Host that accepts or processes its deliveries, its context mapping ….
+The inbound source … connects from …, but no store of Levee's reads it here. Fix: AddLeveePostgres<YourDbContext>() in every Host that accepts or processes its deliveries, its context mapping ….
 ```
 
 ### Sent as another
@@ -598,7 +598,7 @@ The inbound source … has nothing to seal a delivery with: Levee's jobs aren't 
 ### Webhook unverified
 
 ```text wrap
-The inbound source … takes webhooks, but … is an IInboundHook<…>, not an IInboundSource<…>: nothing would verify or name a delivery. Fix: implement IInboundSource<…> in … (EventId, Verify and DeliverAsync); or, for a vendor with no webhook, o.PollFrom<<YourRoot>>(where: r => r.<YourEnabled>) with o.PolledBy<<YourPoll>>(<YourInterval>) in place of Connect or ConnectFrom.
+The inbound source … takes webhooks, but … is an IInboundHook<…>, not an IInboundSource<…>: nothing would verify or name a delivery. Fix: implement IInboundSource<…> in … (EventId, Verify and DeliverAsync); or, for a vendor with no webhook, o.PollFrom<YourRoot>(where: r => r.<YourEnabled>) with o.PolledBy<YourPoll>(<YourInterval>) in place of Connect or ConnectFrom.
 ```
 
 ### Write is read
@@ -882,7 +882,7 @@ Step … sent … twice with the same input in one run: a step's write is kept u
 ### While reconciling
 
 ```text wrap
-… was sent while a once marker's read ran (its landed callback): the read asks what an earlier send did, so it may only read. Fix: read in the landed callback with Acts.Reads actions alone, and answer Landing.Of(<yourValue>), Landing<<YourRecord>>.Absent or Landing<<YourRecord>>.Unknown.
+… was sent while a once marker's read ran (its landed callback): the read asks what an earlier send did, so it may only read. Fix: read in the landed callback with Acts.Reads actions alone, and answer Landing.Of(<yourValue>), Landing<YourRecord>.Absent or Landing<YourRecord>.Unknown.
 ```
 
 ## Operations
@@ -1328,7 +1328,7 @@ AddLeveeSchemeSecrets names … as where the secret is sealed, which isn't one o
 ### Declared twice
 
 ```text wrap
-AddLeveeSchemeSecrets is called twice, and a confidential scheme's secret is sealed in one place: its provider's row. Fix: call it once, in the Composition, services.AddLeveeSchemeSecrets<<YourProviderRoot>, <YourClientCredential>>(r => r.<YourSecretColumn>, c => c.<YourIssuer>, c => c.<YourSecret>).
+AddLeveeSchemeSecrets is called twice, and a confidential scheme's secret is sealed in one place: its provider's row. Fix: call it once, in the Composition, services.AddLeveeSchemeSecrets<YourProviderRoot, YourClientCredential>(r => r.<YourSecretColumn>, c => c.<YourIssuer>, c => c.<YourSecret>).
 ```
 
 ### Directory outside platform
@@ -1472,7 +1472,7 @@ The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address 
 ### No verified addresses
 
 ```text wrap
-… needs the calling person's verified addresses, and no IVerifiedAddresses is registered. Fix: sign people in with Levee.Identity (builder.AddLeveeHost(host => host.Identity(o => <YourSignIn>)) registers it), or read them from the caller the Host makes from another provider's token, services.AddLeveeVerifiedAddresses<<YourMember>>(m => [m.<YourVerifiedEmail>]), its record carrying only addresses the provider verified.
+… needs the calling person's verified addresses, and no IVerifiedAddresses is registered. Fix: sign people in with Levee.Identity (builder.AddLeveeHost(host => host.Identity(o => <YourSignIn>)) registers it), or read them from the caller the Host makes from another provider's token, services.AddLeveeVerifiedAddresses<YourMember>(m => [m.<YourVerifiedEmail>]), its record carrying only addresses the provider verified.
 ```
 
 ### Not a person
@@ -1652,7 +1652,7 @@ AddLeveeSchemeSecrets reads the secret from ….…, which isn't [Secret]: a cli
 ### Undeclared
 
 ```text wrap
-… was asked to issue a credential, and the app declares no lead for its kind (…), so it has no prefix of the app's to carry. Fix: declare the app's leads once, in a property the app composes with, o.CredentialLeads(<YourApp>Credentials.Leads), public static CredentialLeads Leads { get; } = new CredentialLeads { … = new("<your-lead>_") }; and the owner writes the same after migrating: its Tool, every run, from that one declaration, LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads), or, where the app's migrations write the leads instead, a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads)), each lead written there as it is.
+… was asked to issue a credential, and the app declares no lead for its kind (…), so it has no prefix of the app's to carry. Fix: declare the app's leads once, in a property the app composes with, o.CredentialLeads(<YourApp>Credentials.Leads), public static CredentialLeads Leads { get; } = new CredentialLeads { … = new("<your-lead>_") }; and the owner writes the same after migrating: its Tool, every run, from that one declaration, LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads), or, where the app's migrations write the leads instead, a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(new CredentialLeads { … = new("<your-lead>_") })), each lead written there as a literal, never the declaration, which a migration replayed later would read as it is then.
 ```
 
 ### Undeclared
@@ -1816,7 +1816,7 @@ Shared gives each start a database of its own, named by Levee.Testing, and Datab
 ### Socket hold unknown
 
 ```text wrap
-No inbound source … holds a socket in this Host; those that do: …. Fix: name one registered with o.HeldBy<<YourSocketPort>>(<YourTerm>, "<your-socket-queue>"), <yourSocket>.HoldAsync("<your-source>", <yourConnection>, ct).
+No inbound source … holds a socket in this Host; those that do: …. Fix: name one registered with o.HeldBy<YourSocketPort>(<YourTerm>, "<your-socket-queue>"), <yourSocket>.HoldAsync("<your-source>", <yourConnection>, ct).
 ```
 
 ### Socket hold unstarted
@@ -1976,7 +1976,7 @@ A … written to the wire is default(…), never made by its own parse, and its 
 ### Connection client unregistered
 
 ```text wrap
-… … was sent with a connection's own client (ProviderCredential.ClientCredentials), but … has no token endpoint for one. Fix: register it where the provider is, .AddLeveeConnectionClientCredentials<<YourSettings>, <YourClient>>(s => s.TokenUrl, c => c.ClientId, c => c.Secret).
+… … was sent with a connection's own client (ProviderCredential.ClientCredentials), but … has no token endpoint for one. Fix: register it where the provider is, .AddLeveeConnectionClientCredentials<YourSettings, YourClient>(s => s.TokenUrl, c => c.ClientId, c => c.Secret).
 ```
 
 ### Consent after disconnect
@@ -2084,7 +2084,7 @@ A billed send's record would be written somewhere else than the operation's own 
 ### Endpoint credential unheld
 
 ```text wrap
-… … was sent to …'s endpoint with …, which isn't held to it: a tenant who changed where the endpoint points would be handed it. Fix: keep the endpoint's credential on the same row as the endpoint, a [Credential] Sealed<<YourSecret>>, and send WithCredential(ProviderCredential.Signed([<yourConnection>.<YourSecret>], s => s.<YourSecretMember>)) or ProviderCredential.Bearer(<yourConnection>.<YourSecret>, s => s.<YourSecretMember>).
+… … was sent to …'s endpoint with …, which isn't held to it: a tenant who changed where the endpoint points would be handed it. Fix: keep the endpoint's credential on the same row as the endpoint, a [Credential] Sealed<YourSecret>, and send WithCredential(ProviderCredential.Signed([<yourConnection>.<YourSecret>], s => s.<YourSecretMember>)) or ProviderCredential.Bearer(<yourConnection>.<YourSecret>, s => s.<YourSecretMember>).
 ```
 
 ### Endpoint from no row
@@ -2120,7 +2120,7 @@ A billed send's record would be written somewhere else than the operation's own 
 ### Endpoint to vendor
 
 ```text wrap
-… … was sent to a tenant's endpoint, and … is registered for its vendor's own address: what a vendor's registration authenticates would go to a host the tenant chose. Fix: register the client that sends to tenants' endpoints on its own, services.AddLeveeEndpointProvider<<YourEndpointClient>>(), and send the endpoint through it.
+… … was sent to a tenant's endpoint, and … is registered for its vendor's own address: what a vendor's registration authenticates would go to a host the tenant chose. Fix: register the client that sends to tenants' endpoints on its own, services.AddLeveeEndpointProvider<YourEndpointClient>(), and send the endpoint through it.
 ```
 
 ### Endpoint transport unheld
@@ -2198,7 +2198,7 @@ A billed send's record would be written somewhere else than the operation's own 
 ### Grant unregistered
 
 ```text wrap
-… … carries an OAuth grant, and … isn't registered to send with one. Fix: register it .AddLeveeAuthorizationCode<<YourSettings>>(s => new AuthorizationCodeClient(...)) on what AddLeveeProvider returns.
+… … carries an OAuth grant, and … isn't registered to send with one. Fix: register it .AddLeveeAuthorizationCode<YourSettings>(s => new AuthorizationCodeClient(...)) on what AddLeveeProvider returns.
 ```
 
 ### Grant where it was made
@@ -2234,7 +2234,7 @@ A billed send's record would be written somewhere else than the operation's own 
 ### Key missing
 
 ```text wrap
-… … is held to its key, and its SDK call was sent with none: every send of it (a retry, a job's, a run after a crash) would be a new act at the vendor. Fix: hand Levee the send id, and the SDK the key its call is handed as its idempotency key, <yourClient>.SendAsync<<YourSdkResult>>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct), the send id taken from what the operation was asked (its job's input).
+… … is held to its key, and its SDK call was sent with none: every send of it (a retry, a job's, a run after a crash) would be a new act at the vendor. Fix: hand Levee the send id, and the SDK the key its call is handed as its idempotency key, <yourClient>.SendAsync<YourSdkResult>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct), the send id taken from what the operation was asked (its job's input).
 ```
 
 ### Key moved
@@ -2270,7 +2270,7 @@ A billed send's record would be written somewhere else than the operation's own 
 ### No keyring
 
 ```text wrap
-… … is keyed, and its key is made under the installation's secret, which nothing registered here reads, so it isn't sent. Fix: compose the app with its store, AddLeveePostgres<<YourDbContext>>(...); in a test of an adapter alone, register its wire, services.AddLeveeVendorWire("…").
+… … is keyed, and its key is made under the installation's secret, which nothing registered here reads, so it isn't sent. Fix: compose the app with its store, AddLeveePostgres<YourDbContext>(...); in a test of an adapter alone, register its wire, services.AddLeveeVendorWire("…").
 ```
 
 ### No stand in
@@ -2300,7 +2300,7 @@ A billed send's record would be written somewhere else than the operation's own 
 ### Once
 
 ```text wrap
-… … acts once (Acts.Once), and was sent through its vendor's SDK, which has no read of the vendor's Levee can run before it sends: a run after a lost answer would send it again blind. Fix: if the SDK sends the vendor's idempotency key, declare it [ProviderAction("…", Acts.ByKey)] and hand Levee the send id and the SDK the key its call is handed, <yourClient>.SendAsync<<YourSdkResult>>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct); otherwise send it as a typed request with its read, SendAsync(ProviderRequest.Post("<your-path>", <yourBody>).WithIdempotencyKey(<yourSendId>), ct => <yourLandedRead>(<yourSendId>, ct), ct).
+… … acts once (Acts.Once), and was sent through its vendor's SDK, which has no read of the vendor's Levee can run before it sends: a run after a lost answer would send it again blind. Fix: if the SDK sends the vendor's idempotency key, declare it [ProviderAction("…", Acts.ByKey)] and hand Levee the send id and the SDK the key its call is handed, <yourClient>.SendAsync<YourSdkResult>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct); otherwise send it as a typed request with its read, SendAsync(ProviderRequest.Post("<your-path>", <yourBody>).WithIdempotencyKey(<yourSendId>), ct => <yourLandedRead>(<yourSendId>, ct), ct).
 ```
 
 ### Once handed twice
@@ -2456,7 +2456,7 @@ A send was signed by ….…, which isn't marked a secret, so it would print. Fi
 ### Taken key other
 
 ```text wrap
-… … is held to its key, and the request its vendor's SDK built carries another in … than the key it's sent under: a key the SDK made per call is a new act on every run, and the send id itself isn't the key the vendor is sent. Fix: hand the SDK the key its call is handed, <yourClient>.SendAsync<<YourSdkResult>>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct), the send id taken from what the operation was asked.
+… … is held to its key, and the request its vendor's SDK built carries another in … than the key it's sent under: a key the SDK made per call is a new act on every run, and the send id itself isn't the key the vendor is sent. Fix: hand the SDK the key its call is handed, <yourClient>.SendAsync<YourSdkResult>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct), the send id taken from what the operation was asked.
 ```
 
 ### Tenants sent across scopes
@@ -2486,7 +2486,7 @@ A send was signed by ….…, which isn't marked a secret, so it would print. Fi
 ### Undeclared
 
 ```text wrap
-…'s SDK sent a … request outside any of its typed client's actions: nothing declares what it does at the vendor, and it isn't sent. Fix: make each SDK call in an action of its typed client, [ProviderAction("<your-action>", Acts.Reads)] (or Acts.Idempotently, Acts.ByKey) public Task<Result<<YourSdkResult>>> <YourActionAsync>(CancellationToken ct) => <yourClient>.SendAsync<<YourSdkResult>>(async t => await <yourSdkCall>(t), ct); enumerate an SDK's paginator inside the action, and make an operation the SDK sends in several requests one action per request.
+…'s SDK sent a … request outside any of its typed client's actions: nothing declares what it does at the vendor, and it isn't sent. Fix: make each SDK call in an action of its typed client, [ProviderAction("<your-action>", Acts.Reads)] (or Acts.Idempotently, Acts.ByKey) public Task<Result<YourSdkResult>> <YourActionAsync>(CancellationToken ct) => <yourClient>.SendAsync<YourSdkResult>(async t => await <yourSdkCall>(t), ct); enumerate an SDK's paginator inside the action, and make an operation the SDK sends in several requests one action per request.
 ```
 
 ## Webhooks

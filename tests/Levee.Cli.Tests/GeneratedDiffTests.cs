@@ -106,7 +106,7 @@ public sealed class GeneratedDiffTests
 
         Assert.True(dropped.Breaking);
         Assert.StartsWith("no longer held to the version its caller saw (IVersionedOperation)", dropped.Message, StringComparison.Ordinal);
-        Assert.Contains("Fix: keep App.Edit an IVersionedOperation<<YourRootId>>", dropped.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: keep App.Edit an IVersionedOperation<YourRootId>", dropped.Message, StringComparison.Ordinal);
         Assert.False(added.Breaking);
         Assert.Empty(CatalogDiff.Of(CatalogFile.Serialize(published), CatalogFile.Name, CatalogFile.Parse(CatalogFile.Serialize(published), CatalogFile.Name)));
     }

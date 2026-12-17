@@ -737,7 +737,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         }
     }
 
-    public Error? Classify(Exception exception)
+    public Error? Classify(Exception exception, ScopeLevel level = ScopeLevel.Partition)
     {
         // The caller's cancellation is the dispatcher's to answer (Npgsql wraps the server's 57014 in it), never the store's.
         if (exception is OperationCanceledException)
@@ -760,8 +760,13 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                         LeveeSchema.TakenState => Error.Conflict(LeveeErrors.Taken, "The partition has its members already, or was written in."),
                         LeveeSchema.ParentMovedState => Error.Forbidden(LeveeErrors.ScopeViolation, "It made, moved or removed a partition in a write that isn't the "
                             + "platform's: a member's at its parent's level changes a partition's other columns alone. Fix: make, move or remove it from a platform write (Platform = true)."),
-                        PostgresErrorCodes.InsufficientPrivilege when RowSecurityRefused(pg) =>
-                            Error.Forbidden(LeveeErrors.ScopeViolation, StoreRefusals.OutsideScope),
+                        PostgresErrorCodes.InsufficientPrivilege when RowSecurityRefused(pg) => Error.Forbidden(LeveeErrors.ScopeViolation, level == ScopeLevel.Parent
+                            // Refused by a row's policy before the parents' trigger, which carries the fix, ever sees the statement.
+                            ? "It tried to write outside its scope: at its parent's level, a member writes only the rows of the parent its membership pins, "
+                                + "in tables opened to its members, and never makes, moves or removes a partition. Fix: make, move or remove a partition from a "
+                                + "platform write (Platform = true), and open a parent's own table to its members where the app migrates, "
+                                + "migrationBuilder.EnableScopeParentWrites(\"<your_table>\", \"<your_parent_column>\")."
+                            : "It tried to write outside its scope."),
                         // Any other integrity rule, or a trigger's refusal, at a statement or at COMMIT (deferred): not transient.
                         _ when pg.SqlState.StartsWith("23", StringComparison.Ordinal) || pg.SqlState == PostgresErrorCodes.RaiseException =>
                             Error.Conflict(LeveeErrors.ConstraintViolation, $"The database refused it ({pg.ConstraintName ?? pg.MessageText})."),

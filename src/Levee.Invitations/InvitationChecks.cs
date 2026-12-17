@@ -31,9 +31,9 @@ internal static class InvitationChecks
 
     public static readonly StartupCheck ParentUndelivered = new(Area,
         "{0} invites to an organization, and LeveeOptions.Invitations declares Deliver ({1}) for a partition's invitations alone, so an "
-        + "organization's is made and never sent. Fix: declare its email apart, o.Invitations(i => i.Deliver(...).DeliverToParents(invite => "
-        + "new <YourSendOrganizationInvitation>(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))), "
-        + "an operation declared as Deliver's is.");
+        + "organization's is made and never sent. Fix: declare its email apart, an operation of its own declared as {1} is, beside the partition's: "
+        + "o.Invitations(i => i.Deliver(invite => new <YourSendInvitation>(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))"
+        + ".DeliverToParents(invite => new <YourSendOrganizationInvitation>(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))).");
 
     public static readonly RunTimeCheck InvitationOutsideHandler = new(Area,
         "IInvitations was asked to {0} outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. "

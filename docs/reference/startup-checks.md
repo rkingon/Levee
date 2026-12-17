@@ -410,31 +410,31 @@ The access word '…' is described by an [assembly: AccessWord] that can't be sh
 ### Begin not a consent
 
 ```text wrap
-The consent's begin at … returns …, and a begin answers the operation that begins the consent, which Levee sends as the browser's session. Fix: return the connect operation from what the route binds, your page's type in place of <YourFormPage>: app.MapLeveeConsent<<YourFormPage>>("…", (string <yourKey>) => new <YourConnect>(<yourKey>), "<your-callback>", callback => new <YourFinish>(callback), LeveeIdentitySession.Scheme, LeveeSignIn.Principal), its operation answering OAuthConsentRequest.
+The consent's begin at … returns …, and a begin answers the operation that begins the consent, which Levee sends as the browser's session. Fix: return the connect operation from what the route binds, your page's type in place of YourFormPage: app.MapLeveeConsent<YourFormPage>("…", (string <yourKey>) => new <YourConnect>(<yourKey>), "<your-callback>", callback => new <YourFinish>(callback), LeveeIdentitySession.Scheme, LeveeSignIn.Principal), its operation answering OAuthConsentRequest.
 ```
 
 ### Callback not literal
 
 ```text wrap
-A consent's callback is mapped at …, which isn't a literal path, and the begin holds the vendor's redirect URI to the very path its callback answers. Fix: one literal path for each provider's callback, under a literal prefix, the path its redirect URI names, your page's type in place of <YourFormPage>: app.MapLeveeConsent<<YourFormPage>>("<your-form-path>", (string <yourKey>) => new <YourConnect>(<yourKey>), "/<your-provider>/callback", callback => new <YourFinish>(callback), LeveeIdentitySession.Scheme, LeveeSignIn.Principal).
+A consent's callback is mapped at …, which isn't a literal path, and the begin holds the vendor's redirect URI to the very path its callback answers. Fix: one literal path for each provider's callback, under a literal prefix, the path its redirect URI names, your page's type in place of YourFormPage: app.MapLeveeConsent<YourFormPage>("<your-form-path>", (string <yourKey>) => new <YourConnect>(<yourKey>), "/<your-provider>/callback", callback => new <YourFinish>(callback), LeveeIdentitySession.Scheme, LeveeSignIn.Principal).
 ```
 
 ### Callback twice
 
 ```text wrap
-Two consents map their callback at …, so the vendor's return would reach one of them, or neither. Fix: one MapLeveeConsent for each callback, every other form that begins it added to it, your page's type in place of <YourFormPage> and the other's in place of <YourOtherFormPage>: app.MapLeveeConsent<<YourFormPage>>("<your-form-path>", (string <yourKey>) => new <YourConnect>(<yourKey>), "…", callback => new <YourFinish>(callback), LeveeIdentitySession.Scheme, LeveeSignIn.Principal).Form<<YourOtherFormPage>>("<your-other-form-path>", (string <yourKey>) => new <YourConnect>(<yourKey>)).
+Two consents map their callback at …, so the vendor's return would reach one of them, or neither. Fix: one MapLeveeConsent for each callback, every other form that begins it added to it, your page's type in place of YourFormPage and the other's in place of YourOtherFormPage: app.MapLeveeConsent<YourFormPage>("<your-form-path>", (string <yourKey>) => new <YourConnect>(<yourKey>), "…", callback => new <YourFinish>(callback), LeveeIdentitySession.Scheme, LeveeSignIn.Principal).Form<YourOtherFormPage>("<your-other-form-path>", (string <yourKey>) => new <YourConnect>(<yourKey>)).
 ```
 
 ### No antiforgery
 
 ```text wrap
-A consent's callback is mapped at …, and its begin is a form's POST checked by antiforgery, which isn't registered here. Fix: register it where the Host composes, services.AddAntiforgery(), or name its pages, your page's type in place of <YourConsentRefusedPage>: services.AddLeveeHostPages(o => o.ConsentRefused<<YourConsentRefusedPage>>()), which composes it.
+A consent's callback is mapped at …, and its begin is a form's POST checked by antiforgery, which isn't registered here. Fix: register it where the Host composes, services.AddAntiforgery(), or name its pages, your page's type in place of YourConsentRefusedPage: services.AddLeveeHostPages(o => o.ConsentRefused<YourConsentRefusedPage>()), which composes it.
 ```
 
 ### No components
 
 ```text wrap
-The consent's form at … is the app's page, …, a component, and this Host renders no Razor components. Fix: name its pages where the Host composes, your page's type in place of <YourConsentRefusedPage>: services.AddLeveeHostPages(o => o.ConsentRefused<<YourConsentRefusedPage>>()), which composes them.
+The consent's form at … is the app's page, …, a component, and this Host renders no Razor components. Fix: name its pages where the Host composes, your page's type in place of YourConsentRefusedPage: services.AddLeveeHostPages(o => o.ConsentRefused<YourConsentRefusedPage>()), which composes them.
 ```
 
 ## Inbound
@@ -514,7 +514,7 @@ The inbound source … connects from …, which … doesn't map. Fix: map … in
 ### Root unstored at start
 
 ```text wrap
-The inbound sources … connect from an aggregate root, but no store of Levee's reads it here, so none of their deliveries would be accepted. Fix: AddLeveePostgres<<YourDbContext>>() in every Host that accepts or processes their deliveries, its context mapping each root.
+The inbound sources … connect from an aggregate root, but no store of Levee's reads it here, so none of their deliveries would be accepted. Fix: AddLeveePostgres<YourDbContext>() in every Host that accepts or processes their deliveries, its context mapping each root.
 ```
 
 ### Roots one table
@@ -1302,7 +1302,7 @@ AddLeveeSchemeSecrets says where the secrets of …'s providers are sealed, and 
 ### No store
 
 ```text wrap
-AddLeveeSchemeSecrets says the secrets are sealed on …, and the Host has no store of Levee's that reads a sealed column. Fix: builder.Services.AddLeveePostgres<<YourDbContext>>(), the context mapping ….
+AddLeveeSchemeSecrets says the secrets are sealed on …, and the Host has no store of Levee's that reads a sealed column. Fix: builder.Services.AddLeveePostgres<YourDbContext>(), the context mapping ….
 ```
 
 ### Normalizer replaced
@@ -1356,7 +1356,7 @@ The credential leads '…' (…) and '…' (…) are one, or one starts the othe
 ### Parent undelivered
 
 ```text wrap
-… invites to an organization, and LeveeOptions.Invitations declares Deliver (…) for a partition's invitations alone, so an organization's is made and never sent. Fix: declare its email apart, o.Invitations(i => i.Deliver(...).DeliverToParents(invite => new <YourSendOrganizationInvitation>(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))), an operation declared as Deliver's is.
+… invites to an organization, and LeveeOptions.Invitations declares Deliver (…) for a partition's invitations alone, so an organization's is made and never sent. Fix: declare its email apart, an operation of its own declared as … is, beside the partition's: o.Invitations(i => i.Deliver(invite => new <YourSendInvitation>(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy)).DeliverToParents(invite => new <YourSendOrganizationInvitation>(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))).
 ```
 
 ### Provisions unsupplied
@@ -1404,7 +1404,7 @@ The resource … offers staff access words (.LeveeStaffAccess), and the Host's s
 ### Undeclared at start
 
 ```text wrap
-The Host …, and the app declares no lead for those credentials (…), so none it hands out or reads carries the app's prefix. Fix: declare the app's leads once, in a property the app composes with, o.CredentialLeads(<YourApp>Credentials.Leads), public static CredentialLeads Leads { get; } = new CredentialLeads { … = new("<your-lead>_") }; and the owner writes the same after migrating: its Tool, every run, from that one declaration, LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads), or, where the app's migrations write the leads instead, a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads)), each lead written there as it is.
+The Host …, and the app declares no lead for those credentials (…), so none it hands out or reads carries the app's prefix. Fix: declare the app's leads once, in a property the app composes with, o.CredentialLeads(<YourApp>Credentials.Leads), public static CredentialLeads Leads { get; } = new CredentialLeads { … = new("<your-lead>_") }; and the owner writes the same after migrating: its Tool, every run, from that one declaration, LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads), or, where the app's migrations write the leads instead, a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(new CredentialLeads { … = new("<your-lead>_") })), each lead written there as a literal, never the declaration, which a migration replayed later would read as it is then.
 ```
 
 ### Undescribed word
@@ -1422,7 +1422,7 @@ The resource … is marked for '…', which no operation declares, so a client c
 ### Unmapped
 
 ```text wrap
-AddLeveeSchemeSecrets says the secrets are sealed in ….…, and … doesn't map … to one table of its own with … a sealed column of it, so none is ever read. Fix: map … in …, a table of its own keyed by one Guid (the id the scheme's name carries), … its Sealed<<YourClientCredential>>? column.
+AddLeveeSchemeSecrets says the secrets are sealed in ….…, and … doesn't map … to one table of its own with … a sealed column of it, so none is ever read. Fix: map … in …, a table of its own keyed by one Guid (the id the scheme's name carries), … its Sealed<YourClientCredential>? column.
 ```
 
 ### Unshaped
@@ -1460,7 +1460,7 @@ Sign-in's o.SignIn.EmailVouchedBy(email, (scheme, address) => ...) trusts the sc
 ### Key shared
 
 ```text wrap
-… is a secret, and Development answers … here without the vendor: if it's only the key of one of those, it's asked for because its record is one Levee can't prove only that provider reads (a handler's, or the address's beside it). Fix: where it is, move it to a record of its own under the same section, its key unchanged, [Settings("…", KeyOf = typeof(<YourProviderApi>))] internal sealed partial record <YourProviderKey>([property: Secret] string …), sent by the provider's registration, .AddLeveeKey(ProviderKey.Bearer<<YourProviderKey>>(key => key.…)) in place of the handler that sends it: Development then doesn't ask for it.
+… is a secret, and Development answers … here without the vendor: if it's only the key of one of those, it's asked for because its record is one Levee can't prove only that provider reads (a handler's, or the address's beside it). Fix: where it is, move it to a record of its own under the same section, its key unchanged, [Settings("…", KeyOf = typeof(<YourProviderApi>))] internal sealed partial record <YourProviderKey>([property: Secret] string …), sent by the provider's registration, .AddLeveeKey(ProviderKey.Bearer<YourProviderKey>(key => key.…)) in place of the handler that sends it: Development then doesn't ask for it.
 ```
 
 ### Key unread
@@ -1665,13 +1665,13 @@ Signals are listened for on …, the … login's, which Postgres:Logins:…:Pool
 ### Key of a callback
 
 ```text wrap
-… is …'s key (KeyOf = typeof(…)), and AddLeveeClientCredentials hands it to a function of the app's, which could keep the secret. Fix: name its members, AddLeveeClientCredentials<<YourProviderSettings>, …>(s => s.<YourTokenUrl>, key => key.<YourClientId>, key => key.<YourClientSecret>).
+… is …'s key (KeyOf = typeof(…)), and AddLeveeClientCredentials hands it to a function of the app's, which could keep the secret. Fix: name its members, AddLeveeClientCredentials<YourProviderSettings, …>(s => s.<YourTokenUrl>, key => key.<YourClientId>, key => key.<YourClientSecret>).
 ```
 
 ### Key of a grant
 
 ```text wrap
-… is …'s key (KeyOf = typeof(…)), and AddLeveeAuthorizationCode reads it: a grant's client is read wherever a user consents or a grant is refreshed, and its provider is never answered in Development. Fix: keep the client in the provider's settings record, AddLeveeAuthorizationCode<<YourProviderSettings>>(s => new AuthorizationCodeClient(s.<YourTokenUrl>, s.<YourClientId>, s.<YourClientSecret>, s.<YourRedirectUrl>)).
+… is …'s key (KeyOf = typeof(…)), and AddLeveeAuthorizationCode reads it: a grant's client is read wherever a user consents or a grant is refreshed, and its provider is never answered in Development. Fix: keep the client in the provider's settings record, AddLeveeAuthorizationCode<YourProviderSettings>(s => new AuthorizationCodeClient(s.<YourTokenUrl>, s.<YourClientId>, s.<YourClientSecret>, s.<YourRedirectUrl>)).
 ```
 
 ### Key of another
@@ -1713,7 +1713,7 @@ Signals are listened for on …, the … login's, which Postgres:Logins:…:Pool
 ### No store
 
 ```text wrap
-… by each connection's OAuth grant, and no store of Levee's keeps grants between nodes here. Fix: compose the app's database with AddLeveePostgres<<YourDbContext>>() in every Host that sends to ….
+… by each connection's OAuth grant, and no store of Levee's keeps grants between nodes here. Fix: compose the app's database with AddLeveePostgres<YourDbContext>() in every Host that sends to ….
 ```
 
 ### Not a key
@@ -1731,7 +1731,7 @@ Signals are listened for on …, the … login's, which Postgres:Logins:…:Pool
 ### Not durable
 
 ```text wrap
-… by each connection's OAuth grant, kept here in a store that a restart loses (one in memory, a test's), and a rotated refresh token lost is a grant lost. Fix: compose the app's database with AddLeveePostgres<<YourDbContext>>(); keep the in-memory store to tests.
+… by each connection's OAuth grant, kept here in a store that a restart loses (one in memory, a test's), and a rotated refresh token lost is a grant lost. Fix: compose the app's database with AddLeveePostgres<YourDbContext>(); keep the in-memory store to tests.
 ```
 
 ### Not installed
@@ -1791,19 +1791,19 @@ The Host is handed … in …, outside Development: a provider would be answered
 ### Resource unregistered
 
 ```text wrap
-… authenticates by its users' grants, and its registration makes no https base address: their tokens go only to the vendor it was registered for. Fix: set the provider's address where it's registered, AddLeveeProvider<<YourApi>, <YourSettings>>(settings => settings.Url), its setting https.
+… authenticates by its users' grants, and its registration makes no https base address: their tokens go only to the vendor it was registered for. Fix: set the provider's address where it's registered, AddLeveeProvider<YourApi, YourSettings>(settings => settings.Url), its setting https.
 ```
 
 ### Resource unregistered
 
 ```text wrap
-… authenticates by client credentials, and its registration makes no https base address: its token goes only to the vendor it was registered for, which a configuration after it can't name. Fix: set the provider's address where it's registered, AddLeveeProvider<<YourApi>, <YourSettings>>(settings => settings.Url), its setting https.
+… authenticates by client credentials, and its registration makes no https base address: its token goes only to the vendor it was registered for, which a configuration after it can't name. Fix: set the provider's address where it's registered, AddLeveeProvider<YourApi, YourSettings>(settings => settings.Url), its setting https.
 ```
 
 ### Ring per node
 
 ```text wrap
-… by each connection's OAuth grant, sealed under the app's Data Protection key ring, and no repository keeps the ring, so each node keeps its own (a directory of its own, or memory): a grant one node keeps is unreadable to the next. Fix: keep the ring where every node reads it, on services.AddDataProtection(): .PersistKeysToDbContext<<YourKeysContext>>(), .PersistKeysToStackExchangeRedis(<yourRedis>), .PersistKeysToAzureBlobStorage(<yourBlobUri>, <yourCredential>).
+… by each connection's OAuth grant, sealed under the app's Data Protection key ring, and no repository keeps the ring, so each node keeps its own (a directory of its own, or memory): a grant one node keeps is unreadable to the next. Fix: keep the ring where every node reads it, on services.AddDataProtection(): .PersistKeysToDbContext<YourKeysContext>(), .PersistKeysToStackExchangeRedis(<yourRedis>), .PersistKeysToAzureBlobStorage(<yourBlobUri>, <yourCredential>).
 ```
 
 ### Ring that doesnt seal
@@ -1951,25 +1951,25 @@ OpenID Connect's … is …, which the sign-in's handler answers before any endp
 ### Consent begin not a consent
 
 ```text wrap
-The consent's begin at … returns …, and a begin answers the operation that begins the consent, which the web sends as the signed-in caller. Fix: return the connect operation from what the route binds, your page's type in place of <YourFormPage>: app.MapLeveeConsent<<YourFormPage>>("…", (string <yourKey>) => new <YourConnect>(<yourKey>), "<your-callback>", callback => new <YourFinish>(callback)), its operation answering OAuthConsentRequest.
+The consent's begin at … returns …, and a begin answers the operation that begins the consent, which the web sends as the signed-in caller. Fix: return the connect operation from what the route binds, your page's type in place of YourFormPage: app.MapLeveeConsent<YourFormPage>("…", (string <yourKey>) => new <YourConnect>(<yourKey>), "<your-callback>", callback => new <YourFinish>(callback)), its operation answering OAuthConsentRequest.
 ```
 
 ### Consent callback not literal
 
 ```text wrap
-A consent's callback is mapped at …, which isn't a literal path, and the begin holds the vendor's redirect URI to the very path its callback answers. Fix: one literal path for each provider's callback, under a literal prefix, the path its redirect URI names, your page's type in place of <YourFormPage>: app.MapLeveeConsent<<YourFormPage>>("<your-form-path>", (string <yourKey>) => new <YourConnect>(<yourKey>), "/<your-provider>/callback", callback => new <YourFinish>(callback)).
+A consent's callback is mapped at …, which isn't a literal path, and the begin holds the vendor's redirect URI to the very path its callback answers. Fix: one literal path for each provider's callback, under a literal prefix, the path its redirect URI names, your page's type in place of YourFormPage: app.MapLeveeConsent<YourFormPage>("<your-form-path>", (string <yourKey>) => new <YourConnect>(<yourKey>), "/<your-provider>/callback", callback => new <YourFinish>(callback)).
 ```
 
 ### Consent callback twice
 
 ```text wrap
-Two consents map their callback at …, so the vendor's return would reach one of them, or neither. Fix: one MapLeveeConsent for each callback, every other form that begins it added to it, your page's type in place of <YourFormPage> and the other's in place of <YourOtherFormPage>: app.MapLeveeConsent<<YourFormPage>>("<your-form-path>", (string <yourKey>) => new <YourConnect>(<yourKey>), "…", callback => new <YourFinish>(callback)).Form<<YourOtherFormPage>>("<your-other-form-path>", (string <yourKey>) => new <YourConnect>(<yourKey>)).
+Two consents map their callback at …, so the vendor's return would reach one of them, or neither. Fix: one MapLeveeConsent for each callback, every other form that begins it added to it, your page's type in place of YourFormPage and the other's in place of YourOtherFormPage: app.MapLeveeConsent<YourFormPage>("<your-form-path>", (string <yourKey>) => new <YourConnect>(<yourKey>), "…", callback => new <YourFinish>(callback)).Form<YourOtherFormPage>("<your-other-form-path>", (string <yourKey>) => new <YourConnect>(<yourKey>)).
 ```
 
 ### Consent no antiforgery
 
 ```text wrap
-A consent's callback is mapped at …, and its begin is a form's POST checked by antiforgery, which isn't registered here. Fix: compose the web before it maps, your page's type in place of <YourConsentRefusedPage>: builder.Services.AddLeveeWeb(o => o.Pages.ConsentRefused<<YourConsentRefusedPage>>()), which registers it.
+A consent's callback is mapped at …, and its begin is a form's POST checked by antiforgery, which isn't registered here. Fix: compose the web before it maps, your page's type in place of YourConsentRefusedPage: builder.Services.AddLeveeWeb(o => o.Pages.ConsentRefused<YourConsentRefusedPage>()), which registers it.
 ```
 
 ### Entry missing
@@ -1987,7 +1987,7 @@ The web's Vite manifest (…) has no …, an entry <ViteAssets> links on every p
 ### Fragment route refused
 
 ```text wrap
-… is a fragment ([Fragment("…")]) whose route ASP.NET's routing refuses, so MapLeveeWeb can't map it: … Fix: write it as routing reads it, literal segments and {name} or {name:constraint} ones, each constraint one routing knows (int, guid, alpha, min(1), length(1,64), regex(...) of a pattern .NET's Regex parses) given the arguments it takes, or your own registered before builder.Build(), its type in place of <YourConstraint>: builder.Services.Configure<RouteOptions>(o => o.SetParameterPolicy<<YourConstraint>>("<your-name>")).
+… is a fragment ([Fragment("…")]) whose route ASP.NET's routing refuses, so MapLeveeWeb can't map it: … Fix: write it as routing reads it, literal segments and {name} or {name:constraint} ones, each constraint one routing knows (int, guid, alpha, min(1), length(1,64), regex(...) of a pattern .NET's Regex parses) given the arguments it takes, or your own registered before builder.Build(), its type in place of YourConstraint: builder.Services.Configure<RouteOptions>(o => o.SetParameterPolicy<YourConstraint>("<your-name>")).
 ```
 
 ### Fragment unbound
@@ -2029,7 +2029,7 @@ This web runs its Vite with Node.js …, older than Vite supports. Fix: install 
 ### Page missing
 
 ```text wrap
-… answers with the … page, which the web doesn't name: a page a person reads is the app's, rendered in its own layout. Fix: write it as a component of the web's, @inherits LeveePage<…>, saying what its State holds in the app's layout, and name it where the web composes, your page's type in place of <Your…Page>: builder.Services.AddLeveeWeb(o => o.Pages.…<<Your…Page>>()).
+… answers with the … page, which the web doesn't name: a page a person reads is the app's, rendered in its own layout. Fix: write it as a component of the web's, @inherits LeveePage<…>, saying what its State holds in the app's layout, and name it where the web composes, your page's type in place of Your…Page: builder.Services.AddLeveeWeb(o => o.Pages.…<Your…Page>()).
 ```
 
 ### Path not local

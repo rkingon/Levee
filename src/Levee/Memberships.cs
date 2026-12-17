@@ -117,7 +117,7 @@ public sealed record Membership(string Partition, string Role)
 /// (<see cref="LeveeOptions.Membership"/>). The first declared is the top role: no change leaves a partition without a holder.
 /// </summary>
 [Brief("The platform administering an organization's people, its first owner included",
-    Shape = "A Platform = true write naming the organization: IInvitations.InviteAsync(organization, address, role, expiresAt), IMemberships.GrantAsync(organization, subject, role); o.Invitations(i => i.DeliverToParents(...)) delivers it. A back-office client holds every word the top role grants (access.beyond_issuer).",
+    Shape = "A Platform = true write naming the organization: IInvitations.InviteAsync(organization, address, role, expiresAt), IMemberships.GrantAsync(organization, subject, role); o.Invitations(i => i.DeliverToParents(invite => new <YourSendOrganizationInvitation>(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))) delivers it, beside a partition's Deliver. A back-office client holds every word the top role grants (access.beyond_issuer).",
     Index = "`IInvitations.InviteAsync(organization, ...)`, `IMemberships.GrantAsync(organization, ...)` in a platform write; `DeliverToParents`; a back office registered for the top role's words",
     Doc = "docs/security.md#The platform administers an organization")]
 public sealed class MembershipRoles

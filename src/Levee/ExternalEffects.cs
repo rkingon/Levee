@@ -218,7 +218,7 @@ internal static class EffectChecks
 
     public static readonly RunTimeCheck WhileReconciling = new("Jobs",
         "{0} was sent while a once marker's read ran (its landed callback): the read asks what an earlier send did, so it may only read. "
-        + "Fix: read in the landed callback with Acts.Reads actions alone, and answer Landing.Of(<yourValue>), Landing<<YourRecord>>.Absent or Landing<<YourRecord>>.Unknown.");
+        + "Fix: read in the landed callback with Acts.Reads actions alone, and answer Landing.Of(<yourValue>), Landing<YourRecord>.Absent or Landing<YourRecord>.Unknown.");
 
     public static readonly RunTimeCheck Unrecordable = new("Jobs",
         "{0} is done once, and was done from {1}'s handler where nothing keeps its marker: Levee.EntityFrameworkCore isn't composed. "

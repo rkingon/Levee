@@ -368,11 +368,11 @@ internal static class ProviderKeyChecks
 
     public static readonly StartupCheck KeyOfAGrant = new(Area,
         "{0} is {1}'s key (KeyOf = typeof({1})), and AddLeveeAuthorizationCode reads it: a grant's client is read wherever a user consents or a grant is refreshed, and its provider is never answered in Development. "
-        + "Fix: keep the client in the provider's settings record, AddLeveeAuthorizationCode<<YourProviderSettings>>(s => new AuthorizationCodeClient(s.<YourTokenUrl>, s.<YourClientId>, s.<YourClientSecret>, s.<YourRedirectUrl>)).");
+        + "Fix: keep the client in the provider's settings record, AddLeveeAuthorizationCode<YourProviderSettings>(s => new AuthorizationCodeClient(s.<YourTokenUrl>, s.<YourClientId>, s.<YourClientSecret>, s.<YourRedirectUrl>)).");
 
     public static readonly StartupCheck KeyOfACallback = new(Area,
         "{0} is {1}'s key (KeyOf = typeof({1})), and AddLeveeClientCredentials hands it to a function of the app's, which could keep the secret. "
-        + "Fix: name its members, AddLeveeClientCredentials<<YourProviderSettings>, {0}>(s => s.<YourTokenUrl>, key => key.<YourClientId>, key => key.<YourClientSecret>).");
+        + "Fix: name its members, AddLeveeClientCredentials<YourProviderSettings, {0}>(s => s.<YourTokenUrl>, key => key.<YourClientId>, key => key.<YourClientSecret>).");
 
     public static readonly RunTimeCheck KeyTaken = new(Area,
         "{0} {1} carries the provider's key in {2}, and the request has it already (a handler's, or the action's own WithHeader or WithQuery): the vendor would read two. "

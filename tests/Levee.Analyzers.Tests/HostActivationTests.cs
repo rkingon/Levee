@@ -161,7 +161,21 @@ public sealed class HostActivationTests
 
         var refused = Messages(host, "LEVEE196").ToList();
         Assert.Contains(refused, m => m.Contains("calls AddLeveeIdentity itself", StringComparison.Ordinal) && m.Contains("host.Identity(o => <YourOptions>)", StringComparison.Ordinal));
-        Assert.Contains(refused, m => m.Contains("calls MapLeveeWebhook itself", StringComparison.Ordinal) && m.Contains("o.Webhook<<YourSource>>", StringComparison.Ordinal));
+        Assert.Contains(refused, m => m.Contains("calls MapLeveeWebhook itself", StringComparison.Ordinal) && m.Contains("o.Webhook<YourSource>", StringComparison.Ordinal));
+    }
+
+    /// <summary>A side's own activation, as 0.17 called it, is one cause: told once, by the Fix that names the generated call in its place.</summary>
+    [Fact]
+    public async Task A_side_activated_by_its_own_call_as_before_is_told_once()
+    {
+        var host = await HostAsync("""
+            Levee.ApiAccess.LeveeApiKeys.AddLeveeApiKeys(builder.Services.AddAuthentication());
+            """);
+
+        var keys = Assert.Single(Messages(host, "LEVEE196"),
+            m => m.Contains("Levee.ApiAccess.Host", StringComparison.Ordinal) || m.Contains("AddLeveeApiKeys", StringComparison.Ordinal));
+        Assert.Contains("calls AddLeveeApiKeys itself", keys, StringComparison.Ordinal);
+        Assert.Contains("builder.AddLeveeHost(o => o.ApiKeys())", keys, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -169,7 +183,6 @@ public sealed class HostActivationTests
         "AddOAuth(\"acme\", <YourConfigureOptions>)")]
     [InlineData("builder.AddLeveeHost(host => host.Identity(o => { }, auth => auth.AddOAuth(\"acme\", \"Acme\", a => { })));", "AddOAuth",
         "AddOAuth(\"acme\", \"Acme\", <YourConfigureOptions>)")]
-    [InlineData("builder.AddLeveeHost(host => host.Identity(o => { }, auth => auth.AddAcme()));", "AddAcme", "AddAcme()")]
     [InlineData("builder.AddLeveeHost(host => host.Identity(o => { })); builder.Services.AddAuthentication().AddOAuth<Microsoft.AspNetCore.Authentication.OAuth.OAuthOptions, Microsoft.AspNetCore.Authentication.OAuth.OAuthHandler<Microsoft.AspNetCore.Authentication.OAuth.OAuthOptions>>(\"sso\", a => { });", "AddOAuth",
         "AddOAuth<OAuthOptions, OAuthHandler<OAuthOptions>>(\"sso\", <YourConfigureOptions>)")]
     public async Task A_Host_adding_an_external_scheme_without_external_logins_fails_the_build_with_the_call_moved_where_they_go(string body, string added, string moved)
@@ -182,8 +195,13 @@ public sealed class HostActivationTests
             message, StringComparison.Ordinal);
     }
 
-    /// <summary>The start offers a scheme by its display name alone (OfferedSchemes): one given none, or one only the running app knows, is never the build's.</summary>
+    /// <summary>
+    /// The start offers a scheme by its display name alone (OfferedSchemes): one given none, or one only the running app knows,
+    /// is never the build's; nor a helper of the app's or a vendor's taking a remote handler's options, which may add no scheme.
+    /// </summary>
     [Theory]
+    [InlineData("auth.AddAcme()")]
+    [InlineData("auth.AddAcme(a => { })")]
     [InlineData("auth.AddOAuth(\"acme\", null, a => { })")]
     [InlineData("auth.AddOAuth(\"acme\", \"\", a => { })")]
     [InlineData("auth.AddOAuth(\"acme\", builder.Configuration[\"Acme:Name\"], a => { })")]

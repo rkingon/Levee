@@ -223,7 +223,7 @@ internal static class CatalogDiff
         {
             Change(was.Versioned, was.Versioned
                 ? "no longer held to the version its caller saw (IVersionedOperation). A client built on it sends the version its reader saw so a stale edit is refused "
-                    + $"store.stale; now a stale edit is applied over the one it never saw. Fix: keep {now.Type} an IVersionedOperation<<YourRootId>>, its ExpectedVersion "
+                    + $"store.stale; now a stale edit is applied over the one it never saw. Fix: keep {now.Type} an IVersionedOperation<YourRootId>, its ExpectedVersion "
                     + "the version the caller saw; an edit not held to one is an operation of its own, beside this one."
                 : "now held to the version its caller saw (IVersionedOperation): a stale edit is refused store.stale, which a client reads by its kind.");
         }

@@ -150,7 +150,7 @@ public sealed class LeveeModuleHostTests
             await Composition(composesTally: true));
 
         Assert.DoesNotContain("LEVEE196", mappedOnly.Ids);
-        Assert.Contains(Messages(genericUnactivated, "LEVEE196"), m => m.Contains("builder.Services.AddLeveeTally<<YourStore>>()", StringComparison.Ordinal));
+        Assert.Contains(Messages(genericUnactivated, "LEVEE196"), m => m.Contains("builder.Services.AddLeveeTally<YourStore>()", StringComparison.Ordinal));
         Assert.DoesNotContain("LEVEE196", genericActivated.Ids);
     }
 
@@ -271,12 +271,12 @@ public sealed class LeveeModuleHostTests
         Assert.Collection(Messages(unmapped, "LEVEE196"), m =>
         {
             Assert.Contains("and calls none of its mappings", m, StringComparison.Ordinal);
-            Assert.Contains("Fix: call its mapping where the Host maps its surfaces, beside MapLeveeOperations: app.MapLeveeTally<<YourSource>>(<YourPattern>)", m, StringComparison.Ordinal);
+            Assert.Contains("Fix: call its mapping where the Host maps its surfaces, beside MapLeveeOperations: app.MapLeveeTally<YourSource>(<YourPattern>)", m, StringComparison.Ordinal);
         });
 
         // The Fix pasted, its placeholders the app's own (a source type, a route), builds clean.
-        var line = System.Text.RegularExpressions.Regex.Match(Assert.Single(Messages(unmapped, "LEVEE196")), @"MapLeveeOperations: (?<code>app\.MapLeveeTally<<YourSource>>\(<YourPattern>\))").Groups["code"].Value
-            .Replace("<<YourSource>>", "<string>", StringComparison.Ordinal).Replace("<YourPattern>", "\"/tally\"", StringComparison.Ordinal);
+        var line = System.Text.RegularExpressions.Regex.Match(Assert.Single(Messages(unmapped, "LEVEE196")), @"MapLeveeOperations: (?<code>app\.MapLeveeTally<YourSource>\(<YourPattern>\))").Groups["code"].Value
+            .Replace("<YourSource>", "<string>", StringComparison.Ordinal).Replace("<YourPattern>", "\"/tally\"", StringComparison.Ordinal);
         var pasted = await HostPartTests.Compile("Host", "Acme.Host", Serving($"services.AddLeveeTally();\n{line};"), module, generic.Reference(), await Composition(composesTally: true));
         Assert.Empty(pasted.Errors);
     }
