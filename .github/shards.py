@@ -1,4 +1,4 @@
-"""Every test a sharded suite lists ran in exactly one of its shards, in each group (a Postgres version, or the CLI's one).
+"""Every test method a sharded suite lists ran in exactly one of its shards, in each group (a Postgres version, or the CLI's one).
 
 Each shard's folder holds its trx results and group.txt; the rest's also holds listed.txt, the suite's --list-tests.
 """

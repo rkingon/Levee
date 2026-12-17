@@ -737,9 +737,15 @@ public sealed class DevTests : IDisposable
 
         var filtering = Dev.BuildFilterAsync(_dir, Path.Combine(_dir, "Acme.slnx"), _ => null, Evaluate, 2, TestContext.Current.CancellationToken);
 
-        // Every evaluation is started before the filter's first await: those past the bound wait for a slot.
-        Assert.Equal(2, Volatile.Read(ref entered));
-        held.SetResult();
+        try
+        {
+            // Every evaluation is started before the filter's first await: those past the bound wait for a slot.
+            Assert.Equal(2, Volatile.Read(ref entered));
+        }
+        finally
+        {
+            held.SetResult();
+        }
         var filter = await filtering;
         Assert.Equal(tests.Count, entered);
         using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(filter));
