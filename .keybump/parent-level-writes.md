@@ -1,9 +1,9 @@
 ---
-bump: minor
+bump: major
 ---
 
 ## Upgrading
-- **An organization's members write its own rows at its level** (breaking for LEVEE124's wording and anchor only). A
+- **An organization's members write its own rows at its level.** A
   member's rename of their organization, or of one of its projects, was a write in no scope handing a platform write to the
   system as them (an `IPlatformRenames`-style port, `SystemPrincipal(member)`, the role read under a lock of the app's own).
   Replace it with a write at the organization's level: `[Operation("organizations.rename", "<your-access>", Level =
@@ -19,6 +19,12 @@ bump: minor
   `EnableScopeParentIsolation` keep their policies, and an earlier Host proves them as before.
 - **An app's own policy** that admits a transaction by `levee_parent()` now admits a member's tracked save at an
   organization's level, which Levee refused before it reached the database: check what it admits.
+- **The audit at an organization's level:** once `UpgradeLeveeSchema()` runs, an organization's members read, at its level,
+  the audit records of writes made there, those from before the upgrade included (its membership and invitation changes,
+  their inputs redacted as kept), as a partition's members read its own; no project and no caller held to the
+  organization by its credentials reads them.
+- **LEVEE124**'s title and anchor are now "A parent's level reads, or writes the parent its input names": update a link to
+  `#levee124-a-parents-level-reads-and-writes-only-its-memberships`.
 
 ## Levee
 - **A member writes their organization's own rows at its level**, held to their role there: an operation at

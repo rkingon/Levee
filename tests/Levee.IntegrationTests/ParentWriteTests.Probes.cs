@@ -61,6 +61,7 @@ public enum OrgChange
     AddProject,
     RemoveProject,
     AddNote,
+    RemoveOrganization,
 }
 
 internal static class OrgChanges
@@ -72,6 +73,7 @@ internal static class OrgChanges
         OrgChange.RekeyProject => "update projects set id = {1} where id = {0}",
         OrgChange.AddProject => "insert into projects (id, organization_id, slug) values ({0}, {1}, {0})",
         OrgChange.RemoveProject => "delete from projects where id = {0} and organization_id <> {1}",
+        OrgChange.RemoveOrganization => "delete from orgs where id = {1} and {0} <> ''",
         _ => "insert into org_notes (id, organization_id, text) values (gen_random_uuid(), {1}, {0})",
     };
 }
@@ -165,4 +167,32 @@ internal sealed class PlatformChangeProjectHandler(IOrgRows rows) : IOperationHa
 {
     public async Task<Result<int>> HandleAsync(PlatformChangeProject operation, OperationContext context, CancellationToken ct) =>
         await rows.ExecuteAsync(OrgChanges.Sql(operation.Change), operation.Project, operation.Value, ct);
+}
+
+/// <summary>An invitee's acceptance at the organization's level that also renames its profile: it joins, and writes nothing else.</summary>
+[Operation("org_write.join_renaming", "org.join", Level = ScopeLevel.Parent, Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Joins = Join.Invited)]
+public sealed record JoinRenaming(string Organization, string Name, bool Flush) : IOperation<Unit>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+
+internal sealed class JoinRenamingHandler(IOrgRows rows, IFlush flush) : IOperationHandler<JoinRenaming, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(JoinRenaming operation, OperationContext context, CancellationToken ct)
+    {
+        var profile = await rows.ProfileAsync(operation.Organization, ct) ?? throw new InvalidOperationException($"{operation.Organization} has no profile.");
+        profile.Rename(operation.Name);
+        if (operation.Flush)
+        {
+            // A refused flush caught by the handler still fails the write it was in.
+            try
+            {
+                await flush.FlushAsync(ct);
+            }
+            catch (InvalidOperationException)
+            {
+            }
+        }
+        return Unit.Value;
+    }
 }

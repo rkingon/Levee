@@ -215,8 +215,8 @@ public sealed class MembersTests(PipelineFixture pipeline)
         var (acme, globex) = ($"org-{Guid.NewGuid():N}", $"org-{Guid.NewGuid():N}");
         var (ada, bo) = (new Person($"ada-{Guid.NewGuid():N}"), new Person($"bo-{Guid.NewGuid():N}"));
         await Owner.RunAsync(pipeline, $"""
-            create table if not exists organization_profiles (organization_id text primary key, name text not null);
-            {LeveeSchema.ParentWrites("organization_profiles", "organization_id")}
+            create table if not exists organization_profiles ("OrganizationId" text primary key, name text not null);
+            {LeveeSchema.ParentWrites("organization_profiles", "OrganizationId")}
             insert into organization_profiles values ('{acme}', 'Acme'), ('{globex}', 'Globex');
             """, Ct);
         await Dispatcher.SendAsync(new CreateOrganization(acme, ada.Subject), new SystemPrincipal("signup"), Ct);
@@ -231,7 +231,7 @@ public sealed class MembersTests(PipelineFixture pipeline)
         Outcomes.Failed(byMember, ErrorKind.Forbidden, LeveeErrors.RoleRefused);
         Outcomes.Failed(elsewhere, ErrorKind.Forbidden, LeveeErrors.NotAMember);
         Assert.Equal("Acme Inc|Globex", await Owner.RunAsync(pipeline,
-            $"select string_agg(name, '|' order by name) from organization_profiles where organization_id in ('{acme}', '{globex}')", Ct));
+            $"""select string_agg(name, '|' order by name) from organization_profiles where "OrganizationId" in ('{acme}', '{globex}')""", Ct));
     }
 
     [Fact]

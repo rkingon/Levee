@@ -79,7 +79,8 @@ public sealed class ParentWriteTests(PostgresFixture postgres) : IClassFixture<P
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(db.App));
         builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(m => m
             .Role("owner", "org.read", "org.rename", "project.read", "project.write", "member.read")
-            .Role("reader", "org.read", "project.read"))
+            .Role("reader", "org.read", "project.read")
+            .Role("inviter", "org.read", "org.admin", "project.read"))
             .CredentialLeads(Sample.Adapters.SampleCredentials.Leads));
         builder.Services.AddDbContext<OrgRowsDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
         builder.Services.AddLeveePostgres<OrgRowsDb>();
@@ -289,5 +290,96 @@ public sealed class ParentWriteTests(PostgresFixture postgres) : IClassFixture<P
 
         Assert.Equal(Globex, await OwnerScalarAsync(db, $"select parent from levee_scope_parent where partition = '{Rocket}'"));
         Assert.Equal("r2", await OwnerScalarAsync(db, $"select slug from projects where id = '{Rocket}'"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_invitees_acceptance_at_the_organizations_level_writes_none_of_its_rows(bool flush)
+    {
+        var db = await DatabaseAsync();
+        await OwnerAsync(db.Owner, $"insert into levee_parent_membership (parent, subject, role) values ('{Acme}', 'ivy', 'inviter')");
+        ProbeAddresses.Confirmed["fay"] = ["fay@example.test"];
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+
+        var invited = await dispatcher.SendAsync(new InviteToOrg(Acme, "fay@example.test", "reader"), new Person("ivy"), Ct);
+        var joined = await dispatcher.SendAsync(new JoinRenaming(Acme, "Fay's", flush), new Person("fay"), Ct);
+
+        Assert.True(invited.IsSuccess, invited.Error?.Message);
+        Assert.Equal(LeveeErrors.Internal, joined.Error?.Code);
+        Assert.Equal("Acme", await OwnerScalarAsync(db, $"select name from org_profiles where organization_id = '{Acme}'"));
+        Assert.Equal(0L, await OwnerScalarAsync(db, $"select count(*) from levee_parent_membership where parent = '{Acme}' and subject = 'fay'"));
+    }
+
+    [Fact]
+    public async Task A_cascade_from_a_members_write_removes_no_partition()
+    {
+        var db = await DatabaseAsync();
+        await OwnerAsync(db.Owner, $"""
+            create table orgs (id text primary key);
+            {LeveeSchema.ParentWrites("orgs", "id")}
+            select set_config('levee.platform', 'on', true);
+            insert into orgs values ('{Acme}'), ('{Globex}');
+            alter table projects add foreign key (organization_id) references orgs (id) on delete cascade;
+            """);
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+
+        var removed = await dispatcher.SendAsync(new ChangeOrgRows(Acme, OrgChange.RemoveOrganization, "any", Acme), new Person("ada"), Ct);
+
+        Assert.Equal(LeveeErrors.ScopeViolation, removed.Error?.Code);
+        Assert.Equal(2L, await OwnerScalarAsync(db, $"select count(*) from projects where organization_id = '{Acme}'"));
+        Assert.Equal(1L, await OwnerScalarAsync(db, $"select count(*) from orgs where id = '{Acme}'"));
+    }
+
+    [Fact]
+    public async Task The_projects_table_opens_to_members_only_by_its_parent_column_and_only_whole()
+    {
+        var db = await DatabaseAsync();
+        var refusals = new List<string>();
+        async Task RefusedAsync(string sql)
+        {
+            var refused = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(db.Owner, sql));
+            refusals.Add(refused.MessageText);
+        }
+
+        // Declared first, then opened by another column; opened by another column, then declared.
+        await RefusedAsync(LeveeSchema.ParentWrites("projects", "slug"));
+        var other = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = $"parent_write_{Guid.CreateVersion7():N}" }.ConnectionString;
+        await postgres.DatabaseAsync(new NpgsqlConnectionStringBuilder(other).Database!);
+        var second = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(other, $"""
+            create table projects (id text primary key, organization_id text not null, slug text not null);
+            {LeveeSchema.ParentWrites("projects", "slug")}
+            {LeveeSchema.ScopeParents("projects", "id", "organization_id")}
+            """));
+        // A table that inherits writes past its parent's triggers.
+        var third = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = $"parent_write_{Guid.CreateVersion7():N}" }.ConnectionString;
+        await postgres.DatabaseAsync(new NpgsqlConnectionStringBuilder(third).Database!);
+        var inherited = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(third, $"""
+            create table projects (id text primary key, organization_id text not null, slug text not null);
+            create table archived_projects () inherits (projects);
+            {LeveeSchema.ParentIsolation("projects", "organization_id")}
+            {LeveeSchema.ScopeParents("projects", "id", "organization_id")}
+            {LeveeSchema.ParentWrites("projects", "organization_id")}
+            """));
+
+        Assert.Contains("not slug", refusals[0], StringComparison.Ordinal);
+        Assert.Contains("admits a write to more than the platform", second.MessageText, StringComparison.Ordinal);
+        Assert.Contains("inherits", inherited.MessageText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_mapping_trigger_that_reads_no_transition_tables_is_named_as_the_Host_starts()
+    {
+        var db = await DatabaseAsync();
+        await OwnerAsync(db.Owner, """
+            drop trigger levee_scope_parent_update on projects;
+            create trigger levee_scope_parent_update after update on projects for each statement execute function levee_scope_parent_sync();
+            """);
+
+        var problems = (string)(await OwnerScalarAsync(db, "select string_agg(p, '; ') from levee_scope_parents_problems() p"))!;
+
+        Assert.Contains("levee_scope_parent_update", problems, StringComparison.Ordinal);
     }
 }

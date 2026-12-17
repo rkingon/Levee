@@ -7,5 +7,5 @@ namespace Examples.Adapters;
 internal sealed class EfOrganizationProfiles(AppDbContext db) : IOrganizationProfiles
 {
     public Task<int> RenameAsync(string organization, string name, CancellationToken ct) =>
-        db.Database.ExecuteSqlAsync($"update organization_profiles set name = {name} where organization_id = {organization}", ct);
+        db.Database.ExecuteSqlAsync($"""update organization_profiles set name = {name} where "OrganizationId" = {organization}""", ct);
 }
