@@ -138,6 +138,8 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         services.AddSingleton<IPostConfigureOptions<OpenIddict.Server.OpenIddictServerOptions>, ClientScopes>();
         services.TryAddSingleton<RegisteredClientUnit>();
         services.AddHttpContextAccessor();
+        // The generated mapping makes a staff delegate of what this Host's validation set on the request, read where it is.
+        StaffDelegation.ReadFrom(HeldTokens.Requested);
         services.TryAddScoped<IRequestCredential, IdentityRequestCredential>();
         services.AddScoped<Accounts>();
         services.AddScoped<LoginEvidence>();

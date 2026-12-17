@@ -197,7 +197,9 @@ Levee.StaffConsent.Resource
 Levee.StaffConsent.StaffConsent(string, System.Guid, string, string)
 Levee.StaffDelegation
 Levee.StaffDelegation.Of(Levee.Principal)
-Levee.StaffDelegation.Validate(System.Security.Claims.ClaimsPrincipal)
+Levee.StaffDelegation.ReadFrom(System.Func<Levee.StaffDelegation.Token>)
+Levee.StaffDelegation.Token
+Levee.StaffDelegation.Token.Of(System.Security.Claims.ClaimsPrincipal)
 Levee.StaffSignedIn
 Levee.StaffSignedIn.StaffSignedIn(string)
 Levee.StartChecks

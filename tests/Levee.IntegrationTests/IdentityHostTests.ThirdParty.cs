@@ -12,6 +12,7 @@ using Levee.Mcp;
 using Levee.Oxbow;
 using Levee.Testing;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -88,7 +89,7 @@ public sealed partial class IdentityHostTests
         Action<LeveeThirdPartyClients>? clients = null, bool localhost = false, string issuer = Origin, string environment = "Production", string? application = null,
         IReadOnlyDictionary<string, string?>? settings = null, Action<IServiceCollection>? services = null,
         Func<System.Security.Claims.ClaimsPrincipal, Principal?>? mapping = null, Action<WebApplication>? front = null, Action<WebApplication>? map = null,
-        Action<LeveeIdentityOptions>? identity = null, bool staff = false, string[]? staffAccess = null) =>
+        Action<LeveeIdentityOptions>? identity = null, bool staff = false, string[]? staffAccess = null, Action<RouteGroupBuilder>? ops = null) =>
         HostAsync(db, methods, identity: o =>
             {
                 o.Issuer = new Uri(issuer);
@@ -128,7 +129,7 @@ public sealed partial class IdentityHostTests
                 map?.Invoke(app);
             },
             roles: m => m.Role("owner", "member.read", "keys", "integration", "anywhere", "signed-in", "anyone").Role("viewer", "integration", "signed-in"),
-            environment: environment, application: application, settings: settings, front: front, staff: staff);
+            environment: environment, application: application, settings: settings, front: front, staff: staff, ops: ops);
 
     private HttpClient Connector(WebApplication app)
     {

@@ -103,8 +103,7 @@ const Levee.LeveeErrors.ViewChanged = "stream.view_changed" -> string!
 const Levee.Resumable.MostPosition = 1024 -> int
 override Levee.Resumable<TItem>.GetHashCode() -> int
 override Levee.ResumePoint.GetHashCode() -> int
-static Levee.LeveeDelegation.Bound(Levee.Principal! principal, System.Security.Claims.ClaimsPrincipal! user) -> Levee.Principal!
-static Levee.LeveeDelegation.Caller(System.Security.Claims.ClaimsPrincipal! user, string? named) -> string?
+static Levee.LeveeDelegation.Validated(System.Func<string!, string!, System.Collections.Generic.IReadOnlySet<string!>!, Levee.Principal!>? make, out Levee.Principal? principal) -> bool
 static Levee.Resumable.At(string! position) -> Levee.ResumePoint
 static Levee.Resumable.Reset.get -> Levee.ResumePoint
 static Levee.Resumable<TItem>.implicit operator Levee.Resumable<TItem>(Levee.ResumePoint point) -> Levee.Resumable<TItem>

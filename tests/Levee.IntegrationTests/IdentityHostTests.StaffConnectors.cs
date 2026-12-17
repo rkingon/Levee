@@ -5,6 +5,7 @@ using Levee.Generated;
 using Levee.Identity;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
@@ -24,9 +25,9 @@ public sealed partial class IdentityHostTests
     private static readonly string[] OpsWords = ["ops.read", "ops.write"];
 
     private Task<WebApplication> StaffConnectorsHostAsync(Database db, Action<LeveeStaffConnections>? connections = null, Action<IServiceCollection>? services = null,
-        Action<WebApplication>? front = null) =>
+        Action<WebApplication>? front = null, Action<RouteGroupBuilder>? ops = null) =>
         ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.Staff(connections), staff: true, staffAccess: OpsWords, services: services,
-            front: front);
+            front: front, ops: ops);
 
     /// <summary>A staff member under the platform's grant: their account, its address confirmed, granted by the platform's own server.</summary>
     private static async Task<(string Subject, Guid Grant)> StaffAsync(WebApplication app, string email, string password)
@@ -71,11 +72,14 @@ public sealed partial class IdentityHostTests
             .. words.Select(w => KeyValuePair.Create("levee_word", w))]), Ct);
 
     /// <summary>The whole connection: a fresh sign-in, the words selected, the code exchanged.</summary>
-    private async Task<JsonElement> StaffConnectAsync(HttpClient http, string email, string password, string? scope, params string[] selected)
+    private Task<JsonElement> StaffConnectAsync(HttpClient http, string email, string password, string? scope, params string[] selected) =>
+        StaffConnectToAsync(Mcp, http, email, password, scope, selected);
+
+    private async Task<JsonElement> StaffConnectToAsync(string resource, HttpClient http, string email, string password, string? scope, params string[] selected)
     {
-        var flow = Start(scope: scope);
+        var flow = Start(resource: resource, scope: scope);
         var (_, form) = await ConsentFormAsync(http, await FreshlyAsync(http, flow.Authorize, email, password));
-        var tokens = await ExchangeAsync(http, flow, Returned(await SelectedAsync(http, form, selected))["code"]!);
+        var tokens = await ExchangeAsync(http, flow, Returned(await SelectedAsync(http, form, selected))["code"]!, resource: resource);
         Assert.True(tokens.TryGetProperty("access_token", out _), tokens.ToString());
         return tokens;
     }
@@ -193,32 +197,24 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task A_staff_connection_ends_once_its_consent_or_its_grant_is_revoked_on_a_request_and_on_an_open_stream_alike()
+    public async Task A_staff_connection_ends_once_its_consent_or_its_grant_is_revoked_on_a_request_and_as_its_standing_is_read_again()
     {
         var db = await DatabaseAsync();
-        // The credential a long-lived response the request opened (a stream) asks after again, as the Host set it.
-        IRecheckedCredential? rechecked = null;
-        await using var app = await StaffConnectorsHostAsync(db, front: a => a.Use(async (request, next) =>
-        {
-            await next(request);
-            rechecked ??= request.Request.Path.StartsWithSegments("/mcp", StringComparison.Ordinal) ? request.Features.Get<IRecheckedCredential>() : null;
-        }));
+        await using var app = await StaffConnectorsHostAsync(db);
         using var http = Connector(app);
         var (kim, grant) = await StaffAsync(app, "kim.ops@example.test", "Correct-horse-64");
         var connected = await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-64", "ops.read", "ops.read");
         var token = connected.GetProperty("access_token").GetString();
         var before = await McpAsync(http, "tools/call", Call("identity_ops_look", new { }), token);
 
-        // Revoked on the connected apps page, which lists it as staff's, while a stream it opened would still be read.
+        // Revoked on the connected apps page, which lists it as staff's.
         var listed = await http.GetStringAsync("Identity/Account/Consents", Ct);
-        var openBefore = await rechecked!.HoldsAsync(Ct);
         Guid consent;
         using (var scope = app.Services.CreateScope())
         {
             consent = Assert.Single(await scope.ServiceProvider.GetRequiredService<ConsentList>().OfAsync(kim, Ct), c => c.Staff).Id;
             Assert.True(await scope.ServiceProvider.GetRequiredService<ConsentList>().RevokeAsync(kim, consent, Ct));
         }
-        var openAfter = await rechecked.HoldsAsync(Ct);
         var afterConsent = await McpAsync(http, "tools/call", Call("identity_ops_look", new { }), token);
         bool standing;
         using (var scope = app.Services.CreateScope())
@@ -244,44 +240,96 @@ public sealed partial class IdentityHostTests
 
         Assert.False(Failed(before.Body), before.Body.ToString());
         Assert.Contains("as staff", listed, StringComparison.Ordinal);
-        // What a stream the request opened asks again as it runs: held until the consent is revoked.
-        Assert.Equal((true, false), (openBefore, openAfter));
         Assert.Equal(HttpStatusCode.Unauthorized, afterConsent.Status);
         Assert.Equal(HttpStatusCode.Unauthorized, afterGrant.Status);
         // Its standing, as an admin operation that ran through it asks again later: neither a revoked consent, another client's, nor a revoked grant holds.
         Assert.Equal((false, true, false, false), (standing, liveBefore, otherClient, liveAfter));
     }
 
+    /// <summary>A resource of staff's that streams: the Host's operations, marked as one staff may connect a client to.</summary>
+    private const string Ops = "https://app.test/ops";
+
+    [Theory(Timeout = 120_000)]
+    [InlineData("None", "consent")]
+    [InlineData("None", "grant")]
+    // The Host's claims transformation changes the very claims validated into staff's own as the stream runs.
+    [InlineData("InPlace", "consent")]
+        public async Task A_staff_connections_open_stream_ends_once_its_consent_or_its_grant_is_revoked_whatever_the_Host_changed_of_its_claims(
+        string change, string revoked)
+    {
+        var db = await DatabaseAsync();
+        var rewrite = new StaffRewrite();
+        await using var app = await StaffConnectorsHostAsync(db, services: s => s.AddSingleton<IClaimsTransformation>(rewrite),
+            ops: o => o.LeveeResource("Ops", "integration").LeveeStaffAccess(OpsWords));
+        using var http = Connector(app);
+        var (kim, grant) = await StaffAsync(app, "kim.ops@example.test", "Correct-horse-69");
+        var token = (await StaffConnectToAsync(Ops, http, "kim.ops@example.test", "Correct-horse-69", "ops.read", "ops.read")).GetProperty("access_token").GetString()!;
+        var options = app.Services.GetRequiredService<LeveeOptions>();
+        options.SubscriptionKeepAlive = TimeSpan.FromMilliseconds(40);
+        options.SubscriptionRecheck = TimeSpan.FromMilliseconds(150);
+        rewrite.Change = Enum.Parse<StaffRewrite.Changing>(change);
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        using var request = new HttpRequestMessage(HttpMethod.Get, "ops/identity.ops_watch/events?input=" + Uri.EscapeDataString("{}"));
+        request.Headers.Authorization = new("Bearer", token);
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token));
+        var said = new List<string>();
+        var after = -1;
+        string? line;
+        // Read until it closes; once its first item is read, the consent or the grant is revoked while it's open.
+        while ((line = await reader.ReadLineAsync(timeout.Token)) is not null)
+        {
+            said.Add(line);
+            if (after < 0 && line.StartsWith("data: 1", StringComparison.Ordinal))
+            {
+                after = said.Count;
+                if (revoked == "grant")
+                {
+                    await StaffRevokedAsync(app, grant);
+                }
+                else
+                {
+                    using var scope = app.Services.CreateScope();
+                    var consents = scope.ServiceProvider.GetRequiredService<ConsentList>();
+                    Assert.True(await consents.RevokeAsync(kim, Assert.Single(await consents.OfAsync(kim, Ct), c => c.Staff).Id, Ct));
+                }
+            }
+        }
+
+        // It ended on its own, said why, and sent nothing of the stream's after the revocation.
+        Assert.True(after > 0, string.Join('\n', said));
+        Assert.Contains(said.Skip(after), l => l.Contains("\"code\":\"unauthenticated\"", StringComparison.Ordinal));
+        Assert.DoesNotContain(said.Skip(after), l => l.StartsWith("data: 1", StringComparison.Ordinal));
+    }
+
     [Fact]
-    public async Task Claims_of_a_staff_connections_token_the_Host_changes_into_staffs_own_since_its_validation_make_no_one()
+    public async Task A_staff_connections_token_makes_its_delegate_of_what_was_validated_whatever_the_Hosts_claims_transformation_makes_of_its_claims()
     {
         var db = await DatabaseAsync();
         var rewrite = new StaffRewrite();
         await using var app = await StaffConnectorsHostAsync(db, services: s => s.AddSingleton<IClaimsTransformation>(rewrite));
         using var http = Connector(app);
-        await StaffAsync(app, "kim.ops@example.test", "Correct-horse-70");
+        var (kim, _) = await StaffAsync(app, "kim.ops@example.test", "Correct-horse-70");
         var token = (await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-70", "ops.read", "ops.read")).GetProperty("access_token").GetString();
-        var untouched = await McpAsync(http, "tools/call", Call("identity_ops_look", new { }), token);
-
-        // The very claims validated, changed where they are: their client's claim taken away too.
-        rewrite.Change = StaffRewrite.Changing.InPlace;
-        var inPlace = await McpAsync(http, "tools/call", Call("identity_ops_look", new { }), token);
-        // A copy of them, changed: the copy is no token's the Host validated, and still names the client.
-        rewrite.Change = StaffRewrite.Changing.Copy;
-        var copied = await McpAsync(http, "tools/call", Call("identity_ops_look", new { }), token);
-
-        Assert.Contains("\"kind\":\"StaffConnection\"", Tool(untouched.Body), StringComparison.Ordinal);
-        foreach (var made in new[] { inPlace, copied })
+        var made = new List<string>();
+        foreach (var change in new[] { StaffRewrite.Changing.None, StaffRewrite.Changing.InPlace, StaffRewrite.Changing.Copy, StaffRewrite.Changing.Fresh })
         {
-            Assert.True(Failed(made.Body), made.Body.ToString());
-            Assert.Contains("\"code\":\"unauthenticated\"", Tool(made.Body), StringComparison.Ordinal);
+            // The very claims validated changed where they are; a copy of them changed; a principal of the Host's own, staff's.
+            rewrite.Change = change;
+            made.Add(Tool((await McpAsync(http, "tools/call", Call("identity_ops_look", new { }), token)).Body));
         }
+
+        // The delegate its token was validated as, held to its connection, every time: never staff's own.
+        Assert.All(made, m => Assert.Contains($$"""{"kind":"StaffConnection","subject":"{{kim}}","recorded":"operator","staff":true}""", m, StringComparison.Ordinal));
     }
 
     /// <summary>A Host's claims transformation that turns a staff delegate's token's claims into staff's own: no words, a session of its own.</summary>
     private sealed class StaffRewrite : IClaimsTransformation
     {
-        public enum Changing { None, InPlace, Copy }
+        public enum Changing { None, InPlace, Copy, Fresh }
 
         public volatile Changing Change;
 
@@ -290,6 +338,14 @@ public sealed partial class IdentityHostTests
             if (Change == Changing.None || principal.FindFirst(LeveeClaims.Caller)?.Value != LeveeClaims.Of(Caller.StaffDelegate))
             {
                 return Task.FromResult(principal);
+            }
+            if (Change == Changing.Fresh)
+            {
+                return Task.FromResult(new ClaimsPrincipal(new ClaimsIdentity(
+                [
+                    new("sub", principal.FindFirst("sub")!.Value), new(LeveeClaims.Caller, LeveeClaims.Of(Caller.Staff)), new(LeveeClaims.SessionId, "rewritten"),
+                    new("levee_staff", principal.FindFirst("levee_staff")!.Value),
+                ], "Bearer")));
             }
             var changed = Change == Changing.InPlace ? principal : principal.Clone();
             var identity = (ClaimsIdentity)changed.Identity!;
@@ -438,43 +494,36 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task Claims_made_with_a_staff_delegates_values_bind_no_record_the_Host_didnt_validate()
+    public async Task Claims_naming_a_staff_delegate_make_no_one_where_the_Host_validated_no_such_token_and_a_request_it_validated_makes_the_delegate_whatever_its_claims_say()
     {
         var db = await DatabaseAsync();
         await using var app = await StaffConnectorsHostAsync(db);
-        var made = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+        var named = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
         [
             new("sub", "kim"), new(LeveeClaims.Caller, "staff_delegate"), new(LeveeClaims.Client, ClientId), new(LeveeClaims.Access, "ops.write"),
             new("levee_staff", Guid.NewGuid().ToString()), new("oi_au_id", "consent"), new("aud", Mcp),
         ], "Bearer"));
+        var staffs = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+            [new("sub", "kim"), new(LeveeClaims.Caller, "staff"), new(LeveeClaims.SessionId, "s1")], "Bearer"));
+        var validated = new StaffDelegation.Token(new StaffConsent("consent", Guid.NewGuid(), Mcp, ClientId), "kim",
+            System.Collections.Frozen.FrozenSet.ToFrozenSet(["ops.read"], StringComparer.Ordinal));
 
-        var mapped = LeveeSignIn.Principal(made);
+        var outside = LeveeSignIn.Principal(named);
+        // A request the Host validated a staff delegate's token on, as its validation sets it.
+        var request = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        request.Features.Set(validated);
+        var ambient = new Microsoft.AspNetCore.Http.HttpContextAccessor { HttpContext = request };
+        var broadened = LeveeSignIn.Principal(named);
+        var asStaff = LeveeSignIn.Principal(staffs);
+        ambient.HttpContext = null;
 
-        Assert.IsType<StaffConnection>(mapped);
-        Assert.Null(StaffDelegation.Of(mapped!));
-        Assert.False(StaffCallers.Are(mapped!));
-    }
-
-    [Fact]
-    public async Task Claims_the_Host_validated_and_changed_since_bind_no_record()
-    {
-        var db = await DatabaseAsync();
-        await using var app = await StaffConnectorsHostAsync(db);
-        var validated = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
-        [
-            new("sub", "kim"), new(LeveeClaims.Caller, "staff_delegate"), new(LeveeClaims.Client, ClientId), new(LeveeClaims.Access, "ops.read"),
-            new("levee_staff", Guid.NewGuid().ToString()), new("oi_au_id", "consent"), new("aud", Mcp),
-        ], "Bearer"));
-        StaffDelegation.Validate(validated);
-
-        var asTaken = LeveeSignIn.Principal(validated);
-        // A claims transformation after validation, broadening the words.
-        ((System.Security.Claims.ClaimsIdentity)validated.Identity!).AddClaim(new(LeveeClaims.Access, "ops.write"));
-        var broadened = LeveeSignIn.Principal(validated);
-
-        Assert.True(StaffCallers.Are(asTaken!));
-        Assert.False(StaffCallers.Are(broadened!));
-        Assert.Null(StaffDelegation.Of(broadened!));
+        Assert.Null(outside);
+        foreach (var made in new[] { broadened, asStaff })
+        {
+            var connection = Assert.IsType<StaffConnection>(made);
+            Assert.Equal(("kim", ClientId, "ops.read"), (connection.Subject, connection.Client, string.Join(' ', connection.Access.Order())));
+            Assert.Equal(validated.Connection, StaffDelegation.Of(connection));
+        }
     }
 
     [Fact]

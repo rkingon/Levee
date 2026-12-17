@@ -146,7 +146,15 @@ public sealed partial class OperationGenerator
             .AppendLine("        /// each present once, is that record; anything else is null, answered 401.")
             .AppendLine("        /// </summary>")
             .AppendLine("        public static global::Levee.Principal? Principal(global::System.Security.Claims.ClaimsPrincipal user)")
-            .AppendLine("        {")
+            .AppendLine("        {");
+        // A request whose token the Host validated as a staff delegate's makes that delegate, of what was validated, or no one:
+        // never what its claims say since, whatever the Host's claims transformation made of them.
+        var delegated = mapped.FirstOrDefault(m => Callers.First(c => c.Kind == m.Kind).Name == "StaffDelegate").Type;
+        source
+            .AppendLine($"            if (global::Levee.LeveeDelegation.Validated({(delegated is null ? "null" : $"static (s, c, a) => new {delegated.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}(Subject: s, Client: c, Access: a)")}, out var delegated))")
+            .AppendLine("            {")
+            .AppendLine("                return delegated;")
+            .AppendLine("            }")
             .AppendLine("            if (user.Identity?.IsAuthenticated != true)")
             .AppendLine("            {")
             .AppendLine("                return new global::Levee.AnonymousPrincipal();")
@@ -156,12 +164,16 @@ public sealed partial class OperationGenerator
             .AppendLine("                return null;")
             .AppendLine("            }")
             .AppendLine($"            var scope = Single(user, \"{ScopeClaim}\");")
-            .AppendLine("            // Claims the Host validated as a staff delegate's token make that delegate's record or no one's, whatever changed them since.")
-            .AppendLine($"            return global::Levee.LeveeDelegation.Caller(user, Single(user, \"{CallerClaim}\")) switch")
+            .AppendLine($"            return Single(user, \"{CallerClaim}\") switch")
             .AppendLine("            {");
         foreach (var (type, kind, session, holds) in mapped.OrderBy(m => m.Kind))
         {
             var caller = Callers.First(c => c.Kind == kind);
+            // Made above, of what was validated: never of claims.
+            if (caller.Name == "StaffDelegate")
+            {
+                continue;
+            }
             var name = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
             var made = string.Join(", ", caller.Parameters.Concat(session ? ["SessionId"] : []).Concat(holds ? ["Holder"] : []).Select(p => p switch
             {
@@ -183,10 +195,7 @@ public sealed partial class OperationGenerator
             held += holds ? " && Holder(user) is { } holder" : $" && !user.HasClaim(c => c.Type == \"{HolderClaim}\")";
             // A token from before the provider issued one has none: no one's for a record that takes it, until its next refresh.
             held += session ? $" && Single(user, \"{SessionClaim}\") is {{ }} session" : "";
-            // A staff delegate's record is bound to the connection its token carries, which Levee holds it to as it runs.
-            source.AppendLine(caller.Name == "StaffDelegate"
-                ? $"                \"{caller.Claim}\" when {held} => global::Levee.LeveeDelegation.Bound(new {name}({made}), user),"
-                : $"                \"{caller.Claim}\" when {held} => new {name}({made}),");
+            source.AppendLine($"                \"{caller.Claim}\" when {held} => new {name}({made}),");
         }
         source.AppendLine("                _ => null,")
             .AppendLine("            };")

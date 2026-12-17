@@ -19,36 +19,32 @@ public interface IStaffDelegatePrincipal : IAccessLimitedPrincipal
 }
 
 /// <summary>
-/// Holds the generated mapping (<c>LeveeSignIn.Principal</c>) to what a staff delegate's token was validated as carrying,
-/// binding the app's record to it. Called by that mapping alone; a call written by hand is refused at build (LEVEE020).
+/// Holds the generated mapping (<c>LeveeSignIn.Principal</c>) to what the request's token was validated as: a request whose
+/// token the Host validated as a staff delegate's makes that delegate, from what was validated, whatever its claims say since.
+/// Called by that mapping alone; a call written by hand is refused at build (LEVEE020).
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
 public static class LeveeDelegation
 {
     /// <summary>
-    /// <paramref name="principal"/>, bound to the connection <paramref name="user"/>'s token carries where the Host validated
-    /// that very token and they agree; unbound otherwise.
+    /// Whether the current request's token was validated as a staff delegate's. Where it was, <paramref name="principal"/> is
+    /// the app's record <paramref name="make"/> makes of what was validated (subject, client, access words), bound to its
+    /// connection; null where the app marks no record for a staff delegate, or its record doesn't hold what it was made of.
     /// </summary>
-    public static Principal Bound(Principal principal, ClaimsPrincipal user)
+    public static bool Validated(Func<string, string, IReadOnlySet<string>, Principal>? make, out Principal? principal)
     {
-        ArgumentNullException.ThrowIfNull(principal);
-        ArgumentNullException.ThrowIfNull(user);
-        if (principal is IStaffDelegatePrincipal held && StaffDelegation.Validated(user) is { } taken && StaffDelegation.Read(user) == taken.Connection
-            && taken.Connection.Client == held.Client && taken.Subject == principal.Subject && taken.Access.SetEquals(held.Access))
+        principal = null;
+        if (StaffDelegation.Requested() is not { } taken)
         {
-            StaffDelegation.Keep(principal, taken.Connection);
+            return false;
         }
-        return principal;
-    }
-
-    /// <summary>
-    /// <paramref name="named"/>, the kind <paramref name="user"/>'s claims name; null where the Host validated them as a staff
-    /// delegate's token and they name another kind since, which makes no one.
-    /// </summary>
-    public static string? Caller(ClaimsPrincipal user, string? named)
-    {
-        ArgumentNullException.ThrowIfNull(user);
-        return StaffDelegation.Validated(user) is null || named == LeveeClaims.Of(Levee.Caller.StaffDelegate) ? named : null;
+        if (make?.Invoke(taken.Subject, taken.Connection.Client, taken.Access) is IStaffDelegatePrincipal held and Principal made
+            && made.Subject == taken.Subject && held.Client == taken.Connection.Client && held.Access.SetEquals(taken.Access))
+        {
+            StaffDelegation.Keep(made, taken.Connection);
+            principal = made;
+        }
+        return true;
     }
 }
 
@@ -69,24 +65,30 @@ internal static class StaffDelegation
 
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Principal, StaffConsent> Kept = [];
 
-    /// <summary>What a token validation took: its connection, its subject and its words, as they were then.</summary>
-    internal sealed record Token(StaffConsent Connection, string Subject, IReadOnlySet<string> Access);
-
-    // The very claims a token validation took, never claims made anywhere else with the same values, nor these changed since.
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ClaimsPrincipal, Token> Taken = [];
-
-    /// <summary>Marks <paramref name="user"/> the claims of a staff delegate's token the Host validated, as it validated them.</summary>
-    public static void Validate(ClaimsPrincipal user)
+    /// <summary>
+    /// What a token validation took of a staff delegate's token: its connection, its subject and its words, as they were then.
+    /// Set on its request by the Host that validated it, never on the claims the request carries on to the app.
+    /// </summary>
+    internal sealed record Token(StaffConsent Connection, string Subject, IReadOnlySet<string> Access)
     {
-        if (Read(user) is { } connection && Single(user, LeveeClaims.Subject) is { } subject)
-        {
-            Taken.AddOrUpdate(user, new(connection, subject,
-                System.Collections.Frozen.FrozenSet.ToFrozenSet(user.FindAll(LeveeClaims.Access).Select(c => c.Value), StringComparer.Ordinal)));
-        }
+        /// <summary>What <paramref name="user"/>, a staff delegate's token's claims just validated, carries; null for any other token's.</summary>
+        public static Token? Of(ClaimsPrincipal user) =>
+            Read(user) is { } connection && Single(user, LeveeClaims.Subject) is { } subject
+                ? new(connection, subject, System.Collections.Frozen.FrozenSet.ToFrozenSet(user.FindAll(LeveeClaims.Access).Select(c => c.Value), StringComparer.Ordinal))
+                : null;
     }
 
-    /// <summary>What <paramref name="user"/> was validated as carrying; null for claims no validation took.</summary>
-    public static Token? Validated(ClaimsPrincipal user) => Taken.TryGetValue(user, out var token) ? token : null;
+    private static Func<Token?> _requested = () => null;
+
+    /// <summary>
+    /// What the current request's token was validated as, where it was a staff delegate's; null for any other request, or
+    /// outside one. Read from the request the Host's validation set it on (<see cref="ReadFrom"/>); a Host that validates no
+    /// staff delegate's token sets nothing, and none is ever made.
+    /// </summary>
+    public static Token? Requested() => _requested();
+
+    /// <summary>Where <see cref="Requested"/> reads the current request's: the Host that validates staff delegates' tokens names it, the same for each.</summary>
+    public static void ReadFrom(Func<Token?> requested) => _requested = requested;
 
     public static void Keep(Principal principal, StaffConsent connection) => Kept.AddOrUpdate(principal, connection);
 
