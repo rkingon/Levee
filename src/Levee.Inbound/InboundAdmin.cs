@@ -34,7 +34,7 @@ internal sealed class InboundAdmin(DbContext db, CurrentOperation current, IEnum
                 c.Parameters.Add(new NpgsqlParameter<int>("take", Math.Clamp(take, 1, StaffAdmin.MostPage)));
                 c.Parameters.Add(new NpgsqlParameter<string>("windows", Windows()));
             }, ct);
-        return [.. rows.Select(Row)];
+        return [.. rows.Select(r => Row(r, name => sources.FirstOrDefault(s => s.Name == name)?.Options.ReplayFor))];
     }
 
     public async Task<AdminInboundReplay> ReplayAsync(Guid delivery, string source, string operation, CancellationToken ct)
@@ -88,7 +88,7 @@ internal sealed class InboundAdmin(DbContext db, CurrentOperation current, IEnum
         }
     }
 
-    private AdminInboundRow Row(string? json)
+    internal static AdminInboundRow Row(string? json, Func<string, TimeSpan?> window)
     {
         using var document = JsonDocument.Parse(json!);
         var row = document.RootElement;
@@ -96,7 +96,6 @@ internal sealed class InboundAdmin(DbContext db, CurrentOperation current, IEnum
         DateTimeOffset? At(string name) => row.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetDateTimeOffset() : null;
         var source = Text("source") ?? "";
         var settled = At("settled_at");
-        var window = sources.FirstOrDefault(s => s.Name == source)?.Options.ReplayFor;
         var replayable = row.GetProperty("replayable").GetBoolean();
         var code = Text("code");
         return new AdminInboundRow(row.GetProperty("id").GetGuid(), source, Text("connection"), Text("key_kind") == "vendor" ? AdminInboundKey.Vendor : AdminInboundKey.BodyHash,
@@ -114,7 +113,7 @@ internal sealed class InboundAdmin(DbContext db, CurrentOperation current, IEnum
             Text("via") switch { "poll" => AdminInboundVia.Poll, "socket" => AdminInboundVia.Socket, _ => AdminInboundVia.Webhook },
             At("received_at")!.Value, At("last_received_at")!.Value, settled, row.TryGetProperty("reopened", out var reopened) ? reopened.GetInt32() : 0,
             Text("scope"), Text("parent"), Text("partition"), Text("holder"), Text("handed_to"), replayable,
-            replayable && settled is { } at && window is { } w ? at + w : null);
+            replayable && settled is { } at && window(source) is { } w ? at + w : null);
     }
 }
 

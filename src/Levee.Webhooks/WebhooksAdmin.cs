@@ -88,7 +88,7 @@ internal sealed partial class WebhooksAdmin(DbContext db, CurrentOperation curre
         }
     }
 
-    private static AdminWebhookRow Row(string? json)
+    internal static AdminWebhookRow Row(string? json)
     {
         using var document = JsonDocument.Parse(json!);
         var row = document.RootElement;

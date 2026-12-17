@@ -93,7 +93,7 @@ internal sealed partial class EventsAdmin(DbContext db, CurrentOperation current
     // Where a pass that read past everything leaves the cursor: no record is there.
     private static readonly Guid PastAll = Guid.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff");
 
-    private static AdminDrainRow Drain(string? json)
+    internal static AdminDrainRow Drain(string? json)
     {
         using var document = JsonDocument.Parse(json!);
         var row = document.RootElement;
@@ -112,7 +112,7 @@ internal sealed partial class EventsAdmin(DbContext db, CurrentOperation current
             row.GetProperty("rejected").GetInt32(), row.GetProperty("asked").GetInt32(), Declared: false);
     }
 
-    private static AdminRejectedRow Rejected(string? json)
+    internal static AdminRejectedRow Rejected(string? json)
     {
         using var document = JsonDocument.Parse(json!);
         var row = document.RootElement;
