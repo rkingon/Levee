@@ -56,6 +56,12 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(environment);
         var options = new LeveeIdentityOptions();
         configure?.Invoke(options);
+        // A malformed setting stays unread here, so the start's check names what an issuer must be.
+        if (options.Issuer is null && configuration[LeveeIdentityOptions.IssuerSetting] is { Length: > 0 } configured
+            && Uri.TryCreate(configured, UriKind.Absolute, out var issuer))
+        {
+            options.Issuer = issuer;
+        }
         var paths = options.Paths;
         IdentityPathChecks.Check(options);
         var (signing, encryption) = Certificates(configuration, environment);

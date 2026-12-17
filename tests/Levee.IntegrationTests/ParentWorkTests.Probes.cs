@@ -88,6 +88,8 @@ internal sealed class ParentWorkAccess(IParentWorkHooks hooks) : IAccessPolicy
         {
             // The database holds a connection's work to its organization's projects, so the policy grants it by its kind alone.
             ("webhook", Connection) => null,
+            // A staff member's own write, and one through a client they connected: what each may queue is Levee's to hold.
+            ("webhook", StaffMember or StaffConnection) => null,
             ("system", SystemPrincipal) => null,
             _ => Error.Forbidden("access.denied", "No."),
         };

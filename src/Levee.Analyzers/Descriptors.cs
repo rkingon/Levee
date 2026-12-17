@@ -965,6 +965,24 @@ internal static class Descriptors
         + "Fix: move it into {2}, beside the app's other [SignedIn] records (one assembly marks them all), {3}",
         WellKnownDiagnosticTags.CompilationEnd);
 
+    public static readonly DiagnosticDescriptor StaffDelegatesWithoutRecord = Rule(
+        "LEVEE180", "Third-party clients act as a record the app marks",
+        "AddLeveeIdentity takes clients staff connect (t.Staff()), and none of the app's [SignedIn] records is a staff delegate's, so the mapping makes the token staff consent to no caller: a client is listed tools and refused every call. "
+        + "Fix: mark the staff delegate's record in {0}, beside the app's other [SignedIn] records, [SignedIn(Caller.StaffDelegate)] {1} sealed record <YourStaffConnection>(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal {{ public override SubjectKind Kind => SubjectKind.Operator; }}",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor StaffDelegateRecordUnmarked = Rule(
+        "LEVEE180", "Third-party clients act as a record the app marks",
+        "AddLeveeIdentity takes clients staff connect (t.Staff()), and {0}, the app's IStaffDelegatePrincipal in {1}, isn't marked [SignedIn(Caller.StaffDelegate)], so the mapping makes the token staff consent to no caller: a client is listed tools and refused every call. "
+        + "Fix: {2}",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor StaffDelegateRecordElsewhere = Rule(
+        "LEVEE180", "Third-party clients act as a record the app marks",
+        "AddLeveeIdentity takes clients staff connect (t.Staff()), and {0}, the app's IStaffDelegatePrincipal in {1}, isn't marked [SignedIn(Caller.StaffDelegate)], so the mapping makes the token staff consent to no caller: a client is listed tools and refused every call. "
+        + "Fix: move it into {2}, beside the app's other [SignedIn] records (one assembly marks them all), {3}",
+        WellKnownDiagnosticTags.CompilationEnd);
+
     public static readonly DiagnosticDescriptor RegionRenderedWithContent = Rule(
         "LEVEE179", "A rendered region is its fragment alone",
         "{0} is given Rendered and content: its first paint is its fragment, rendered with the page, so the content would never show (and the region refuses it as it renders). "

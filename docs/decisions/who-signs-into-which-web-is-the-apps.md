@@ -21,9 +21,11 @@ decision would be lost by the code's exchange and the refresh, which rebuilt a p
 How it reaches 0.9.1's ways in, since every token Levee issues is held to it:
 - **A third-party client a member consents to** (an MCP connector): asked as the member reaches the consent, and again at
   the code's exchange and each refresh, with the member, the client's id and how they signed in, and
-  `attempt.ThirdParty` set. Only `SignInAs.Person` admits it: a delegate holds no more than its member's memberships, so
-  staff, holding none, consent to nothing. A refusal (or `Staff`) at a refresh revokes the consent for good, its tokens
-  with it, as a person's session ends; a decision that can't answer refuses nothing for good.
+  `attempt.ThirdParty` set. `SignInAs.Person` admits it as a member's delegate, holding no more than their memberships;
+  since 0.18.0, where the Host takes staff's connections, `SignInAs.Staff` under the platform's grant admits it as a staff
+  delegate ([staff through any MCP client](staff-through-any-mcp-client.md)). Any other answer, or a kind other than the
+  one it was issued as, at a refresh revokes the consent for good, its tokens with it, as a person's session ends; a
+  decision that can't answer refuses nothing for good.
 - **A native app's guest grant:** asked as a guest's attempt for the native client before anything is counted or made,
   and again at each refresh; a refusal starts no guest.
 - **A native guest's proof into the browser:** asked nothing itself, since it issues no token; the browser signed in as

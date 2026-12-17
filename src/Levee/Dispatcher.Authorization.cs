@@ -42,7 +42,7 @@ public sealed partial class Dispatcher
         {
             throw new InvalidOperationException(ApprovalChecks.Enqueued.Format(descriptor.Name));
         }
-        if ((HeldToParent(descriptor, principal, "is enqueued") ?? HandedOff(descriptor.Name, principal)) is { } held)
+        if ((HeldToParent(descriptor, principal, "is enqueued") ?? StaffConnected(descriptor, principal) ?? HandedOff(descriptor.Name, principal)) is { } held)
         {
             return held;
         }
@@ -274,6 +274,19 @@ public sealed partial class Dispatcher
         principal is IParentScopedPrincipal
             ? Error.Forbidden(LeveeErrors.ParentElsewhere, $"{descriptor.Name} {what} by a caller held to a parent, which nothing holds to that parent as it runs.")
             : null;
+
+    /// <summary>
+    /// What a client staff connected may not ask for: a job, which runs later, in a worker, where neither the consent the staff
+    /// gave it nor the grant it was issued under is read.
+    /// </summary>
+    internal static Error? StaffConnected(OperationDescriptor descriptor, Principal principal) =>
+        principal is IStaffDelegatePrincipal || StaffDelegation.Of(principal) is not null
+            ? Queued(descriptor.Name, "is enqueued")
+            : null;
+
+    internal static Error Queued(string operation, string what) =>
+        Error.Forbidden(LeveeErrors.StaffConnectionQueued, $"{operation} {what} by a client staff connected, whose work runs as it's asked: "
+            + "nothing holds queued work to the connection. Send it from the staff's own session.");
 
     private async Task<Error?> AuthorizeAsync(OperationDescriptor descriptor, IOperation operation, Principal principal, WorkScope scope,
         Observation? observed, CancellationToken ct)

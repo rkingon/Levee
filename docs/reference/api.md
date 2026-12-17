@@ -132,6 +132,7 @@ there to write it with.
 - `Person = 0 -> Levee.Caller`: A person, signed in with a password, a passkey or an external login: an `IMemberPrincipal`.
 - `Platform = 2 -> Levee.Caller`: The platform's own client (a back-office server), registered as the platform's.
 - `Staff = 5 -> Levee.Caller`: The platform's own staff, signed in as people are, decided per sign-in by the app (`o.SignIn.Decides`): no `IMemberPrincipal`, holding no membership, granted by the access policy, its `Principal.Kind``SubjectKind.Operator`.
+- `StaffDelegate = 7 -> Levee.Caller`: A third-party client the platform's staff connected, acting for them: an `IStaffDelegatePrincipal`, held to the access words they selected, to the staff grant they signed in under and to their connection, which a fresh sign-in began; no membership, no scope, its `Principal.Kind``SubjectKind.Operator`.
 
 **`Levee.ChangeSignal`**: That something of `ChangeSignal.Kind` changed, in `ChangeSignal.Scope`: a hint to read again, never the data.
 
@@ -171,7 +172,8 @@ there to write it with.
 - `GrantedAt { get; init; } -> System.DateTimeOffset`: When the person consented.
 - `Id { get; init; } -> System.Guid`: The consent's id, which revokes it.
 - `Resource { get; init; } -> string!`: The resource its tokens are for.
-- `Scope { get; init; } -> string!`: The partition it acts in.
+- `Scope { get; init; } -> string!`: The partition it acts in; empty for a staff connection.
+- `Staff { get; init; } -> bool`: A connection the person made as the platform's staff, in no partition (`Consent.Scope` is empty), under their staff grant.
 
 **`Levee.CredentialAttribute`**: A vendor credential an entity keeps (a tenant's own key, its OAuth client): a sealed partial record whose every member is text, its secrets `SecretAttribute`. The build writes how it prints with the secrets left out, and holds its shape (LEVEE125). Kept on an entity as `Sealed`, never as its members.
 
@@ -591,6 +593,10 @@ there to write it with.
 - `ListAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.StaffGrant!>!>!`: Every grant, live and revoked, each with whom it matched. From the platform's operation, never a [Cached] one.
 - `RevokeAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Revokes the grant `id`: everyone it matched is staff by it no longer, from their next call. False when no grant by that id is live. From the platform's write.
 
+**`Levee.IStaffDelegatePrincipal`**: A third-party client the platform's staff connected (an MCP client), acting for them: the staff's subject, held to the access words they selected (`IAccessLimitedPrincipal.Access`), holding no membership and no scope. `IStaffDelegatePrincipal.Client` is the client's id, which the audit keeps beside them. Levee holds it to the staff grant it was issued under and to the connection the staff made, read as each token is used.
+
+- `Client { get; } -> string!`
+
 **`Levee.IStartCheck`**: A check of the app's own, or a module's, made as a Host starts: a Host set up so that the code it composes can't work (a module composed without what it needs) refuses to start, saying what's wrong and the fix, as Levee's own checks do. Composed with its project in Application or Adapters, by its generated registration; elsewhere registered as any service (`services.AddScoped<IStartCheck, YourCheck>()`). Taken by constructor; run, after Levee's checks that gate the rest, by the start-check runner `AddLeveePostgres` installs, once, before any hosted service starts. A Tool runs none, nor does a Host that's built but never started.
 
 - `ProblemsAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.StartProblem!>!>!`: What's wrong, each with its fix; none when the Host holds. Runs in a DI scope the app's checks share.
@@ -924,8 +930,8 @@ there to write it with.
 **`Levee.LeveeClaims`**: The claims Levee's identity provider issues and its generated mapping reads: Levee's vocabulary, never the app's.
 
 - `const Access = "levee_access" -> string!`: An access word a client's or a key's credential was issued, one claim each: what the dispatcher holds it to.
-- `const Caller = "levee_caller" -> string!`: Which `Caller` it was issued to: `person`, `staff`, `client`, `parent_client`, `platform`, `guest` or `delegate`.
-- `const Client = "levee_client" -> string!`: A delegate's client: the id of the third-party client acting for the member.
+- `const Caller = "levee_caller" -> string!`: Which `Caller` it was issued to: `person`, `staff`, `client`, `parent_client`, `platform`, `guest`, `delegate` or `staff_delegate`.
+- `const Client = "levee_client" -> string!`: A delegate's client: the id of the third-party client acting for the member, or for the staff who connected it.
 - `const Holder = "levee_holder" -> string!`: The holder a key was issued for (a source, an agent), its caller then that holder inside its scope; none for a key of the scope's own.
 - `static Of(Levee.Caller caller) -> string!`: `Caller` as the claim writes it.
 - `const Parent = "levee_parent" -> string!`: A parent's client's parent, the one it was registered at (an organization's id).
@@ -947,6 +953,10 @@ there to write it with.
 
 - `LeveeCredentialAttribute(System.Type! type) -> void`
 - `Type { get; } -> System.Type!`
+
+**`Levee.LeveeDelegation`**: Binds the app's staff-delegate record to what its token was validated as carrying. Called by the generated mapping (`LeveeSignIn.Principal`) alone; a call written by hand is refused at build (LEVEE020).
+
+- `static Bound(Levee.Principal! principal, System.Security.Claims.ClaimsPrincipal! user) -> Levee.Principal!`: `principal`, bound to the connection `user`'s token carries where the Host validated that very token and they agree; unbound otherwise.
 
 **`Levee.LeveeErrors`**: The codes Levee fails with itself. Any operation may fail with these, besides those it declares.
 
@@ -1010,6 +1020,7 @@ there to write it with.
 - `const ScopeUndeclared = "scope.undeclared" -> string!`: No scope declared, or several: the contract is wrong (LEVEE106).
 - `const ScopeViolation = "scope.violation" -> string!`: A write outside the unit of work's scope.
 - `const SessionUnavailable = "session.unavailable" -> string!`: The session's token expired and the provider couldn't refresh it just now (out of reach, failing, or a guest's merge undecided): the session is kept until its own end, and the next request asks again.
+- `const StaffConnectionQueued = "staff.connection_queued" -> string!`: A client staff connected asked for work that runs later (a job): nothing was queued. A staff connection is held to its consent and its grant as each call is made, and queued work would run where neither is read.
 - `const StaffOnly = "access.staff_only" -> string!`: A module of Levee's own declares the operation the platform's staff's alone, and the caller isn't staff, nor did the app open the operation to it (`o.BeyondStaff<TOperation>()`): nothing was read.
 - `const Stale = "store.stale" -> string!`: An update or delete found no row: changed first (a concurrency token), or hidden from the scope by row-level security. Nothing was written; repeating it as is can't help.
 - `const StoreUnavailable = "store.unavailable" -> string!`: The store unreachable, or timed out: try again.
@@ -2117,11 +2128,15 @@ there to write it with.
 - `Refused { get; } -> string?`: Why there's nothing to answer; null otherwise.
 - `Registered { get; } -> bool`: It registered itself here, rather than being known by its metadata document.
 - `ResourceName { get; } -> string!`: The resource it would act on.
+- `Staff { get; } -> bool`: Staff connect it, for themselves, in no partition: each word is a checkbox named `ConsentState.WordField`, valued the word, checked where `ConsentWord.Selected`; what's checked is all it's granted. `ConsentState.Partitions` is empty.
+- `const WordField = "levee_word" -> string!`: A word's field, one per word staff select.
 - `Words { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ConsentWord!>!`: What it would be allowed: each access word, by its line.
 
 **`Levee.Identity.ConsentWord`**: An access word a consent would allow, and what it lets the client do.
 
 - `Line { get; } -> string!`: What it lets a caller do, in the app's one line.
+- `Mutates { get; } -> bool`: An operation declaring it writes: a staff member selects it by hand, never by default.
+- `Selected { get; } -> bool`: Whether its checkbox starts checked, for staff: a word that only reads.
 - `Word { get; } -> string!`: The word.
 
 **`Levee.Identity.ConsentsState`**: The signed-in member's consents to third-party clients, each revoked at once with every token issued under it.
@@ -2209,7 +2224,7 @@ there to write it with.
 
 - `AccessTokenLifetime { get; set; } -> System.TimeSpan`: How long an access token is honored: a web refreshes it before then with its refresh token.
 - `Identity { get; set; } -> System.Action<Microsoft.AspNetCore.Identity.IdentityOptions!>?`: Identity's own options: password rules, lockout's thresholds, what an account must confirm before signing in.
-- `Issuer { get; set; } -> System.Uri?`: The issuer tokens name, the provider's address under its mount (`https://example.com/auth/`); null takes the Host's own address, as each request reaches it.
+- `Issuer { get; set; } -> System.Uri?`: The issuer tokens name, the provider's address under its mount (`https://example.com/auth/`). Left unset, it's the `Identity:Issuer` setting; with neither, the Host's own address, as each request reaches it.
 - `LeveeIdentityOptions() -> void`
 - `Pages { get; } -> Levee.Identity.LeveeIdentityPageComponents!`: The sign-in pages the app renders itself, each its own component (`o.Pages.Login<SignIn>()`); a page it doesn't name is Levee's plain one.
 - `Paths { get; } -> Levee.Identity.LeveeIdentityPaths!`: Where each of the provider's endpoints and pages is.
@@ -2298,6 +2313,16 @@ there to write it with.
 
 - `static LeveeResource<TBuilder>(this TBuilder builder, string! name, params string![]! access) -> TBuilder`
 
+**`Levee.Identity.LeveeStaffAccessExtensions`**: The access words the platform's staff may consent a client to, on a resource the Host marks.
+
+- `static LeveeStaffAccess<TBuilder>(this TBuilder builder, params string![]! access) -> TBuilder`
+
+**`Levee.Identity.LeveeStaffConnections`**: How long a connection the platform's staff make lasts, and whether it refreshes. A connection begins with a fresh sign-in and ends at a deadline counted from it, whatever refreshes it: with no refresh, `LeveeStaffConnections.Duration` from the sign-in; refreshing, `LeveeStaffConnections.Refreshes`' lasting. Each access token lasts `LeveeStaffConnections.Duration` at most, and never past it.
+
+- `Duration { get; set; } -> System.TimeSpan`: How long a connection's access token lasts, and with no refresh the connection itself, from its fresh sign-in: an hour by default.
+- `LeveeStaffConnections() -> void`
+- `Refreshes(System.TimeSpan lasting) -> Levee.Identity.LeveeStaffConnections!`: Issues the connection refresh tokens, keeping it going for `lasting` from its fresh sign-in (a deadline no refresh moves), then the staff sign in afresh. At least `LeveeStaffConnections.Duration`, at most `LeveeStaffConnections.LongestLasting`.
+
 **`Levee.Identity.LeveeThirdPartyClients`**: What of third-party clients is the app's to choose. A client is known by its metadata document (an `https` client id the provider fetches) or, where the app allows it, by registering itself; either is a public client, a member's consent away from acting for them.
 
 - `DynamicRegistration() -> Levee.Identity.LeveeThirdPartyClients!`: Lets any client register itself at `connect/register` (RFC 7591): off by default, since anyone may then make a client that names itself whatever it likes; the MCP authorization specification keeps it for clients that have no metadata document.
@@ -2306,6 +2331,7 @@ there to write it with.
 - `MetadataDocuments { get; set; } -> bool`: Whether a client id that's an `https` URL is fetched as the client's metadata document. On by default.
 - `PartitionNames<TOperation>(System.Func<string!, TOperation>! name) -> Levee.Identity.LeveeThirdPartyClients!`
 - `RegistrationsPerAddressPerHour { get; set; } -> int`: How many clients a client address registers in an hour, where `LeveeThirdPartyClients.DynamicRegistration` allows it.
+- `Staff(System.Action<Levee.Identity.LeveeStaffConnections!>? configure = null) -> Levee.Identity.LeveeThirdPartyClients!`: Lets the platform's staff connect a client too (any client a member could), for the access words a resource offers staff (`.LeveeStaffAccess(...)`): each connection begun by a fresh sign-in, under a platform staff grant (`o.Staff()`), held to the words the staff selected, to that grant and to the connection as each token is used. Its lifetime and whether it refreshes are `configure`'s: an hour, with no refresh, by default.
 - `UnusedClientLifetime { get; set; } -> System.TimeSpan`: How long a client no one uses is kept, its consents and tokens with it.
 
 **`Levee.Identity.LockoutState`**: An account locked for a while after too many tries.

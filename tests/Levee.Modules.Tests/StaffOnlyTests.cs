@@ -133,6 +133,32 @@ public sealed class StaffOnlyTests
     }
 
     [Fact]
+    public async Task A_client_staff_connected_passes_as_staff_held_to_its_words_and_only_while_bound_to_its_connection()
+    {
+        await using var postgres = await StartAsync();
+        await using var app = Host(postgres);
+        await app.StartAsync(Ct);
+        var dispatcher = app.Services.GetRequiredService<Dispatcher>();
+        var tenant = $"d-{Guid.NewGuid():N}";
+        await NoteAsync(dispatcher, tenant);
+        StaffConnection Connected(params string[] words)
+        {
+            var connection = new StaffConnection("ada", "https://client.example/c.json", new HashSet<string>(words, StringComparer.Ordinal));
+            StaffDelegation.Keep(connection, new StaffConsent("consent", Guid.NewGuid(), "https://app.test/mcp", connection.Client));
+            return connection;
+        }
+
+        var counted = await dispatcher.SendAsync(new CountTallyIn(tenant), Connected("levee.tally.read"), Ct);
+        var beyond = await dispatcher.SendAsync(new CountTallyIn(tenant), Connected("levee.tally.write"), Ct);
+        var unbound = await dispatcher.SendAsync(new CountTallyIn(tenant),
+            new StaffConnection("ada", "https://client.example/c.json", new HashSet<string>(StringComparer.Ordinal) { "levee.tally.read" }), Ct);
+
+        Assert.Equal(1, counted.Value);
+        Assert.Equal(LeveeErrors.AccessNotGranted, beyond.Error?.Code);
+        Assert.Equal(LeveeErrors.StaffOnly, unbound.Error?.Code);
+    }
+
+    [Fact]
     public async Task Opened_beyond_staff_the_apps_policy_decides_others_as_its_own()
     {
         await using var postgres = await StartAsync();

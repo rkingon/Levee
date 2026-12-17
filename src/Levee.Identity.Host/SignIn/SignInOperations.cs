@@ -104,6 +104,11 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
         {
             throw new InvalidOperationException(SignInChecks.VouchUnsupplied.Format());
         }
+        // A scheme added with no external logins declared has no page to reach it, and its handler's options are never read until a request fails on them.
+        if (!methods.ExternalDeclared && offered.Count > 0)
+        {
+            throw new InvalidOperationException(SignInChecks.SchemeUndeclared.Format(string.Join(", ", offered.Order(StringComparer.Ordinal))));
+        }
         var catalog = services.GetService<OperationCatalog>();
         var known = services.GetService<IServiceProviderIsService>();
         foreach (var (channel, delivery) in new[] { ("EmailCodes", methods.Email), ("SmsCodes", methods.Sms) })
@@ -249,6 +254,11 @@ internal static class SignInChecks
     public static readonly StartupCheck LocalhostOutsideDevelopment = new(Area,
         "AddLeveeIdentity's supplied external logins reach a provider on this machine (ReachesLocalhost(true)), and the environment is {0}: a tenant's provider "
         + "reaches no address of the platform's own outside Development. Fix: o.SignIn.ExternalLogins(...).ReachesLocalhost(builder.Environment.IsDevelopment()).");
+
+    public static readonly StartupCheck SchemeUndeclared = new(Area,
+        "The Host adds the external sign-in scheme {0} and AddLeveeIdentity declares no external logins, so no page offers it, and a request it's asked for fails on "
+        + "its options (a client id never set). Fix: declare them where sign-in composes, AddLeveeIdentity(configuration, environment, o => o.SignIn.ExternalLogins()), "
+        + "or take the scheme out.");
 
     public static readonly StartupCheck ExternalWithoutScheme = new(Area,
         "AddLeveeIdentity declares external logins and the Host adds none, so the sign-in page would offer nothing. "

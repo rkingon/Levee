@@ -116,8 +116,8 @@ internal static class LeveeIntrospection
             {
                 context.Reject(Errors.InvalidToken, "Not an access token.");
             }
-            // A delegate's token is for its one resource, on the Host: no other server is told of it.
-            else if (context.GenericTokenPrincipal.GetClaim(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Delegate))
+            // A delegate's token, a member's or staff's, is for its one resource, on the Host: no other server is told of it.
+            else if (ThirdParty.Delegated(context.GenericTokenPrincipal))
             {
                 context.Reject(Errors.InvalidToken, "A delegate's token is its resource's alone.");
             }

@@ -657,7 +657,8 @@ The dispatcher trusts what a descriptor says: whether the operation is platform-
 writes descriptors only from `[Operation(...)]`, after LEVEE104–106 have checked it. A descriptor, catalog or catalog part
 built by hand (`OperationDescriptor.Create`, `new OperationCatalog`, `AddLeveePart`) skips every one of those checks, so
 outside tests it fails the build. So does calling the composition's own plumbing by hand (an assembly's generated
-`LeveeRegistration_*`, `PortSelection`): public only because the root's generated code, in another assembly, calls it.
+`LeveeRegistration_*`, `PortSelection`, and `LeveeDelegation.Bound`, which binds a staff delegate's record to the
+connection its token carries): public only because the root's generated code, in another assembly, calls it.
 And so does writing what the generator writes on an assembly (`[assembly: LeveeHandles(...)]`, `LeveeAdapts`,
 `LeveeRefuses`, `LeveeContract`, `LeveeServes`, `LeveeHeldSecret`): the composition takes each as the assembly's word, and
 `dotnet levee catalog` publishes what a host serves, and each operation's contract, from them. Settings are bound the same
@@ -1759,9 +1760,10 @@ internal sealed class MyTenantsHandler(IMemberships memberships) : IOperationHan
 
 A token Levee's identity provider issues names who it was issued to (`levee_caller`: a person, the platform's staff, a
 client registered for a scope key or at an organization's level, the platform's own, a guest, a third-party client acting
-for a member) and nothing else, and the mapping from its claims to the app's principal is generated (`LeveeSignIn.Principal`)
+for a member or for staff) and nothing else, and the mapping from its claims to the app's principal is generated (`LeveeSignIn.Principal`)
 from the records the app marks `[SignedIn(Caller.Person)]`, `[SignedIn(Caller.Staff)]`, `[SignedIn(Caller.Client)]`,
-`[SignedIn(Caller.ParentClient)]`, `[SignedIn(Caller.Platform)]`, `[SignedIn(Caller.Guest)]` and `[SignedIn(Caller.Delegate)]`. It's refused, and nothing mapped for it, where the mapping
+`[SignedIn(Caller.ParentClient)]`, `[SignedIn(Caller.Platform)]`, `[SignedIn(Caller.Guest)]`, `[SignedIn(Caller.Delegate)]`
+and `[SignedIn(Caller.StaffDelegate)]`. It's refused, and nothing mapped for it, where the mapping
 couldn't make the record or couldn't choose one:
 
 - **Its shape:** a person is an `IMemberPrincipal` made from `(string Subject)`, since where they belong is their
@@ -1784,6 +1786,10 @@ couldn't make the record or couldn't choose one:
   (`=> SubjectKind.Operator`), so what they do is recorded as an operator's and left out of a drain of what customers did. A
   person's, staff's or guest's record may also take the provider's sign-in, `string SessionId`, beside the others; it's then
   made only from a token carrying one `sid`. A delegate's takes none: its session is the member's consent, not a sign-in.
+  A client staff connected is an `IStaffDelegatePrincipal` made from `(string Subject, string Client, IReadOnlySet<string>
+  Access)`, its `Client` and `Access` the positional parameters' own, an operator's (`Kind => SubjectKind.Operator`) as
+  staff are, and none of `IMemberPrincipal`, `IScopedPrincipal`, `IParentScopedPrincipal` or `IDelegatePrincipal`; the
+  mapping binds it to the connection its token carries, which Levee holds it to as it's used.
   A client's record may take the holder a key was issued for, `string Holder`, after its access words, and is then an
   `IHeldPrincipal` too, its `ScopeKey` and `Holder` each the positional parameter's own, so no record holds the caller to
   another scope or holder than its key's; a key of the scope's own makes it holding none (`""`). A record that's an
@@ -1851,6 +1857,14 @@ internal sealed record Staff(string Subject, string SessionId) : Principal(Subje
 // A third-party client (an MCP connector) acting for a member: the one tenant and the words they consented to, and the client.
 [SignedIn(Caller.Delegate)]
 internal sealed record ConnectedApp(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;
+
+// A third-party client (an MCP connector) the platform's staff connected: no membership and no tenant, the words they
+// selected, and the client; recorded as an operator, as they are.
+[SignedIn(Caller.StaffDelegate)]
+internal sealed record StaffConnection(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal
+{
+    public override SubjectKind Kind => SubjectKind.Operator;
+}
 
 // An organization's server: each project under it a call names, held there by the database, and the access words it was issued.
 [SignedIn(Caller.ParentClient)]
@@ -3840,8 +3854,25 @@ internal sealed record ConnectedApp(string Subject, string ScopeKey, string Clie
     : Principal(Subject), IDelegatePrincipal;
 ```
 
+A Host that takes staff's connections (`t.Staff()`) is judged the same way for the staff delegate's record,
+`[SignedIn(Caller.StaffDelegate)]`, an `IStaffDelegatePrincipal`: without it, a client staff connect is consented and refused
+every call.
+
+```csharp
+// Wrong: staff's connections taken, and no record is a staff delegate's
+o.ThirdPartyClients(t => t.Staff());
+
+// Right: the staff delegate's record beside the others, an operator's
+[SignedIn(Caller.StaffDelegate)]
+internal sealed record StaffConnection(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal
+{
+    public override SubjectKind Kind => SubjectKind.Operator;
+}
+```
+
 The record's shape is [LEVEE044](#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)'s, and
-what a client may do, [Third-party clients](sign-in.md#third-party-clients).
+what a client may do, [Third-party clients](sign-in.md#third-party-clients) and
+[Staff through any MCP client](sign-in.md#staff-through-any-mcp-client).
 
 ## LEVEE185: A module's model is its Adapters' to declare
 
