@@ -68,6 +68,7 @@ public static class LeveePostgresServiceCollectionExtensions
         // Levee.ApiAccess' where the app composes it, whichever is registered first; refused with its reference where it doesn't.
         services.TryAddScoped<IApiKeys, UncomposedApiKeys>();
         services.TryAddScoped<IRegisteredClients, UncomposedRegisteredClients>();
+        services.TryAddScoped<ICredentialReceipts, UncomposedCredentialReceipts>();
         services.TryAddSingleton<IBilledSendLedger, PostgresBilledSendLedger>();
         services.TryAddSingleton<IVendorKeyring, PostgresVendorKeyring>();
         services.TryAddSingleton<IJobReach, PostgresJobReach>();

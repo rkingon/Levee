@@ -9,7 +9,7 @@ namespace Levee;
 /// <c>AddLeveeApiKeys</c> scheme into the app's <c>[SignedIn(Caller.Client)]</c> principal.
 /// </summary>
 [Brief("A caller bound to one tenant by its credentials (an API key, an OAuth client)",
-    Shape = "IApiKeys in a scope's write (Effects.Write, Idempotency.Conflicts): IssueAsync(operation.Id, access words, expiresAt) answers the key once, [property: Secret]; RevokeAsync(id), ListAsync(), never [Cached]. Its caller: a [SignedIn(Caller.Client)] record, an IAccessLimitedPrincipal. A source's or an agent's own key: IssueForAsync(operation.Id, \"<your-holder>:<id>\", access words, expiresAt) in a Holders = Holders.Any write, its caller the record taking string Holder, an IHeldPrincipal, its operations taking it from context.Scope.Holder.",
+    Shape = "IApiKeys in a scope's write (Effects.Write, Idempotency.Conflicts): IssueAsync(operation.Id, access words, expiresAt) answers the key once, [property: Secret]; RevokeAsync(id), ListAsync(), never [Cached]. Its caller: a [SignedIn(Caller.Client)] record, an IAccessLimitedPrincipal. A source's or an agent's own key: IssueForAsync(operation.Id, \"<your-holder>:<id>\", access words, expiresAt) in a Holders = Holders.Any write, its caller the record taking string Holder, an IHeldPrincipal, its operations taking it from context.Scope.Holder. The platform names the target from its own write: IssueAsync(CredentialTarget.Scope(\"<scopeKey>\") or CredentialTarget.HolderIn(\"<scopeKey>\", \"<your-holder>:<id>\"), operation.Id, access words, expiresAt).",
     Index = "`IApiKeys` in the scope's write",
     Doc = "docs/sign-in.md#API keys")]
 [ProvidedByModule("Levee.ApiAccess")]
@@ -26,7 +26,7 @@ public interface IApiKeys
 
     /// <summary>
     /// Issues a key for <paramref name="holder"/> (a source, an agent: <c>agent:42</c>, opaque to Levee), whose caller is then that
-    /// holder in the operation's scope (<see cref="IHeldPrincipal"/>), as <see cref="IssueAsync"/> issues and limits one otherwise.
+    /// holder in the operation's scope (<see cref="IHeldPrincipal"/>), as <see cref="IssueAsync(Guid, IReadOnlyCollection{string}, DateTimeOffset?, CancellationToken)"/> issues and limits one otherwise.
     /// Only an operation reaching every holder (<see cref="Holders.Any"/>) or a call holding <paramref name="holder"/> itself issues
     /// one, any other refused with <see cref="LeveeErrors.HolderElsewhere"/>.
     /// </summary>
@@ -40,6 +40,39 @@ public interface IApiKeys
 
     /// <summary>The scope's keys within the call's reach, as revoking holds it, never their secret or its hash. From an operation in the scope, never a [Cached] one.</summary>
     Task<IReadOnlyList<ApiKey>> ListAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Issues a key at <paramref name="target"/>, a scope key whole or a holder in one, as <see cref="IssueAsync(Guid, IReadOnlyCollection{string}, DateTimeOffset?, CancellationToken)"/>
+    /// limits one: from a platform write (<c>Platform = true</c>), the platform's own back office answered the key. A parent is
+    /// no key's target (<see cref="LeveeErrors.InvalidInput"/>); a caller bound to a scope key is refused
+    /// <see cref="LeveeErrors.AccessBeyondIssuer"/>.
+    /// </summary>
+    Task<Result<IssuedApiKey>> IssueAsync(CredentialTarget target, Guid id, IReadOnlyCollection<string> access, DateTimeOffset? expiresAt, CancellationToken ct) =>
+        throw new NotSupportedException(CredentialTargetChecks.Unimplemented.Format(GetType().Name, nameof(IApiKeys), "IssueAsync(target, ...)"));
+
+    /// <summary>Revokes the key <paramref name="id"/> at <paramref name="target"/>, exactly: from a platform write. False where there's no such key unrevoked.</summary>
+    Task<bool> RevokeAsync(CredentialTarget target, Guid id, CancellationToken ct) =>
+        throw new NotSupportedException(CredentialTargetChecks.Unimplemented.Format(GetType().Name, nameof(IApiKeys), "RevokeAsync(target, ...)"));
+
+    /// <summary>
+    /// The keys at <paramref name="target"/>, exactly (a scope key's own, or one holder's there), never their secret: from a
+    /// platform operation, never a [Cached] one.
+    /// </summary>
+    Task<IReadOnlyList<ApiKey>> ListAsync(CredentialTarget target, CancellationToken ct) =>
+        throw new NotSupportedException(CredentialTargetChecks.Unimplemented.Format(GetType().Name, nameof(IApiKeys), "ListAsync(target, ...)"));
+}
+
+internal static class CredentialTargetChecks
+{
+    private const string Area = "Security";
+
+    public static readonly RunTimeCheck Unimplemented = new(Area,
+        "{0} implements {1} without {2}, which names a credential's target from a platform operation: Levee's own is Levee.ApiAccess'. "
+        + "Fix: implement {2} in {0}, or take Levee.ApiAccess' {1} in place of the app's own.");
+
+    public static readonly RunTimeCheck OutsidePlatform = new(Area,
+        "{0} asked {1} to {2} at {3}, naming its target, which is the platform's to do, from an operation across every scope (Platform = true){4}. "
+        + "Fix: {5}.");
 }
 
 /// <summary>Levee.ApiAccess' keys where the app doesn't compose it: every call refused with the reference that composes it.</summary>
@@ -60,6 +93,13 @@ internal sealed class UncomposedApiKeys(CurrentOperation current) : IApiKeys
     public Task<bool> RevokeAsync(Guid id, CancellationToken ct) => throw Refused("revoke a key");
 
     public Task<IReadOnlyList<ApiKey>> ListAsync(CancellationToken ct) => throw Refused("list keys");
+
+    public Task<Result<IssuedApiKey>> IssueAsync(CredentialTarget target, Guid id, IReadOnlyCollection<string> access, DateTimeOffset? expiresAt, CancellationToken ct) =>
+        throw Refused("issue a key at a target");
+
+    public Task<bool> RevokeAsync(CredentialTarget target, Guid id, CancellationToken ct) => throw Refused("revoke a key at a target");
+
+    public Task<IReadOnlyList<ApiKey>> ListAsync(CredentialTarget target, CancellationToken ct) => throw Refused("list keys at a target");
 }
 
 /// <summary>A key as it's issued: <see cref="Key"/> is answered this once, and kept nowhere but its hash.</summary>

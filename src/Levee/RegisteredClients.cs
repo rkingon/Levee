@@ -22,12 +22,12 @@ public interface IRegisteredClients
     /// Registers a client in the operation's scope, limited to <paramref name="access"/> (operations' access words), its id
     /// <paramref name="id"/>, so a repeat of the write conflicts rather than registering a second. From a scope's write. Refused
     /// with <see cref="LeveeErrors.AccessUnknown"/> for a word no operation declares and <see cref="LeveeErrors.AccessBeyondIssuer"/>
-    /// for one its caller doesn't hold, as <see cref="IApiKeys.IssueAsync"/> is. The client is pending until its first token.
+    /// for one its caller doesn't hold, as <see cref="IApiKeys.IssueAsync(Guid, IReadOnlyCollection{string}, DateTimeOffset?, CancellationToken)"/> is. The client is pending until its first token.
     /// </summary>
     Task<Result<IssuedClient>> IssueAsync(Guid id, IReadOnlyCollection<string> access, CancellationToken ct);
 
     /// <summary>
-    /// As <see cref="IssueAsync"/>, but the client is let in only once <see cref="HandOverAsync"/> records its secret delivered
+    /// As <see cref="IssueAsync(Guid, IReadOnlyCollection{string}, CancellationToken)"/>, but the client is let in only once <see cref="HandOverAsync"/> records its secret delivered
     /// (to a vault, a secrets manager): until then its token requests are refused, its secret right or not.
     /// </summary>
     Task<Result<IssuedClient>> IssueForHandOverAsync(Guid id, IReadOnlyCollection<string> access, CancellationToken ct);
@@ -47,6 +47,23 @@ public interface IRegisteredClients
 
     /// <summary>The scope's clients, never their secret or its hash. From an operation in the scope, never a [Cached] one.</summary>
     Task<IReadOnlyList<RegisteredClient>> ListAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Registers a client at <paramref name="target"/>, a scope key whole or a parent, let in as it's issued, as
+    /// <see cref="IssueAsync(Guid, IReadOnlyCollection{string}, CancellationToken)"/> limits one: from a platform write
+    /// (<c>Platform = true</c>), the platform's own back office answered the secret. A holder is no client's target
+    /// (<see cref="LeveeErrors.InvalidInput"/>).
+    /// </summary>
+    Task<Result<IssuedClient>> IssueAsync(CredentialTarget target, Guid id, IReadOnlyCollection<string> access, CancellationToken ct) =>
+        throw new NotSupportedException(CredentialTargetChecks.Unimplemented.Format(GetType().Name, nameof(IRegisteredClients), "IssueAsync(target, ...)"));
+
+    /// <summary>Revokes the client <paramref name="id"/> at <paramref name="target"/>, exactly: from a platform write. False where there's no such client unrevoked.</summary>
+    Task<bool> RevokeAsync(CredentialTarget target, Guid id, CancellationToken ct) =>
+        throw new NotSupportedException(CredentialTargetChecks.Unimplemented.Format(GetType().Name, nameof(IRegisteredClients), "RevokeAsync(target, ...)"));
+
+    /// <summary>The clients at <paramref name="target"/>, exactly, never their secret: from a platform operation, never a [Cached] one.</summary>
+    Task<IReadOnlyList<RegisteredClient>> ListAsync(CredentialTarget target, CancellationToken ct) =>
+        throw new NotSupportedException(CredentialTargetChecks.Unimplemented.Format(GetType().Name, nameof(IRegisteredClients), "ListAsync(target, ...)"));
 }
 
 /// <summary>Levee.ApiAccess' clients where the app doesn't compose it: every call refused with the reference that composes it.</summary>
@@ -64,6 +81,12 @@ internal sealed class UncomposedRegisteredClients(CurrentOperation current) : IR
     public Task<bool> RevokeAsync(Guid id, CancellationToken ct) => throw Refused("revoke a client");
 
     public Task<IReadOnlyList<RegisteredClient>> ListAsync(CancellationToken ct) => throw Refused("list clients");
+
+    public Task<Result<IssuedClient>> IssueAsync(CredentialTarget target, Guid id, IReadOnlyCollection<string> access, CancellationToken ct) => throw Refused("issue a client at a target");
+
+    public Task<bool> RevokeAsync(CredentialTarget target, Guid id, CancellationToken ct) => throw Refused("revoke a client at a target");
+
+    public Task<IReadOnlyList<RegisteredClient>> ListAsync(CredentialTarget target, CancellationToken ct) => throw Refused("list clients at a target");
 }
 
 /// <summary>A client as it's issued: <see cref="Secret"/> is answered this once, and kept nowhere but its hash.</summary>

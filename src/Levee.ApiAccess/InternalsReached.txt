@@ -19,25 +19,52 @@ Levee.CredentialLeads.Of(System.Collections.Generic.IEnumerable<(string Kind, st
 Levee.CredentialLeads.RegisteredClient
 Levee.CredentialLeads.Same(Levee.CredentialLeads)
 Levee.CredentialLimits
+Levee.CredentialLimits.BoundTo(Levee.Principal)
 Levee.CredentialLimits.Issuable(System.Collections.Generic.IReadOnlyCollection<string>, Levee.OperationContext, Levee.OperationCatalog, Levee.LeveeOptions, string)
+Levee.CredentialLimits.Of(Levee.Principal)
+Levee.CredentialTargetChecks
+Levee.CredentialTargetChecks.OutsidePlatform
 Levee.CurrentOperation
 Levee.CurrentOperation.Context
 Levee.IApiKeyStore
 Levee.IApiKeyStore.ResolveAsync(string, string, System.Threading.CancellationToken)
 Levee.IApiKeyStore.TouchAsync(System.Guid, System.Threading.CancellationToken)
+Levee.ICredentialReceipts
+Levee.ICredentialReceipts.CancelAsync(System.Guid, System.Threading.CancellationToken)
+Levee.ICredentialReceipts.IssueAsync(Levee.ReceiptKind, Levee.CredentialTarget, System.Guid, System.Collections.Generic.IReadOnlyCollection<string>, System.DateTimeOffset?, System.Threading.CancellationToken)
+Levee.ICredentialReceipts.PendingAsync(System.Threading.CancellationToken)
+Levee.ICredentialReceipts.RedeemAsync(System.Guid, System.Threading.CancellationToken)
 Levee.IRegisteredClientStore
 Levee.IRegisteredClientStore.ActivateAsync(string, System.Threading.CancellationToken)
 Levee.IRegisteredClientStore.LiveAsync(System.Guid, System.Threading.CancellationToken)
 Levee.IRegisteredClientStore.ResolveAsync(string, System.Threading.CancellationToken)
+Levee.IStaffStanding
+Levee.IStaffStanding.HoldsAsync(string, Levee.StaffConsent, System.Threading.CancellationToken)
 Levee.LeveeModule.LeveeModule()
 Levee.LeveeModule.Register(Microsoft.Extensions.DependencyInjection.IServiceCollection, Microsoft.Extensions.Configuration.IConfiguration, Levee.LeveeOptions)
 Levee.LeveeOptions.Leads
 Levee.OperationContext.DeclaresWrite
 Levee.OperationContext.ReadsBeyondEveryPartition()
 Levee.OperationDescriptor.Cached
+Levee.RedeemedCredential
+Levee.RedeemedCredential.Id
+Levee.RedeemedCredential.Kind
+Levee.RedeemedCredential.PublicId
+Levee.RedeemedCredential.RedeemedCredential(Levee.ReceiptKind, System.Guid, string, string)
+Levee.RedeemedCredential.Secret
 Levee.RunTimeCheck
 Levee.RunTimeCheck.Format(params object[])
 Levee.RunTimeCheck.RunTimeCheck(string, string)
+Levee.StaffCallers
+Levee.StaffCallers.Are(Levee.Principal)
+Levee.StaffConsent
+Levee.StaffConsent.Client
+Levee.StaffConsent.Consent
+Levee.StaffConsent.Grant
+Levee.StaffConsent.Resource
+Levee.StaffConsent.StaffConsent(string, System.Guid, string, string)
+Levee.StaffDelegation
+Levee.StaffDelegation.Of(Levee.Principal)
 Levee.StartupCheck.Format(params object[])
 Levee.StoredApiKey
 Levee.StoredApiKey.StoredApiKey(System.Guid, byte[], string, string[], System.DateTimeOffset?, string)

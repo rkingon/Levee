@@ -59,6 +59,7 @@ Levee.EntityFrameworkCore.IModuleCheck
 Levee.EntityFrameworkCore.IModuleCheck.AtStartAsync(Microsoft.EntityFrameworkCore.DbContext, System.Threading.CancellationToken)
 Levee.EntityFrameworkCore.ISchemaModule
 Levee.EntityFrameworkCore.ISchemaModule.Schema
+Levee.EntityFrameworkCore.LeveeSchema.InvitationDirectoryFunctions(string)
 Levee.EntityFrameworkCore.LeveeSchema.LastOwnerState
 Levee.EntityFrameworkCore.LeveeSchema.MembershipTable
 Levee.EntityFrameworkCore.LeveeSchema.ParentMembershipTable

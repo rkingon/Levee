@@ -1,0 +1,5 @@
+#nullable enable
+Levee.Organizations.OrganizationsModule
+Levee.Organizations.OrganizationsModule.OrganizationsModule() -> void
+Levee.Organizations.IParentFounding
+Levee.Organizations.IParentFounding.FoundAsync(string! parent, string! owner, Levee.OperationContext! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!

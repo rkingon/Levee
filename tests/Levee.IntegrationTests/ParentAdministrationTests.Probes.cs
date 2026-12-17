@@ -17,6 +17,9 @@ internal sealed class OrgAdminAccess : IAccessPolicy
         ValueTask.FromResult((request.Operation.Access, request.Principal) switch
         {
             ("org.platform", OrgStaff or BackOffice or SystemPrincipal) => null,
+            // Levee's own administration, to the app's staff record alone: the gate refuses anyone else whatever this grants.
+            ("levee.directory.read" or "levee.directory.write", StaffMember) when request.Scope.Platform => null,
+            ("levee.directory.read" or "levee.directory.write", OrgStaff) => null,
             (_, Person) => null,
             ("org.create", SystemPrincipal) => null,
             ("member.read", SystemPrincipal) => null,
@@ -40,6 +43,18 @@ internal sealed class PlatformGrantHandler(IMemberships memberships) : IOperatio
 {
     public Task<Result<Unit>> HandleAsync(PlatformGrant operation, OperationContext context, CancellationToken ct) =>
         memberships.GrantAsync(operation.Organization, operation.Subject, operation.Role, ct);
+}
+
+[Operation("org_admin.found", "org.platform", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record PlatformFound(string Organization, string Owner) : IOperation<Unit>;
+
+internal sealed class PlatformFoundHandler(IMemberships memberships) : IOperationHandler<PlatformFound, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(PlatformFound operation, OperationContext context, CancellationToken ct)
+    {
+        await memberships.FoundParentAsync(operation.Organization, operation.Owner, ct);
+        return Unit.Value;
+    }
 }
 
 [Operation("org_admin.revoke", "org.platform", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]

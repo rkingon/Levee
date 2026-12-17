@@ -29,6 +29,9 @@ public sealed class InvitationsModule : LeveeModule, ISchemaModule
         services.Replace(ServiceDescriptor.Scoped<IInvitations, PostgresInvitations>());
         services.TryAddSingleton<IInvitationAcceptance, PostgresInvitationAcceptance>();
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IModuleCheck, InvitationDeliveryCheck>());
+        services.AddScoped<IOperationHandler<Levee.Admin.ListInvitations, IReadOnlyList<Levee.Admin.InvitationListed>>, ListInvitationsHandler>();
+        services.AddScoped<IOperationHandler<Levee.Admin.InviteMember, Guid>, InviteMemberHandler>();
+        services.AddScoped<IOperationHandler<Levee.Admin.RevokeInvitation, bool>, RevokeInvitationHandler>();
         // Its email carries the invitation, a secret for one person: captured under dev, shown only to the /codes lookup.
         foreach (var delivery in new[] { invitations.Delivery, invitations.ParentDelivery }.OfType<InvitationDeliverer>())
         {
