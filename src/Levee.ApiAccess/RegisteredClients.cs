@@ -80,6 +80,52 @@ internal sealed class PostgresRegisteredClients(DbContext db, CurrentOperation c
         return [.. rows.Select(r => new RegisteredClient(r.Id, r.ClientId, r.Access, r.IssuedBy, r.IssuedAt, r.ActivatedAt, r.RevokedAt) { HandedOverAt = r.HandedOverAt })];
     }
 
+    public async Task<Result<IssuedClient>> IssueAsync(CredentialTarget target, Guid id, IReadOnlyCollection<string> access, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(access);
+        var context = NamedCredential.Open(current, nameof(IRegisteredClients), "register a client", target, write: true);
+        if (NamedCredential.Unfit(ReceiptKind.RegisteredClient, target, null, context.Now) is { } unfit)
+        {
+            return unfit;
+        }
+        var issuable = NamedCredential.Issuable(access, context, catalog, options, "A client");
+        if (!issuable.IsSuccess)
+        {
+            return issuable.Error;
+        }
+        var lead = options.Leads.RegisteredClients?.Current
+            ?? throw new InvalidOperationException(CredentialLeadChecks.Undeclared.Format("IRegisteredClients", CredentialLeads.RegisteredClient, nameof(CredentialLeads.RegisteredClients)));
+        var (clientId, secret, hash) = ClientText.Make(lead);
+        await db.Database.SqlQuery<int>(FormattableStringFactory.Create(
+            $"select 1 as \"Value\" from {Schema}.levee_registered_client_admin_issue({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}})",
+            target.ScopeKey, target.Parent, id, clientId, hash, issuable.Value)).SingleAsync(ct);
+        return new IssuedClient(id, clientId, secret);
+    }
+
+    public async Task<bool> RevokeAsync(CredentialTarget target, Guid id, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        NamedCredential.Open(current, nameof(IRegisteredClients), "revoke a client", target, write: true);
+        return target.Holder is null && await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
+            $"select {Schema}.levee_registered_client_admin_revoke({{0}}, {{1}}, {{2}}) as \"Value\"", target.ScopeKey, target.Parent, id)).SingleAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<RegisteredClient>> ListAsync(CredentialTarget target, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        NamedCredential.Listing(NamedCredential.Open(current, nameof(IRegisteredClients), "list clients", target, write: false), RegisteredClientChecks.ListCached);
+        if (target.Holder is not null)
+        {
+            return [];
+        }
+        var rows = await db.Database.SqlQuery<ClientRow>(FormattableStringFactory.Create(
+            $"select id as \"Id\", client_id as \"ClientId\", access as \"Access\", issued_by as \"IssuedBy\", issued_at as \"IssuedAt\", "
+            + $"activated_at as \"ActivatedAt\", revoked_at as \"RevokedAt\", handed_over_at as \"HandedOverAt\" from {Schema}.levee_registered_client_admin_list({{0}}, {{1}})",
+            target.ScopeKey, target.Parent)).ToListAsync(ct);
+        return [.. rows.Select(r => new RegisteredClient(r.Id, r.ClientId, r.Access, r.IssuedBy, r.IssuedAt, r.ActivatedAt, r.RevokedAt) { HandedOverAt = r.HandedOverAt })];
+    }
+
     private OperationContext InScope(string what, bool write)
     {
         var context = AmbientOperation.Current is OperationContext running && ReferenceEquals(running, current.Context)

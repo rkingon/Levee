@@ -13,11 +13,12 @@ never edited: `LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests` rewrites i
 <!-- generated: modules -->
 | Package | Module | Schema | Host side | Oxbow jobs | Provides |
 |---|---|---|---|---|---|
-| `Levee.ApiAccess` | `api_access` | 2 | `Levee.ApiAccess.Host` | · | `IApiKeys`, `IRegisteredClients` |
+| `Levee.ApiAccess` | `api_access` | 3 | `Levee.ApiAccess.Host` | · | `IApiKeys`, `IRegisteredClients` |
 | `Levee.Events` | `events` | 1 | · | ✓ | · |
 | `Levee.Identity` | `identity` | 2 | `Levee.Identity.Host` | · | `IStaff` |
 | `Levee.Inbound` | `inbound` | 2 | `Levee.Inbound.Host` | ✓ | `IInboundDeliveries` |
-| `Levee.Invitations` | `invitations` | 2 | · | · | `IInvitations` |
+| `Levee.Invitations` | `invitations` | 3 | · | · | `IInvitations` |
+| `Levee.Organizations` | `organizations` | none | · | · | · |
 | `Levee.Plans` | `plans` | 1 | · | · | `IPlans` |
 | `Levee.Webhooks` | `webhooks` | 2 | · | ✓ | `IWebhooks` |
 <!-- end-generated -->

@@ -8,7 +8,8 @@ namespace Levee.EntityFrameworkCore;
 /// so a partition's operation learns only its own partition's members, one at a parent's level only its parent's, and a member
 /// only its own partitions and parents.
 /// </summary>
-internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperation current, LeveeOptions options, OperationCatalog catalog) : IMemberships
+internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperation current, LeveeOptions options, OperationCatalog catalog,
+    ComposedModules? composed = null) : IMemberships
     where TContext : DbContext
 {
     private string Schema => db.LeveeSchemaName();
@@ -78,8 +79,14 @@ internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperatio
         {
             throw new InvalidOperationException(MembershipChecks.FoundParentOutsidePlatform.Format(context.Descriptor.Name, parent, subject));
         }
+        var top = Top(context);
+        // Founding makes its subject the top role, as a grant of it would, so it holds to the same ceiling.
+        if (ParentAdministration.Beyond(context, catalog, options, top) is { } refused)
+        {
+            throw new OperationRefusedException(refused);
+        }
         await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
-            $"select {Schema}.levee_parent_membership_found({{0}}, {{1}}, {{2}}) as \"Value\"", parent, subject, Top(context))).SingleAsync(ct);
+            $"select {Schema}.levee_parent_membership_found({{0}}, {{1}}, {{2}}) as \"Value\"", parent, subject, top)).SingleAsync(ct);
     }
 
     public async Task<IReadOnlyList<PartitionMember>> ListAsync(string parent, CancellationToken ct)
@@ -122,6 +129,52 @@ internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperatio
             $"select {Schema}.levee_parent_membership_admin_revoke({{0}}, {{1}}, {{2}}) as \"Value\"", parent, subject, top)).SingleAsync(ct);
     }
 
+    public async Task<ParentsPage> ParentsAsync(string? after, int limit, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(limit, ParentsPage.Most);
+        var context = Running("list the parents");
+        if (!context.Scope.Platform)
+        {
+            throw new InvalidOperationException(MembershipChecks.DirectoryOutsidePlatform.Format(context.Descriptor.Name));
+        }
+        // A pending invitation expires with no write, and a partition moves under a parent by the app's, so no generation covers it.
+        context.ReadsBeyondEveryPartition();
+        var invitations = composed?.Provides<IInvitations>() == true;
+        var functions = LeveeSchema.ParentDirectoryFunctions(Schema).Concat(invitations ? LeveeSchema.InvitationDirectoryFunctions(Schema) : []).ToArray();
+        if (!await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
+            $"select bool_and(coalesce(has_function_privilege(to_regprocedure(f), 'execute'), false)) as \"Value\" from unnest({{0}}::text[]) f",
+            (object)functions)).SingleAsync(ct))
+        {
+            throw new InvalidOperationException(PostgresChecks.DirectoryNotInstalled.Format(context.Descriptor.Name, Schema));
+        }
+        // One statement, so one snapshot: an invitation accepted between two reads would list its parent twice or not at all. A
+        // key past the page's last says there's another page.
+        var sql = $$"""
+            with keys as (
+              select k.parent from {{Schema}}.levee_parent_directory_keys({0}, {1}) k
+            """ + (invitations ? $$"""
+
+              union select k.parent from {{Schema}}.levee_parent_invitation_directory_keys({0}, {1}) k
+            """ : "") + $$"""
+
+            ), page as (select k.parent from keys k order by k.parent limit {1})
+            select d.parent as "Parent", d.members as "Members", d.owners as "Owners", d.partitions as "Partitions",
+              {{(invitations ? "i.pending" : "null::integer")}} as "Pending"
+            from {{Schema}}.levee_parent_directory(array(select p.parent from page p), {2}) d
+            """ + (invitations ? $$"""
+
+            left join {{Schema}}.levee_parent_invitation_directory(array(select p.parent from page p)) i on i.parent = d.parent
+            """ : "") + """
+
+            order by d.parent
+            """;
+        var rows = await db.Database.SqlQuery<DirectoryRow>(FormattableStringFactory.Create(sql, after, limit + 1, Top(context))).ToListAsync(ct);
+        return new ParentsPage(
+            [.. rows.Take(limit).Select(r => new ParentListing(r.Parent, r.Members, r.Owners, r.Partitions) { PendingInvitations = r.Pending })],
+            rows.Count > limit ? rows[limit - 1].Parent : null);
+    }
+
     private static bool AtParent(OperationContext context) => context.Scope.Parent is not null;
 
     private OperationContext InPartition(string what, bool write)
@@ -148,6 +201,15 @@ internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperatio
         AmbientOperation.Current is OperationContext running && ReferenceEquals(running, current.Context)
             ? running
             : throw new InvalidOperationException(MembershipChecks.OutsideHandler.Format(what));
+
+    private sealed class DirectoryRow
+    {
+        public string Parent { get; init; } = "";
+        public int Members { get; init; }
+        public string[] Owners { get; init; } = [];
+        public int Partitions { get; init; }
+        public int? Pending { get; init; }
+    }
 
     private sealed class MineRow
     {

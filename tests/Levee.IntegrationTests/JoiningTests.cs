@@ -576,8 +576,8 @@ public sealed class JoiningTests(OwnPostgresFixture postgres) : IClassFixture<Ow
         await OwnerAsync(db.Owner, "revoke execute on function levee_parent_membership_mine() from app");
         var partitions = await PendingAsync();
 
-        Assert.Equal(2, await OwnerScalarAsync(db, "select version from levee_module where name = 'invitations'"));
-        Assert.StartsWith("Levee's module invitations in public's schema is version 1, and the package the app runs is version 2", older, StringComparison.Ordinal);
+        Assert.Equal(Levee.Invitations.InvitationsSchema.Version, await OwnerScalarAsync(db, "select version from levee_module where name = 'invitations'"));
+        Assert.StartsWith($"Levee's module invitations in public's schema is version 1, and the package the app runs is version {Levee.Invitations.InvitationsSchema.Version}", older, StringComparison.Ordinal);
         Assert.StartsWith("The runtime role isn't granted public.levee_invitation_standing(text[]) of Levee's module invitations", ungranted, StringComparison.Ordinal);
         Assert.Empty(started);
         Assert.Equal([$"{ScopeLevel.Parent}:{organization}", $"{ScopeLevel.Partition}:{Acme}"], both);

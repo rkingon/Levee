@@ -226,6 +226,20 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Validation)]
     public const string AccessUnknown = "access.unknown";
 
+    /// <summary>
+    /// A key or a client would get an access word of Levee's own operations' (under <c>levee.</c>), which no credential is issued,
+    /// whoever asks: nothing was issued.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string AccessReserved = "access.reserved";
+
+    /// <summary>
+    /// No receipt here that the caller may redeem: unknown, another's, redeemed, cancelled, lapsed, or its delegate's consent
+    /// withdrawn, alike. Nothing was made.
+    /// </summary>
+    [LeveeCode(ErrorKind.NotFound)]
+    public const string ReceiptUnavailable = "credential.receipt_unavailable";
+
     /// <summary>A write in a read-only unit of work: the contract or the handler is wrong.</summary>
     [LeveeCode(ErrorKind.Forbidden)]
     public const string UndeclaredWrite = "effects.undeclared";
@@ -494,7 +508,7 @@ public static class LeveeErrors
 
     public static IReadOnlySet<string> All { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
-        Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, HolderElsewhere, RoleRefused, LastOwner, Taken, Uninvited, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, StaffConnectionQueued, Cancelled, NotImplemented,
+        Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, HolderElsewhere, RoleRefused, LastOwner, Taken, Uninvited, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, AccessReserved, ReceiptUnavailable, StaffConnectionQueued, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
         ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderConsentRequired, ProviderConsentSuperseded, ProviderConsentUnknown, ProviderEndpointRefused, ProviderDestinationRefused, WebhookEventUnknown, JobDeadlinePassed, EffectInFlight, EffectMayHaveActed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundHandedElsewhere, InboundAttemptsSpent,
