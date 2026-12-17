@@ -197,6 +197,8 @@ public static partial class LeveeIdentityServiceCollectionExtensions
                     o.AddEventHandler(GuestsTooMany.Descriptor);
                 }
                 LeveeIntrospection.Compose(o, paths.Introspect[1..]);
+                o.AddEventHandler(IssuedGrant.Descriptor);
+                o.AddEventHandler(IssuedGrant.Verification);
                 // Revoking a session's refresh token ends the session: its authorization, and every refresh token under it.
                 o.AddEventHandler(EndSignInWithRefreshToken.Descriptor);
                 o.AddEventHandler(RevokeSessionWithRefreshToken.Descriptor);

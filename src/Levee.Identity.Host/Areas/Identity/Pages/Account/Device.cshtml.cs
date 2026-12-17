@@ -114,8 +114,8 @@ internal sealed class DeviceModel(UserManager<IdentityUser> users, SignInManager
     /// <summary>The code's device (its client id and the name it shows) and what it asked for, when the code is one OpenIddict has pending.</summary>
     private async Task<(string Id, string Name, IReadOnlyList<string> Scopes)?> PendingAsync()
     {
-        var code = await HttpContext.AuthenticateAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
-        if (code is not { Succeeded: true, Principal: { } principal } || principal.GetClaim(Claims.ClientId) is not { } id
+        // As the server validated the code, never as the app's claims transformation makes it: its scopes are what's issued.
+        if (IssuedGrant.Of(HttpContext) is not { } principal || principal.GetClaim(Claims.ClientId) is not { } id
             || await applications.FindByClientIdAsync(id) is not { } application)
         {
             return null;
