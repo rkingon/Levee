@@ -36,13 +36,16 @@ public sealed class InvitationsModuleTests
                 .AtStartAsync(null!, TestContext.Current.CancellationToken);
         }
 
-        var deliver = await ProblemsAsync(i => i.Deliver(invite => new UnrepeatableOp(invite.Address, invite.Partition)));
+        // A partition's delivered beside a parent's: the catalog serves the staff's invite to an organization.
+        var deliver = await ProblemsAsync(i => i.Deliver(invite => new UnrepeatableOp(invite.Address, invite.Partition))
+            .DeliverToParents(invite => new DeliveredOp(invite.Address, invite.Partition)));
         var toParents = await ProblemsAsync(i => i.DeliverToParents(invite => new UnrepeatableOp(invite.Address, invite.Partition)));
 
         Assert.Contains("UnrepeatableOp, named by LeveeOptions.Invitations' Deliver, is enqueued as a job", Assert.Single(deliver), StringComparison.Ordinal);
         Assert.Contains("Idempotency.None", Assert.Single(deliver), StringComparison.Ordinal);
         Assert.Contains("UnrepeatableOp, named by LeveeOptions.Invitations' DeliverToParents, is enqueued as a job", Assert.Single(toParents), StringComparison.Ordinal);
-        Assert.Empty(await ProblemsAsync(i => i.Deliver(invite => new DeliveredOp(invite.Address, invite.Partition))));
+        Assert.Empty(await ProblemsAsync(i => i.Deliver(invite => new DeliveredOp(invite.Address, invite.Partition))
+            .DeliverToParents(invite => new DeliveredOp(invite.Address, invite.Partition))));
         Assert.Empty(await ProblemsAsync(i => i.DeliverToParents(invite => new DeliveredOp(invite.Address, invite.Partition))));
     }
 
