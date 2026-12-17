@@ -75,6 +75,9 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("member", NoteLink link) when request.Input is GetNote shared && shared.Id == link.Note && request.Scope.Key == link.Tenant => null, // a share link, its one note
             ("platform-admin", Operator or Staff) when request.Scope.Platform => null, // the platform's staff, however they signed in
             ("platform-admin", StaffConnection) when request.Scope.Platform => null, // a client staff connected: the dispatcher holds it to the words they selected
+            // Levee's own administration, to the staff and the clients they connect: a read's word apart from a write's, and nothing but staff passes its gate.
+            ("levee.directory.read" or "levee.credentials.read" or "levee.jobs.read" or "levee.deliveries.read" or "levee.audit.read" or "levee.events.read", Staff or StaffConnection) => null,
+            ("levee.directory.write" or "levee.credentials.write" or "levee.jobs.write" or "levee.deliveries.write" or "levee.events.write", Staff or StaffConnection) => null,
             ("webhook", ConnectionUnderParent { Source: "texts" }) => null, // the database holds an organization's line to its own projects
             ("acme-events", ConnectionInScope { Source: "acme-events" or "acme-statements" or "acme-chat" or "acme-mail" or "acme-statuses" } c) when request.Scope.Key == c.Scope => null, // a tenant's connection, in its own scope
             ("acme-payments", ConnectionInScope { Source: "acme-payments" } c) when request.Scope.Partition == c.Scope => null, // a tenant's connection, in any of its modes
@@ -1383,7 +1386,11 @@ internal sealed class AdminInviteToOrganizationHandler(IInvitations invitations)
   system carry no such limit, and are held by the policy alone.
 - **A first owner with no account.** An organization with no member yet is invited its owner by address; the invitee signs in
   with it and accepts at the organization's level (`Joins = Join.Invited`), as any invitee does. `FoundParentAsync` stays the
-  founding of one whose owner has a subject already.
+  founding of one whose owner has a subject already, held to the same ceiling as a grant of the top role
+  (`access.beyond_issuer`, failing its operation).
+- **The directory.** `IMemberships.ParentsAsync(after, limit)`, from a platform operation, lists every organization with a
+  member, a project under it or a pending invitation, a page at a time by key. Levee ships these as staff-only operations of
+  its own too ([The platform's administration](admin.md)).
 - **The platform's alone.** Naming an organization from any other operation, or changing one from an operation declaring no write, is refused as a bug,
   with the fix. A change sent from inside another operation's handler is refused too: that handler's transaction may hold the
   organization's turn until it commits, so the change would wait on it forever; make it in the handler itself, which shares
