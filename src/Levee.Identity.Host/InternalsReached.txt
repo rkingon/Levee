@@ -53,6 +53,11 @@ Levee.CredentialLeadChecks
 Levee.CredentialLeadChecks.Undeclared
 Levee.CredentialLeads.All
 Levee.CredentialLeads.ThirdPartyClient
+Levee.CredentialMapping
+Levee.CredentialMapping.CredentialMapping(System.Collections.Generic.IReadOnlyList<Levee.ValidatedCredential>, int, System.Security.Claims.ClaimsPrincipal)
+Levee.CredentialMapping.Credentials
+Levee.CredentialMapping.None
+Levee.CredentialMapping.Succeeded
 Levee.CredentialOpeningsTold
 Levee.CredentialOpeningsTold.Tell(Levee.CredentialOpening)
 Levee.CredentialOpeningsTold.Time
@@ -118,6 +123,7 @@ Levee.IRegisteredClientStore.ActivateAsync(string, System.Threading.Cancellation
 Levee.IRegisteredClientStore.LiveAsync(System.Guid, System.Threading.CancellationToken)
 Levee.IRegisteredClientStore.ResolveAsync(string, System.Threading.CancellationToken)
 Levee.IRequestCredential
+Levee.IRequestCredential.MappingAsync()
 Levee.IRequestCredential.RefusedAsync()
 Levee.ISealedKeyRing
 Levee.ISealedKeyRing.Open(string[], byte[])
@@ -159,6 +165,10 @@ Levee.OnceSent.Failed
 Levee.OnceSent.Failed.Error
 Levee.OperationDescriptor.Cached
 Levee.ParentClientAdmitter.ParentClientAdmitter(string)
+Levee.RequestCredentials
+Levee.RequestCredentials.Add(Levee.ValidatedCredential)
+Levee.RequestCredentials.Of(System.Collections.Generic.IReadOnlyCollection<string>)
+Levee.RequestCredentials.RequestCredentials()
 Levee.RunTimeCheck
 Levee.RunTimeCheck.Format(params object[])
 Levee.RunTimeCheck.RunTimeCheck(string, string)
@@ -200,11 +210,7 @@ Levee.StaffConsent.Grant
 Levee.StaffConsent.Resource
 Levee.StaffConsent.StaffConsent(string, System.Guid, string, string)
 Levee.StaffDelegation
-Levee.StaffDelegation.Carry(System.Security.Claims.ClaimsPrincipal, System.Security.Claims.ClaimsPrincipal)
 Levee.StaffDelegation.Of(Levee.Principal)
-Levee.StaffDelegation.Token
-Levee.StaffDelegation.Token.Of(System.Security.Claims.ClaimsPrincipal)
-Levee.StaffDelegation.Validate(System.Security.Claims.ClaimsPrincipal, Levee.StaffDelegation.Token)
 Levee.StaffSignedIn
 Levee.StaffSignedIn.StaffSignedIn(string)
 Levee.StartChecks
@@ -228,6 +234,10 @@ Levee.StoredClient.Revoked
 Levee.StoredClient.Subject(string, bool)
 Levee.TransactionPools
 Levee.TransactionPools.Holds(System.Data.Common.DbDataSource, System.IServiceProvider, out string)
+Levee.ValidatedCredential
+Levee.ValidatedCredential.Access
+Levee.ValidatedCredential.Kind
+Levee.ValidatedCredential.ValidatedCredential(string, Levee.Caller, string, string, Levee.StaffConsent, System.Collections.Generic.IReadOnlySet<string>, Levee.IRecheckedCredential)
 Levee.VerifiedAddresses
 Levee.VerifiedAddresses.OfAsync(System.IServiceProvider, Levee.Principal, string, System.Threading.CancellationToken)
 Levee.WorkScope.PartitionSeparator

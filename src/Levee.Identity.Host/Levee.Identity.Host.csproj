@@ -32,5 +32,6 @@
     <!-- Each package that maps endpoints refuses an app's that answers what it does. -->
     <Compile Include="../Shared/RouteClashes.cs" Link="RouteClashes.cs" />
     <Compile Include="../Shared/OfferedSchemes.cs" Link="OfferedSchemes.cs" />
+    <Compile Include="../Shared/CredentialMappings.cs" Link="CredentialMappings.cs" />
   </ItemGroup>
 </Project>

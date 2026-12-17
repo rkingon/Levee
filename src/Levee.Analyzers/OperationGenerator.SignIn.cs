@@ -147,13 +147,17 @@ public sealed partial class OperationGenerator
             .AppendLine("        /// </summary>")
             .AppendLine("        public static global::Levee.Principal? Principal(global::System.Security.Claims.ClaimsPrincipal user)")
             .AppendLine("        {");
-        // A staff delegate's token's authentication result makes that delegate, of what was validated, or no one: never what its
-        // claims say since, whatever the Host's claims transformation made of them; one merged with another scheme's is no one.
+        // Staff and a staff delegate are made of the credential Levee's own authentication validated for the very result mapped,
+        // or are no one: never of claims, whatever the Host's claims transformation made of them.
+        var staffed = mapped.FirstOrDefault(m => Callers.First(c => c.Kind == m.Kind).Name == "Staff");
         var delegated = mapped.FirstOrDefault(m => Callers.First(c => c.Kind == m.Kind).Name == "StaffDelegate").Type;
+        var staff = staffed.Type is not { } staffType ? "null"
+            : staffed.Session ? $"static (s, sid) => sid is null ? null : new {staffType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}(Subject: s, SessionId: sid)"
+            : $"static (s, sid) => new {staffType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}(Subject: s)";
         source
-            .AppendLine($"            if (global::Levee.LeveeDelegation.Validated(user, {(delegated is null ? "null" : $"static (s, c, a) => new {delegated.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}(Subject: s, Client: c, Access: a)")}, out var delegated))")
+            .AppendLine($"            if (global::Levee.LeveeStaffCredential.Validated(user, {staff}, {(delegated is null ? "null" : $"static (s, c, a) => new {delegated.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}(Subject: s, Client: c, Access: a)")}, out var validated))")
             .AppendLine("            {")
-            .AppendLine("                return delegated;")
+            .AppendLine("                return validated;")
             .AppendLine("            }")
             .AppendLine("            if (user.Identity?.IsAuthenticated != true)")
             .AppendLine("            {")
@@ -170,7 +174,7 @@ public sealed partial class OperationGenerator
         {
             var caller = Callers.First(c => c.Kind == kind);
             // Made above, of what was validated: never of claims.
-            if (caller.Name == "StaffDelegate")
+            if (caller.Name is "Staff" or "StaffDelegate")
             {
                 continue;
             }

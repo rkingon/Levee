@@ -948,10 +948,6 @@ there to write it with.
 - `LeveeCredentialAttribute(System.Type! type) -> void`
 - `Type { get; } -> System.Type!`
 
-**`Levee.LeveeDelegation`**: Holds the generated mapping (`LeveeSignIn.Principal`) to what a token was validated as: the principal a staff delegate's token authenticated, as the Host's claims transformation left it, makes that delegate, from what was validated, whatever its claims say since. Called by that mapping alone; a call written by hand is refused at build (LEVEE020).
-
-- `static Validated(System.Security.Claims.ClaimsPrincipal! user, System.Func<string!, string!, System.Collections.Generic.IReadOnlySet<string!>!, Levee.Principal!>? make, out Levee.Principal? principal) -> bool`: Whether `user` carries a staff delegate's validated token. Where it's that token's authentication result, `principal` is the app's record `make` makes of what was validated (subject, client, access words), bound to its connection; null where the app marks no record for a staff delegate, its record doesn't hold what it was made of, or `user` merges that result with another's, which is no one.
-
 **`Levee.LeveeErrors`**: The codes Levee fails with itself. Any operation may fail with these, besides those it declares.
 
 - `const AccessBeyondIssuer = "access.beyond_issuer" -> string!`: A key would get an access word its issuer lacks (a member's role, a key's own access): nothing was issued.
@@ -1147,6 +1143,10 @@ there to write it with.
 - `LeveeSettingsAttribute(string! section, params string![]! secrets) -> void`
 - `Secrets { get; } -> System.Collections.Generic.IReadOnlyList<string!>!`
 - `Section { get; } -> string!`
+
+**`Levee.LeveeStaffCredential`**: Makes the generated mapping's (`LeveeSignIn.Principal`) staff and staff delegates of the credential Levee's own authentication validated for the very result being mapped, never of claims. Called by that mapping alone; a call written by hand is refused at build (LEVEE020).
+
+- `static Validated(System.Security.Claims.ClaimsPrincipal! user, System.Func<string!, string?, Levee.Principal?>? staff, System.Func<string!, string!, System.Collections.Generic.IReadOnlySet<string!>!, Levee.Principal!>? delegated, out Levee.Principal? principal) -> bool`: Whether the result `user` is mapped as is staff's or a staff delegate's: so where the request's authentication validated such a credential for it, or its claims name either kind. `principal` is the app's record made of that credential alone (`staff` of its subject and sign-in, `delegated` of its subject, client and words), a delegate bound to its connection; null where claims name one that no credential was validated as, where the result merges several schemes' or holds several credentials, or where the app marks no record of its kind.
 
 **`Levee.LeveeTakesAttribute`**: Generated: one per type of the assembly taking a port a module of Levee's own provides (`port`), by its name, for the composition root to refuse where it composes no module providing it (LEVEE235).
 

@@ -244,7 +244,8 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
             if (!refused && byCaller is not null)
             {
                 // The delegate a call runs as, asked with no tool's parameters: its request is tools/list, its user the same.
-                caller = await mcp.Principal!(new RequestContext<CallToolRequestParams>(request.Server, request.JsonRpcRequest, null!) { Services = request.Services });
+                caller = await (credential is null ? CredentialMapping.None : await credential.MappingAsync())
+                    .RunAsync(() => mcp.Principal!(new RequestContext<CallToolRequestParams>(request.Server, request.JsonRpcRequest, null!) { Services = request.Services }));
             }
         }
         catch (BlankSubjectException e)
@@ -304,13 +305,15 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
 
     private async Task<Func<string, JsonElement, CancellationToken, Task<Result<JsonElement>>>> InProcessAsync(RequestContext<CallToolRequestParams> request)
     {
-        var caller = request.Services?.GetService<IRequestCredential>() is { } credential && await credential.RefusedAsync()
+        var credential = request.Services?.GetService<IRequestCredential>();
+        var caller = credential is not null && await credential.RefusedAsync()
             ? null
-            : await mcp.Principal!(request);
+            // The app's delegate maps the request's user with what Levee's own authentication validated it as.
+            : await (credential is null ? CredentialMapping.None : await credential.MappingAsync()).RunAsync(() => mcp.Principal!(request));
         var dispatcher = request.Services?.GetRequiredService<Dispatcher>()
             ?? throw new InvalidOperationException("The MCP server has no services to find Levee's dispatcher in.");
         return (name, input, ct) => caller is null
-            ? Task.FromResult<Result<JsonElement>>(Error.Unauthenticated("Sign in first."))
+            ? Task.FromResult<Result<JsonElement>>(Error.Unauthenticated(LeveeStaffCredential.Refused(request.User) ?? "Sign in first."))
             : dispatcher.SendFromClientAsync(Entry.Mcp, name, input, caller, ct);
     }
 

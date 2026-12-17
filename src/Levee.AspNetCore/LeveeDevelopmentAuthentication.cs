@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -30,6 +31,9 @@ public static class LeveeDevelopmentAuthentication
     {
         ArgumentNullException.ThrowIfNull(authentication);
         authentication.Services.AddHostedService<OnlyInDevelopment>();
+        // MCP, which has no HTTP of its own, maps the request's caller as /ops does.
+        authentication.Services.AddHttpContextAccessor();
+        authentication.Services.TryAddScoped<IRequestCredential, HttpRequestCredential>();
         authentication.Services.PostConfigure<AuthenticationOptions>(o => o.DefaultScheme ??= Scheme);
         return authentication.AddScheme<AuthenticationSchemeOptions, DevelopmentHandler>(Scheme, null);
     }
@@ -50,6 +54,14 @@ public static class LeveeDevelopmentAuthentication
             }
             // The first value is who signed in, as the sign-in's form asks it first.
             var user = new ClaimsPrincipal(new ClaimsIdentity(values.Select(v => new Claim(v.Key, v.Value)), Scheme.Name, values[0].Key, "role"));
+            // Development's staff, as the identity provider's validation keeps a staff token's: the mapping makes staff of this alone.
+            if (values.Where(v => v.Key == LeveeClaims.Caller).Select(v => v.Value).ToList() is [var caller] && caller == LeveeClaims.Of(Caller.Staff)
+                && values.Where(v => v.Key == LeveeClaims.Subject).Select(v => v.Value).ToList() is [{ Length: > 0 } subject])
+            {
+                CredentialMappings.Of(Context).Add(new(Scheme.Name, Caller.Staff, subject,
+                    values.Where(v => v.Key == LeveeClaims.SessionId).Select(v => v.Value).SingleOrDefault(), null,
+                    System.Collections.Frozen.FrozenSet<string>.Empty, null));
+            }
             return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(user, Scheme.Name)));
         }
     }

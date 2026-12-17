@@ -162,6 +162,9 @@ internal sealed record BearerScheme(string Scheme, Func<IServiceProvider, IReadO
 internal interface IRequestCredential
 {
     Task<bool> RefusedAsync();
+
+    /// <summary>The credentials of the request's authenticated user, which the projection's delegate maps.</summary>
+    Task<CredentialMapping> MappingAsync();
 }
 
 /// <summary>

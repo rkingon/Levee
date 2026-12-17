@@ -112,7 +112,7 @@ public sealed class SignInRuleTests
     [InlineData("public override SubjectKind Kind => SubjectKind.Operator;")]
     [InlineData("public override SubjectKind Kind { get => SubjectKind.Operator; }")]
     [InlineData("public override SubjectKind Kind { get { return SubjectKind.Operator; } }")]
-    public async Task Staff_and_a_session_id_are_mapped_from_the_token(string kind)
+    public async Task A_session_id_is_mapped_from_the_token_and_staff_of_the_credential_validated_for_it(string kind)
     {
         var output = await Compile("Composition", $$"""
             [SignedIn(Caller.Person)] public sealed record Member(string Subject, string SessionId) : Principal(Subject), IMemberPrincipal;
@@ -126,13 +126,15 @@ public sealed class SignInRuleTests
         // A record that takes the session id is made only from a token that carries one.
         Assert.Contains("\"person\" when !user.HasClaim(c => c.Type == \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && !user.HasClaim(c => c.Type == \"levee_client\") && !user.HasClaim(c => c.Type == \"levee_access\") && !user.HasClaim(c => c.Type == \"levee_holder\") && Single(user, \"sid\") is { } session => new global::App.Member(Subject: subject, SessionId: session),", mapping, StringComparison.Ordinal);
         Assert.Contains("\"guest\" when scope == subject && !Several(user, \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && !user.HasClaim(c => c.Type == \"levee_client\") && !user.HasClaim(c => c.Type == \"levee_access\") && !user.HasClaim(c => c.Type == \"levee_holder\") && Single(user, \"sid\") is { } session => new global::App.Visitor(Subject: subject, ScopeKey: scope, SessionId: session),", mapping, StringComparison.Ordinal);
-        Assert.Contains("\"staff\" when !user.HasClaim(c => c.Type == \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && !user.HasClaim(c => c.Type == \"levee_client\") && !user.HasClaim(c => c.Type == \"levee_access\") && !user.HasClaim(c => c.Type == \"levee_holder\") => new global::App.Operator(Subject: subject),", mapping, StringComparison.Ordinal);
+        // Staff are made of the credential validated for the result alone, its sign-in included where the record takes one, never of claims.
+        Assert.Contains("global::Levee.LeveeStaffCredential.Validated(user, static (s, sid) => new global::App.Operator(Subject: s), null, out var validated)", mapping, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"staff\" when", mapping, StringComparison.Ordinal);
         // Beside staff, a delegate is mapped as before: no session id, its session the member's consent.
         Assert.Contains("\"delegate\" when scope is not null && !Several(user, \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && Single(user, \"levee_client\") is { } client && Access(user) is { } access && !user.HasClaim(c => c.Type == \"levee_holder\") => new global::App.Connector(Subject: subject, ScopeKey: scope, Client: client, Access: access),", mapping, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task A_staff_delegate_is_made_of_what_its_requests_token_was_validated_as_and_never_of_claims()
+    public async Task Staff_and_a_staff_delegate_are_made_of_what_their_requests_credential_was_validated_as_and_never_of_claims()
     {
         var output = await Compile("Composition", """
             [SignedIn(Caller.Person)] public sealed record Member(string Subject) : Principal(Subject), IMemberPrincipal;
@@ -144,14 +146,14 @@ public sealed class SignInRuleTests
 
         Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal) || e.Id is "LEVEE044" or "LEVEE020");
         var mapping = Assert.Single(output.Compilation.SyntaxTrees, t => t.FilePath.EndsWith("Levee.SignIn.g.cs", StringComparison.Ordinal)).ToString();
-        // First, whatever the claims say: a request whose token was validated as a staff delegate's is that delegate, of what was validated.
-        Assert.Contains("if (global::Levee.LeveeDelegation.Validated(user, static (s, c, a) => new global::App.StaffConnection(Subject: s, Client: c, Access: a), out var delegated))", mapping, StringComparison.Ordinal);
-        Assert.True(mapping.IndexOf("LeveeDelegation.Validated", StringComparison.Ordinal) < mapping.IndexOf("IsAuthenticated", StringComparison.Ordinal));
+        // First, whatever the claims say: a result whose credential was validated as a staff delegate's is that delegate, of what was validated.
+        Assert.Contains("if (global::Levee.LeveeStaffCredential.Validated(user, null, static (s, c, a) => new global::App.StaffConnection(Subject: s, Client: c, Access: a), out var validated))", mapping, StringComparison.Ordinal);
+        Assert.True(mapping.IndexOf("LeveeStaffCredential.Validated", StringComparison.Ordinal) < mapping.IndexOf("IsAuthenticated", StringComparison.Ordinal));
         // Never of claims: no claim names a staff delegate into being.
         Assert.DoesNotContain("\"staff_delegate\"", mapping, StringComparison.Ordinal);
         // An app that marks no record for one makes no one of such a request.
         var unmarked = Assert.Single(none.Compilation.SyntaxTrees, t => t.FilePath.EndsWith("Levee.SignIn.g.cs", StringComparison.Ordinal)).ToString();
-        Assert.Contains("if (global::Levee.LeveeDelegation.Validated(user, null, out var delegated))", unmarked, StringComparison.Ordinal);
+        Assert.Contains("if (global::Levee.LeveeStaffCredential.Validated(user, null, null, out var validated))", unmarked, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -160,11 +162,11 @@ public sealed class SignInRuleTests
         var output = await Compile("Host", """
             public static class Mapping
             {
-                public static Principal? Of(System.Security.Claims.ClaimsPrincipal user) => LeveeDelegation.Validated(user, null, out var made) ? made : null;
+                public static Principal? Of(System.Security.Claims.ClaimsPrincipal user) => LeveeStaffCredential.Validated(user, null, null, out var made) ? made : null;
             }
             """);
 
-        Assert.Contains(output.Errors, e => e.Id == "LEVEE020" && e.GetMessage(CultureInfo.InvariantCulture).StartsWith("LeveeDelegation.Validated builds part of the catalog", StringComparison.Ordinal));
+        Assert.Contains(output.Errors, e => e.Id == "LEVEE020" && e.GetMessage(CultureInfo.InvariantCulture).StartsWith("LeveeStaffCredential.Validated builds part of the catalog", StringComparison.Ordinal));
     }
 
     [Fact]

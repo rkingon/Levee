@@ -77,6 +77,8 @@ internal sealed record Grant(string Operation);
 internal sealed record PresentedCredential(bool Refused) : IRequestCredential
 {
     public Task<bool> RefusedAsync() => Task.FromResult(Refused);
+
+    public Task<CredentialMapping> MappingAsync() => Task.FromResult(CredentialMapping.None);
 }
 
 /// <summary>tools/list over a real MCP session: what the caller's grants list, and nothing a listing could leak to another.</summary>

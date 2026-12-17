@@ -1719,6 +1719,12 @@ AddLeveeSchemeSecrets reads the secret from ….…, which isn't [Secret]: a cli
 A guest's merge 0.14 decided isn't finished (…), and this release finishes none, so the upgrade stops before anything is migrated. Fix: run 0.14 until its sweep has finished them (select subject, member, decided_at from identity.levee_guests where member is not null and promoted_at is null and deleted_at is null returns none), then deploy again; one 0.14 logged at Error as too old to send is an operator's to settle under 0.14 first.
 ```
 
+### Unvalidated
+
+```text wrap
+The request's claims name staff or a staff delegate, which only a credential Levee's own authentication validated makes: a token of Levee.Identity's (or Development's, AddLeveeDevelopment()), mapped by one of Levee's entry points (/ops, MapLeveeApi, MCP, MapLeveeConsent). Fix: authenticate staff with Levee.Identity's tokens and map the caller where Levee maps it, app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)), never of claims a scheme of the app's own makes, nor LeveeSignIn.Principal called in a route of the app's own.
+```
+
 ## Subscriptions
 
 ### From read

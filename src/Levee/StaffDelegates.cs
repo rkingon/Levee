@@ -19,142 +19,165 @@ public interface IStaffDelegatePrincipal : IAccessLimitedPrincipal
 }
 
 /// <summary>
-/// Holds the generated mapping (<c>LeveeSignIn.Principal</c>) to what a token was validated as: the principal a staff
-/// delegate's token authenticated, as the Host's claims transformation left it, makes that delegate, from what was validated,
-/// whatever its claims say since. Called by that mapping alone; a call written by hand is refused at build (LEVEE020).
+/// Makes the generated mapping's (<c>LeveeSignIn.Principal</c>) staff and staff delegates of the credential Levee's own
+/// authentication validated for the very result being mapped, never of claims. Called by that mapping alone; a call written
+/// by hand is refused at build (LEVEE020).
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
-public static class LeveeDelegation
+public static class LeveeStaffCredential
 {
     /// <summary>
-    /// Whether <paramref name="user"/> carries a staff delegate's validated token. Where it's that token's authentication
-    /// result, <paramref name="principal"/> is the app's record <paramref name="make"/> makes of what was validated (subject,
-    /// client, access words), bound to its connection; null where the app marks no record for a staff delegate, its record
-    /// doesn't hold what it was made of, or <paramref name="user"/> merges that result with another's, which is no one.
+    /// Whether the result <paramref name="user"/> is mapped as is staff's or a staff delegate's: so where the request's
+    /// authentication validated such a credential for it, or its claims name either kind. <paramref name="principal"/> is the
+    /// app's record made of that credential alone (<paramref name="staff"/> of its subject and sign-in,
+    /// <paramref name="delegated"/> of its subject, client and words), a delegate bound to its connection; null where claims
+    /// name one that no credential was validated as, where the result merges several schemes' or holds several credentials,
+    /// or where the app marks no record of its kind.
     /// </summary>
-    public static bool Validated(ClaimsPrincipal user, Func<string, string, IReadOnlySet<string>, Principal>? make, out Principal? principal)
+    public static bool Validated(ClaimsPrincipal user, Func<string, string?, Principal?>? staff, Func<string, string, IReadOnlySet<string>, Principal>? delegated,
+        out Principal? principal)
     {
         ArgumentNullException.ThrowIfNull(user);
         principal = null;
-        var (carried, taken) = StaffDelegation.Evidence(user);
-        if (carried == StaffDelegation.Carried.None)
+        var current = CredentialMapping.Current;
+        var mapped = current is not null && current.Maps(user) ? current.Credentials : [];
+        if (mapped.Count == 0)
         {
-            return false;
+            return user.FindAll(LeveeClaims.Caller).Any(c => c.Value == LeveeClaims.Of(Caller.Staff) || c.Value == LeveeClaims.Of(Caller.StaffDelegate));
         }
-        if (taken is not null && make?.Invoke(taken.Subject, taken.Connection.Client, taken.Access) is IStaffDelegatePrincipal held and Principal made
-            && made.Subject == taken.Subject && held.Client == taken.Connection.Client && held.Access.SetEquals(taken.Access))
+        if (mapped.Count > 1 || current!.Succeeded > 1)
         {
-            StaffDelegation.Keep(made, taken.Connection);
+            return true;
+        }
+        var credential = mapped[0];
+        if (credential.Kind == Caller.Staff)
+        {
+            principal = staff?.Invoke(credential.Subject, credential.Session) is { } made && made.Subject == credential.Subject && made is not IAccessLimitedPrincipal
+                ? made : null;
+        }
+        else if (credential.Connection is { } connection && delegated?.Invoke(credential.Subject, connection.Client, credential.Access) is IStaffDelegatePrincipal held
+            and Principal made && made.Subject == credential.Subject && held.Client == connection.Client && held.Access.SetEquals(credential.Access))
+        {
+            StaffDelegation.Keep(made, connection, credential.Recheck);
             principal = made;
         }
         return true;
     }
+
+    /// <summary>Why <paramref name="user"/>, refused, is no one, where its claims name staff or a staff delegate; null otherwise.</summary>
+    internal static string? Refused(ClaimsPrincipal? user) =>
+        user?.FindAll(LeveeClaims.Caller).Any(c => c.Value == LeveeClaims.Of(Caller.Staff) || c.Value == LeveeClaims.Of(Caller.StaffDelegate)) == true
+            ? StaffCredentialChecks.Unvalidated.Format()
+            : null;
+}
+
+internal static class StaffCredentialChecks
+{
+    public static readonly RunTimeCheck Unvalidated = new("Sign-in",
+        "The request's claims name staff or a staff delegate, which only a credential Levee's own authentication validated makes: a token of "
+        + "Levee.Identity's (or Development's, AddLeveeDevelopment()), mapped by one of Levee's entry points (/ops, MapLeveeApi, MCP, MapLeveeConsent). "
+        + "Fix: authenticate staff with Levee.Identity's tokens and map the caller where Levee maps it, app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)), "
+        + "never of claims a scheme of the app's own makes, nor LeveeSignIn.Principal called in a route of the app's own.");
 }
 
 /// <summary>
 /// A staff delegate's connection, as its token was validated: the consent the staff gave the client, the platform's staff
 /// grant they signed in under, the resource the token is for, and the client. Never the app's to make: bound to the principal
-/// the generated mapping made, or to a job restored from one.
+/// the generated mapping made of a validated credential.
 /// </summary>
 internal sealed record StaffConsent(string Consent, Guid Grant, string Resource, string Client);
 
+/// <summary>
+/// What Levee's own authentication of a request validated as staff's or a staff delegate's, as it validated it, before any
+/// claims transformation of the Host's: the scheme that authenticated it, its kind, subject and sign-in, a delegate's
+/// connection and words, and what a stream it opens asks again.
+/// </summary>
+internal sealed record ValidatedCredential(string Scheme, Caller Kind, string Subject, string? Session, StaffConsent? Connection,
+    IReadOnlySet<string> Access, IRecheckedCredential? Recheck);
+
+/// <summary>
+/// The staff and staff delegates' credentials a request's authentication validated, by the scheme that validated each: a
+/// feature of that request alone, so nothing of one request's authentication is read by another's.
+/// </summary>
+internal sealed class RequestCredentials
+{
+    private readonly Lock _gate = new();
+    private readonly List<ValidatedCredential> _validated = [];
+
+    public void Add(ValidatedCredential credential)
+    {
+        lock (_gate)
+        {
+            _validated.RemoveAll(c => c.Scheme == credential.Scheme);
+            _validated.Add(credential);
+        }
+    }
+
+    /// <summary>Those of the results of <paramref name="schemes"/>, the schemes whose results the mapped principal is.</summary>
+    public IReadOnlyList<ValidatedCredential> Of(IReadOnlyCollection<string> schemes)
+    {
+        lock (_gate)
+        {
+            return [.. _validated.Where(c => schemes.Contains(c.Scheme))];
+        }
+    }
+}
+
+/// <summary>
+/// The credentials of the authentication result Levee's entry point maps (a request's default, a policy's merge of several,
+/// a route's session read by its own scheme), and how many schemes' results succeeded into it: current only while that entry
+/// point runs the app's mapping, never as an ambient lookup of the request.
+/// </summary>
+internal sealed record CredentialMapping(IReadOnlyList<ValidatedCredential> Credentials, int Succeeded, ClaimsPrincipal? Result)
+{
+    private static readonly AsyncLocal<CredentialMapping?> Mapped = new();
+
+    public static CredentialMapping None { get; } = new([], 0, null);
+
+    /// <summary>
+    /// Whether <paramref name="user"/> is the result this is of, or holds only its identities: a principal the app's mapping
+    /// reads of anything else (another scheme's result its route read) is that one's, which no credential here is.
+    /// </summary>
+    public bool Maps(ClaimsPrincipal user) =>
+        Result is { } result && (ReferenceEquals(user, result) || user.Identities.Any() && user.Identities.All(i => result.Identities.Any(r => ReferenceEquals(r, i))));
+
+    /// <summary>The mapping a Levee entry point is running now; none outside one.</summary>
+    public static CredentialMapping? Current => Mapped.Value;
+
+    /// <summary>Runs <paramref name="map"/>, the app's mapping of this result, with this current.</summary>
+    public async ValueTask<T> RunAsync<T>(Func<ValueTask<T>> map)
+    {
+        var before = Mapped.Value;
+        Mapped.Value = this;
+        try
+        {
+            return await map();
+        }
+        finally
+        {
+            Mapped.Value = before;
+        }
+    }
+}
+
 internal static class StaffDelegation
 {
-    /// <summary>The token's claim naming the platform's staff grant it was issued under.</summary>
-    public const string GrantClaim = "levee_staff";
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Principal, Bound> Kept = [];
 
-    /// <summary>OpenIddict's claim naming the authorization (the consent) a token was issued under.</summary>
-    public const string ConsentClaim = "oi_au_id";
+    /// <summary>A delegate's record as Levee made it of a validated credential: its connection, and what a stream it opens asks again.</summary>
+    internal sealed record Bound(StaffConsent Connection, IRecheckedCredential? Recheck);
 
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Principal, StaffConsent> Kept = [];
-
-    /// <summary>What a token validation took of a staff delegate's token: its connection, its subject and its words, as they were then.</summary>
-    internal sealed record Token(StaffConsent Connection, string Subject, IReadOnlySet<string> Access)
-    {
-        /// <summary>What <paramref name="user"/>, a staff delegate's token's claims just validated, carries; null for any other token's.</summary>
-        public static Token? Of(ClaimsPrincipal user) =>
-            Read(user) is { } connection && Single(user, LeveeClaims.Subject) is { } subject
-                ? new(connection, subject, System.Collections.Frozen.FrozenSet.ToFrozenSet(user.FindAll(LeveeClaims.Access).Select(c => c.Value), StringComparer.Ordinal))
-                : null;
-    }
-
-    /// <summary>What a principal carries of a staff delegate's validated token.</summary>
-    internal enum Carried
-    {
-        /// <summary>Nothing: its claims are all it is.</summary>
-        None,
-
-        /// <summary>It's the authentication result of such a token, as validated or as the Host's claims transformation left it.</summary>
-        Result,
-
-        /// <summary>It holds an identity of such a result beside others, merged by a policy of several schemes: no one's.</summary>
-        Merged,
-    }
-
-    // Keyed by the authentication result itself, never by the request: the request may hold another scheme's result too (a
-    // route reading its session's cookie beside the bearer default), which is mapped of its own claims.
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ClaimsPrincipal, Token> Results = [];
-
-    // Each identity of such a result, so a principal merging one with another scheme's is told apart from either.
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ClaimsIdentity, Token> Identities = [];
-
-    /// <summary>Marks <paramref name="validated"/>, the principal a staff delegate's token was just validated as, with what it took.</summary>
-    public static void Validate(ClaimsPrincipal validated, Token token)
-    {
-        Results.AddOrUpdate(validated, token);
-        foreach (var identity in validated.Identities)
-        {
-            Identities.AddOrUpdate(identity, token);
-        }
-    }
-
-    /// <summary>
-    /// Carries what <paramref name="from"/> was validated as to <paramref name="to"/>, the principal the Host's claims transformation
-    /// made of it, whether changed in place, copied or made anew.
-    /// </summary>
-    public static void Carry(ClaimsPrincipal from, ClaimsPrincipal to)
-    {
-        if (Evidence(from) is (Carried.Result, { } token))
-        {
-            Validate(to, token);
-        }
-    }
-
-    /// <summary>
-    /// What <paramref name="user"/> carries: a result, the principal marked as validated or one of that result's identities
-    /// alone (the same identities wrapped anew); merged, one of them beside an identity of anything else.
-    /// </summary>
-    public static (Carried Carried, Token? Token) Evidence(ClaimsPrincipal user)
-    {
-        if (Results.TryGetValue(user, out var result))
-        {
-            return (Carried.Result, result);
-        }
-        var marked = user.Identities.Select(i => Identities.TryGetValue(i, out var token) ? token : null).ToList();
-        return marked.All(t => t is null) ? (Carried.None, null)
-            : marked.Distinct().Count() == 1 ? (Carried.Result, marked[0])
-            : (Carried.Merged, null);
-    }
-
-    public static void Keep(Principal principal, StaffConsent connection) => Kept.AddOrUpdate(principal, connection);
+    public static void Keep(Principal principal, StaffConsent connection, IRecheckedCredential? recheck = null) => Kept.AddOrUpdate(principal, new(connection, recheck));
 
     /// <summary>The connection <paramref name="principal"/> was bound to; null for any principal that isn't a bound staff delegate's.</summary>
-    public static StaffConsent? Of(Principal principal) => Kept.TryGetValue(principal, out var connection) ? connection : null;
+    public static StaffConsent? Of(Principal principal) => Kept.TryGetValue(principal, out var bound) ? bound.Connection : null;
 
-    /// <summary>The connection a staff delegate's token carries, each claim once and well formed; null otherwise.</summary>
-    public static StaffConsent? Read(ClaimsPrincipal user) =>
-        Single(user, LeveeClaims.Caller) == LeveeClaims.Of(Caller.StaffDelegate)
-        && Single(user, ConsentClaim) is { } consent && Guid.TryParse(Single(user, GrantClaim), out var grant)
-        && Single(user, "aud") is { } resource && Single(user, LeveeClaims.Client) is { } client
-            ? new(consent, grant, resource, client)
-            : null;
+    /// <summary>What a stream <paramref name="principal"/>, a bound staff delegate, opens asks again as it runs; null for any other.</summary>
+    public static IRecheckedCredential? RecheckOf(Principal principal) => Kept.TryGetValue(principal, out var bound) ? bound.Recheck : null;
 
     /// <summary>The third-party client that acts for <paramref name="principal"/>: a member's delegate's, or a staff delegate's connection's.</summary>
     public static string? ClientOf(Principal principal) =>
         (principal as IDelegatePrincipal)?.Client ?? (principal as IStaffDelegatePrincipal)?.Client ?? Of(principal)?.Client;
-
-    private static string? Single(ClaimsPrincipal user, string type) =>
-        user.FindAll(type).Take(2).ToList() is [{ Value: { Length: > 0 } value }] && !string.IsNullOrWhiteSpace(value) ? value : null;
 }
 
 /// <summary>
