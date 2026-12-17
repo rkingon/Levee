@@ -25,9 +25,10 @@ public sealed class EventsDatabase : IAsyncLifetime
             Image = Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine",
             Shared = true,
             Sql = SampleSchema.Sql,
-            // The modules of Levee's own the Sample composes, as its owner's deploy step installs them: the events module's
-            // among them, so the drains' role is made and granted too.
+            // The modules of Levee's own the Sample composes, as its owner's deploy step installs them, the events module's
+            // among them; its drain reads on a connection string of its own, so its role is named and granted by hand.
             Modules = LeveeComposition.Modules,
+            DrainRole = "drain",
             Jobs = true,
         });
 

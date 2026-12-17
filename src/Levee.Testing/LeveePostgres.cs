@@ -80,18 +80,19 @@ public sealed record LeveePostgresOptions
     public string? Grants { get; init; }
 
     /// <summary>
-    /// The drains' role, a role of its own granted <c>LeveeSchema.DrainGrants</c>, whose connection string is
-    /// <see cref="LeveePostgres.Drain"/> and whose login (<c>Postgres:Logins:drain</c>) is in <see cref="LeveePostgres.Settings"/>.
-    /// Unset, it's <c>drain</c> where <see cref="Modules"/> holds one a drain reads (Levee.Events), as the owner's deploy makes
-    /// and grants it, and none otherwise. Made with the other roles before <see cref="Migrate"/>, so a migration may name it;
-    /// granted after Levee's grants.
+    /// A drain's role granted by hand (<c>LeveeSchema.DrainGrants</c>), for a drain kept on a connection string of its own:
+    /// its connection string is <see cref="LeveePostgres.Drain"/> and its login (<c>Postgres:Logins:drain</c>) is in
+    /// <see cref="LeveePostgres.Settings"/>. Made with the other roles before <see cref="Migrate"/>, so a migration may name it;
+    /// granted after Levee's grants. Unset, there is none: a drain the app declares is made and granted from <see cref="Plan"/>,
+    /// never from the modules it composes. Ignored with <see cref="Plan"/>.
     /// </summary>
     public string? DrainRole { get; init; }
 
     /// <summary>
     /// What the app's owner grants, read from the registration its Hosts compose with (<c>LeveeOwnerPlan.Of(services)</c> after
     /// the Composition's <c>services.Add&lt;YourApp&gt;(configuration, environment)</c>): each drain's login made a role of that name and granted as the Tool grants it
-    /// (<c>LeveeSchema.Drains</c>), in place of <see cref="DrainRole"/>'s, its login in <see cref="LeveePostgres.Settings"/>.
+    /// (<c>LeveeSchema.Drains</c>), in place of <see cref="DrainRole"/>'s, its login in <see cref="LeveePostgres.Settings"/>; none
+    /// where the app declares no drain.
     /// </summary>
     public LeveeOwnerPlan? Plan { get; init; }
 }
@@ -154,7 +155,10 @@ public sealed class LeveePostgres : IAsyncDisposable
     /// </summary>
     public string? Jobs { get; }
 
-    /// <summary>The drains' connection string, as <see cref="LeveePostgresOptions.DrainRole"/>; null without that role.</summary>
+    /// <summary>
+    /// The drains' connection string, as <see cref="LeveePostgresOptions.DrainRole"/> or the first drain's role of
+    /// <see cref="LeveePostgresOptions.Plan"/>; null without either.
+    /// </summary>
     public string? Drain { get; }
 
     public static async Task<LeveePostgres> StartAsync(LeveePostgresOptions? options = null, CancellationToken ct = default)
@@ -166,7 +170,7 @@ public sealed class LeveePostgres : IAsyncDisposable
         }
         var planned = options.Plan?.DrainLogins ?? [];
         var drainRole = options.Plan is not null ? (planned.Count > 0 ? planned[0] : null)
-            : options.DrainRole ?? (ModuleSchema.DrainsRead(options.Modules, options.Schema) ? "drain" : null);
+            : options.DrainRole;
         if (drainRole is not null && (drainRole == options.Role || (options.Jobs && drainRole == options.JobsRole)))
         {
             throw new InvalidOperationException(TestingChecks.DrainRoleTaken.Format(drainRole, drainRole == options.Role ? nameof(options.Role) : nameof(options.JobsRole)));

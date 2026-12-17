@@ -16,6 +16,12 @@ and doesn't start without it, nor where the drain's login is unset or its role c
 Tool's step (`LeveeSchema.Roles(..., drain)`, `DrainGrants` after Levee's grants) and the fixture's option. The docs' Tool
 makes and grants the role where the Hosts name the login.
 
+Since 0.18.0 the fixture makes the drains the app declares (`LeveePostgresOptions.Plan`, `LeveeOwnerPlan`'s drain
+logins, granted by `LeveeSchema.Drains` as the Tool grants them), or the role `DrainRole` names by hand, and none from the
+modules it composes: what its schema declares for a drain's role says a drain may read, not that the app has one, and
+`dotnet levee dev` and the Tool stopped reading it so ([a module composed by its
+references](a-module-composed-by-its-references.md)). Each refusal names `Plan`.
+
 Not taken:
 - **`LeveeSchema.Modules(...)` granting the drains' role:** the module can't name it ([a module from a
   package](a-module-from-a-package.md)), and run there, before Levee's grants, `DrainGrants` couldn't refuse the runtime

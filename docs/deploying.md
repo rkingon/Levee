@@ -267,6 +267,12 @@ start until the database holds it at its package's version, naming the fix. In o
      Its first run reads the drains an earlier release granted; a role no drain names any longer loses what a drain's
      grants gave it, and a login merely in the settings grants nothing. An app with no Composition, or a drain kept on a
      connection string or a data source of its own, keeps its drain's grants by hand.
+   - **A pipeline test's database makes the drains the app declares, no longer the modules it composes.**
+     `LeveePostgres.StartAsync` made a `drain` role wherever `Modules` held Levee.Events; now a fixture whose Host
+     declares a drain sets `Plan = LeveeOwnerPlan.Of(registered)` beside `Modules`, `registered` the Composition's
+     registration on a collection of its own as the Tool calls it, and one whose drain reads on
+     `d.ConnectionString = postgres.Drain` sets `DrainRole = "drain"`. A Host given neither doesn't start, naming
+     `LeveePostgresOptions.Plan` ([What the database holds](testing.md#what-the-database-holds)).
    - **An operation or access word beginning `levee.` is Levee's** (LEVEE261): an app's operation named `levee.…` or
      `levee_…`, or declared with a word `levee.…`, fails the build. Rename it for the app's own area, minding its old
      name's clients (`dotnet levee diff`). No key or client is issued a `levee.` word either (`access.reserved`, and

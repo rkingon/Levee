@@ -19,17 +19,21 @@ internal static class DrainChecks
 
     public static readonly StartupCheck NoConnection = new(Area,
         "The drain {0} has no connection to the database, so it can't read the audit. Fix: name its login, d.Login = \"drain\" (Postgres:Logins:drain), "
-        + "a role of its own the Tool grants as the drain's, LeveeSchema.Drains(<YourDrainRoles>), the roles of LeveeOwnerPlan.Of(<YourRegisteredServices>).DrainLogins.");
+        + "a role of its own the Tool grants as the drain's, " + Granted + "; " + Fixture + ".");
 
-    private const string Fixture = "in a pipeline test, LeveePostgresOptions.Modules = LeveeComposition.Modules makes the drains' role and grants it, "
-        + "its login (Postgres:Logins:drain) in the LeveePostgres.Settings the fixture copies into the Host";
+    private const string Fixture = "in a pipeline test, LeveePostgresOptions.Plan = LeveeOwnerPlan.Of(<YourRegisteredServices>) makes and grants each "
+        + "drain's role the app declares, as the Tool does (LeveePostgresOptions.DrainRole for a drain kept on a connection string), its login "
+        + "(Postgres:Logins:drain) in the LeveePostgres.Settings the fixture copies into the Host";
+
+    private const string Granted = "LeveeSchema.Drains(<YourDrainRoles>), the roles of LeveeOwnerPlan.Of(<YourRegisteredServices>).DrainLogins";
 
     public static readonly StartupCheck Ungranted = new(Area,
         "The drain {0} connects as {1}, which lacks what the drains' grants give it ({2}), so it couldn't place its cursor or read every scope's audit. "
         + "Its role's name is the app's, so its grants are the owner's deploy step, after Levee's grants: no module's install makes them. "
-        + "Fix: in the Tool, make the role with the app's, LeveeSchema.Roles(<yourAppRole>, ..., \"{1}\"), and run LeveeSchema.DrainGrants(\"{1}\", \"{3}\") "
-        + "after LeveeSchema.Grants(<yourAppRole>) on every deploy (dotnet levee db drain {1} prints it), on the database the drain connects to; "
-        + "the role is one of its own, never the app's runtime role or the jobs role, which DrainGrants refuses; " + Fixture + ".");
+        + "Fix: in the Tool, make the role with the app's, LeveeSchema.Roles(<yourAppRole>, ..., \"{1}\"), and grant the drains the app declares, "
+        + Granted + ", after LeveeSchema.Grants(<yourAppRole>) on every deploy, on the database the drain connects to, in schema {3} "
+        + "(a drain kept on a connection string: LeveeSchema.DrainGrants(\"{1}\", \"{3}\"), which dotnet levee db drain {1} prints); "
+        + "the role is one of its own, never the app's runtime role or the jobs role, which the drains' grants refuse; " + Fixture + ".");
 
     public static readonly StartupCheck Narrowed = new(Area,
         "The drain {0} connects as {1}, and a restrictive policy applies to it on the audit ({2}): it narrows every read of the drain's, so the drain "
@@ -37,14 +41,14 @@ internal static class DrainChecks
         + "alter policy <yourPolicy> on <yourTable> to <yourRoles>, never {1} nor PUBLIC.");
 
     public static readonly StartupCheck NotItsOwn = new(Area,
-        "The drain {0} connects as {1}, {2}, and a drain reads every scope's audit, which no other connection of the app's may: DrainGrants "
-        + "refuses that role. Fix: set the drain's login (Postgres:Logins:drain) to a role of its own, made with the app's roles and granted "
-        + "LeveeSchema.DrainGrants(\"<yourDrainRole>\") after Levee's grants; " + Fixture + ".");
+        "The drain {0} connects as {1}, {2}, and a drain reads every scope's audit, which no other connection of the app's may: the drains' "
+        + "grants refuse that role. Fix: set the drain's login (Postgres:Logins:drain) to a role of its own, made with the app's roles and granted "
+        + "after Levee's grants, " + Granted + "; " + Fixture + ".");
 
     public static readonly StartupCheck Uninstalled = new(Area,
         "The drain {0} reads Levee's schema {1}, where {2} isn't there, so it couldn't place its cursor or read the audit; no grant makes it. "
         + "Fix: point the drain at the schema Levee's modules are installed in (o.Schema on its DrainOptions, \"public\" unless set), or, as the "
-        + "owner, run LeveeSchema.Modules(LeveeComposition.Modules) there after the app's migrations, then LeveeSchema.DrainGrants for the drain's role.");
+        + "owner, run LeveeSchema.Modules(LeveeComposition.Modules) there after the app's migrations, then the drains' grants, " + Granted + ".");
 
     public static readonly StartupCheck SourceUnmade = new(Area,
         "The drain {0}'s data source can't be made, so it couldn't place its cursor or read the audit: {1} "

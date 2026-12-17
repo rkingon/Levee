@@ -79,7 +79,17 @@ public sealed class PipelineFixture : IAsyncLifetime
         },
         // The modules of Levee's own it composes, installed after the migrations as its Tool installs them.
         Modules = LeveeComposition.Modules,
+        // The drains the app declares, read from its registration as its Tool reads them, its drain's login named as a
+        // deployment's settings name it: each made a role and granted, its login in the settings the Host is given.
+        Plan = Declared(new() { ["Postgres:Logins:drain:Username"] = "drain" }),
     };
+
+    private static LeveeOwnerPlan Declared(Dictionary<string, string?> settings)
+    {
+        var registered = new ServiceCollection();
+        registered.AddExamples(new ConfigurationBuilder().AddInMemoryCollection(settings).Build(), new HostingEnvironment { EnvironmentName = "Development" });
+        return LeveeOwnerPlan.Of(registered);
+    }
 
     public async ValueTask InitializeAsync()
     {
@@ -471,9 +481,10 @@ says how it's made, in the order it's made:
   deploy step does.
 - `Plan` (`LeveeOwnerPlan.Of(services)` after the Composition's `services.Add<YourApp>(configuration, environment)`) makes
   each drain's login a role and grants them as the Tool does (`LeveeSchema.Drains`), after Levee's grants; it grants none
-  where the app declares no drain. Without it, where a module is read by a drain (Levee.Events) the drains' role is made,
-  `drain` unless `DrainRole` names another, and granted `LeveeSchema.DrainGrants`. `LeveePostgres.Drain` is its connection
-  string, and `LeveePostgres.Settings` holds its login, `Postgres:Logins:drain`, for the Host.
+  where the app declares no drain, whatever modules it composes. `DrainRole` names a drain's role granted by hand
+  (`LeveeSchema.DrainGrants`), for a drain kept on a connection string of its own (`d.ConnectionString =
+  postgres.Drain`). `LeveePostgres.Drain` is the drain's connection string, and `LeveePostgres.Settings` holds its login,
+  `Postgres:Logins:drain`, for the Host.
 - `Grants` runs after Levee's grants to `Role`: another package's, or the app's own narrowing.
 - `Database` names the database as the app's owner SQL does (`grant connect on database billing`).
 - `Shared` gives the start a database of its own on a server the run shares (below).
