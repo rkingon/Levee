@@ -1010,7 +1010,9 @@ received and how each ended, never a payload; `ReplayAsync`, from a write's hand
 refused or was rejected again, with a new budget of attempts and what its writes committed and what it decided kept, so
 it resumes where it was. A tenant's operation reaches its own, and any scope of a partition reaches the partition's,
 as its connection is every subscope's; a delivery bound under a parent is replayed by a platform operation, since a
-parent's own level writes nothing.
+parent's own level writes nothing. Staff reach every source's from Levee's admin operations (`levee.inbound.list`,
+`levee.inbound.replay`): each delivery's binding, never its payload, its vendor's key or what a hook said of it, and a
+replay by its source within the source's `ReplayFor`, even before the sweep clears it.
 
 <!-- snippet: inbound-replay-contract -->
 ```csharp

@@ -89,12 +89,12 @@ public sealed partial class CodeRules
         var names = flat.Contains("levee.scope") || flat.Contains("levee.plat") || flat.Contains("leveescope") || flat.Contains("leveeplatform")
             || flat.Contains("levee.subject") || flat.Contains("levee.system") || flat.Contains("levee.caller") || flat.Contains("levee.parent")
             || flat.Contains("levee.job") || flat.Contains("levee.inbound") || flat.Contains("levee.member") || flat.Contains("levee.joining")
-            || flat.Contains("levee.holder") || flat.Contains("leveeholder")
+            || flat.Contains("levee.holder") || flat.Contains("leveeholder") || flat.Contains("levee.admin")
             || flat.Contains("levee." + Hole);
-        var refused = (names && Sets(text)) || CallsLevee(text)
+        var refused = (names && Sets(text)) || CallsLevee(text) || CallsAdmin(text)
             || PgSettingsWrite.IsMatch(SqlComment.Replace(text, " "))
             || (flat is "levee.scope" or "levee.platform" or "levee.subject" or "levee.system" or "levee.caller_scope" or "levee.caller_holder" or "levee.parent" or "levee.parent_member" or "levee.parent_write" or "levee.job_end"
-                or "levee.inbound" or "levee.member" or "levee.membered" or "levee.joining" or "levee.job_bound" or "levee.holder" or "levee.holders"
+                or "levee.inbound" or "levee.member" or "levee.membered" or "levee.joining" or "levee.job_bound" or "levee.holder" or "levee.holders" or "levee.admin"
                 && !ReadOnly(operation));
         if (refused)
         {
@@ -197,6 +197,19 @@ public sealed partial class CodeRules
     }
 
     private static readonly Regex CancelCall = new("levee_[a-z0-9_" + Hole + "]*cancel_job\\(", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// A statement calling one of staff's admin functions (the queue's, a module's), at whatever table prefix or schema, written in
+    /// or put in by a hole: Levee's admin operations' alone, which mark their transaction as they call it.
+    /// </summary>
+    private static bool CallsAdmin(string text)
+    {
+        var clean = SqlComment.Replace(text, " ");
+        return (Statement.IsMatch(clean) || ValuesStatement.IsMatch(clean))
+            && AdminCall.IsMatch(new string(clean.ToLowerInvariant().Where(c => !char.IsWhiteSpace(c) && c is not ('\'' or '"' or '|' or '+')).ToArray()));
+    }
+
+    private static readonly Regex AdminCall = new("levee_[a-z0-9_" + Hole + "]*admin_[a-z_]+\\(", RegexOptions.CultureInvariant);
 
     private static readonly Regex ValuesStatement = new(@"^\s*values\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 

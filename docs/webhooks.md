@@ -154,6 +154,10 @@ public sealed record UnsubscribeEndpoint(Guid Endpoint, string Tenant) : IOperat
 ```
 <!-- end-snippet -->
 
+Staff reach every tenant's from Levee's admin operations (`levee.webhooks.list`, `levee.webhooks.replay`): each
+delivery by its endpoint's origin alone, never its body or a secret, and a replay named with its tenant, made as the
+tenant's own replay is; an unsubscribed endpoint's is left as it is, and one turned off waits until the tenant turns it on.
+
 ## Recorded with the write
 
 Levee's install puts a trigger on the audit. As each write's record lands, in its transaction, the endpoints of its exact

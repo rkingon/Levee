@@ -9,6 +9,8 @@ using Oxbow;
 
 [assembly: Levee.LeveeModule(typeof(Levee.Webhooks.WebhooksModule), Levee.Webhooks.WebhooksModule.ModuleName, Levee.Webhooks.WebhooksSchema.Version,
     Provides = [typeof(Levee.IWebhooks)])]
+[assembly: Levee.LeveeHandles(typeof(Levee.Admin.ListWebhookDeliveries))]
+[assembly: Levee.LeveeHandles(typeof(Levee.Admin.ReplayWebhookDelivery))]
 [assembly: Levee.LeveeCredential(typeof(Levee.Webhooks.WebhookSecret))]
 
 namespace Levee.Webhooks;
@@ -32,6 +34,9 @@ public sealed class WebhooksModule : LeveeModule, ISchemaModule, IJobsModule
         services.AddSingleton(webhooks);
         // In place of core's refusal, whichever of the two is registered first.
         services.Replace(ServiceDescriptor.Scoped<IWebhooks, PostgresWebhooks>());
+        services.TryAddScoped<WebhooksAdmin>();
+        services.AddScoped<IOperationHandler<Levee.Admin.ListWebhookDeliveries, Levee.Admin.AdminWebhookDeliveriesPage>, ListWebhookDeliveriesHandler>();
+        services.AddScoped<IOperationHandler<Levee.Admin.ReplayWebhookDelivery, Levee.Admin.WebhookReplayOutcome>, ReplayWebhookDeliveryHandler>();
         services.TryAddSingleton<WebhookEvents>();
         services.TryAddSingleton<WebhookOutcomes>();
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IModuleCheck, WebhooksCheck>());

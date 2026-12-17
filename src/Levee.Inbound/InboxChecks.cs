@@ -4,6 +4,10 @@ internal static class InboxChecks
 {
     private const string Area = "Inbound";
 
+    public static readonly RunTimeCheck AdminUninstalled = new(Area,
+        "{0} administers vendors' deliveries, and the installed inbound module is from before 0.18.0, which has no staff functions. Fix: as the owner, run "
+        + "LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs, then the grants, before the Hosts start.");
+
     public static readonly RunTimeCheck HeldUnderParent = new(Area,
         "The inbound source {0} holds its connections open from {1}, whose table is isolated under a parent: its holder's credential is read as the connection, "
         + "and a parent's level reads only in a transaction that can't hold the holder's claim. Fix: hold it from a scope's, a partition's or the platform's root, "

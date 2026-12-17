@@ -9,6 +9,7 @@
     <ProjectReference Include="../Levee/Levee.csproj" />
     <PackageReference Include="ModelContextProtocol" />
     <InternalsVisibleTo Include="Levee.Tests" />
+    <InternalsVisibleTo Include="Levee.IntegrationTests" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />

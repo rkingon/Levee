@@ -12,6 +12,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Levee/Levee.csproj" />
+    <ProjectReference Include="../Levee.Admin.Contracts/Levee.Admin.Contracts.csproj" />
     <ProjectReference Include="../Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj" />
     <ProjectReference Include="../Levee.Oxbow/Levee.Oxbow.csproj" />
     <!-- What a source accepts is sealed by Oxbow's args protector, at the version of Oxbow Levee.Oxbow takes: the app's Composition reaches it through this. -->

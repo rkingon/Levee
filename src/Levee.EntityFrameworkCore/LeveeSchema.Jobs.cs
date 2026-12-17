@@ -2,6 +2,12 @@ namespace Levee.EntityFrameworkCore;
 
 public static partial class LeveeSchema
 {
+    /// <summary>
+    /// The advisory lock (with a job's table and id) an end Oxbow decided is recorded under, and staff's retry of that job
+    /// takes after its row: OxbowSql's retry names the same number.
+    /// </summary>
+    internal const int JobEndLock = 1818588776;
+
     /// <summary>Each job's end, for a job whose operation declares a discard: its success, or its discard pending, delivered or refused.</summary>
     internal const string JobEndTable = "levee_job_end";
 
@@ -141,8 +147,15 @@ public static partial class LeveeSchema
                   return;
                 end if;
                 perform {{schema}}.levee_job_end_hold_of(p_jobs);
+                -- Under the job's end lock, held until the end commits: staff's retry, which takes it to run the job again, either
+                -- waits for this end and finds it decided, or goes first and leaves this one a job no longer ended. Never the
+                -- job's row, which Oxbow's completer may hold as it waits on the hook deciding this.
+                perform pg_advisory_xact_lock({{JobEndLock}}, hashtext(p_jobs::oid::text || '/' || p_job));
+                -- And of the execution Oxbow ended, where the hook names it: one staff ran again since is no longer ended by it.
                 execute format('select state::text in (''cancelled'', ''discarded'') and public.levee_oxbow_runs_as(kind, '
-                  || 'public.levee_oxbow_caller(kind, args, metadata), false) from %s where id = $1', p_jobs) into v_final using p_job;
+                  || 'public.levee_oxbow_caller(kind, args, metadata), false) and (nullif(current_setting(''levee.job_end_ended'', true), '''') is null '
+                  || 'or attempted_at is not distinct from nullif(current_setting(''levee.job_end_ended'', true), '''')::timestamptz) from %s where id = $1', p_jobs)
+                  into v_final using p_job;
                 if not coalesce(v_final, false) then
                   raise exception 'Job % isn''t one of this caller''s Oxbow ended: its end is its run''s', p_job using errcode = 'LVJ01';
                 end if;
@@ -240,6 +253,8 @@ public static partial class LeveeSchema
               language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
               declare v_held boolean;
+                v_state text;
+                v_attempted timestamptz;
               begin
                 perform {{schema}}.levee_job_end_guard('{{OwnJobEnds}}');
                 if not {{schema}}.levee_platform() then
@@ -252,10 +267,23 @@ public static partial class LeveeSchema
                   if v_held is null then
                     raise exception 'Job %''s attempt from % is no longer the one running', p_job, p_attempted using errcode = 'LVJ01';
                   end if;
+                elsif exists (select 1 from {{schema}}.levee_process_job_table t where t.job_table = p_jobs) then
+                  -- An end Oxbow decided, under the job's end lock as levee_job_end_held takes it: staff's retry either waits for
+                  -- this end, or has run the job again, which its run decides.
+                  perform pg_advisory_xact_lock({{JobEndLock}}, hashtext(p_jobs::oid::text || '/' || p_job));
+                  execute format('select state::text, attempted_at from %s where id = $1', p_jobs) into v_state, v_attempted using p_job;
+                  -- An execution staff ran again since the hook was told of it: its end is the new run's to decide.
+                  if v_state is not null and nullif(current_setting('levee.job_end_ended', true), '') is not null
+                     and v_attempted is distinct from nullif(current_setting('levee.job_end_ended', true), '')::timestamptz then
+                    return;
+                  end if;
                 end if;
                 update {{schema}}.{{JobEndTable}} e set state = 'discard_refused', refused = p_refused, settled_at = clock_timestamp()
                   where e.job_table = p_jobs and e.job_id = p_job and e.state = 'pending_discard';
                 if not found then
+                  if v_state is not null and v_state not in ('cancelled', 'discarded') then
+                    return;
+                  end if;
                   insert into {{schema}}.{{JobEndTable}} (job_table, job_id, state, scope, platform, subject, system, caller_scope, credential, ended,
                     error_code, error_kind, attempts, refused, settled_at)
                     values (p_jobs, p_job, 'discard_refused', p_scope, p_platform, p_subject, p_system, p_caller_scope, p_credential, p_ended, p_code,
