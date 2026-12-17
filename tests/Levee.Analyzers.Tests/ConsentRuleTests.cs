@@ -201,6 +201,11 @@ public sealed class ConsentRuleTests
     [InlineData(true, """Func<string, object> begin = tenant => Levee.AspNetCore.LeveeConsent.Begin(new Connect(), $"/{tenant}/drive", "Session", p => null);""")]
     [InlineData(false, """LeveeConsentEndpointRouteBuilderExtensions.MapLeveeConsent(app, "/drive/callback", callback => new Finish(callback));""")]
     [InlineData(true, """Levee.AspNetCore.LeveeConsentEndpointRouteBuilderExtensions.MapLeveeConsent(app, "/drive/callback", c => new Finish(c), "Session", p => null);""")]
+    [InlineData(false, """LeveeConsentEndpointRouteBuilderExtensions.MapLeveeConsent(endpoints: app, callback: "/drive/callback", finish: c => new Finish(c));""")]
+    [InlineData(false, """LeveeConsentEndpointRouteBuilderExtensions.MapLeveeConsent(finish: c => new Finish(c), endpoints: app, callback: "/drive/callback");""")]
+    [InlineData(true, """LeveeConsentEndpointRouteBuilderExtensions.MapLeveeConsent(endpoints: app, "/drive/callback", c => new Finish(c), "Session", p => null);""")]
+    [InlineData(true, """LeveeConsentEndpointRouteBuilderExtensions.MapLeveeConsent(app, "/drive/callback", caller: p => null, scheme: "Session", finish: c => new Finish(c));""")]
+    [InlineData(true, """app.MapLeveeConsent("/drive/callback", caller: http => (Principal?)null, finish: c => new Finish(c));""")]
     public async Task A_consent_mapped_apart_as_before_names_the_one_call(bool host, string body)
     {
         var message = Assert.Single(await MappedAsync(host, body));
@@ -247,6 +252,8 @@ public sealed class ConsentRuleTests
     [InlineData(true, """app.MapLeveeConsent(path: "/{tenant}/drive", begin: () => new Connect(), callback: "/drive/callback");""")]
     [InlineData(true, """Mine.MapLeveeConsent(app, "/drive/callback"); Mine.LeveeConsent.Begin();""")]
     [InlineData(false, """LeveeConsentEndpointRouteBuilderExtensions.MapLeveeConsent<Page>(app, "/{tenant}/drive", (string tenant) => new Connect(), "/drive/callback", c => new Finish(c));""")]
+    [InlineData(true, """LeveeConsentEndpointRouteBuilderExtensions.MapLeveeConsent(endpoints: app, path: "/{tenant}/drive", begin: () => new Connect(), callback: "/drive/callback");""")]
+    [InlineData(true, """app.MapLeveeConsent(callback: "/drive/callback", callback: "/again", finish: c => new Finish(c));""")]
     public async Task The_one_call_and_its_mistakes_and_an_apps_own_are_the_compilers(bool host, string body) =>
         Assert.Empty(await MappedAsync(host, body));
 }

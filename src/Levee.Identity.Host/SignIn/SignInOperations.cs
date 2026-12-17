@@ -81,7 +81,7 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
             throw new InvalidOperationException(SignInChecks.LifetimeTooShort.Format(lifetime, keyed, SignInCaller.ShortestLifetime));
         }
         // The composition's own schemes, never a registry the app could add to: the start sends none of the app's reads.
-        var offered = authentication.Value.Schemes.Where(s => !string.IsNullOrEmpty(s.DisplayName)).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
+        var offered = authentication.Value.Schemes.Where(s => OfferedSchemes.Offers(s.DisplayName)).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
         if (methods.ExternalDeclared && methods.Source is null && offered.Count == 0)
         {
             throw new InvalidOperationException(SignInChecks.ExternalWithoutScheme.Format());
@@ -261,7 +261,7 @@ internal static class SignInChecks
         + "or take the scheme out.");
 
     public static readonly StartupCheck ExternalWithoutScheme = new(Area,
-        "The Host's sign-in declares external logins and the Host adds none, so the sign-in page would offer nothing. "
+        "The Host's sign-in declares external logins and the Host adds none with a display name, the name the sign-in page offers a scheme by, so it would offer nothing. "
         + "Fix: add each where the Host composes sign-in, " + HostComposition.SignInWith("o.SignIn.ExternalLogins()", "auth.AddGoogle(<YourGoogleOptions>)") + "; "
         + "or supply them as the app runs, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)); or take ExternalLogins() out.");
 

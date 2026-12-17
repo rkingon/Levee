@@ -23,5 +23,6 @@
     <Compile Include="../Shared/JoinFit.cs" Link="JoinFit.cs" />
     <Compile Include="../Shared/DiscardFit.cs" Link="DiscardFit.cs" />
     <Compile Include="../Shared/Vocabularies.cs" Link="Vocabularies.cs" />
+    <Compile Include="../Shared/OfferedSchemes.cs" Link="OfferedSchemes.cs" />
   </ItemGroup>
 </Project>

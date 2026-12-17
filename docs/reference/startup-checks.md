@@ -1242,7 +1242,7 @@ Sign-in has no … certificate (Identity:…:Path) in …, so it can't issue or 
 ### External without scheme
 
 ```text wrap
-The Host's sign-in declares external logins and the Host adds none, so the sign-in page would offer nothing. Fix: add each where the Host composes sign-in, builder.AddLeveeHost(host => host.Identity(o => o.SignIn.ExternalLogins(), auth => auth.AddGoogle(<YourGoogleOptions>))); or supply them as the app runs, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)); or take ExternalLogins() out.
+The Host's sign-in declares external logins and the Host adds none with a display name, the name the sign-in page offers a scheme by, so it would offer nothing. Fix: add each where the Host composes sign-in, builder.AddLeveeHost(host => host.Identity(o => o.SignIn.ExternalLogins(), auth => auth.AddGoogle(<YourGoogleOptions>))); or supply them as the app runs, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)); or take ExternalLogins() out.
 ```
 
 ### Granted elsewhere
@@ -1272,7 +1272,7 @@ The Host's sign-in declares guests and no way for one to verify who it is, so no
 ### Issuer unset
 
 ```text wrap
-The Host's sign-in takes third-party clients and its issuer isn't an https address with no query, so the URLs it tells them (its discovery, a resource's metadata, the resource a token is for) would be whatever host a request names. Fix: set Identity:Issuer to the Host's public https address, under the path a proxy mounts it at if it does ("Identity": { "Issuer": "https://<your-host>/<your-mount>/" }), or where the Host composes sign-in, builder.AddLeveeHost(host => host.Identity(o => o.Issuer = "https://<your-host>/<your-mount>/")).
+The Host's sign-in takes third-party clients and its issuer isn't an https address with no query, so the URLs it tells them (its discovery, a resource's metadata, the resource a token is for) would be whatever host a request names. Fix: set Identity:Issuer to the Host's public https address, under the path a proxy mounts it at if it does ("Identity": { "Issuer": "https://<your-host>/<your-mount>/" }), or where the Host composes sign-in, builder.AddLeveeHost(host => host.Identity(o => o.Issuer = new Uri("https://<your-host>/<your-mount>/"))).
 ```
 
 ### Lifetime too short

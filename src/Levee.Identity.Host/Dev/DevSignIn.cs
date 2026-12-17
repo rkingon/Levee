@@ -181,7 +181,7 @@ internal sealed partial class DevSignIn : IDisposable
     public bool StandsIn(string scheme) => !_real.Contains(scheme);
 
     /// <summary>The external schemes added at start (Identity's mark: a display name), as the composition declared them.</summary>
-    public IEnumerable<AuthenticationSchemeBuilder> External => _authentication.Value.Schemes.Where(s => !string.IsNullOrEmpty(s.DisplayName));
+    public IEnumerable<AuthenticationSchemeBuilder> External => _authentication.Value.Schemes.Where(s => OfferedSchemes.Offers(s.DisplayName));
 
     private bool StandsInAtStart(string name) => StandsIn(name) && External.Any(s => s.Name == name);
 

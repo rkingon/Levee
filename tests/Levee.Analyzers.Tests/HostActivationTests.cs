@@ -165,17 +165,33 @@ public sealed class HostActivationTests
     }
 
     [Theory]
-    [InlineData("builder.AddLeveeHost(host => host.Identity(o => o.SignIn.Passkeys(), auth => auth.AddOAuth(\"acme\", a => { })));", "AddOAuth")]
-    [InlineData("builder.AddLeveeHost(host => host.Identity(o => { }, auth => auth.AddAcme()));", "AddAcme")]
-    [InlineData("builder.AddLeveeHost(host => host.Identity(o => { })); builder.Services.AddAuthentication().AddOAuth<Microsoft.AspNetCore.Authentication.OAuth.OAuthOptions, Microsoft.AspNetCore.Authentication.OAuth.OAuthHandler<Microsoft.AspNetCore.Authentication.OAuth.OAuthOptions>>(\"sso\", a => { });", "AddOAuth")]
-    public async Task A_Host_adding_an_external_scheme_without_external_logins_fails_the_build_with_where_they_go(string body, string added)
+    [InlineData("builder.AddLeveeHost(host => host.Identity(o => o.SignIn.Passkeys(), auth => auth.AddOAuth(\"acme\", a => { })));", "AddOAuth",
+        "AddOAuth(\"acme\", <YourConfigureOptions>)")]
+    [InlineData("builder.AddLeveeHost(host => host.Identity(o => { }, auth => auth.AddOAuth(\"acme\", \"Acme\", a => { })));", "AddOAuth",
+        "AddOAuth(\"acme\", \"Acme\", <YourConfigureOptions>)")]
+    [InlineData("builder.AddLeveeHost(host => host.Identity(o => { }, auth => auth.AddAcme()));", "AddAcme", "AddAcme()")]
+    [InlineData("builder.AddLeveeHost(host => host.Identity(o => { })); builder.Services.AddAuthentication().AddOAuth<Microsoft.AspNetCore.Authentication.OAuth.OAuthOptions, Microsoft.AspNetCore.Authentication.OAuth.OAuthHandler<Microsoft.AspNetCore.Authentication.OAuth.OAuthOptions>>(\"sso\", a => { });", "AddOAuth",
+        "AddOAuth<OAuthOptions, OAuthHandler<OAuthOptions>>(\"sso\", <YourConfigureOptions>)")]
+    public async Task A_Host_adding_an_external_scheme_without_external_logins_fails_the_build_with_the_call_moved_where_they_go(string body, string added, string moved)
     {
         var host = await HostAsync(body + "\napp.MapLeveeHost();");
 
         var message = Assert.Single(Messages(host, "LEVEE280"));
         Assert.StartsWith(added + " adds an external sign-in scheme", message, StringComparison.Ordinal);
-        Assert.Contains($"Fix: declare them where the Host composes sign-in, builder.AddLeveeHost(host => host.Identity(o => o.SignIn.ExternalLogins(), auth => auth.{added}(<YourOptions>)))",
+        Assert.Contains($"Fix: declare them where the Host composes sign-in, builder.AddLeveeHost(host => host.Identity(o => o.SignIn.ExternalLogins(), auth => auth.{moved}))",
             message, StringComparison.Ordinal);
+    }
+
+    /// <summary>The start offers a scheme by its display name alone (OfferedSchemes): one given none, or one only the running app knows, is never the build's.</summary>
+    [Theory]
+    [InlineData("auth.AddOAuth(\"acme\", null, a => { })")]
+    [InlineData("auth.AddOAuth(\"acme\", \"\", a => { })")]
+    [InlineData("auth.AddOAuth(\"acme\", builder.Configuration[\"Acme:Name\"], a => { })")]
+    public async Task A_scheme_the_start_wouldnt_offer_or_cant_be_told_by_the_build_builds(string added)
+    {
+        var host = await HostAsync($"builder.AddLeveeHost(host => host.Identity(o => o.SignIn.Passkeys(), auth => {added}));\napp.MapLeveeHost();");
+
+        Assert.Empty(Messages(host, "LEVEE280"));
     }
 
     [Theory]

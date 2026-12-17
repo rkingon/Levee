@@ -1688,7 +1688,7 @@ AddLeveeSchemeSecrets reads the secret from ….…, which isn't [Secret]: a cli
 ### Unserved
 
 ```text wrap
-… asked IConsents to … in a process that doesn't serve third-party clients: a person's consents are the identity provider's, read where the Host activates Levee.Identity's Host side. Fix: serve the operation from the Host that calls builder.AddLeveeHost(host => host.Identity(o => o.ThirdPartyClients(...))), referencing Levee.Identity.Host, never from a worker.
+… asked IConsents to … in a process that doesn't serve third-party clients: a person's consents are the identity provider's, read where the Host activates Levee.Identity's Host side. Fix: serve the operation from the Host that calls builder.AddLeveeHost(host => host.Identity(o => o.ThirdPartyClients())), referencing Levee.Identity.Host, never from a worker.
 ```
 
 ### Vouched in parent write

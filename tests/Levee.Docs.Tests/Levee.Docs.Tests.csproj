@@ -9,6 +9,8 @@
     <!-- Every package, the tool and the analyzers among them: what isn't referenced has no assembly or XML docs to read. -->
     <ProjectReference Include="../../src/*/*.csproj" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+    <!-- An external login's scheme, as a sign-in Fix writes it, compiled against what an app adds. -->
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.Google" />
     <!-- The architecture page is the examples' build, drawn: built first, never referenced. -->
     <ProjectReference Include="../../docs/Examples/Examples.Host/Examples.Host.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../../docs/Examples/Examples.Tool/Examples.Tool.csproj" ReferenceOutputAssembly="false" />

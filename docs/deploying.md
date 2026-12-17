@@ -272,8 +272,10 @@ start until the database holds it at its package's version, naming the fix. In o
      `LeveePostgres.StartAsync` made a `drain` role wherever `Modules` held Levee.Events; now a fixture whose Host
      declares a drain sets `Plan = LeveeOwnerPlan.Of(registered)` beside `Modules`, `registered` the Composition's
      registration on a collection of its own as the Tool calls it, and one whose drain reads on
-     `d.ConnectionString = postgres.Drain` sets `DrainRole = "drain"`. A Host given neither doesn't start, naming
-     `LeveePostgresOptions.Plan` ([What the database holds](testing.md#what-the-database-holds)).
+     `d.ConnectionString = postgres.Drain` sets `DrainRole = "drain"`; one whose Hosts run no drain sets `DrainRole =
+     null`. Where Levee.Events is referenced, options that set `Modules` and neither fail the build (LEVEE211), and a
+     Host given neither doesn't start, naming `LeveePostgresOptions.Plan`
+     ([What the database holds](testing.md#what-the-database-holds)).
    - **An operation or access word beginning `levee.` is Levee's** (LEVEE261): an app's operation named `levee.…` or
      `levee_…`, or declared with a word `levee.…`, fails the build. Rename it for the app's own area, minding its old
      name's clients (`dotnet levee diff`). No key or client is issued a `levee.` word either (`access.reserved`, and
@@ -306,7 +308,7 @@ start until the database holds it at its package's version, naming the fix. In o
      0.17), and a Host registers antiforgery, `services.AddAntiforgery()`, or names its pages,
      `services.AddLeveeHostPages(o => o.ConsentRefused<YourConsentRefusedPage>())`.
    - **A Host that adds an external sign-in scheme declares external logins** (LEVEE280, where the build sees the scheme
-     added; the start refuses one added out of its sight): `builder.AddLeveeHost(host => host.Identity(o =>
+     added with a display name, the one the sign-in page offers it by; the start refuses one added out of its sight): `builder.AddLeveeHost(host => host.Identity(o =>
      o.SignIn.ExternalLogins(), auth => auth.AddGoogle(…)))`, or the scheme taken out
      ([External logins the app supplies](sign-in.md#external-logins-the-app-supplies)).
    - **`IMemberships`, `IApiKeys` and `IRegisteredClients` gained members** (`ParentsAsync`; `IssueAsync`, `RevokeAsync`

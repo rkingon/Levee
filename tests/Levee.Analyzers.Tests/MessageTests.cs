@@ -1347,11 +1347,21 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public void A_test_database_that_says_no_drains_is_told_each_setting_that_does()
+    {
+        var fix = Fix("LEVEE211");
+
+        Assert.Contains("Plan = LeveeOwnerPlan.Of(<YourRegisteredServices>)", fix, StringComparison.Ordinal);
+        Assert.Contains("DrainRole = \"<yourDrainRole>\" for a drain kept on a connection string of its own", fix, StringComparison.Ordinal);
+        Assert.Contains("DrainRole = null where no Host under test runs a drain", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void An_external_scheme_without_external_logins_is_told_where_sign_in_composes_them()
     {
         var fix = Fix("LEVEE280");
 
-        Assert.Contains("builder.AddLeveeHost(host => host.Identity(o => o.SignIn.ExternalLogins(), auth => auth.{0}(<YourOptions>)))", fix, StringComparison.Ordinal);
+        Assert.Contains("builder.AddLeveeHost(host => host.Identity(o => o.SignIn.ExternalLogins(), auth => auth.{1}))", fix, StringComparison.Ordinal);
         Assert.Contains("or take the scheme out", fix, StringComparison.Ordinal);
         Assert.Contains("users, passwords and tokens stay the Host's, builder.AddLeveeHost(host => host.Identity(o => <YourSignIn>))", Fix("LEVEE043"), StringComparison.Ordinal);
     }

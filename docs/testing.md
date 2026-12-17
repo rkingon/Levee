@@ -483,8 +483,9 @@ says how it's made, in the order it's made:
   each drain's login a role and grants them as the Tool does (`LeveeSchema.Drains`), after Levee's grants; it grants none
   where the app declares no drain, whatever modules it composes. `DrainRole` names a drain's role granted by hand
   (`LeveeSchema.DrainGrants`), for a drain kept on a connection string of its own (`d.ConnectionString =
-  postgres.Drain`). `LeveePostgres.Drain` is the drain's connection string, and `LeveePostgres.Settings` holds its login,
-  `Postgres:Logins:drain`, for the Host.
+  postgres.Drain`); `DrainRole = null` says no Host under test runs one. Where Levee.Events is referenced, options that set
+  `Modules` set one of them too (LEVEE211). `LeveePostgres.Drain` is the drain's connection string, and
+  `LeveePostgres.Settings` holds its login, `Postgres:Logins:drain`, for the Host.
 - `Grants` runs after Levee's grants to `Role`: another package's, or the app's own narrowing.
 - `Database` names the database as the app's owner SQL does (`grant connect on database billing`).
 - `Shared` gives the start a database of its own on a server the run shares (below).

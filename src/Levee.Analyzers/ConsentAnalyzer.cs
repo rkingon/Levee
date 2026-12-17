@@ -28,8 +28,6 @@ public sealed class ConsentAnalyzer : DiagnosticAnalyzer
         ImmutableArray.Create(Descriptors.AuthorizeByHand, Descriptors.VerifierByHand, Descriptors.CallbackByHand, Descriptors.ConsentMappedApart, Descriptors.ConsentBegunApart);
 
     // The removed overloads' parameter names, which a call naming any other can't have been written against.
-    private static readonly ImmutableHashSet<string> RemovedNames = ImmutableHashSet.Create(StringComparer.Ordinal, "callback", "finish", "caller", "scheme");
-
     public override void Initialize(AnalysisContext context)
     {
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.Analyze | GeneratedCodeAnalysisFlags.ReportDiagnostics);
@@ -194,23 +192,15 @@ public sealed class ConsentAnalyzer : DiagnosticAnalyzer
         {
             return;
         }
-        // The extension called as a static method takes its endpoints first: the rest are the removed overloads' arguments.
-        ImmutableArray<ArgumentSyntax> arguments = [.. call.ArgumentList.Arguments];
-        if (model.GetSymbolInfo(member.Expression, ct).Symbol is INamedTypeSymbol extensions)
-        {
-            if (extensions.Name != "LeveeConsentEndpointRouteBuilderExtensions" || !ConsentNamespaces.Contains(extensions.ContainingNamespace.ToDisplayString())
-                || arguments.Length == 0 || arguments[0].NameColon is not null || !Routes(model.GetTypeInfo(arguments[0].Expression, ct).Type))
-            {
-                return;
-            }
-            arguments = arguments.RemoveAt(0);
-        }
-        else if (!Routes(model.GetTypeInfo(member.Expression, ct).Type))
+        // The extension called as a static method takes its endpoints as its first parameter, by position or by name.
+        var extensions = model.GetSymbolInfo(member.Expression, ct).Symbol as INamedTypeSymbol;
+        if (extensions is not null
+                ? extensions.Name != "LeveeConsentEndpointRouteBuilderExtensions" || !ConsentNamespaces.Contains(extensions.ContainingNamespace.ToDisplayString())
+                : !Routes(model.GetTypeInfo(member.Expression, ct).Type))
         {
             return;
         }
-        if (arguments.Any(a => a.NameColon is { } named && !RemovedNames.Contains(named.Name.Identifier.ValueText))
-            || !Removed(arguments, model, web, host, ct))
+        if (!Removed([.. call.ArgumentList.Arguments], extensions is not null, model, web, host, ct))
         {
             return;
         }
@@ -218,34 +208,79 @@ public sealed class ConsentAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>
-    /// The removed overloads' shape: the callback a string, its finish one that takes the callback (never the new call's begin,
-    /// whose parameters are typed for binding), at an arity one of them took for the package referenced.
+    /// The removed overloads' shape: the arguments bound to one of the overloads the package referenced held, as the compiler
+    /// binds them (positional ones in order, named ones by name, each parameter once), the callback a string, its finish one
+    /// that takes the callback (never the new call's begin, whose parameters are typed for binding).
     /// </summary>
-    private static bool Removed(IReadOnlyList<ArgumentSyntax> arguments, SemanticModel model, bool web, bool host, CancellationToken ct)
+    private static bool Removed(IReadOnlyList<ArgumentSyntax> arguments, bool extension, SemanticModel model, bool web, bool host, CancellationToken ct)
     {
-        var arity = arguments.Count;
-        if (!(web && !host && arity == 2) && !(host && !web && arity is 3 or 4) && !(web && host && arity is 2 or 3))
+        foreach (var overload in RemovedOverloads(web, host))
         {
-            return false;
+            if (Bind(arguments, extension ? ["endpoints", .. overload] : overload) is not { } bound
+                || (extension && !Routes(model.GetTypeInfo(bound["endpoints"], ct).Type))
+                || model.GetTypeInfo(bound["callback"], ct).Type?.SpecialType is not (SpecialType.System_String or null))
+            {
+                continue;
+            }
+            if (bound["finish"] is ParenthesizedLambdaExpressionSyntax { ParameterList.Parameters: var parameters }
+                && !(parameters.Count == 1 && (parameters[0].Type is null || parameters[0].Type!.ToString().EndsWith("OAuthConsentCallback", StringComparison.Ordinal))))
+            {
+                continue;
+            }
+            // A scheme that's a path is the new call's callback, its begin before it: never the removed scheme.
+            if (bound.TryGetValue("scheme", out var scheme)
+                && model.GetConstantValue(scheme, ct) is { HasValue: true, Value: string path } && path.StartsWith("/", StringComparison.Ordinal))
+            {
+                continue;
+            }
+            return true;
         }
-        var (callback, finish) = (Argument(arguments, 0, "callback"), Argument(arguments, 1, "finish"));
-        if (callback is null || finish is null || model.GetTypeInfo(callback, ct).Type?.SpecialType is not (SpecialType.System_String or null))
-        {
-            return false;
-        }
-        if (finish is ParenthesizedLambdaExpressionSyntax { ParameterList.Parameters: var parameters }
-            && !(parameters.Count == 1 && (parameters[0].Type is null || parameters[0].Type!.ToString().EndsWith("OAuthConsentCallback", StringComparison.Ordinal))))
-        {
-            return false;
-        }
-        // A third argument that's a path is the new call's callback, its begin before it: never the removed scheme.
-        return arity < 4 || !(Argument(arguments, 2, "scheme") is { } third
-            && model.GetConstantValue(third, ct) is { HasValue: true, Value: string path } && path.StartsWith("/", StringComparison.Ordinal));
+        return false;
     }
 
-    private static ExpressionSyntax? Argument(IReadOnlyList<ArgumentSyntax> arguments, int position, string name) =>
-        (arguments.FirstOrDefault(a => a.NameColon?.Name.Identifier.ValueText == name)
-            ?? (position < arguments.Count && arguments[position].NameColon is null ? arguments[position] : null))?.Expression;
+    /// <summary>
+    /// The overloads 0.17.2 held, past their endpoints: Levee.Web's took the callback and its finish; Levee.AspNetCore's those
+    /// and its caller, or its scheme and mapper. Where both are referenced, a call is either package's but the scheme's, which
+    /// the new web call's arity takes.
+    /// </summary>
+    private static IEnumerable<ImmutableArray<string>> RemovedOverloads(bool web, bool host)
+    {
+        if (web)
+        {
+            yield return ["callback", "finish"];
+        }
+        if (host)
+        {
+            yield return ["callback", "finish", "caller"];
+        }
+        if (host && !web)
+        {
+            yield return ["callback", "finish", "scheme", "caller"];
+        }
+    }
+
+    /// <summary>
+    /// <paramref name="arguments"/> bound to <paramref name="parameters"/> as the compiler binds a call: each positional one to
+    /// the parameter at its place, each named one to its name, every parameter given once; null where they don't bind.
+    /// </summary>
+    private static Dictionary<string, ExpressionSyntax>? Bind(IReadOnlyList<ArgumentSyntax> arguments, ImmutableArray<string> parameters)
+    {
+        if (arguments.Count != parameters.Length)
+        {
+            return null;
+        }
+        var bound = new Dictionary<string, ExpressionSyntax>(StringComparer.Ordinal);
+        for (var i = 0; i < arguments.Count; i++)
+        {
+            var name = arguments[i].NameColon?.Name.Identifier.ValueText ?? parameters[i];
+            if (!parameters.Contains(name) || bound.ContainsKey(name))
+            {
+                return null;
+            }
+            bound[name] = arguments[i].Expression;
+        }
+        return bound;
+    }
 
     private static readonly ImmutableHashSet<string> ConsentNamespaces = ImmutableHashSet.Create(StringComparer.Ordinal, "Levee.Web", "Levee.AspNetCore");
 

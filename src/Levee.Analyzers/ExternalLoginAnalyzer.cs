@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -34,7 +35,7 @@ public sealed class ExternalLoginAnalyzer : DiagnosticAnalyzer
                 return;
             }
             var declared = 0;
-            var added = new ConcurrentBag<(Location At, string Call)>();
+            var added = new ConcurrentBag<(Location At, string Name, string Call)>();
             start.RegisterOperationAction(c => Known.Unless(c, () =>
             {
                 var method = c.Operation switch
@@ -51,9 +52,9 @@ public sealed class ExternalLoginAnalyzer : DiagnosticAnalyzer
                 {
                     Interlocked.Exchange(ref declared, 1);
                 }
-                else if (c.Operation is IInvocationOperation && AddsExternal(method, builder, remote))
+                else if (c.Operation is IInvocationOperation call && AddsExternal(method, builder, remote) && Offered(call))
                 {
-                    added.Add((c.Operation.Syntax.GetLocation(), method.Name));
+                    added.Add((c.Operation.Syntax.GetLocation(), method.Name, Written(call)));
                 }
             }), OperationKind.Invocation, OperationKind.MethodReference);
             start.RegisterCompilationEndAction(end =>
@@ -62,9 +63,9 @@ public sealed class ExternalLoginAnalyzer : DiagnosticAnalyzer
                 {
                     return;
                 }
-                foreach (var (at, call) in added)
+                foreach (var (at, name, call) in added)
                 {
-                    end.ReportDiagnostic(Diagnostic.Create(Descriptors.ExternalSchemeUndeclared, at, call));
+                    end.ReportDiagnostic(Diagnostic.Create(Descriptors.ExternalSchemeUndeclared, at, name, call));
                 }
             });
         });
@@ -79,6 +80,34 @@ public sealed class ExternalLoginAnalyzer : DiagnosticAnalyzer
         && (method.Name == "AddRemoteScheme"
             || method.ContainingType.GetMembers(method.Name).OfType<IMethodSymbol>()
                 .Any(m => m.TypeParameters.Any(t => t.ConstraintTypes.Any(c => Remote(c, remote))) || m.Parameters.Any(p => Configures(p.Type, remote))));
+
+    /// <summary>
+    /// Whether the start would offer the scheme <paramref name="call"/> adds (<see cref="OfferedSchemes"/>): by the display name
+    /// it's given, where the call names one as a constant. An overload naming none gives its handler's default, every remote
+    /// handler's a name (Google's "Google"); one given as the app runs is the start's to judge, never the build's.
+    /// </summary>
+    private static bool Offered(IInvocationOperation call) =>
+        call.Arguments.FirstOrDefault(a => a.Parameter?.Name == "displayName") is not { } display
+        || display.Value.ConstantValue is { HasValue: true, Value: var name } && OfferedSchemes.Offers(name as string);
+
+    /// <summary>
+    /// <paramref name="call"/> as the Fix moves it onto sign-in's authentication: its type arguments and each argument it was
+    /// given, a constant (the scheme's name, its display name) as written, the rest the app's own to fill in.
+    /// </summary>
+    private static string Written(IInvocationOperation call)
+    {
+        var method = call.TargetMethod;
+        var types = method.IsGenericMethod && call.Syntax is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name: GenericNameSyntax } }
+            ? "<" + string.Join(", ", method.TypeArguments.Select(t => t.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat))) + ">"
+            : "";
+        var given = call.Arguments
+            .Where(a => a.ArgumentKind == ArgumentKind.Explicit && !(method.IsExtensionMethod && a.Parameter?.Ordinal == 0))
+            .OrderBy(a => a.Parameter?.Ordinal ?? 0)
+            .Select(a => a.Value.ConstantValue is { HasValue: true } ? a.Value.Syntax.ToString() : $"<Your{Pascal(a.Parameter?.Name ?? "argument")}>");
+        return $"{method.Name}{types}({string.Join(", ", given)})";
+    }
+
+    private static string Pascal(string name) => name.Length == 0 ? name : char.ToUpperInvariant(name[0]) + name.Substring(1);
 
     private static bool Configures(ITypeSymbol type, INamedTypeSymbol remote) =>
         type is INamedTypeSymbol { Name: "Action", TypeArguments.Length: 1 } action && action.TypeArguments[0] is var options && (Remote(options, remote)
