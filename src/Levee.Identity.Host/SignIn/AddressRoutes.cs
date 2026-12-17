@@ -84,14 +84,22 @@ internal sealed partial class AddressRoutes(SignInMethods methods, Dispatcher di
     public static ChallengeResult Challenge(SignInManager<IdentityUser> signIn, IUrlHelper url, OfferedScheme scheme, string? returnUrl)
     {
         var challenge = Guid.NewGuid().ToString("N");
+        var back = Addresses.Local(url.ActionContext.HttpContext, returnUrl);
         var properties = signIn.ConfigureExternalAuthenticationProperties(scheme.Name,
-            url.Page("/Account/ExternalLogin", "Callback", new { area = "Identity", returnUrl = Addresses.Local(url.ActionContext.HttpContext, returnUrl), challenge }));
+            url.Page("/Account/ExternalLogin", "Callback", new { area = "Identity", returnUrl = back, challenge }));
         properties.Items[ChallengeItem] = challenge;
+        if (back is not null)
+        {
+            properties.Items[ReturnItem] = back;
+        }
         return new ChallengeResult(scheme.Name, properties);
     }
 
     /// <summary>The external sign-in's own challenge, which its callback signs in for alone.</summary>
     public const string ChallengeItem = "levee.challenge";
+
+    /// <summary>Where the challenge was sent from to go on to, kept protected with it: the callback goes on there, whatever its address says.</summary>
+    public const string ReturnItem = "levee.return";
 
     [LoggerMessage(LogLevel.Error, "An address's sign-in route wasn't read, so no code was issued or honored for it, and it counted as no way in: {Operation} {Why}. "
         + "Fix: answer the scheme's name, or null for none, from the declared read, o.SignIn.RoutesAddresses(address => new <YourRouteAddress>(address)), granted to the system principal \"levee.identity\".")]

@@ -87,6 +87,7 @@ its contract is found: input refused as it's read, or a scope that can't be read
 | `levee.operation` | The operation's name in the catalog. |
 | `levee.call` | `send` (by a client, the host or a job), `open` (a subscription, as it's scoped, authorized and admitted) or `recheck` (a stream checked again while it runs, named `notes.watch recheck`). |
 | `levee.scope.kind` | `scoped`, `unscoped` or `platform`: where it ran, never whose scope it was. |
+| `levee.client` | The third-party client that acted, a member's or staff's ([connectors](sign-in.md#third-party-clients)): on a read as on a write, where the audit keeps it for a write alone. |
 | `levee.refused_by` | `access_policy` or `admission`, when one refused it before its handler. |
 | `levee.access_policy`, `levee.admission` | The type that refused it: which admission, of every one registered. |
 | `levee.handler.ran` | A send's: false for a refusal, a scope or key that didn't hold, a handler that couldn't be built, and a repeat answered from its key. |

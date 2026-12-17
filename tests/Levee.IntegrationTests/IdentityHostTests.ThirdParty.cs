@@ -88,7 +88,7 @@ public sealed partial class IdentityHostTests
         Action<LeveeThirdPartyClients>? clients = null, bool localhost = false, string issuer = Origin, string environment = "Production", string? application = null,
         IReadOnlyDictionary<string, string?>? settings = null, Action<IServiceCollection>? services = null,
         Func<System.Security.Claims.ClaimsPrincipal, Principal?>? mapping = null, Action<WebApplication>? front = null, Action<WebApplication>? map = null,
-        Action<LeveeIdentityOptions>? identity = null) =>
+        Action<LeveeIdentityOptions>? identity = null, bool staff = false, string[]? staffAccess = null) =>
         HostAsync(db, methods, identity: o =>
             {
                 o.Issuer = new Uri(issuer);
@@ -117,14 +117,18 @@ public sealed partial class IdentityHostTests
             {
                 if (thirdParty)
                 {
-                    app.MapMcp("/mcp").LeveeResource("Example tenant", "integration", "keys");
+                    var mcp = app.MapMcp("/mcp").LeveeResource("Example tenant", "integration", "keys");
+                    if (staffAccess is not null)
+                    {
+                        mcp.LeveeStaffAccess(staffAccess);
+                    }
                     app.MapPost("/other", () => "other").LeveeResource("Elsewhere", "integration");
                     app.MapPost("/guarded", () => "guarded").RequireAuthorization().LeveeResource("Guarded", "integration");
                 }
                 map?.Invoke(app);
             },
             roles: m => m.Role("owner", "member.read", "keys", "integration", "anywhere", "signed-in", "anyone").Role("viewer", "integration", "signed-in"),
-            environment: environment, application: application, settings: settings, front: front);
+            environment: environment, application: application, settings: settings, front: front, staff: staff);
 
     private HttpClient Connector(WebApplication app)
     {
@@ -702,6 +706,21 @@ public sealed partial class IdentityHostTests
             + "\"<YourLine>\")], a line saying what they let an app do (LEVEE154).", undescribed.Message);
         var untaken = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, map: app => app.MapPost("/other", () => "other").LeveeResource("Elsewhere", "integration")));
         Assert.StartsWith("The resource Elsewhere is marked (.LeveeResource), and AddLeveeIdentity takes no third-party clients", untaken.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_issuer_is_the_Identity_Issuer_setting_where_the_app_sets_none_and_the_apps_own_where_it_does()
+    {
+        var db = await DatabaseAsync();
+        var setting = new Dictionary<string, string?> { ["Identity:Issuer"] = Origin };
+        await using var configured = await HostAsync(db, identity: o => o.ThirdPartyClients(), settings: setting);
+        await using var own = await HostAsync(db, identity: o => (o.Issuer, _) = (new Uri("https://own.test/"), o.ThirdPartyClients()), settings: setting);
+        var malformed = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, identity: o => o.ThirdPartyClients(),
+            settings: new Dictionary<string, string?> { ["Identity:Issuer"] = "app.test" }));
+
+        Assert.Equal(Origin, (await Client(configured).GetFromJsonAsync<JsonElement>(".well-known/oauth-authorization-server", Ct)).GetProperty("issuer").GetString());
+        Assert.Equal("https://own.test/", (await Client(own).GetFromJsonAsync<JsonElement>(".well-known/oauth-authorization-server", Ct)).GetProperty("issuer").GetString());
+        Assert.Contains("Fix: set Identity:Issuer to the Host's public https address", malformed.Message, StringComparison.Ordinal);
     }
 
     [Fact]

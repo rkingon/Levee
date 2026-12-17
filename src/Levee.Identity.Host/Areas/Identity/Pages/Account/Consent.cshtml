@@ -30,14 +30,28 @@ else
             <input type="hidden" name="@name" value="@value" />
         }
         <input type="hidden" name="@ThirdParty.ConsentField" value="@Model.Id" />
+        @if (Model.Staff)
+        {
+            <p>You're connecting it as staff, for yourself. Select what it may do; what changes data is never selected for you.</p>
+            <fieldset>
+                <legend>It may</legend>
+                @foreach (var word in Model.Words)
+                {
+                    <label><input type="checkbox" name="@ThirdParty.WordField" value="@word.Word" checked="@word.Selected" /> <code>@word.Word</code>: @word.Line@(word.Mutates ? " (changes data)" : "")</label>
+                }
+            </fieldset>
+        }
+        else
+        {
         <p>It would be allowed to:</p>
         <ul>
-            @foreach (var (word, line) in Model.Words)
+            @foreach (var word in Model.Words)
             {
-                <li><code>@word</code>: @line</li>
+                <li><code>@word.Word</code>: @word.Line</li>
             }
         </ul>
-        <fieldset>
+        }
+        <fieldset hidden="@Model.Staff">
             <legend>Where</legend>
             @foreach (var partition in Model.Partitions)
             {

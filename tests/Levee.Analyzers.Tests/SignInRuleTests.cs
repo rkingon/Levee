@@ -132,6 +132,30 @@ public sealed class SignInRuleTests
     }
 
     [Fact]
+    public async Task A_staff_delegate_is_mapped_from_its_token_and_bound_to_the_connection_it_carries()
+    {
+        var output = await Compile("Composition", """
+            [SignedIn(Caller.Person)] public sealed record Member(string Subject) : Principal(Subject), IMemberPrincipal;
+            [SignedIn(Caller.StaffDelegate)] public sealed record StaffConnection(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal { public override SubjectKind Kind => SubjectKind.Operator; }
+            """);
+
+        Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal) || e.Id is "LEVEE044" or "LEVEE020");
+        var mapping = Assert.Single(output.Compilation.SyntaxTrees, t => t.FilePath.EndsWith("Levee.SignIn.g.cs", StringComparison.Ordinal)).ToString();
+        // No scope, no parent, no holder; the client and the words once each; bound to the connection its token carries.
+        Assert.Contains("\"staff_delegate\" when !user.HasClaim(c => c.Type == \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && Single(user, \"levee_client\") is { } client && Access(user) is { } access && !user.HasClaim(c => c.Type == \"levee_holder\") => global::Levee.LeveeDelegation.Bound(new global::App.StaffConnection(Subject: subject, Client: client, Access: access), user),", mapping, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_staff_delegate_bound_by_hand_is_refused()
+    {
+        var output = await Compile("Host", """
+            public static class Mapping { public static Principal Of(Principal p, System.Security.Claims.ClaimsPrincipal user) => LeveeDelegation.Bound(p, user); }
+            """);
+
+        Assert.Contains(output.Errors, e => e.Id == "LEVEE020" && e.GetMessage(CultureInfo.InvariantCulture).StartsWith("LeveeDelegation.Bound builds part of the catalog", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_clients_record_that_takes_the_holder_is_made_from_a_key_issued_for_one()
     {
         var output = await Compile("Composition", """
@@ -222,6 +246,17 @@ public sealed class SignInRuleTests
         "OrgIntegration is marked [SignedIn(Caller.ParentClient)], but it's an IScopedPrincipal, and a parent's client is held to its parent's partitions")]
     [InlineData("Composition", "[SignedIn(Caller.ParentClient)] public sealed record OrgIntegration(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IParentScopedPrincipal, IAccessLimitedPrincipal { public string ParentKey => \"org\"; }",
         "OrgIntegration is marked [SignedIn(Caller.ParentClient)], but it has no constructor taking the subject, the parent key and the access words, (string Subject, string ParentKey, IReadOnlySet<string> Access)")]
+    [InlineData("Composition", "[SignedIn(Caller.StaffDelegate)] public sealed record StaffConnection(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal;",
+        "StaffConnection is marked [SignedIn(Caller.StaffDelegate)], but its Kind isn't SubjectKind.Operator, so what staff do would be recorded as a customer's, and kept in a drain of what customers did. "
+        + "Fix: internal sealed record StaffConnection(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal { public override SubjectKind Kind => SubjectKind.Operator; }")]
+    [InlineData("Composition", "[SignedIn(Caller.StaffDelegate)] public sealed record StaffConnection(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IAccessLimitedPrincipal { public override SubjectKind Kind => SubjectKind.Operator; }",
+        "StaffConnection is marked [SignedIn(Caller.StaffDelegate)], but it isn't an IStaffDelegatePrincipal")]
+    [InlineData("Composition", "[SignedIn(Caller.StaffDelegate)] public sealed record StaffConnection(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal, IMemberPrincipal { public override SubjectKind Kind => SubjectKind.Operator; }",
+        "StaffConnection is marked [SignedIn(Caller.StaffDelegate)], but it's an IMemberPrincipal, and a client staff connected holds no membership and no scope")]
+    [InlineData("Composition", "[SignedIn(Caller.StaffDelegate)] public sealed record StaffConnection(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal { public override SubjectKind Kind => SubjectKind.Operator; string IStaffDelegatePrincipal.Client => \"another\"; }",
+        "StaffConnection is marked [SignedIn(Caller.StaffDelegate)], but its Client isn't the positional parameter's own property, so it could hold the caller to another client")]
+    [InlineData("Composition", "[SignedIn(Caller.StaffDelegate)] public sealed record StaffConnection(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal { public override SubjectKind Kind => SubjectKind.Operator; public string Client => \"\"; }",
+        "StaffConnection is marked [SignedIn(Caller.StaffDelegate)], but it has no constructor taking the subject, the client and the access words, (string Subject, string Client, IReadOnlySet<string> Access)")]
     // A client's record held to the holder its key was issued for: the holder and the scope each the token's, or none is made.
     [InlineData("Composition", "[SignedIn(Caller.Client)] public sealed record Agent(string Subject, string ScopeKey, IReadOnlySet<string> Access, string Holder) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal;",
         "Agent is marked [SignedIn(Caller.Client)], but it takes a Holder and isn't an IHeldPrincipal, so the dispatcher wouldn't hold its caller to the holder its key was issued for. "
