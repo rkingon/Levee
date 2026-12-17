@@ -54,15 +54,17 @@ public static class LeveeDevelopmentAuthentication
             }
             // The first value is who signed in, as the sign-in's form asks it first.
             var user = new ClaimsPrincipal(new ClaimsIdentity(values.Select(v => new Claim(v.Key, v.Value)), Scheme.Name, values[0].Key, "role"));
-            // Development's staff, as the identity provider's validation keeps a staff token's: the mapping makes staff of this alone.
-            if (values.Where(v => v.Key == LeveeClaims.Caller).Select(v => v.Value).ToList() is [var caller] && caller == LeveeClaims.Of(Caller.Staff)
-                && values.Where(v => v.Key == LeveeClaims.Subject).Select(v => v.Value).ToList() is [{ Length: > 0 } subject])
+            var token = authorization["Bearer ".Length..];
+            var properties = new AuthenticationProperties();
+            properties.StoreTokens([new AuthenticationToken { Name = "access_token", Value = token }]);
+            // Development's staff, as 0.17's mapping read staff of these claims and the identity provider's validation keeps a
+            // staff token's: the mapping makes staff of this alone, kept by the token the result carries.
+            if (StaffClaims.Of(user) is { } staff)
             {
-                CredentialMappings.Of(Context).Add(new(Scheme.Name, Caller.Staff, subject,
-                    values.Where(v => v.Key == LeveeClaims.SessionId).Select(v => v.Value).SingleOrDefault(), null,
+                CredentialMappings.Add(Context, token, new(Scheme.Name, Caller.Staff, staff.Subject, staff.Session, null,
                     System.Collections.Frozen.FrozenSet<string>.Empty, null));
             }
-            return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(user, Scheme.Name)));
+            return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(user, properties, Scheme.Name)));
         }
     }
 

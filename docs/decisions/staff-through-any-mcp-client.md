@@ -31,6 +31,12 @@ the app's `[SignedIn(Caller.StaffDelegate)] (string Subject, string Client, IRea
   claims transformation, for the very result a Levee entry point maps, and binds it to that connection (consent, grant,
   resource, client), which the framework reads and the app's record never carries; claims alone make neither a staff
   delegate nor staff. A record bound to none is a staff delegate still, and queues nothing either.
+  **Why the token names its credential:** a result carries the token it was validated from (its properties keep it)
+  through a transformation and a clone, where its principal object doesn't; a user set in its place carries nothing, and
+  a request's credentials are that request's alone while it runs. A policy merging several schemes' results is read of
+  each scheme's own answer (a forwarding scheme followed), never asked again of the authentication service, which a Host
+  may decorate. Tied to the principal object instead, a clone loses it and a user set since can take it; tied to the
+  scheme a ticket names, a forwarding scheme loses it.
 - **Attribution:** the audit names the staff member, as an operator, and the client; a read is observed with the client,
   the operation span's `levee.client`, where the audit keeps writes alone.
 - **Queued work:** none. A staff delegate's enqueue or process start is refused (`staff.connection_queued`), and so is
