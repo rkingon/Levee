@@ -6,6 +6,7 @@ using Levee.Client;
 using Levee.Generated;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -68,7 +69,10 @@ public sealed partial class ResumingTests : IAsyncDisposable
             });
         if (keys is not null)
         {
-            _rings.Add(keys);
+            if (!_rings.Contains(keys))
+            {
+                _rings.Add(keys);
+            }
             builder.Services.AddDataProtection().SetApplicationName("probe").PersistKeysToFileSystem(keys);
         }
         else if (keyRing)
@@ -202,6 +206,29 @@ public sealed partial class ResumingTests : IAsyncDisposable
         Assert.Contains("probe.log", warned.Message, StringComparison.Ordinal);
         Assert.Contains("Fix: one key ring every replica shares", warned.Message, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task A_position_expired_under_a_key_its_ring_rotated_from_and_still_holds_is_a_reset_the_Host_doesnt_warn_of()
+    {
+        _log.Append("one");
+        var logs = new Logs();
+        var ring = Directory.CreateTempSubdirectory("levee-ring-");
+        var sealer = await HostAsync(keys: ring);
+        var token = LastId((await ReadAsync(sealer, Positions(1))).Said)!;
+        // The ring rotates: a new key seals from now on, the one the position was sealed under still held, as a Host started
+        // since reads it.
+        _hosts[^1].Services.GetRequiredService<IKeyManager>().CreateNewKey(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(90));
+        var rotated = await HostAsync(keys: ring, logs: logs);
+        Assert.NotEqual(KeyOf(token), KeyOf(LastId((await ReadAsync(rotated, Positions(1))).Said)!));
+        _time.Advance(TimeSpan.FromHours(2));
+
+        var expired = await ReadAsync(rotated, Positions(1), after: token);
+
+        Assert.Equal("event: reset", expired.Said.First(l => l.StartsWith("event: ", StringComparison.Ordinal) && l != "event: keepalive"));
+        Assert.DoesNotContain(logs.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("key ring doesn't hold", StringComparison.Ordinal));
+    }
+
+    private static Guid KeyOf(string token) => new(Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlDecode(token).AsSpan(4, 16));
 
     [Fact]
     public async Task A_position_a_staff_connected_client_was_handed_is_a_reset_for_another_client_of_the_same_staff()

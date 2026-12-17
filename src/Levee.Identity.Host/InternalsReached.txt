@@ -31,7 +31,7 @@ Levee.ClientBinding.AtScope
 Levee.ClientBinding.AtScope.AtScope(string)
 Levee.ClientBinding.Match<T>(System.Func<string, T>, System.Func<string, T>)
 Levee.ClientIds
-Levee.ClientIds.Longest
+Levee.ClientIds.Issued
 Levee.ClientIds.Readable(string)
 Levee.ClientText
 Levee.ClientText.AdoptedLead

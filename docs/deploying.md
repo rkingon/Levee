@@ -352,7 +352,9 @@ start until the database holds it at its package's version, naming the fix. In o
      Hosts share a key ring ([one key ring](#every-replica)). A Host with none logs a warning with its `Fix:` as it
      starts and reads those streams whole. One whose ring is its own seals and opens them, but a reader resuming on
      another replica is sent the stream whole, as a reset: the first time a Host is sent a position sealed under a key
-     its ring doesn't hold, it logs a warning with its `Fix:`. Upgrade every web
+     its ring doesn't hold (neither the key it seals with nor one its key manager keeps from before a rotation), it logs a
+     warning with its `Fix:`. Rings that give every key one id, as an ephemeral provider's do, can't be told apart, so a
+     Host on one is never warned. Upgrade every web
      replica before the Hosts serve a resumable subscription to it: a 0.17 web sends a feed's opening items again on a
      reconnect.
    - **An organization's members writing its own rows at its level**, in place of a write handed to the platform as them

@@ -9,7 +9,9 @@ bump: major
   `i.Deliver(...).DeliverToParents(invite => new <YourSendOrganizationInvitation>(...))`.
 - **Staff founding an organization through a client they connect** need the resource to offer them every word the top
   role grants: `.LeveeStaffAccess("levee.directory.read", "levee.directory.write", "owner", "member")`, each word described
-  (`[assembly: AccessWord(...)]`); without them `levee.orgs.found` and `levee.invitations.invite` answer `access.beyond_issuer`.
+  (`[assembly: AccessWord(...)]`); without them `levee.orgs.found` answers `access.beyond_issuer`. Inviting needs the words
+  of the role invited, not the top role's: a connection holding `member`'s words invites a member, and only one holding
+  the top role's invites an owner (`levee.invitations.invite` answers `access.beyond_issuer` otherwise).
 
 ## Levee
 - **A member's write at its parent's level refused by a row's policy** (a project moved to another organization, a row

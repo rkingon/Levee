@@ -35,14 +35,17 @@ access policy grants the words to them:
 <!-- end-snippet -->
 
 Through a client staff connect ([Staff through any MCP client](sign-in.md#staff-through-any-mcp-client)), the resource
-offers staff these words and every word the app's top role grants: a connection makes a role only holding every word of it,
-so without the top role's, `levee.orgs.found` and `levee.invitations.invite` are refused `access.beyond_issuer`:
+offers staff these words and every word the app's top role grants: a connection makes a role only holding every word of it.
+`levee.orgs.found` makes the organization's owner, of the top role, so it needs every word the top role grants;
+`levee.invitations.invite` needs every word of the role it invites (a member's words to invite a member, the top role's to
+invite an owner). Without them, each is refused `access.beyond_issuer`:
 
 <!-- snippet: mcp-http-resource -->
 ```csharp
 // A resource third-party clients may be consented to, for what a member may do, and what staff may connect a client for: its
-// metadata served, a token for it taken here alone. Staff found an organization or invite to one only holding every word of the
-// role they make (access.beyond_issuer), so the top role's are offered beside the administration's.
+// metadata served, a token for it taken here alone. Staff make a role only holding every word of it (access.beyond_issuer):
+// founding an organization makes its owner, of the top role, and an invitation makes the role it names, so the top role's
+// words are offered beside the administration's.
 app.MapMcp("/mcp").LeveeResource("Examples", "member")
     .LeveeStaffAccess("platform-admin", "levee.directory.read", "levee.directory.write", "owner", "member");
 ```
