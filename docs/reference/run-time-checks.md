@@ -1212,7 +1212,7 @@ The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address 
 ### At parent write
 
 ```text wrap
-… writes at its parent's level, which changes the parent's memberships and invitations and nothing else, and it …. Fix: ….
+… writes at its parent's level, which writes the parent's own rows and its memberships and nothing kept under a scope's key, and it …. Fix: ….
 ```
 
 ### Blank subject

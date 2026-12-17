@@ -80,7 +80,7 @@ dotnet levee generate operation <name> <Type> --access A --summary S (--scoped-b
                                 [--writes --idempotency idempotent|conflicts|none] [--result TYPE] [--errors CODE,...] [--subscription]
 ```
 
-The contract, its handler and a catalog test, in the app's Contracts, Application and PipelineTest projects. --result names what it answers: a type (NoteView), a scalar's keyword (int, string?) or a generic of them (IReadOnlyList&lt;NoteView>), each the app hasn't declared written as a record, and one Levee has (Unit, SignInAs) never. --parent-by writes an operation at the parent's level (Level = ScopeLevel.Parent), its input naming the parent (IParentScopedOperation, an organization above its projects); a write there changes the parent's memberships and invitations alone (LEVEE124). --subscription writes a subscription instead (ISubscription&lt;TYPE>, --result its item), its handler watching, reading, then following, as the subscriptions guide shows.
+The contract, its handler and a catalog test, in the app's Contracts, Application and PipelineTest projects. --result names what it answers: a type (NoteView), a scalar's keyword (int, string?) or a generic of them (IReadOnlyList&lt;NoteView>), each the app hasn't declared written as a record, and one Levee has (Unit, SignInAs) never. --parent-by writes an operation at the parent's level (Level = ScopeLevel.Parent), its input naming the parent (IParentScopedOperation, an organization above its projects); a write there is a member's, of the parent's own rows (tables under EnableScopeParentWrites) and its memberships (LEVEE124). --subscription writes a subscription instead (ISubscription&lt;TYPE>, --result its item), its handler watching, reading, then following, as the subscriptions guide shows.
 
 ## generate adapter
 
@@ -292,10 +292,10 @@ The app's login roles, made or held to what Levee's grants accept, and PUBLIC's 
 ## db isolate
 
 ```sh
-dotnet levee db isolate <table> <column> [--partition [--read-only] | --parent] [--schema S]
+dotnet levee db isolate <table> <column> [--partition [--read-only] | --parent [--members-write]] [--schema S]
 ```
 
-A table's row-level security policy: one scope's rows, with --partition every scope of one partition's (the key's part before its first ':'), with --read-only as well read by the partition and written by the platform alone, or with --parent a parent's rows, read by every partition under it and written by the platform alone.
+A table's row-level security policy: one scope's rows, with --partition every scope of one partition's (the key's part before its first ':'), with --read-only as well read by the partition and written by the platform alone, or with --parent a parent's rows, read by every partition under it and written by the platform alone, with --members-write as well by a member's write at the parent's level.
 
 ## db parents
 

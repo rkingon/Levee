@@ -57,6 +57,7 @@ public enum OrgChange
 {
     RenameProject,
     MoveProject,
+    RekeyProject,
     AddProject,
     RemoveProject,
     AddNote,
@@ -68,6 +69,7 @@ internal static class OrgChanges
     {
         OrgChange.RenameProject => "update projects set slug = {1} where id = {0}",
         OrgChange.MoveProject => "update projects set organization_id = {1} where id = {0}",
+        OrgChange.RekeyProject => "update projects set id = {1} where id = {0}",
         OrgChange.AddProject => "insert into projects (id, organization_id, slug) values ({0}, {1}, {0})",
         OrgChange.RemoveProject => "delete from projects where id = {0} and organization_id <> {1}",
         _ => "insert into org_notes (id, organization_id, text) values (gen_random_uuid(), {1}, {0})",

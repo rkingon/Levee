@@ -44,6 +44,7 @@ public sealed class ParentWriteTests(PostgresFixture postgres) : IClassFixture<P
             {LeveeSchema.ParentWrites("org_profiles", "organization_id")}
             create table org_notes (id uuid primary key, organization_id text not null, text text not null);
             {LeveeSchema.ParentIsolation("org_notes", "organization_id")}
+            {PostgresFixture.Held<OrgRowsDb>()}
             {LeveeSchema.Grants("app")}
             select set_config('levee.platform', 'on', true);
             insert into projects values ('{Rocket}', '{Acme}', 'rocket'), ('{Comet}', '{Acme}', 'comet'), ('{Zephyr}', '{Globex}', 'zephyr');
@@ -131,7 +132,7 @@ public sealed class ParentWriteTests(PostgresFixture postgres) : IClassFixture<P
         await OwnerAsync(db.Owner, $"insert into levee_membership (partition, subject, role) values ('{Acme}', 'eve', 'owner')");
         using var host = Build(db);
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
-        var generation = Convert.ToInt64(await OwnerScalarAsync(db, "select coalesce(sum(writes), 0) from levee_read_generation where partition = ''"));
+        var generation = (long)(await OwnerScalarAsync(db, "select coalesce(sum(writes), 0)::bigint from levee_read_generation where partition = ''"))!;
 
         var renamed = await dispatcher.SendAsync(new RenameOrgProfile(Acme, "Acme Inc"), new Person("ada"), "rename-1", Ct);
         var replayed = await dispatcher.SendAsync(new RenameOrgProfile(Acme, "Acme Inc"), new Person("ada"), "rename-1", Ct);
@@ -145,13 +146,13 @@ public sealed class ParentWriteTests(PostgresFixture postgres) : IClassFixture<P
         Assert.Equal(["org_write.rename:ada"], history.Value);
         Assert.All(new[] { fromProject, fromPartition, fromOther }, read => Assert.Empty(read.Value));
         // The audit's record, its aggregate and its part keep the parent in a column of their own, from the pin: no scope.
-        Assert.Equal("audit:acme:,aggregate:acme:", await OwnerScalarAsync(db, """
+        Assert.Equal("aggregate:acme:,audit:acme:", await OwnerScalarAsync(db, """
             select string_agg(t || ':' || coalesce(parent, '-') || ':' || coalesce(scope, ''), ',' order by t) from (
               select 'audit' t, parent, scope from levee_audit where operation = 'org_write.rename'
               union all select 'aggregate', g.parent, g.scope from levee_audit_aggregate g join levee_audit a on a.id = g.audit_id where a.operation = 'org_write.rename') x
             """));
         Assert.False((bool)(await OwnerScalarAsync(db, $"select levee_partition_written('{Acme}')"))!);
-        Assert.True(Convert.ToInt64(await OwnerScalarAsync(db, "select coalesce(sum(writes), 0) from levee_read_generation where partition = ''")) > generation);
+        Assert.True((long)(await OwnerScalarAsync(db, "select coalesce(sum(writes), 0)::bigint from levee_read_generation where partition = ''"))! > generation);
     }
 
     [Fact]
@@ -173,7 +174,7 @@ public sealed class ParentWriteTests(PostgresFixture postgres) : IClassFixture<P
     }
 
     [Theory]
-    [InlineData(OrgChange.MoveProject, Rocket, Globex)]
+    [InlineData(OrgChange.RekeyProject, Rocket, "nova")]
     [InlineData(OrgChange.AddProject, "nova", Acme)]
     [InlineData(OrgChange.RemoveProject, Comet, "none")]
     public async Task A_member_at_the_organizations_level_makes_moves_and_removes_no_partition(OrgChange change, string project, string value)
@@ -188,6 +189,20 @@ public sealed class ParentWriteTests(PostgresFixture postgres) : IClassFixture<P
         Assert.Contains("Platform = true", refused.Error?.Message, StringComparison.Ordinal);
         Assert.Equal("comet:acme,rocket:acme,zephyr:globex", await OwnerScalarAsync(db,
             "select string_agg(partition || ':' || parent, ',' order by partition) from levee_scope_parent"));
+    }
+
+    [Fact]
+    public async Task A_member_moves_no_project_to_another_organization()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+
+        // Refused by the row's own policy, before the projects' trigger: the row would leave the organization the write is pinned to.
+        var moved = await dispatcher.SendAsync(new ChangeOrgRows(Acme, OrgChange.MoveProject, Rocket, Globex), new Person("ada"), Ct);
+
+        Assert.Equal(LeveeErrors.ScopeViolation, moved.Error?.Code);
+        Assert.Equal(Acme, await OwnerScalarAsync(db, $"select parent from levee_scope_parent where partition = '{Rocket}'"));
     }
 
     [Fact]
