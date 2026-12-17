@@ -106,68 +106,71 @@ flowchart LR
   p22{{"Examples.Application.IOperatorAccounts"}}
   a1 -->|declares port| p22
   a0 -->|implements| p22
-  p23{{"Examples.Application.IPayments"}}
+  p23{{"Examples.Application.IOrganizationProfiles"}}
   a1 -->|declares port| p23
-  a0 -->|implements as acme| p23
-  p24{{"Examples.Application.IReceiptPrinter"}}
+  a0 -->|implements| p23
+  p24{{"Examples.Application.IPayments"}}
   a1 -->|declares port| p24
-  a0 -->|implements| p24
-  p25{{"Examples.Application.IReminderChannels"}}
+  a0 -->|implements as acme| p24
+  p25{{"Examples.Application.IReceiptPrinter"}}
   a1 -->|declares port| p25
-  a0 -->|implements as sandbox| p25
-  p26{{"Examples.Application.IReminders"}}
+  a0 -->|implements| p25
+  p26{{"Examples.Application.IReminderChannels"}}
   a1 -->|declares port| p26
-  a0 -->|implements| p26
-  p27{{"Examples.Application.IReplies"}}
+  a0 -->|implements as sandbox| p26
+  p27{{"Examples.Application.IReminders"}}
   a1 -->|declares port| p27
   a0 -->|implements| p27
-  p28{{"Examples.Application.IRestoreAttempts"}}
+  p28{{"Examples.Application.IReplies"}}
   a1 -->|declares port| p28
   a0 -->|implements| p28
-  p29{{"Examples.Application.ISentMessages"}}
+  p29{{"Examples.Application.IRestoreAttempts"}}
   a1 -->|declares port| p29
   a0 -->|implements| p29
-  p30{{"Examples.Application.IShippingRates"}}
+  p30{{"Examples.Application.ISentMessages"}}
   a1 -->|declares port| p30
-  a0 -->|implements as acme| p30
-  a0 -->|implements as embedded| p30
-  a0 -->|implements as fixed| p30
-  p31{{"Examples.Application.ISignOnDomains"}}
+  a0 -->|implements| p30
+  p31{{"Examples.Application.IShippingRates"}}
   a1 -->|declares port| p31
-  a0 -->|implements| p31
-  p32{{"Examples.Application.ISignOnProviders"}}
+  a0 -->|implements as acme| p31
+  a0 -->|implements as embedded| p31
+  a0 -->|implements as fixed| p31
+  p32{{"Examples.Application.ISignOnDomains"}}
   a1 -->|declares port| p32
   a0 -->|implements| p32
-  p33{{"Examples.Application.ISubscriptions"}}
+  p33{{"Examples.Application.ISignOnProviders"}}
   a1 -->|declares port| p33
   a0 -->|implements| p33
-  p34{{"Examples.Application.ITeams"}}
+  p34{{"Examples.Application.ISubscriptions"}}
   a1 -->|declares port| p34
   a0 -->|implements| p34
-  p35{{"Examples.Application.ITenantConnections"}}
+  p35{{"Examples.Application.ITeams"}}
   a1 -->|declares port| p35
   a0 -->|implements| p35
-  p36{{"Examples.Application.ITenantNames"}}
+  p36{{"Examples.Application.ITenantConnections"}}
   a1 -->|declares port| p36
   a0 -->|implements| p36
-  p37{{"Examples.Application.ITenantSignOns"}}
+  p37{{"Examples.Application.ITenantNames"}}
   a1 -->|declares port| p37
   a0 -->|implements| p37
-  p38{{"Examples.Application.ITenantStanding"}}
+  p38{{"Examples.Application.ITenantSignOns"}}
   a1 -->|declares port| p38
   a0 -->|implements| p38
-  p39{{"Examples.Application.ITenantWebhooks"}}
+  p39{{"Examples.Application.ITenantStanding"}}
   a1 -->|declares port| p39
   a0 -->|implements| p39
-  p40{{"Examples.Application.ITenants"}}
+  p40{{"Examples.Application.ITenantWebhooks"}}
   a1 -->|declares port| p40
   a0 -->|implements| p40
-  p41{{"Examples.Application.IWebhookDeliveries"}}
+  p41{{"Examples.Application.ITenants"}}
   a1 -->|declares port| p41
   a0 -->|implements| p41
-  p42{{"Examples.Onboarding.Application.IChecklists"}}
-  a9 -->|declares port| p42
-  a8 -->|implements| p42
+  p42{{"Examples.Application.IWebhookDeliveries"}}
+  a1 -->|declares port| p42
+  a0 -->|implements| p42
+  p43{{"Examples.Onboarding.Application.IChecklists"}}
+  a9 -->|declares port| p43
+  a8 -->|implements| p43
   v0[/"acme"/]
   v1[/"acme_auth"/]
   v2[/"acme_chat"/]
@@ -298,7 +301,7 @@ title: "Operations: what the Host serves, by the assembly declaring each, and th
 ---
 flowchart LR
   subgraph a1["Examples.Application"]
-    o105["sso.route<br/>sso · read · unscoped"]
+    o106["sso.route<br/>sso · read · unscoped"]
   end
   subgraph a4["Examples.Contracts"]
     o0["acme.check<br/>member · read · input"]
@@ -386,48 +389,48 @@ flowchart LR
     o84["organizations.grant<br/>owner · write · parent"]
     o85["organizations.members<br/>member · read · parent"]
     o86["organizations.register_client<br/>owner · write · parent"]
-    o87["players.get<br/>anyone · read · unscoped"]
-    o88["profile.contact<br/>person · read · unscoped"]
-    o89["quotes.billed<br/>member · read · input"]
-    o90["short_code.receive<br/>system · write · input"]
-    o91["short_code.route<br/>system · read · platform"]
-    o92["sign_in.admit_client<br/>sign-in · read · input"]
-    o93["sign_in.admit_organization_client<br/>sign-in · read · parent"]
-    o94["sign_in.decide<br/>sign-in · read · unscoped"]
-    o95["sign_in.keep_guest_work<br/>sign-in · write · input"]
-    o96["sign_in.send_email_code<br/>sign-in · external · unscoped"]
-    o97["sign_in.signed_out<br/>sign-in · write · unscoped"]
-    o98["sign_on.claim_domain<br/>owner · write · input"]
-    o99["sign_on.configure<br/>owner · write · input"]
-    o100["sign_on.member<br/>sign-in · write · input"]
-    o101["sign_on.provider<br/>sign-in · read · input"]
-    o102["sign_on.route<br/>sign-in · read · platform"]
-    o103["sign_on.verify_domain<br/>owner · write · input"]
-    o104["sign_on.vouches<br/>sign-in · read · input"]
-    o106["staff.grant<br/>platform-admin · write · platform"]
-    o107["staff.grant_domain<br/>platform-admin · write · platform"]
-    o108["subscriptions.charge<br/>system · write|external · caller"]
-    o109["subscriptions.renew<br/>member · write · input"]
-    o110["suppressions.holder<br/>platform-admin · read · platform"]
-    o111["teams.history<br/>member · read · input"]
-    o112["teams.publish_roster<br/>member · write · input"]
-    o113["teams.rename<br/>member · write · input"]
-    o114["tenants.found<br/>person · write · input"]
-    o115["tenants.list<br/>platform-admin · read · platform"]
-    o116["tenants.name<br/>sign-in · read · input"]
-    o117["tenants.plan<br/>member · read · input"]
-    o118["tenants.set_flag<br/>platform-admin · write · platform"]
-    o119["tenants.set_plan<br/>platform-admin · write · platform"]
-    o120["tenants.set_retention<br/>platform-admin · write · platform"]
-    o121["texts.deliveries<br/>platform-admin · read · platform"]
-    o122["texts.receive<br/>webhook · write · input"]
-    o123["texts.replay<br/>platform-admin · write · platform"]
-    o124["texts.route<br/>webhook · read · parent"]
-    o125["trials.offer<br/>anyone · read · unscoped"]
-    o126["waitlist.join<br/>anyone · write · unscoped"]
-    o127["webhooks.point<br/>member · write · input"]
-    o128["webhooks.send<br/>member · write|external · input"]
-    s129(["notes.follow<br/>member · streams Examples.Contracts.NoteView · input"])
+    o87["organizations.rename<br/>owner · write · parent"]
+    o88["players.get<br/>anyone · read · unscoped"]
+    o89["profile.contact<br/>person · read · unscoped"]
+    o90["quotes.billed<br/>member · read · input"]
+    o91["short_code.receive<br/>system · write · input"]
+    o92["short_code.route<br/>system · read · platform"]
+    o93["sign_in.admit_client<br/>sign-in · read · input"]
+    o94["sign_in.admit_organization_client<br/>sign-in · read · parent"]
+    o95["sign_in.decide<br/>sign-in · read · unscoped"]
+    o96["sign_in.keep_guest_work<br/>sign-in · write · input"]
+    o97["sign_in.send_email_code<br/>sign-in · external · unscoped"]
+    o98["sign_in.signed_out<br/>sign-in · write · unscoped"]
+    o99["sign_on.claim_domain<br/>owner · write · input"]
+    o100["sign_on.configure<br/>owner · write · input"]
+    o101["sign_on.member<br/>sign-in · write · input"]
+    o102["sign_on.provider<br/>sign-in · read · input"]
+    o103["sign_on.route<br/>sign-in · read · platform"]
+    o104["sign_on.verify_domain<br/>owner · write · input"]
+    o105["sign_on.vouches<br/>sign-in · read · input"]
+    o107["staff.grant<br/>platform-admin · write · platform"]
+    o108["staff.grant_domain<br/>platform-admin · write · platform"]
+    o109["subscriptions.charge<br/>system · write|external · caller"]
+    o110["subscriptions.renew<br/>member · write · input"]
+    o111["suppressions.holder<br/>platform-admin · read · platform"]
+    o112["teams.history<br/>member · read · input"]
+    o113["teams.publish_roster<br/>member · write · input"]
+    o114["teams.rename<br/>member · write · input"]
+    o115["tenants.found<br/>person · write · input"]
+    o116["tenants.list<br/>platform-admin · read · platform"]
+    o117["tenants.name<br/>sign-in · read · input"]
+    o118["tenants.plan<br/>member · read · input"]
+    o119["tenants.set_flag<br/>platform-admin · write · platform"]
+    o120["tenants.set_plan<br/>platform-admin · write · platform"]
+    o121["tenants.set_retention<br/>platform-admin · write · platform"]
+    o122["texts.deliveries<br/>platform-admin · read · platform"]
+    o123["texts.receive<br/>webhook · write · input"]
+    o124["texts.replay<br/>platform-admin · write · platform"]
+    o125["texts.route<br/>webhook · read · parent"]
+    o126["trials.offer<br/>anyone · read · unscoped"]
+    o127["waitlist.join<br/>anyone · write · unscoped"]
+    o128["webhooks.point<br/>member · write · input"]
+    o129["webhooks.send<br/>member · write|external · input"]
     s130(["notes.watch<br/>member · streams Examples.Contracts.NoteView · input"])
   end
   subgraph a10["Examples.Onboarding.Contracts"]
@@ -484,7 +487,7 @@ What runs, the database its migrations make, and each vendor it declares, as C4.
 ```mermaid
 C4Container
   title "Examples.Host"
-  Container(a6, "Examples.Host", "Host", "129 operations, 2 subscriptions")
+  Container(a6, "Examples.Host", "Host", "130 operations, 1 subscription")
   Container(a14, "Examples.Tool", "Tool", "run as the database's owner")
   Container(a15, "Examples.Web", "Web", "")
   ContainerDb(db, "PostgreSQL", "", "20 tables its migrations make")

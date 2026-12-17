@@ -224,6 +224,8 @@ public sealed partial class RuleTests
     [InlineData("""Db.ExecuteSqlRaw("select set_config({0}, 'x', true)", "levee.scope");""", true)]
     [InlineData("""Db.ExecuteSqlRaw("select set_config({0}, '', true)", "levee.job_bound");""", true)]
     [InlineData("""Db.ExecuteSqlRaw("select current_setting({0}, true)", "levee.job_bound");""", false)]
+    [InlineData("""Db.ExecuteSqlRaw("select set_config({0}, 'on', true)", "levee.parent_write");""", true)]
+    [InlineData("""Db.ExecuteSqlRaw("select current_setting({0}, true)", "levee.parent_write");""", false)]
     [InlineData("""const string Setting = "levee.scope"; var t = "x"; Db.ExecuteSqlRaw($"select set_config('{Setting}', '{t}', true)");""", true)]
     [InlineData("""Db.ExecuteSqlRaw("set /* why not */ levee.scope = 'x'");""", true)]
     [InlineData("""Db.ExecuteSqlRaw("set -- a comment\n local levee.scope = 'x'");""", true)]

@@ -22,8 +22,9 @@ project, the webhook would need to know the project before it read anything. Hel
 organization's routes and writes only into its projects, and a redelivery is a duplicate whichever project it lands in.
 
 Not taken:
-- **A parent-level write** (the organization's own: a keyword added): [held](a-scope-at-the-parent-level.md), its membership aside ([built](membership-at-a-parents-level.md)), since everything a scope keys (the audit, keys, billed sends, jobs) would need
-  the level as data of its own. A read keeps none of those.
+- **A parent-level write by such a caller** (the organization's own: a keyword added): a member's is
+  [built](a-scope-at-the-parent-level.md), held to their membership there; a caller held to the organization by its
+  credentials reads at its level and writes nothing there.
 - **The policy checking the project's organization:** a lookup per call, outside the transaction, which a move could
   outrun. The database compares the pin it holds instead.
 - **Claims in an app's own table:** a route claim must follow the partition's moves, which only the mapping's sync sees,

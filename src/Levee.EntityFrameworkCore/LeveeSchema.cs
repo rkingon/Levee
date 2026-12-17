@@ -594,7 +594,7 @@ public static partial class LeveeSchema
 
     /// <summary>Every policy one of Levee's installers writes on an app's table.</summary>
     internal static readonly string[] LeveePolicies =
-        ["levee_scope", "levee_shared_read", "levee_shared_write", "levee_parent_read", "levee_parent_write", "levee_platform_only", "levee_partition_read", "levee_partition_write"];
+        ["levee_scope", "levee_shared_read", "levee_shared_write", "levee_parent_read", "levee_parent_write", "levee_parent_member_write", "levee_platform_only", "levee_partition_read", "levee_partition_write"];
 
     /// <summary><see cref="LeveePolicies"/> as SQL's list of literals.</summary>
     private static string LeveePolicyList => string.Join(", ", LeveePolicies.Select(p => $"'{p}'"));

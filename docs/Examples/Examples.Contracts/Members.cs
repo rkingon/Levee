@@ -55,6 +55,17 @@ public sealed record AcceptOrganizationInvitation(string Organization) : IOperat
 public sealed record CreateOrganization(string Organization, string Owner) : IOperation<Unit>;
 // end-snippet
 
+// begin-snippet: organization-rename-contract
+// The organization's own row, written by its member at its level: their role there grants the access, and the database writes
+// only the rows of the organization their membership pins.
+[Operation("organizations.rename", "owner", Summary = "Renames the organization.", Level = ScopeLevel.Parent, Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent)]
+public sealed record RenameOrganization(string Organization, string Name) : IOperation<int>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+// end-snippet
+
 // begin-snippet: organization-administration-contract
 // The platform's staff administer an organization by naming it: across every scope, never at its level, so no membership
 // of theirs is needed.

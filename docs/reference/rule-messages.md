@@ -755,7 +755,7 @@ ProductEvent.… is compared to "…", a kind written by hand: a typo compiles, 
 …'s discard … …: a discard is sent at least once, as the job's caller, in the scope the job was authorized in, and recorded delivered as it commits. Fix: declare … [Operation("<your-area>.<your-verb>", "<your-access>", Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent…)]…, as … is, its handler recording the end through its ports and sending nothing else
 ```
 
-## LEVEE124: A parent's level reads, and writes only its memberships
+## LEVEE124: A parent's level reads, or writes the parent its input names
 
 ```text wrap
 … runs at a parent's level (Level = ScopeLevel.Parent) and …. Fix: …

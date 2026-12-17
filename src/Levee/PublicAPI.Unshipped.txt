@@ -12,6 +12,8 @@ Levee.OperationDescriptor.DestructiveCall() -> Levee.OperationDescriptor!
 Levee.OperationDescriptor.Module.get -> string?
 Levee.OperationDescriptor.OfModule(string! module) -> Levee.OperationDescriptor!
 Levee.OperationDescriptor.StaffOnly.get -> bool
+Levee.ProductEvent.Parent.get -> string?
+Levee.ProductEvent.Parent.init -> void
 Levee.Resumable
 Levee.Resumable<TItem>
 Levee.Resumable<TItem>.Equals(Levee.Resumable<TItem> other) -> bool

@@ -47,7 +47,7 @@ public sealed partial class Dispatcher
         {
             return held;
         }
-        // Nothing keeps a parent with a job, and a parent's write changes its memberships alone: a module's declared platform job
+        // Nothing keeps a parent with a job, and a parent's write enqueues none: a module's declared platform job
         // aside, sent by the very principal it was declared with.
         if (descriptor.Level == ScopeLevel.Parent)
         {
