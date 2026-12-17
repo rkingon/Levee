@@ -1112,6 +1112,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             {
                 throw new InvalidOperationException($"{descriptor.Name}'s handler returned default(Result<T>): neither a value nor an error.");
             }
+            if (context.Refused is { } callersRefusal)
+            {
+                result = callersRefusal;
+            }
             if (!result.IsSuccess)
             {
                 return HeldToContract(descriptor, result.Error);

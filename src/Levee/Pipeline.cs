@@ -147,6 +147,27 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     /// <summary>The operation whose handler sent this one; null for a call from outside a handler.</summary>
     internal OperationContext? SentBy { get; init; }
 
+    private Error? _refused;
+
+    /// <summary>
+    /// A refusal of its caller's that no handler answers away (a client staff connected enqueuing): the call answers it, its
+    /// write rolled back, whatever its handler, or a handler that sent it, returns. The first one given stands.
+    /// </summary>
+    internal Error? Refused => Volatile.Read(ref _refused);
+
+    /// <summary>
+    /// Holds <paramref name="refusal"/> as <see cref="Refused"/> for this call and every handler's call that sent it: a send's
+    /// write commits with what sent it, or the handler that swallowed the refusal answered for it.
+    /// </summary>
+    internal Error Refuse(Error refusal)
+    {
+        for (var context = this; context is not null; context = context.SentBy)
+        {
+            Interlocked.CompareExchange(ref context._refused, refusal, null);
+        }
+        return refusal;
+    }
+
     /// <summary>
     /// What a read Levee sent for one tenant alone is held to (<see cref="Dispatcher.SendScopedAsync"/>), and so is every read
     /// its handler sends: none of them reads another partition's rows, or every one's.

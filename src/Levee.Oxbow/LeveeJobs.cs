@@ -323,9 +323,9 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
             throw new InvalidOperationException(JobChecks.StartedByHandedDelivery.Format(context.Descriptor.Name));
         }
         // Refused as the caller's, not the app's mistake: the same write starts it from the staff's own session.
-        if (context.Principal is IStaffDelegatePrincipal || StaffDelegation.Of(context.Principal) is not null)
+        if (Dispatcher.StaffConnected(context.Descriptor.Name, $"starts the process {typeof(TInput).Name}", context.Principal, context) is { } connected)
         {
-            throw new OperationFailedException(Dispatcher.Queued(context.Descriptor.Name, $"starts the process {typeof(TInput).Name}"));
+            throw new OperationFailedException(connected);
         }
         if (context.Scope.Parent is not null)
         {
