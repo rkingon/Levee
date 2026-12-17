@@ -203,9 +203,11 @@ public static class IdentityEndpoints
             if (decided is { Kind: Caller.Staff, StaffGrant: { } grant } && delegates.TakesStaff)
             {
                 // Staff connect only from a sign-in made for this request: a cookie of before, another tab's, or another request's, asks again.
-                if (here && user.Id == signIn.UserManager.GetUserId(signedIn))
+                // Its sign-in spent on a consent answered already asks again too.
+                if (here && user.Id == signIn.UserManager.GetUserId(signedIn)
+                    && await delegates.AuthorizeStaffAsync(http, request, application, user, proof, proved?.At, grant) is { } answered)
                 {
-                    return await delegates.AuthorizeStaffAsync(http, request, application, user, proof, proved?.At, grant);
+                    return answered;
                 }
                 demanded = true;
             }
@@ -281,9 +283,10 @@ public static class IdentityEndpoints
         }
         if (request.IsAuthorizationCodeGrantType() || request.IsRefreshTokenGrantType() || request.IsDeviceCodeGrantType())
         {
-            // The code or refresh token's own claims, as they were issued: whoever they name must still be able to sign in, and
-            // still be who they were (a password changed, a sign-out everywhere or a guest's promotion since moves the stamp).
-            var issued = (await http.AuthenticateAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme)).Principal;
+            // The code or refresh token's own claims, as the server validated them, never as the app's claims transformation makes
+            // them: whoever they name must still be able to sign in, and still be who they were (a password changed, a sign-out
+            // everywhere or a guest's promotion since moves the stamp).
+            var issued = IssuedGrant.Of(http);
             if (issued?.GetClaim(Claims.Subject) is not { } subject
                 || await users.FindByIdAsync(subject) is not { } user
                 || (users.SupportsUserLockout && await users.IsLockedOutAsync(user))

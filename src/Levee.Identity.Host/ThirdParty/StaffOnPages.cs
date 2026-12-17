@@ -15,8 +15,10 @@ internal sealed class StaffOnPages(UserManager<IdentityUser> users, SignInManage
     public async Task<StaffSignedIn?> SignedInAsync(HttpContext http)
     {
         var cookie = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
-        if (!served.Kept || !accounts.Fresh(cookie) || cookie.Principal is not { } principal
-            || await signIn.ValidateSecurityStampAsync(principal) is not { } user || !await signIn.CanSignInAsync(user)
+        // The account and its stamp are the protected cookie's own, as it was presented, as its freshness is: never the principal
+        // the app's claims transformation returns for it, which may name anyone.
+        if (!served.Kept || !cookie.Succeeded || !accounts.Fresh(cookie) || PresentedCookie.Of(http) is not { } presented
+            || await signIn.ValidateSecurityStampAsync(presented) is not { } user || !await signIn.CanSignInAsync(user)
             || users.SupportsUserLockout && await users.IsLockedOutAsync(user))
         {
             return null;

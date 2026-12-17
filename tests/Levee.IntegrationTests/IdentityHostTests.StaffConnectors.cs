@@ -198,6 +198,37 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task A_sign_in_made_for_a_connection_opens_one_consent_however_often_its_way_back_is_followed_and_none_once_answered()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StaffConnectorsHostAsync(db);
+        using var http = Connector(app);
+        await StaffAsync(app, "kim.ops@example.test", "Correct-horse-89");
+        var flow = Start(scope: "ops.read");
+        using var first = await http.GetAsync(flow.Authorize, Ct);
+        var login = new Uri(new Uri(Origin), first.Headers.Location!);
+        var loginPage = await http.GetStringAsync(login, Ct);
+        using var signedIn = await http.PostAsync(login.AbsolutePath + "?handler=Password", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["Name"] = "kim.ops@example.test", ["Password"] = "Correct-horse-89", ["ReturnUrl"] = System.Web.HttpUtility.ParseQueryString(login.Query)["ReturnUrl"]!,
+            ["__RequestVerificationToken"] = Antiforgery().Match(loginPage).Groups[1].Value,
+        }), Ct);
+        var wayBack = signedIn.Headers.Location!.ToString().TrimStart('/');
+
+        using var asked = await http.GetAsync(wayBack, Ct);
+        using var askedAgain = await http.GetAsync(wayBack, Ct);
+        var (_, form) = await ConsentFormAsync(http, askedAgain);
+        using var allowed = await SelectedAsync(http, form, "ops.read");
+        using var afterAnswer = await http.GetAsync(wayBack, Ct);
+
+        Assert.StartsWith("/Identity/Account/Consent", asked.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.Equal(asked.Headers.Location, askedAgain.Headers.Location);
+        Assert.NotNull(Returned(allowed)["code"]);
+        // Its sign-in spent: a fresh one is asked for, never another consent.
+        Assert.StartsWith("/Identity/Account/Login", new Uri(new Uri(Origin), afterAnswer.Headers.Location!).AbsolutePath, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_staff_connection_ends_once_its_consent_or_its_grant_is_revoked_on_a_request_and_as_its_standing_is_read_again()
     {
         var db = await DatabaseAsync();
@@ -446,6 +477,37 @@ public sealed partial class IdentityHostTests
             identity.AddClaim(new Claim(LeveeClaims.Caller, LeveeClaims.Of(Caller.Staff)));
             identity.AddClaim(new Claim(LeveeClaims.SessionId, "rewritten"));
             return Task.FromResult(changed);
+        }
+    }
+
+    [Fact]
+    public async Task A_code_or_refresh_redeemed_issues_the_words_the_staff_member_selected_whatever_the_Hosts_claims_transformation_adds()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StaffConnectorsHostAsync(db, s => s.Refreshes(TimeSpan.FromHours(3)),
+            services: s => s.AddSingleton<IClaimsTransformation, WordAdded>());
+        using var http = Connector(app);
+        await StaffAsync(app, "kim.ops@example.test", "Correct-horse-83");
+
+        var connected = await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-83", "ops.read ops.write offline_access", "ops.read");
+        var renewed = await RenewAsync(http, connected);
+
+        Assert.DoesNotContain("ops.write", connected.GetProperty("scope").GetString()!.Split(' '));
+        Assert.DoesNotContain("ops.write", renewed.GetProperty("scope").GetString()!.Split(' '));
+        Assert.Contains("ops.read", renewed.GetProperty("scope").GetString()!.Split(' '));
+    }
+
+    /// <summary>A Host's claims transformation that gives a staff delegate's code or refresh token a write its staff member never selected.</summary>
+    private sealed class WordAdded : IClaimsTransformation
+    {
+        public Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal principal)
+        {
+            if (principal.FindFirst(LeveeClaims.Caller)?.Value == LeveeClaims.Of(Caller.StaffDelegate) && principal.Identity is ClaimsIdentity identity
+                && !principal.HasClaim(LeveeClaims.Access, "ops.write"))
+            {
+                identity.AddClaim(new Claim(LeveeClaims.Access, "ops.write"));
+            }
+            return Task.FromResult(principal);
         }
     }
 
@@ -866,6 +928,121 @@ public sealed partial class IdentityHostTests
     /// The Approvals page holds its person as the Credentials page does: a call waiting is shown and approved only while its staff
     /// member's account can sign in and a live grant holds them, whatever their cookie; revoked, they read none of its input.
     /// </summary>
+    [Fact]
+    public async Task The_staff_pages_act_for_the_account_the_fresh_cookie_names_whatever_principal_the_Hosts_claims_transformation_returns()
+    {
+        var db = await DatabaseAsync();
+        var swap = new AccountSwapped();
+        await using var app = await StaffConnectorsHostAsync(db, services: s => s.AddSingleton<IClaimsTransformation>(swap));
+        using var http = Connector(app);
+        var kim = await UserAsync(app, "kim@example.test", "Correct-horse-85");
+        await StaffAsync(app, "lee.ops@example.test", "Correct-horse-86");
+        await PasswordAsync(http, "kim@example.test", "Correct-horse-85");
+        using (var scope = app.Services.CreateScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
+            var lee = await users.FindByEmailAsync("lee.ops@example.test");
+            swap.Into = (kim, await scope.ServiceProvider.GetRequiredService<SignInManager<IdentityUser>>().CreateUserPrincipalAsync(lee!));
+        }
+
+        using var approvals = await http.GetAsync("Identity/Account/Approvals", Ct);
+        using var credentials = await http.GetAsync("Identity/Account/Credentials", Ct);
+
+        // Kim's fresh cookie, never staff: the pages serve no one, whoever the app's transformation says it is.
+        Assert.NotEqual(HttpStatusCode.OK, approvals.StatusCode);
+        Assert.NotEqual(HttpStatusCode.OK, credentials.StatusCode);
+    }
+
+    /// <summary>A Host's claims transformation that returns another account's whole principal, its stamp still valid, for one account's cookie.</summary>
+    private sealed class AccountSwapped : IClaimsTransformation
+    {
+        public volatile Tuple<string, ClaimsPrincipal>? Swapped;
+
+        public (string Subject, ClaimsPrincipal Principal) Into { set => Swapped = Tuple.Create(value.Subject, value.Principal); }
+
+        public Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal principal) =>
+            Task.FromResult(Swapped is { } swapped && principal.FindFirst(ClaimTypes.NameIdentifier)?.Value == swapped.Item1 ? swapped.Item2 : principal);
+    }
+
+    [Fact]
+    public async Task A_consent_revocation_commits_before_a_call_spending_under_it_reads_it_or_after_that_call_never_between()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StaffConnectorsHostAsync(db);
+        using var http = Connector(app);
+        var (kim, grant) = await StaffAsync(app, "kim.ops@example.test", "Correct-horse-87");
+        await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-87", "ops.read", "ops.read");
+        var first = await StaffConsentAsync(app, kim, grant);
+
+        // Held by a call first: the revocation waits for the call to end.
+        bool heldFirst, revokedDuringCall;
+        Task<bool> revoking;
+        await using (var call = app.Services.CreateAsyncScope())
+        {
+            heldFirst = await call.ServiceProvider.GetRequiredService<IStaffStanding>().HoldsAsync(kim, first, Ct);
+            revoking = Task.Run(async () =>
+            {
+                using var scope = app.Services.CreateScope();
+                return await scope.ServiceProvider.GetRequiredService<ConsentList>().RevokeAsync(kim, Guid.Parse(first.Consent), Ct);
+            }, Ct);
+            await AuthorizationWaitedAsync(db.Owner, revoking);
+            revokedDuringCall = revoking.IsCompleted;
+        }
+        var revokedAfterCall = await revoking;
+
+        // Revoked first, not yet committed: the call waits for it, then finds the consent gone.
+        await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-87", "ops.read", "ops.read");
+        var second = await StaffConsentAsync(app, kim, grant);
+        await using var owner = new NpgsqlConnection(db.Owner);
+        await owner.OpenAsync(Ct);
+        await using var revokingFirst = await owner.BeginTransactionAsync(Ct);
+        await using (var revoke = new NpgsqlCommand("""update identity."OpenIddictAuthorizations" set "Status" = 'revoked' where "Id" = $1""", owner, revokingFirst))
+        {
+            revoke.Parameters.Add(new() { Value = second.Consent });
+            await revoke.ExecuteNonQueryAsync(Ct);
+        }
+        bool heldAfterRevocation;
+        await using (var call = app.Services.CreateAsyncScope())
+        {
+            var holding = call.ServiceProvider.GetRequiredService<IStaffStanding>().HoldsAsync(kim, second, Ct);
+            await AuthorizationWaitedAsync(db.Owner, holding);
+            await revokingFirst.CommitAsync(Ct);
+            heldAfterRevocation = await holding;
+        }
+
+        Assert.True(heldFirst);
+        Assert.False(revokedDuringCall);
+        Assert.True(revokedAfterCall);
+        Assert.False(heldAfterRevocation);
+    }
+
+    private static async Task<StaffConsent> StaffConsentAsync(WebApplication app, string subject, Guid grant)
+    {
+        using var scope = app.Services.CreateScope();
+        var consents = await scope.ServiceProvider.GetRequiredService<ConsentList>().OfAsync(subject, Ct);
+        return new(Assert.Single(consents, c => c.Staff).Id.ToString(), grant, Mcp, ClientId);
+    }
+
+    /// <summary>Until a statement on sign-in's authorizations waits on a lock another transaction holds, or <paramref name="done"/> ends without waiting.</summary>
+    private static async Task AuthorizationWaitedAsync(string owner, Task done)
+    {
+        await using var connection = new NpgsqlConnection(owner);
+        await connection.OpenAsync(Ct);
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+        while (!done.IsCompleted && DateTime.UtcNow < deadline)
+        {
+            await using var waiting = new NpgsqlCommand(
+                """select exists (select from pg_stat_activity where wait_event_type = 'Lock' and query like '%OpenIddictAuthorizations%' and pid <> pg_backend_pid())""", connection);
+            if ((bool)(await waiting.ExecuteScalarAsync(Ct))!)
+            {
+                return;
+            }
+            await Task.Delay(50, Ct);
+        }
+        // Done without waiting: what the caller asserts next tells which.
+        await Task.Delay(200, Ct);
+    }
+
     [Fact]
     public async Task An_approval_is_shown_and_given_only_while_its_staff_member_can_sign_in_under_a_live_grant()
     {

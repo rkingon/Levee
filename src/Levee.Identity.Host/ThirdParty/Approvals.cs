@@ -17,10 +17,12 @@ internal sealed class StaffApprovals(IServiceProvider services, StaffApprovalUni
         {
             return false;
         }
-        // A client staff connected spends one only while the connection it was asked through holds, however it's sent; its grant is
-        // read by the spend itself, on the call's own connection, so this asks the identity provider's store alone.
+        // A client staff connected spends one only while the connection it was asked through holds, however it's sent, its consent
+        // held valid until the call's write commits; its grant is read and held by the spend itself, on the call's own connection,
+        // so this asks the identity provider's store alone.
         if (StaffDelegation.Of(asked.Principal) is { } connection
-            && (services.GetService<StaffStanding>() is not { } standing || !await standing.HoldsAsync(asked.Principal.Subject, connection, grant: false, issued: null, ct)))
+            && (services.GetService<StaffStanding>() is not { } standing || services.GetService<ConsentHolds>() is not { } holds
+                || !await holds.HoldAsync(connection.Consent, ct) || !await standing.HoldsAsync(asked.Principal.Subject, connection, grant: false, issued: null, ct)))
         {
             return false;
         }

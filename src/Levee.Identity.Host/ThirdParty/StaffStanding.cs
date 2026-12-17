@@ -62,9 +62,14 @@ internal sealed record StaffTerms(Guid Grant, string Resource, DateTimeOffset Si
 /// deadline as the app sets it now (an access token, within its duration too), and that grant live.
 /// </summary>
 internal sealed class StaffStanding(ThirdPartyStore store, StaffUnit staff, IOpenIddictAuthorizationManager authorizations,
-    IOpenIddictApplicationManager applications, LeveeIdentityOptions options, TimeProvider time) : IStaffStanding
+    IOpenIddictApplicationManager applications, LeveeIdentityOptions options, TimeProvider time, ConsentHolds holds) : IStaffStanding
 {
-    public Task<bool> HoldsAsync(string subject, StaffConsent connection, CancellationToken ct) => HoldsAsync(subject, connection, grant: true, issued: null, ct);
+    /// <summary>
+    /// As <see cref="HoldsAsync(string, StaffConsent, bool, DateTimeOffset?, CancellationToken)"/>, its consent held valid for the
+    /// rest of the asking call (<see cref="ConsentHolds"/>): what's spent under it commits before a revocation of it does.
+    /// </summary>
+    public async Task<bool> HoldsAsync(string subject, StaffConsent connection, CancellationToken ct) =>
+        await holds.HoldAsync(connection.Consent, ct) && await HoldsAsync(subject, connection, grant: true, issued: null, ct);
 
     /// <summary>
     /// As <see cref="HoldsAsync(string, StaffConsent, CancellationToken)"/>; with no <paramref name="grant"/>, its grant is the
@@ -85,4 +90,37 @@ internal sealed class StaffStanding(ThirdPartyStore store, StaffUnit staff, IOpe
         }
         return !grant || await staff.LiveAsync(connection.Grant, subject, ct);
     }
+}
+
+/// <summary>
+/// The consents of staff connections a call spends under (an approval, a credential's receipt), each held valid until the call's
+/// scope ends, after its unit has committed or rolled back: a revocation of one then commits before the call reads it, and the call
+/// is refused, or waits for the call's write, never between the two.
+/// </summary>
+internal sealed class ConsentHolds(ThirdPartyStore store) : IAsyncDisposable, IDisposable
+{
+    private readonly List<IAsyncDisposable> _held = [];
+
+    /// <summary>Whether <paramref name="consent"/> is valid now, held so until this call's end; false where it isn't, and nothing is held.</summary>
+    public async Task<bool> HoldAsync(string consent, CancellationToken ct)
+    {
+        if (await store.HoldValidAsync(consent, ct) is not { } held)
+        {
+            return false;
+        }
+        _held.Add(held);
+        return true;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        foreach (var held in _held)
+        {
+            await held.DisposeAsync();
+        }
+        _held.Clear();
+    }
+
+    // A scope ended without awaiting: the same release.
+    public void Dispose() => DisposeAsync().AsTask().GetAwaiter().GetResult();
 }

@@ -2447,14 +2447,18 @@ member, the top role's to invite an owner).
 - **The connection begins with a sign-in of its own.** Whatever the client asks (no `prompt=login`, no `max_age`), staff
   are signed in on the provider's pages for that very request, as their account signs in (its second factor included),
   and the request goes on only for that sign-in of that browser: a cookie from before, another tab's sign-in since, even
-  their own, or a proof made for another request, asks again. The app's decision is asked as for any client, and only
+  their own, or a proof made for another request, asks again. That sign-in opens one consent: its way back followed again
+  opens the same one, still waiting, and once it's answered, or lapsed, a fresh sign-in is asked for, never another
+  consent. The app's decision is asked as for any client, and only
   `SignInAs.Staff` under the platform's grant connects them; `Staff` from a table of the app's own connects nothing, since
   nothing could hold the connection to it as it's used.
 - **They select its words.** The consent page names the client, its host and where it returns, how it became known and
   that who runs it hasn't been verified, and offers the words the client asked for of those the resource offers staff,
   each a checkbox: a word only reads selected, a word any write declares never selected for them, to be ticked by hand.
   A client that asks for none is offered the reads alone, and one asking every word the resource's metadata lists is asked
-  for the staff words among them (a member, for theirs). What's ticked is all it's granted, in no partition.
+  for the staff words among them (a member, for theirs). What's ticked is all it's granted, in no partition: a code or a
+  refresh token is redeemed for the words its connection keeps at most, read from the token as the provider validated it,
+  never as the Host's claims transformation makes it, so a word that transformation adds is never issued.
 - **How long it lasts is the app's.** A connection ends at a deadline counted from its sign-in, however it's used:
   `s.Duration`, an hour by default, with no refresh token; `s.Refreshes(lasting)` issues one, keeping the connection
   going to `lasting` from the sign-in, never past it, each access token `s.Duration` at most. Both are bound to the
@@ -2511,14 +2515,16 @@ asked for, a client they connected or a session of their own, on the provider's 
   its operation and summary, where it runs, the client that asked and its whole input, read from what was kept, never from
   the client; it shows nothing to anyone else, and shows or approves anything only for someone signed in on the provider's
   pages within the last minutes, their account still able to sign in, who is staff under a live grant (otherwise it asks
-  them to sign in again), as the Credentials page holds its person. The grant is matched as any sign-in matches it, by the
+  them to sign in again), as the Credentials page holds its person. The person is the provider's cookie's own, as the
+  browser presented it, its account and stamp with its freshness: never the principal the Host's claims transformation
+  returns for it. The grant is matched as any sign-in matches it, by the
   addresses the Host verifies for them, so a staff member who never connected a client lands there from a password.
 - **Spent once, by that very call.** Sent again unchanged (its input to the exact value of every number) by the same
   staff member, through the same connection and grant where a client of theirs asked, or from any session of their own
   where they asked themselves, the call spends the approval in its own transaction and runs: a call that fails rolls the
   approval back for its retry, two at once spend it once, a call with any other input asks for an approval of its own, and
-  a connection revoked, or a grant ended, since spends nothing. The grant is held to the call's commit: a revocation sent as
-  it runs commits after its write. An approval lasts a quarter of an hour from its asking.
+  a connection revoked, or a grant ended, since spends nothing. The grant and the connection's consent are held to the
+  call's commit: a revocation of either sent as it runs commits after its write. An approval lasts a quarter of an hour from its asking.
 
 **Held:** a destructive call runs only through an approval of that call, spent in its transaction; an approval is given only
 by the staff member it was asked of, signed in afresh, under a live grant. **You decide:** which operations are
@@ -2533,7 +2539,7 @@ alone, kept nowhere, never to the client ([Credentials: asked by the model, take
 The page lists only what's waiting for whoever is signed in (what it is, where it's bound, its words, the client that
 asked), and takes or declines one only for someone signed in on the provider's pages within the last minutes, their account
 still able to sign in, who is staff under a live grant; one a connection asked for is taken only while that connection
-still stands. Levee's receipts answer that page alone: app code sending `levee.credentials.redeem` in-process, as any staff
+still stands, its consent held to the credential's write, so a revocation sent meanwhile commits after it. Levee's receipts answer that page alone: app code sending `levee.credentials.redeem` in-process, as any staff
 principal of its own, takes nothing.
 
 **Held:** a credential's secret reaches only the staff member who asked, freshly signed in, once. **You decide:** the

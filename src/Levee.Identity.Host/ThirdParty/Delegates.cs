@@ -201,7 +201,16 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
             }
             return IdentityEndpoints.Refused(Errors.InvalidGrant, "The member who consented is no longer a member there.");
         }
-        var words = issued.GetClaims(LeveeClaims.Access);
+        // Never more than the member consented to, as the consent keeps it, whatever the token being redeemed carries.
+        if (await authorizations.FindByIdAsync(id, ct) is not { } consented)
+        {
+            return IdentityEndpoints.Refused(Errors.InvalidGrant, "The consent this token carries no longer holds.");
+        }
+        var words = Consented(issued.GetClaims(LeveeClaims.Access), await authorizations.GetScopesAsync(consented, ct));
+        if (words.IsEmpty)
+        {
+            return IdentityEndpoints.Refused(Errors.InvalidGrant, "The consent this token carries no longer holds.");
+        }
         var protocol = Asked(issued.GetScopes());
         // A refresh that names its scope is issued only what it names, as OpenIddict narrows the access token's scope to it; naming
         // none of the words leaves nothing to issue.
@@ -219,6 +228,10 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
         return Results.SignIn(await PrincipalAsync(user.Id, partition, clientId, resource, words, protocol, id, Proof.Of(issued, guest: false), authenticated),
             authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
+
+    /// <summary>The words a token being redeemed carries that its consent, as stored, granted: a word no consent named is never issued.</summary>
+    internal static ImmutableArray<string> Consented(ImmutableArray<string> carried, ImmutableArray<string> stored) =>
+        [.. carried.Where(word => stored.Contains(word, StringComparer.Ordinal))];
 
     /// <summary>
     /// A delegate's token's claims: the member, the partition, the client, the words; for the one resource. How the member's
