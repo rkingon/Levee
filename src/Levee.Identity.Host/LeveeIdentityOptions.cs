@@ -2,7 +2,7 @@ using Microsoft.AspNetCore.Identity;
 
 namespace Levee.Identity;
 
-/// <summary>What of sign-in is the app's to choose; the rest is composed the same way in every app (<c>AddLeveeIdentity</c>).</summary>
+/// <summary>What of sign-in is the app's to choose; the rest is composed the same way in every app (<c>builder.AddLeveeHost(host =&gt; host.Identity(o =&gt; ...))</c>).</summary>
 public sealed class LeveeIdentityOptions
 {
     /// <summary>How long an access token is honored: a web refreshes it before then with its refresh token.</summary>

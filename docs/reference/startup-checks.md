@@ -1182,25 +1182,25 @@ Under dotnet levee dev, Levee's dev provider stands in for every external scheme
 ### Certificate outlived
 
 ```text wrap
-AddLeveeIdentity's … certificate … expires no sooner than …, the one valid from last, so … would be the one in use. Fix: replace … with one that expires after every other, or take … out of Identity:… once nothing it issued is still honored.
+Sign-in's … certificate … expires no sooner than …, the one valid from last, so … would be the one in use. Fix: replace … with one that expires after every other, or take … out of Identity:… once nothing it issued is still honored.
 ```
 
 ### Certificate staged
 
 ```text wrap
-AddLeveeIdentity's … certificate … isn't valid until …, and OpenIddict chooses the certificate it uses once, as the Host starts, so a Host started before then would never move to it. Fix: add … to Identity:… once it's valid, and restart or deploy the Host; the ones beside it keep validating what they issued.
+Sign-in's … certificate … isn't valid until …, and OpenIddict chooses the certificate it uses once, as the Host starts, so a Host started before then would never move to it. Fix: add … to Identity:… once it's valid, and restart or deploy the Host; the ones beside it keep validating what they issued.
 ```
 
 ### Certificate unreadable
 
 ```text wrap
-AddLeveeIdentity couldn't read the certificate … that …:Path names: … Fix: a PKCS#12 file the Host can read at …:Path, its password at …:Password.
+Sign-in couldn't read the certificate … that …:Path names: … Fix: a PKCS#12 file the Host can read at …:Path, its password at …:Password.
 ```
 
 ### Certificate unset
 
 ```text wrap
-AddLeveeIdentity has no … certificate (Identity:…:Path) in …, so it can't issue or read a token. Fix: a PKCS#12 file the Host can read, Identity:…:Path and Identity:…:Password among its settings, its password a secret of the deployment's (several, Identity:…:0:Path and on, while one replaces another); in Development, leave both certificates unset and a development pair is made and kept for the app.
+Sign-in has no … certificate (Identity:…:Path) in …, so it can't issue or read a token. Fix: a PKCS#12 file the Host can read, Identity:…:Path and Identity:…:Password among its settings, its password a secret of the deployment's (several, Identity:…:0:Path and on, while one replaces another); in Development, leave both certificates unset and a development pair is made and kept for the app.
 ```
 
 ### Code unsealed
@@ -1242,7 +1242,7 @@ AddLeveeIdentity has no … certificate (Identity:…:Path) in …, so it can't 
 ### External without scheme
 
 ```text wrap
-AddLeveeIdentity declares external logins and the Host adds none, so the sign-in page would offer nothing. Fix: add each on what AddLeveeIdentity answers, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(<YourGoogleOptions>); or supply them as the app runs, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)); or take ExternalLogins() out.
+The Host's sign-in declares external logins and the Host adds none, so the sign-in page would offer nothing. Fix: add each where the Host composes sign-in, builder.AddLeveeHost(host => host.Identity(o => o.SignIn.ExternalLogins(), auth => auth.AddGoogle(<YourGoogleOptions>))); or supply them as the app runs, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)); or take ExternalLogins() out.
 ```
 
 ### Granted elsewhere
@@ -1266,13 +1266,13 @@ The access word '…' is answered by … and by …, and an operation's word is 
 ### Guests unverifiable
 
 ```text wrap
-AddLeveeIdentity declares guests and no way for one to verify who it is, so none could become a member. Fix: declare passkeys or a code alongside them, o.SignIn.Passkeys().Guests(promotion => new <YourKeepGuestWork>(promotion.Partition, promotion.Member)).
+The Host's sign-in declares guests and no way for one to verify who it is, so none could become a member. Fix: declare passkeys or a code alongside them, o.SignIn.Passkeys().Guests(promotion => new <YourKeepGuestWork>(promotion.Partition, promotion.Member)).
 ```
 
 ### Issuer unset
 
 ```text wrap
-AddLeveeIdentity takes third-party clients and its issuer isn't an https address with no query, so the URLs it tells them (its discovery, a resource's metadata, the resource a token is for) would be whatever host a request names. Fix: set Identity:Issuer to the Host's public https address, under the path a proxy mounts it at if it does ("Identity": { "Issuer": "https://<your-host>/<your-mount>/" }), or o.Issuer where AddLeveeIdentity composes.
+The Host's sign-in takes third-party clients and its issuer isn't an https address with no query, so the URLs it tells them (its discovery, a resource's metadata, the resource a token is for) would be whatever host a request names. Fix: set Identity:Issuer to the Host's public https address, under the path a proxy mounts it at if it does ("Identity": { "Issuer": "https://<your-host>/<your-mount>/" }), or where the Host composes sign-in, builder.AddLeveeHost(host => host.Identity(o => o.Issuer = "https://<your-host>/<your-mount>/")).
 ```
 
 ### Lifetime too short
@@ -1284,19 +1284,19 @@ IdempotencyKeyLifetime is …, and … sends the app's operation under a key tha
 ### Localhost outside development
 
 ```text wrap
-AddLeveeIdentity's supplied external logins reach a provider on this machine (ReachesLocalhost(true)), and the environment is …: a tenant's provider reaches no address of the platform's own outside Development. Fix: o.SignIn.ExternalLogins(...).ReachesLocalhost(builder.Environment.IsDevelopment()).
+Sign-in's supplied external logins reach a provider on this machine (ReachesLocalhost(true)), and the environment is …: a tenant's provider reaches no address of the platform's own outside Development. Fix: o.SignIn.ExternalLogins(...).ReachesLocalhost(builder.Environment.IsDevelopment()).
 ```
 
 ### Localhost outside development
 
 ```text wrap
-AddLeveeIdentity fetches third-party clients' metadata documents from this machine (ThirdPartyClients(localhost: true)), and the environment is …, its issuer and what it listens on …: a client's document reaches no address of the platform's own except in Development, with the provider on loopback alone. Fix: take it in Development alone, o.ThirdPartyClients(localhost: builder.Environment.IsDevelopment()), the issuer https://localhost:<your-port>/ there.
+The Host's sign-in fetches third-party clients' metadata documents from this machine (ThirdPartyClients(localhost: true)), and the environment is …, its issuer and what it listens on …: a client's document reaches no address of the platform's own except in Development, with the provider on loopback alone. Fix: take it in Development alone, o.ThirdPartyClients(localhost: builder.Environment.IsDevelopment()), the issuer https://localhost:<your-port>/ there.
 ```
 
 ### No source
 
 ```text wrap
-AddLeveeSchemeSecrets says where the secrets of …'s providers are sealed, and AddLeveeIdentity supplies no scheme as it runs, so none is ever sent. Fix: o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>) { Confidential = <YourHasSecret> }); or take AddLeveeSchemeSecrets out.
+AddLeveeSchemeSecrets says where the secrets of …'s providers are sealed, and the Host's sign-in supplies no scheme as it runs, so none is ever sent. Fix: o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>) { Confidential = <YourHasSecret> }); or take AddLeveeSchemeSecrets out.
 ```
 
 ### No store
@@ -1314,7 +1314,7 @@ The Host replaces Identity's ILookupNormalizer with …, and an address's accoun
 ### Not stood in
 
 ```text wrap
-Under dotnet levee dev, Levee's dev provider stands in for …, and the … its handler is handed don't reach it alone, as it answers: …. An options factory or monitor of the app's own builds them without each IPostConfigureOptions<…>, or a post-configuration of … the app registered after AddLeveeIdentity changes them again. Fix: let the app's IOptionsFactory<…> run every IPostConfigureOptions<…> it's given (OptionsFactory<…> does), and register a post-configuration of … that sets its endpoints, backchannel, discovery, client, audience or flow before AddLeveeIdentity; or sign in with the real provider under dev, its name in the Host's appsettings.Development.json, "Identity": { "Dev": { "Real": [ "…" ] } }.
+Under dotnet levee dev, Levee's dev provider stands in for …, and the … its handler is handed don't reach it alone, as it answers: …. An options factory or monitor of the app's own builds them without each IPostConfigureOptions<…>, or a post-configuration of … the app registered after AddLeveeHost changes them again. Fix: let the app's IOptionsFactory<…> run every IPostConfigureOptions<…> it's given (OptionsFactory<…> does), and register a post-configuration of … that sets its endpoints, backchannel, discovery, client, audience or flow before AddLeveeHost; or sign in with the real provider under dev, its name in the Host's appsettings.Development.json, "Identity": { "Dev": { "Real": [ "…" ] } }.
 ```
 
 ### Opened unknown
@@ -1356,25 +1356,25 @@ The credential leads '…' (…) and '…' (…) are one, or one starts the othe
 ### Provisions unsupplied
 
 ```text wrap
-AddLeveeIdentity declares o.SignIn.Provisions and no external logins the app supplies, so no scheme is provisioned in a partition. Fix: supply them, and answer each provisioned in its partition, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>).ProvisionedIn(<YourPartition>)).Provisions(first => new <YourProvision>(first.Partition, first.Subject)); or take Provisions out.
+The Host's sign-in declares o.SignIn.Provisions and no external logins the app supplies, so no scheme is provisioned in a partition. Fix: supply them, and answer each provisioned in its partition, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>).ProvisionedIn(<YourPartition>)).Provisions(first => new <YourProvision>(first.Partition, first.Subject)); or take Provisions out.
 ```
 
 ### Route without way
 
 ```text wrap
-AddLeveeIdentity's o.SignIn.RoutesAddresses(...) routes an address by …, and the Host declares no code to send it or no external login to route it to, so it would route nothing. Fix: declare both beside it, o.SignIn.EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)).RoutesAddresses(address => new …(address)); or take RoutesAddresses out.
+Sign-in's o.SignIn.RoutesAddresses(...) routes an address by …, and the Host declares no code to send it or no external login to route it to, so it would route nothing. Fix: declare both beside it, o.SignIn.EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)).RoutesAddresses(address => new …(address)); or take RoutesAddresses out.
 ```
 
 ### Scheme undeclared
 
 ```text wrap
-The Host adds the external sign-in scheme … and AddLeveeIdentity declares no external logins, so no page offers it, and a request it's asked for fails on its options (a client id never set). Fix: declare them where sign-in composes, AddLeveeIdentity(configuration, environment, o => o.SignIn.ExternalLogins()), or take the scheme out.
+The Host adds the external sign-in scheme … and the Host's sign-in declares no external logins, so no page offers it, and a request it's asked for fails on its options (a client id never set). Fix: declare them where the Host composes sign-in, builder.AddLeveeHost(host => host.Identity(o => o.SignIn.ExternalLogins(), auth => auth.Add<YourScheme>(<YourOptions>))), or take the scheme out.
 ```
 
 ### Second factor without code
 
 ```text wrap
-AddLeveeIdentity declares a password's second factor and no code to send for it. Fix: declare the code it sends, o.SignIn.Passwords(secondFactor: true).EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).
+The Host's sign-in declares a password's second factor and no code to send for it. Fix: declare the code it sends, o.SignIn.Passwords(secondFactor: true).EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).
 ```
 
 ### Staff access unmarked
@@ -1386,13 +1386,13 @@ AddLeveeIdentity declares a password's second factor and no code to send for it.
 ### Staff ungranted
 
 ```text wrap
-AddLeveeIdentity takes connections of staff's (t.Staff()), and the app doesn't declare that Levee keeps the platform's staff, so no grant could hold a connection as it's used. Fix: declare staff where the app composes, AddLevee(o => o.Staff()), and grant them in the platform's write (IStaff.GrantAsync).
+The Host's sign-in takes connections of staff's (t.Staff()), and the app doesn't declare that Levee keeps the platform's staff, so no grant could hold a connection as it's used. Fix: declare staff where the app composes, AddLevee(o => o.Staff()), and grant them in the platform's write (IStaff.GrantAsync).
 ```
 
 ### Staff untaken
 
 ```text wrap
-The resource … offers staff access words (.LeveeStaffAccess), and AddLeveeIdentity takes no connections of staff's, so no staff member could connect a client to it. Fix: take them where sign-in composes, o.ThirdPartyClients(t => t.Staff()), or take .LeveeStaffAccess off.
+The resource … offers staff access words (.LeveeStaffAccess), and the Host's sign-in takes no connections of staff's, so no staff member could connect a client to it. Fix: take them where sign-in composes, o.ThirdPartyClients(t => t.Staff()), or take .LeveeStaffAccess off.
 ```
 
 ### Undeclared at start
@@ -1428,7 +1428,7 @@ The credential lead '…' (…) isn't one: a lead is 3 to 16 of a-z, 0-9 and '_'
 ### Untaken
 
 ```text wrap
-The resource … is marked (.LeveeResource), and AddLeveeIdentity takes no third-party clients, so no client could be issued a token for it. Fix: take them where sign-in composes, AddLeveeIdentity(configuration, environment, o => o.ThirdPartyClients()), or take the mark off.
+The resource … is marked (.LeveeResource), and the Host's sign-in takes no third-party clients, so no client could be issued a token for it. Fix: take them where the Host composes sign-in, builder.AddLeveeHost(host => host.Identity(o => o.ThirdPartyClients())), or take the mark off.
 ```
 
 ### Unusable
@@ -1440,13 +1440,13 @@ The Host is handed dotnet levee dev's collector as …, …. Fix: run the Host w
 ### Vouch unoffered
 
 ```text wrap
-AddLeveeIdentity's o.SignIn.EmailVouchedBy("…", ...) names no external login the sign-in page offers, so none would ever vouch for an address. Fix: declare external logins and add the scheme it names, o.SignIn.ExternalLogins().EmailVouchedBy("…", <YourVouchedEmail>) with builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle("…", <YourGoogleOptions>) or its provider's own, or take EmailVouchedBy out.
+Sign-in's o.SignIn.EmailVouchedBy("…", ...) names no external login the sign-in page offers, so none would ever vouch for an address. Fix: declare external logins and add the scheme it names, builder.AddLeveeHost(host => host.Identity(o => o.SignIn.ExternalLogins().EmailVouchedBy("…", <YourVouchedEmail>), auth => auth.AddGoogle("…", <YourGoogleOptions>))) or its provider's own; or take EmailVouchedBy out.
 ```
 
 ### Vouch unsupplied
 
 ```text wrap
-AddLeveeIdentity's o.SignIn.EmailVouchedBy(email, (scheme, address) => ...) trusts the schemes the app supplies, and it supplies none, so none would ever vouch for an address. Fix: supply them, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)); or, for a scheme added at start, o.SignIn.ExternalLogins().EmailVouchedBy("<YourScheme>", <YourVouchedEmail>).
+Sign-in's o.SignIn.EmailVouchedBy(email, (scheme, address) => ...) trusts the schemes the app supplies, and it supplies none, so none would ever vouch for an address. Fix: supply them, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)); or, for a scheme added at start, o.SignIn.ExternalLogins().EmailVouchedBy("<YourScheme>", <YourVouchedEmail>).
 ```
 
 ## Settings
@@ -1493,13 +1493,13 @@ Each is read by its key, or by the environment variable after it (… for …). 
 ### Not a path
 
 ```text wrap
-AddLeveeIdentity's o.Paths.… is …, and …: each of the provider's paths is its own route, written from the root of wherever the Host is mounted (a proxy's X-Forwarded-Prefix, UsePathBase), so it's under that mount however it's reached. Fix: AddLeveeIdentity(configuration, environment, o => o.Paths.… = "/<your-path>"), or leave it as it was, ….
+Sign-in's o.Paths.… is …, and …: each of the provider's paths is its own route, written from the root of wherever the Host is mounted (a proxy's X-Forwarded-Prefix, UsePathBase), so it's under that mount however it's reached. Fix: builder.AddLeveeHost(host => host.Identity(o => o.Paths.… = "/<your-path>")), or leave it as it was, ….
 ```
 
 ### Overlapping
 
 ```text wrap
-AddLeveeIdentity's … (…) meets … (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give the one the app set a path of its own, AddLeveeIdentity(configuration, environment, o => … = "/<your-path>").
+Sign-in's … (…) meets … (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give the one the app set a path of its own, builder.AddLeveeHost(host => host.Identity(o => … = "/<your-path>")).
 ```
 
 ### Pooled
@@ -1511,25 +1511,25 @@ Sign-in's data source is the … login's, which Postgres:Logins:…:PoolMode dec
 ### Shared
 
 ```text wrap
-AddLeveeOperations' o.Paths.… (…) meets AddLeveeIdentity's … (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give the one the app set a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>").
+AddLeveeOperations' o.Paths.… (…) meets sign-in's … (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give the one the app set a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>").
 ```
 
 ### Shared moved
 
 ```text wrap
-AddLeveeIdentity's … (…) meets AddLeveeOperations' o.Paths.… (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give the one the app set a path of its own, AddLeveeIdentity(configuration, environment, o => … = "/<your-path>").
+Sign-in's … (…) meets AddLeveeOperations' o.Paths.… (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give the one the app set a path of its own, builder.AddLeveeHost(host => host.Identity(o => … = "/<your-path>")).
 ```
 
 ### Taken
 
 ```text wrap
-AddLeveeIdentity's o.… answers …, and … is mapped there too, on a method both take, so a request there reaches only one of them, or neither (an ambiguous match). Fix: give it a path of its own, AddLeveeIdentity(configuration, environment, o => o.… = "/<your-path>"), or move the app's.
+Sign-in's o.… answers …, and … is mapped there too, on a method both take, so a request there reaches only one of them, or neither (an ambiguous match). Fix: give it a path of its own, builder.AddLeveeHost(host => host.Identity(o => o.… = "/<your-path>")), or move the app's.
 ```
 
 ### Uncomposed
 
 ```text wrap
-AddLeveeIdentity activates Levee.Identity's Host side, and the app doesn't compose Levee.Identity, the module it serves, so the platform's staff a sign-in is matched to aren't kept, nor a supplied scheme's secret declared. Fix: reference the Levee.Identity package from the project that declares the app's context, <PackageReference Include="Levee.Identity" />, and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.
+The Host serves Levee.Identity's Host side (o.Identity in AddLeveeHost), and the app doesn't compose Levee.Identity, the module it serves, so the platform's staff a sign-in is matched to aren't kept, nor a supplied scheme's secret declared. Fix: reference the Levee.Identity package from the project that declares the app's context, <PackageReference Include="Levee.Identity" />, and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.
 ```
 
 ## Subscriptions

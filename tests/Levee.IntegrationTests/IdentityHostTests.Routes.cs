@@ -15,10 +15,10 @@ public sealed partial class IdentityHostTests
         var token = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, map: app => app.MapGet("/connect/token", () => "the app's")));
         var page = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, map: app => app.MapGet("/Identity/Account/Login", () => "the app's")));
 
-        Assert.Contains("AddLeveeIdentity's o.Paths.Token answers /connect/token, and the app's own endpoint 'HTTP: GET /connect/token' is mapped there too", token.Message,
+        Assert.Contains("Sign-in's o.Paths.Token answers /connect/token, and the app's own endpoint 'HTTP: GET /connect/token' is mapped there too", token.Message,
             StringComparison.Ordinal);
-        Assert.Contains("o => o.Paths.Token = \"/<your-path>\"", token.Message, StringComparison.Ordinal);
-        Assert.Contains("AddLeveeIdentity's o.Paths.Pages.Login answers /Identity/Account/Login", page.Message, StringComparison.Ordinal);
+        Assert.Contains("host.Identity(o => o.Paths.Token = \"/<your-path>\"))", token.Message, StringComparison.Ordinal);
+        Assert.Contains("Sign-in's o.Paths.Pages.Login answers /Identity/Account/Login", page.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -29,9 +29,9 @@ public sealed partial class IdentityHostTests
         var provider = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, identity: o => o.Paths.Token = "/connect/authorize"));
         var host = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, identity: o => o.Paths.Keys = "/health/live"));
 
-        Assert.Contains("o => o.Paths.Token = \"/<your-path>\"", provider.Message, StringComparison.Ordinal);
+        Assert.Contains("host.Identity(o => o.Paths.Token = \"/<your-path>\"))", provider.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("o => o.Paths.Authorize = ", provider.Message, StringComparison.Ordinal);
-        Assert.Contains("AddLeveeIdentity(configuration, environment, o => o.Paths.Keys = \"/<your-path>\")", host.Message, StringComparison.Ordinal);
+        Assert.Contains("builder.AddLeveeHost(host => host.Identity(o => o.Paths.Keys = \"/<your-path>\"))", host.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("o => o.Paths.Live = ", host.Message, StringComparison.Ordinal);
     }
 

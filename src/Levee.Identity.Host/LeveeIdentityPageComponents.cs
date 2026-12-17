@@ -6,7 +6,7 @@ namespace Levee.Identity;
 /// The sign-in pages the app renders itself, each its own component in its own layout: Levee gives it what to say
 /// (<see cref="LeveePage{TState}.State"/>) and each form's action, its antiforgery token and the fields its handler reads
 /// back (<c>&lt;PostForm To="@State.Password"&gt;</c>), and keeps every handler. Each is named where the Host composes sign-in
-/// (<c>AddLeveeIdentity(configuration, environment, o =&gt; o.Pages.Login&lt;SignIn&gt;())</c>); a page not named is Levee's
+/// (<c>builder.AddLeveeHost(host =&gt; host.Identity(o =&gt; o.Pages.Login&lt;SignIn&gt;()))</c>); a page not named is Levee's
 /// plain one, restyled by the area's layout.
 /// </summary>
 public sealed class LeveeIdentityPageComponents

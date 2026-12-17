@@ -86,7 +86,7 @@ public sealed partial class IdentityHostTests
 
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, settings: settings));
 
-        Assert.StartsWith($"AddLeveeIdentity couldn't read the certificate {Path.Combine(_keys, "missing.pfx")} that Identity:Signing:0:Path names", refused.Message,
+        Assert.StartsWith($"Sign-in couldn't read the certificate {Path.Combine(_keys, "missing.pfx")} that Identity:Signing:0:Path names", refused.Message,
             StringComparison.Ordinal);
     }
 
@@ -141,7 +141,7 @@ public sealed partial class IdentityHostTests
         var refusedSigning = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, settings: signingStaged));
         var refusedEncryption = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, settings: encryptionStaged));
 
-        Assert.StartsWith($"AddLeveeIdentity's Signing certificate {stagedSigning} isn't valid until", refusedSigning.Message, StringComparison.Ordinal);
-        Assert.StartsWith($"AddLeveeIdentity's Encryption certificate {stagedEncryption} isn't valid until", refusedEncryption.Message, StringComparison.Ordinal);
+        Assert.StartsWith($"Sign-in's Signing certificate {stagedSigning} isn't valid until", refusedSigning.Message, StringComparison.Ordinal);
+        Assert.StartsWith($"Sign-in's Encryption certificate {stagedEncryption} isn't valid until", refusedEncryption.Message, StringComparison.Ordinal);
     }
 }

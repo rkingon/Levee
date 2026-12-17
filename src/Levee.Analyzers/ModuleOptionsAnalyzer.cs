@@ -129,7 +129,7 @@ public sealed class ModuleOptionsAnalyzer : DiagnosticAnalyzer
 
     /// <summary>
     /// Whether <paramref name="receiver"/> is the options <c>AddLeveeHost</c> hands its lambda (<c>o</c> in
-    /// <c>builder.AddLeveeHost(o => o.Identity(...))</c>), directly or through the choices chained on it.
+    /// <c>builder.AddLeveeHost(host => host.Identity(...))</c>), directly or through the choices chained on it.
     /// </summary>
     private static bool OnHostOptions(ExpressionSyntax receiver)
     {

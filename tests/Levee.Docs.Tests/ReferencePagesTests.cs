@@ -101,6 +101,22 @@ public sealed partial class ReferencePagesTests
     [Fact]
     public void Every_run_time_check_says_its_fix_and_is_raised_somewhere() => SaysItsFixAndIsRaised(ReferencePages.RunTimeCheckList());
 
+    /// <summary>
+    /// What a Fix or a Shape tells a Host to write is what builds: a Host side of Levee's own is composed by the generated
+    /// <c>AddLeveeHost</c> and <c>MapLeveeHost</c>, and its own <c>Add…</c> or <c>Map…</c> beside them fails the build (LEVEE196).
+    /// </summary>
+    [Fact]
+    public void Every_fix_and_shape_composes_a_Host_side_as_the_build_lets_it()
+    {
+        string[] refused = ["AddLeveeIdentity", "MapLeveeIdentity", "AddLeveeApiKeys", "MapLeveeWebhook"];
+        var fixes = ReferencePages.Checks().Concat(ReferencePages.RunTimeCheckList()).Select(c => (Where: c.Name, c.Message))
+            .Concat(ReferencePages.Descriptors.Select(d => (Where: d.Id, Message: d.MessageFormat.ToString(System.Globalization.CultureInfo.InvariantCulture))))
+            .Select(f => (f.Where, Text: f.Message.Contains("Fix:", StringComparison.Ordinal) ? f.Message[f.Message.IndexOf("Fix:", StringComparison.Ordinal)..] : ""));
+        var shapes = ReferencePages.Needs().Split('\n').Select(l => (Where: "needs.md", Text: l));
+
+        Assert.Empty(fixes.Concat(shapes).Where(f => refused.Any(r => f.Text.Contains(r, StringComparison.Ordinal))).Select(f => $"{f.Where}: {f.Text}"));
+    }
+
     private static void SaysItsFixAndIsRaised(IReadOnlyList<ReferencePages.Check> checks)
     {
         var source = string.Concat(Directory.GetFiles(Repo.Path("src"), "*.cs", SearchOption.AllDirectories)

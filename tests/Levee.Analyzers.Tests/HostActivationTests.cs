@@ -43,7 +43,8 @@ public sealed class HostActivationTests
             [assembly: LeveeModuleHost("identity")]
             namespace Levee.Identity
             {
-                public sealed class LeveeIdentityOptions { public string Issuer { get; set; } = ""; }
+                public sealed class LeveeIdentityOptions { public string Issuer { get; set; } = ""; public SignInMethods SignIn { get; } = new(); }
+                public sealed class SignInMethods { public SignInMethods ExternalLogins() => this; public SignInMethods Passkeys() => this; }
                 public static class LeveeIdentitySetup { public static void Migrate() { } }
             }
             namespace Microsoft.Extensions.DependencyInjection
@@ -98,8 +99,16 @@ public sealed class HostActivationTests
         return await Compile("Host", "Acme.Host", $$"""
             using Levee.Generated;
             using Microsoft.AspNetCore.Builder;
+            using Microsoft.Extensions.DependencyInjection;
             namespace Acme.Host;
             public sealed class TextsSource { }
+            public sealed class AcmeLoginOptions : Microsoft.AspNetCore.Authentication.RemoteAuthenticationOptions { }
+            public static class AcmeLogin
+            {
+                public static Microsoft.AspNetCore.Authentication.AuthenticationBuilder AddAcme(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder auth) => auth;
+                public static Microsoft.AspNetCore.Authentication.AuthenticationBuilder AddAcme(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder auth,
+                    Action<AcmeLoginOptions> configure) => auth;
+            }
             internal static class Program
             {
                 public static void Serve(WebApplicationBuilder builder, WebApplication app)
@@ -151,8 +160,49 @@ public sealed class HostActivationTests
             """);
 
         var refused = Messages(host, "LEVEE196").ToList();
-        Assert.Contains(refused, m => m.Contains("calls AddLeveeIdentity itself", StringComparison.Ordinal) && m.Contains("o.Identity(i => <YourOptions>)", StringComparison.Ordinal));
+        Assert.Contains(refused, m => m.Contains("calls AddLeveeIdentity itself", StringComparison.Ordinal) && m.Contains("host.Identity(o => <YourOptions>)", StringComparison.Ordinal));
         Assert.Contains(refused, m => m.Contains("calls MapLeveeWebhook itself", StringComparison.Ordinal) && m.Contains("o.Webhook<<YourSource>>", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("builder.AddLeveeHost(host => host.Identity(o => o.SignIn.Passkeys(), auth => auth.AddOAuth(\"acme\", a => { })));", "AddOAuth")]
+    [InlineData("builder.AddLeveeHost(host => host.Identity(o => { }, auth => auth.AddAcme()));", "AddAcme")]
+    [InlineData("builder.AddLeveeHost(host => host.Identity(o => { })); builder.Services.AddAuthentication().AddOAuth<Microsoft.AspNetCore.Authentication.OAuth.OAuthOptions, Microsoft.AspNetCore.Authentication.OAuth.OAuthHandler<Microsoft.AspNetCore.Authentication.OAuth.OAuthOptions>>(\"sso\", a => { });", "AddOAuth")]
+    public async Task A_Host_adding_an_external_scheme_without_external_logins_fails_the_build_with_where_they_go(string body, string added)
+    {
+        var host = await HostAsync(body + "\napp.MapLeveeHost();");
+
+        var message = Assert.Single(Messages(host, "LEVEE280"));
+        Assert.StartsWith(added + " adds an external sign-in scheme", message, StringComparison.Ordinal);
+        Assert.Contains($"Fix: declare them where the Host composes sign-in, builder.AddLeveeHost(host => host.Identity(o => o.SignIn.ExternalLogins(), auth => auth.{added}(<YourOptions>)))",
+            message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("builder.AddLeveeHost(host => host.Identity(o => o.SignIn.ExternalLogins(), auth => auth.AddOAuth(\"acme\", a => { })));")]
+    [InlineData("builder.AddLeveeHost(host => host.Identity(o => o.SignIn.Passkeys().ExternalLogins())); builder.Services.AddAuthentication().AddAcme(a => { });")]
+    [InlineData("builder.AddLeveeHost(host => host.Identity(o => { }, auth => auth.AddCookie(\"session\").AddBearerToken()));")]
+    public async Task A_Host_declaring_external_logins_or_adding_no_external_scheme_builds(string body)
+    {
+        var host = await HostAsync(body + "\napp.MapLeveeHost();");
+
+        Assert.Empty(Messages(host, "LEVEE280"));
+    }
+
+    [Fact]
+    public async Task A_Host_not_serving_sign_in_adds_any_scheme()
+    {
+        var packages = await Packages.Value;
+        var web = await Compile("Host", "Acme.Web", """
+            using Microsoft.Extensions.DependencyInjection;
+            namespace Acme.Web;
+            internal static class Program
+            {
+                public static void Serve(IServiceCollection services) => services.AddAuthentication().AddOAuth("sso", o => { });
+            }
+            """, packages[..3]);
+
+        Assert.Empty(Messages(web, "LEVEE280"));
     }
 
     [Theory]

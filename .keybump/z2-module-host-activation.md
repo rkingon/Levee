@@ -5,7 +5,7 @@ bump: major
 ## Upgrading
 - **A Host activates and maps the Host sides it references through its generated `AddLeveeHost` and `MapLeveeHost`:**
   `builder.Services.AddLeveeIdentity(configuration, environment, o => …)` becomes
-  `builder.AddLeveeHost(o => o.Identity(i => …, auth => auth.AddGoogle(…)))`; `.AddLeveeApiKeys()` becomes `o.ApiKeys()`
+  `builder.AddLeveeHost(host => host.Identity(o => …, auth => auth.AddGoogle(…)))`; `.AddLeveeApiKeys()` becomes `o.ApiKeys()`
   (`o.ApiKeys(asDefault: true)` where Levee.Identity isn't served and keys are the default scheme); each
   `app.MapLeveeWebhook<TSource>(pattern[, root])` becomes `o.Webhook<TSource>(pattern[, root])`; and `app.MapLeveeIdentity()`
   becomes `app.MapLeveeHost()`, after `UseAuthentication()` and `UseAuthorization()`. A Host that keeps a side's own call fails

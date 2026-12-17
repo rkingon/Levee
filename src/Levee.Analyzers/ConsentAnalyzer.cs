@@ -169,9 +169,10 @@ public sealed class ConsentAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>
-    /// A call of a removed shape: <c>LeveeConsent.Begin(...)</c> where <c>LeveeConsent</c> names nothing, or a
-    /// <c>MapLeveeConsent(...)</c> that doesn't bind, on an endpoint builder, with the arguments the removed overloads took
-    /// for the package referenced (a web's: the callback and its finish; a Host's: those and its caller, or its scheme and
+    /// A call of a removed shape, however its receiver is spelled: <c>LeveeConsent.Begin(...)</c> where <c>LeveeConsent</c>
+    /// (bare, under Levee.Web's or Levee.AspNetCore's namespace, or an alias of it) names nothing, or a <c>MapLeveeConsent(...)</c>
+    /// that doesn't bind, on an endpoint builder or as the extension's static call, with the arguments the removed overloads
+    /// took for the package referenced (a web's: the callback and its finish; a Host's: those and its caller, or its scheme and
     /// mapper) and none of the new call's. A new call written wrong (its page or its caller missing) is the compiler's.
     /// </summary>
     private static void OnApart(SyntaxNodeAnalysisContext context, bool web, bool host)
@@ -183,18 +184,30 @@ public sealed class ConsentAnalyzer : DiagnosticAnalyzer
         }
         var model = context.SemanticModel;
         var ct = context.CancellationToken;
-        if (member is { Expression: IdentifierNameSyntax { Identifier.ValueText: "LeveeConsent" } receiver, Name.Identifier.ValueText: "Begin" }
-            && model.GetSymbolInfo(receiver, ct) is { Symbol: null, CandidateSymbols.Length: 0 })
+        if (member.Name.Identifier.ValueText == "Begin" && RemovedConsent(member.Expression, model, ct))
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.ConsentBegunApart, call.GetLocation(), Where(context.ContainingSymbol), Fix(host && !web)));
             return;
         }
-        if (member.Name is not IdentifierNameSyntax { Identifier.ValueText: "MapLeveeConsent" } || model.GetSymbolInfo(call, ct).Symbol is not null
-            || !Routes(model.GetTypeInfo(member.Expression, ct).Type))
+        if (member.Name is not IdentifierNameSyntax { Identifier.ValueText: "MapLeveeConsent" } || model.GetSymbolInfo(call, ct).Symbol is not null)
         {
             return;
         }
-        var arguments = call.ArgumentList.Arguments;
+        // The extension called as a static method takes its endpoints first: the rest are the removed overloads' arguments.
+        ImmutableArray<ArgumentSyntax> arguments = [.. call.ArgumentList.Arguments];
+        if (model.GetSymbolInfo(member.Expression, ct).Symbol is INamedTypeSymbol extensions)
+        {
+            if (extensions.Name != "LeveeConsentEndpointRouteBuilderExtensions" || !ConsentNamespaces.Contains(extensions.ContainingNamespace.ToDisplayString())
+                || arguments.Length == 0 || arguments[0].NameColon is not null || !Routes(model.GetTypeInfo(arguments[0].Expression, ct).Type))
+            {
+                return;
+            }
+            arguments = arguments.RemoveAt(0);
+        }
+        else if (!Routes(model.GetTypeInfo(member.Expression, ct).Type))
+        {
+            return;
+        }
         if (arguments.Any(a => a.NameColon is { } named && !RemovedNames.Contains(named.Name.Identifier.ValueText))
             || !Removed(arguments, model, web, host, ct))
         {
@@ -207,7 +220,7 @@ public sealed class ConsentAnalyzer : DiagnosticAnalyzer
     /// The removed overloads' shape: the callback a string, its finish one that takes the callback (never the new call's begin,
     /// whose parameters are typed for binding), at an arity one of them took for the package referenced.
     /// </summary>
-    private static bool Removed(SeparatedSyntaxList<ArgumentSyntax> arguments, SemanticModel model, bool web, bool host, CancellationToken ct)
+    private static bool Removed(IReadOnlyList<ArgumentSyntax> arguments, SemanticModel model, bool web, bool host, CancellationToken ct)
     {
         var arity = arguments.Count;
         if (!(web && !host && arity == 2) && !(host && !web && arity is 3 or 4) && !(web && host && arity is 2 or 3))
@@ -229,9 +242,27 @@ public sealed class ConsentAnalyzer : DiagnosticAnalyzer
             && model.GetConstantValue(third, ct) is { HasValue: true, Value: string path } && path.StartsWith("/", StringComparison.Ordinal));
     }
 
-    private static ExpressionSyntax? Argument(SeparatedSyntaxList<ArgumentSyntax> arguments, int position, string name) =>
+    private static ExpressionSyntax? Argument(IReadOnlyList<ArgumentSyntax> arguments, int position, string name) =>
         (arguments.FirstOrDefault(a => a.NameColon?.Name.Identifier.ValueText == name)
             ?? (position < arguments.Count && arguments[position].NameColon is null ? arguments[position] : null))?.Expression;
+
+    private static readonly ImmutableHashSet<string> ConsentNamespaces = ImmutableHashSet.Create(StringComparer.Ordinal, "Levee.Web", "Levee.AspNetCore");
+
+    /// <summary>
+    /// The removed <c>LeveeConsent</c> as written: a name that binds to nothing, alone or under a namespace that held it, or an
+    /// alias naming it. An app's own type of that name binds, so it's never taken for the removed one.
+    /// </summary>
+    private static bool RemovedConsent(ExpressionSyntax receiver, SemanticModel model, CancellationToken ct) => receiver switch
+    {
+        IdentifierNameSyntax { Identifier.ValueText: "LeveeConsent" } => Unbound(receiver, model, ct),
+        IdentifierNameSyntax alias => model.GetAliasInfo(alias, ct) is { Target: IErrorTypeSymbol { Name: "LeveeConsent" } },
+        MemberAccessExpressionSyntax { Name.Identifier.ValueText: "LeveeConsent", Expression: var held } => Unbound(receiver, model, ct)
+            && model.GetSymbolInfo(held, ct).Symbol is INamespaceSymbol ns && ConsentNamespaces.Contains(ns.ToDisplayString()),
+        _ => false,
+    };
+
+    private static bool Unbound(ExpressionSyntax name, SemanticModel model, CancellationToken ct) =>
+        model.GetSymbolInfo(name, ct) is { Symbol: null, CandidateSymbols.Length: 0 };
 
     private static bool Routes(ITypeSymbol? type) =>
         type is not null && (type.ToDisplayString() == RouteBuilder || type.AllInterfaces.Any(i => i.ToDisplayString() == RouteBuilder));
