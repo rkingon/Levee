@@ -579,6 +579,10 @@ Operation … (…) has … handlers. Fix: keep one; if they do different things
 Operation name '…' is declared by …. Fix: rename one; a name is the wire contract, so keep the one clients already call
 ```
 
+```text wrap
+… and … would both be the MCP tool …, each dot an underscore: … and …. Fix: rename the app's own so the two differ apart from where a dot and an underscore stand; a name is the wire contract, so keep the one clients already call
+```
+
 ## LEVEE104: Operations are declared whole
 
 ```text wrap
@@ -1207,4 +1211,20 @@ AddLeveePostgres<…> makes … the unit of work, and Levee's module …, which 
 
 ```text wrap
 … makes an OAuthConsentCallback by hand: one that didn't come through MapLeveeConsent skipped the check that this browser began the attempt it finishes. Fix: map the callback, app.MapLeveeConsent("<your-callback>", callback => new <YourFinish>(callback)), and take the callback the operation carries
+```
+
+## LEVEE260: A destructive operation is a write a person approves
+
+```text wrap
+… declares Destructive and …. Fix: …
+```
+
+## LEVEE261: Levee's own operations are named for Levee
+
+```text wrap
+… is …, and an operation or access word beginning levee. (or an operation's beginning levee_, its MCP tool name) is a module of Levee's own's, so it would share a name or a consent with one. Fix: name it for the app's own area, [Operation("<your-area>.<your-verb>", "<your-access>")]
+```
+
+```text wrap
+… is an operation of Levee's module …, …. Fix: name it levee.<module>.<verb>, its access word levee.<set>.read or levee.<set>.write, its MCP tool name (each dot an underscore) at most 64 characters
 ```

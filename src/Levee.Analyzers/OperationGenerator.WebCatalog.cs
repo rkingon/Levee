@@ -42,17 +42,12 @@ public sealed partial class OperationGenerator
         }
         var catalogs = ContractsCatalogs(compilation);
         // Reported here rather than as the catalog's type initializer throws, on the web's first page.
-        foreach (var named in catalogs
+        DuplicateNames(context, [.. catalogs
             .SelectMany(c => AllTypes(c.ContainingAssembly.GlobalNamespace).Where(t => t.DeclaredAccessibility == Accessibility.Public))
             .Select(t => Operation(t, context: null, compilation: null))
             .OfType<OperationModel>()
             .Where(o => !o.Internal)
-            .GroupBy(o => o.Name, StringComparer.Ordinal)
-            .Where(g => g.Count() > 1))
-        {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.DuplicateName, Location.None, named.Key,
-                string.Join(", ", named.Select(o => $"{o.Type.ToDisplayString()} ({o.Type.ContainingAssembly.Name})"))));
-        }
+            .Select(o => o with { Location = Location.None })]);
         // A reference the web gave an alias alone (extern alias) is named through it: global:: doesn't see it.
         var aliases = catalogs.Select(c => compilation.GetMetadataReference(c.ContainingAssembly) is { Properties.Aliases: { IsEmpty: false } named }
                 && !named.Contains("global") ? named[0] : "global").ToList();

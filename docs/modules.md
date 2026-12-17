@@ -230,6 +230,43 @@ pages, which the Host that signs people in references, activates with `AddLeveeI
 ([Sign-in](sign-in.md#you-write)). Its store keeps a schema and a role of its own, set up by the Tool with the Host side's
 `LeveeIdentitySetup`.
 
+## A module's operations
+
+A module of Levee's own may contribute operations to the app's catalog (the admin operations Levee ships for the platform's
+staff among them): in the catalog of every root that composes the module, by the same one reference, and of none that
+doesn't, whatever else it references. Each is named `levee.<module>.<verb>` and granted by a word `levee.<set>.read` or
+`levee.<set>.write`, which no operation of the app's may take
+([LEVEE261](rules.md#levee261-levees-own-operations-are-named-for-levee)).
+
+Its contracts are in a contracts package of the module's (`Levee.<Module>.Contracts`, built under the Contracts role, as an
+app's Contracts project is), which a client or a web references alone, never the module's package: its catalog
+(`LeveeCatalog`) goes into the web's (`LeveeWebCatalog`) as any Contracts project's does, and its client sends them over the
+wire. Its handlers are the module's package's own: a handler of the app's for one fails the build
+([LEVEE102](rules.md#levee102-every-operation-has-one-handler)), and the Host doesn't start where the handler the container
+resolves for one isn't the module's.
+
+**The platform's staff's alone.** A module's operation is refused `access.staff_only` to any caller that isn't staff, before
+the app's access policy is asked, however it grants: staff are the record the Host's sign-in mapping makes for them
+(`[SignedIn(Caller.Staff)]`, or a staff delegate consented through a third-party client), never a principal that says it's an
+operator (`SubjectKind.Operator`), nor the system, its jobs or the platform's client. Staff are granted it as a module's
+grants grant (`request.ModuleGranted`), so the app's policy still decides, refusing it in an arm above its
+`_ when request.ModuleGranted => null`. The app opens one to other callers where it composes, and its policy then decides
+them as it decides its own operations: `o.BeyondStaff<TOperation>()` inside `AddLeveeOperations`.
+
+`GET /ops` and an MCP server's `tools/list` show a module's operation to staff alone (and to whom the app opened it),
+whatever its policy answers of listing. An MCP server sending over the wire (`LeveeMcpOptions.Send`) projects none: it can't
+judge who lists it, so they're the Host's own server's.
+
+**A person approves what can't be taken back.** An operation declared `Destructive = true` runs only once a person approved
+that very call, through the approval the app composes (Levee.Identity's for staff): its operation, its whole input and its
+caller, spent in the call's own transaction, whoever sends it and from wherever. Without one it's refused
+`approval.required`, the refusal carrying the receipt the person finds the call by
+([LEVEE260](rules.md#levee260-a-destructive-operation-is-a-write-a-person-approves)).
+
+They aren't the app's to test: Levee's suites hold them, and composing the module adds nothing to what the app's pipeline
+tests owe ([LEVEE127](rules.md#levee127-what-the-catalog-declares-a-test-asserts)). `dotnet levee catalog`, `diff` and
+`check` read them from the Host's build as its own, marked as the module's and, where they are, approved.
+
 ## What holds it
 
 - **Its projects are judged as the app's**, each in its role ([LEVEE001](rules.md#levee001-every-levee-project-declares-its-role),
@@ -248,6 +285,10 @@ pages, which the Host that signs people in references, activates with `AddLeveeI
   ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)), activated and mapped by a Host where it declares
   each ([LEVEE196](rules.md#levee196-a-host-maps-each-host-part-it-references)), its module composed
   ([LEVEE198](rules.md#levee198-a-host-parts-module-is-composed)).
+- **A module's operations are Levee's**: in the catalog where the module is composed, handled by its package alone, named for
+  Levee ([LEVEE261](rules.md#levee261-levees-own-operations-are-named-for-levee)), the platform's staff's unless the app opens
+  one, a destructive one run once a person approves each call
+  ([LEVEE260](rules.md#levee260-a-destructive-operation-is-a-write-a-person-approves)).
 - **A module of Levee's own with tables is referenced where the app's context is**
   ([LEVEE210](rules.md#levee210-a-module-of-levees-own-is-referenced-where-the-apps-context-is)), never made or composed by
   hand ([LEVEE020](rules.md#levee020-the-catalog-is-the-generators)); a Host composing one doesn't start where the database

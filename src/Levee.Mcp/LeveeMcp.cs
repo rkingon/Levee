@@ -35,7 +35,9 @@ public sealed class LeveeMcpOptions
 
     /// <summary>
     /// How a call is sent when this process has no dispatcher: to the app over the wire (its <c>/ops</c>), for an MCP server
-    /// that runs beside the client. The default sends in-process through the <see cref="Dispatcher"/>'s client path.
+    /// that runs beside the client. The default sends in-process through the <see cref="Dispatcher"/>'s client path. Such a
+    /// server projects no operation a module of Levee's own contributes for staff alone: it can't judge who lists it, so
+    /// those are the Host's own MCP server's, in-process.
     /// </summary>
     public Func<RequestContext<CallToolRequestParams>, string, JsonElement, CancellationToken, Task<Result<JsonElement>>>? Send { get; set; }
 
@@ -82,13 +84,14 @@ public static class LeveeMcpBuilderExtensions
             throw new InvalidOperationException("BoundInputs are filled by Bind: set it.");
         }
         builder.Services.AddSingleton<IProjectedTools>(services => new ProjectedTools(
-            OperationTool.For(mcp.Catalog ?? services.GetRequiredService<OperationCatalog>(), mcp).ToDictionary(t => t.ProtocolTool.Name, t => t.Descriptor, StringComparer.Ordinal)));
+            OperationTool.For(mcp.Catalog ?? services.GetRequiredService<OperationCatalog>(), mcp, services.GetService<OperationCatalog>())
+                .ToDictionary(t => t.ProtocolTool.Name, t => t.Descriptor, StringComparer.Ordinal)));
         builder.Services.AddOptions<McpServerOptions>().PostConfigure<IServiceProvider>((options, services) =>
         {
             var catalog = mcp.Catalog ?? services.GetService<OperationCatalog>()
                 ?? throw new InvalidOperationException("No catalog to project: register Levee (AddLeveeOperations), or set LeveeMcpOptions.Catalog.");
             options.ToolCollection ??= [];
-            var tools = OperationTool.For(catalog, mcp);
+            var tools = OperationTool.For(catalog, mcp, services.GetService<OperationCatalog>());
             foreach (var tool in tools)
             {
                 options.ToolCollection.Add(tool);
@@ -125,9 +128,14 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
 
     private bool Takes(string input) => _inputs.Contains(input);
 
-    public static List<OperationTool> For(OperationCatalog catalog, LeveeMcpOptions mcp)
+    /// <param name="serving">The catalog of the dispatcher this process sends through, where it has one.</param>
+    public static List<OperationTool> For(OperationCatalog catalog, LeveeMcpOptions mcp, OperationCatalog? serving = null)
     {
-        var tools = catalog.All.Where(d => !d.Internal && !d.Streams && (mcp.Include?.Invoke(d) ?? true))
+        // Over the wire there's no dispatcher to judge who lists it, so what only staff are shown is left to the Host's own server;
+        // in-process, it's what the serving catalog holds, as it describes it: a module it doesn't compose has none.
+        var tools = catalog.All.Select(d => d.StaffOnly && mcp.Send is null ? serving?.Find(d.Name) is { StaffOnly: true } held ? held : null : d)
+            .OfType<OperationDescriptor>()
+            .Where(d => !d.Internal && !d.Streams && !(d.StaffOnly && mcp.Send is not null) && (mcp.Include?.Invoke(d) ?? true))
             .Select(d => new OperationTool(d, Describe(d, mcp.BoundInputs), mcp))
             .ToList();
         if (tools.GroupBy(t => t.ProtocolTool.Name, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } clash)

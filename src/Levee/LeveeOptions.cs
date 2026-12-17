@@ -106,6 +106,22 @@ public sealed class LeveeOptions
 
     internal CredentialLeads Leads { get; private set; } = new();
 
+    /// <summary>
+    /// Opens <typeparamref name="TOperation"/>, an operation a module of Levee's own contributes and the platform's staff's
+    /// alone by default, to callers who aren't staff: they reach the app's access policy, which decides them as it decides
+    /// its own operations (no module grants them). Staff are decided as before. One that isn't a module's operation the app
+    /// composes refuses the start.
+    /// </summary>
+    public LeveeOptions BeyondStaff<TOperation>()
+        where TOperation : IOperation
+    {
+        BeyondStaffOperations.Add(typeof(TOperation));
+        return this;
+    }
+
+    /// <summary>The staff-only operations the app opened to callers who aren't staff (<see cref="BeyondStaff{TOperation}"/>).</summary>
+    internal HashSet<Type> BeyondStaffOperations { get; } = [];
+
     /// <summary>Where the Host maps what Levee serves over HTTP: its operations and its health.</summary>
     public LeveePaths Paths { get; } = new();
 }

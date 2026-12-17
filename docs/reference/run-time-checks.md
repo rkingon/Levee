@@ -1313,6 +1313,12 @@ AddLeveeSchemeSecrets names … as where the secret is sealed, which isn't one o
 AddLeveeSchemeSecrets is called twice, and a confidential scheme's secret is sealed in one place: its provider's row. Fix: call it once, in the Composition, services.AddLeveeSchemeSecrets<<YourProviderRoot>, <YourClientCredential>>(r => r.<YourSecretColumn>, c => c.<YourIssuer>, c => c.<YourSecret>).
 ```
 
+### Enqueued
+
+```text wrap
+… is destructive, so a person approves each call of it, and it was enqueued as a job, which runs with no one to approve it. Fix: send … as a call of its own once a person approves it (its receipt names it to them), never from a job.
+```
+
 ### Found outside parent level
 
 ```text wrap
@@ -1577,10 +1583,22 @@ AddLeveeSchemeSecrets reads the secret as …, which isn't one of …'s members:
 AddLeveeSchemeSecrets reads the secret from ….…, which isn't [Secret]: a client secret is never printed, answered or audited. Fix: mark it, [property: Secret] string …, in …, the client's own [Credential] record.
 ```
 
+### Sent once
+
+```text wrap
+… is destructive, so a person approves each call of it, and it was sent once by a claim, which a call a person approves keeps none of. Fix: send … as a call of its own once a person approves it, Idempotent or Conflicts so a retry does it once.
+```
+
 ### Uncomposed
 
 ```text wrap
 … asked … to …, and the app doesn't compose Levee's API access, which keeps its keys and clients. Fix: reference the Levee.ApiAccess package from the project that declares the app's context, <PackageReference Include="Levee.ApiAccess" />, and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.
+```
+
+### Uncomposed
+
+```text wrap
+… is destructive, so a person approves each call of it, and the app composes no approval, so none can be: nothing was done. Fix: compose the approval of Levee.Identity's Host side where staff sign in, so a person approves each call.
 ```
 
 ### Uncomposed
