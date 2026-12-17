@@ -37,7 +37,7 @@ public sealed class DrainsTests(PostgresFixture postgres) : IClassFixture<Postgr
     {
         await using var connection = new NpgsqlConnection(owner);
         await connection.OpenAsync(Ct);
-        await using var read = new NpgsqlCommand("select coalesce(array_agg(role order by role), '{}') from public.levee_drain_role", connection);
+        await using var read = new NpgsqlCommand("select coalesce(array_agg(g.rolname::text order by g.rolname), '{}') from public.levee_drain_role d join pg_roles g on g.oid = d.role", connection);
         return (string[])(await read.ExecuteScalarAsync(Ct))!;
     }
 
@@ -90,6 +90,34 @@ public sealed class DrainsTests(PostgresFixture postgres) : IClassFixture<Postgr
         await OwnerSetup.ExecuteAsync(owner, LeveeSchema.Drains([]), Ct);
 
         Assert.False(await ReadsAuditAsync(owner, legacy));
+    }
+
+    [Fact]
+    public async Task A_drain_role_renamed_is_still_the_one_granted_and_loses_it_once_undeclared()
+    {
+        var owner = await OwnerAsync();
+        var (granted, renamed) = (Role("granted"), Role("renamed"));
+        await OwnerSetup.ExecuteAsync(owner, $"{OwnerSetup.Roles(granted)}\n{LeveeSchema.Drains([granted])}", Ct);
+        await OwnerSetup.ExecuteAsync(owner, $"alter role {granted} rename to {renamed}", Ct);
+
+        await OwnerSetup.ExecuteAsync(owner, LeveeSchema.Drains([]), Ct);
+
+        Assert.False(await ReadsAuditAsync(owner, renamed));
+    }
+
+    [Fact]
+    public async Task A_drain_the_owner_grants_by_hand_after_the_first_run_stays()
+    {
+        var owner = await OwnerAsync();
+        var (declared, manual) = (Role("declared"), Role("manual"));
+        await OwnerSetup.ExecuteAsync(owner, $"{OwnerSetup.Roles(declared, manual)}\n{LeveeSchema.Drains([declared])}", Ct);
+        // A drain on a data source of its own, which no login declares: its owner grants it by hand.
+        await OwnerSetup.ExecuteAsync(owner, LeveeSchema.DrainGrants(manual), Ct);
+
+        await OwnerSetup.ExecuteAsync(owner, LeveeSchema.Drains([declared]), Ct);
+
+        Assert.True(await ReadsAuditAsync(owner, manual));
+        Assert.True(await ReadsAuditAsync(owner, declared));
     }
 
     [Fact]

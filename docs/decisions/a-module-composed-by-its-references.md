@@ -16,8 +16,8 @@ owner verbs serves nothing; a Host that signs people in alone maps sign-in witho
 What a module's sender may do is the module's to declare and Levee's to hold: an invitation's or a webhook's sender is
 granted the delivery operations the app configured for it (by their types, never a word they share), refused everything
 else whatever the policy grants by kind, and the app's policy keeps its veto (`_ when request.ModuleGranted => null`). A
-drain's grants follow the drains the app declares: each names its login (`d.Login`), the Tool reads the same options
-(`LeveeOwnerPlan`) and grants those roles (`LeveeSchema.Drains`), and takes back from a role no drain names any longer what a
+drain's grants follow the drains the app declares: each names its login (`d.Login`), the Tool calls the same registration
+(`LeveeOwnerPlan.Of(services)`) and grants those roles (`LeveeSchema.Drains`), and takes back from a role no drain names any longer what a
 drain's grants gave it, a database an earlier release granted read for its drains the first time. A login left in the
 settings grants nothing.
 

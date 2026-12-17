@@ -501,9 +501,12 @@ then what it reads, handed to the owner's work:
 var app = builder.Configuration["Postgres:Logins:app:Username"] ?? "app";
 var jobs = builder.Configuration["Postgres:Logins:jobs:Username"] ?? "jobs";
 var identity = builder.Configuration["Postgres:Logins:identity:Username"] ?? "identity";
-// The drains' roles the Hosts' own options declare, read from the same declaration: a login merely in the settings grants nothing.
-var plan = LeveeOwnerPlan.Of(LeveeComposition.Modules, o => o.Examples(new ServiceCollection(), builder.Configuration, builder.Environment));
-string[] drains = [.. plan.DrainLogins.Select(login => builder.Configuration[$"Postgres:Logins:{login}:Username"] ?? login)];
+// The drains' roles the app's registration declares, read by calling it as a Host does: a login merely in the settings grants
+// nothing, and one it names is granted as the role its settings give it.
+var registered = new ServiceCollection();
+registered.AddExamples(builder.Configuration, builder.Environment);
+string[] drains = [.. LeveeOwnerPlan.Of(registered).DrainLogins.Select(login => builder.Configuration[$"Postgres:Logins:{login}:Username"]
+    ?? throw new InvalidOperationException($"The app declares a drain with the login {login}, which the settings don't name (Postgres:Logins:{login}:Username). Fix: give it its role's name there, as the Hosts are given it."))];
 // A web's redirects are its URL's: dev gives the Tool Levee:Webs:Site once it knows it, so a later run registers it, and a
 // deploy sets the same key.
 var web = builder.Configuration["Identity:Web:ClientId"] is { Length: > 0 } id && builder.Configuration["Levee:Webs:Site"] is { Length: > 0 } site

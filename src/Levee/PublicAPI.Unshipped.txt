@@ -22,6 +22,6 @@ const Levee.LeveeErrors.ApprovalRequired = "approval.required" -> string!
 const Levee.LeveeErrors.StaffOnly = "access.staff_only" -> string!
 Levee.LeveeOwnerPlan
 Levee.LeveeOwnerPlan.DrainLogins.get -> System.Collections.Generic.IReadOnlyList<string!>!
-static Levee.LeveeOwnerPlan.Of(System.Collections.Generic.IReadOnlyList<Levee.LeveeModule!>! modules, System.Action<Levee.LeveeOptions!>? configure = null) -> Levee.LeveeOwnerPlan!
 Levee.ProductEvent.Parent.get -> string?
 Levee.ProductEvent.Parent.init -> void
+static Levee.LeveeOwnerPlan.Of(Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.LeveeOwnerPlan!

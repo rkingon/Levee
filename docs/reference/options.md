@@ -215,7 +215,7 @@ What `StartAsync` sets up, beyond Levee's own schema and grants.
 | `CredentialLeads` | `CredentialLeads?` |  | The app's credential leads, the declaration its Host composes with (`o.CredentialLeads(...)`), written after `Modules` installs API access (`Levee.ApiAccess`) and before the grants, as the owner's Tool writes them. Null writes none: a Host that declares none composes no API access. |
 | `Grants` | `string?` |  | SQL the owner runs after Levee's grants: another package's (Oxbow's), or the app's own narrowing. |
 | `DrainRole` | `string?` |  | The drains' role, a role of its own granted `LeveeSchema.DrainGrants`, whose connection string is `Drain` and whose login (`Postgres:Logins:drain`) is in `Settings`. Unset, it's `drain` where `Modules` holds one a drain reads (Levee.Events), as the owner's deploy makes and grants it, and none otherwise. Made with the other roles before `Migrate`, so a migration may name it; granted after Levee's grants. |
-| `Plan` | `LeveeOwnerPlan?` |  | What the app's owner grants, read from the options its Hosts compose with (`LeveeOwnerPlan.Of(LeveeComposition.Modules, AppOptions.Levee)`): each drain's login made a role of that name and granted as the Tool grants it (`LeveeSchema.Drains`), in place of `DrainRole`'s, its login in `Settings`. |
+| `Plan` | `LeveeOwnerPlan?` |  | What the app's owner grants, read from the registration its Hosts compose with (`LeveeOwnerPlan.Of(services)` after the Composition's `services.Add<YourApp>(configuration, environment)`): each drain's login made a role of that name and granted as the Tool grants it (`LeveeSchema.Drains`), in place of `DrainRole`'s, its login in `Settings`. |
 
 ## Levee.Web
 

@@ -89,8 +89,8 @@ public sealed record LeveePostgresOptions
     public string? DrainRole { get; init; }
 
     /// <summary>
-    /// What the app's owner grants, read from the options its Hosts compose with (<c>LeveeOwnerPlan.Of(LeveeComposition.Modules,
-    /// AppOptions.Levee)</c>): each drain's login made a role of that name and granted as the Tool grants it
+    /// What the app's owner grants, read from the registration its Hosts compose with (<c>LeveeOwnerPlan.Of(services)</c> after
+    /// the Composition's <c>services.Add&lt;YourApp&gt;(configuration, environment)</c>): each drain's login made a role of that name and granted as the Tool grants it
     /// (<c>LeveeSchema.Drains</c>), in place of <see cref="DrainRole"/>'s, its login in <see cref="LeveePostgres.Settings"/>.
     /// </summary>
     public LeveeOwnerPlan? Plan { get; init; }

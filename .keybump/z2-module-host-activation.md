@@ -12,10 +12,11 @@ bump: major
   the build with where its choices go (LEVEE196). A worker or a Tool that references no Host side, or a Tool that references
   Identity's for `LeveeIdentitySetup`, changes nothing.
 - **A drain names its login, and the Tool grants the drains the app declares:** `d.DataSource = _ => LeveeDataSource.Create(configuration,
-  environment, "drain")` becomes `d.Login = "drain"`. Move the options the Hosts compose Levee with into one method the Tool can
-  call too (the scaffold's `AppOptions.Levee`), and in the Tool replace `LeveeSchema.DrainGrants(drain)` with
-  `LeveeSchema.Drains(roles)`, the roles of `LeveeOwnerPlan.Of(LeveeComposition.Modules, <YourOptions>).DrainLogins`, in the grants'
-  transaction after `LeveeSchema.Grants`. Its first run reads the drains an earlier release granted, and a role no drain names any
+  environment, "drain")` becomes `d.Login = "drain"`. In the Tool, call the Composition's registration on a collection of its own as
+  a Host does (`var registered = new ServiceCollection(); registered.Add<YourApp>(configuration, environment);`), and replace
+  `LeveeSchema.DrainGrants(drain)` with `LeveeSchema.Drains(roles)`, the roles the settings give each login of
+  `LeveeOwnerPlan.Of(registered).DrainLogins`, in the grants' transaction after `LeveeSchema.Grants`. An app with no Composition
+  keeps its drains' grants by hand, or moves its registration into one. Its first run reads the drains an earlier release granted, and a role no drain names any
   longer loses what a drain's grants gave it. A login left in the settings grants nothing. A drain kept on a connection string or a
   data source of its own is granted by the owner by hand, as before.
 - **A module's sender is granted its deliveries by the module:** the policy arms
@@ -27,8 +28,8 @@ bump: major
   (`new SystemPrincipal("<your-sender>")`), which the policy grants as its own.
 
 ## Levee
-- **`LeveeOwnerPlan`:** what the owner grants for the modules an app composes, read from the options its Hosts compose with: each
-  drain's login.
+- **`LeveeOwnerPlan`:** what the owner grants for the modules an app composes, read from the registration its Hosts compose with
+  (`LeveeOwnerPlan.Of(services)`): each drain's login.
 - **A module's sender** runs the operations its module declared for it alone, granted them as a module grants.
 
 ## Levee.Events
@@ -46,8 +47,8 @@ bump: major
   them and refuses a side's own `Add…`/`Map…` beside them.
 
 ## Levee.Cli
-- **`dotnet levee new`** declares the app's Levee options once (`AppOptions.Levee`), read by the Hosts and the Tool, whose grants
-  give each declared drain's role.
+- **`dotnet levee new --composition`**'s Tool calls the Composition's registration to read the drains it declares, and grants each
+  declared drain's role.
 
 ## Docs
 - [A module of Levee's own](docs/modules.md#a-module-of-levees-own), LEVEE196, and

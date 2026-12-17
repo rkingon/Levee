@@ -77,6 +77,12 @@ public sealed class LeveeOptions
     /// </summary>
     internal List<ModuleSend> ModuleSends { get; } = [];
 
+    /// <summary>
+    /// The system principals' subjects each composed module sends as, whatever it's configured to send: one with no operation
+    /// declared (its delivery taken out) runs none, a job it queued before included.
+    /// </summary>
+    internal HashSet<string> ModuleSenders { get; } = new(StringComparer.Ordinal);
+
     /// <summary>The roles a partition's members hold (<see cref="Membership"/>); empty until declared.</summary>
     internal MembershipRoles Roles { get; } = new();
 

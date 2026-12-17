@@ -54,7 +54,7 @@ internal static class ModuleSenders
 {
     /// <summary>The sender's name where <paramref name="principal"/> is one a module declared, or null.</summary>
     public static string? Of(Principal principal, LeveeOptions options) =>
-        principal is SystemPrincipal or JobPrincipal { System: true, Member: false, Guest: false } && options.ModuleSends.Any(s => s.Sender == principal.Subject)
+        principal is SystemPrincipal or JobPrincipal { System: true, Member: false, Guest: false } && options.ModuleSenders.Contains(principal.Subject)
             ? principal.Subject
             : null;
 

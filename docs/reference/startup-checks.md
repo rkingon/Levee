@@ -671,6 +671,12 @@ AddLeveeOperations ran twice on one Host's services, so Levee's modules would be
 Levee's modules … each follow another of them, so none can be installed first. Fix: reference every Levee package at the same release.
 ```
 
+### No plan
+
+```text wrap
+The services hold no composition of the app's, so there's no owner's plan to read: the drains its Hosts declare are unknown. Fix: call the app's registration first, as a Host does, new ServiceCollection().Add<YourApp>(configuration, environment), then LeveeOwnerPlan.Of(services).
+```
+
 ### Options uncomposed
 
 ```text wrap
@@ -1126,7 +1132,7 @@ The drain … connects as …, and a restrictive policy applies to it on the aud
 ### No connection
 
 ```text wrap
-The drain … has no connection to the database, so it can't read the audit. Fix: name its login, d.Login = "drain" (Postgres:Logins:drain), a role of its own the Tool grants as the drain's (LeveeSchema.DrainGrants(LeveeOwnerPlan.Of(LeveeComposition.Modules, <YourOptions>).DrainLogins)).
+The drain … has no connection to the database, so it can't read the audit. Fix: name its login, d.Login = "drain" (Postgres:Logins:drain), a role of its own the Tool grants as the drain's, LeveeSchema.Drains(<YourDrainRoles>), the roles of LeveeOwnerPlan.Of(<YourRegisteredServices>).DrainLogins.
 ```
 
 ### Not its own

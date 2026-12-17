@@ -15,7 +15,7 @@ internal static class DrainChecks
 
     public static readonly StartupCheck NoConnection = new(Area,
         "The drain {0} has no connection to the database, so it can't read the audit. Fix: name its login, d.Login = \"drain\" (Postgres:Logins:drain), "
-        + "a role of its own the Tool grants as the drain's (LeveeSchema.DrainGrants(LeveeOwnerPlan.Of(LeveeComposition.Modules, <YourOptions>).DrainLogins)).");
+        + "a role of its own the Tool grants as the drain's, LeveeSchema.Drains(<YourDrainRoles>), the roles of LeveeOwnerPlan.Of(<YourRegisteredServices>).DrainLogins.");
 
     private const string Fixture = "in a pipeline test, LeveePostgresOptions.Modules = LeveeComposition.Modules makes the drains' role and grants it, "
         + "its login (Postgres:Logins:drain) in the LeveePostgres.Settings the fixture copies into the Host";

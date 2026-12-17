@@ -232,7 +232,7 @@ public sealed class DocsCommandTests
         foreach (var named in new[]
         {
             "`o.PolledPer<TRoot, TChild>(...)`", "`InboundCadence.ByAge(...)`", "`o.ConnectFrom<TRoot, TKey>(\"<root>\", ...)`",
-            "`MapLeveeWebhook<TSource>(pattern, \"<root>\")`", "`o.SignIn.SignsOut(...)`", "`connect/endsession`", "`scope=` at `connect/token`",
+            "`o.Webhook<TSource>(pattern, \"<root>\")`", "`o.SignIn.SignsOut(...)`", "`connect/endsession`", "`scope=` at `connect/token`",
             "`[SignedIn(Caller.ParentClient)]`", "`AdmitsParentClients`", "`IInvitations.InviteAsync(organization, ...)`",
             "`IMemberships.GrantAsync(organization, ...)`", "`DeliverToParents`", "the top role's words", "`QuotaBy.Parent`",
             "`EnableScopePartitionReadOnly`",

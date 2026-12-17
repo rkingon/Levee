@@ -125,7 +125,7 @@ internal static partial class DevDatabase
     /// </summary>
     internal sealed record App(string Name, bool Jobs, IReadOnlyList<string> Tools, IReadOnlyList<Migration> Migrations, bool DotnetEf,
         bool ToolMakesLeveeSchema = false, bool ToolInstallsJobs = false, bool ToolGrants = false, bool ToolSetsUpIdentity = false,
-        bool ToolGrantsIdentity = false, bool Drains = false, bool ToolGrantsDrains = false, bool OwnerWritesLeads = false, Levee.CredentialLeads? Leads = null,
+        bool ToolGrantsIdentity = false, bool Drains = false, bool ToolGrantsDrains = false, bool ToolPlansDrains = false, bool OwnerWritesLeads = false, Levee.CredentialLeads? Leads = null,
         bool LeadsConditional = false, IReadOnlyList<ComposedModule>? Modules = null, bool LeadsDeclared = false)
     {
         /// <summary>
@@ -192,6 +192,7 @@ internal static partial class DevDatabase
             ToolSetsUpIdentity: owned.Contains("LeveeIdentitySetup.MigrateAsync(", StringComparison.Ordinal),
             ToolGrantsIdentity: owned.Contains("LeveeIdentitySetup.Grants(", StringComparison.Ordinal),
             ToolGrantsDrains: owned.Contains("LeveeSchema.DrainGrants(", StringComparison.Ordinal) || owned.Contains("LeveeSchema.Drains(", StringComparison.Ordinal),
+            ToolPlansDrains: owned.Contains("LeveeSchema.Drains(", StringComparison.Ordinal),
             // A migration's Up is often apart from its [Migration], in the partial its designer file isn't.
             OwnerWritesLeads: owned.Contains("LeveeSchema.CredentialLeads(", StringComparison.Ordinal)
                 || sources.Any(f => f.Text.Contains("LeveeSchema.CredentialLeads(", StringComparison.Ordinal)
@@ -1468,11 +1469,12 @@ internal static partial class DevDatabase
             {
                 await owner.ExecuteAsync(Levee.EntityFrameworkCore.LeveeSchema.DrainGrants(drain, Schema), ct);
             }
-            else if ((await owner.StateAsync(ct)).Drains?.Contains(drain) != true)
+            // A Tool granting the drains its app declares grants none where it declares none: what it grants is the app's.
+            else if (!app.ToolPlansDrains && (await owner.StateAsync(ct)).Drains?.Contains(drain) != true)
             {
                 throw new CliException($"The app's Tool grants the drains (it calls LeveeSchema.Drains), so dev doesn't, but once it ran {drain} couldn't read "
                     + $"every scope's audit and move a drain's cursor. Fix: grant the role the Tool is given (Postgres:Logins:{DrainLogin}:Username) "
-                    + $"LeveeSchema.Drains(LeveeOwnerPlan.Of(LeveeComposition.Modules, <YourOptions>) roles) on every run of it, its drain declaring d.Login = \"{drain}\".");
+                    + $"LeveeSchema.Drains(<YourDrainRoles>), the roles of LeveeOwnerPlan.Of(<YourRegisteredServices>).DrainLogins, on every run of it, its drain declaring d.Login = \"{drain}\".");
             }
             did.Add(app.ToolGrantsDrains ? "the drains granted by its Tool" : $"{drain} granted the drains' reads");
         }

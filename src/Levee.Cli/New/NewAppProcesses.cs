@@ -8,7 +8,7 @@ internal static partial class NewApp
 {
     private static void Processes(Dictionary<string, string> files, string name, NewAppShape shape)
     {
-        var register = $"Add{name.Replace(".", "", StringComparison.Ordinal)}";
+        var register = Register(name);
         var composes = shape.Composition ? "Composition" : "Host";
 
         List<string> packages = [];
@@ -151,7 +151,9 @@ internal static partial class NewApp
 
         if (shape.Tool)
         {
-            files[$"src/{name}.Tool/{name}.Tool.csproj"] = Project("Tool", references: [$"../{name}.Adapters/{name}.Adapters.csproj"],
+            // With a Composition, the Tool calls its registration as a Host does, to read the drains it declares.
+            files[$"src/{name}.Tool/{name}.Tool.csproj"] = Project("Tool", references: [$"../{name}.Adapters/{name}.Adapters.csproj",
+                    .. shape.Composition ? [$"../{name}.Composition/{name}.Composition.csproj"] : Array.Empty<string>()],
                 packages: [.. shape.Jobs ? ["Levee.Oxbow"] : Array.Empty<string>(), "Microsoft.Extensions.Hosting"], exe: true).Replace("</Project>", """
                   <ItemGroup>
                     <!-- Beside the Tool wherever it runs from (its content root): dotnet levee dev, a deploy's image, a shell. -->
@@ -162,6 +164,9 @@ internal static partial class NewApp
             files[$"src/{name}.Tool/Program.cs"] = Tool(name, shape);
         }
     }
+
+    /// <summary>The Composition's registration, as the Host and the Tool call it.</summary>
+    private static string Register(string name) => $"Add{name.Replace(".", "", StringComparison.Ordinal)}";
 
     /// <summary>
     /// The owner's work, every deploy, in the order docs/postgres.md's Tool runs it: the migrations, Oxbow's tables, the roles the
@@ -180,6 +185,7 @@ internal static partial class NewApp
             "Npgsql",
             $"{name}.Adapters",
             .. shape.ApiAccess ? [$"{name}.Contracts"] : Array.Empty<string>(),
+            .. shape.Composition ? [$"{name}.Composition", "Microsoft.Extensions.DependencyInjection"] : Array.Empty<string>(),
         ];
         var jobs = shape.Jobs;
         return $$""""
@@ -195,10 +201,15 @@ internal static partial class NewApp
             var app = builder.Configuration["Postgres:Logins:app:Username"] ?? "app";{{(jobs ? """
 
             var jobs = builder.Configuration["Postgres:Logins:jobs:Username"] ?? "jobs";
+            """ : "")}}{{(shape.Composition ? $$"""
+
+            // Each drain's role, by the login the app's registration names for it, read as a Host composes it: a login merely in the
+            // settings is granted nothing, and one the registration names is granted as the role its settings give it.
+            var registered = new ServiceCollection();
+            registered.{{Register(name)}}(builder.Configuration, builder.Environment);
+            (string Login, string Role)[] drains = [.. LeveeOwnerPlan.Of(registered).DrainLogins.Select(l => (l, builder.Configuration[$"Postgres:Logins:{l}:Username"]
+                ?? throw new InvalidOperationException($"The app's registration declares a drain with the login {l}, which the settings don't name (Postgres:Logins:{l}:Username). Fix: give it its role's name there, as the Hosts are given it.")))];
             """ : "")}}
-            // Each drain's role, by the login the app's options name for it: a login merely in the settings is granted nothing.
-            var plan = LeveeOwnerPlan.Of(LeveeComposition.Modules, AppOptions.Levee);
-            (string Login, string Role)[] drains = [.. plan.DrainLogins.Select(l => (l, builder.Configuration[$"Postgres:Logins:{l}:Username"] ?? l))];
 
             // The app's migrations first: the first makes Levee's schema, which every step after it needs.
             using (LeveeOwner.Run())
@@ -221,9 +232,8 @@ internal static partial class NewApp
             // login, where it's given one; a role already there keeps its own, since changing one under running Hosts is the
             // deployment's step. Then, in the same transaction so all hold or none: the modules of Levee's own the app composes,
             // installed the first time and brought up to their package's release after;{{(shape.ApiAccess ? "\n// the credential leads the Host composes with, from its one declaration;" : "")}}
-            // and Levee's grants, which reset the app's role to its allow-list with each module's functions{{(jobs ? ";\n// then Oxbow's, which follow them" : "")}};
-            // then the drains' roles the app declares, and what a drain no longer declared was granted, taken back.
-            (string Login, string Role)[] logins = [("app", app){{(jobs ? ", (\"jobs\", jobs)" : "")}}, .. drains];
+            // and Levee's grants, which reset the app's role to its allow-list with each module's functions{{(jobs ? ";\n// then Oxbow's, which follow them" : "")}}{{(shape.Composition ? ";\n// then the drains' roles the app declares, and what a drain no longer declared was granted, taken back" : "")}}.
+            (string Login, string Role)[] logins = [("app", app){{(jobs ? ", (\"jobs\", jobs)" : "")}}{{(shape.Composition ? ", .. drains" : "")}}];
             await using (var setup = await connection.BeginTransactionAsync())
             {
                 foreach (var (login, role) in logins)
@@ -250,8 +260,7 @@ internal static partial class NewApp
                 await using var grants = new NpgsqlCommand($"""
                     {LeveeSchema.Roles([.. logins.Select(l => l.Role)])}
                     {LeveeSchema.Modules(LeveeComposition.Modules)}{{(shape.ApiAccess ? $"\n        {{LeveeSchema.CredentialLeads({Credentials(name)}.Leads)}}" : "")}}
-                    {LeveeSchema.Grants(app)}{{(jobs ? "\n        {LeveeJobsSchema.Grants(app, jobs)}" : "")}}
-                    {LeveeSchema.Drains([.. drains.Select(d => d.Role)])}
+                    {LeveeSchema.Grants(app)}{{(jobs ? "\n        {LeveeJobsSchema.Grants(app, jobs)}" : "")}}{{(shape.Composition ? "\n        {LeveeSchema.Drains([.. drains.Select(d => d.Role)])}" : "")}}
                     """, connection, setup);
                 await grants.ExecuteNonQueryAsync();
                 await setup.CommitAsync();
@@ -283,8 +292,13 @@ internal static partial class NewApp
             "// certificate doesn't chain to the OS's trust store). Unset, the Host refuses to start, naming what sets them: dotnet levee dev.",
             $"{services}.AddSingleton(_ => LeveeDataSource.Create({configuration}, {environment}, \"app\"));",
             $"{services}.AddDbContext<AppDbContext>((provider, options) => options.UseNpgsql(provider.GetRequiredService<NpgsqlDataSource>()));",
-            "// What the app composes Levee with (its members' roles, its modules' options), as the Tool reads it too.",
-            $"{services}.AddLeveeOperations({configuration}, AppOptions.Levee);",
+            "// A person belongs to tenants by membership, Levee's table, which the database holds them to: each role here, the access",
+            "// words it grants, the first the top one, which no change leaves a tenant without." + (shape.ApiAccess ? " The prefixes of the credentials it" : ""),
+            .. shape.ApiAccess
+                ? (string[])[$"// hands out (API keys, clients) are its own, declared once in {NewApp.Credentials(name)}.",
+                   $"{services}.AddLeveeOperations({configuration}, o => o.Membership(m => m.Role(\"owner\", \"owner\", \"member\").Role(\"member\", \"member\"))",
+                   $"    .CredentialLeads({NewApp.Credentials(name)}.Leads));"]
+                : (string[])[$"{services}.AddLeveeOperations({configuration}, o => o.Membership(m => m.Role(\"owner\", \"owner\", \"member\").Role(\"member\", \"member\")));"],
             $"{services}.AddLeveePostgres<AppDbContext>();",
             .. shape.Jobs
                 ? ["// Enqueues as the app's role, in the operation's transaction; works the default queue as the jobs role. A process that",

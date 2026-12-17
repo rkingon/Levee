@@ -234,6 +234,10 @@ internal static class ModuleChecks
     public static readonly StartupCheck Cycle = new(Area,
         "Levee's modules {0} each follow another of them, so none can be installed first. Fix: reference every Levee package at the same release.");
 
+    public static readonly StartupCheck NoPlan = new(Area,
+        "The services hold no composition of the app's, so there's no owner's plan to read: the drains its Hosts declare are unknown. "
+        + "Fix: call the app's registration first, as a Host does, new ServiceCollection().Add<YourApp>(configuration, environment), then LeveeOwnerPlan.Of(services).");
+
     public static readonly StartupCheck OptionsUncomposed = new(Area,
         "{0} configures Levee's module {1}, which the app doesn't compose, so nothing would read it. "
         + "Fix: reference {2} from the project that declares the app's context, or take the call that configures it out of AddLeveeOperations.");
@@ -288,7 +292,7 @@ internal static class ModuleOperationChecks
 }
 
 /// <summary>
-/// What the owner's deploy step grants for the modules an app composes, read from the very options its Hosts compose with:
+/// What the owner's deploy step grants for the modules an app composes, read from the very registration its Hosts compose with:
 /// each drain's role, by the login its declaration names (<c>d.Login</c>). A login merely present in the settings grants nothing.
 /// </summary>
 public sealed class LeveeOwnerPlan
@@ -299,19 +303,17 @@ public sealed class LeveeOwnerPlan
     public IReadOnlyList<string> DrainLogins { get; }
 
     /// <summary>
-    /// The plan of <paramref name="modules"/> (the root's <c>LeveeComposition.Modules</c>) configured by <paramref name="configure"/>,
-    /// the same options the app's Hosts compose with; nothing is registered or started.
+    /// The plan of the app's registration in <paramref name="services"/>: the Tool calls the Composition's registration on a
+    /// collection of its own (<c>new ServiceCollection().Add&lt;YourApp&gt;(configuration, environment)</c>), as a Host does, and
+    /// reads it here; nothing is built or started.
     /// </summary>
-    public static LeveeOwnerPlan Of(IReadOnlyList<LeveeModule> modules, Action<LeveeOptions>? configure = null)
+    public static LeveeOwnerPlan Of(IServiceCollection services)
     {
-        ArgumentNullException.ThrowIfNull(modules);
-        var options = new LeveeOptions();
-        configure?.Invoke(options);
-        var composed = ComposedModules.Ordered(modules);
-        if (options.Modules.FirstOrDefault(o => composed.All(m => m.Name != o.Module)) is { } configured)
-        {
-            throw new InvalidOperationException(ModuleChecks.OptionsUncomposed.Format(configured.GetType().Name, configured.Module, configured.GetType().Assembly.GetName().Name));
-        }
-        return new([.. composed.SelectMany(m => m.DrainLogins(options)).Distinct(StringComparer.Ordinal)]);
+        ArgumentNullException.ThrowIfNull(services);
+        return services.Select(d => d.ImplementationInstance).OfType<LeveeOwnerPlan>().LastOrDefault()
+            ?? throw new InvalidOperationException(ModuleChecks.NoPlan.Format());
     }
+
+    internal static LeveeOwnerPlan Of(ComposedModules composed, LeveeOptions options) =>
+        new([.. composed.All.SelectMany(m => m.DrainLogins(options)).Where(l => !string.IsNullOrWhiteSpace(l)).Distinct(StringComparer.Ordinal)]);
 }

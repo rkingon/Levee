@@ -18,7 +18,9 @@ public sealed class ModuleSendTests
         var granted = new List<bool>();
         var services = DispatcherTests.Services(new Store(), new Outcomes(), more: s =>
             s.AddSingleton<IAccessPolicy>(new Recording(granted)));
-        services.GetRequiredService<LeveeOptions>().ModuleSends.Add(new ModuleSend(Sender, typeof(Echo)));
+        var options = services.GetRequiredService<LeveeOptions>();
+        options.ModuleSenders.Add(Sender);
+        options.ModuleSends.Add(new ModuleSend(Sender, typeof(Echo)));
         return (services.GetRequiredService<Dispatcher>(), granted);
     }
 
@@ -46,6 +48,20 @@ public sealed class ModuleSendTests
 
         Assert.True(person.IsSuccess, person.Error?.Message);
         Assert.Equal([false], granted);
+    }
+
+    [Fact]
+    public async Task A_sender_whose_module_declares_nothing_now_runs_nothing()
+    {
+        var granted = new List<bool>();
+        var services = DispatcherTests.Services(new Store(), new Outcomes(), more: s => s.AddSingleton<IAccessPolicy>(new Recording(granted)));
+        // Its delivery taken out of the app's options: a job it queued before still comes as it.
+        services.GetRequiredService<LeveeOptions>().ModuleSenders.Add(Sender);
+
+        var queued = await services.GetRequiredService<Dispatcher>().SendAsync(new Echo("hi"), new JobPrincipal(Sender, System: true), Ct);
+
+        Assert.Equal(LeveeErrors.AccessNotGranted, queued.Error?.Code);
+        Assert.Empty(granted);
     }
 
     // The app's policy, as permissive as one granting by kind: it records whether the module granted, and decides as before.

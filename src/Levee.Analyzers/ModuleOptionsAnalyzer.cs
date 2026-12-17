@@ -119,13 +119,29 @@ public sealed class ModuleOptionsAnalyzer : DiagnosticAnalyzer
     {
         var member = (MemberAccessExpressionSyntax)context.Node;
         if (!choices.TryGetValue(member.Name.Identifier.ValueText, out var side) || member.Parent is not InvocationExpressionSyntax
-            || !Unbound(member, context.SemanticModel, context.CancellationToken)
-            || !member.Ancestors().OfType<InvocationExpressionSyntax>().Any(i => i.Expression is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "AddLeveeHost" }))
+            || !Unbound(member, context.SemanticModel, context.CancellationToken) || !OnHostOptions(member.Expression))
         {
             return;
         }
         context.ReportDiagnostic(Diagnostic.Create(Descriptors.HostSideUnreferenced, member.Name.GetLocation(), context.Compilation.AssemblyName,
             member.Name.Identifier.ValueText, side.Host, side.Module));
+    }
+
+    /// <summary>
+    /// Whether <paramref name="receiver"/> is the options <c>AddLeveeHost</c> hands its lambda (<c>o</c> in
+    /// <c>builder.AddLeveeHost(o => o.Identity(...))</c>), directly or through the choices chained on it.
+    /// </summary>
+    private static bool OnHostOptions(ExpressionSyntax receiver)
+    {
+        while (receiver is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax inner })
+        {
+            receiver = inner.Expression;
+        }
+        return receiver is IdentifierNameSyntax { Identifier.ValueText: var name } && receiver.Ancestors().OfType<LambdaExpressionSyntax>().FirstOrDefault() is { } lambda
+            && (lambda is SimpleLambdaExpressionSyntax simple ? simple.Parameter.Identifier.ValueText == name
+                : lambda is ParenthesizedLambdaExpressionSyntax { ParameterList.Parameters.Count: 1 } parenthesized && parenthesized.ParameterList.Parameters[0].Identifier.ValueText == name)
+            && lambda.Parent is ArgumentSyntax { Parent: ArgumentListSyntax { Parent: InvocationExpressionSyntax
+                { Expression: MemberAccessExpressionSyntax { Name.Identifier.ValueText: "AddLeveeHost" } } } };
     }
 
     private static bool Unbound(MemberAccessExpressionSyntax member, SemanticModel model, CancellationToken ct) =>

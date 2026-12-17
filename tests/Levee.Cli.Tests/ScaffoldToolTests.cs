@@ -73,7 +73,7 @@ public sealed class ScaffoldToolTests : IDisposable
         var (packages, version) = await LeveePackages.PackedAsync(_steps.Next("pack"), Ct);
         using (var said = new StringWriter())
         {
-            Assert.True(await global::Levee.Cli.Cli.RunAsync(["new", "Acme.Billing", "--api-access", "--package-source", packages, "--no-build"], said, said, _dir, ct: Ct) == 0,
+            Assert.True(await global::Levee.Cli.Cli.RunAsync(["new", "Acme.Billing", "--api-access", "--composition", "--package-source", packages, "--no-build"], said, said, _dir, ct: Ct) == 0,
                 said.ToString());
         }
         var app = Path.Combine(_dir, "Acme.Billing");
@@ -93,12 +93,13 @@ public sealed class ScaffoldToolTests : IDisposable
         // Product events drained to JSON Lines, as the drains' own role.
         await Edit(Path.Combine(src, "Acme.Billing.Adapters", "Acme.Billing.Adapters.csproj"), "<PackageReference Include=\"Levee.ApiAccess\" />",
             "<PackageReference Include=\"Levee.ApiAccess\" />\n    <PackageReference Include=\"Levee.Events\" />");
-        // Declared once, where the app composes Levee: the Tool reads the same options and makes and grants the drain's role from them, unedited.
-        await Edit(Path.Combine(src, "Acme.Billing.Adapters", "AppOptions.cs"), ".CredentialLeads(AcmeBillingCredentials.Leads);", """
+        // Declared where the app composes, its login named: the Tool calls the same registration and makes and grants the drain's role, unedited.
+        var composition = Path.Combine(src, "Acme.Billing.Composition", "AcmeBillingComposition.cs");
+        await Edit(composition, ".CredentialLeads(AcmeBillingCredentials.Leads));", """
             .CredentialLeads(AcmeBillingCredentials.Leads)
-                        .Events(e => e.Drain("lines", EventsFrom.Now, _ => new JsonLinesEventDrain(Path.Combine(AppContext.BaseDirectory, "events")), d => d.Login = "drain"));
+                    .Events(e => e.Drain("lines", EventsFrom.Now, _ => new JsonLinesEventDrain(Path.Combine(AppContext.BaseDirectory, "events")), d => d.Login = "drain")));
             """);
-        await Edit(Path.Combine(src, "Acme.Billing.Adapters", "AppOptions.cs"), "using Levee;", "using Levee;\nusing Levee.Events;");
+        await Edit(composition, "using Levee;\n", "using Levee;\nusing Levee.Events;\n");
 
         // A table of the app's, its migration written by the dotnet ef the scaffold pins, from its design-time factory and snapshot.
         Directory.CreateDirectory(Path.Combine(src, "Acme.Billing.Domain", "Notes"));

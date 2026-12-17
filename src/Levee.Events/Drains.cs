@@ -53,13 +53,16 @@ internal sealed class DrainSources(IServiceProvider services) : IAsyncDisposable
 {
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<NpgsqlDataSource>> _sources = new(StringComparer.Ordinal);
 
-    public NpgsqlDataSource this[string drain] => _sources.GetOrAdd(drain, name => new(() =>
-    {
-        var options = services.GetServices<DrainRegistration>().Single(r => r.Name == name).Options;
-        return options.Login is { } login
-            ? LeveeDataSource.Create(services.GetRequiredService<IConfiguration>(), services.GetRequiredService<IHostEnvironment>(), login)
-            : options.DataSource is { } made ? made(services) : NpgsqlDataSource.Create(options.ConnectionString!);
-    })).Value;
+    // Drains sharing a login share its one pool, as every login's data source is one per process.
+    public NpgsqlDataSource this[string drain] =>
+        services.GetServices<DrainRegistration>().Single(r => r.Name == drain).Options is { Login: { Length: > 0 } login } && !string.IsNullOrWhiteSpace(login)
+            ? _sources.GetOrAdd($"login:{login}", _ => new(() =>
+                LeveeDataSource.Create(services.GetRequiredService<IConfiguration>(), services.GetRequiredService<IHostEnvironment>(), login))).Value
+            : _sources.GetOrAdd(drain, name => new(() =>
+            {
+                var options = services.GetServices<DrainRegistration>().Single(r => r.Name == name).Options;
+                return options.DataSource is { } made ? made(services) : NpgsqlDataSource.Create(options.ConnectionString!);
+            })).Value;
 
     public async ValueTask DisposeAsync()
     {

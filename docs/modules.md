@@ -171,7 +171,8 @@ the credential leads and the roles' grants, every deploy:
 package's release after, and installs nothing of a module the app doesn't compose. The grants then give each role the
 functions its modules declare for it, and each drain's role the tables they declare for it with what it may do on each,
 which is then all it may hold of them through any grant; they do again whenever they're run. Which roles are drains' is
-read from the app's own options, the ones its Hosts compose with (`LeveeOwnerPlan.Of(LeveeComposition.Modules, <YourOptions>)`):
+read from the app's own registration, the one its Hosts compose with, which the Tool calls on a collection of its own
+(`LeveeOwnerPlan.Of(services)` after `services.Add<YourApp>(configuration, environment)`, the Composition's):
 each drain names its login (`d.Login = "drain"`), and `LeveeSchema.Drains(roles)` grants those and takes back from a role
 granted as a drain's before what that granted, once no drain names it (a database an earlier release granted is read for
 its drains the first time). A login merely in the settings grants nothing. The scaffold's Tool runs it after the migrations;

@@ -53,7 +53,8 @@ public sealed class HostPartAnalyzer : DiagnosticAnalyzer
             {
                 var method = ((IInvocationOperation)c.Operation).TargetMethod;
                 if (method.Name is "AddLeveeHost" or "MapLeveeHost" && method.ContainingType is { Name: "LeveeHost" } host
-                    && SymbolEqualityComparer.Default.Equals(host.ContainingAssembly, c.Compilation.Assembly))
+                    && SymbolEqualityComparer.Default.Equals(host.ContainingAssembly, c.Compilation.Assembly)
+                    && host.Locations.All(l => Known.IsLeveeGenerated(l.SourceTree)))
                 {
                     generated.TryAdd(method.Name, 0);
                     return;
