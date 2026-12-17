@@ -318,7 +318,7 @@ public sealed class LeveeOwnerPlan
     public static LeveeOwnerPlan Of(IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
-        return services.Select(d => d.ImplementationInstance).OfType<LeveeOwnerPlan>().LastOrDefault()
+        return services.Select(d => d.ImplementationInstance).OfType<LeveeOwnerPlan>().SingleOrDefault()
             ?? throw new InvalidOperationException(ModuleChecks.NoPlan.Format());
     }
 

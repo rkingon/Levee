@@ -32,6 +32,27 @@ public sealed class DrainStateTests(PostgresFixture postgres) : IClassFixture<Po
         // Still a reader of every scope's audit, so another role named as the drains' is refused while it is.
         Assert.Contains(drain, revoked.DrainReaders!);
     }
+
+    [Fact]
+    public async Task The_drains_the_owners_LeveeSchema_Drains_recorded_are_read_apart_from_one_granted_by_hand()
+    {
+        var name = $"declared_{Guid.CreateVersion7():N}";
+        await postgres.DatabaseAsync(name);
+        var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name }.ConnectionString;
+        var drain = $"drain_{Guid.NewGuid():N}"[..30];
+        await OwnerSetup.ExecuteAsync(owner, $"{OwnerSetup.Roles(drain)}\n{LeveeSchema.DrainGrants(drain)}", Ct);
+
+        var byHand = await OwnerSetup.StateAsync(owner, "public", Ct);
+        await OwnerSetup.ExecuteAsync(owner, LeveeSchema.Drains([drain]), Ct);
+        var declared = await OwnerSetup.StateAsync(owner, "public", Ct);
+        await OwnerSetup.ExecuteAsync(owner, LeveeSchema.Drains([]), Ct);
+        var undeclared = await OwnerSetup.StateAsync(owner, "public", Ct);
+
+        Assert.Contains(drain, byHand.Drains!);
+        Assert.DoesNotContain(drain, byHand.DrainsDeclared ?? new HashSet<string>());
+        Assert.Contains(drain, declared.DrainsDeclared!);
+        Assert.DoesNotContain(drain, undeclared.DrainsDeclared!);
+    }
 }
 
 /// <summary>

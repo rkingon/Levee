@@ -805,10 +805,11 @@ database up one way:
   (`Postgres__Logins__app__Username` and `__Password`), never the owner; a Host signing people in, `identity`; and, in an
   app whose Hosts compose Levee's events module (`Levee.Events`, read from their evaluated references), each Host and the
   Tool `drain`, made and granted only as the Tool grants it, as [the drains' role](#the-drains-role) is in production:
-  which drains the app declares is read by running its registration, which dev never does. Where the Tool grants no
-  drain, dev takes back what an earlier run granted one (`LeveeSchema.Drains([])`), and a Host declaring a drain doesn't
-  start, naming the Tool's step; a kept database another drain's role reads is refused only where the Tool grants the
-  Hosts' by hand (`LeveeSchema.DrainGrants`), since `LeveeSchema.Drains` takes back the rest itself. A Host
+  which drains the app declares is read by running its registration, which dev never does, so dev grants none and takes
+  none back, and says which roles the Tool's run left granted as drains. A Host declaring a drain its Tool didn't grant
+  doesn't start, naming the Tool's step. A kept database is refused where a role reads the audit as a drain other than the
+  one the Hosts name, unless the Tool's `LeveeSchema.Drains` recorded it as a drain the app declares, which that takes back
+  itself once no drain names it. A Host
   naming a server of its own (its appsettings, user secrets, launch profile or the environment) keeps its database: a
   `Postgres:Host`, or a login's own `Host` or `Port` under `Postgres:Logins`, which the login is reached at over the server's,
   and `--no-database` provisions nothing. A login its appsettings.json names that dev doesn't make (a separate context's) is

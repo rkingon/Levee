@@ -13,8 +13,11 @@ namespace Levee;
 /// <param name="Drains">The roles that read every scope's audit and its aggregates as a drain does, and hold what each installed module declares for a drain (the events module's cursor and replay): what the drains' grants gave.</param>
 /// <param name="DrainReaders">The roles a drain's policy still lets read every scope's audit, whatever else of the drains' grants they've lost.</param>
 /// <param name="Modules">Each module of Levee's own installed, at its schema's version, where Levee's schema records them.</param>
+/// <param name="DrainsDeclared">The drains' roles the owner's <c>LeveeSchema.Drains</c> recorded as the app declares them, which its next run
+/// takes back once no drain names them; null where it never ran.</param>
 internal sealed record OwnerState(bool LeveeSchema, int JobsVersion, bool JobsGuard, IReadOnlySet<string> Applied, string? Runtime = null, string? Worker = null,
-    bool Enqueues = false, IReadOnlySet<string>? Drains = null, IReadOnlySet<string>? DrainReaders = null, IReadOnlyDictionary<string, int>? Modules = null)
+    bool Enqueues = false, IReadOnlySet<string>? Drains = null, IReadOnlySet<string>? DrainReaders = null, IReadOnlyDictionary<string, int>? Modules = null,
+    IReadOnlySet<string>? DrainsDeclared = null)
 {
     public static OwnerState Empty { get; } = new(false, 0, false, new HashSet<string>(StringComparer.Ordinal));
 }
@@ -154,6 +157,24 @@ internal static partial class OwnerSetup
                 applied.Add(reader.GetString(0));
             }
         }
+        HashSet<string>? declaredDrains = null;
+        if (levee)
+        {
+            // Its own statement: a database no LeveeSchema.Drains ran on has no record to name.
+            await using var recorded = new NpgsqlCommand(
+                $"select to_regclass('{Identifier(schema)}.{EntityFrameworkCore.LeveeSchema.DrainRoleTable}') is not null", connection);
+            if ((bool)(await recorded.ExecuteScalarAsync(ct).ConfigureAwait(false))!)
+            {
+                declaredDrains = new HashSet<string>(StringComparer.Ordinal);
+                await using var read = new NpgsqlCommand(
+                    $"select g.rolname from {Identifier(schema)}.{EntityFrameworkCore.LeveeSchema.DrainRoleTable} d join pg_catalog.pg_roles g on g.oid = d.role", connection);
+                await using var reader = await read.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    declaredDrains.Add(reader.GetString(0));
+                }
+            }
+        }
         var modules = new Dictionary<string, int>(StringComparer.Ordinal);
         if (levee)
         {
@@ -169,7 +190,7 @@ internal static partial class OwnerSetup
                 }
             }
         }
-        return new(levee, version, guard, applied, runtime, worker, enqueues, drains, readers, modules);
+        return new(levee, version, guard, applied, runtime, worker, enqueues, drains, readers, modules, declaredDrains);
     }
 
     public static async Task ExecuteAsync(string connectionString, string sql, CancellationToken ct)

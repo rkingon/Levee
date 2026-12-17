@@ -28,7 +28,7 @@ Beside the module, that role is what composing drains asks: the Tool makes it wi
 `LeveeSchema.Drains(roles)` from `LeveeOwnerPlan.Of(registered).DrainLogins`, every deploy
 ([the drains' role](postgres.md#the-drains-role)); `dotnet levee dev` makes the role and grants it nothing itself,
 since which drains the app declares is read by running its registration, the Tool's to do; and a pipeline test's
-database makes and grants it with the modules (`Modules = LeveeComposition.Modules`), its login in
+database makes and grants the drains its registration declares (`Plan = LeveeOwnerPlan.Of(services)`), its login in
 `LeveePostgres.Settings` ([Testing](testing.md#what-the-database-holds)). A Host whose drain's login is unset, or whose
 role lacks what a drain's grants give it, doesn't start, naming the step.
 

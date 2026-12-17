@@ -18,9 +18,9 @@ bump: major
   `LeveeOwnerPlan.Of(registered).DrainLogins`, in the grants' transaction after `LeveeSchema.Grants`. An app with no Composition
   keeps its drains' grants by hand, or moves its registration into one. Its first run reads the drains an earlier release granted, and a role no drain names any
   longer loses what a drain's grants gave it. A login left in the settings grants nothing. A drain kept on a connection string or a
-  data source of its own is granted by the owner by hand, as before. `dotnet levee dev` grants no drain itself any longer,
-  since a reference to `Levee.Events` declares none: where the Tool grants none, dev takes back what an earlier run
-  granted, and a Host that declares a drain doesn't start until the Tool grants it.
+  data source of its own is granted by the owner by hand, as before. `dotnet levee dev` grants and takes back no drain itself any
+  longer, since a reference to `Levee.Events` declares none and which drains the app declares is the Tool's to read: a Host
+  that declares a drain doesn't start until the Tool grants it, and a drain granted before is left as it is.
 - **A module's sender is granted its deliveries by the module:** the policy arms
   `("<your-access>", { Subject: InvitationSender.Subject, Kind: SubjectKind.System }) => null` and the same for `WebhookSender` are no
   longer what grants them; the module grants each sender the delivery operations configured for it (`ModuleGranted`) and refuses it
@@ -51,8 +51,9 @@ bump: major
 ## Levee.Cli
 - **`dotnet levee new --composition`**'s Tool calls the Composition's registration to read the drains it declares, and grants each
   declared drain's role.
-- **`dotnet levee dev`** grants the drains only as the Tool does, and holds a kept database's other drain roles to the Hosts'
-  only where the Tool grants that one by hand: `LeveeSchema.Drains` takes back a role the app no longer declares itself.
+- **`dotnet levee dev`** grants the drains only as the Tool does and takes none back, and holds a kept database's other drain
+  roles to the Hosts' unless the Tool's `LeveeSchema.Drains` recorded them as declared, which takes back a role the app no
+  longer declares itself. What the Tool granted is read from the database its run left, never from the Tool's source.
 
 ## Docs
 - [A module of Levee's own](docs/modules.md#a-module-of-levees-own), LEVEE196, and
