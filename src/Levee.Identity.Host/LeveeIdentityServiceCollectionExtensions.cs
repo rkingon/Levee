@@ -27,8 +27,8 @@ namespace Levee.Identity;
 /// connection of the app's reads a password's hash. An operation sees only the principal made from the token's claims.
 /// </summary>
 [Brief("Signing people in, in production (a password, a passkey, an external login)",
-    Shape = "builder.AddLeveeHost(o => o.Identity(i => <YourSignIn>)) and app.MapLeveeHost() after app.UseAuthentication() and app.UseAuthorization(); the Tool runs LeveeIdentitySetup. A tenant's provider whose first sign-in makes a member: its supplied scheme .ProvisionedIn(partition) and i.SignIn.Provisions(first => ...), never a middleware or UserManager in the Host.",
-    Index = "`AddLeveeHost(o => o.Identity(...))`, `MapLeveeHost` in the Host; a tenant's provider's first sign-in: `i.SignIn.Provisions(...)`",
+    Shape = HostComposition.SignIn + " and " + HostComposition.Mapped + " after app.UseAuthentication() and app.UseAuthorization(); the Tool runs LeveeIdentitySetup. A tenant's provider whose first sign-in makes a member: its supplied scheme .ProvisionedIn(partition) and o.SignIn.Provisions(first => ...), never a middleware or UserManager in the Host.",
+    Index = "`AddLeveeHost(host => host.Identity(...))`, `MapLeveeHost` in the Host; a tenant's provider's first sign-in: `o.SignIn.Provisions(...)`",
     Doc = "docs/sign-in.md#You write")]
 public static partial class LeveeIdentityServiceCollectionExtensions
 {
@@ -497,8 +497,8 @@ internal sealed class RefusingPasswordHasher : IPasswordHasher<IdentityUser>
 internal static class IdentityChecks
 {
     public static readonly RunTimeCheck PasswordUndeclared = new("Security",
-        "A password was set, and AddLeveeIdentity declares no passwords, so none is hashed or stored. "
-        + "Fix: declare them where the Host composes sign-in, builder.AddLeveeHost(o => o.Identity(i => i.SignIn.Passwords())), or sign people in "
+        "A password was set, and the Host's sign-in declares no passwords, so none is hashed or stored. "
+        + "Fix: declare them where the Host composes sign-in, " + HostComposition.SignInWith("o.SignIn.Passwords()") + ", or sign people in "
         + "the ways it declares (a passkey, a code).");
 
     public static readonly RunTimeCheck UnfinishedMerges = new("Sign-in",
@@ -508,20 +508,20 @@ internal static class IdentityChecks
         + "operator's to settle under 0.14 first.");
 
     public static readonly StartupCheck CertificateOutlived = new("Security",
-        "AddLeveeIdentity's {0} certificate {1} expires no sooner than {2}, the one valid from last, so {1} would be the one in use. "
+        "Sign-in's {0} certificate {1} expires no sooner than {2}, the one valid from last, so {1} would be the one in use. "
         + "Fix: replace {2} with one that expires after every other, or take {1} out of Identity:{0} once nothing it issued is still honored.");
 
     public static readonly StartupCheck CertificateStaged = new("Security",
-        "AddLeveeIdentity's {0} certificate {1} isn't valid until {2}, and OpenIddict chooses the certificate it uses once, as the Host starts, "
+        "Sign-in's {0} certificate {1} isn't valid until {2}, and OpenIddict chooses the certificate it uses once, as the Host starts, "
         + "so a Host started before then would never move to it. "
         + "Fix: add {1} to Identity:{0} once it's valid, and restart or deploy the Host; the ones beside it keep validating what they issued.");
 
     public static readonly StartupCheck CertificateUnreadable = new("Security",
-        "AddLeveeIdentity couldn't read the certificate {1} that {0}:Path names: {2} "
+        "Sign-in couldn't read the certificate {1} that {0}:Path names: {2} "
         + "Fix: a PKCS#12 file the Host can read at {0}:Path, its password at {0}:Password.");
 
     public static readonly StartupCheck CertificateUnset = new("Security",
-        "AddLeveeIdentity has no {0} certificate (Identity:{0}:Path) in {1}, so it can't issue or read a token. "
+        "Sign-in has no {0} certificate (Identity:{0}:Path) in {1}, so it can't issue or read a token. "
         + "Fix: a PKCS#12 file the Host can read, Identity:{0}:Path and Identity:{0}:Password among its settings, its password a secret of the deployment's "
         + "(several, Identity:{0}:0:Path and on, while one replaces another); "
         + "in Development, leave both certificates unset and a development pair is made and kept for the app.");

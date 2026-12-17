@@ -236,7 +236,7 @@ from its build, and refuses an app whose Tool doesn't install those with tables,
 
 Sign-in is one with a Host side: `Levee.Identity`, the platform's staff and where a supplied scheme's secret is sealed,
 referenced where the app's context is, and `Levee.Identity.Host`, Identity's users, OpenIddict's server and the sign-in
-pages, which the Host that signs people in references, its choices in `AddLeveeHost(o => o.Identity(...))` and its pages and
+pages, which the Host that signs people in references, its choices in `AddLeveeHost(host => host.Identity(...))` and its pages and
 endpoints mapped by `MapLeveeHost` ([Sign-in](sign-in.md#you-write)). Its store keeps a schema and a role of its own, set up by the Tool with the Host side's
 `LeveeIdentitySetup`.
 

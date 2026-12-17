@@ -4,11 +4,11 @@ using System.Text;
 namespace Levee.Testing;
 
 /// <summary>
-/// A delivery signed as a Standard Webhooks vendor signs it, for a test that posts to a Host's <c>MapLeveeWebhook</c> route:
+/// A delivery signed as a Standard Webhooks vendor signs it, for a test that posts to a Host's webhook route (<c>o.Webhook&lt;TSource&gt;</c> in <c>AddLeveeHost</c>):
 /// verified by <c>InboundSignatures.StandardWebhooks</c> as production's is, kept and processed as production's is.
 /// </summary>
 [Brief("A test of the pipeline as production runs it, or of a vendor's webhook",
-    Shape = "LeveeStandardWebhook.Delivery(\"/webhooks/<vendor>/<connection>\", secret, body, eventId) with the Host's test client, through MapLeveeWebhook as in production, awaiting what processing committed. Ed25519: LeveeEd25519Webhook.Delivery, a test's own key. Otherwise: as its vendor documents.",
+    Shape = "LeveeStandardWebhook.Delivery(\"/webhooks/<vendor>/<connection>\", secret, body, eventId) with the Host's test client, through the route the Host maps (o.Webhook<TSource> in AddLeveeHost) as in production, awaiting what processing committed. Ed25519: LeveeEd25519Webhook.Delivery, a test's own key. Otherwise: as its vendor documents.",
     Index = "`LeveeStandardWebhook.Delivery(path, secret, body, eventId)` with the Host's test client",
     Doc = "docs/inbound.md#Testing it")]
 public static class LeveeStandardWebhook

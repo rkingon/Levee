@@ -5,8 +5,8 @@ namespace Levee;
 /// <summary>
 /// The API keys issued in the operation's scope: Levee's one table, each key bound to the full scope key it was issued in
 /// (mode and all), limited to the access words it was issued, its secret kept as a SHA-256 hash and answered once. Issued and
-/// revoked in the scope's own write, so they're held to the access policy like any write; resolved by the Host's
-/// <c>AddLeveeApiKeys</c> scheme into the app's <c>[SignedIn(Caller.Client)]</c> principal.
+/// revoked in the scope's own write, so they're held to the access policy like any write; resolved by the scheme the Host reads
+/// them with (<c>o.ApiKeys()</c> in <c>AddLeveeHost</c>) into the app's <c>[SignedIn(Caller.Client)]</c> principal.
 /// </summary>
 [Brief("A caller bound to one tenant by its credentials (an API key, an OAuth client)",
     Shape = "IApiKeys in a scope's write (Effects.Write, Idempotency.Conflicts): IssueAsync(operation.Id, access words, expiresAt) answers the key once, [property: Secret]; RevokeAsync(id), ListAsync(), never [Cached]. Its caller: a [SignedIn(Caller.Client)] record, an IAccessLimitedPrincipal. A source's or an agent's own key: IssueForAsync(operation.Id, \"<your-holder>:<id>\", access words, expiresAt) in a Holders = Holders.Any write, its caller the record taking string Holder, an IHeldPrincipal, its operations taking it from context.Scope.Holder. The platform names the target from its own write: IssueAsync(CredentialTarget.Scope(\"<scopeKey>\") or CredentialTarget.HolderIn(\"<scopeKey>\", \"<your-holder>:<id>\"), operation.Id, access words, expiresAt).",
@@ -141,7 +141,7 @@ internal interface IApiKeyStore
 /// <summary>
 /// A bearer scheme beside the Host's default one (Levee.Identity's): a request whose <c>Authorization</c> header it
 /// <paramref name="Takes"/> is authenticated by it, any other bearer token by the identity provider's validation. Registered by
-/// the scheme's own activation (<c>AddLeveeApiKeys</c>), so the default scheme names none.
+/// the scheme's own activation (<c>o.ApiKeys()</c> in <c>AddLeveeHost</c>), so the default scheme names none.
 /// </summary>
 internal sealed record BearerScheme(string Scheme, Func<IServiceProvider, IReadOnlyList<string?>, bool> Takes)
 {

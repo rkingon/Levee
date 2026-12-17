@@ -116,27 +116,27 @@ internal static class IdentityPathChecks
     private static readonly string[] Discovery = ["/.well-known/openid-configuration", "/.well-known/oauth-authorization-server"];
 
     public static readonly StartupCheck NotAPath = new("Sign-in",
-        "AddLeveeIdentity's o.Paths.{0} is {1}, and {2}: each of the provider's paths is its own route, written from the root of wherever the Host is "
+        "Sign-in's o.Paths.{0} is {1}, and {2}: each of the provider's paths is its own route, written from the root of wherever the Host is "
         + "mounted (a proxy's X-Forwarded-Prefix, UsePathBase), so it's under that mount however it's reached. "
-        + "Fix: builder.AddLeveeHost(o => o.Identity(i => i.Paths.{0} = \"/<your-path>\")), or leave it as it was, {3}.");
+        + "Fix: " + HostComposition.SignInWith("o.Paths.{0} = \"/<your-path>\"") + ", or leave it as it was, {3}.");
 
     public static readonly StartupCheck Overlapping = new("Sign-in",
-        "AddLeveeIdentity's {0} ({1}) meets {2} ({3}): the same route, or one beneath the other, which answers every path beneath it, so one "
-        + "would answer the other's requests. Fix: give the one the app set a path of its own, builder.AddLeveeHost(o => o.Identity(i => i.{4} = \"/<your-path>\")).");
+        "Sign-in's {0} ({1}) meets {2} ({3}): the same route, or one beneath the other, which answers every path beneath it, so one "
+        + "would answer the other's requests. Fix: give the one the app set a path of its own, " + HostComposition.SignInWith("{0} = \"/<your-path>\"") + ".");
 
     public static readonly StartupCheck Shared = new("Sign-in",
-        "AddLeveeOperations' o.Paths.{0} ({1}) meets AddLeveeIdentity's {2} ({3}): the same route, or one beneath the other, which answers every path "
+        "AddLeveeOperations' o.Paths.{0} ({1}) meets sign-in's {2} ({3}): the same route, or one beneath the other, which answers every path "
         + "beneath it, so one would answer the other's requests. "
         + "Fix: give the one the app set a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.{0} = \"/<your-path>\").");
 
     public static readonly StartupCheck SharedMoved = new("Sign-in",
-        "AddLeveeIdentity's {0} ({1}) meets AddLeveeOperations' o.Paths.{2} ({3}): the same route, or one beneath the other, which answers every path "
+        "Sign-in's {0} ({1}) meets AddLeveeOperations' o.Paths.{2} ({3}): the same route, or one beneath the other, which answers every path "
         + "beneath it, so one would answer the other's requests. "
-        + "Fix: give the one the app set a path of its own, builder.AddLeveeHost(o => o.Identity(i => i.{4} = \"/<your-path>\")).");
+        + "Fix: give the one the app set a path of its own, " + HostComposition.SignInWith("{0} = \"/<your-path>\"") + ".");
 
     public static readonly StartupCheck Taken = new("Sign-in",
-        "AddLeveeIdentity's o.{0} answers {1}, and {2} is mapped there too, on a method both take, so a request there reaches only one of them, or neither (an ambiguous match). "
-        + "Fix: give it a path of its own, builder.AddLeveeHost(o => o.Identity(i => i.{0} = \"/<your-path>\")), or move the app's.");
+        "Sign-in's o.{0} answers {1}, and {2} is mapped there too, on a method both take, so a request there reaches only one of them, or neither (an ambiguous match). "
+        + "Fix: give it a path of its own, " + HostComposition.SignInWith("o.{0} = \"/<your-path>\"") + ", or move the app's.");
 
     public static readonly StartupCheck DocumentTaken = new("Sign-in",
         "{1} is where {0} puts the provider's document, and {2} is mapped there too, so a request there reaches only one of them, or neither (an ambiguous match). Fix: map the app's at a path "
@@ -209,7 +209,7 @@ internal static class IdentityPathChecks
             {
                 // The Fix names the one the app moved from Levee's default, never the one it left alone.
                 var (moved, met) = !Moved(route, paths) && Moved(other, paths) ? (other, route) : (route, other);
-                throw new InvalidOperationException(IdentityPathChecks.Overlapping.Format(Label(moved), moved.Path, Label(met), met.Path, moved.Name));
+                throw new InvalidOperationException(IdentityPathChecks.Overlapping.Format(Label(moved), moved.Path, Label(met), met.Path));
             }
         }
     }
@@ -224,7 +224,7 @@ internal static class IdentityPathChecks
             {
                 var hostMoved = own.Path != Default(own.Name);
                 throw new InvalidOperationException(!hostMoved && Moved(met, options.Paths)
-                    ? IdentityPathChecks.SharedMoved.Format(Label(met), met.Path, own.Name, own.Path, met.Name)
+                    ? IdentityPathChecks.SharedMoved.Format(Label(met), met.Path, own.Name, own.Path)
                     : IdentityPathChecks.Shared.Format(own.Name, own.Path, Label(met), met.Path));
             }
         }
@@ -240,7 +240,7 @@ internal static class IdentityPathChecks
         static bool Beneath(string path, string under) => AppPaths.Within(path, under) && path.Length > under.Length && path.IndexOf('/', under.Length + 1) < 0;
         if (Routes(options).FirstOrDefault(r => Beneath(r.Path, picker) || r.Subtree && AppPaths.Within(picker, r.Path)) is { } met)
         {
-            throw new InvalidOperationException(IdentityPathChecks.Overlapping.Format("o.Paths." + nameof(options.Paths.DevSignIn), picker, Label(met), met.Path, "Paths." + nameof(options.Paths.DevSignIn)));
+            throw new InvalidOperationException(IdentityPathChecks.Overlapping.Format("o.Paths." + nameof(options.Paths.DevSignIn), picker, Label(met), met.Path));
         }
     }
 

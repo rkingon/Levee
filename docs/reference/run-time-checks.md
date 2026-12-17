@@ -1364,7 +1364,7 @@ AddLeveeSchemeSecrets is called twice, and a confidential scheme's secret is sea
 ### Holders unserved
 
 ```text wrap
-… asked IAddressHolders who holds an address in a process that signs no one in: the accounts are the identity provider's, read where the Host activates Levee.Identity's Host side. Fix: serve the operation from the Host that calls AddLeveeIdentity, referencing Levee.Identity.Host; on another provider, register its own directory as IAddressHolders.
+… asked IAddressHolders who holds an address in a process that signs no one in: the accounts are the identity provider's, read where the Host activates Levee.Identity's Host side. Fix: serve the operation from the Host that serves sign-in, referencing Levee.Identity.Host, builder.AddLeveeHost(host => host.Identity(o => <YourSignIn>)); on another provider, register its own directory as IAddressHolders.
 ```
 
 ### Invitation by join
@@ -1466,7 +1466,7 @@ The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address 
 ### No verified addresses
 
 ```text wrap
-… needs the calling person's verified addresses, and no IVerifiedAddresses is registered. Fix: sign people in with Levee.Identity (AddLeveeIdentity registers it), or read them from the caller the Host makes from another provider's token, services.AddLeveeVerifiedAddresses<<YourMember>>(m => [m.<YourVerifiedEmail>]), its record carrying only addresses the provider verified.
+… needs the calling person's verified addresses, and no IVerifiedAddresses is registered. Fix: sign people in with Levee.Identity (builder.AddLeveeHost(host => host.Identity(o => <YourSignIn>)) registers it), or read them from the caller the Host makes from another provider's token, services.AddLeveeVerifiedAddresses<<YourMember>>(m => [m.<YourVerifiedEmail>]), its record carrying only addresses the provider verified.
 ```
 
 ### Not a person
@@ -1586,13 +1586,13 @@ IStaff was asked to … outside an operation's handler (an access policy, an adm
 ### Password undeclared
 
 ```text wrap
-A password was set, and AddLeveeIdentity declares no passwords, so none is hashed or stored. Fix: declare them where the Host composes sign-in, AddLeveeIdentity(configuration, environment, o => o.SignIn.Passwords()), or sign people in the ways it declares (a passkey, a code).
+A password was set, and the Host's sign-in declares no passwords, so none is hashed or stored. Fix: declare them where the Host composes sign-in, builder.AddLeveeHost(host => host.Identity(o => o.SignIn.Passwords())), or sign people in the ways it declares (a passkey, a code).
 ```
 
 ### Scheme added as it runs
 
 ```text wrap
-The sign-in scheme … was added to (or taken from) the Host's schemes as it runs, where AddLeveeIdentity's o.SignIn.ExternalLogins(...) supplies them: a scheme added on one replica is unknown to the others and gone after a restart, and the sign-in pages never offer it. Fix: supply it from the app's read, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)), or add it at start on what AddLeveeIdentity answers.
+The sign-in scheme … was added to (or taken from) the Host's schemes as it runs, where sign-in's o.SignIn.ExternalLogins(...) supplies them: a scheme added on one replica is unknown to the others and gone after a restart, and the sign-in pages never offer it. Fix: supply it from the app's read, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)), or add it at start where the Host composes sign-in, builder.AddLeveeHost(host => host.Identity(o => o.SignIn.ExternalLogins(), auth => auth.Add<YourScheme>(<YourOptions>))).
 ```
 
 ### Scoped
@@ -1682,7 +1682,7 @@ AddLeveeSchemeSecrets reads the secret from ….…, which isn't [Secret]: a cli
 ### Unserved
 
 ```text wrap
-… asked IConsents to … in a process that doesn't serve third-party clients: a person's consents are the identity provider's, read where the Host activates Levee.Identity's Host side. Fix: serve the operation from the Host that calls AddLeveeIdentity(configuration, environment, o => o.ThirdPartyClients(...)), referencing Levee.Identity.Host, never from a worker.
+… asked IConsents to … in a process that doesn't serve third-party clients: a person's consents are the identity provider's, read where the Host activates Levee.Identity's Host side. Fix: serve the operation from the Host that calls builder.AddLeveeHost(host => host.Identity(o => o.ThirdPartyClients(...))), referencing Levee.Identity.Host, never from a worker.
 ```
 
 ### Vouched in parent write

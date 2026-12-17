@@ -284,7 +284,7 @@ public sealed class MappingRuleTests
         var output = await ConsumerAsync("Host", GuestRecordTests.Maps + "\n" + TakesClients, composition);
 
         var error = Assert.Single(output.Errors, e => e.Id == "LEVEE180");
-        Assert.Equal("AddLeveeIdentity takes third-party clients (o.ThirdPartyClients), and none of the app's [SignedIn] records is a delegate's, so the mapping makes the token "
+        Assert.Equal("The Host's sign-in takes third-party clients (o.ThirdPartyClients), and none of the app's [SignedIn] records is a delegate's, so the mapping makes the token "
             + "a member consents to no caller: a client is listed tools and refused every call. Fix: mark the delegate's record in App.Composition, beside the app's other [SignedIn] "
             + "records, [SignedIn(Caller.Delegate)] internal sealed record <YourConnectedApp>(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) "
             + ": Principal(Subject), IDelegatePrincipal; (dotnet levee explain LEVEE180)", error.GetMessage(CultureInfo.InvariantCulture));
@@ -299,7 +299,7 @@ public sealed class MappingRuleTests
         var output = await ConsumerAsync("Host", GuestRecordTests.Maps + "\n" + TakesStaff, composition);
 
         var error = Assert.Single(output.Errors, e => e.Id == "LEVEE180");
-        Assert.Equal("AddLeveeIdentity takes clients staff connect (t.Staff()), and none of the app's [SignedIn] records is a staff delegate's, so the mapping makes the token "
+        Assert.Equal("The Host's sign-in takes clients staff connect (t.Staff()), and none of the app's [SignedIn] records is a staff delegate's, so the mapping makes the token "
             + "staff consent to no caller: a client is listed tools and refused every call. Fix: mark the staff delegate's record in App.Composition, beside the app's other "
             + "[SignedIn] records, [SignedIn(Caller.StaffDelegate)] internal sealed record <YourStaffConnection>(string Subject, string Client, IReadOnlySet<string> Access) "
             + ": Principal(Subject), IStaffDelegatePrincipal { public override SubjectKind Kind => SubjectKind.Operator; } (dotnet levee explain LEVEE180)",

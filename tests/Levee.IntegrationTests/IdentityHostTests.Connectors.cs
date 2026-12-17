@@ -241,7 +241,7 @@ public sealed partial class IdentityHostTests
         }
         // Anywhere else, or with the provider elsewhere, the Host doesn't start.
         var outside = await Assert.ThrowsAsync<InvalidOperationException>(() => ThirdPartyHostAsync(db, localhost: true, issuer: "https://localhost/"));
-        Assert.StartsWith("AddLeveeIdentity fetches third-party clients' metadata documents from this machine (ThirdPartyClients(localhost: true)), and the environment is Production",
+        Assert.StartsWith("The Host's sign-in fetches third-party clients' metadata documents from this machine (ThirdPartyClients(localhost: true)), and the environment is Production",
             outside.Message, StringComparison.Ordinal);
         Assert.Contains("Fix: take it in Development alone, o.ThirdPartyClients(localhost: builder.Environment.IsDevelopment())", outside.Message, StringComparison.Ordinal);
         var elsewhere = await Assert.ThrowsAsync<InvalidOperationException>(() => ThirdPartyHostAsync(db, localhost: true, environment: "Development"));

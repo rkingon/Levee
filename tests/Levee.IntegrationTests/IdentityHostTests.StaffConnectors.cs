@@ -320,8 +320,8 @@ public sealed partial class IdentityHostTests
 
         Assert.StartsWith(wrong switch
         {
-            "untaken" => "The resource Example tenant offers staff access words (.LeveeStaffAccess), and AddLeveeIdentity takes no connections of staff's",
-            "ungranted" => "AddLeveeIdentity takes connections of staff's (t.Staff()), and the app doesn't declare that Levee keeps the platform's staff",
+            "untaken" => "The resource Example tenant offers staff access words (.LeveeStaffAccess), and the Host's sign-in takes no connections of staff's",
+            "ungranted" => "The Host's sign-in takes connections of staff's (t.Staff()), and the app doesn't declare that Levee keeps the platform's staff",
             _ => "HTTP: POST /staff-only offers staff access words (.LeveeStaffAccess) and isn't a resource",
         }, refused.Message, StringComparison.Ordinal);
     }

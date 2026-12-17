@@ -119,7 +119,7 @@ public static class InvitationSender
 /// <summary>
 /// The verified addresses (an email, a phone number) of a person: what an invitation is matched against and
 /// <see cref="ICallerAddresses"/> answers, only ever those confirmed on their account, or vouched for by a provider the app
-/// trusts to, never one given and not proved. Levee.Identity's, registered by <c>AddLeveeIdentity</c>; an app on another
+/// trusts to, never one given and not proved. Levee.Identity's, registered where the Host serves sign-in (<c>o.Identity</c> in <c>AddLeveeHost</c>); an app on another
 /// provider reads them from its caller (<c>AddLeveeVerifiedAddresses</c>), each vouched. Levee alone asks, for the calling person.
 /// </summary>
 public interface IVerifiedAddresses

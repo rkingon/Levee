@@ -81,7 +81,7 @@ public sealed class ExternalLoginAnalyzer : DiagnosticAnalyzer
                 .Any(m => m.TypeParameters.Any(t => t.ConstraintTypes.Any(c => Remote(c, remote))) || m.Parameters.Any(p => Configures(p.Type, remote))));
 
     private static bool Configures(ITypeSymbol type, INamedTypeSymbol remote) =>
-        type is INamedTypeSymbol { Name: "Action", TypeArguments: [var options] } && (Remote(options, remote)
+        type is INamedTypeSymbol { Name: "Action", TypeArguments.Length: 1 } action && action.TypeArguments[0] is var options && (Remote(options, remote)
             || options is ITypeParameterSymbol parameter && parameter.ConstraintTypes.Any(c => Remote(c, remote)));
 
     private static bool Remote(ITypeSymbol type, INamedTypeSymbol remote)
