@@ -240,7 +240,7 @@ public class PostgresFixture : IAsyncLifetime
     public async Task InOneQuotaWindowAsync(TimeSpan window)
     {
         TimeSpan left;
-        while ((left = window - TimeSpan.FromMilliseconds(await CountAsync("select (extract(epoch from clock_timestamp()) * 1000)::int8 % $1",
+        while ((left = window - TimeSpan.FromMilliseconds(await CountAsync("select floor(extract(epoch from clock_timestamp()) * 1000)::int8 % $1",
             (long)window.TotalMilliseconds))) < TimeSpan.FromMinutes(1))
         {
             await Task.Delay(left + TimeSpan.FromMilliseconds(100));
