@@ -24,12 +24,13 @@ by what their principal declares (`SubjectKind.Operator`), never a flag the app 
 
 A drain reads every scope's audit, so it connects as a role of its own, `Postgres:Logins:drain`, whose name is the app's.
 Beside the module, that role is what composing drains asks: the Tool makes it with the app's roles
-(`LeveeSchema.Roles(app, jobs, ..., drain)`) and grants it after Levee's grants, `LeveeSchema.DrainGrants(drain)`, every
-deploy ([the drains' role](postgres.md#the-drains-role)); `dotnet levee dev` makes the role and grants it nothing itself,
+(`LeveeSchema.Roles(app, jobs, ..., drain)`) and grants the drains the app declares after Levee's grants,
+`LeveeSchema.Drains(roles)` from `LeveeOwnerPlan.Of(registered).DrainLogins`, every deploy
+([the drains' role](postgres.md#the-drains-role)); `dotnet levee dev` makes the role and grants it nothing itself,
 since which drains the app declares is read by running its registration, the Tool's to do; and a pipeline test's
 database makes and grants it with the modules (`Modules = LeveeComposition.Modules`), its login in
 `LeveePostgres.Settings` ([Testing](testing.md#what-the-database-holds)). A Host whose drain's login is unset, or whose
-role lacks what `DrainGrants` gives it, doesn't start, naming the step.
+role lacks what a drain's grants give it, doesn't start, naming the step.
 
 <!-- snippet: event-drains -->
 ```csharp

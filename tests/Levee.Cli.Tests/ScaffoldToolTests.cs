@@ -161,7 +161,7 @@ public sealed class ScaffoldToolTests : IDisposable
         var rebuild = await Processes.DotnetAsync(app, ["build", "Acme.Billing.slnx", "-c", Configuration, "-nologo", "-v:q", .. Child.NoBuildServers], _steps.Next("rebuild"), Ct, restored);
         Assert.True(rebuild.Code == 0, rebuild.Output);
         // The generated fixture, as it is, on the database its migrations make: the drains' role made and given to the Host
-        // with the module that reads it.
+        // as the Composition's registration declares the drain, read as the Tool reads it.
         var pipeline = await Processes.DotnetAsync(app, [Path.Combine(_dir, "Acme.Billing", "tests", "Acme.Billing.PipelineTests", "bin", Configuration, "net10.0", "Acme.Billing.PipelineTests.dll"),
             "-class", "Acme.Billing.PipelineTests.Health.PingTests"], _steps.Next("pipeline test"), Ct);
         Assert.True(pipeline.Code == 0, pipeline.Output);

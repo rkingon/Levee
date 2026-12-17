@@ -36,6 +36,10 @@ public sealed class OwnerPlanTests
     }
 
     [Fact]
+    public void A_composition_of_no_module_holds_a_plan_of_no_drain() =>
+        Assert.Empty(LeveeOwnerPlan.Of(new ServiceCollection().AddLevee(LeveeComposition.Catalog)).DrainLogins);
+
+    [Fact]
     public void Services_with_no_composition_of_the_apps_hold_no_plan() =>
         Assert.Throws<InvalidOperationException>(() => LeveeOwnerPlan.Of(new ServiceCollection()));
 
