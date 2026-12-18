@@ -501,11 +501,15 @@ internal static class EvidenceChecks
         + "(builder.Services.AddTransient<IPolicyEvaluator, YourPolicyEvaluator>()), but a request one of Levee's schemes answers then maps no one "
         + "where it evaluates the endpoint's policy: which scheme answered is read of ASP.NET Core's own evaluator alone.");
 
-    /// <summary>As the Host writes it: Identity and API keys are parts of one AddLeveeHost call.</summary>
-    public static string Above(IReadOnlyCollection<EvidenceComposed> composed)
+    /// <summary>
+    /// As the Host writes it: Identity and API keys are parts of one AddLeveeHost call, keys made the default scheme
+    /// (<paramref name="keysDefault"/>) by their own argument where Identity isn't served.
+    /// </summary>
+    public static string Above(IReadOnlyCollection<EvidenceComposed> composed, bool keysDefault = false)
     {
+        var keys = keysDefault && !composed.Contains(EvidenceComposed.Identity) ? ".ApiKeys(asDefault: true)" : ".ApiKeys()";
         var host = composed.Where(c => c != EvidenceComposed.Development)
-            .Select(c => c == EvidenceComposed.Identity ? ".Identity(...)" : ".ApiKeys()").ToList();
+            .Select(c => c == EvidenceComposed.Identity ? ".Identity(...)" : keys).ToList();
         return string.Join(" and ", ((string?[])
         [
             host.Count > 0 ? $"builder.AddLeveeHost(host => host{string.Concat(host)})" : null,

@@ -92,7 +92,11 @@ internal sealed partial class Delegates
     private async Task<IResult> AnswerStaffAsync(HttpContext http, OpenIddictRequest request, object application, string subject, string clientId, Resource resource,
         IReadOnlyDictionary<string, string> original, Proof proof, DateTimeOffset authenticated, Guid grant, CancellationToken ct)
     {
-        if (!await antiforgery.IsRequestValidAsync(http) || !Guid.TryParse((string?)http.Request.Form[ThirdParty.ConsentField], out var id)
+        if (!await antiforgery.IsRequestValidAsync(http))
+        {
+            return Unverified(http, subject);
+        }
+        if (!Guid.TryParse((string?)http.Request.Form[ThirdParty.ConsentField], out var id)
             || await store.AnswerAsync(id, subject, ct) is not { } consent
             || consent.ClientId != clientId || !Same(consent.Request, original))
         {

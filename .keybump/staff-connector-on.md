@@ -10,8 +10,11 @@ bump: patch
   that serves the provider before staff connect, mark the resource's staff words with `.LeveeStaffAccess(...)`, write the
   `[SignedIn(Caller.StaffDelegate)]` record LEVEE180 asks for, and answer `SignInAs.Staff` for a third-party client in the
   sign-in decision ([Staff through any MCP client](docs/sign-in.md#staff-through-any-mcp-client)). A 0.18.0 Host
-  refuses a staff delegate's token, and as it revokes a staff connection's consent it revokes its authorization and tokens
-  alone, leaving its standing live; a replica not taking them refuses a connection's code or refresh token for good. A staff member's client connected as a
+  refuses a staff delegate's token, and a replica not taking them refuses a connection's code or refresh token for good.
+  Whatever a 0.18.0 Host revokes of a staff connection, its consent (Connected apps) or its authorization as it refuses
+  the connection's refresh, it revokes the authorization and tokens alone, leaving the connection's standing row live:
+  its tokens are dead, but a credential's receipt it asked for before can still be taken by its staff member until the
+  receipt or the connection runs out, so turn staff connections on only once no 0.18.0 Host serves. A staff member's client connected as a
   member before the app answers `SignInAs.Staff` is refused at its next code exchange or refresh, its consent revoked: they
   connect it again, selecting staff words; grant the `[SignedIn(Caller.StaffDelegate)]` record its words in the access
   policy as staff's are. An app that doesn't take staff connections changes nothing.

@@ -1278,6 +1278,51 @@ public sealed partial class IdentityHostTests
     }
 
     /// <summary>
+    /// The staff pages check their sign-in themselves, whatever the Host's cookie validation event: under one that checks nothing,
+    /// a sign-in ended elsewhere, or one whose account's security stamp moved, approves no call and reaches no credential.
+    /// </summary>
+    [Fact]
+    public async Task An_ended_or_stale_staff_sign_in_opens_no_staff_page_under_a_validation_event_of_the_Hosts_that_checks_nothing()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StaffConnectorsHostAsync(db, services: s => s.ConfigureApplicationCookie(o => o.Events.OnValidatePrincipal = _ => Task.CompletedTask));
+        using var http = Connector(app);
+        var (kim, _) = await StaffAsync(app, "kim.ops@example.test", "Correct-horse-88");
+        var token = (await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-88", "ops.read ops.write", "ops.read", "ops.write"))
+            .GetProperty("access_token").GetString();
+        var note = Guid.NewGuid().ToString("N");
+        var receipt = Receipt((await McpAsync(http, "tools/call", Call("identity_ops_forget", new { note }), token)).Body);
+        using var live = await http.GetAsync("Identity/Account/Credentials", Ct);
+        Assert.True(Jars.TryGetValue(http, out var jar));
+        var cookie = jar.Header(new Uri(Origin)).Split("; ").Select(c => c.Split('=', 2)).Single(c => c[0] == IdentityCookie)[1];
+        var session = app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationOptions>>()
+            .Get(IdentityConstants.ApplicationScheme).TicketDataFormat.Unprotect(cookie)!.Properties.Items[Accounts.SignInId];
+        await OwnerScalarAsync(db, $"insert into identity.levee_ended_sessions (session, subject, ended_at) values ('{session}', '{kim}', now())");
+
+        var (_, endedApproval) = await ApproveAsync(http, receipt);
+        using var endedCredentials = await http.GetAsync("Identity/Account/Credentials", Ct);
+        await PasswordAsync(http, "kim.ops@example.test", "Correct-horse-88");
+        using var signedInAgain = await http.GetAsync("Identity/Account/Credentials", Ct);
+        using (var scope = app.Services.CreateScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
+            await users.UpdateSecurityStampAsync((await users.FindByIdAsync(kim))!);
+        }
+        var (_, staleApproval) = await ApproveAsync(http, receipt);
+        using var staleCredentials = await http.GetAsync("Identity/Account/Credentials", Ct);
+
+        Assert.Equal(HttpStatusCode.OK, live.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, signedInAgain.StatusCode);
+        foreach (var refused in new[] { endedApproval, endedCredentials, staleApproval, staleCredentials })
+        {
+            Assert.StartsWith("/Identity/Account/Login", refused.Headers.Location!.AbsolutePath, StringComparison.Ordinal);
+        }
+        // Still waiting for kim, signed in as the pages ask: neither approved it.
+        await PasswordAsync(http, "kim.ops@example.test", "Correct-horse-88");
+        Assert.Contains(Guid.ParseExact(receipt, "N").ToString(), await http.GetStringAsync("Identity/Account/Approvals", Ct), StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// The Approvals page holds its person as the Credentials page does: a call waiting is shown and approved only while its staff
     /// member's account can sign in and a live grant holds them, whatever their cookie; revoked, they read none of its input.
     /// </summary>

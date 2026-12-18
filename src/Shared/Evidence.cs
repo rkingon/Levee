@@ -521,17 +521,18 @@ internal sealed class CapturedSignInHandler<THandler>(IServiceProvider services)
 /// The Host refuses to start where an authentication service or a policy evaluator was registered after Levee's: what decides a
 /// request's authentication would then be something Levee can't see.
 /// </summary>
-internal sealed class EvidenceAtStart(EvidenceRegistration registration) : IHostedService
+internal sealed class EvidenceAtStart(EvidenceRegistration registration, IOptions<AuthenticationOptions> options) : IHostedService
 {
     public Task StartAsync(CancellationToken cancellationToken)
     {
+        var keysDefault = (options.Value.DefaultAuthenticateScheme ?? options.Value.DefaultScheme) == ApiKeyText.Scheme;
         if (After(typeof(IAuthenticationService), registration.Observers) is { } authentication)
         {
-            throw new InvalidOperationException(EvidenceChecks.AuthenticationRegisteredAfter.Format(authentication, EvidenceChecks.Above(registration.Composed)));
+            throw new InvalidOperationException(EvidenceChecks.AuthenticationRegisteredAfter.Format(authentication, EvidenceChecks.Above(registration.Composed, keysDefault)));
         }
         if (After(typeof(IPolicyEvaluator), registration.Evaluators) is { } evaluator)
         {
-            throw new InvalidOperationException(EvidenceChecks.EvaluatorRegisteredAfter.Format(evaluator, EvidenceChecks.Above(registration.Composed)));
+            throw new InvalidOperationException(EvidenceChecks.EvaluatorRegisteredAfter.Format(evaluator, EvidenceChecks.Above(registration.Composed, keysDefault)));
         }
         return Task.CompletedTask;
 
