@@ -1,6 +1,5 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Http.Features.Authentication;
@@ -24,7 +23,7 @@ internal static class CredentialMappings
         var evidence = LeveeEvidence.Of(http);
         var endpoint = http.GetEndpoint();
         var evaluations = Run(http, evidence);
-        var evaluation = await OwnAsync(http, evaluations);
+        var evaluation = Own(http, evaluations);
         var feature = http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult;
         var result = feature is not null && ReferenceEquals(feature.Principal, http.User) ? feature : null;
         // The user, and the run's latest evaluation, too: one set or made after a selection is another selection's.
@@ -62,26 +61,15 @@ internal static class CredentialMappings
     }
 
     /// <summary>
-    /// The evaluation of the endpoint's own policy, as authorization combines it from the endpoint (its fallback where it names
-    /// none): of this run's evaluations, those of that policy's schemes, the one authorization decided on else the last. An
-    /// evaluation the Host makes of another policy for its own ends, before or after, is never it; none where the endpoint
-    /// has no policy.
+    /// The evaluation of the endpoint's own policy, as it was when it ran: of this run's evaluations of that policy, the one
+    /// whose result the request holds, else the one authorization decided on, else the last. An evaluation the Host makes of
+    /// another policy for its own ends, before or after, is never it; none where the endpoint has no policy.
     /// </summary>
-    private static async Task<EvidenceEvaluation?> OwnAsync(HttpContext http, List<EvidenceEvaluation> evaluations)
+    private static EvidenceEvaluation? Own(HttpContext http, List<EvidenceEvaluation> evaluations)
     {
-        if (evaluations.Count == 0 || http.RequestServices.GetService<IAuthorizationPolicyProvider>() is not { } provider)
-        {
-            return null;
-        }
-        var endpoint = http.GetEndpoint();
-        var policy = await AuthorizationPolicy.CombineAsync(provider, endpoint?.Metadata.GetOrderedMetadata<IAuthorizeData>() ?? [],
-            endpoint?.Metadata.GetOrderedMetadata<AuthorizationPolicy>() ?? []);
-        if (policy is null)
-        {
-            return null;
-        }
-        var own = evaluations.Where(e => e.Schemes.ToHashSet(StringComparer.Ordinal).SetEquals(policy.AuthenticationSchemes)).ToList();
-        return own.LastOrDefault(e => e.Authorized) ?? own.LastOrDefault();
+        var own = evaluations.Where(e => e.OfEndpointPolicy).ToList();
+        var published = http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult;
+        return own.LastOrDefault(e => published is not null && ReferenceEquals(e.Returned, published)) ?? own.LastOrDefault(e => e.Authorized) ?? own.LastOrDefault();
     }
 
     /// <summary>Every evaluation of the endpoint the request is running now, in the run of its pipeline it's in.</summary>
@@ -271,8 +259,11 @@ internal static class CredentialMappings
 
         /// <summary>Whether <paramref name="principal"/> is the one some call in this request answered, other than the app's own scheme alone.</summary>
         private bool AnsweredByLevee(ClaimsPrincipal? principal) =>
-            principal is not null && evidence.Attempts().SelectMany(a => a.Within())
-                .Any(a => a.Answer is AuthenticateResult { Principal: { } answered } && ReferenceEquals(answered, principal) && Provenance(a).Kind is not (Kind.App or Kind.None or Kind.AppRefused));
+            principal is not null && (evidence.Attempts().SelectMany(a => a.Within())
+                .Any(a => a.Answer is AuthenticateResult { Principal: { } answered } && ReferenceEquals(answered, principal) && Provenance(a).Kind is not (Kind.App or Kind.None or Kind.AppRefused))
+                // Or one an evaluation made of answers one of Levee's was among (a policy's merge).
+                || evidence.Evaluations().Any(e => e.Returned is AuthenticateResult { Principal: { } merged } && ReferenceEquals(merged, principal)
+                    && e.Participants().Any(p => Provenance(p).Kind is not (Kind.App or Kind.None or Kind.AppRefused))));
 
         private EvidenceSelection Decide(IReadOnlyList<EvidenceAttempt> participants, AuthenticateResult? merged, bool named)
         {

@@ -170,6 +170,7 @@ Levee.EvidenceEvaluation.EvidenceEvaluation(System.Collections.Generic.IReadOnly
 Levee.EvidenceEvaluation.Execution
 Levee.EvidenceEvaluation.Known
 Levee.EvidenceEvaluation.Observed
+Levee.EvidenceEvaluation.OfEndpointPolicy
 Levee.EvidenceEvaluation.Participant(Levee.EvidenceAttempt)
 Levee.EvidenceEvaluation.Participants()
 Levee.EvidenceEvaluation.Returned

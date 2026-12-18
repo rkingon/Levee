@@ -253,6 +253,8 @@ internal sealed class ObservedEvaluator(IPolicyEvaluator inner) : IPolicyEvaluat
         var evaluation = new EvidenceEvaluation(policy.AuthenticationSchemes, inner.GetType() == typeof(PolicyEvaluator), observed, context.GetEndpoint())
         {
             Execution = LeveeEvidence.Execution(context),
+            // Read as authorization reads it, before this evaluation authenticates anything that could change its answer.
+            OfEndpointPolicy = await OfEndpointPolicyAsync(policy, context),
         };
         var running = EvidenceEvaluations.Begin(evaluation);
         try
@@ -266,6 +268,25 @@ internal sealed class ObservedEvaluator(IPolicyEvaluator inner) : IPolicyEvaluat
         {
             EvidenceEvaluations.End(running);
         }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="policy"/> authenticates as the endpoint's own does, as authorization combines it from the endpoint's
+    /// metadata (its fallback where it names none; one of requirements alone naming no scheme): an evaluation of another
+    /// policy, the Host's for its own ends, is never the endpoint's.
+    /// </summary>
+    private static async Task<bool> OfEndpointPolicyAsync(AuthorizationPolicy policy, HttpContext context)
+    {
+        if (context.RequestServices.GetService<IAuthorizationPolicyProvider>() is not { } provider)
+        {
+            return false;
+        }
+        var endpoint = context.GetEndpoint();
+        var own = await AuthorizationPolicy.CombineAsync(provider, endpoint?.Metadata.GetOrderedMetadata<IAuthorizeData>() ?? [],
+            endpoint?.Metadata.GetOrderedMetadata<AuthorizationPolicy>() ?? []);
+        IReadOnlyList<string>? schemes = own?.AuthenticationSchemes
+            ?? (endpoint?.Metadata.GetOrderedMetadata<IAuthorizationRequirementData>() is { Count: > 0 } ? [] : null);
+        return schemes is not null && schemes.ToHashSet(StringComparer.Ordinal).SetEquals(policy.AuthenticationSchemes);
     }
 
     /// <summary>
