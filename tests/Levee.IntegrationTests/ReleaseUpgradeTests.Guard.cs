@@ -51,12 +51,12 @@ public sealed partial class ReleaseUpgradeTests
     [InlineData("fresh")]
     public async Task This_releases_Host_starts_on_an_installation_0_18_0_made_and_on_one_it_makes(string made)
     {
-        var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", made);
+        var printed = Path.Combine(AppContext.BaseDirectory, "Upgrades", made);
         var owner = made == "fresh"
-            ? await InstalledAsync("guard_fresh", LeveeSchema.Create("public") + "\n" + OxbowSql.Create("public"), PostgresFixture.Modules + "\n" + PostgresFixture.Grants)
+            ? await InstalledAsync("guard_fresh", LeveeSchema.Create("public") + "\n" + OxbowSql.Create("public"), PostgresFixture.Grants)
             : await InstalledAsync("guard_made",
-                await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct),
-                await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
+                await File.ReadAllTextAsync(Path.Combine(printed, "schema.sql"), Ct),
+                await File.ReadAllTextAsync(Path.Combine(printed, "grants.sql"), Ct));
         await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
 
         Assert.Empty(await StartProblemsAsync(AppOf(owner)));
