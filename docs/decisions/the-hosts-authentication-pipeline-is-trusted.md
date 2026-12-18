@@ -64,6 +64,11 @@ the results it copies, builds or puts in the request's place are still the app's
   validated and mapped by the Host as above, and a guest merge by the Host validating both tokens. The Host can't tell
   which browser a token was sent for.
 
+**A stated limit**, failing closed: on an endpoint that allows anonymous callers, an `IAuthorizationPolicyProvider` that
+answers the endpoint's policy differently when it's asked again in the same request (a non-caching provider whose answer
+changes) can make a valid Levee credential map no one, since authorization decides on no evaluation there and Levee can't
+read the policy again as it ran. Nothing is granted that wasn't; the caller is answered 401.
+
 **Why:** 0.18.0 trusted the pipeline because Levee's reads came after it; five reviews each found a decision reading a
 principal that pipeline had passed through, or pairing facts from two reads. Reading every decision from what Levee's
 own scheme answered for that request ends that, and what stays assumed is what Levee doesn't produce: the app's own
