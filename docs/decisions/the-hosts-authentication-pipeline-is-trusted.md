@@ -27,6 +27,8 @@ the results it copies, builds or puts in the request's place are still the app's
   whatever Identity's stamp check or a validation event of the Host's, in Levee's place or around it, makes of it; their
   forms are bound to that sign-in. An external callback reads the provider's ticket the same way, and a sign-out the
   `id_token_hint` as the provider accepted it.
+- **The staff pages' sign-in** (Approvals, Credentials): checked by the pages themselves from that ticket, whatever the
+  cookie's validation event: fresh, not ended, its security stamp still the account's, the account able to sign in.
 - **Staff:** claims alone never make staff, nor a staff delegate.
 - **What Levee can't see:** an authentication service or policy evaluator registered after Levee's refuses the Host's
   start.
@@ -39,7 +41,7 @@ the results it copies, builds or puts in the request's place are still the app's
   what the browser presented.
 - **The cookie's validation:** Levee's `OnValidatePrincipal` refuses a sign-in that ended, a guest moved or swept, and a
   stale security stamp. A Host that replaces it takes those checks over: Levee still acts only for the account the
-  cookie names, but no longer refuses it for them.
+  cookie names, but outside the staff pages no longer refuses it for them.
 - **Passkey ceremony state:** Identity keeps a ceremony's operation, challenge, browser and lifetime in its two-factor
   cookie and reads it through the Host's authentication service; Levee trusts that state's integrity. It holds the
   account a ceremony acts for: a passkey is added only to the account the browser's cookie presented, a sign-in is the

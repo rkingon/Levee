@@ -185,7 +185,9 @@ before the Host's authentication service, claims transformation or decorators se
 - **The provider's own actions:** authorizing a client, approving a device, a consent, Connected apps, account changes,
   the staff pages, an external sign-in's callback and a sign-out act for the account and the sign-in the browser
   presented, its cookie's ticket copied as its handler read it, whatever a validation event of the Host's makes of it,
-  its forms bound to that sign-in.
+  its forms bound to that sign-in. The staff pages also check that sign-in themselves (not ended, its security stamp
+  still the account's, the account able to sign in), so a validation event that checks nothing opens them to no ended
+  or stale sign-in.
 - **Staff:** claims alone never make staff, nor a staff delegate.
 - **What Levee can't see:** an authentication service or policy evaluator registered after Levee's refuses the Host's
   start.

@@ -262,7 +262,18 @@ internal static partial class NewApp
                     {LeveeSchema.Modules(LeveeComposition.Modules)}{{(shape.ApiAccess ? $"\n        {{LeveeSchema.CredentialLeads({Credentials(name)}.Leads)}}" : "")}}
                     {LeveeSchema.Grants(app)}{{(jobs ? "\n        {LeveeJobsSchema.Grants(app, jobs)}" : "")}}{{(shape.Composition ? "\n        {LeveeSchema.Drains([.. drains.Select(d => d.Role)])}" : "")}}
                     """, connection, setup);
-                await grants.ExecuteNonQueryAsync();
+                try
+                {
+                    await grants.ExecuteNonQueryAsync();
+                }
+                // What Levee's grants refuse (a schema no Host would start on) is the deploy's to fix: said as its one line, the
+                // problem and its Fix, the run failed and nothing of it kept.
+                catch (PostgresException refused) when (refused.SqlState == PostgresErrorCodes.RaiseException)
+                {
+                    Console.Error.WriteLine(refused.Hint is { Length: > 0 } hint ? $"{refused.MessageText} {hint}" : refused.MessageText);
+                    Environment.ExitCode = 1;
+                    return;
+                }
                 await setup.CommitAsync();
             }
             Console.WriteLine("Migrated.");

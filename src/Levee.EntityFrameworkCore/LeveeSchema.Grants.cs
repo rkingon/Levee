@@ -415,11 +415,10 @@ public static partial class LeveeSchema
     private static string Unupgraded(string schema)
     {
         var refusal = string.Format(CultureInfo.InvariantCulture, PostgresChecks.ReadOnceNotInstalled.Message, schema, schema == "public" ? "" : $"\"{schema}\"");
-        var fix = refusal.IndexOf(" Fix: ", StringComparison.Ordinal);
+        // Its Fix in the message, not a hint: a Tool that lets the exception go is read by its first line.
         return $"""
               if to_regprocedure('{schema}.levee_keys_exact()') is not null and to_regprocedure('{schema}.levee_policies_read_once()') is null then
-                raise exception using message = '{refusal[..fix].Replace("'", "''", StringComparison.Ordinal)}',
-                  hint = '{refusal[(fix + 1)..].Replace("'", "''", StringComparison.Ordinal)}';
+                raise exception using message = '{refusal.Replace("'", "''", StringComparison.Ordinal)}';
               end if;
             """;
     }

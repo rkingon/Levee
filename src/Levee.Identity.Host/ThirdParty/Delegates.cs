@@ -69,10 +69,28 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
         return Results.Redirect(http.Request.PathBase + SignInPages.Of(http).Consent + QueryString.Create("id", id.ToString()));
     }
 
+    /// <summary>
+    /// A consent's answer whose form doesn't verify. Its token is bound to the request's user as the page was shown; a Host that
+    /// sets that user itself (<c>http.User</c>) makes it another on the way back, which no person can fix by trying again.
+    /// </summary>
+    private IResult Unverified(HttpContext http, string subject) =>
+        users.GetUserId(http.User) == subject
+            ? IdentityEndpoints.Refused(Errors.AccessDenied, "That consent isn't one waiting for your answer.")
+            : IdentityEndpoints.Refused(Errors.AccessDenied, UserReplaced);
+
+    internal const string UserReplaced = "That consent's answer can't be verified: this request's user (http.User) isn't the account its sign-in "
+        + "cookie presented, so the Host replaced it, and the consent's form is bound to the user its page was shown to. Fix: leave http.User "
+        + "as authentication set it; what the app adds to a person goes in its claims transformation (IClaimsTransformation), which keeps who "
+        + "they are.";
+
     private async Task<IResult> AnswerAsync(HttpContext http, OpenIddictRequest request, object application, string subject, string clientId, Resource resource,
         IReadOnlyDictionary<string, string> original, string answered, Proof proof, DateTimeOffset? authenticated, CancellationToken ct)
     {
-        if (!await antiforgery.IsRequestValidAsync(http) || !Guid.TryParse(answered, out var id)
+        if (!await antiforgery.IsRequestValidAsync(http))
+        {
+            return Unverified(http, subject);
+        }
+        if (!Guid.TryParse(answered, out var id)
             || await store.AnswerAsync(id, subject, ct) is not { } consent
             || consent.ClientId != clientId || !Same(consent.Request, original))
         {
