@@ -161,7 +161,10 @@ internal static class CredentialMappings
                 return Markers(result) || AnsweredByLevee(result.Principal) || DefaultInvolvesLevee()
                     ? EvidenceSelection.NoOne(NotSeen) : EvidenceSelection.App(result.Principal!, result);
             }
-            var kinds = defaults.Select(a => Provenance(a).Kind).ToList();
+            // What the default answered for this endpoint's execution: one the request was executed again for (a status page, an
+            // error handler) authenticates again, and what an earlier one answered isn't this one's.
+            var here = defaults.Where(a => ReferenceEquals(a.Endpoint, http.GetEndpoint())).ToList();
+            var kinds = (here.Count > 0 ? here : defaults.Where(a => a.Endpoint is null)).Select(a => Provenance(a).Kind).ToList();
             if (kinds.Contains(Kind.Refused))
             {
                 return EvidenceSelection.Refused(RefusedText);

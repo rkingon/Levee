@@ -46,7 +46,8 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
         : http.User.FindFirstValue("sub") is { } subject ? new Member(subject, null) : null;
 
     private async Task<HttpClient> HostAsync(Func<HttpContext, Principal?>? principal = null, Action<IServiceCollection>? services = null,
-        Action<WebApplication>? before = null, Action<RouteHandlerBuilder>? endpoint = null, Action<IServiceCollection>? first = null)
+        Action<WebApplication>? before = null, Action<RouteHandlerBuilder>? endpoint = null, Action<IServiceCollection>? first = null,
+        Action<WebApplication>? front = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
         builder.WebHost.UseTestServer();
@@ -61,6 +62,7 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
         services?.Invoke(builder.Services);
         var app = builder.Build();
         _apps.Add(app);
+        front?.Invoke(app);
         app.UseAuthentication();
         before?.Invoke(app);
         app.UseAuthorization();
@@ -264,6 +266,40 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
         Assert.Equal("ada", await HelloAsync(http, development: "ada"));
     }
 
+    /// <summary>
+    /// A request executed again for another endpoint (a status page) is authenticated again by that endpoint's default: what
+    /// an earlier execution's default refused isn't the later endpoint's.
+    /// </summary>
+    [Fact]
+    public async Task A_request_executed_again_for_another_endpoint_reads_that_executions_default_alone()
+    {
+        var http = await HostAsync(services: s => s.AddHttpContextAccessor().AddSingleton<IAuthenticationSchemeProvider, ByPath>()
+                .AddAuthentication().AddScheme<AuthenticationSchemeOptions, Refusing>(Refusing.Name, null),
+            front: app => app.UseStatusCodePagesWithReExecute("/ops/probe.hello"));
+        using var request = new HttpRequestMessage(HttpMethod.Post, "missing") { Content = JsonContent.Create(new { }) };
+
+        using var response = await http.SendAsync(request, Ct);
+
+        // The first execution's default refused it; the status page's, Development's, answered no one: anonymous, not refused.
+        Assert.Equal("anonymous", JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("subject").GetString());
+    }
+
+    /// <summary>A scheme provider whose default authenticate scheme is the app's refusing one on a path nothing maps.</summary>
+    private sealed class ByPath(IOptions<AuthenticationOptions> options, IHttpContextAccessor accessor) : AuthenticationSchemeProvider(options)
+    {
+        public override Task<AuthenticationScheme?> GetDefaultAuthenticateSchemeAsync() =>
+            accessor.HttpContext?.Request.Path.StartsWithSegments("/missing") == true ? GetSchemeAsync(Refusing.Name) : base.GetDefaultAuthenticateSchemeAsync();
+    }
+
+    /// <summary>An app scheme that refuses whatever it's asked.</summary>
+    private sealed class Refusing(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
+        : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        public const string Name = "AppRefusing";
+
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync() => Task.FromResult(AuthenticateResult.Fail("refused"));
+    }
+
     /// <summary>A scheme provider whose default authenticate scheme turns to the app's own once the request says so.</summary>
     private sealed class Turning(IOptions<AuthenticationOptions> options, IHttpContextAccessor accessor) : AuthenticationSchemeProvider(options)
     {
@@ -360,17 +396,23 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
     /// its principal, or changing the very ticket a store keeps. A store that answers a ticket once is read once.
     /// </summary>
     [Theory]
-    [InlineData(Tickets.Kept.None, false)]
-    [InlineData(Tickets.Kept.None, true)]
-    [InlineData(Tickets.Kept.Shared, false)]
-    [InlineData(Tickets.Kept.Shared, true)]
-    [InlineData(Tickets.Kept.Once, false)]
-    public async Task A_cookie_of_Levees_is_captured_as_presented_whatever_a_validation_event_of_the_Hosts_makes_of_it(Tickets.Kept kept, bool inPlace)
+    [InlineData(Tickets.Kept.None, false, Asked.Authenticated)]
+    [InlineData(Tickets.Kept.None, true, Asked.Authenticated)]
+    [InlineData(Tickets.Kept.Shared, false, Asked.Authenticated)]
+    [InlineData(Tickets.Kept.Shared, true, Asked.Authenticated)]
+    [InlineData(Tickets.Kept.Once, false, Asked.Authenticated)]
+    [InlineData(Tickets.Kept.None, false, Asked.SignedInFirst)]
+    [InlineData(Tickets.Kept.Shared, false, Asked.SignedInFirst)]
+    [InlineData(Tickets.Kept.None, false, Asked.SignedOutFirst)]
+    [InlineData(Tickets.Kept.Shared, false, Asked.SignedOutFirst)]
+    [InlineData(Tickets.Kept.None, false, Asked.OptionsRemade)]
+    public async Task A_cookie_of_Levees_is_captured_as_presented_whatever_a_validation_event_of_the_Hosts_makes_of_it(Tickets.Kept kept, bool inPlace, Asked asked)
     {
         const string scheme = "Presented";
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
         builder.WebHost.UseTestServer();
-        builder.Services.AddAuthentication(scheme).AddCookie(scheme, o =>
+        // Two schemes, neither the default: nothing reads the cookie before the route asks for it.
+        builder.Services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, AppScheme>(AppScheme.Name, null).AddCookie(scheme, o =>
         {
             o.Events.OnValidatePrincipal = context =>
             {
@@ -398,6 +440,24 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
             new AuthenticationProperties(new Dictionary<string, string?> { ["account"] = "ada" })));
         app.MapGet("/who", async (HttpContext http) =>
         {
+            if (asked == Asked.SignedInFirst)
+            {
+                // Its cookie read by signing in again, before anything authenticates it.
+                await http.SignInAsync(scheme, new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "ada")], scheme)));
+            }
+            if (asked == Asked.SignedOutFirst)
+            {
+                await http.SignOutAsync(scheme);
+            }
+            if (asked == Asked.OptionsRemade)
+            {
+                // The handler made with the scheme's options as they were made anew (a reload), and made anew again before it
+                // reads its cookie.
+                var cache = http.RequestServices.GetRequiredService<IOptionsMonitorCache<CookieAuthenticationOptions>>();
+                cache.TryRemove(scheme);
+                await http.RequestServices.GetRequiredService<IAuthenticationHandlerProvider>().GetHandlerAsync(http, scheme);
+                cache.TryRemove(scheme);
+            }
             var answer = await http.AuthenticateAsync(scheme);
             var presented = LeveeEvidence.Existing(http)?.CaptureOf(answer.Properties);
             return $"{answer.Principal?.FindFirstValue("sub")}/{presented?.Claims().FindFirstValue("sub") ?? "none"}:{presented?.Item("account") ?? "none"}";
@@ -411,6 +471,15 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
         using var answered = await http.SendAsync(who, Ct);
 
         Assert.Equal("eve/ada:ada", await answered.Content.ReadAsStringAsync(Ct));
+    }
+
+    /// <summary>What reads the cookie first in its request.</summary>
+    public enum Asked
+    {
+        Authenticated,
+        SignedInFirst,
+        SignedOutFirst,
+        OptionsRemade,
     }
 
     /// <summary>A cookie's session store, its tickets kept in memory: each the very ticket stored, or answered once.</summary>

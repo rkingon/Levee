@@ -483,8 +483,8 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
 }
 
 /// <summary>
-/// The browser's sign-in as its protected cookie presented it: the ticket its bytes hold, read apart from the handler's own copy
-/// so neither Identity's stamp check, a validation event of the app's nor its claims transformation reaches it, principal and
+/// The browser's sign-in as its protected cookie presented it: the ticket its handler read, copied as it was read, before
+/// Identity's stamp check, a validation event of the app's or its claims transformation could change it, principal and
 /// properties together, adopted only once the cookie's handler answered success for that very cookie. Every provider action that issues authority, answers a
 /// consent, or reads or changes an account takes the account from here, never from the request's user, which the app's
 /// transformation may have made anyone's. Each read is a copy of its own.

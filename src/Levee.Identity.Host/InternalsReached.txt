@@ -123,6 +123,7 @@ Levee.EvidenceAttempt.Answered(Levee.AttemptState, object, object, string, strin
 Levee.EvidenceAttempt.AnsweredWithin()
 Levee.EvidenceAttempt.Captured(Levee.EvidenceCapture)
 Levee.EvidenceAttempt.Default
+Levee.EvidenceAttempt.Endpoint
 Levee.EvidenceAttempt.Failed(string)
 Levee.EvidenceAttempt.FailedWithin()
 Levee.EvidenceAttempt.Inner(Levee.EvidenceAttempt)

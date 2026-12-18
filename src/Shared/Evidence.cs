@@ -190,6 +190,7 @@ internal sealed class EvidenceObserver(IAuthenticationService inner, bool outerm
             // Which scheme is the default is read as the call runs: a provider answering by the request can name another later.
             attempt.Default = scheme is null
                 || context.RequestServices.GetService<IAuthenticationSchemeProvider>() is { } schemes && (await schemes.GetDefaultAuthenticateSchemeAsync())?.Name == scheme;
+            attempt.Endpoint = context.GetEndpoint();
             LeveeEvidence.Of(context).Attempted(attempt);
             ObservedEvaluator.Participant(context, attempt);
         }
@@ -278,28 +279,40 @@ internal class CapturedHandler<THandler>(IServiceProvider services) : IAuthentic
 
     public async Task<AuthenticateResult> AuthenticateAsync()
     {
-        if (_scheme is not { } scheme || _http is not { } http)
+        var answer = await WatchedAsync(_inner.AuthenticateAsync);
+        if (_scheme is { } scheme && _http is { } http)
         {
-            return await _inner.AuthenticateAsync();
+            Record(http, scheme.Name, Kind(http, scheme.Name), answer);
         }
-        var kind = http.RequestServices.GetServices<EvidenceScheme>().FirstOrDefault(s => s.Scheme == scheme.Name)?.Kind ?? EvidenceKind.Credential;
-        var reading = kind is EvidenceKind.Browser or EvidenceKind.External && typeof(CookieAuthenticationHandler).IsAssignableFrom(typeof(THandler))
-            ? PresentedTickets.Begin(http.RequestServices.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(scheme.Name))
-            : null;
-        AuthenticateResult answer;
+        return answer;
+    }
+
+    /// <summary>
+    /// Runs one of the handler's own operations, a cookie's ticket watched as the handler reads it, through the options it
+    /// was made with. A cookie handler reads its cookie once, whichever of authenticating, signing in or out asks first, and
+    /// keeps it: that first read is the one every answer of it is made of.
+    /// </summary>
+    protected async Task<T> WatchedAsync<T>(Func<Task<T>> operation)
+    {
+        if (_presented is not null || _http is not { } http || _scheme is not { } scheme || Kind(http, scheme.Name) is not (EvidenceKind.Browser or EvidenceKind.External)
+            || _inner is not CookieAuthenticationHandler cookie)
+        {
+            return await operation();
+        }
+        var reading = PresentedTickets.Begin(cookie.Options);
         try
         {
-            answer = await _inner.AuthenticateAsync();
+            return await operation();
         }
         finally
         {
             PresentedTickets.End();
+            _presented ??= reading.Read;
         }
-        // The handler reads its cookie once and keeps its answer: the first read is the one every answer of it is made of.
-        _presented ??= reading?.Read;
-        Record(http, scheme.Name, kind, answer);
-        return answer;
     }
+
+    private static EvidenceKind Kind(HttpContext http, string scheme) =>
+        http.RequestServices.GetServices<EvidenceScheme>().FirstOrDefault(s => s.Scheme == scheme)?.Kind ?? EvidenceKind.Credential;
 
     public Task ChallengeAsync(AuthenticationProperties? properties) => _inner.ChallengeAsync(properties);
 
@@ -482,9 +495,17 @@ internal sealed class CapturedRequestHandler<THandler>(IServiceProvider services
 internal sealed class CapturedSignInHandler<THandler>(IServiceProvider services) : CapturedHandler<THandler>(services), IAuthenticationSignInHandler
     where THandler : IAuthenticationSignInHandler
 {
-    public Task SignInAsync(ClaimsPrincipal user, AuthenticationProperties? properties) => Inner.SignInAsync(user, properties);
+    public Task SignInAsync(ClaimsPrincipal user, AuthenticationProperties? properties) => WatchedAsync(async () =>
+    {
+        await Inner.SignInAsync(user, properties);
+        return true;
+    });
 
-    public Task SignOutAsync(AuthenticationProperties? properties) => Inner.SignOutAsync(properties);
+    public Task SignOutAsync(AuthenticationProperties? properties) => WatchedAsync(async () =>
+    {
+        await Inner.SignOutAsync(properties);
+        return true;
+    });
 }
 
 

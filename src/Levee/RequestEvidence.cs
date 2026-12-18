@@ -113,6 +113,9 @@ internal sealed class EvidenceAttempt(string? requested, EvidenceAttempt? parent
     /// <summary>Whether it asked for the request's default scheme as that scheme was when it ran: the default authentication.</summary>
     public bool Default { get; set; }
 
+    /// <summary>The endpoint the request was routed to as it ran: a request executed again for another runs its own.</summary>
+    public object? Endpoint { get; set; }
+
     public AttemptState State { get; private set; }
 
     /// <summary>The answer object the service returned: a result that is this very object is this attempt's.</summary>
