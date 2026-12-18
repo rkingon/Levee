@@ -27,3 +27,5 @@ Levee.Events.EventsOptions.Drain(string! drain, Levee.EventsFrom from, System.Fu
 Levee.Events.EventsOptions.EventsOptions() -> void
 Levee.LeveeEventsOptionsExtensions
 static Levee.LeveeEventsOptionsExtensions.Events(this Levee.LeveeOptions! options, System.Action<Levee.Events.EventsOptions!>! configure) -> Levee.LeveeOptions!
+Levee.Events.DrainOptions.Login.get -> string?
+Levee.Events.DrainOptions.Login.set -> void

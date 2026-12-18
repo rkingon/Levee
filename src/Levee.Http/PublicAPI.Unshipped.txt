@@ -1,10 +1,1 @@
 #nullable enable
-Levee.Http.ProviderKey
-override Levee.Http.ProviderKey.ToString() -> string!
-static Levee.Http.LeveeProviderServiceCollectionExtensions.AddLeveeClientCredentials<TSettings, TKey>(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, System.Func<TSettings!, System.Uri!>! tokenEndpoint, System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! clientId, System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! secret, System.Action<Levee.Http.ClientCredentialsOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!
-static Levee.Http.LeveeProviderServiceCollectionExtensions.AddLeveeKey(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, Levee.Http.ProviderKey! key) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!
-static Levee.Http.ProviderKey.Basic<TKey>(System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! username, System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! password) -> Levee.Http.ProviderKey!
-static Levee.Http.ProviderKey.Bearer<TKey>(System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! token) -> Levee.Http.ProviderKey!
-static Levee.Http.ProviderKey.Header<TKey>(string! name, System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! value) -> Levee.Http.ProviderKey!
-static Levee.Http.ProviderKey.Headers<TKey>(params (string! Name, System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! Value)[]! parts) -> Levee.Http.ProviderKey!
-static Levee.Http.ProviderKey.Query<TKey>(string! name, System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! value) -> Levee.Http.ProviderKey!

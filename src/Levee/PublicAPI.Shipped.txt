@@ -1984,3 +1984,123 @@ static Levee.OAuthConsentRequest.operator ==(Levee.OAuthConsentRequest? left, Le
 Levee.ConnectionInScope.Holder.get -> string!
 Levee.LeveeTakesAttribute
 Levee.LeveeTakesAttribute.LeveeTakesAttribute(System.Type! port, string! type) -> void
+Levee.Caller.StaffDelegate = 7 -> Levee.Caller
+Levee.Consent.Staff.get -> bool
+Levee.Consent.Staff.init -> void
+Levee.CredentialTarget
+Levee.CredentialTarget.<Clone>$() -> Levee.CredentialTarget!
+Levee.CredentialTarget.Equals(Levee.CredentialTarget? other) -> bool
+Levee.CredentialTarget.Holder.get -> string?
+Levee.CredentialTarget.Parent.get -> string?
+Levee.CredentialTarget.ScopeKey.get -> string?
+Levee.IApiKeys.IssueAsync(Levee.CredentialTarget! target, System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.DateTimeOffset? expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.IssuedApiKey!>>!
+Levee.IApiKeys.ListAsync(Levee.CredentialTarget! target, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.ApiKey!>!>!
+Levee.IApiKeys.RevokeAsync(Levee.CredentialTarget! target, System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
+Levee.IMemberships.ParentsAsync(string? after, int limit, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.ParentsPage!>!
+Levee.IRegisteredClients.IssueAsync(Levee.CredentialTarget! target, System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.IssuedClient!>>!
+Levee.IRegisteredClients.ListAsync(Levee.CredentialTarget! target, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.RegisteredClient!>!>!
+Levee.IRegisteredClients.RevokeAsync(Levee.CredentialTarget! target, System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
+Levee.IResumableSubscriptionHandler<TSubscription, TItem>
+Levee.IResumableSubscriptionHandler<TSubscription, TItem>.ResumeAsync(TSubscription subscription, string! after, Levee.SubscriptionContext! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IAsyncEnumerable<Levee.Resumable<TItem>>?>!
+Levee.IResumableSubscriptionHandler<TSubscription, TItem>.SubscribeAsync(TSubscription subscription, Levee.SubscriptionContext! context, System.Threading.CancellationToken ct) -> System.Collections.Generic.IAsyncEnumerable<Levee.Resumable<TItem>>!
+Levee.IStaffDelegatePrincipal
+Levee.IStaffDelegatePrincipal.Client.get -> string!
+Levee.LeveeOptions.BeyondStaff<TOperation>() -> Levee.LeveeOptions!
+Levee.LeveeOptions.SubscriptionResume.get -> System.TimeSpan
+Levee.LeveeOptions.SubscriptionResume.set -> void
+Levee.LeveeOwnerPlan
+Levee.LeveeOwnerPlan.DrainLogins.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Levee.LeveeStaffCredential
+Levee.OperationAttribute.Destructive.get -> bool
+Levee.OperationAttribute.Destructive.set -> void
+Levee.OperationDescriptor.Destructive.get -> bool
+Levee.OperationDescriptor.DestructiveCall() -> Levee.OperationDescriptor!
+Levee.OperationDescriptor.Module.get -> string?
+Levee.OperationDescriptor.OfModule(string! module) -> Levee.OperationDescriptor!
+Levee.OperationDescriptor.StaffOnly.get -> bool
+Levee.ParentListing
+Levee.ParentListing.<Clone>$() -> Levee.ParentListing!
+Levee.ParentListing.Deconstruct(out string! Parent, out int Members, out System.Collections.Generic.IReadOnlyList<string!>! Owners, out int Partitions) -> void
+Levee.ParentListing.Equals(Levee.ParentListing? other) -> bool
+Levee.ParentListing.Members.get -> int
+Levee.ParentListing.Members.init -> void
+Levee.ParentListing.Owners.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Levee.ParentListing.Owners.init -> void
+Levee.ParentListing.Parent.get -> string!
+Levee.ParentListing.Parent.init -> void
+Levee.ParentListing.ParentListing(string! Parent, int Members, System.Collections.Generic.IReadOnlyList<string!>! Owners, int Partitions) -> void
+Levee.ParentListing.Partitions.get -> int
+Levee.ParentListing.Partitions.init -> void
+Levee.ParentListing.PendingInvitations.get -> int?
+Levee.ParentListing.PendingInvitations.init -> void
+Levee.ParentsPage
+Levee.ParentsPage.<Clone>$() -> Levee.ParentsPage!
+Levee.ParentsPage.Deconstruct(out System.Collections.Generic.IReadOnlyList<Levee.ParentListing!>! Parents, out string? Next) -> void
+Levee.ParentsPage.Equals(Levee.ParentsPage? other) -> bool
+Levee.ParentsPage.Next.get -> string?
+Levee.ParentsPage.Next.init -> void
+Levee.ParentsPage.Parents.get -> System.Collections.Generic.IReadOnlyList<Levee.ParentListing!>!
+Levee.ParentsPage.Parents.init -> void
+Levee.ParentsPage.ParentsPage(System.Collections.Generic.IReadOnlyList<Levee.ParentListing!>! Parents, string? Next) -> void
+Levee.ProductEvent.Parent.get -> string?
+Levee.ProductEvent.Parent.init -> void
+Levee.Resumable
+Levee.Resumable<TItem>
+Levee.Resumable<TItem>.Equals(Levee.Resumable<TItem> other) -> bool
+Levee.Resumable<TItem>.Item.get -> TItem
+Levee.Resumable<TItem>.Kind.get -> Levee.ResumableKind
+Levee.Resumable<TItem>.Position.get -> string?
+Levee.Resumable<TItem>.Resumable() -> void
+Levee.ResumableKind
+Levee.ResumableKind.At = 1 -> Levee.ResumableKind
+Levee.ResumableKind.Item = 0 -> Levee.ResumableKind
+Levee.ResumableKind.Reset = 2 -> Levee.ResumableKind
+Levee.ResumePoint
+Levee.ResumePoint.Equals(Levee.ResumePoint other) -> bool
+Levee.ResumePoint.Position.get -> string?
+Levee.ResumePoint.ResumePoint() -> void
+Levee.SettingsAttribute.KeyOf.get -> System.Type?
+Levee.SettingsAttribute.KeyOf.set -> void
+Levee.SettingsRecord.KeyOf.init -> void
+const Levee.LeveeErrors.AccessReserved = "access.reserved" -> string!
+const Levee.LeveeErrors.ApprovalRequired = "approval.required" -> string!
+const Levee.LeveeErrors.ReceiptUnavailable = "credential.receipt_unavailable" -> string!
+const Levee.LeveeErrors.StaffConnectionQueued = "staff.connection_queued" -> string!
+const Levee.LeveeErrors.StaffOnly = "access.staff_only" -> string!
+const Levee.LeveeErrors.ViewChanged = "stream.view_changed" -> string!
+const Levee.ParentsPage.Most = 100 -> int
+const Levee.Resumable.MostPosition = 1024 -> int
+override Levee.CredentialTarget.Equals(object? obj) -> bool
+override Levee.CredentialTarget.GetHashCode() -> int
+override Levee.CredentialTarget.ToString() -> string!
+override Levee.ParentListing.Equals(object? obj) -> bool
+override Levee.ParentListing.GetHashCode() -> int
+override Levee.ParentListing.ToString() -> string!
+override Levee.ParentsPage.Equals(object? obj) -> bool
+override Levee.ParentsPage.GetHashCode() -> int
+override Levee.ParentsPage.ToString() -> string!
+override Levee.Resumable<TItem>.GetHashCode() -> int
+override Levee.ResumePoint.GetHashCode() -> int
+static Levee.CredentialTarget.AtParent(string! parent) -> Levee.CredentialTarget!
+static Levee.CredentialTarget.HolderIn(string! scopeKey, string! holder) -> Levee.CredentialTarget!
+static Levee.CredentialTarget.Scope(string! scopeKey) -> Levee.CredentialTarget!
+static Levee.CredentialTarget.operator !=(Levee.CredentialTarget? left, Levee.CredentialTarget? right) -> bool
+static Levee.CredentialTarget.operator ==(Levee.CredentialTarget? left, Levee.CredentialTarget? right) -> bool
+static Levee.LeveeOwnerPlan.Of(Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.LeveeOwnerPlan!
+static Levee.LeveeStaffCredential.Validated(System.Security.Claims.ClaimsPrincipal! user, System.Func<string!, string?, Levee.Principal?>? staff, System.Func<string!, string!, System.Collections.Generic.IReadOnlySet<string!>!, Levee.Principal!>? delegated, out Levee.Principal? principal) -> bool
+static Levee.ParentListing.operator !=(Levee.ParentListing? left, Levee.ParentListing? right) -> bool
+static Levee.ParentListing.operator ==(Levee.ParentListing? left, Levee.ParentListing? right) -> bool
+static Levee.ParentsPage.operator !=(Levee.ParentsPage? left, Levee.ParentsPage? right) -> bool
+static Levee.ParentsPage.operator ==(Levee.ParentsPage? left, Levee.ParentsPage? right) -> bool
+static Levee.Resumable.At(string! position) -> Levee.ResumePoint
+static Levee.Resumable.Reset.get -> Levee.ResumePoint
+static Levee.Resumable<TItem>.implicit operator Levee.Resumable<TItem>(Levee.ResumePoint point) -> Levee.Resumable<TItem>
+static Levee.Resumable<TItem>.implicit operator Levee.Resumable<TItem>(TItem item) -> Levee.Resumable<TItem>
+static Levee.Resumable<TItem>.operator !=(Levee.Resumable<TItem> left, Levee.Resumable<TItem> right) -> bool
+static Levee.Resumable<TItem>.operator ==(Levee.Resumable<TItem> left, Levee.Resumable<TItem> right) -> bool
+static Levee.ResumePoint.operator !=(Levee.ResumePoint left, Levee.ResumePoint right) -> bool
+static Levee.ResumePoint.operator ==(Levee.ResumePoint left, Levee.ResumePoint right) -> bool
+~override Levee.Resumable<TItem>.Equals(object obj) -> bool
+~override Levee.Resumable<TItem>.ToString() -> string
+~override Levee.ResumePoint.Equals(object obj) -> bool
+~override Levee.ResumePoint.ToString() -> string

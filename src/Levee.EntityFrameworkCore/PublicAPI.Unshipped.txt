@@ -1,4 +1,1 @@
 #nullable enable
-static Levee.EntityFrameworkCore.LeveeSchema.Drains(System.Collections.Generic.IReadOnlyList<string!>! roles, string! schema = "public") -> string!
-static Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions.EnableScopeParentWrites(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! column, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!
-static Levee.EntityFrameworkCore.LeveeSchema.ParentWrites(string! table, string! column, string! schema = "public") -> string!

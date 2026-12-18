@@ -393,8 +393,8 @@ Levee.Web.SignInFailedState.TryAgain.get -> string?
 Levee.Web.SignOutState
 Levee.Web.SignOutState.Continue.get -> string?
 Levee.Web.SignOutState.SignOut.get -> Levee.Web.PostTarget?
-Levee.Web.LeveeConsent
 Levee.Web.LeveeConsentEndpointRouteBuilderExtensions
-static Levee.Web.LeveeConsent.Begin(Levee.IOperation<Levee.OAuthConsentRequest!>! begin, string? returnUrl = null) -> Microsoft.AspNetCore.Http.IResult!
-static Levee.Web.LeveeConsentEndpointRouteBuilderExtensions.MapLeveeConsent(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! callback, System.Func<Levee.OAuthConsentCallback!, Levee.IOperation<Levee.Unit>!>! finish) -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!
 Levee.Web.LeveeWebPages.ConsentRefused<TPage>() -> void
+Levee.Web.LeveeConsentBuilder
+Levee.Web.LeveeConsentBuilder.Form<TPage>(string! path, System.Delegate! begin) -> Levee.Web.LeveeConsentBuilder!
+static Levee.Web.LeveeConsentEndpointRouteBuilderExtensions.MapLeveeConsent<TPage>(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! path, System.Delegate! begin, string! callback, System.Func<Levee.OAuthConsentCallback!, Levee.IOperation<Levee.Unit>!>! finish) -> Levee.Web.LeveeConsentBuilder!

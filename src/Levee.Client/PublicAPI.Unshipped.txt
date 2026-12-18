@@ -1,18 +1,1 @@
 #nullable enable
-Levee.Client.LeveeClient.ResumeAsync<TItem>(Levee.ISubscription<TItem>! subscription, string? after, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Client.LeveeSubscription<Levee.Client.ResumableEvent<TItem>>!>>!
-Levee.Client.ResumableEvent<TItem>
-Levee.Client.ResumableEvent<TItem>.Equals(Levee.Client.ResumableEvent<TItem> other) -> bool
-Levee.Client.ResumableEvent<TItem>.Item.get -> TItem
-Levee.Client.ResumableEvent<TItem>.Kind.get -> Levee.Client.ResumableEventKind
-Levee.Client.ResumableEvent<TItem>.Position.get -> string?
-Levee.Client.ResumableEvent<TItem>.ResumableEvent() -> void
-Levee.Client.ResumableEventKind
-Levee.Client.ResumableEventKind.Item = 2 -> Levee.Client.ResumableEventKind
-Levee.Client.ResumableEventKind.Position = 3 -> Levee.Client.ResumableEventKind
-Levee.Client.ResumableEventKind.Reset = 0 -> Levee.Client.ResumableEventKind
-Levee.Client.ResumableEventKind.Resumed = 1 -> Levee.Client.ResumableEventKind
-override Levee.Client.ResumableEvent<TItem>.GetHashCode() -> int
-static Levee.Client.ResumableEvent<TItem>.operator !=(Levee.Client.ResumableEvent<TItem> left, Levee.Client.ResumableEvent<TItem> right) -> bool
-static Levee.Client.ResumableEvent<TItem>.operator ==(Levee.Client.ResumableEvent<TItem> left, Levee.Client.ResumableEvent<TItem> right) -> bool
-~override Levee.Client.ResumableEvent<TItem>.Equals(object obj) -> bool
-~override Levee.Client.ResumableEvent<TItem>.ToString() -> string
