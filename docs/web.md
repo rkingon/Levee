@@ -1622,7 +1622,9 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   to the address it posted to (`levee_reserved=1` added to its query), which a plain form, `fetch` and htmx follow with the
   same method and body, its token and key, so one action makes the guest. That try is never sent round again: one that
   still presents no reservation (a client that kept no reservation's cookie) is answered `guest.unavailable`, as are one
-  sent before a sign-out that retired the reservation it carried, and the first where the app answers the failure itself.
+  sent before a sign-out that retired the reservation it carried, beside the session it was reserved from (the reservation
+  alone, a form with no session, starts a guest as any such form does), and the first where the app answers the failure
+  itself.
   Sent again once someone signed in meanwhile (another tab), its form's token names its visitor, never them, and it's
   refused (`antiforgery.invalid`). A proxy in front of the web passes `levee_reserved` through, as any query
   ([Deploying](deploying.md#every-replica)). The whole post runs twice, so an endpoint does nothing before the start it

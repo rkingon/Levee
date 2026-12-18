@@ -137,12 +137,9 @@ public static partial class LeveeSignIn
             {
                 return Error.Unavailable(LeveeErrors.GuestUnavailable, "A guest couldn't be started just now: try again.");
             }
-            if (!await SessionCookies.ResumeAsync(http, resumed))
-            {
-                return Error.Unavailable(LeveeErrors.GuestUnavailable, "Your guest is back: try again.");
-            }
-            Become(http, (await http.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme)).Principal!);
-            return Caller.Guest;
+            return await GivenBackAsync(http, resumed, await SessionCookies.ResumeAsync(http, resumed))
+                ? Caller.Guest
+                : Error.Unavailable(LeveeErrors.GuestUnavailable, "Your guest is back: try again.");
         }
         // A reservation is used under its own credential, which a key claimed for another can't be.
         if (!claimed || reserved is not null && credential != reserved)
@@ -300,6 +297,24 @@ public static partial class LeveeSignIn
         }
         Become(http, principal);
         return Caller.Guest;
+    }
+
+    /// <summary>
+    /// A guest whose cookie this response gives the browser, whatever it answers: the request goes on as that guest where its
+    /// session <paramref name="holds"/> now; where it doesn't (its refresh unanswered), it stays who it was, yet the page is handed
+    /// the guest's token all the same, since the browser's next post presents the guest's cookie. Whether it holds.
+    /// </summary>
+    private static async Task<bool> GivenBackAsync(HttpContext http, AuthenticationTicket resumed, bool holds)
+    {
+        if (holds)
+        {
+            Become(http, (await http.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme)).Principal!);
+            return true;
+        }
+        var caller = http.User;
+        Become(http, resumed.Principal);
+        http.User = caller;
+        return false;
     }
 
     /// <summary>This request goes on as <paramref name="principal"/>: the page's next post carries the antiforgery token of who it is now.</summary>
@@ -657,11 +672,16 @@ internal static partial class GuestMerge
     /// presented since this request was sent) given that guest back as its sign-in begins, so the sign-in carries it and its merge
     /// moves what it made. True where it was.
     /// </summary>
-    public static async Task<bool> ResumeHeldAsync(HttpContext http)
+    public static async Task<bool> ResumeHeldAsync(HttpContext http) => await GiveBackHeldAsync(http) is (_, true);
+
+    /// <summary>As <see cref="ResumeHeldAsync"/>: the guest whose cookie the browser was given, and whether its session holds now.</summary>
+    public static async Task<(AuthenticationTicket Resumed, bool Holds)?> GiveBackHeldAsync(HttpContext http)
     {
         var sessions = WebSessions.Of(http);
         return (await sessions.LoadAsync(http)).Selected is null && await sessions.HeldGuestAsync(http) is { } made
-            && await sessions.ResumeAsync(http, made, held: true) is { } resumed && await SessionCookies.ResumeAsync(http, resumed);
+            && await sessions.ResumeAsync(http, made, held: true) is { } resumed
+            ? (resumed, await SessionCookies.ResumeAsync(http, resumed))
+            : null;
     }
 
     /// <summary>

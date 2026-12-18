@@ -17,23 +17,111 @@ namespace Levee.Web.Tests;
 /// </summary>
 public sealed partial class SignInTests
 {
-    [Fact]
-    public async Task A_code_send_that_gives_the_browser_its_held_guest_back_hands_the_page_that_guests_token_whatever_it_answers()
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task A_code_send_that_gives_the_browser_its_held_guest_back_hands_the_page_that_guests_token_whatever_it_answers(bool sends, bool refreshUnanswered)
     {
-        _provider = Guests;
-        await WebAsync(map: web => web.MapPost("/start/send", async (HttpContext http, CancellationToken ct) =>
-            await http.SendSignInCodeAsync("person@example.test", ct) is { IsSuccess: false } failed ? LeveeResults.Failure(failed.Error!) : Results.Ok()));
+        var refreshDown = false;
+        var guests = Guests;
+        _provider = form => refreshDown && form.Contains("grant_type=refresh_token", StringComparison.Ordinal)
+            ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                Content = new StringContent("""{"error":"temporarily_unavailable"}""", System.Text.Encoding.UTF8, "application/json"),
+            })
+            : form.Contains("login_hint=", StringComparison.Ordinal)
+                ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"auth_session":"flow-1","levee_address":"person@example.test","levee_channel":"email","expires_in":600}""",
+                        System.Text.Encoding.UTF8, "application/json"),
+                })
+                : guests(form);
+        await WebAsync(
+            oidc: o =>
+            {
+                if (sends)
+                {
+                    o.Configuration!.AdditionalData["levee_challenge_endpoint"] = "https://identity.test/connect/challenge";
+                }
+            },
+            map: web =>
+            {
+                web.MapPost("/start/send", async (HttpContext http, CancellationToken ct) =>
+                    await http.SendSignInCodeAsync("person@example.test", ct) is { IsSuccess: false } failed ? LeveeResults.Failure(failed.Error!) : Results.Ok());
+                web.MapPost("/check", async (HttpContext http, IAntiforgery antiforgery) =>
+                    Results.Text($"{http.User.FindFirst("sub")?.Value}:{await antiforgery.IsRequestValidAsync(http)}"));
+            });
         // The guest's first form committed and its answer lost: the browser never had its cookie, and its claim names the guest.
         using (await SendAsync("/start", Browser, method: HttpMethod.Post, guestKey: RenderedNow))
         {
         }
+        if (refreshUnanswered)
+        {
+            // The guest's access token past its time, and the provider not answering its refresh as the send gives it back.
+            _time.Advance(TimeSpan.FromMinutes(20));
+            refreshDown = true;
+        }
 
-        // The provider names no challenge endpoint: the send fails after the guest is back.
+        // Without a challenge endpoint the provider names, the send fails after the guest is back.
         using var sent = await SendAsync("/start/send", Browser, htmx: true, method: HttpMethod.Post);
+        refreshDown = false;
+        if (refreshUnanswered)
+        {
+            // A refused refresh is asked again a moment later.
+            _time.Advance(TimeSpan.FromMinutes(1));
+        }
+        var jar = new Jar();
+        jar.Apply(sent);
+        var token = System.Text.Json.JsonDocument.Parse(Assert.Single(sent.Headers.GetValues("HX-Trigger"))).RootElement
+            .GetProperty("levee:antiforgery").GetProperty("token").GetString()!;
+        using var client = _web!.GetTestClient();
+        using var next = new HttpRequestMessage(HttpMethod.Post, "https://web.test/check");
+        next.Headers.Add("Cookie", Browsed(jar.Header).Header);
+        next.Headers.Add("RequestVerificationToken", token);
+        using var checkedNext = await client.SendAsync(next, Ct);
 
-        Assert.Equal(LeveeErrors.SignInUnavailable, Code(await sent.Content.ReadAsStringAsync(Ct)));
+        Assert.Equal(sends && !refreshUnanswered ? HttpStatusCode.OK : HttpStatusCode.ServiceUnavailable, sent.StatusCode);
         Assert.NotNull(SessionCookie(sent));
-        Assert.Contains("levee:antiforgery", Assert.Single(sent.Headers.GetValues("HX-Trigger")), StringComparison.Ordinal);
+        Assert.Equal("g1:True", await checkedNext.Content.ReadAsStringAsync(Ct));
+    }
+
+    [Fact]
+    public async Task A_guest_form_sent_again_whose_guest_is_given_back_with_its_refresh_unanswered_hands_the_page_that_guests_token()
+    {
+        var refreshDown = false;
+        var guests = Guests;
+        _provider = form => refreshDown && form.Contains("grant_type=refresh_token", StringComparison.Ordinal)
+            ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                Content = new StringContent("""{"error":"temporarily_unavailable"}""", System.Text.Encoding.UTF8, "application/json"),
+            })
+            : guests(form);
+        await WebAsync(map: web => web.MapPost("/check", async (HttpContext http, IAntiforgery antiforgery) =>
+            Results.Text($"{http.User.FindFirst("sub")?.Value}:{await antiforgery.IsRequestValidAsync(http)}")));
+        var key = RenderedNow;
+        // Its answer lost: the browser never had the guest's cookie, and sends the form again once the guest's token is past its time.
+        using (await SendAsync("/start", Browser, method: HttpMethod.Post, guestKey: key))
+        {
+        }
+        _time.Advance(TimeSpan.FromMinutes(20));
+        refreshDown = true;
+
+        using var again = await SendAsync("/start", Browser, htmx: true, method: HttpMethod.Post, guestKey: key);
+        refreshDown = false;
+        _time.Advance(TimeSpan.FromMinutes(1));
+        var jar = new Jar();
+        jar.Apply(again);
+        var token = System.Text.Json.JsonDocument.Parse(Assert.Single(again.Headers.GetValues("HX-Trigger"))).RootElement
+            .GetProperty("levee:antiforgery").GetProperty("token").GetString()!;
+        using var client = _web!.GetTestClient();
+        using var next = new HttpRequestMessage(HttpMethod.Post, "https://web.test/check");
+        next.Headers.Add("Cookie", Browsed(jar.Header).Header);
+        next.Headers.Add("RequestVerificationToken", token);
+        using var checkedNext = await client.SendAsync(next, Ct);
+
+        Assert.Equal(LeveeErrors.GuestUnavailable, Code(await again.Content.ReadAsStringAsync(Ct)));
+        Assert.Equal("g1:True", await checkedNext.Content.ReadAsStringAsync(Ct));
     }
 
     [Fact]

@@ -209,7 +209,9 @@ public sealed partial class SignInTests
         jar.Put(await SessionAsync(TimeSpan.FromMinutes(15)));
         jar.Apply(await SendAsync("/leave", jar.Header, method: HttpMethod.Post));
         var before = _sessions!.Keys.ToHashSet();
-        jar.Apply(await SendAsync("/start", jar.Header, method: HttpMethod.Post));
+        using var reserving = await SendAsync("/start", jar.Header, method: HttpMethod.Post);
+        AssertSentAgain(reserving);
+        jar.Apply(reserving);
         var first = jar.Header;
         var reserved = _sessions.Keys.Where(k => !before.Contains(k)).ToHashSet();
         jar.Apply(await SendAsync("/leave", jar.Header, method: HttpMethod.Post));

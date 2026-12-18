@@ -10,7 +10,7 @@ bump: patch
   `307` (an `HttpClient` follows it, re-sending a buffered body); a `fetch` with a streamed body can't follow a 307, so send
   a form's `FormData`. The post runs twice: an endpoint does nothing before the start it wouldn't do again. A try already
   sent again (`levee_reserved` in its query) that still presents no reservation, or one sent before a sign-out that retired
-  its reservation, is answered `503` as before; one sent again after someone signed in meanwhile is refused
+  its reservation, beside the session it was reserved from, is answered `503` as before; one sent again after someone signed in meanwhile is refused
   `antiforgery.invalid`. A proxy in front of the web passes `levee_reserved` through, as any query: dropped, a browser
   whose reservation's cookie didn't come back can be sent round until it gives up, and a try presenting neither the
   reservation nor its session begins a guest afresh ([Every replica](docs/deploying.md#every-replica)). Stated limit: a sign-out sent before the browser held the
@@ -31,6 +31,7 @@ bump: patch
 - **A first-party code's send that gives the browser its guest back hands the page that guest's token:** a send from a
   browser whose guest its claim alone held (its first form's answer lost) wrote the guest's cookie but left the page's
   antiforgery token the visitor's, so the page's next post was refused `antiforgery.invalid`; the send now rotates it, as a
-  guest start does, whatever the send answers.
+  guest start does, whatever the send answers. Both hand the page the guest's token too where the guest's session can't
+  be refreshed just then, its cookie the browser's all the same.
 - **A guest start presenting a session this replica can't open is never sent again:** read as a retired reservation, as
   one beneath it already was.
