@@ -26,8 +26,8 @@ public sealed partial class ReleaseUpgradeTests
             await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct),
             await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
         var tool = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants));
-        Assert.Equal(Unmoved, $"{tool.MessageText} {tool.Hint}");
-        Assert.StartsWith("Fix: ", tool.Hint, StringComparison.Ordinal);
+        Assert.Equal(Unmoved, tool.MessageText);
+        Assert.Null(tool.Hint);
         var app = AppOf(owner);
 
         Assert.Contains(Unmoved, await StartProblemsAsync(app));
@@ -89,8 +89,8 @@ public sealed partial class ReleaseUpgradeTests
         Assert.Equal(PostgresChecks.ReadOnceNotInstalled.Format("guard_named", "\"guard_named\""), refused);
         Assert.Contains("migrationBuilder.UpgradeLeveeSchema(\"guard_named\")", refused, StringComparison.Ordinal);
         var tool = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(owner, LeveeSchema.Grants("app", "guard_named")));
-        Assert.Equal(refused, $"{tool.MessageText} {tool.Hint}");
-        Assert.StartsWith("Fix: ", tool.Hint, StringComparison.Ordinal);
+        Assert.Equal(refused, tool.MessageText);
+        Assert.Null(tool.Hint);
 
         await OwnerAsync(owner, "drop function guard_named.levee_keys_exact();");
         var before = await NamedProblemsAsync(app);

@@ -188,6 +188,42 @@ public sealed partial class IdentityHostTests
     }
 
     /// <summary>
+    /// A Host middleware that sets the request's user itself, so the consent's way back carries another user than its page was
+    /// shown to: refused, as any form that doesn't verify is, its description naming that cause and its Fix. A form that
+    /// doesn't verify otherwise is told as before.
+    /// </summary>
+    [Fact]
+    public async Task A_consent_answered_under_a_request_user_the_Host_replaced_is_refused_naming_it()
+    {
+        var db = await DatabaseAsync();
+        string? other = null;
+        // Set after the page's authorization restored its user, as a middleware ahead of UseAuthorization is.
+        await using var app = await ThirdPartyHostAsync(db, map: a => a.Use(async (http, next) =>
+        {
+            if (other is not null && http.Request.Path.StartsWithSegments("/connect/authorize") && http.User.Identity is { IsAuthenticated: true } identity)
+            {
+                http.User = new ClaimsPrincipal(new ClaimsIdentity(http.User.Claims.Select(c => c.Type is "sub" or ClaimTypes.NameIdentifier ? new Claim(c.Type, other) : c),
+                    identity.AuthenticationType));
+            }
+            await next(http);
+        }));
+        using var adas = Connector(app);
+        var ada = await UserAsync(app, "ada.setuser@example.test", "Correct-horse-85");
+        await MemberAsync(db, "acme", ada, "owner");
+        other = await UserAsync(app, "bo.setuser@example.test", "Correct-horse-86");
+
+        var replaced = Returned(await AnswerAsync(adas, await SignedInAsync(adas, Start().Authorize, "ada.setuser@example.test", "Correct-horse-85"), partition: "acme"));
+        other = null;
+        var tampered = Returned(await AnswerAsync(adas, await SignedInAsync(adas, Start().Authorize, "ada.setuser@example.test", "Correct-horse-85"), partition: "acme",
+            tamper: form => form["__RequestVerificationToken"] = "tampered"));
+
+        Assert.Equal("access_denied", replaced["error"]);
+        Assert.Equal(Levee.Identity.Delegates.UserReplaced, replaced["error_description"]);
+        Assert.Equal("access_denied", tampered["error"]);
+        Assert.Equal("That consent isn't one waiting for your answer.", tampered["error_description"]);
+    }
+
+    /// <summary>
     /// A sign-in that ended still names who's signing out as its cookie was read, whatever a validation event of the Host's
     /// around Levee's makes of it: the sign-out its own web asks for is recorded, and its app told.
     /// </summary>

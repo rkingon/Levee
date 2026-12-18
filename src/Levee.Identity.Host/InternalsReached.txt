@@ -14,6 +14,7 @@ Levee.AmbientOperation
 Levee.AmbientOperation.Current
 Levee.ApiKeyText
 Levee.ApiKeyText.Hash(string)
+Levee.ApiKeyText.Scheme
 Levee.AppPaths
 Levee.AppPaths.Problem(string)
 Levee.AppPaths.Within(string, string)
@@ -156,7 +157,7 @@ Levee.EvidenceCapture.Parameters(System.Security.Claims.ClaimsPrincipal)
 Levee.EvidenceCapture.Scheme
 Levee.EvidenceCapture.Token
 Levee.EvidenceChecks
-Levee.EvidenceChecks.Above(System.Collections.Generic.IReadOnlyCollection<Levee.EvidenceComposed>)
+Levee.EvidenceChecks.Above(System.Collections.Generic.IReadOnlyCollection<Levee.EvidenceComposed>, bool)
 Levee.EvidenceChecks.AuthenticationRegisteredAfter
 Levee.EvidenceChecks.EvaluatorRegisteredAfter
 Levee.EvidenceChecks.FormsRegisteredAfter

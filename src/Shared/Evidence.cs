@@ -544,17 +544,18 @@ internal sealed class CapturedSignInHandler<THandler>(IServiceProvider services)
 /// request's authentication would then be something Levee can't see. Where Identity composed, so too an antiforgery data
 /// provider, which would replace the provider's form binding.
 /// </summary>
-internal sealed class EvidenceAtStart(EvidenceRegistration registration) : IHostedService
+internal sealed class EvidenceAtStart(EvidenceRegistration registration, IOptions<AuthenticationOptions> options) : IHostedService
 {
     public Task StartAsync(CancellationToken cancellationToken)
     {
+        var keysDefault = (options.Value.DefaultAuthenticateScheme ?? options.Value.DefaultScheme) == ApiKeyText.Scheme;
         if (After(typeof(IAuthenticationService), registration.Observers) is { } authentication)
         {
-            throw new InvalidOperationException(EvidenceChecks.AuthenticationRegisteredAfter.Format(authentication, EvidenceChecks.Above(registration.Composed)));
+            throw new InvalidOperationException(EvidenceChecks.AuthenticationRegisteredAfter.Format(authentication, EvidenceChecks.Above(registration.Composed, keysDefault)));
         }
         if (After(typeof(IPolicyEvaluator), registration.Evaluators) is { } evaluator)
         {
-            throw new InvalidOperationException(EvidenceChecks.EvaluatorRegisteredAfter.Format(evaluator, EvidenceChecks.Above(registration.Composed)));
+            throw new InvalidOperationException(EvidenceChecks.EvaluatorRegisteredAfter.Format(evaluator, EvidenceChecks.Above(registration.Composed, keysDefault)));
         }
         if (registration.Forms.Count > 0 && After(typeof(Microsoft.AspNetCore.Antiforgery.IAntiforgeryAdditionalDataProvider), registration.Forms) is { } forms)
         {

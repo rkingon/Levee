@@ -204,12 +204,14 @@ public sealed class ScaffoldToolTests : IDisposable
     internal const int PlainTimeout = 30 * 60_000;
 
     internal static Steps PlainPlan() => new(PlainTimeout, ("pack", TimeSpan.FromMinutes(4)), ("build", TimeSpan.FromMinutes(10)),
-        ("postgres", TimeSpan.FromMinutes(2)), ("tool", TimeSpan.FromMinutes(2)), ("tool in production", TimeSpan.FromMinutes(2)));
+        ("postgres", TimeSpan.FromMinutes(2)), ("tool", TimeSpan.FromMinutes(2)), ("tool refused", TimeSpan.FromMinutes(2)),
+        ("tool in production", TimeSpan.FromMinutes(2)));
 
     /// <summary>
     /// The scaffold as <c>new --composition --tool</c> writes it, composing no module of Levee's: its Tool reads the owner's plan
     /// of the registration (granting no drain), as <c>dotnet levee dev</c> runs it, in Development to an empty database
-    /// migrated, and in Production on to the connection, which verified TLS refuses on a server that offers none.
+    /// migrated, and in Production on to the connection, which verified TLS refuses on a server that offers none. A schema
+    /// its grants refuse (0.18.0's upgrade missing) fails the run with the refusal's one line, its Fix in it.
     /// </summary>
     [Fact(Timeout = PlainTimeout)]
     public async Task A_scaffold_that_composes_no_module_runs_its_Tool_in_Development_and_Production()
@@ -249,6 +251,13 @@ public sealed class ScaffoldToolTests : IDisposable
         var development = await RunAsync(tool, Logins(port, owner: true, AppPassword), steps.Next("tool"));
         Assert.True(development.Code == 0, development.Output);
         Assert.Contains("Migrated.", development.Output, StringComparison.Ordinal);
+        await ScalarAsync(owner, "drop function public.levee_policies_read_once()");
+        var unupgraded = await RunAsync(tool, Logins(port, owner: true, AppPassword), steps.Next("tool refused"));
+        Assert.Equal(1, unupgraded.Code);
+        Assert.Single(unupgraded.Output.Split('\n'), line => line.Contains("public.levee_policies_read_once() isn't there", StringComparison.Ordinal)
+            && line.Contains("Fix: as the schema's owner, add a new migration (dotnet ef migrations add LeveeUpgrade)", StringComparison.Ordinal));
+        Assert.DoesNotContain("Unhandled exception", unupgraded.Output, StringComparison.Ordinal);
+        Assert.DoesNotContain("Migrated.", unupgraded.Output, StringComparison.Ordinal);
 
         var settings = Logins(port, owner: true, AppPassword);
         settings["DOTNET_ENVIRONMENT"] = "Production";

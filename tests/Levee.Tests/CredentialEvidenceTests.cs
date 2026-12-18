@@ -455,6 +455,39 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
         Assert.Equal("401", answered);
     }
 
+    /// <summary>
+    /// The same service authenticating this request's own credential, then handing it another in-flight request's answer as it
+    /// is: the answer the request was handed is another's, so it maps no one, neither its own credential nor the other's.
+    /// </summary>
+    [Fact]
+    public async Task An_authentication_service_handing_over_another_in_flight_requests_answer_as_it_is_maps_no_one()
+    {
+        var parking = new Parking();
+        var http = await HostAsync(first: s => s.AddSingleton(parking).AddAuthentication().Services.AddScoped<IAuthenticationService, Mixing>(),
+            before: app => app.Use(async (http, next) =>
+            {
+                if (http.Request.Headers.ContainsKey("X-Park"))
+                {
+                    await parking.HoldAsync(http, await http.AuthenticateAsync(LeveeDevelopmentAuthentication.Scheme));
+                }
+                await next(http);
+            }));
+        var parked = SendAsync(http, "X-Park", development: "ada");
+        string answered;
+        try
+        {
+            await parking.Held.WaitAsync(Ct);
+            answered = await SendAsync(http, Mixing.Plain, development: "bo");
+        }
+        finally
+        {
+            parking.Release();
+        }
+
+        Assert.Equal("401", answered);
+        Assert.Equal("ada", await parked);
+    }
+
     /// <summary>A request held in flight, its Development credential authenticated, until it's released.</summary>
     private sealed class Parking
     {
@@ -479,6 +512,7 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
     {
         public const string Asked = "X-Asked";
         public const string Kept = "X-Kept";
+        public const string Plain = "X-Plain";
 
         private AuthenticationService Own => ActivatorUtilities.CreateInstance<AuthenticationService>(services);
 
@@ -487,8 +521,16 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
                 ? other.RequestServices.GetRequiredService<IAuthenticationService>().AuthenticateAsync(other, LeveeDevelopmentAuthentication.Scheme)
                 : context.Request.Headers.ContainsKey(Kept)
                 ? Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(answer.Principal!, answer.Properties, "Renamed")))
+                : context.Request.Headers.ContainsKey(Plain)
+                ? TheirsAsync(context, scheme, answer)
                 : Own.AuthenticateAsync(context, scheme)
             : Own.AuthenticateAsync(context, scheme);
+
+        private async Task<AuthenticateResult> TheirsAsync(HttpContext context, string? scheme, AuthenticateResult theirs)
+        {
+            await Own.AuthenticateAsync(context, scheme);
+            return theirs;
+        }
 
         public Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) => Own.ChallengeAsync(context, scheme, properties);
 
@@ -674,7 +716,8 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => KeyHostAsync(http => new Member("ada", "acme"),
             services: s => s.AddScoped<IAuthenticationService, AuthenticationService>()));
 
-        Assert.Contains("above builder.AddLeveeHost(host => host.ApiKeys()), so", refused.Message, StringComparison.Ordinal);
+        // Keys are this Host's default scheme: the Fix writes the call that made them so.
+        Assert.Contains("above builder.AddLeveeHost(host => host.ApiKeys(asDefault: true)), so", refused.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("Identity", refused.Message, StringComparison.Ordinal);
     }
 
@@ -683,8 +726,11 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
     [InlineData("Identity ApiKeys", "builder.AddLeveeHost(host => host.Identity(...).ApiKeys())")]
     [InlineData("Development Identity", "builder.AddLeveeHost(host => host.Identity(...)) and builder.Services.AddAuthentication().AddLeveeDevelopment()")]
     [InlineData("Development", "builder.Services.AddAuthentication().AddLeveeDevelopment()")]
-    public void A_refusals_Fix_names_where_the_Host_composed_what_observes_it(string composed, string above) =>
-        Assert.Equal(above, EvidenceChecks.Above([.. composed.Split(' ').Select(Enum.Parse<EvidenceComposed>)]));
+    [InlineData("ApiKeys", "builder.AddLeveeHost(host => host.ApiKeys())")]
+    [InlineData("ApiKeys", "builder.AddLeveeHost(host => host.ApiKeys(asDefault: true))", true)]
+    [InlineData("Identity ApiKeys", "builder.AddLeveeHost(host => host.Identity(...).ApiKeys())", true)]
+    public void A_refusals_Fix_names_where_the_Host_composed_what_observes_it(string composed, string above, bool keysDefault = false) =>
+        Assert.Equal(above, EvidenceChecks.Above([.. composed.Split(' ').Select(Enum.Parse<EvidenceComposed>)], keysDefault));
 
     [Fact]
     public async Task The_apps_own_scheme_reaches_its_mapping_as_it_answered_its_ticket_and_principal_whole()
