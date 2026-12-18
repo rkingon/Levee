@@ -30,21 +30,16 @@ the app's `[SignedIn(Caller.StaffDelegate)] (string Subject, string Client, IRea
   hold the token to the grant it was issued under (revoked, it ends it, whichever grant matches the staff since) and its
   connection (revoked on Connected apps, or replaced), and an access token to the duration the connection holds now; the
   app's decision is asked again at every redemption; introspection tells no other server of it.
-  The generated mapping makes the record of the credential the Host's validation kept with the request, before the Host's
-  claims transformation, for the very result a Levee entry point maps, and binds it to that connection (consent, grant,
-  resource, client), which the framework reads and the app's record never carries; claims alone make neither a staff
-  delegate nor staff. A record bound to none is a staff delegate still, and queues nothing either.
+  The generated mapping makes the record of the credential the endpoint's own authentication used, as Levee's scheme
+  answered it before the Host's claims transformation, and binds it to that connection (consent, grant, resource, client),
+  which the framework reads and the app's record never carries; claims alone make neither a staff delegate nor staff, and
+  a result Levee didn't see answered is no one ([every decision reads what Levee's own schemes answered](levee-reads-what-its-own-schemes-answered.md)).
+  A record bound to none is a staff delegate still, and queues nothing either.
   **What spends under it holds it:** a connection's standing is a row in the app's database (its consent's terms as
   granted), kept as the consent is made; an approval's spend or keeping and a credential's issue or redemption hold that
   row and its grant for share in their own transaction, reading the connection's deadline after their last wait, and every
   revocation Levee makes of the consent ends the row first: a revocation commits before such a write reads it or after
   it, and every wait between them is one Postgres sees ([a destructive call staff approve](../sign-in.md#a-destructive-call-staff-approve)).
-  **Why the token names its credential:** a result carries the token it was validated from (its properties keep it)
-  through a transformation and a clone, where its principal object doesn't; a user set in its place carries nothing, and
-  a request's credentials are that request's alone while it runs. A policy merging several schemes' results is read of
-  each scheme's own answer (a forwarding scheme followed), never asked again of the authentication service, which a Host
-  may decorate. Tied to the principal object instead, a clone loses it and a user set since can take it; tied to the
-  scheme a ticket names, a forwarding scheme loses it.
 - **Attribution:** the audit names the staff member, as an operator, and the client; a read is observed with the client,
   the operation span's `levee.client`, where the audit keeps writes alone.
 - **Queued work:** none. A staff delegate's enqueue or process start is refused (`staff.connection_queued`), and so is

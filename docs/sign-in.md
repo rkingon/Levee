@@ -2495,20 +2495,13 @@ member, the top role's to invite an owner).
   held as each token is used, on the Host, a stream's recheck and its code's and refresh token's redemption alike, to the
   platform's grant it was issued under (revoked, it ends it, whichever grant matches the staff since) and to the
   connection, revoked on Connected apps (listed "as staff") or by the grant, or past its deadline as the app sets it now;
-  an access token, to the duration the connection holds now, counted from its issue. The record is made of the credential
-  the Host's own validation of the token kept with the request, before any claims transformation of the Host's (its
-  subject, client and words), never of claims, and staff's own record alike. It's kept by the token itself, which the
-  result it was validated into carries (the token its properties keep), for that request alone and while it runs: Levee's
-  entry points (`/ops`, an API's routes, MCP, a consent) run the app's mapping on the result they map, which makes the
-  record of that result's credential whatever the transformation made of its claims, changed in place, copied or replaced,
-  and whatever the Host made of the result, cloned (`AuthenticateResult.Clone()`) and set as the request's. A user the Host
-  sets since in the result's place (`http.User = ...`, a session it read) is that user's own claims' caller, never the
-  token's; so is a principal of another scheme on the same request (a consent's route reading the session's cookie by its
-  own scheme). A result an authorization policy merges of several schemes' is read of each scheme's own answer, a scheme
-  that forwards (Levee.Identity's, to OpenIddict's) followed: of one, its credential; of several that succeeded, no one,
-  whatever identities each left. A request's credentials set on another request, or kept past their own, hold nothing;
-  work the app's mapping starts and leaves running maps no one's credential once it returns; and claims naming staff or
-  a staff delegate that no such validation took are no one. A stream holds the credential it opened with, asked again as
+  an access token, to the duration the connection holds now, counted from its issue. The record is made of the token as
+  the Host's validation answered it, before any claims transformation of the Host's (its subject, client and words), never
+  of claims, and staff's own record alike: Levee's entry points (`/ops`, an API's routes, MCP, a consent) map the credential
+  their endpoint's authentication actually used, the app's mapping handed a view whose user is that token's claims alone.
+  A result Levee didn't see answered (one the Host copies, clones or builds, a user it sets in the token's place, a policy
+  merging it with another scheme's success) maps no one, answered 401; claims naming staff or a staff delegate that no such
+  validation took are no one ([the decision](decisions/levee-reads-what-its-own-schemes-answered.md)). A stream holds the credential it opened with, asked again as
   it runs. An MCP call through it the Host can't read whole for its tool, a body over 1 MiB, is answered 413 rather than
   passed on unread. No other server is told of it at introspection. The audit names
   the staff member, as an operator, and the client; a read through it is observed with the client too, the operation's
