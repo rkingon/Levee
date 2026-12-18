@@ -121,7 +121,7 @@ public sealed partial class IdentityHostTests
                     var mcp = app.MapMcp("/mcp").LeveeResource("Example tenant", "integration", "keys");
                     if (staffAccess is not null)
                     {
-                        mcp.LeveeStaffAccess(staffAccess);
+                        mcp.LeveeStaffAccessAhead(staffAccess);
                     }
                     app.MapPost("/other", () => "other").LeveeResource("Elsewhere", "integration");
                     app.MapPost("/guarded", () => "guarded").RequireAuthorization().LeveeResource("Guarded", "integration");

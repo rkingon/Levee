@@ -257,7 +257,7 @@ resolves for one isn't the module's.
 
 **The platform's staff's alone.** A module's operation is refused `access.staff_only` to any caller that isn't staff, before
 the app's access policy is asked, however it grants: staff are the record the Host's sign-in mapping makes for them
-(`[SignedIn(Caller.Staff)]`, or a staff delegate consented through a third-party client), never a principal that says it's an
+(`[SignedIn(Caller.Staff)]`; a staff delegate consented through a third-party client from 0.18.1), never a principal that says it's an
 operator (`SubjectKind.Operator`), nor the system, its jobs or the platform's client. Staff are granted it as a module's
 grants grant (`request.ModuleGranted`), so the app's policy still decides, refusing it in an arm above its
 `_ when request.ModuleGranted => null`. The app opens one to other callers where it composes, and its policy then decides

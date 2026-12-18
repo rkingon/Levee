@@ -327,7 +327,7 @@ start until the database holds it at its package's version, naming the fix. In o
      and `ListAsync` at a `CredentialTarget`), each defaulting to a throw with its Fix, so an app's own implementation
      compiles; implement them where they're called.
    - **A founding is held to its caller's words:** `IMemberships.FoundParentAsync` fails `access.beyond_issuer` where the
-     caller's credential (a back office's client, an API key, a staff connection) doesn't hold every word the top role
+     caller's credential (a back office's client, an API key) doesn't hold every word the top role
      grants, or is bound to a scope key. A back office that founds organizations is issued the top role's words, or founds
      as staff signed in.
 
@@ -350,10 +350,9 @@ start until the database holds it at its package's version, naming the fix. In o
      job, and replaying a vendor's delivery, a webhook or a drain's rejected event. Founding an organization and inviting
      a member run as sent. Issuing a key or a client answers a receipt: the staff person takes its secret on the Host's
      credentials page, never through the call.
-   - **Staff through any MCP client:** `o.ThirdPartyClients(t => t.Staff())`, `.LeveeStaffAccess(words)` beside a
-     resource's mark, and a `[SignedIn(Caller.StaffDelegate)]` record (LEVEE180 and LEVEE044 name its shape), in a deploy
-     after every Host that validates or introspects Levee's tokens, and every queue worker, runs 0.18: an earlier Host
-     doesn't hold a staff delegate's token to its connection
+   - **Staff through any MCP client arrives in 0.18.1:** in 0.18.0 a Host composing `t.Staff()` or `.LeveeStaffAccess(...)`
+     doesn't start, told to take it out; staff work through their own sign-in at the Host, where the administration, the
+     Approvals page and the Credentials page are theirs
      ([Staff through any MCP client](sign-in.md#staff-through-any-mcp-client)).
    - **A subscription resumed where its reader was** (`IResumableSubscriptionHandler`,
      [Resuming a stream](subscriptions.md#resuming-a-stream)): its positions are sealed under Data Protection, so the

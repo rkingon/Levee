@@ -7,11 +7,10 @@ bump: major
   `levee.invitations.invite` with `o.Invitations(i => i.Deliver(...))` alone no longer starts, and an organization's
   invitation made by any write is refused rather than made and never sent: declare its email apart,
   `i.Deliver(...).DeliverToParents(invite => new <YourSendOrganizationInvitation>(...))`.
-- **Staff founding an organization through a client they connect** need the resource to offer them every word the top
-  role grants: `.LeveeStaffAccess("levee.directory.read", "levee.directory.write", "owner", "member")`, each word described
-  (`[assembly: AccessWord(...)]`); without them `levee.orgs.found` answers `access.beyond_issuer`. Inviting needs the words
-  of the role invited, not the top role's: a connection holding `member`'s words invites a member, and only one holding
-  the top role's invites an owner (`levee.invitations.invite` answers `access.beyond_issuer` otherwise).
+- **A caller founding an organization holds every word the top role grants:** without them `levee.orgs.found` answers
+  `access.beyond_issuer`. Inviting needs the words of the role invited, not the top role's: a caller holding `member`'s
+  words invites a member, and only one holding the top role's invites an owner (`levee.invitations.invite` answers
+  `access.beyond_issuer` otherwise).
 
 ## Levee
 - **A member's write at its parent's level refused by a row's policy** (a project moved to another organization, a row
@@ -33,8 +32,7 @@ bump: major
   as the old was, never by keeping the old, which no build accepts.
 
 ## Docs
-- Admin and sign-in say what a staff connection offers to found an organization and invite to one, and that an
-  organization's invitation is delivered through `DeliverToParents`; the Examples declare both and offer staff the top
-  role's words.
+- Admin says what founding an organization and inviting to one need, and that an organization's invitation is
+  delivered through `DeliverToParents`; the Examples declare it.
 - Deploying's upgrade to 0.18.0 says exactly what a 0.17.0 Host does on a moved database, and the consent's refusal page
   the start requires.

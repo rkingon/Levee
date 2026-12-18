@@ -1,13 +1,23 @@
 ---
-status: built
+status: open
 release: next
 from: the maintainer
 ---
 
 # Staff through any MCP client
 
-Built: the platform's staff connect any third-party client a member could (`o.ThirdPartyClients(t => t.Staff(...))`), for
-the words a resource offers staff (`.LeveeStaffAccess(words)` beside its mark), as a staff delegate: `Caller.StaffDelegate`,
+Open, arriving in 0.18.1: in 0.18.0 a Host composing `t.Staff()` or `.LeveeStaffAccess(...)` doesn't start, told to take it
+out and keep staff on their own sign-in at the Host, where Levee's administration, the Approvals page and the Credentials
+page are theirs. **Why held back:** 0.18.0's correctness reviews found the binding of a staff delegate's validated
+credential to the authentication result Levee maps not yet sound across every Host customization (results a Host copies
+or replaces, policies merging several schemes, a pipeline that reads another scheme's answer meanwhile), and the holds
+an approval's spend takes not yet held through every write they authorize; the connector continues on
+`staff-connector/0.18.1`, with [the Host's authentication pipeline trusted](the-hosts-authentication-pipeline-is-trusted.md)
+as its boundary. The design below is what 0.18.1 ships.
+
+The design: the platform's staff connect any third-party client a member could
+(`o.ThirdPartyClients(t => t.Staff(...))`), for the words a resource offers staff (`.LeveeStaffAccess(words)` beside its
+mark), as a staff delegate: `Caller.StaffDelegate`,
 the app's `[SignedIn(Caller.StaffDelegate)] (string Subject, string Client, IReadOnlySet<string> Access)` record, an
 `IStaffDelegatePrincipal` with no membership and no scope, recorded as an operator. The app's decision admits it as
 `SignInAs.Staff`, and only under the platform's grant (`o.Staff()`): staff from a table of the app's own connect nothing.

@@ -21,7 +21,7 @@ bump: major
 - **Staff administer organizations, their members and credentials through Levee's own operations**
   ([admin](docs/admin.md), [decision](docs/decisions/staff-administer-organizations-and-credentials-through-levees-own-operations.md)):
   `levee.orgs.*` and `levee.members.*` (Levee.Organizations), `levee.invitations.*` (Levee.Invitations), `levee.keys.*` and
-  `levee.clients.*` (Levee.ApiAccess), the staff's alone, from the Host or an AI's client they connect, a read's word
+  `levee.clients.*` (Levee.ApiAccess), the staff's alone, from the Host, a read's word
   (`levee.<set>.read`) apart from a write's; grants and revocations approved call by call.
 - **The membership directory:** `IMemberships.ParentsAsync(after, limit)` lists every organization with a member, a project
   under it or a pending invitation, a page at a time by key, from a platform operation.
