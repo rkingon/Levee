@@ -86,10 +86,22 @@ internal sealed class PostgresCredentialReceipts(DbContext db, CurrentOperation 
         {
             return Error.Forbidden(LeveeErrors.AccessNotGranted, "The staff connection isn't bound to the consent its token carried.");
         }
+        // Asked through a staff connection: its consent and grant held to the call's commit, so a revocation commits before (nothing
+        // issued) or after the receipt is, never between.
+        var connection = delegated is null ? null : services.GetService<IStaffStanding>();
+        if (delegated is not null && (connection is null || !await connection.HoldsAsync(context.Principal.Subject, delegated, ct)))
+        {
+            return Ended(context.Descriptor.Name);
+        }
         var row = await db.Database.SqlQuery<IssuedRow>(FormattableStringFactory.Create(
             $"select o_id as \"Id\", o_parent as \"Parent\", o_redeem_by as \"RedeemBy\" from {Schema}.levee_credential_receipt_issue({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}, {{8}}, {{9}}, {{10}}, {{11}}, {{12}})",
             context.NewId(), request, KindText(kind), target.ScopeKey, target.Holder, target.Parent, issuable.Value, expiresAt?.ToUniversalTime(), delegated?.Client,
             delegated?.Consent, delegated?.Grant, delegated?.Resource, Window)).SingleAsync(ct);
+        // Its clock read again once issued: the issue may have waited on another of the same request past the connection's deadline.
+        if (delegated is not null && !connection!.Still(context.Principal.Subject, delegated))
+        {
+            return context.RefuseOwn(Ended(context.Descriptor.Name));
+        }
         return new CredentialReceipt(row.Id, kind, row.Parent is { } parent ? CredentialTarget.AtParent(parent) : target, issuable.Value, expiresAt, row.RedeemBy) { Client = delegated?.Client };
     }
 
@@ -123,8 +135,10 @@ internal sealed class PostgresCredentialReceipts(DbContext db, CurrentOperation 
             return unavailable;
         }
         // Asked through a staff connection: the consent it was asked under, and the staff grant behind it, still hold now.
-        if (row.Consent is not null && (services.GetService<IStaffStanding>() is not { } standing || row.Grant is not { } grant || row.Resource is null || row.Client is null
-            || !await standing.HoldsAsync(context.Principal.Subject, new StaffConsent(row.Consent, grant, row.Resource, row.Client), ct)))
+        var asked = row.Consent is not null && row.Grant is { } grant && row.Resource is not null && row.Client is not null
+            ? new StaffConsent(row.Consent, grant, row.Resource, row.Client) : null;
+        var standing = row.Consent is null ? null : services.GetService<IStaffStanding>();
+        if (row.Consent is not null && (standing is null || asked is null || !await standing.HoldsAsync(context.Principal.Subject, asked, ct)))
         {
             return unavailable;
         }
@@ -139,7 +153,12 @@ internal sealed class PostgresCredentialReceipts(DbContext db, CurrentOperation 
         var (lead, publicId, secret, hash) = Minted(kind);
         var redeemed = await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
             $"select {Schema}.levee_credential_receipt_redeem({{0}}, {{1}}, {{2}}, {{3}}, {{4}}) as \"Value\"", receipt, id, lead, publicId, hash)).SingleAsync(ct);
-        return redeemed ? new RedeemedCredential(kind, id, publicId, secret) : unavailable;
+        if (!redeemed)
+        {
+            return unavailable;
+        }
+        // Its clock read again once minted: the mint may have waited on its lead past the connection's deadline.
+        return asked is not null && !standing!.Still(context.Principal.Subject, asked) ? context.RefuseOwn(unavailable) : new RedeemedCredential(kind, id, publicId, secret);
     }
 
     public async Task<bool> CancelAsync(Guid receipt, CancellationToken ct)
@@ -185,6 +204,10 @@ internal sealed class PostgresCredentialReceipts(DbContext db, CurrentOperation 
         }
         return context;
     }
+
+    // As a revoked credential is answered.
+    private static Error Ended(string operation) =>
+        Error.Unauthenticated($"{operation} was sent through a staff connection that no longer holds (its consent or the grant behind it was revoked, or it ended): no receipt was taken.");
 
     private static string KindText(ReceiptKind kind) => kind == ReceiptKind.ApiKey ? "key" : "client";
 

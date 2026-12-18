@@ -21,25 +21,34 @@ internal sealed class StaffApprovals(IServiceProvider services, StaffApprovalUni
         // A client staff connected spends one only while the connection it was asked through holds, however it's sent: its consent
         // and its grant held until the call's write commits, as a credential's receipt is redeemed. One that no longer holds is
         // answered as its revoked credential is, and nothing is kept for anyone to approve.
-        if (StaffDelegation.Of(asked.Principal) is { } connection
-            && (services.GetService<IStaffStanding>() is not { } standing || !await standing.HoldsAsync(asked.Principal.Subject, connection, ct)))
+        var connection = StaffDelegation.Of(asked.Principal);
+        var standing = connection is null ? null : services.GetService<IStaffStanding>();
+        if (connection is not null && (standing is null || !await standing.HoldsAsync(asked.Principal.Subject, connection, ct)))
         {
             return ApprovalSpend.CallerEnded;
         }
         return await approvals.SpendAsync(call, ct) ? ApprovalSpend.Spent : ApprovalSpend.Unapproved;
     }
 
+    public bool Stands(ApprovalAsked asked) =>
+        StaffDelegation.Of(asked.Principal) is not { } connection
+        || services.GetService<IStaffStanding>() is { } standing && standing.Still(asked.Principal.Subject, connection);
+
     public async Task<ApprovalPending> PendingAsync(ApprovalAsked asked, CancellationToken ct)
     {
-        // Ended since its spend was tried: nothing kept for a connection no one can call through again.
-        if (StaffDelegation.Of(asked.Principal) is { } connection
-            && (services.GetService<StaffStanding>() is not { } standing || !await standing.StandsAsync(asked.Principal.Subject, connection, issued: null, ct)))
+        if (Call(asked, Guid.CreateVersion7(time.GetUtcNow())) is not { } call || services.GetService<IStaffApprovals>() is null || !served.Kept)
         {
-            return new ApprovalPending.CallerEnded();
+            return new ApprovalPending.NoApprover();
         }
-        return Call(asked, Guid.CreateVersion7(time.GetUtcNow())) is { } call && services.GetService<IStaffApprovals>() is not null
-            && await served.ServesAsync(call.Subject, ct)
-            ? new ApprovalPending.Kept((await unit.AskAsync(call, ct)).ToString("N"))
+        // Through a connection: kept under its holds, or nothing kept for a connection no one can call through again.
+        if (StaffDelegation.Of(asked.Principal) is { } connection)
+        {
+            return await unit.KeepAsync(call, connection, asked.SentBy, ct) is { } kept
+                ? new ApprovalPending.Kept(kept.ToString("N")) : new ApprovalPending.CallerEnded();
+        }
+        // Sent from inside a call, matched as it signed in, never anew: matching may wait on a grant its sender holds.
+        return (asked.SentBy is not null || await served.ServesAsync(call.Subject, ct)) && await unit.AskAsync(call, nowait: asked.SentBy is not null, ct) is { } receipt
+            ? new ApprovalPending.Kept(receipt.ToString("N"))
             : new ApprovalPending.NoApprover();
     }
 
@@ -61,14 +70,58 @@ internal sealed class StaffApprovals(IServiceProvider services, StaffApprovalUni
         scope.Key is { } key ? "scope:" + key : scope.Parent is { } parent ? "parent:" + parent : scope.Unscoped ? "unscoped" : "platform";
 }
 
-/// <summary>Levee's staff unit's approvals: each asked for, listed and approved in a platform unit of its own as the system subject that matches staff.</summary>
+/// <summary>
+/// Levee's staff unit's approvals: each asked for, listed and approved in a platform unit of its own as the system subject that
+/// matches staff. A call is kept with what its caller stands on held to the unit's commit (<see cref="StaffStanding"/>), the
+/// unit opened first, as a call's is.
+/// </summary>
 internal sealed class StaffApprovalUnit(Dispatcher dispatcher)
 {
     private static readonly SystemPrincipal Matcher = new(StaffText.Matcher);
 
-    public Task<Guid> AskAsync(StaffApproval asked, CancellationToken ct) =>
-        dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Matcher, "an approval's asking",
-            (unit, token) => unit.GetRequiredService<IStaffApprovals>().AskAsync(asked, token), ct);
+    /// <summary>
+    /// A session's call kept while one live grant of its staff member's is held; null where none is live. Taken without waiting
+    /// on a lock where <paramref name="nowait"/> (asked from a call another sent).
+    /// </summary>
+    public async Task<Guid?> AskAsync(StaffApproval asked, bool nowait, CancellationToken ct)
+    {
+        try
+        {
+            return await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Matcher, "an approval's asking", (unit, token) => Locked(unit, nowait, async () =>
+            {
+                var approvals = unit.GetRequiredService<IStaffApprovals>();
+                return await approvals.HeldAsync(asked.Subject, token) ? await approvals.AskAsync(asked, token) : throw new NotKept();
+            }, token), ct);
+        }
+        catch (NotKept)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// A connection's call kept while its consent and grant are held, before its deadline once both are held and it's kept, for
+    /// the call <paramref name="sender"/> sent (null for none; otherwise its grant and key taken without waiting); null, nothing
+    /// kept, where it no longer holds.
+    /// </summary>
+    public async Task<Guid?> KeepAsync(StaffApproval asked, StaffConsent connection, OperationContext? sender, CancellationToken ct)
+    {
+        try
+        {
+            return await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Matcher, "an approval's asking", async (unit, token) =>
+            {
+                var standing = unit.GetRequiredService<StaffStanding>();
+                return await standing.ConsentHeldAsync(asked.Subject, connection, sender, token)
+                    && await Locked(unit, sender is not null, () => unit.GetRequiredService<IStaffApprovals>().AskAsync(asked, token), token) is { } kept
+                    && standing.Still(asked.Subject, connection)
+                    ? kept : throw new NotKept();
+            }, ct);
+        }
+        catch (NotKept)
+        {
+            return null;
+        }
+    }
 
     public Task<IReadOnlyList<StaffApproval>> PendingAsync(string subject, CancellationToken ct) =>
         dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true), Matcher, "approvals waiting",
@@ -77,4 +130,10 @@ internal sealed class StaffApprovalUnit(Dispatcher dispatcher)
     public Task<bool> ApproveAsync(Guid id, string subject, CancellationToken ct) =>
         dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Matcher, "an approval",
             (unit, token) => unit.GetRequiredService<IStaffApprovals>().ApproveAsync(id, subject, token), ct);
+
+    private static Task<T> Locked<T>(IServiceProvider unit, bool nowait, Func<Task<T>> run, CancellationToken ct) =>
+        nowait ? StaffLocks.NoWaitAsync(unit.GetRequiredService<IAmbientTransaction>(), run, ct) : run();
+
+    // Thrown out of the unit so it rolls back: nothing kept.
+    private sealed class NotKept() : Exception("Nothing kept.");
 }

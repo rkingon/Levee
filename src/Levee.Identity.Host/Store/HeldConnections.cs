@@ -49,6 +49,39 @@ internal sealed class HeldConnections
         return new Admission(_admitted);
     }
 
+    /// <summary>
+    /// Admitted within <paramref name="within"/>, or refused <see cref="LeveeErrors.StoreUnavailable"/>: what holds an admission
+    /// for a call may wait on the very call that waits here.
+    /// </summary>
+    public async Task<IAsyncDisposable> AdmitWithinAsync(TimeSpan within, CancellationToken ct)
+    {
+        if (_admitted is null)
+        {
+            return Admission.None;
+        }
+        Interlocked.Increment(ref _waiting);
+        try
+        {
+            return await _admitted.WaitAsync(within, ct) ? new Admission(_admitted)
+                : throw new OperationRefusedException(Error.Unavailable(LeveeErrors.StoreUnavailable,
+                    "Every identity connection a call may hold was held, by calls in flight, for as long as it waited: nothing was done; try again."));
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _waiting);
+        }
+    }
+
+    /// <summary>
+    /// Admitted now, or refused <see cref="LeveeErrors.StoreUnavailable"/> at once: for a call sent from inside calls holding
+    /// admissions, which can't give one back while it waits.
+    /// </summary>
+    public IAsyncDisposable AdmitNow() =>
+        _admitted is null ? Admission.None
+            : _admitted.Wait(0) ? new Admission(_admitted)
+            : throw new OperationRefusedException(Error.Unavailable(LeveeErrors.StoreUnavailable,
+                "Every identity connection a call may hold is held, some by the calls that sent this one, which can't give one back while it waits: nothing was done; try again."));
+
     private sealed class Admission(SemaphoreSlim? admitted) : IAsyncDisposable
     {
         public static Admission None { get; } = new(null);

@@ -168,6 +168,24 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
     }
 
     /// <summary>
+    /// A consent revoked from inside a call (<see cref="ThirdPartyStore.RevokeWithinAsync"/>), and every token issued under it:
+    /// null where a call in flight holds it, nothing revoked.
+    /// </summary>
+    public async Task<bool?> RevokeWithinAsync(string id, bool now, CancellationToken ct)
+    {
+        if (await store.RevokeWithinAsync(id, now, ct) is not { } revoked)
+        {
+            return null;
+        }
+        if (!revoked && await store.ValidAsync(id, ct))
+        {
+            throw new InvalidOperationException($"The consent {id} couldn't be revoked; it still holds.");
+        }
+        await tokens.RevokeByAuthorizationIdAsync(id, ct);
+        return true;
+    }
+
+    /// <summary>
     /// A delegate's code or refresh token, redeemed: honored while its consent is, its member still a member of its partition,
     /// and the token asked for its own resource; a refresh asking for fewer words is issued only those.
     /// </summary>

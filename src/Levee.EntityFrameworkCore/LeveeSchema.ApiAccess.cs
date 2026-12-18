@@ -13,9 +13,10 @@ internal sealed class ApiAccessSchema : ModuleSchema
 
     /// <summary>
     /// The module's schema's version, as its package declares it: raised whenever its install makes something new. 3 names a
-    /// credential's target from the platform, and keeps a receipt for one.
+    /// credential's target from the platform, and keeps a receipt for one; 4 redeems one holding its lead before its lifetimes
+    /// are judged.
     /// </summary>
-    public const int Version = 3;
+    public const int Version = 4;
 
     /// <summary>What raises a request asked again for another credential, classified as <see cref="LeveeErrors.IdempotencyMismatch"/>.</summary>
     public const string ReceiptMismatchState = "LV010";

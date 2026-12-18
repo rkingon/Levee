@@ -1010,9 +1010,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 observed.ReadCache(hit: false);
             }
             // In its unit, so the approval is spent with its write alone.
+            ApprovalAsked? approved = null;
             if (descriptor.Destructive)
             {
-                var (spend, asked) = await Approvals.ConsumedAsync(services.ServiceProvider, descriptor, operation, principal, scope, ct);
+                var (spend, asked) = await Approvals.ConsumedAsync(services.ServiceProvider, descriptor, operation, principal, scope, context.SentBy, ct);
                 if (spend == ApprovalSpend.CallerEnded)
                 {
                     return Approvals.Ended(descriptor.Name);
@@ -1022,6 +1023,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                     turn.Unapproved = asked;
                     return Error.Forbidden(LeveeErrors.ApprovalRequired, $"{descriptor.Name} needs a person's approval of this very call.");
                 }
+                approved = asked;
             }
             var seal = step?.Step.Run.Seal ?? child?.Seal;
             // A step's write is answered again to its rerun, so a secret it answers is kept only as its steps' results are: sealed.
@@ -1091,6 +1093,12 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             if (descriptor.Idempotency == Idempotency.Conflicts && !scope.ReadOnly)
             {
                 unit.HoldConflicts(descriptor.Name, context.Minted);
+            }
+            // Read again as its handler starts: what it waited on since its approval was spent (its quota, its versions) may have
+            // outlasted what its caller came through; the spend rolls back with the unit.
+            if (approved is not null && services.ServiceProvider.GetService<IApprovals>() is { } approvals && !approvals.Stands(approved))
+            {
+                return Approvals.Ended(descriptor.Name);
             }
             var handle = descriptor.HandlerOf(services.ServiceProvider);
             observed.Ran();

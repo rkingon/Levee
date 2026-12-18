@@ -14,7 +14,7 @@ internal sealed class IdentityModuleSchema : ModuleSchema
     public const string Name = "identity";
 
     /// <summary>The module's schema's version: raised whenever its install makes something an earlier one didn't.</summary>
-    public const int Version = 2;
+    public const int Version = 3;
 
     /// <summary>The platform's grants of staff standing (<see cref="IStaff"/>), each an address or a domain.</summary>
     internal const string StaffTable = "levee_staff";
@@ -38,7 +38,7 @@ internal sealed class IdentityModuleSchema : ModuleSchema
     [
         $"{schema}.levee_staff_approval_ask(uuid, text, text, text, uuid, text, text, text, jsonb)", $"{schema}.levee_staff_approval_pending(text)",
         $"{schema}.levee_staff_approval_approve(uuid, text)", $"{schema}.levee_staff_approval_spend(text, text, text, uuid, text, text, text, jsonb)",
-        $"{schema}.levee_staff_hold(uuid, text)",
+        $"{schema}.levee_staff_hold(uuid, text)", $"{schema}.levee_staff_approval_held(text)",
     ];
 
     /// <summary>
@@ -78,16 +78,23 @@ internal sealed class IdentityModuleSchema : ModuleSchema
                 if not {{schema}}.levee_staff_reader() then
                   raise exception 'Approvals are asked for by Levee''s staff unit' using errcode = '42501';
                 end if;
+                -- Asked through a connection: its grant held from here to the commit, so a revocation commits before (nothing kept)
+                -- or after the call is kept, never between. A connection's ask alone names one.
+                if p_grant is not null and not {{schema}}.levee_staff_held(p_grant, p_subject) then
+                  return null;
+                end if;
                 perform pg_advisory_xact_lock(hashtextextended('levee_staff_approval:' || p_subject || ':' || p_operation || ':' || p_hash, 0));
-                delete from {{schema}}.{{ApprovalTable}} a where a.asked_at < now() - interval '1 day';
+                -- Rows another ask is sweeping are left to it: an ask never waits on another's.
+                delete from {{schema}}.{{ApprovalTable}} a where a.id in
+                  (select o.id from {{schema}}.{{ApprovalTable}} o where o.asked_at < clock_timestamp() - interval '1 day' for update skip locked);
                 select a.id into v_id from {{schema}}.{{ApprovalTable}} a
                   where a.subject = p_subject and a.client is not distinct from p_client and a.consent is not distinct from p_consent
                     and a.grant_id is not distinct from p_grant and a.operation = p_operation and a.scope = p_scope and a.hash = p_hash and a.input = p_input
-                    and a.approved_at is null and a.spent_at is null and a.asked_at > now() - interval '{{(int)ApprovalLifetime.TotalMinutes}} minutes'
+                    and a.approved_at is null and a.spent_at is null and a.asked_at > clock_timestamp() - interval '{{(int)ApprovalLifetime.TotalMinutes}} minutes'
                   order by a.asked_at desc limit 1;
                 if v_id is null then
-                  insert into {{schema}}.{{ApprovalTable}} (id, subject, client, consent, grant_id, operation, scope, hash, input)
-                    values (p_id, p_subject, p_client, p_consent, p_grant, p_operation, p_scope, p_hash, p_input);
+                  insert into {{schema}}.{{ApprovalTable}} (id, subject, client, consent, grant_id, operation, scope, hash, input, asked_at)
+                    values (p_id, p_subject, p_client, p_consent, p_grant, p_operation, p_scope, p_hash, p_input, clock_timestamp());
                   v_id := p_id;
                 end if;
                 return v_id;
@@ -128,9 +135,29 @@ internal sealed class IdentityModuleSchema : ModuleSchema
                 return found;
               end $$;
             -- A staff member's live grant (p_grant, where a connection names the one it was granted under; any of theirs otherwise),
-            -- held for share by their own call to its commit: a revocation commits before the call reads it, which then finds none,
-            -- or after the call's write, never between. What every call spending under staff standing (an approval, a credential's
-            -- receipt) holds the grant by.
+            -- held for share to its transaction's end: a revocation commits before this reads it, which then finds none, or after
+            -- the transaction's write, never between. Its wait is at most 5s (or the transaction's own lock_timeout where shorter):
+            -- a holder may hold a consent on another connection meanwhile, which a revocation holding the grant could be waiting
+            -- on, where Postgres sees no cycle.
+            create or replace function {{schema}}.levee_staff_held(p_grant uuid, p_subject text) returns boolean
+              language plpgsql volatile
+              set search_path = {{schema}}, pg_temp
+              as $$
+              declare v_wait text := current_setting('lock_timeout');
+              declare v_held boolean;
+              begin
+                if v_wait::interval = interval '0' or v_wait::interval > interval '5 seconds' then
+                  perform set_config('lock_timeout', '5s', true);
+                end if;
+                perform 1 from {{schema}}.{{StaffTable}} s where s.revoked_at is null and (p_grant is null or s.id = p_grant)
+                  and (s.subject = p_subject or exists (select from {{schema}}.{{StaffLinkTable}} l where l.staff = s.id and l.subject = p_subject))
+                  for share of s;
+                v_held := found;
+                perform set_config('lock_timeout', v_wait, true);
+                return v_held;
+              end $$;
+            -- What every call spending under staff standing (an approval, a credential's receipt) holds the grant by, as its own
+            -- caller.
             create or replace function {{schema}}.levee_staff_hold(p_grant uuid, p_subject text) returns boolean
               language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
@@ -139,10 +166,19 @@ internal sealed class IdentityModuleSchema : ModuleSchema
                 if coalesce(current_setting('levee.subject', true), '') is distinct from p_subject then
                   raise exception 'A staff grant is held by its staff member''s own call' using errcode = '42501';
                 end if;
-                perform 1 from {{schema}}.{{StaffTable}} s where s.revoked_at is null and (p_grant is null or s.id = p_grant)
-                  and (s.subject = p_subject or exists (select from {{schema}}.{{StaffLinkTable}} l where l.staff = s.id and l.subject = p_subject))
-                  for share of s;
-                return found;
+                return {{schema}}.levee_staff_held(p_grant, p_subject);
+              end $$;
+            -- A staff member's session asking: one live grant of theirs held, by Levee's staff unit, to the ask's commit, so a
+            -- revocation commits before (nothing kept) or after the call is kept, never between (3).
+            create or replace function {{schema}}.levee_staff_approval_held(p_subject text) returns boolean
+              language plpgsql volatile security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                if not {{schema}}.levee_staff_reader() then
+                  raise exception 'Approvals are asked for by Levee''s staff unit' using errcode = '42501';
+                end if;
+                return {{schema}}.levee_staff_held(null, p_subject);
               end $$;
             -- Spent by the call as its own caller, in its own transaction: the transaction's subject must be the one it was asked of,
             -- the input the very one (as written, numbers by their exact value), and the staff member's grant held (levee_staff_hold).
@@ -176,6 +212,8 @@ internal sealed class IdentityModuleSchema : ModuleSchema
             revoke all on function {{schema}}.levee_staff_approval_approve(uuid, text) from public;
             revoke all on function {{schema}}.levee_staff_approval_spend(text, text, text, uuid, text, text, text, jsonb) from public;
             revoke all on function {{schema}}.levee_staff_hold(uuid, text) from public;
+            revoke all on function {{schema}}.levee_staff_held(uuid, text) from public;
+            revoke all on function {{schema}}.levee_staff_approval_held(text) from public;
             do $levee$
             begin
               if to_regprocedure('{{schema}}.levee_runtime()') is not null then
@@ -187,7 +225,7 @@ internal sealed class IdentityModuleSchema : ModuleSchema
     /// <summary>The functions the runtime role reaches staff through.</summary>
     internal static string[] StaffFunctions(string schema) =>
     [
-        $"{schema}.levee_staff_grant(uuid, text, text)", $"{schema}.levee_staff_revoke(uuid)", $"{schema}.levee_staff_list()",
+        $"{schema}.levee_staff_grant(uuid, text, text)", $"{schema}.levee_staff_revoke(uuid)", $"{schema}.levee_staff_revoke_now(uuid)", $"{schema}.levee_staff_list()",
         $"{schema}.levee_staff_match(text, text[])", $"{schema}.levee_staff_live(uuid, text)",
     ];
 
@@ -262,6 +300,20 @@ internal sealed class IdentityModuleSchema : ModuleSchema
                 update {{schema}}.{{StaffTable}} s set revoked_at = now() where s.id = p_id and s.revoked_at is null;
                 return found;
               end $$;
+            -- As levee_staff_revoke, never waiting: null, nothing revoked, where a call in flight holds the grant (3).
+            create or replace function {{schema}}.levee_staff_revoke_now(p_id uuid) returns boolean language plpgsql volatile security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                perform {{schema}}.levee_staff_platform(true);
+                begin
+                  perform 1 from {{schema}}.{{StaffTable}} s where s.id = p_id and s.revoked_at is null for update nowait;
+                exception when lock_not_available then
+                  return null;
+                end;
+                update {{schema}}.{{StaffTable}} s set revoked_at = now() where s.id = p_id and s.revoked_at is null;
+                return found;
+              end $$;
             create or replace function {{schema}}.levee_staff_list()
               returns table (id uuid, address text, domain text, granted_by text, granted_at timestamptz, revoked_at timestamptz, subjects text[])
               language plpgsql stable security definer
@@ -316,6 +368,7 @@ internal sealed class IdentityModuleSchema : ModuleSchema
             revoke all on function {{schema}}.levee_staff_subjects(uuid, text) from public;
             revoke all on function {{schema}}.levee_staff_grant(uuid, text, text) from public;
             revoke all on function {{schema}}.levee_staff_revoke(uuid) from public;
+            revoke all on function {{schema}}.levee_staff_revoke_now(uuid) from public;
             revoke all on function {{schema}}.levee_staff_list() from public;
             revoke all on function {{schema}}.levee_staff_match(text, text[]) from public;
             revoke all on function {{schema}}.levee_staff_live(uuid, text) from public;

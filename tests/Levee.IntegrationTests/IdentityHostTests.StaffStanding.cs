@@ -1,0 +1,505 @@
+using System.Diagnostics;
+using Levee.EntityFrameworkCore;
+using Levee.Identity;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
+using Npgsql;
+
+namespace Levee.IntegrationTests;
+
+/// <summary>
+/// What a call spending under staff standing holds, and in which order, against revocations, the clock and the calls it sends:
+/// a call is kept for approval, spends an approval, or is refused, each with what it stands on held, its clock read after the
+/// last wait, and nothing it or a call it sends does waits without end on what another holds.
+/// </summary>
+public sealed partial class IdentityHostTests
+{
+    private static readonly IReadOnlySet<string> OpsWrite = new HashSet<string>(["ops.read", "ops.write"], StringComparer.Ordinal);
+
+    /// <summary>A client kim connected, as its token's delegate is made, bound to <paramref name="connection"/>.</summary>
+    private static StaffConnection Connected(string subject, StaffConsent connection)
+    {
+        var caller = new StaffConnection(subject, ClientId, OpsWrite);
+        StaffDelegation.Keep(caller, connection);
+        return caller;
+    }
+
+    /// <summary>A staff member connected through the example connector: their subject, grant and connection.</summary>
+    private async Task<(string Subject, Guid Grant, StaffConsent Connection)> StaffConnectedAsync(WebApplication app, HttpClient http, string email, string password)
+    {
+        var (subject, grant) = await StaffAsync(app, email, password);
+        await StaffConnectAsync(http, email, password, "ops.read ops.write", "ops.read", "ops.write");
+        return (subject, grant, await StaffConsentAsync(app, subject, grant));
+    }
+
+    /// <summary>The call refused for approval, approved as its staff member approves it on the page.</summary>
+    private static async Task ApprovedAsync<T>(WebApplication app, Database db, IOperation<T> call, Principal caller)
+    {
+        var refused = await app.Services.GetRequiredService<Dispatcher>().SendAsync(call, caller, Ct);
+        Assert.Equal(LeveeErrors.ApprovalRequired, refused.Error?.Code);
+        var receipt = System.Text.RegularExpressions.Regex.Match(refused.Error!.Message, "receipt is ([0-9a-f]{32})").Groups[1].Value;
+        Assert.Equal(1L, await OwnerScalarAsync(db, $"with a as (update levee_staff_approval set approved_at = now() where id = '{Guid.ParseExact(receipt, "N")}' returning 1) select count(*) from a"));
+    }
+
+    /// <summary>An owner's transaction, open until disposed, having run <paramref name="sql"/>: what it locks stays locked until then.</summary>
+    private static async Task<(NpgsqlConnection Connection, NpgsqlTransaction Transaction)> LockingAsync(Database db, string sql, params object[] values)
+    {
+        var connection = new NpgsqlConnection(db.Owner);
+        await connection.OpenAsync(Ct);
+        var transaction = await connection.BeginTransactionAsync(Ct);
+        await using var locking = new NpgsqlCommand(sql, connection, transaction);
+        foreach (var value in values)
+        {
+            locking.Parameters.Add(new() { Value = value });
+        }
+        await locking.ExecuteNonQueryAsync(Ct);
+        return (connection, transaction);
+    }
+
+    /// <summary>Until a statement whose text holds <paramref name="query"/> waits on a lock, or <paramref name="done"/> ends without waiting.</summary>
+    private static async Task LockWaitedAsync(string owner, string query, Task done)
+    {
+        await using var connection = new NpgsqlConnection(owner);
+        await connection.OpenAsync(Ct);
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+        while (!done.IsCompleted && DateTime.UtcNow < deadline)
+        {
+            await using var waiting = new NpgsqlCommand(
+                "select exists (select from pg_stat_activity where wait_event_type = 'Lock' and position($1 in query) > 0 and pid <> pg_backend_pid())", connection);
+            waiting.Parameters.Add(new() { Value = query });
+            if ((bool)(await waiting.ExecuteScalarAsync(Ct))!)
+            {
+                return;
+            }
+            await Task.Delay(50, Ct);
+        }
+        await Task.Delay(200, Ct);
+    }
+
+    private static Task<bool> RevokingConsentAsync(WebApplication app, string subject, StaffConsent connection) => Task.Run(async () =>
+    {
+        using var scope = app.Services.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<ConsentList>().RevokeAsync(subject, Guid.Parse(connection.Consent), Ct);
+    }, Ct);
+
+    /// <summary>
+    /// A destructive call through a connection is kept for approval with its consent and grant held until it's kept: a revocation
+    /// of either, sent as it's being kept, commits after it.
+    /// </summary>
+    [Fact]
+    public async Task A_call_kept_for_approval_holds_its_connection_until_kept_and_a_revocation_of_its_consent_or_grant_waits_for_it()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StaffConnectorsHostAsync(db);
+        using var http = Connector(app);
+        var (kim, grant, connection) = await StaffConnectedAsync(app, http, "kim.ops@example.test", "Correct-horse-301");
+        var dispatcher = app.Services.GetRequiredService<Dispatcher>();
+
+        // Every approval's write waits: the call is being kept, its holds taken.
+        var (owner, barrier) = await LockingAsync(db, "lock table levee_staff_approval in share mode");
+        var asking = dispatcher.SendAsync(new OpsForget(Guid.NewGuid().ToString("N")), Connected(kim, connection), Ct);
+        await LockWaitedAsync(db.Owner, "levee_staff_approval_ask", asking);
+        var consentRevoking = RevokingConsentAsync(app, kim, connection);
+        var grantRevoking = dispatcher.SendAsync(new RevokeStaff(grant), PlatformAdmin, Ct);
+        await AuthorizationWaitedAsync(db.Owner, consentRevoking);
+        await LockWaitedAsync(db.Owner, "levee_staff_revoke", grantRevoking);
+        var consentWaited = !consentRevoking.IsCompleted;
+        var grantWaited = !grantRevoking.IsCompleted;
+        await barrier.RollbackAsync(Ct);
+        await owner.DisposeAsync();
+        var asked = await asking;
+
+        Assert.True(consentWaited);
+        Assert.True(grantWaited);
+        Assert.Equal(LeveeErrors.ApprovalRequired, asked.Error?.Code);
+        Assert.Matches("receipt is [0-9a-f]{32}", asked.Error!.Message);
+        Assert.True(await consentRevoking);
+        Assert.True((await grantRevoking).Value);
+        Assert.Equal(1L, await OwnerScalarAsync(db, "select count(*) from levee_staff_approval"));
+    }
+
+    /// <summary>
+    /// A staff member's own session's destructive call is kept with one live grant of theirs held until it's kept: a revocation of
+    /// it commits after, or, committed first, keeps nothing.
+    /// </summary>
+    [Fact]
+    public async Task A_sessions_call_kept_for_approval_holds_its_grant_until_kept_and_one_revoked_first_is_kept_for_no_one()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StaffConnectorsHostAsync(db);
+        var (kim, grant) = await StaffAsync(app, "kim.ops@example.test", "Correct-horse-302");
+        var dispatcher = app.Services.GetRequiredService<Dispatcher>();
+
+        var (owner, barrier) = await LockingAsync(db, "lock table levee_staff_approval in share mode");
+        var asking = dispatcher.SendAsync(new OpsForget(Guid.NewGuid().ToString("N")), new StaffMember(kim, "session-1"), Ct);
+        await LockWaitedAsync(db.Owner, "levee_staff_approval_ask", asking);
+        var revoking = dispatcher.SendAsync(new RevokeStaff(grant), PlatformAdmin, Ct);
+        await LockWaitedAsync(db.Owner, "levee_staff_revoke", revoking);
+        var waited = !revoking.IsCompleted;
+        await barrier.RollbackAsync(Ct);
+        await owner.DisposeAsync();
+        var asked = await asking;
+        await revoking;
+        var afterRevocation = await dispatcher.SendAsync(new OpsForget(Guid.NewGuid().ToString("N")), new StaffMember(kim, "session-1"), Ct);
+
+        Assert.True(waited);
+        Assert.Matches("receipt is [0-9a-f]{32}", asked.Error!.Message);
+        Assert.Equal(LeveeErrors.ApprovalRequired, afterRevocation.Error?.Code);
+        Assert.DoesNotMatch("receipt is", afterRevocation.Error!.Message);
+        Assert.Equal(1L, await OwnerScalarAsync(db, "select count(*) from levee_staff_approval"));
+    }
+
+    /// <summary>The approvals Levee.Identity composes, its keeping of a refused call held at a gate the test opens.</summary>
+    private sealed class GatedApprovals(IApprovals inner, TaskCompletionSource entered, Task open) : IApprovals
+    {
+        public Task<ApprovalSpend> ConsumeAsync(ApprovalAsked asked, CancellationToken ct) => inner.ConsumeAsync(asked, ct);
+
+        public bool Stands(ApprovalAsked asked) => inner.Stands(asked);
+
+        public async Task<ApprovalPending> PendingAsync(ApprovalAsked asked, CancellationToken ct)
+        {
+            entered.TrySetResult();
+            await open;
+            return await inner.PendingAsync(asked, ct);
+        }
+    }
+
+    /// <summary>
+    /// A connection revoked once its call was refused for approval, before it's kept: answered as its revoked credential is, and
+    /// nothing kept for anyone to approve.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_connection_revoked_after_its_call_is_refused_and_before_it_is_kept_keeps_nothing(bool consent)
+    {
+        var db = await DatabaseAsync();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var open = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var app = await StaffConnectorsHostAsync(db, services: s =>
+            s.AddScoped<IApprovals>(p => new GatedApprovals(ActivatorUtilities.CreateInstance<StaffApprovals>(p), entered, open.Task)));
+        using var http = Connector(app);
+        var (kim, grant, connection) = await StaffConnectedAsync(app, http, "kim.ops@example.test", "Correct-horse-303");
+        var dispatcher = app.Services.GetRequiredService<Dispatcher>();
+
+        var asking = dispatcher.SendAsync(new OpsForget(Guid.NewGuid().ToString("N")), Connected(kim, connection), Ct);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        var revoked = consent ? await RevokingConsentAsync(app, kim, connection) : (await dispatcher.SendAsync(new RevokeStaff(grant), PlatformAdmin, Ct)).Value;
+        open.SetResult();
+        var asked = await asking;
+
+        Assert.True(revoked);
+        Assert.Equal(LeveeErrors.Unauthenticated, asked.Error?.Code);
+        Assert.Equal(0L, await OwnerScalarAsync(db, "select count(*) from levee_staff_approval"));
+    }
+
+    /// <summary>
+    /// A refused call whose keeping gives up on its consent's row, held by a revocation in flight past the bounded wait, is answered
+    /// as contention, typed, never as an internal error; nothing kept.
+    /// </summary>
+    [Fact]
+    public async Task A_call_whose_keeping_gives_up_on_a_revocation_in_flight_is_answered_as_contention()
+    {
+        var db = await DatabaseAsync();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var open = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var app = await StaffConnectorsHostAsync(db, services: s =>
+            s.AddScoped<IApprovals>(p => new GatedApprovals(ActivatorUtilities.CreateInstance<StaffApprovals>(p), entered, open.Task)));
+        using var http = Connector(app);
+        var (kim, _, connection) = await StaffConnectedAsync(app, http, "kim.ops@example.test", "Correct-horse-314");
+
+        var asking = app.Services.GetRequiredService<Dispatcher>().SendAsync(new OpsForget(Guid.NewGuid().ToString("N")), Connected(kim, connection), Ct);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        var (owner, revoking) = await LockingAsync(db, """select 1 from identity."OpenIddictAuthorizations" where "Id" = $1 for update""", connection.Consent);
+        open.SetResult();
+        var asked = await asking.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        await revoking.RollbackAsync(Ct);
+        await owner.DisposeAsync();
+
+        Assert.Equal(LeveeErrors.Contention, asked.Error?.Code);
+        Assert.Equal(0L, await OwnerScalarAsync(db, "select count(*) from levee_staff_approval"));
+    }
+
+    /// <summary>A connection whose deadline passes as its refused call waits to be kept keeps nothing: its clock is read once it's kept.</summary>
+    [Fact]
+    public async Task A_connection_whose_deadline_passes_while_its_call_waits_to_be_kept_keeps_nothing()
+    {
+        var db = await DatabaseAsync();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var app = await StaffConnectorsHostAsync(db, services: s => s.AddSingleton<TimeProvider>(clock));
+        using var http = Connector(app);
+        var (kim, _, connection) = await StaffConnectedAsync(app, http, "kim.ops@example.test", "Correct-horse-304");
+
+        var (owner, barrier) = await LockingAsync(db, "lock table levee_staff_approval in share mode");
+        var asking = app.Services.GetRequiredService<Dispatcher>().SendAsync(new OpsForget(Guid.NewGuid().ToString("N")), Connected(kim, connection), Ct);
+        await LockWaitedAsync(db.Owner, "levee_staff_approval_ask", asking);
+        clock.Advance(TimeSpan.FromDays(400));
+        await barrier.RollbackAsync(Ct);
+        await owner.DisposeAsync();
+        var asked = await asking;
+
+        Assert.Equal(LeveeErrors.Unauthenticated, asked.Error?.Code);
+        Assert.Equal(0L, await OwnerScalarAsync(db, "select count(*) from levee_staff_approval"));
+    }
+
+    /// <summary>
+    /// An approved call whose spend waits on its grant (a revocation in flight, rolled back) while its connection's deadline
+    /// passes runs nothing: its clock is read once the grant is held.
+    /// </summary>
+    [Fact]
+    public async Task A_connection_whose_deadline_passes_while_its_spend_waits_on_its_grant_runs_nothing()
+    {
+        var db = await DatabaseAsync();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var app = await StaffConnectorsHostAsync(db, services: s => s.AddSingleton<TimeProvider>(clock));
+        using var http = Connector(app);
+        var (kim, grant, connection) = await StaffConnectedAsync(app, http, "kim.ops@example.test", "Correct-horse-305");
+        var note = Guid.NewGuid().ToString("N");
+        await ApprovedAsync(app, db, new OpsForget(note), Connected(kim, connection));
+
+        var (owner, revoking) = await LockingAsync(db, "select 1 from levee_staff where id = $1 for update", grant);
+        var calling = app.Services.GetRequiredService<Dispatcher>().SendAsync(new OpsForget(note), Connected(kim, connection), Ct);
+        await LockWaitedAsync(db.Owner, "levee_staff_hold", calling);
+        clock.Advance(TimeSpan.FromDays(400));
+        await revoking.RollbackAsync(Ct);
+        await owner.DisposeAsync();
+        var called = await calling;
+
+        Assert.Equal(LeveeErrors.Unauthenticated, called.Error?.Code);
+        Assert.DoesNotContain(note, OpsForgetHandler.Ran);
+        Assert.Equal(1L, await OwnerScalarAsync(db, "select count(*) from levee_staff_approval where approved_at is not null and spent_at is null"));
+    }
+
+    /// <summary>
+    /// An approved call whose spend waits (on the approvals' table) past its connection's deadline, its holds taken before it,
+    /// runs nothing and keeps its approval: what it stands on is read again as its handler starts.
+    /// </summary>
+    [Fact]
+    public async Task A_connection_whose_deadline_passes_after_its_holds_and_before_its_handler_runs_nothing_and_keeps_its_approval()
+    {
+        var db = await DatabaseAsync();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var app = await StaffConnectorsHostAsync(db, services: s => s.AddSingleton<TimeProvider>(clock));
+        using var http = Connector(app);
+        var (kim, _, connection) = await StaffConnectedAsync(app, http, "kim.ops@example.test", "Correct-horse-306");
+        var note = Guid.NewGuid().ToString("N");
+        await ApprovedAsync(app, db, new OpsForget(note), Connected(kim, connection));
+
+        var (owner, barrier) = await LockingAsync(db, "lock table levee_staff_approval in exclusive mode");
+        var calling = app.Services.GetRequiredService<Dispatcher>().SendAsync(new OpsForget(note), Connected(kim, connection), Ct);
+        await LockWaitedAsync(db.Owner, "levee_staff_approval_spend", calling);
+        clock.Advance(TimeSpan.FromDays(400));
+        await barrier.RollbackAsync(Ct);
+        await owner.DisposeAsync();
+        var called = await calling;
+
+        Assert.Equal(LeveeErrors.Unauthenticated, called.Error?.Code);
+        Assert.DoesNotContain(note, OpsForgetHandler.Ran);
+        Assert.Equal(1L, await OwnerScalarAsync(db, "select count(*) from levee_staff_approval where approved_at is not null and spent_at is null"));
+    }
+
+    /// <summary>
+    /// A destructive call whose handler sends a call revoking the very grant it spends under: the sent call is refused at once, as
+    /// held, nothing revoked; the sender goes on and commits.
+    /// </summary>
+    [Fact]
+    public async Task A_call_sent_to_revoke_the_grant_its_sender_spends_under_is_refused_at_once_and_the_sender_commits()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StaffConnectorsHostAsync(db);
+        using var http = Connector(app);
+        var (kim, grant, connection) = await StaffConnectedAsync(app, http, "kim.ops@example.test", "Correct-horse-307");
+        await ApprovedAsync(app, db, new OpsDropGrant(grant), Connected(kim, connection));
+
+        var timer = Stopwatch.StartNew();
+        var called = await app.Services.GetRequiredService<Dispatcher>().SendAsync(new OpsDropGrant(grant), Connected(kim, connection), Ct)
+            .WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        timer.Stop();
+
+        Assert.True(called.IsSuccess, called.Error?.Message);
+        Assert.Equal(LeveeErrors.Conflict, called.Value);
+        Assert.True(timer.Elapsed < TimeSpan.FromSeconds(3), $"{timer.Elapsed}");
+        Assert.Equal(1L, await OwnerScalarAsync(db, $"select count(*) from levee_staff where id = '{grant}' and revoked_at is null"));
+        Assert.Equal(1L, await OwnerScalarAsync(db, "select count(*) from levee_staff_approval where spent_at is not null"));
+    }
+
+    /// <summary>
+    /// A destructive call whose handler sends the person's own revocation of the consent it spends under: refused at once, as
+    /// held, nothing revoked; the sender goes on and commits.
+    /// </summary>
+    [Fact]
+    public async Task A_call_sent_to_revoke_the_consent_its_sender_spends_under_is_refused_at_once_and_the_sender_commits()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StaffConnectorsHostAsync(db);
+        using var http = Connector(app);
+        var (kim, _, connection) = await StaffConnectedAsync(app, http, "kim.ops@example.test", "Correct-horse-308");
+        var consent = Guid.Parse(connection.Consent);
+        await ApprovedAsync(app, db, new OpsDropConsent(consent), Connected(kim, connection));
+
+        var timer = Stopwatch.StartNew();
+        var called = await app.Services.GetRequiredService<Dispatcher>().SendAsync(new OpsDropConsent(consent), Connected(kim, connection), Ct)
+            .WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        timer.Stop();
+
+        Assert.True(called.IsSuccess, called.Error?.Message);
+        Assert.Equal(LeveeErrors.Conflict, called.Value);
+        Assert.True(timer.Elapsed < TimeSpan.FromSeconds(3), $"{timer.Elapsed}");
+        Assert.Equal(true, await OwnerScalarAsync(db, $"""select "Status" = 'valid' from identity."OpenIddictAuthorizations" where "Id" = '{consent}'"""));
+        Assert.Equal(1L, await OwnerScalarAsync(db, "select count(*) from levee_staff_approval where spent_at is not null"));
+    }
+
+    /// <summary>
+    /// A person's revocation of a consent another call holds, sent as a call of its own, waits a bounded while and is refused, as
+    /// held: the holder may be waiting on what the revoking call holds, where Postgres sees no cycle. The holder goes on.
+    /// </summary>
+    [Fact]
+    public async Task A_consent_revoked_from_a_call_while_another_call_holds_it_is_refused_after_a_bounded_wait()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StaffConnectorsHostAsync(db);
+        using var http = Connector(app);
+        var (kim, _, connection) = await StaffConnectedAsync(app, http, "kim.ops@example.test", "Correct-horse-309");
+
+        Result<bool>? revoked = null;
+        var timer = new Stopwatch();
+        var held = await HeldInCallAsync(app, kim, connection, Ct, async () =>
+        {
+            timer.Start();
+            revoked = await Task.Run(() => app.Services.GetRequiredService<Dispatcher>().SendAsync(new RevokeConsent(Guid.Parse(connection.Consent)), new Person(kim), Ct), Ct)
+                .WaitAsync(TimeSpan.FromSeconds(30), Ct);
+            timer.Stop();
+        });
+
+        Assert.True(held);
+        Assert.Equal(LeveeErrors.Conflict, revoked?.Error?.Code);
+        Assert.InRange(timer.Elapsed, TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(15));
+        Assert.Equal(true, await OwnerScalarAsync(db, $"""select "Status" = 'valid' from identity."OpenIddictAuthorizations" where "Id" = '{connection.Consent}'"""));
+    }
+
+    /// <summary>
+    /// A call holding a connection waits a bounded while on a revocation still holding its grant's row, or its consent's, and gives
+    /// up, as contention: what holds that row may be waiting on what this call holds elsewhere.
+    /// </summary>
+    [Theory]
+    [InlineData("levee_staff")]
+    [InlineData("consent")]
+    public async Task A_call_holding_a_connection_gives_up_on_a_revocation_holding_its_row_after_a_bounded_wait(string held)
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StaffConnectorsHostAsync(db);
+        using var http = Connector(app);
+        var (kim, grant, connection) = await StaffConnectedAsync(app, http, "kim.ops@example.test", "Correct-horse-310");
+        var (owner, revoking) = held == "consent"
+            ? await LockingAsync(db, """select 1 from identity."OpenIddictAuthorizations" where "Id" = $1 for update""", connection.Consent)
+            : await LockingAsync(db, "select 1 from levee_staff where id = $1 for update", grant);
+
+        var timer = Stopwatch.StartNew();
+        var refused = await Assert.ThrowsAnyAsync<PostgresException>(() => HeldInCallAsync(app, kim, connection, Ct).WaitAsync(TimeSpan.FromSeconds(30), Ct));
+        timer.Stop();
+        await revoking.RollbackAsync(Ct);
+        await owner.DisposeAsync();
+
+        Assert.Equal(PostgresErrorCodes.LockNotAvailable, refused.SqlState);
+        Assert.InRange(timer.Elapsed, TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(15));
+    }
+
+    /// <summary>
+    /// A call its sender sent under the sender's consent, still running once the sender has ended, keeps the consent held: a
+    /// revocation waits for it too.
+    /// </summary>
+    [Fact]
+    public async Task A_call_sent_under_its_senders_consent_keeps_it_held_once_the_sender_has_ended()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StaffConnectorsHostAsync(db);
+        using var http = Connector(app);
+        var (kim, _, connection) = await StaffConnectedAsync(app, http, "kim.ops@example.test", "Correct-horse-311");
+        var catalog = app.Services.GetRequiredService<OperationCatalog>();
+        var outer = new OperationContext(new StaffConnection(kim, ClientId, OpsWrite), catalog.Find(typeof(OpsForget))!, new WorkScope(null, ReadOnly: false), DateTimeOffset.UtcNow);
+        var sent = new OperationContext(outer.Principal, outer.Descriptor, outer.Scope, DateTimeOffset.UtcNow) { SentBy = outer };
+        var holding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Task<bool>? child = null;
+        var outerHeld = await HeldInCallAsync(app, kim, connection, Ct, async () =>
+        {
+            child = HeldInCallAsync(app, kim, connection, Ct, async () =>
+            {
+                holding.SetResult();
+                await release.Task;
+            }, sent);
+            await holding.Task;
+        }, outer);
+        var revoking = RevokingConsentAsync(app, kim, connection);
+        await AuthorizationWaitedAsync(db.Owner, revoking);
+        var waited = !revoking.IsCompleted;
+        release.SetResult();
+
+        Assert.True(outerHeld);
+        Assert.True(await child!);
+        Assert.True(waited);
+        Assert.True(await revoking);
+    }
+
+    /// <summary>
+    /// With every identity connection a call may hold taken, a refused call sent under its sender's connection is kept through its
+    /// sender's hold, taking no connection of its own; one sent through another connection is refused at once, unavailable.
+    /// </summary>
+    [Fact]
+    public async Task A_call_sent_under_a_held_connection_is_kept_through_its_senders_hold_and_one_through_another_is_refused_at_once()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.StaffAhead(), staff: true, staffAccess: OpsWords,
+            settings: IdentityCeiling(4), services: NoHostedSweep);
+        using var http = Connector(app);
+        var (kim, _, connection) = await StaffConnectedAsync(app, http, "kim.ops@example.test", "Correct-horse-312");
+        using var leesBrowser = Connector(app);
+        var (lee, _, lees) = await StaffConnectedAsync(app, leesBrowser, "lee.ops@example.test", "Correct-horse-313");
+        var held = app.Services.GetRequiredService<HeldConnections>();
+        var identity = app.Services.GetRequiredKeyedService<NpgsqlDataSource>(IdentitySchema.Login);
+        var catalog = app.Services.GetRequiredService<OperationCatalog>();
+        var forget = catalog.Find(typeof(OpsForget))!;
+        var outer = new OperationContext(Connected(kim, connection), forget, new WorkScope(null, ReadOnly: false), DateTimeOffset.UtcNow);
+        ApprovalAsked Asked(Principal caller) => new(caller, forget, new WorkScope(null, ReadOnly: false), "{\"note\":\"n\",\"weight\":0}", Guid.NewGuid().ToString("N"))
+        {
+            SentBy = outer,
+        };
+
+        await using var other = await held.AdmitAsync(Ct);
+        var busy = new List<NpgsqlConnection>();
+        try
+        {
+            ApprovalPending? kept = null;
+            OperationRefusedException? refused = null;
+            var timer = new Stopwatch();
+            var outerHeld = await HeldInCallAsync(app, kim, connection, Ct, async () =>
+            {
+                // Every identity connection taken: the hold's, and the rest.
+                for (var i = 0; i < 2; i++)
+                {
+                    busy.Add(await identity.OpenConnectionAsync(Ct));
+                }
+                using var scope = app.Services.CreateScope();
+                var approvals = scope.ServiceProvider.GetRequiredService<IApprovals>();
+                kept = await approvals.PendingAsync(Asked(Connected(kim, connection)), Ct).WaitAsync(TimeSpan.FromSeconds(20), Ct);
+                timer.Start();
+                refused = await Assert.ThrowsAsync<OperationRefusedException>(() => approvals.PendingAsync(Asked(Connected(lee, lees)), Ct).WaitAsync(TimeSpan.FromSeconds(20), Ct));
+                timer.Stop();
+            }, outer);
+
+            Assert.True(outerHeld);
+            Assert.IsType<ApprovalPending.Kept>(kept);
+            Assert.Equal(LeveeErrors.StoreUnavailable, refused?.Refusal.Code);
+            Assert.True(timer.Elapsed < TimeSpan.FromSeconds(2), $"{timer.Elapsed}");
+        }
+        finally
+        {
+            foreach (var taken in busy)
+            {
+                await taken.DisposeAsync();
+            }
+        }
+    }
+}
