@@ -619,9 +619,13 @@ builder.Services.AddLeveeHostPages(o => o.ConsentRefused<Components.ConsentRefus
 The form's page is authorized for that scheme (whatever the app's fallback or a group's policy names), and its token
 minted for the session the scheme reads, never another scheme's caller merged in: no one signed in is sent to that
 scheme's sign-in page, under the mount. A token holds for the sign-in it was rendered for: under `Levee.Identity.Session`,
-the person and that one sign-in of theirs, so one rendered before they signed in again is refused as expired; under a
-scheme of the app's own, the person as it names them (`sub`). One rendered before signing in, or for another person, is
-refused as expired. The
+or a scheme of the app's forwarding to it, the person and that one sign-in of theirs, so one rendered before they signed in
+again is refused as expired; under a scheme of the app's own, the person as it names them (`sub`) and whatever the app's
+own antiforgery data adds. One rendered before signing in, or for another person, is refused as expired. The vendor's
+return is a navigation from another site, which carries no Strict antiforgery cookie: Levee's callback keeps the one the
+browser holds, but the app's page it then returns to is the app's own, and middleware of the app's minting a token on
+every request may replace the cookie there, as it would for any link from another site, expiring a form open in another
+tab. Mint the token on the pages that render forms. The
 app's sign-in decision (`o.SignIn.Decides`) isn't asked: it decides who signs into a client, and the Host's own route is
 none. The cookie proves the account; the connect operation's access policy decides whether it may connect. A Host whose
 browsers sign in some other way names its own cookie's scheme and maps its principal.
