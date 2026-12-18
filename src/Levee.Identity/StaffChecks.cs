@@ -18,4 +18,9 @@ internal static class StaffChecks
     public static readonly RunTimeCheck ListCached = new(Area,
         "{0} listed staff from a [Cached] read, and a grant's match is recorded as someone signs in, outside any write's generation, so a kept answer would go stale. "
         + "Fix: take [Cached] off the read.");
+
+    public static readonly RunTimeCheck GrantHeld = new(Area,
+        "{0} asked IStaff to revoke grant {1} from a call another call's handler sent, and a call in flight holds the grant (the one that sent it, spending "
+        + "under staff standing to its commit, or another): a revocation sent from inside a call never waits, since what sent it may be what it waits on, "
+        + "so nothing was revoked. Fix: revoke it from a call of its own, not sent from inside another, or send it again once the call holding the grant has returned.");
 }

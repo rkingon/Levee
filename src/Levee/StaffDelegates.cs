@@ -298,4 +298,10 @@ internal static class StaffDelegation
 internal interface IStaffStanding
 {
     Task<bool> HoldsAsync(string subject, StaffConsent connection, CancellationToken ct);
+
+    /// <summary>
+    /// Whether the connection this call holds still stands by the clock now (its deadline as the app sets it): read again after
+    /// whatever the call waited on since it was held. False where this call holds it no longer.
+    /// </summary>
+    bool Still(string subject, StaffConsent connection);
 }

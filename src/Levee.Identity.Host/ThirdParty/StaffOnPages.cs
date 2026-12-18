@@ -33,6 +33,6 @@ internal sealed class StaffServed(StaffUnit staff, IServiceProvider services, St
     /// <summary>Whether the app keeps the platform's staff at all; without it, these pages serve no one.</summary>
     public bool Kept => kept is { Declared: true };
 
-    public async Task<bool> ServesAsync(string subject, CancellationToken ct) =>
-        Kept && await staff.MatchAsync(subject, await VerifiedAddresses.OfAsync(services, new Dispatcher.Member(subject), "The staff pages", ct), ct) is not null;
+    public async Task<bool> ServesAsync(string subject, CancellationToken ct, bool bounded = false) =>
+        Kept && await staff.MatchAsync(subject, await VerifiedAddresses.OfAsync(services, new Dispatcher.Member(subject), "The staff pages", ct), ct, bounded) is not null;
 }

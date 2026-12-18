@@ -19,7 +19,7 @@ namespace Levee.Identity;
 /// </summary>
 internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResources resources, Dispatcher dispatcher, IOpenIddictApplicationManager applications,
     IOpenIddictAuthorizationManager authorizations, IOpenIddictTokenManager tokens, UserManager<IdentityUser> users, IAntiforgery antiforgery,
-    Microsoft.Extensions.Options.IOptions<IdentityOptions> identity, LeveeIdentityOptions options, OperationCatalog catalog, TimeProvider time)
+    Microsoft.Extensions.Options.IOptions<IdentityOptions> identity, LeveeIdentityOptions options, OperationCatalog catalog, TimeProvider time, StaffConnectionEnds ends)
 {
     /// <summary>
     /// An authorization request of a third-party client, from a member signed in here (<paramref name="user"/>, by
@@ -157,14 +157,29 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
     /// A consent revoked: its authorization, and every token issued under it. Throws when the authorization's row doesn't say
     /// so afterwards, so nothing reports a consent revoked that still holds.
     /// </summary>
-    public async Task RevokeAsync(object authorization, CancellationToken ct)
+    public async Task RevokeAsync(object authorization, CancellationToken ct) => await RevokeAsync(authorization, call: null, ct);
+
+    /// <summary>
+    /// As the other, from inside <paramref name="call"/> where it isn't null. A staff connection's consent ends its row
+    /// (<see cref="PostgresStaffConnections"/>) first, committed in Levee's staff unit, so a call spending under it commits
+    /// before or after, never between: waiting for such calls as long as they run from outside a call, at most 5 seconds from
+    /// inside one, and not at all from a call another call's handler sent, since what it waits on may be waiting on it. False,
+    /// nothing revoked, where that wait ran out.
+    /// </summary>
+    public async Task<bool> RevokeAsync(object authorization, OperationContext? call, CancellationToken ct)
     {
         var id = await authorizations.GetIdAsync(authorization, ct) ?? throw new InvalidOperationException("An authorization has no id.");
+        TimeSpan? wait = call is null ? null : call.SentBy is null ? TimeSpan.FromSeconds(5) : TimeSpan.Zero;
+        if (!await ends.EndAsync(authorization, wait, ct))
+        {
+            return false;
+        }
         if (!await authorizations.TryRevokeAsync(authorization, ct) && await store.ValidAsync(id, ct))
         {
             throw new InvalidOperationException($"The consent {id} couldn't be revoked; it still holds.");
         }
         await tokens.RevokeByAuthorizationIdAsync(id, ct);
+        return true;
     }
 
     /// <summary>

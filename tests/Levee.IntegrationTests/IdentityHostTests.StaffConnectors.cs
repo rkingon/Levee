@@ -1391,7 +1391,7 @@ public sealed partial class IdentityHostTests
                 using var scope = app.Services.CreateScope();
                 return await scope.ServiceProvider.GetRequiredService<ConsentList>().RevokeAsync(kim, Guid.Parse(first.Consent), Ct);
             }, Ct);
-            await AuthorizationWaitedAsync(db.Owner, revoking);
+            await ConnectionEndWaitedAsync(db.Owner, revoking);
             revokedDuringCall = revoking.IsCompleted;
         });
         var revokedAfterCall = await revoking!;
@@ -1402,13 +1402,13 @@ public sealed partial class IdentityHostTests
         await using var owner = new NpgsqlConnection(db.Owner);
         await owner.OpenAsync(Ct);
         await using var revokingFirst = await owner.BeginTransactionAsync(Ct);
-        await using (var revoke = new NpgsqlCommand("""update identity."OpenIddictAuthorizations" set "Status" = 'revoked' where "Id" = $1""", owner, revokingFirst))
+        await using (var revoke = new NpgsqlCommand("update levee_staff_connection set revoked_at = now() where consent = $1", owner, revokingFirst))
         {
             revoke.Parameters.Add(new() { Value = second.Consent });
             await revoke.ExecuteNonQueryAsync(Ct);
         }
         var holding = HeldInCallAsync(app, kim, second, Ct);
-        await AuthorizationWaitedAsync(db.Owner, holding);
+        await ConnectionEndWaitedAsync(db.Owner, holding);
         await revokingFirst.CommitAsync(Ct);
         var heldAfterRevocation = await holding;
 
@@ -1425,8 +1425,8 @@ public sealed partial class IdentityHostTests
         return new(Assert.Single(consents, c => c.Staff).Id.ToString(), grant, Mcp, ClientId);
     }
 
-    /// <summary>Until a statement on sign-in's authorizations waits on a lock another transaction holds, or <paramref name="done"/> ends without waiting.</summary>
-    private static async Task AuthorizationWaitedAsync(string owner, Task done)
+    /// <summary>Until a statement on staff's connections waits on a lock another transaction holds, or <paramref name="done"/> ends without waiting.</summary>
+    private static async Task ConnectionEndWaitedAsync(string owner, Task done)
     {
         await using var connection = new NpgsqlConnection(owner);
         await connection.OpenAsync(Ct);
@@ -1434,7 +1434,7 @@ public sealed partial class IdentityHostTests
         while (!done.IsCompleted && DateTime.UtcNow < deadline)
         {
             await using var waiting = new NpgsqlCommand(
-                """select exists (select from pg_stat_activity where wait_event_type = 'Lock' and query like '%OpenIddictAuthorizations%' and pid <> pg_backend_pid())""", connection);
+                """select exists (select from pg_stat_activity where wait_event_type = 'Lock' and query like '%levee_staff_connection%' and pid <> pg_backend_pid())""", connection);
             if ((bool)(await waiting.ExecuteScalarAsync(Ct))!)
             {
                 return;

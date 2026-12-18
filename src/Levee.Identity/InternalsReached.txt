@@ -13,6 +13,7 @@ Levee.IAmbientTransaction.Current
 Levee.IStaffApprovals
 Levee.IStaffApprovals.ApproveAsync(System.Guid, string, System.Threading.CancellationToken)
 Levee.IStaffApprovals.AskAsync(Levee.StaffApproval, System.Threading.CancellationToken)
+Levee.IStaffApprovals.HeldAsync(string, System.Threading.CancellationToken)
 Levee.IStaffApprovals.PendingAsync(string, System.Threading.CancellationToken)
 Levee.IStaffApprovals.SpendAsync(Levee.StaffApproval, System.Threading.CancellationToken)
 Levee.IStaffStore
@@ -25,6 +26,7 @@ Levee.LeveeModuleOptions.LeveeModuleOptions(string)
 Levee.LeveeOptions.Module<T>()
 Levee.OperationContext.DeclaresWrite
 Levee.OperationContext.ReadsBeyondEveryPartition()
+Levee.OperationContext.SentBy
 Levee.OperationDescriptor.Cached
 Levee.RunTimeCheck
 Levee.RunTimeCheck.Format(params object[])
@@ -57,3 +59,5 @@ Levee.EntityFrameworkCore.ModuleSchema
 Levee.EntityFrameworkCore.ModuleSchema.Functions(string)
 Levee.EntityFrameworkCore.ModuleSchema.Install(string)
 Levee.EntityFrameworkCore.ModuleSchema.ModuleSchema()
+Levee.EntityFrameworkCore.OperationRefusedException
+Levee.EntityFrameworkCore.OperationRefusedException.OperationRefusedException(Levee.Error)

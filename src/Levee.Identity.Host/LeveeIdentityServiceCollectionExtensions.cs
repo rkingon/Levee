@@ -125,6 +125,8 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         services.AddScoped<CodeDeliveries>();
         services.AddScoped<GuestMoveStore>();
         services.AddScoped<GuestMoves>();
+        // Every Host that revokes a consent ends a staff connection's row first, whether or not it takes third-party clients now.
+        services.AddScoped<StaffConnectionEnds>();
         services.AddScoped<SignInDecisions>();
         services.TryAddSingleton<StaffUnit>();
         services.AddScoped<TokenHolds>();
@@ -202,6 +204,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
                 o.AddEventHandler(IssuedGrant.Verification);
                 // Revoking a session's refresh token ends the session: its authorization, and every refresh token under it.
                 o.AddEventHandler(EndSignInWithRefreshToken.Descriptor);
+                o.AddEventHandler(EndStaffConnectionWithRefreshToken.Descriptor);
                 o.AddEventHandler(RevokeSessionWithRefreshToken.Descriptor);
                 o.AddEventHandler(EndSessionHint.Descriptor);
                 o.AddEventHandler(AcceptedHint.Descriptor);

@@ -169,6 +169,16 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     }
 
     /// <summary>
+    /// Holds <paramref name="refusal"/> as <see cref="Refused"/> for this call alone: what sent it is answered the refusal and
+    /// decides for itself.
+    /// </summary>
+    internal Error RefuseOwn(Error refusal)
+    {
+        Interlocked.CompareExchange(ref _refused, refusal, null);
+        return refusal;
+    }
+
+    /// <summary>
     /// What a read Levee sent for one tenant alone is held to (<see cref="Dispatcher.SendScopedAsync"/>), and so is every read
     /// its handler sends: none of them reads another partition's rows, or every one's.
     /// </summary>

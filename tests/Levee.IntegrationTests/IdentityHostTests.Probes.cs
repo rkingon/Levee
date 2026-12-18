@@ -577,6 +577,28 @@ internal sealed class OpsForgetHandler : IOperationHandler<OpsForget, Unit>
     }
 }
 
+/// <summary>Staff's own grant, revoked by a call this one's handler sends as the platform: the sent call's answer, its code where refused.</summary>
+[Operation("identity.ops_drop_grant", "ops.write", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Destructive = true)]
+public sealed record OpsDropGrant(Guid Grant) : IOperation<string>;
+
+internal sealed class OpsDropGrantHandler(Dispatcher dispatcher) : IOperationHandler<OpsDropGrant, string>
+{
+    public async Task<Result<string>> HandleAsync(OpsDropGrant operation, OperationContext context, CancellationToken ct) =>
+        await dispatcher.SendAsync(new RevokeStaff(operation.Grant), new SystemPrincipal("platform-admin"), ct) is var sent && sent.IsSuccess
+            ? $"revoked:{sent.Value}" : sent.Error.Code;
+}
+
+/// <summary>Staff's own consent, revoked by a call this one's handler sends as the person: the sent call's answer, its code where refused.</summary>
+[Operation("identity.ops_drop_consent", "ops.write", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Destructive = true)]
+public sealed record OpsDropConsent(Guid Consent) : IOperation<string>;
+
+internal sealed class OpsDropConsentHandler(Dispatcher dispatcher) : IOperationHandler<OpsDropConsent, string>
+{
+    public async Task<Result<string>> HandleAsync(OpsDropConsent operation, OperationContext context, CancellationToken ct) =>
+        await dispatcher.SendAsync(new RevokeConsent(operation.Consent), new Person(context.Principal.Subject), ct) is var sent && sent.IsSuccess
+            ? $"revoked:{sent.Value}" : sent.Error.Code;
+}
+
 /// <summary>A tenant's write, audited as whoever sent it.</summary>
 [Operation("identity.touch", "integration", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record Touch(string Scope) : IOperation<Unit>, IScopedOperation
