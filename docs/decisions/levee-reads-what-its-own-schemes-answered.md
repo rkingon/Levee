@@ -22,10 +22,11 @@ What that means for a Host's own pipeline, which stays the app's code:
 - **A transformation** still runs and shapes `http.User` for the app's own code; it changes no caller Levee maps, no
   delegate's words, no account a provider page, a consent, an external callback or a sign-out acts for.
 - **A result Levee didn't see answered for the endpoint** — one the Host copies, clones, renames or builds, a user it
-  sets in place of Levee's, another scheme's answer it puts in place of what the endpoint's authentication evaluated,
-  another request's, a policy merging Levee's credential with another success, or one an evaluator other than ASP.NET's
-  selects — is no one, answered 401, never the anonymous caller or the claims it carries. A Levee credential refused anywhere in
-  the endpoint's authentication refuses, beside any success.
+  sets in place of Levee's, another scheme's answer it puts in place of what the endpoint's authentication evaluated, a
+  policy merging Levee's credential with another success, or one an evaluator other than ASP.NET's selects — is no one,
+  answered 401, never the anonymous caller or the claims it carries. Another request's credential is never this one's: the
+  request maps no one, or its own credential where its own call answered it. A Levee credential refused anywhere in the
+  endpoint's authentication refuses, beside any success.
 - **An authentication service or policy evaluator of the Host's own** is watched where it's registered before Levee's
   (an authentication service there, like the authentications and policy evaluations the Host's own code makes, is the
   app's code, assumed: it can choose among the genuine credentials Levee's schemes validated for the request, never make

@@ -18,8 +18,9 @@ the results it copies, builds or puts in the request's place are still the app's
   policy, as Levee's scheme answered it for that request, its mapping held to that credential's subject and limits.
   Mapped as no one (refused, never the anonymous caller): another scheme's answer, or a user one of Levee's schemes
   answered, put in the place of what the endpoint evaluated; a result copied, renamed or built from Levee's; a policy
-  merging Levee's credential with another success, or evaluated by an evaluator other than ASP.NET Core's; and another
-  request's credential, where the Host's authentication service answers one request with another in flight's. A Levee
+  merging Levee's credential with another success, or evaluated by an evaluator other than ASP.NET Core's. Another
+  request's credential is never this one's: where the Host's authentication service answers one request with another in
+  flight's, the request maps no one, or its own credential where its own call answered it. A Levee
   refusal in any evaluation of the endpoint's run refuses it. A Host's consent reads the session the one scheme its route
   names answered, whatever a policy merges beside it, its form bound to that sign-in.
 - **A delegate's words** are those it was validated with; a code or refresh token is redeemed for the words its stored
@@ -44,7 +45,7 @@ the results it copies, builds or puts in the request's place are still the app's
   for the request (answer a call for one of Levee's schemes with another's, decide which evaluation's answer the request
   holds), but never make one: the caller is always a credential one of Levee's schemes validated, held to its subject and
   limits; forged claims never reach a mapping; a Levee refusal in any evaluation of the endpoint's run still refuses; and
-  another request's credential is still no one. Neither is refused at start, since that is where legitimate decorators
+  another request's credential is never this one's. Neither is refused at start, since that is where legitimate decorators
   and middleware are.
 - **A scheme of the app's own** is the app's authentication: its answers map as their claims, never as staff, and what
   a hand-written mapping makes of them is the app's.

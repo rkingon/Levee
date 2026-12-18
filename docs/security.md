@@ -176,9 +176,10 @@ before the Host's authentication service, claims transformation or decorators se
 
 - **A caller:** an entry point maps the credential its endpoint's authentication actually used, as Levee validated it;
   the app's mapping reads that credential's claims alone, and what it makes is held to that credential's subject and
-  limits. A transformation renaming the caller, a result the Host copies or builds, a user it sets in Levee's place,
-  another scheme's answer put in place of what the endpoint's authentication evaluated, another request's credential, or
-  a policy merging Levee's credential with another success maps no one.
+  limits. A transformation renaming the caller changes nothing: the caller is the one Levee validated. A result the Host
+  copies or builds, a user it sets in Levee's place, another scheme's answer put in place of what the endpoint's
+  authentication evaluated, or a policy merging Levee's credential with another success maps no one; another request's
+  credential is never this one's.
 - **A delegate's words:** a third-party client's token is held to the words it was validated with; a transformation
   adding a word grants nothing, at the resource's gate or in dispatch.
 - **Redemption:** a code or a refresh token is redeemed for the words its stored consent keeps at most.
@@ -197,7 +198,9 @@ service it registers before Levee's and the authentications and policy evaluatio
 it then sets, which can choose among the genuine credentials Levee's schemes validated for a request but never make one,
 so forged claims never reach a mapping; the cookie's configuration; the passkey ceremony's state; and the web process's
 sessions, whose tokens the Host validates again) is stated in
-[the trusted-pipeline decision](decisions/the-hosts-authentication-pipeline-is-trusted.md).
+[the trusted-pipeline decision](decisions/the-hosts-authentication-pipeline-is-trusted.md), with one limit, failing
+closed: on an endpoint that allows anonymous callers, an `IAuthorizationPolicyProvider` that answers the endpoint's policy
+differently when it's asked again in the same request can make a valid Levee credential map no one, answered 401.
 
 ## Footholds
 

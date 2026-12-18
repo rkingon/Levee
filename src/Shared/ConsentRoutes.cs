@@ -57,8 +57,11 @@ internal static partial class ConsentRoutes
             await side.ChallengeAsync(http);
             return;
         }
-        // The token is minted for whoever the request's user is: the session's, never another scheme's merged in.
+        // The token is minted for whoever the request's user is: the session's, never another scheme's merged in. One the Host
+        // minted earlier in the request (its middleware's, for the user its policy merged) is another's: minted again, of the
+        // browser's own cookie.
         http.User = session;
+        Unminted(http);
         if (http.RequestServices.GetRequiredService<IOptions<AntiforgeryOptions>>().Value.Cookie.Name is { } name && !request.Cookies.ContainsKey(name))
         {
             var step = One(request.Query[StepMarker]);
@@ -68,6 +71,8 @@ internal static partial class ConsentRoutes
             var path = request.PathBase.HasValue ? request.PathBase.Value : "/";
             if (!taken)
             {
+                // Neither the step nor its link is a form: the cookie the browser holds is kept, whatever minted one before.
+                LeveePages.KeepAntiforgeryCookie(http);
                 var fresh = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
                 http.Response.Cookies.Append(stepCookie, fresh, new CookieOptions
                 {
@@ -91,6 +96,20 @@ internal static partial class ConsentRoutes
             http.Response.Cookies.Delete(stepCookie, new CookieOptions { HttpOnly = true, Secure = request.IsHttps, SameSite = SameSiteMode.Strict, Path = path });
         }
         await RenderFormAsync(http, page, new ConsentFormState(PostTarget.Form(http, address, []), @continue: null));
+    }
+
+    /// <summary>
+    /// Forgets the request token minted for this request so far, so the next is minted for the request's user as it is now; the
+    /// cookie token it was paired with, read or newly issued, is kept, so no second cookie is issued. ASP.NET Core keeps both in
+    /// a feature of its own, which it names nowhere public.
+    /// </summary>
+    private static void Unminted(HttpContext http)
+    {
+        if (typeof(IAntiforgery).Assembly.GetType("Microsoft.AspNetCore.Antiforgery.IAntiforgeryFeature") is { } minted && http.Features[minted] is { } feature)
+        {
+            minted.GetProperty("NewRequestToken")?.SetValue(feature, null);
+            minted.GetProperty("NewRequestTokenString")?.SetValue(feature, null);
+        }
     }
 
     /// <summary>

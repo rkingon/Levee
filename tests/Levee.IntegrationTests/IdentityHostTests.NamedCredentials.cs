@@ -311,6 +311,35 @@ public sealed partial class IdentityHostTests
     }
 
     /// <summary>
+    /// A repeat of a staff connection's call under the same idempotency key, its connection's deadline passed as it waited on
+    /// the first, is answered as any call past it: unauthenticated, never the first call's answer.
+    /// </summary>
+    [Fact]
+    public async Task A_repeat_whose_staff_connections_deadline_passed_as_it_waited_is_refused_not_answered()
+    {
+        var db = await DatabaseAsync();
+        var standing = new ConsentStanding();
+        await using var app = await HostAsync(db, services: s => s.AddScoped<IStaffStanding>(_ => standing));
+        var dispatcher = app.Services.GetRequiredService<Dispatcher>();
+        var words = new HashSet<string>(["levee.credentials.read", "levee.credentials.write", "integration"], StringComparer.Ordinal);
+        var consent = new StaffConsent("consent-1", Guid.CreateVersion7(), "https://localhost/mcp", "claude-ai");
+        var connection = new StaffConnection("sam", "claude-ai", words);
+        StaffDelegation.Keep(connection, consent);
+        var issue = new Levee.Admin.IssueKey(Guid.CreateVersion7(), "acme:live", ["integration"]);
+
+        var first = await dispatcher.SendAsync(issue, connection, "repeat-1", Ct);
+        var held = await dispatcher.SendAsync(issue, connection, "repeat-1", Ct);
+        // Its consent holding as the repeat starts, the clock past its deadline once its key is claimed.
+        standing.StillFor = 0;
+        var lapsed = await dispatcher.SendAsync(issue, connection, "repeat-1", Ct);
+
+        Assert.True(first.IsSuccess, first.Error?.Message);
+        Assert.Equal(first.Value.Receipt, held.Value.Receipt);
+        Assert.Equal(LeveeErrors.Unauthenticated, lapsed.Error?.Code);
+        Assert.Equal(1L, await OwnerScalarAsync(db, "select count(*) from levee_credential_receipt"));
+    }
+
+    /// <summary>
     /// A receipt asked for through a staff connection whose standing ends while it's issued, or a credential while it's minted
     /// (the connection's deadline passing as either waits), leaves nothing: no receipt, no credential, the receipt still open.
     /// </summary>

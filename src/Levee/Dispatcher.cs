@@ -1058,6 +1058,12 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                     $"{descriptor.Name} was done already with this idempotency key, and its result isn't kept: it carries a secret, shown once.");
                 var claim = await unit.ClaimAsync(claimed, ct);
                 observed.Claimed(claim);
+                // Read again once its key is claimed: a repeat may have waited on the first call's write past its connection's
+                // deadline, and is then answered as any call past it, never with what the first was given.
+                if (connected is not null && !standing!.Still(principal.Subject, connected))
+                {
+                    return Approvals.Ended(descriptor.Name);
+                }
                 switch (claim)
                 {
                     case IdempotencyClaim.Mismatch:

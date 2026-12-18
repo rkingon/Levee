@@ -360,6 +360,48 @@ public sealed partial class IdentityHostTests
         Assert.Equal(subject, Assert.Single(host.Callers).Subject);
     }
 
+    /// <summary>
+    /// A consent beneath an app policy merged with its session, whose Host mints each GET's antiforgery token before the route
+    /// runs (for the user the merge made): its form, minted again for the session, begins for the session's person.
+    /// </summary>
+    [Fact]
+    public async Task A_consent_form_minted_early_beneath_a_merged_policy_begins_for_the_sessions_person()
+    {
+        await using var host = await ConsentHostAsync(earlyToken: true, merged: true);
+        var (browser, subject) = await ConsentSignedInAsync(host);
+        var (action, token) = await ConsentFormAsync(browser, host, Guid.CreateVersion7());
+
+        using var begun = await PostConsentAsync(browser, action, token);
+
+        Assert.Equal(HttpStatusCode.Redirect, begun.StatusCode);
+        Assert.Equal(subject, Assert.Single(host.Callers).Subject);
+    }
+
+    /// <summary>
+    /// A browser whose antiforgery cookie the Host can't read, its middleware minting early: the form's page issues one cookie,
+    /// the one its token is paired with, never a second, and the form begins.
+    /// </summary>
+    [Fact]
+    public async Task A_consent_form_minted_early_over_an_unreadable_cookie_issues_one_cookie_and_begins()
+    {
+        await using var host = await ConsentHostAsync(earlyToken: true, merged: true);
+        var (browser, _) = await ConsentSignedInAsync(host);
+        var name = host.App.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Antiforgery.AntiforgeryOptions>>().Value.Cookie.Name!;
+        Assert.True(Jars.TryGetValue(browser, out var jar));
+        var site = new Uri($"https://localhost{Mount}/");
+        Assert.Contains(name + "=", jar.Header(site), StringComparison.Ordinal);
+        jar.Put(site, $"{name}=unreadable; path={Mount}");
+
+        using var page = await browser.GetAsync($"{Mount.TrimStart('/')}/{host.Tenant}/links/{Guid.CreateVersion7()}", Ct);
+        var body = await page.Content.ReadAsStringAsync(Ct);
+        var form = ConsentForm().Match(body);
+        Assert.True(form.Success, body);
+        Assert.Single(page.Headers.GetValues("Set-Cookie"), c => c.StartsWith(name + "=", StringComparison.Ordinal));
+        using var begun = await PostConsentAsync(browser, WebUtility.HtmlDecode(form.Groups[1].Value), form.Groups[2].Value);
+
+        Assert.Equal(HttpStatusCode.Redirect, begun.StatusCode);
+    }
+
     /// <summary>The app's own scheme, signing in the same caller on every request.</summary>
     private sealed class AlwaysApp(Microsoft.Extensions.Options.IOptionsMonitor<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions> options,
         ILoggerFactory logger, System.Text.Encodings.Web.UrlEncoder encoder)
