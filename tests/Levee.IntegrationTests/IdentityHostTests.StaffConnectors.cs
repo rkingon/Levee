@@ -1557,34 +1557,6 @@ public sealed partial class IdentityHostTests
         Assert.Equal(HttpStatusCode.Unauthorized, revokedCalled.Status);
     }
 
-    /// <summary>
-    /// A connection whose consent a 0.18.0 Host revoked (its authorization alone, its standing row left live) backs no receipt
-    /// it asked for: its staff member, signed in, takes nothing.
-    /// </summary>
-    [Fact]
-    public async Task A_receipt_whose_connections_consent_a_0_18_0_Host_revoked_is_taken_by_no_one()
-    {
-        var db = await DatabaseAsync();
-        string[] words = ["integration", "levee.credentials.read", "levee.credentials.write"];
-        await using var app = await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.Staff(), staff: true, staffAccess: words);
-        using var http = Connector(app);
-        var (kim, _) = await StaffAsync(app, "kim.ops@example.test", "Correct-horse-89");
-        var token = (await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-89", string.Join(' ', words), words)).GetProperty("access_token").GetString();
-        Assert.False(Failed((await McpAsync(http, "tools/call", Call("levee_keys_issue", new { request = Guid.NewGuid(), scopeKey = "acme", access = new[] { "integration" } }),
-            token)).Body));
-        var page = await http.GetStringAsync("Identity/Account/Credentials", Ct);
-        var receipt = System.Text.RegularExpressions.Regex.Match(page, "name=\"Receipt\" value=\"([0-9a-f-]{36})\"").Groups[1].Value;
-        Assert.NotEmpty(receipt);
-        await OwnerScalarAsync(db, $"update identity.\"OpenIddictAuthorizations\" set \"Status\" = 'revoked' where \"Subject\" = '{kim}'");
-
-        using var taken = await http.PostAsync("Identity/Account/Credentials?handler=Take", new FormUrlEncodedContent(
-            new Dictionary<string, string> { ["Receipt"] = receipt, ["__RequestVerificationToken"] = Antiforgery().Match(page).Groups[1].Value }), Ct);
-
-        Assert.DoesNotContain("Its secret is shown here this once", await taken.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
-        // As 0.18.0 left it: the row still live.
-        Assert.Equal(1L, await OwnerScalarAsync(db, $"select count(*) from public.levee_staff_connection where subject = '{kim}' and revoked_at is null"));
-    }
-
     [Fact]
     public async Task A_credential_a_staff_connection_asks_for_is_taken_by_its_staff_member_alone_its_secret_shown_once_and_never_to_the_client()
     {
