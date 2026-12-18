@@ -122,6 +122,7 @@ Levee.EvidenceAttempt.Answer
 Levee.EvidenceAttempt.Answered(Levee.AttemptState, object, object, string, string)
 Levee.EvidenceAttempt.AnsweredWithin()
 Levee.EvidenceAttempt.Captured(Levee.EvidenceCapture)
+Levee.EvidenceAttempt.Default
 Levee.EvidenceAttempt.Failed(string)
 Levee.EvidenceAttempt.FailedWithin()
 Levee.EvidenceAttempt.Inner(Levee.EvidenceAttempt)
@@ -143,10 +144,10 @@ Levee.EvidenceCapture.Copy(System.Security.Claims.ClaimsPrincipal)
 Levee.EvidenceCapture.Credential
 Levee.EvidenceCapture.Endpoint
 Levee.EvidenceCapture.EvidenceCapture(object, string, Levee.EvidenceKind, System.Security.Claims.ClaimsPrincipal, System.Collections.Generic.IDictionary<string, string>, object, string, Levee.ValidatedCredential, object)
+Levee.EvidenceCapture.IsBinding(object)
 Levee.EvidenceCapture.Item(string)
 Levee.EvidenceCapture.Items()
 Levee.EvidenceCapture.Kind
-Levee.EvidenceCapture.Of(object)
 Levee.EvidenceCapture.Owner
 Levee.EvidenceCapture.Scheme
 Levee.EvidenceCapture.Token

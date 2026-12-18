@@ -27,9 +27,9 @@ What that means for a Host's own pipeline, which stays the app's code:
   the endpoint's authentication refuses, beside any success.
 - **An authentication service or policy evaluator of the Host's own** is watched where it's registered before Levee's;
   one registered after refuses the Host's start, since what decided a request's credential would then be unseen.
-- **The provider's pages** act for the cookie the browser presented, read again from its bytes whatever a validation
-  event of the Host's makes of it, and their forms (a consent's answer too) are bound to that sign-in: one rendered for
-  another sign-in is refused.
+- **The provider's pages** act for the cookie the browser presented, its ticket copied as its handler read it, whatever a
+  validation event of the Host's makes of it, and their forms (a consent's answer too) are bound to that sign-in: one
+  rendered for another sign-in is refused.
 
 What stays the app's (its own schemes, the cookie's configuration, the passkey ceremony's state, the web process) is
 stated in [Is the Host's own authentication pipeline something Levee defends against?](the-hosts-authentication-pipeline-is-trusted.md).

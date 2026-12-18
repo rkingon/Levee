@@ -187,6 +187,9 @@ internal sealed class EvidenceObserver(IAuthenticationService inner, bool outerm
         }
         else
         {
+            // Which scheme is the default is read as the call runs: a provider answering by the request can name another later.
+            attempt.Default = scheme is null
+                || context.RequestServices.GetService<IAuthenticationSchemeProvider>() is { } schemes && (await schemes.GetDefaultAuthenticateSchemeAsync())?.Name == scheme;
             LeveeEvidence.Of(context).Attempted(attempt);
             ObservedEvaluator.Participant(context, attempt);
         }
@@ -261,8 +264,8 @@ internal class CapturedHandler<THandler>(IServiceProvider services) : IAuthentic
     private readonly THandler _inner = services.GetService(typeof(THandler)) is THandler registered ? registered : ActivatorUtilities.CreateInstance<THandler>(services);
     private AuthenticationScheme? _scheme;
     private HttpContext? _http;
-    private object? _recorded;
     private EvidenceCapture? _captured;
+    private PresentedTickets.Ticket? _presented;
     private bool _failed;
 
     protected THandler Inner => _inner;
@@ -275,11 +278,26 @@ internal class CapturedHandler<THandler>(IServiceProvider services) : IAuthentic
 
     public async Task<AuthenticateResult> AuthenticateAsync()
     {
-        var answer = await _inner.AuthenticateAsync();
-        if (_scheme is { } scheme && _http is { } http)
+        if (_scheme is not { } scheme || _http is not { } http)
         {
-            await RecordAsync(http, scheme.Name, answer);
+            return await _inner.AuthenticateAsync();
         }
+        var kind = http.RequestServices.GetServices<EvidenceScheme>().FirstOrDefault(s => s.Scheme == scheme.Name)?.Kind ?? EvidenceKind.Credential;
+        var reading = kind is EvidenceKind.Browser or EvidenceKind.External && typeof(CookieAuthenticationHandler).IsAssignableFrom(typeof(THandler))
+            ? PresentedTickets.Begin(http.RequestServices.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(scheme.Name))
+            : null;
+        AuthenticateResult answer;
+        try
+        {
+            answer = await _inner.AuthenticateAsync();
+        }
+        finally
+        {
+            PresentedTickets.End();
+        }
+        // The handler reads its cookie once and keeps its answer: the first read is the one every answer of it is made of.
+        _presented ??= reading?.Read;
+        Record(http, scheme.Name, kind, answer);
         return answer;
     }
 
@@ -287,16 +305,14 @@ internal class CapturedHandler<THandler>(IServiceProvider services) : IAuthentic
 
     public Task ForbidAsync(AuthenticationProperties? properties) => _inner.ForbidAsync(properties);
 
-    private async Task RecordAsync(HttpContext http, string scheme, AuthenticateResult answer)
+    private void Record(HttpContext http, string scheme, EvidenceKind kind, AuthenticateResult answer)
     {
         var evidence = LeveeEvidence.Of(http);
-        var kind = http.RequestServices.GetServices<EvidenceScheme>().FirstOrDefault(s => s.Scheme == scheme)?.Kind ?? EvidenceKind.Credential;
         if (answer is { Succeeded: true, Ticket: { } ticket, Properties: { } properties } && ticket.AuthenticationScheme == scheme)
         {
-            if (!ReferenceEquals(_recorded, properties))
+            if (_captured is null || !ReferenceEquals(_captured.Binding, properties))
             {
-                _recorded = properties;
-                _captured = await CaptureAsync(http, evidence, scheme, kind, ticket.Principal, properties);
+                _captured = Capture(http, evidence, scheme, kind, ticket.Principal, properties);
                 if (_captured is not null)
                 {
                     evidence.Captured(_captured);
@@ -324,20 +340,19 @@ internal class CapturedHandler<THandler>(IServiceProvider services) : IAuthentic
         }
     }
 
-    private static async Task<EvidenceCapture?> CaptureAsync(HttpContext http, RequestEvidence evidence, string scheme, EvidenceKind kind, ClaimsPrincipal principal,
-        AuthenticationProperties properties)
+    private EvidenceCapture? Capture(HttpContext http, RequestEvidence evidence, string scheme, EvidenceKind kind, ClaimsPrincipal principal, AuthenticationProperties properties)
     {
         var token = properties.GetTokenValue(LeveeEvidence.Token);
         var items = properties.Items;
-        // A cookie's account is the one its bytes name, never what its validation event (Identity's, or the app's in its place)
-        // made of it; one that can't be read again is no one's.
+        // A cookie's account is the one its ticket named as the handler read it, never what a validation event (Identity's,
+        // or the app's in Levee's place) made of it; a cookie whose read Levee didn't see is no one's.
         if (kind is EvidenceKind.Browser or EvidenceKind.External)
         {
-            if (await PresentedAsync(http, scheme) is not { } presented)
+            if (_presented is not { } presented)
             {
                 return null;
             }
-            (principal, items) = (presented.Principal, presented.Properties.Items);
+            (principal, items) = (presented.Principal, presented.Items);
         }
         var validated = properties.Parameters.TryGetValue(LeveeEvidence.Validated, out var made) ? made as ValidatedCredential
             : token is not null ? evidence.Pended<ValidatedCredential>(token)
@@ -345,36 +360,115 @@ internal class CapturedHandler<THandler>(IServiceProvider services) : IAuthentic
         return new EvidenceCapture(http, scheme, kind, principal, items, properties, token,
             kind is EvidenceKind.Credential or EvidenceKind.Session ? validated ?? ValidatedCredential.Of(scheme, principal) : null, http.GetEndpoint());
     }
+}
 
-    /// <summary>
-    /// The ticket a cookie scheme's cookie holds, read again from the request as its handler read it (its cookie manager, its
-    /// data format, its session store), so nothing an event did to the handler's own copy reaches it.
-    /// </summary>
-    private static async Task<AuthenticationTicket?> PresentedAsync(HttpContext http, string scheme)
+/// <summary>
+/// A cookie of Levee's as its handler read it, before any validation event ran: its data format and session store watched,
+/// within the handler's own authentication, for the ticket they hand it. Watched once its options are final, so a format or
+/// store the app set is the one watched.
+/// </summary>
+internal static class PresentedTickets
+{
+    private static readonly AsyncLocal<Reading?> Current = new();
+    private static readonly Lock Gate = new();
+
+    /// <summary>The ticket's principal and items, copied as they were read.</summary>
+    public sealed record Ticket(ClaimsPrincipal Principal, IDictionary<string, string?> Items);
+
+    public static Reading Begin(CookieAuthenticationOptions options)
     {
-        if (!typeof(CookieAuthenticationHandler).IsAssignableFrom(typeof(THandler)))
+        lock (Gate)
         {
-            return null;
+            if (options.TicketDataFormat is { } format and not Format)
+            {
+                options.TicketDataFormat = new Format(format);
+            }
+            if (options.SessionStore is { } store and not Store)
+            {
+                options.SessionStore = new Store(store);
+            }
         }
-        var options = http.RequestServices.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(scheme);
-        if (options.Cookie.Name is not { } name || options.CookieManager.GetRequestCookie(http, name) is not { Length: > 0 } cookie)
-        {
-            return null;
-        }
-        var ticket = options.TicketDataFormat.Unprotect(cookie, TokenBinding(http));
-        if (ticket is null || options.SessionStore is not { } store)
-        {
-            return ticket;
-        }
-        return ticket.Principal.FindFirst(SessionId)?.Value is { } key ? await store.RetrieveAsync(key, http, http.RequestAborted) : null;
+        return Current.Value = new Reading(options.SessionStore is not null);
     }
 
-    // The claim CookieAuthenticationHandler keeps a session store's key in.
-    private const string SessionId = "Microsoft.AspNetCore.Authentication.Cookies-SessionId";
+    public static void End() => Current.Value = null;
 
-    // The purpose CookieAuthenticationHandler protects its cookie with.
-    private static string? TokenBinding(HttpContext http) =>
-        http.Features.Get<Microsoft.AspNetCore.Http.Features.ITlsTokenBindingFeature>()?.GetProvidedTokenBindingId() is { } binding ? Convert.ToBase64String(binding) : null;
+    /// <summary>
+    /// One authentication's read: the cookie's own ticket, or with a session store the one it keeps. The first of each is the
+    /// handler's; any read after (one an event makes) is not the cookie's.
+    /// </summary>
+    public sealed class Reading(bool stored)
+    {
+        private Ticket? _unprotected;
+        private Ticket? _retrieved;
+
+        public Ticket? Read => stored ? _retrieved : _unprotected;
+
+        public void Unprotected(AuthenticationTicket ticket) => _unprotected ??= Copy(ticket);
+
+        public void Retrieved(AuthenticationTicket ticket) => _retrieved ??= Copy(ticket);
+
+        private static Ticket Copy(AuthenticationTicket ticket) => new(EvidenceCapture.Copy(ticket.Principal), new Dictionary<string, string?>(ticket.Properties.Items));
+    }
+
+    private sealed class Format(ISecureDataFormat<AuthenticationTicket> inner) : ISecureDataFormat<AuthenticationTicket>
+    {
+        public string Protect(AuthenticationTicket data) => inner.Protect(data);
+
+        public string Protect(AuthenticationTicket data, string? purpose) => inner.Protect(data, purpose);
+
+        public AuthenticationTicket? Unprotect(string? protectedText) => Read(inner.Unprotect(protectedText));
+
+        public AuthenticationTicket? Unprotect(string? protectedText, string? purpose) => Read(inner.Unprotect(protectedText, purpose));
+
+        private static AuthenticationTicket? Read(AuthenticationTicket? ticket)
+        {
+            if (ticket is not null)
+            {
+                Current.Value?.Unprotected(ticket);
+            }
+            return ticket;
+        }
+    }
+
+    private sealed class Store(ITicketStore inner) : ITicketStore
+    {
+        public Task<string> StoreAsync(AuthenticationTicket ticket) => inner.StoreAsync(ticket);
+
+        public Task<string> StoreAsync(AuthenticationTicket ticket, CancellationToken cancellationToken) => inner.StoreAsync(ticket, cancellationToken);
+
+        public Task<string> StoreAsync(AuthenticationTicket ticket, HttpContext httpContext, CancellationToken cancellationToken) =>
+            inner.StoreAsync(ticket, httpContext, cancellationToken);
+
+        public Task RenewAsync(string key, AuthenticationTicket ticket) => inner.RenewAsync(key, ticket);
+
+        public Task RenewAsync(string key, AuthenticationTicket ticket, CancellationToken cancellationToken) => inner.RenewAsync(key, ticket, cancellationToken);
+
+        public Task RenewAsync(string key, AuthenticationTicket ticket, HttpContext httpContext, CancellationToken cancellationToken) =>
+            inner.RenewAsync(key, ticket, httpContext, cancellationToken);
+
+        public async Task<AuthenticationTicket?> RetrieveAsync(string key) => Read(await inner.RetrieveAsync(key));
+
+        public async Task<AuthenticationTicket?> RetrieveAsync(string key, CancellationToken cancellationToken) => Read(await inner.RetrieveAsync(key, cancellationToken));
+
+        public async Task<AuthenticationTicket?> RetrieveAsync(string key, HttpContext httpContext, CancellationToken cancellationToken) =>
+            Read(await inner.RetrieveAsync(key, httpContext, cancellationToken));
+
+        public Task RemoveAsync(string key) => inner.RemoveAsync(key);
+
+        public Task RemoveAsync(string key, CancellationToken cancellationToken) => inner.RemoveAsync(key, cancellationToken);
+
+        public Task RemoveAsync(string key, HttpContext httpContext, CancellationToken cancellationToken) => inner.RemoveAsync(key, httpContext, cancellationToken);
+
+        private static AuthenticationTicket? Read(AuthenticationTicket? ticket)
+        {
+            if (ticket is not null)
+            {
+                Current.Value?.Retrieved(ticket);
+            }
+            return ticket;
+        }
+    }
 }
 
 /// <summary>A wrapped handler that answers requests of its own (OpenIddict's validation).</summary>

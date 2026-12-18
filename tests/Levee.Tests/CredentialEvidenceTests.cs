@@ -189,7 +189,11 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
     [Fact]
     public async Task Another_scheme_of_Levees_the_Host_authenticates_and_puts_in_the_default_authentications_place_is_no_one()
     {
-        var http = await HostAsync(services: s => s.PostConfigure<AuthenticationOptions>(o => o.DefaultAuthenticateScheme = AppScheme.Name), before: app => app.Use(async (http, next) =>
+        var http = await HostAsync(services: s =>
+        {
+            s.PostConfigure<AuthenticationOptions>(o => o.DefaultAuthenticateScheme = AppScheme.Name);
+            s.AddSingleton<IClaimsTransformation, SignedOut>();
+        }, before: app => app.Use(async (http, next) =>
         {
             var named = await http.AuthenticateAsync(LeveeDevelopmentAuthentication.Scheme);
             if (named.Succeeded && http.Request.Headers.ContainsKey("X-Result"))
@@ -208,7 +212,65 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
         // The endpoint authenticates by the default, the app's scheme: Levee's credential, published in its place, isn't its own.
         Assert.Equal("401", await SendAsync(http, "X-Result", development: "ada"));
         Assert.Equal("401", await SendAsync(http, "X-User", development: "ada"));
+        // Signed in or not as the Host's transformation left it: Levee's answer in the request's place is never no one signed in.
+        Assert.Equal("401", await SendAsync(http, "X-User", development: "ada", also: SignedOut.Header));
         Assert.Equal("carol", await HelloAsync(http, own: "carol"));
+    }
+
+    /// <summary>A Host's transformation that leaves a Development credential's principal signed in as no one, where asked.</summary>
+    private sealed class SignedOut(IHttpContextAccessor accessor) : IClaimsTransformation
+    {
+        public const string Header = "X-Signed-Out";
+
+        public Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal principal) => Task.FromResult(
+            accessor.HttpContext?.Request.Headers.ContainsKey(Header) == true && principal.Identity?.AuthenticationType == LeveeDevelopmentAuthentication.Scheme
+                ? new ClaimsPrincipal(new ClaimsIdentity(principal.Claims)) : principal);
+    }
+
+    /// <summary>
+    /// An endpoint whose policy names the app's own scheme, its result replaced with one the Host built of a Levee answer's
+    /// properties, maps no one: the app's own only where nothing of Levee's is in it.
+    /// </summary>
+    [Fact]
+    public async Task A_result_built_of_a_Levee_answer_in_place_of_a_policys_own_is_no_one()
+    {
+        var http = await HostAsync(before: app => app.MapPost("/swapped", async (HttpContext http) =>
+        {
+            var levee = await http.AuthenticateAsync(LeveeDevelopmentAuthentication.Scheme);
+            var built = new Copied(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "eve")], "Host")),
+                levee.Properties, "Host")));
+            http.Features.Set<IAuthenticateResultFeature>(built);
+            http.Features.Set<IHttpAuthenticationFeature>(built);
+            return await Mapped(http);
+        }).RequireAuthorization(new AuthorizationPolicyBuilder(AppScheme.Name).RequireAuthenticatedUser().Build()));
+
+        Assert.Equal("no one", await PostAsync(http, "swapped", development: "ada", own: "carol"));
+    }
+
+    /// <summary>
+    /// The default authentication is the scheme that was the default as it ran: a scheme provider of the Host's that answers
+    /// another later in the request leaves the endpoint's credential its own.
+    /// </summary>
+    [Fact]
+    public async Task The_default_authentication_is_the_scheme_that_was_default_as_it_ran()
+    {
+        var http = await HostAsync(services: s => s.AddHttpContextAccessor().AddSingleton<IAuthenticationSchemeProvider, Turning>(),
+            before: app => app.Use((http, next) =>
+            {
+                http.Items[Turning.Turned] = true;
+                return next(http);
+            }));
+
+        Assert.Equal("ada", await HelloAsync(http, development: "ada"));
+    }
+
+    /// <summary>A scheme provider whose default authenticate scheme turns to the app's own once the request says so.</summary>
+    private sealed class Turning(IOptions<AuthenticationOptions> options, IHttpContextAccessor accessor) : AuthenticationSchemeProvider(options)
+    {
+        public const string Turned = "turned";
+
+        public override Task<AuthenticationScheme?> GetDefaultAuthenticateSchemeAsync() =>
+            accessor.HttpContext?.Items.ContainsKey(Turned) == true ? GetSchemeAsync(AppScheme.Name) : base.GetDefaultAuthenticateSchemeAsync();
     }
 
     /// <summary>
@@ -232,11 +294,16 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
                 await next(http);
             }));
         var parked = SendAsync(http, "X-Park", development: "ada");
-        await parking.Held;
-
-        var answered = await SendAsync(http, mixed);
-        parking.Release();
-
+        string answered;
+        try
+        {
+            await parking.Held.WaitAsync(Ct);
+            answered = await SendAsync(http, mixed);
+        }
+        finally
+        {
+            parking.Release();
+        }
         await parked;
 
         Assert.Equal("401", answered);
@@ -288,13 +355,17 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
     }
 
     /// <summary>
-    /// A sign-in cookie of Levee's is captured as the browser presented it, its ticket read again from its bytes (or its session
-    /// store), whatever the Host's validation event, in place of Levee's, makes of the handler's copy.
+    /// A sign-in cookie of Levee's is captured as the browser presented it, its ticket copied as the handler read it from its
+    /// bytes (or its session store), whatever a validation event of the Host's, in place of Levee's, makes of it: replacing
+    /// its principal, or changing the very ticket a store keeps. A store that answers a ticket once is read once.
     /// </summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_cookie_of_Levees_is_captured_as_presented_whatever_a_validation_event_of_the_Hosts_makes_of_it(bool sessionStore)
+    [InlineData(Tickets.Kept.None, false)]
+    [InlineData(Tickets.Kept.None, true)]
+    [InlineData(Tickets.Kept.Shared, false)]
+    [InlineData(Tickets.Kept.Shared, true)]
+    [InlineData(Tickets.Kept.Once, false)]
+    public async Task A_cookie_of_Levees_is_captured_as_presented_whatever_a_validation_event_of_the_Hosts_makes_of_it(Tickets.Kept kept, bool inPlace)
     {
         const string scheme = "Presented";
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
@@ -303,23 +374,33 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
         {
             o.Events.OnValidatePrincipal = context =>
             {
-                context.ReplacePrincipal(new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "eve")], scheme)));
+                if (!inPlace)
+                {
+                    context.ReplacePrincipal(new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "eve")], scheme)));
+                    return Task.CompletedTask;
+                }
+                var identity = context.Principal!.Identities.First();
+                identity.RemoveClaim(identity.FindFirst("sub"));
+                identity.AddClaim(new Claim("sub", "eve"));
+                context.Properties.Items["account"] = "eve";
                 return Task.CompletedTask;
             };
-            if (sessionStore)
+            if (kept != Tickets.Kept.None)
             {
-                o.SessionStore = new Tickets();
+                o.SessionStore = new Tickets(kept);
             }
         });
         LeveeEvidence.Produce(builder.Services, scheme, EvidenceKind.Browser);
         LeveeEvidence.Observe(builder.Services, EvidenceComposed.Identity);
         var app = builder.Build();
         _apps.Add(app);
-        app.MapPost("/in", (HttpContext http) => http.SignInAsync(scheme, new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "ada")], scheme))));
+        app.MapPost("/in", (HttpContext http) => http.SignInAsync(scheme, new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "ada")], scheme)),
+            new AuthenticationProperties(new Dictionary<string, string?> { ["account"] = "ada" })));
         app.MapGet("/who", async (HttpContext http) =>
         {
             var answer = await http.AuthenticateAsync(scheme);
-            return $"{answer.Principal?.FindFirstValue("sub")}/{LeveeEvidence.Existing(http)?.CaptureOf(answer.Properties)?.Claims().FindFirstValue("sub") ?? "none"}";
+            var presented = LeveeEvidence.Existing(http)?.CaptureOf(answer.Properties);
+            return $"{answer.Principal?.FindFirstValue("sub")}/{presented?.Claims().FindFirstValue("sub") ?? "none"}:{presented?.Item("account") ?? "none"}";
         });
         await app.StartAsync(Ct);
         var http = app.GetTestClient();
@@ -329,12 +410,19 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
 
         using var answered = await http.SendAsync(who, Ct);
 
-        Assert.Equal("eve/ada", await answered.Content.ReadAsStringAsync(Ct));
+        Assert.Equal("eve/ada:ada", await answered.Content.ReadAsStringAsync(Ct));
     }
 
-    /// <summary>A cookie's session store, its tickets kept in memory.</summary>
-    private sealed class Tickets : ITicketStore
+    /// <summary>A cookie's session store, its tickets kept in memory: each the very ticket stored, or answered once.</summary>
+    public sealed class Tickets(Tickets.Kept kept) : ITicketStore
     {
+        public enum Kept
+        {
+            None,
+            Shared,
+            Once,
+        }
+
         private readonly System.Collections.Concurrent.ConcurrentDictionary<string, AuthenticationTicket> _kept = new();
 
         public Task<string> StoreAsync(AuthenticationTicket ticket)
@@ -350,7 +438,9 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
             return Task.CompletedTask;
         }
 
-        public Task<AuthenticationTicket?> RetrieveAsync(string key) => Task.FromResult(_kept.TryGetValue(key, out var ticket) ? ticket : null);
+        public Task<AuthenticationTicket?> RetrieveAsync(string key) => Task.FromResult(kept == Kept.Once
+            ? _kept.TryRemove(key, out var once) ? once : null
+            : _kept.TryGetValue(key, out var ticket) ? ticket : null);
 
         public Task RemoveAsync(string key)
         {
@@ -486,10 +576,14 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
         return response.IsSuccessStatusCode ? (await response.Content.ReadAsStringAsync(Ct)).Trim('"') : $"{(int)response.StatusCode}";
     }
 
-    private static async Task<string> SendAsync(HttpClient http, string header, string? development = null)
+    private static async Task<string> SendAsync(HttpClient http, string header, string? development = null, string? also = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "ops/probe.hello") { Content = JsonContent.Create(new { }) };
         request.Headers.Add(header, "1");
+        if (also is not null)
+        {
+            request.Headers.Add(also, "1");
+        }
         if (development is not null)
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", DevelopmentToken.Make([new("sub", development)]));

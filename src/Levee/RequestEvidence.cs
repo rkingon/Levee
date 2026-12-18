@@ -28,7 +28,8 @@ internal enum EvidenceKind
 /// </summary>
 internal sealed class EvidenceCapture
 {
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, EvidenceCapture> Bound = new();
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, object> Bindings = new();
+    private static readonly object Captured = new();
 
     private readonly ClaimsPrincipal _claims;
     private readonly Dictionary<string, string?> _items;
@@ -45,14 +46,14 @@ internal sealed class EvidenceCapture
         Token = token;
         Credential = credential;
         Endpoint = endpoint;
-        Bound.AddOrUpdate(binding, this);
+        Bindings.AddOrUpdate(binding, Captured);
     }
 
     /// <summary>
-    /// The capture <paramref name="properties"/> is the binding of, whichever request's: an answer carrying it is Levee's, and
-    /// its owner's alone.
+    /// Whether <paramref name="properties"/> is the binding of a capture, whichever request's: an answer carrying it is Levee's,
+    /// never the app's own. Only that it was is kept, so nothing of the request outlives it here.
     /// </summary>
-    public static EvidenceCapture? Of(object? properties) => properties is not null && Bound.TryGetValue(properties, out var capture) ? capture : null;
+    public static bool IsBinding(object? properties) => properties is not null && Bindings.TryGetValue(properties, out _);
 
     /// <summary>The request whose own scheme answered it: no other request's selection is made of it.</summary>
     public object Owner { get; }
@@ -108,6 +109,9 @@ internal sealed class EvidenceAttempt(string? requested, EvidenceAttempt? parent
 
     /// <summary>The request the call authenticated: what it answered is that request's alone, whichever call it ran within.</summary>
     public object Owner { get; } = owner;
+
+    /// <summary>Whether it asked for the request's default scheme as that scheme was when it ran: the default authentication.</summary>
+    public bool Default { get; set; }
 
     public AttemptState State { get; private set; }
 

@@ -184,8 +184,8 @@ before the Host's authentication service, claims transformation or decorators se
 - **Redemption:** a code or a refresh token is redeemed for the words its stored consent keeps at most.
 - **The provider's own actions:** authorizing a client, approving a device, a consent, Connected apps, account changes,
   the staff pages, an external sign-in's callback and a sign-out act for the account and the sign-in the browser
-  presented, its cookie read again from its bytes whatever a validation event of the Host's makes of it, its forms bound
-  to that sign-in.
+  presented, its cookie's ticket copied as its handler read it, whatever a validation event of the Host's makes of it,
+  its forms bound to that sign-in.
 - **Staff:** claims alone never make staff, nor a staff delegate.
 - **What Levee can't see:** an authentication service or policy evaluator registered after Levee's refuses the Host's
   start.

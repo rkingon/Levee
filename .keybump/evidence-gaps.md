@@ -17,9 +17,10 @@ bump: patch
 
 ## Levee.Identity.Host
 - **The provider's pages read the cookie the browser presented whatever the Host's validation event does:** its ticket is
-  read again from its bytes (or its session store) as the cookie handler read them, so a Host that replaces the cookie's
-  `OnValidatePrincipal`, Levee's with it, changes no account Connected apps, consent, device approval, account changes or
-  the staff pages act for; the same holds for the external callback's ticket.
+  copied as the cookie's handler reads it (from its data format, or its session store), before any validation event runs,
+  so a Host that replaces the cookie's `OnValidatePrincipal`, Levee's with it, changes no account Connected apps, consent,
+  device approval, account changes or the staff pages act for; the same holds for the external callback's ticket. A Host
+  that replaces it still takes over what Levee's refused (an ended sign-in, a moved guest, a stale security stamp).
 
 ## Docs
 - **The trusted-pipeline decision states what 0.18.1 defends and what it assumes**
