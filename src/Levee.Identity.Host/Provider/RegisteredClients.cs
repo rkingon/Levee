@@ -287,13 +287,10 @@ internal sealed partial class ClientAdmissions(SignInMethods methods, Dispatcher
 }
 
 /// <summary>
-/// Whether the request presented a credential the Host's default scheme refused (a token revoked or expired): no one, never the
-/// anonymous caller a request with none is, for a projection without HTTP of its own (MCP), with or without API keys.
+/// The HTTP request a projection without HTTP of its own (MCP) answers, as Levee selected its credential: a credential
+/// refused is no one, never the anonymous caller a request with none is, with or without API keys.
 /// </summary>
-internal sealed class IdentityRequestCredential(IHttpContextAccessor accessor) : IRequestCredential
+internal sealed class IdentityRequestCredential : IRequestCredential
 {
-    public async Task<bool> RefusedAsync() => accessor.HttpContext is { } http && (await http.AuthenticateAsync()).Failure is not null;
-
-    public async Task<CredentialMapping> MappingAsync() =>
-        accessor.HttpContext is { } http ? await CredentialMappings.DefaultAsync(http) : CredentialMapping.None;
+    public Task<EvidenceSelection?> SelectAsync(IServiceProvider services, bool carriesUser) => CredentialMappings.ForProjectionAsync(services, carriesUser);
 }

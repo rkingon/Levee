@@ -33,5 +33,6 @@
     <Compile Include="../Shared/RouteClashes.cs" Link="RouteClashes.cs" />
     <Compile Include="../Shared/OfferedSchemes.cs" Link="OfferedSchemes.cs" />
     <Compile Include="../Shared/CredentialMappings.cs" Link="CredentialMappings.cs" />
+    <Compile Include="../Shared/Evidence.cs" Link="Evidence.cs" />
   </ItemGroup>
 </Project>

@@ -1,5 +1,6 @@
 using System.Security.Cryptography.X509Certificates;
 using Levee.EntityFrameworkCore;
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
@@ -206,6 +207,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
                 o.AddEventHandler(EndStaffConnectionWithRefreshToken.Descriptor);
                 o.AddEventHandler(RevokeSessionWithRefreshToken.Descriptor);
                 o.AddEventHandler(EndSessionHint.Descriptor);
+                o.AddEventHandler(AcceptedHint.Descriptor);
                 o.AddEventHandler(WebRefreshes.Answered.Descriptor);
                 o.AddEventHandler(WebRefreshes.Record.Descriptor);
                 o.AddEventHandler(DeviceCodeTries.Descriptor);
@@ -306,7 +308,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
                     // The cookie as the browser presented it, before Identity's stamp check or the app's transformation replaces its
                     // principal: what every provider action reads its account from (PresentedCookie). Kept whatever follows: a
                     // rejected cookie fails its authentication, and nothing reads this then.
-                    PresentedCookie.Keep(context.HttpContext, context.Principal);
+                    PresentedCookie.Keep(context.HttpContext, context.Principal, context.Properties);
                     // A native app's guest carried into a 0.14 sign-in, a shape no sign-in writes now: no one's, its cookie left as
                     // it is, since this request may have been sent before a person's sign-in wrote over it.
                     if (context.Properties.Items.ContainsKey("levee.until"))
@@ -329,7 +331,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
                     if (context.Properties.Items.TryGetValue(Accounts.SignInId, out var session) && session is { Length: > 0 }
                         && await context.HttpContext.RequestServices.GetRequiredService<SessionEnds>().EndedAsync(session, context.HttpContext.RequestAborted))
                     {
-                        EndedCookie.Keep(context.HttpContext, context.Principal, session);
+                        EndedCookie.Keep(context.HttpContext, context.Principal, context.Properties);
                         context.RejectPrincipal();
                         return;
                     }
@@ -351,6 +353,24 @@ public static partial class LeveeIdentityServiceCollectionExtensions
             // every other is OpenIddict's.
             : http.RequestServices.GetServices<BearerScheme>().FirstOrDefault(b => b.Takes(http.RequestServices, http.Request.Headers.Authorization))?.Scheme
                 ?? OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme);
+        // Every answer of the provider's own schemes is evidence, taken before the Host's transformation sees it.
+        LeveeEvidence.Produce(services, OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme, EvidenceKind.Credential);
+        LeveeEvidence.Produce(services, IdentityConstants.ApplicationScheme, EvidenceKind.Browser);
+        LeveeEvidence.Produce(services, IdentityConstants.ExternalScheme, EvidenceKind.External);
+        LeveeEvidence.Produce(services, LeveeIdentitySession.Scheme, EvidenceKind.Session);
+        LeveeEvidence.Own(services, Scheme);
+        LeveeEvidence.Observe(services);
+        // The provider's forms bound to the sign-in its cookie presented, the app's own binding kept beside it, made and disposed
+        // by the container as it registered it.
+        var forms = services.LastOrDefault(d => d.ServiceType == typeof(IAntiforgeryAdditionalDataProvider) && !d.IsKeyedService);
+        var own = new object();
+        if (forms is not null)
+        {
+            services.Remove(forms);
+            services.Add(LeveeEvidence.Keyed(forms, own));
+        }
+        services.Add(new ServiceDescriptor(typeof(IAntiforgeryAdditionalDataProvider), provider => new BrowserBoundForms(provider.GetRequiredService<LeveeIdentityOptions>(),
+            forms is null ? null : provider.GetRequiredKeyedService<IAntiforgeryAdditionalDataProvider>(own)), forms?.Lifetime ?? ServiceLifetime.Singleton));
         return authentication;
     }
 

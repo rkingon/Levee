@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -125,19 +126,22 @@ internal sealed partial class SessionEnds(LeveeUsersDb db, SignInMethods methods
 /// </summary>
 internal static class EndedCookie
 {
-    private static readonly object Key = new();
-
-    public static void Keep(HttpContext http, ClaimsPrincipal? principal, string session)
+    /// <summary>Kept by the cookie's validation just before it refuses the ended sign-in, adopted as that refusal is answered.</summary>
+    public static void Keep(HttpContext http, ClaimsPrincipal? principal, AuthenticationProperties properties)
     {
-        var userId = http.RequestServices.GetRequiredService<IOptions<IdentityOptions>>().Value.ClaimsIdentity.UserIdClaimType;
-        if (principal?.FindFirst(userId)?.Value is { Length: > 0 } subject)
+        if (principal is not null)
         {
-            http.Items[Key] = new Kept(subject, session);
+            LeveeEvidence.Of(http).Pend(EndedSignIn.Key, new EndedSignIn(EvidenceCapture.Copy(principal), new Dictionary<string, string?>(properties.Items)));
         }
     }
 
-    public static (string Subject, string? Session)? Of(HttpContext http) =>
-        http.Items.TryGetValue(Key, out var kept) && kept is Kept(var subject, var session) ? (subject, session) : null;
-
-    private sealed record Kept(string Subject, string Session);
+    /// <summary>Who the ended sign-in the request's cookie refused was, for the sign-out that ends in it; null where none.</summary>
+    public static (string Subject, string? Session)? Of(HttpContext http)
+    {
+        var userId = http.RequestServices.GetRequiredService<IOptions<IdentityOptions>>().Value.ClaimsIdentity.UserIdClaimType;
+        return LeveeEvidence.Existing(http)?.Captures().LastOrDefault(c => c.Kind == EvidenceKind.EndedBrowser) is { } ended
+            && ended.Claims().FindFirst(userId)?.Value is { Length: > 0 } subject && ended.Item(Accounts.SignInId) is { Length: > 0 } session
+            ? (subject, session)
+            : null;
+    }
 }

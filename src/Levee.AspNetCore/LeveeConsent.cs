@@ -64,7 +64,16 @@ public static class LeveeConsentEndpointRouteBuilderExtensions
             callback => HostConsentChecks.NoAntiforgery.Format(callback), callback => HostConsentChecks.CallbackNotLiteral.Format(callback),
             callback => HostConsentChecks.CallbackTwice.Format(callback));
 
-        public async Task<ClaimsPrincipal?> SessionAsync(HttpContext http) => (await http.AuthenticateAsync(scheme)) is { Succeeded: true, Principal: { } session } ? session : null;
+        public async Task<ClaimsPrincipal?> SessionAsync(HttpContext http)
+        {
+            if (!CredentialMappings.Observed(http))
+            {
+                return (await http.AuthenticateAsync(scheme)) is { Succeeded: true, Principal: { } own } ? own : null;
+            }
+            // The session as its scheme answered it, once for the request: the form's antiforgery and the begin's dispatch read
+            // copies of the same one.
+            return await CredentialMappings.SessionAsync(http, scheme) is { Outcome: SelectionOutcome.Proven or SelectionOutcome.App } session ? session.User() : null;
+        }
 
         public Task ChallengeAsync(HttpContext http) => http.ChallengeAsync(scheme);
 
@@ -76,9 +85,21 @@ public static class LeveeConsentEndpointRouteBuilderExtensions
 
         private async Task<Result<T>> SendAsync<T>(HttpContext http, IOperation operation)
         {
-            // The session, as its own scheme read it, mapped with what that scheme validated alone, whatever else the request carries.
-            if (await http.AuthenticateAsync(scheme) is not { Succeeded: true, Principal: { } session } read
-                || await (await CredentialMappings.OfAsync(http, read)).RunAsync(() => ValueTask.FromResult(caller(session))) is not { } principal)
+            // The session, as its own scheme answered it, mapped with that answer alone, whatever else the request carries.
+            Principal? principal;
+            if (!CredentialMappings.Observed(http))
+            {
+                principal = await http.AuthenticateAsync(scheme) is { Succeeded: true, Principal: { } own } ? caller(own) : null;
+            }
+            else
+            {
+                var session = await CredentialMappings.SessionAsync(http, scheme);
+                var user = session.User();
+                principal = session.Outcome is SelectionOutcome.Proven or SelectionOutcome.App
+                    ? await new CredentialMapping(session, user).RunAsync(() => ValueTask.FromResult(caller(user)))
+                    : null;
+            }
+            if (principal is null)
             {
                 return Error.Unauthenticated(ConsentRoutes.SignIn);
             }

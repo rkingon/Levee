@@ -49,7 +49,7 @@ public sealed partial class IdentityHostTests
     /// The Host, its consent's refusal answered with the app's page where <paramref name="page"/>, else Levee's plain text; its
     /// begin's form a component where <paramref name="component"/>, its antiforgery then only what naming the page composes.
     /// </summary>
-    private async Task<ConsentHost> ConsentHostAsync(bool page = false, bool component = false)
+    private async Task<ConsentHost> ConsentHostAsync(bool page = false, bool component = false, Microsoft.AspNetCore.Authentication.IClaimsTransformation? transformation = null)
     {
         var db = await DatabaseAsync();
         await OwnerScalarAsync(db, VendorLinksDb.Sql + PostgresFixture.Held<VendorLinksDb>());
@@ -80,6 +80,10 @@ public sealed partial class IdentityHostTests
             {
                 s.RemoveAll<IAccessPolicy>();
                 s.AddSingleton<IAccessPolicy, ConsentOrIdentityAccess>();
+                if (transformation is not null)
+                {
+                    s.AddSingleton(transformation);
+                }
                 s.AddSingleton<ILoggerProvider>(logs);
                 if (!component)
                 {
@@ -153,6 +157,28 @@ public sealed partial class IdentityHostTests
 
     [GeneratedRegex("<form[^>]* action=\"([^\"]+)\"><input type=\"hidden\" name=\"__RequestVerificationToken\" value=\"([^\"]+)\"")]
     private static partial Regex ConsentForm();
+
+    /// <summary>
+    /// The session a Host's consent reads by Levee.Identity.Session is the cookie's own person, whatever the Host's claims
+    /// transformation names: its form, its begin and its callback each send as that person, never another.
+    /// </summary>
+    [Fact]
+    public async Task A_consent_begins_and_finishes_as_the_cookies_own_person_whoever_the_Hosts_transformation_names()
+    {
+        await using var host = await ConsentHostAsync(transformation: new Impersonating("someone-else"));
+        var (browser, subject) = await ConsentSignedInAsync(host);
+        var link = Guid.CreateVersion7();
+
+        var (action, token) = await ConsentFormAsync(browser, host, link);
+        using var begun = await PostConsentAsync(browser, action, token);
+        var authorize = System.Web.HttpUtility.ParseQueryString(begun.Headers.Location!.Query);
+        using var back = await browser.GetAsync($"{new Uri(authorize["redirect_uri"]!).AbsolutePath.TrimStart('/')}?code=code-{Guid.CreateVersion7():N}&state={Uri.EscapeDataString(Begun(begun))}", Ct);
+
+        Assert.Equal(HttpStatusCode.Redirect, begun.StatusCode);
+        Assert.Equal(HttpStatusCode.Redirect, back.StatusCode);
+        Assert.NotEmpty(host.Callers);
+        Assert.All(host.Callers, c => Assert.Equal(subject, c.Subject));
+    }
 
     [Fact]
     public async Task A_consent_in_a_Host_is_begun_from_its_own_page_as_the_signed_in_person_and_comes_back_beneath_the_mount()

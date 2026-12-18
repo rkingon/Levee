@@ -13,7 +13,7 @@ internal sealed class StaffOnPages(UserManager<IdentityUser> users, SignInManage
     /// <summary>The staff member as these pages send for them; null where the request's sign-in doesn't hold all of it now.</summary>
     public async Task<StaffSignedIn?> SignedInAsync(HttpContext http)
     {
-        if (!served.Kept || await PresentedCookie.ReadAsync(http) is not { } cookie || !accounts.Fresh(cookie.Result)
+        if (!served.Kept || await PresentedCookie.ReadAsync(http) is not { } cookie || !accounts.Fresh(cookie.Properties)
             || await signIn.ValidateSecurityStampAsync(cookie.Principal) is not { } user || !await signIn.CanSignInAsync(user)
             || users.SupportsUserLockout && await users.IsLockedOutAsync(user))
         {

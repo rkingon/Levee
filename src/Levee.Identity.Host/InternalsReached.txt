@@ -35,6 +35,10 @@ Levee.ApprovalSpend
 Levee.ApprovalSpend.CallerEnded
 Levee.ApprovalSpend.Spent
 Levee.ApprovalSpend.Unapproved
+Levee.AttemptState
+Levee.AttemptState.Failed
+Levee.AttemptState.NoResult
+Levee.AttemptState.Succeeded
 Levee.BearerScheme
 Levee.BearerScheme.Scheme
 Levee.BearerScheme.Takes
@@ -67,10 +71,8 @@ Levee.CredentialLeadChecks.Undeclared
 Levee.CredentialLeads.All
 Levee.CredentialLeads.ThirdPartyClient
 Levee.CredentialMapping
-Levee.CredentialMapping.CredentialMapping(System.Collections.Generic.IReadOnlyList<Levee.ValidatedCredential>, int, System.Security.Claims.ClaimsPrincipal)
-Levee.CredentialMapping.Credentials
-Levee.CredentialMapping.None
-Levee.CredentialMapping.Succeeded
+Levee.CredentialMapping.CredentialMapping(Levee.EvidenceSelection, System.Security.Claims.ClaimsPrincipal)
+Levee.CredentialMapping.RunAsync(System.Func<System.Threading.Tasks.ValueTask<Levee.Principal>>)
 Levee.CredentialOpeningsTold
 Levee.CredentialOpeningsTold.Tell(Levee.CredentialOpening)
 Levee.CredentialOpeningsTold.Time
@@ -109,7 +111,90 @@ Levee.Dispatcher.SendTakingScopeAsync<TResult>(Levee.IOperation<TResult>, Levee.
 Levee.Dispatcher.SentOnceAsync(Levee.Principal, string, string, System.Threading.CancellationToken)
 Levee.Dispatcher.SentOnceStateAsync(Levee.Principal, string, string, System.Threading.CancellationToken)
 Levee.DnsEndpointResolver
+Levee.EndedSignIn
+Levee.EndedSignIn.EndedSignIn(System.Security.Claims.ClaimsPrincipal, System.Collections.Generic.IDictionary<string, string>)
+Levee.EndedSignIn.Items
+Levee.EndedSignIn.Key
+Levee.EndedSignIn.Principal
 Levee.EndpointGuard
+Levee.EvidenceAttempt
+Levee.EvidenceAttempt.Answer
+Levee.EvidenceAttempt.Answered(Levee.AttemptState, object, object, string, string)
+Levee.EvidenceAttempt.AnsweredWithin()
+Levee.EvidenceAttempt.Captured(Levee.EvidenceCapture)
+Levee.EvidenceAttempt.Failed(string)
+Levee.EvidenceAttempt.FailedWithin()
+Levee.EvidenceAttempt.Inner(Levee.EvidenceAttempt)
+Levee.EvidenceAttempt.Parent
+Levee.EvidenceAttempt.Requested
+Levee.EvidenceAttempt.State
+Levee.EvidenceAttempt.TicketScheme
+Levee.EvidenceAttempt.Token
+Levee.EvidenceAttempts
+Levee.EvidenceAttempts.Begin(string)
+Levee.EvidenceAttempts.Current
+Levee.EvidenceAttempts.End(object)
+Levee.EvidenceCapture
+Levee.EvidenceCapture.Binding
+Levee.EvidenceCapture.Claims()
+Levee.EvidenceCapture.Copy(System.Security.Claims.ClaimsPrincipal)
+Levee.EvidenceCapture.Credential
+Levee.EvidenceCapture.Endpoint
+Levee.EvidenceCapture.EvidenceCapture(string, Levee.EvidenceKind, System.Security.Claims.ClaimsPrincipal, System.Collections.Generic.IDictionary<string, string>, object, string, Levee.ValidatedCredential, object)
+Levee.EvidenceCapture.Item(string)
+Levee.EvidenceCapture.Items()
+Levee.EvidenceCapture.Kind
+Levee.EvidenceCapture.Scheme
+Levee.EvidenceCapture.Token
+Levee.EvidenceChecks
+Levee.EvidenceChecks.RegisteredAfter
+Levee.EvidenceEvaluation
+Levee.EvidenceEvaluation.Endpoint
+Levee.EvidenceEvaluation.EvidenceEvaluation(System.Collections.Generic.IReadOnlyList<string>, bool, bool, object)
+Levee.EvidenceEvaluation.Known
+Levee.EvidenceEvaluation.Observed
+Levee.EvidenceEvaluation.Participant(Levee.EvidenceAttempt)
+Levee.EvidenceEvaluation.Participants()
+Levee.EvidenceEvaluation.Returned
+Levee.EvidenceEvaluation.Schemes
+Levee.EvidenceEvaluations
+Levee.EvidenceEvaluations.Begin(Levee.EvidenceEvaluation)
+Levee.EvidenceEvaluations.End(object)
+Levee.EvidenceEvaluations.Running
+Levee.EvidenceInvocation
+Levee.EvidenceInvocation.EvidenceInvocation(object, object, object)
+Levee.EvidenceKind
+Levee.EvidenceKind.Browser
+Levee.EvidenceKind.Credential
+Levee.EvidenceKind.EndedBrowser
+Levee.EvidenceKind.External
+Levee.EvidenceKind.Session
+Levee.EvidenceKind.operator !=(Levee.EvidenceKind, Levee.EvidenceKind)
+Levee.EvidenceKind.operator ==(Levee.EvidenceKind, Levee.EvidenceKind)
+Levee.EvidenceNamed
+Levee.EvidenceNamed.EvidenceNamed(string)
+Levee.EvidenceRegistration
+Levee.EvidenceRegistration.Evaluators
+Levee.EvidenceRegistration.EvidenceRegistration(object)
+Levee.EvidenceRegistration.Made
+Levee.EvidenceRegistration.Observers
+Levee.EvidenceRegistration.Services
+Levee.EvidenceScheme
+Levee.EvidenceScheme.EvidenceScheme(string, Levee.EvidenceKind?)
+Levee.EvidenceScheme.Kind
+Levee.EvidenceScheme.Scheme
+Levee.EvidenceSelection
+Levee.EvidenceSelection.App(System.Security.Claims.ClaimsPrincipal, object)
+Levee.EvidenceSelection.AppOf(Levee.EvidenceCapture)
+Levee.EvidenceSelection.AppResult
+Levee.EvidenceSelection.Capture
+Levee.EvidenceSelection.NoOne(string)
+Levee.EvidenceSelection.None
+Levee.EvidenceSelection.Outcome
+Levee.EvidenceSelection.Proven(Levee.EvidenceCapture)
+Levee.EvidenceSelection.Refused(string)
+Levee.EvidenceSelection.Stops
+Levee.EvidenceSelection.User()
 Levee.GuardedTransport
 Levee.GuardedTransport.Make(Levee.EndpointGuard, bool)
 Levee.HostComposition
@@ -124,7 +209,10 @@ Levee.IApprovals
 Levee.IApprovals.ConsumeAsync(Levee.ApprovalAsked, System.Threading.CancellationToken)
 Levee.IApprovals.PendingAsync(Levee.ApprovalAsked, System.Threading.CancellationToken)
 Levee.IApprovals.Stands(Levee.ApprovalAsked)
+Levee.ICapturedHandler
 Levee.IEndpointResolver
+Levee.IEvidenceObserver
+Levee.IEvidenceObserver.Outermost
 Levee.IGuestWrites
 Levee.IGuestWrites.HoldsAsync(string, System.Threading.CancellationToken)
 Levee.ILeveeStartCheck
@@ -138,8 +226,7 @@ Levee.IRegisteredClientStore.ActivateAsync(string, System.Threading.Cancellation
 Levee.IRegisteredClientStore.LiveAsync(System.Guid, System.Threading.CancellationToken)
 Levee.IRegisteredClientStore.ResolveAsync(string, System.Threading.CancellationToken)
 Levee.IRequestCredential
-Levee.IRequestCredential.MappingAsync()
-Levee.IRequestCredential.RefusedAsync()
+Levee.IRequestCredential.SelectAsync(System.IServiceProvider, bool)
 Levee.ISealedKeyRing
 Levee.ISealedKeyRing.Open(string[], byte[])
 Levee.ISealedKeyRing.Present
@@ -183,12 +270,33 @@ Levee.OnceSent.Failed.Error
 Levee.OperationContext.SentBy
 Levee.OperationDescriptor.Cached
 Levee.ParentClientAdmitter.ParentClientAdmitter(string)
-Levee.RequestCredentials<TRequest>
-Levee.RequestCredentials<TRequest>.Add(string, Levee.ValidatedCredential)
-Levee.RequestCredentials<TRequest>.End()
-Levee.RequestCredentials<TRequest>.Holds(TRequest)
-Levee.RequestCredentials<TRequest>.Of(TRequest, string, string)
-Levee.RequestCredentials<TRequest>.RequestCredentials(TRequest)
+Levee.PresentedSignIn
+Levee.PresentedSignIn.Items
+Levee.PresentedSignIn.PresentedSignIn(System.Security.Claims.ClaimsPrincipal, System.Collections.Generic.IDictionary<string, string>)
+Levee.PresentedSignIn.Principal
+Levee.RequestEvidence
+Levee.RequestEvidence.Attempted(Levee.EvidenceAttempt)
+Levee.RequestEvidence.Attempts()
+Levee.RequestEvidence.CaptureOf(object)
+Levee.RequestEvidence.Captured(Levee.EvidenceCapture)
+Levee.RequestEvidence.Captures()
+Levee.RequestEvidence.End()
+Levee.RequestEvidence.Ended
+Levee.RequestEvidence.Evaluated(Levee.EvidenceEvaluation)
+Levee.RequestEvidence.Evaluations()
+Levee.RequestEvidence.Failed(string, Levee.EvidenceKind)
+Levee.RequestEvidence.Holds(object)
+Levee.RequestEvidence.Pend(object, object)
+Levee.RequestEvidence.Pended<T>(object)
+Levee.RequestEvidence.RequestEvidence(object)
+Levee.RequestEvidence.Select(object, System.Func<Levee.EvidenceSelection>)
+Levee.RequestEvidence.Selected(object)
+Levee.RequestHandle
+Levee.RequestHandle.Begin(object)
+Levee.RequestHandle.End()
+Levee.RequestHandle.Ended
+Levee.RequestHandle.Of()
+Levee.RequestHandle.Request
 Levee.RunTimeCheck
 Levee.RunTimeCheck.Format(params object[])
 Levee.RunTimeCheck.RunTimeCheck(string, string)
@@ -208,6 +316,9 @@ Levee.SealedSlot.Key
 Levee.SealedSlot.Purposes
 Levee.SealedSlot.Schema
 Levee.SealedSlot.Table
+Levee.SelectionOutcome
+Levee.SelectionOutcome.App
+Levee.SelectionOutcome.Proven
 Levee.SentOnceState
 Levee.SentOnceState.Absent
 Levee.SentOnceState.Burned
@@ -257,6 +368,7 @@ Levee.TransactionPools.Holds(System.Data.Common.DbDataSource, System.IServicePro
 Levee.ValidatedCredential
 Levee.ValidatedCredential.Access
 Levee.ValidatedCredential.Kind
+Levee.ValidatedCredential.Of(string, System.Security.Claims.ClaimsPrincipal, bool, Levee.IRecheckedCredential)
 Levee.ValidatedCredential.ValidatedCredential(string, Levee.Caller, string, string, Levee.StaffConsent, System.Collections.Generic.IReadOnlySet<string>, Levee.IRecheckedCredential)
 Levee.VerifiedAddresses
 Levee.VerifiedAddresses.OfAsync(System.IServiceProvider, Levee.Principal, string, System.Threading.CancellationToken)
