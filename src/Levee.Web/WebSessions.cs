@@ -214,6 +214,9 @@ internal sealed class BrowserSession
 
     /// <summary>The credentials the browser sent below the one selected, unread: a sign-out reads them for reservations too.</summary>
     public List<Credential> Older { get; } = [];
+
+    /// <summary>The browser sent a reservation retired unused (a sign-out's, or one its session moved on from) above the one selected.</summary>
+    public bool Retired { get; set; }
 }
 
 /// <summary>
@@ -356,6 +359,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                     }
                     else
                     {
+                        session.Retired = true;
                         Delete(http, credential.Cookie);
                     }
                     (session.Selected, session.Record, session.State, session.Ticket, session.Status) = (null, null, null, null, SessionStatus.None);
@@ -1092,6 +1096,28 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     }
 
     private static DateTimeOffset Latest(DateTimeOffset one, DateTimeOffset other) => one > other ? one : other;
+
+    /// <summary>
+    /// Whether the request presents a reservation retired unused, wherever it sorts among what it sent: one sent before the
+    /// sign-out that retired it, which the browser asked to be no one after. A record this replica can't open is read as one,
+    /// the one selected too.
+    /// </summary>
+    public async Task<bool> PresentsRetiredAsync(HttpContext http, BrowserSession session)
+    {
+        if (session.Retired || session is { Record: not null, State: null })
+        {
+            return true;
+        }
+        foreach (var older in session.Older)
+        {
+            if (await store.ReadAsync(older.Key, http.RequestAborted) is { } record
+                && (Open(record) is not { } state || state is { Reserved: not null, Ticket: null } && state is not { MovedTo: null, Ended: null }))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 
     /// <summary>
     /// A browser's guest claim: the credential its guest begins under, the browser it's for (a digest of its antiforgery

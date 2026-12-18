@@ -12,7 +12,7 @@ internal static class FunnelEndpoints
     public static IEndpointRouteBuilder MapFunnel(this IEndpointRouteBuilder app)
     {
         // begin-snippet: web-guest
-        // The funnel's first answer: the visitor becomes a guest here, server-to-server, no redirect and no page, and this same
+        // The funnel's first answer: the visitor becomes a guest here, server-to-server, never via the provider's pages, and this same
         // request's call already carries the guest's token. Browsing before it made nothing.
         app.MapPost("/try", async ([FromForm(Name = GuestKey.Field)] Guid key, HttpContext http, LeveeClient platform, CancellationToken ct) =>
         {

@@ -216,6 +216,9 @@ public sealed class HxForm : ComponentBase
 
     [Inject] private IServiceProvider Services { get; set; } = null!;
 
+    // Named, so no app's own cascading parameter takes it.
+    internal const string Cascaded = "Levee.HxForm";
+
     // Once per form: rendered again (a parent rendering twice), it keeps the key it took, the one its refusal kept included.
     private string? _key;
 
@@ -253,7 +256,13 @@ public sealed class HxForm : ComponentBase
         builder.AddAttribute(10, "name", PostedKey.Field);
         builder.AddAttribute(11, "value", _key ??= PostedKey.For(Http, Post));
         builder.CloseElement();
-        builder.AddContent(12, ChildContent);
+        // A <GuestKey /> inside reads it and writes no second key: two make the post's key none.
+        builder.OpenComponent<CascadingValue<HxForm>>(12);
+        builder.AddComponentParameter(13, nameof(CascadingValue<HxForm>.Name), Cascaded);
+        builder.AddComponentParameter(14, nameof(CascadingValue<HxForm>.Value), this);
+        builder.AddComponentParameter(15, nameof(CascadingValue<HxForm>.IsFixed), true);
+        builder.AddComponentParameter(16, nameof(CascadingValue<HxForm>.ChildContent), ChildContent);
+        builder.CloseComponent();
         builder.CloseElement();
     }
 }
@@ -261,10 +270,12 @@ public sealed class HxForm : ComponentBase
 /// <summary>
 /// The key a form that starts a guest (<c>SignInAsGuestAsync</c>) carries, fresh as the page renders: the guest is made under
 /// it, so the form sent again after its answer was lost is answered with the same guest, not a second one. Inside a plain
-/// form, beside <c>&lt;AntiforgeryToken /&gt;</c>; an <see cref="HxForm"/> carries one already.
+/// form, beside <c>&lt;AntiforgeryToken /&gt;</c>; inside an <see cref="HxForm"/> it writes nothing, the form's own key serving.
 /// </summary>
 public sealed class GuestKey : ComponentBase
 {
+    [CascadingParameter(Name = HxForm.Cascaded)] private HxForm? Form { get; set; }
+
     /// <summary>The field it posts: an endpoint reads the form's key from it, to send the guest's first write under the same key.</summary>
     public const string Field = PostedKey.Field;
 
@@ -277,6 +288,10 @@ public sealed class GuestKey : ComponentBase
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
+        if (Form is not null)
+        {
+            return;
+        }
         builder.OpenElement(0, "input");
         builder.AddAttribute(1, "type", "hidden");
         builder.AddAttribute(2, "name", Field);

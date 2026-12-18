@@ -12,6 +12,8 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -29,8 +31,8 @@ public static partial class LeveeSignIn
 
     /// <summary>
     /// Makes this request's visitor a guest, the first time it needs a caller (its first write, the funnel's first answer):
-    /// the web asks the provider for one server-to-server, with no redirect and no page, and signs this browser in with the web's
-    /// own cookie, as a sign-in would, so this same request's platform calls already carry the guest's token. Someone signed in
+    /// the web asks the provider for one server-to-server, the browser sent to no page of the provider's, and signs this browser
+    /// in with the web's own cookie, as a sign-in would, so this same request's platform calls already carry the guest's token. Someone signed in
     /// already (a person, staff, a guest) stays who they are, and nothing is asked. Browsing creates nothing: call it from the
     /// one action that needs a caller, never from several at once, since two calls from a browser with no cookie yet are two
     /// visitors. Signing in later carries what the guest made to the person who signs in, merged server-to-server; the guest has
@@ -41,13 +43,21 @@ public static partial class LeveeSignIn
     /// <returns>
     /// The caller the request is now (<see cref="Caller.Guest"/>, or who was signed in already); or what the app shows instead:
     /// <see cref="LeveeErrors.GuestsTooMany"/> (429, its <see cref="Error.RetryAfter"/>), <see cref="LeveeErrors.GuestRefused"/>,
-    /// <see cref="LeveeErrors.GuestUnavailable"/> (try again: the form sent again starts the guest, or is the guest it started),
+    /// <see cref="LeveeErrors.GuestUnavailable"/> (try again: the form sent again starts the guest, or is the guest it started;
+    /// answered through <see cref="LeveeResults.Failure(Error)"/> or a fragment's failure where the browser held a session that
+    /// isn't live, it's a 307 the browser follows, sending the form again itself),
     /// <see cref="LeveeErrors.GuestKeyMissing"/> for a form without its key, or <see cref="LeveeErrors.Unauthenticated"/> while a
     /// sign-in carrying the browser's guest is still to be answered (the browser signs in), never an exception.
     /// </returns>
     public static async Task<Result<Caller>> SignInAsGuestAsync(this HttpContext http, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(http);
+        // A form sent again by the browser itself after someone signed in meanwhile (another tab) goes on only under a token
+        // that names them: the form was its visitor's, never theirs.
+        if (http.User.SignedIn() && SentAgainHere(http) && !await FormsOwnAsync(http))
+        {
+            return Error.Validation(LeveeErrors.AntiforgeryInvalid, "The page's antiforgery token is missing or no longer valid: reload the page and try again.");
+        }
         if (http.User.SignedIn())
         {
             return http.User.LeveeCaller() ?? Caller.Person;
@@ -98,12 +108,24 @@ public static partial class LeveeSignIn
             // The browser's guest is being carried into a sign-in whose answer it hasn't had: that's answered first.
             return Error.Unauthenticated("A sign-in carrying this browser's guest is still to be answered: sign in to go on.");
         }
+        if (session is { Reservation: null, Selected: null } && SentAgainHere(http))
+        {
+            // Sent again for the reservation it was given, presenting neither it nor the session it was reserved from: never a
+            // guest begun afresh in its place.
+            return Error.Unavailable(LeveeErrors.GuestUnavailable, "A guest couldn't be started just now: try again.");
+        }
         if (session is { Reservation: null, Selected: not null })
         {
             // The browser holds a session that isn't live: its guest goes into a credential it holds first, so no answer lost or
             // late on the way can leave its first write where the browser can't reach it.
-            await sessions.ReserveAsync(http);
-            return Error.Unavailable(LeveeErrors.GuestUnavailable, "A guest couldn't be started just now: try again.");
+            var unavailable = Error.Unavailable(LeveeErrors.GuestUnavailable, "A guest couldn't be started just now: try again.");
+            // Sent again by the browser itself, once: never a try already sent again, nor one sent before a sign-out that retired
+            // the reservation it carried, which the browser asked to be no one after.
+            if (await sessions.ReserveAsync(http) && !SentAgainHere(http) && !await PresentsRetiredAsync(sessions, http, session, log))
+            {
+                http.Items[SendAgainItem] = unavailable;
+            }
+            return unavailable;
         }
         var reserved = session.Reservation?.Credential.Id;
         var (claimed, credential, made) = await KeyedAsync(sessions, http, reserved, reserved ?? WebSessions.NewId(), Rendered(key), log);
@@ -115,12 +137,9 @@ public static partial class LeveeSignIn
             {
                 return Error.Unavailable(LeveeErrors.GuestUnavailable, "A guest couldn't be started just now: try again.");
             }
-            if (!await SessionCookies.ResumeAsync(http, resumed))
-            {
-                return Error.Unavailable(LeveeErrors.GuestUnavailable, "Your guest is back: try again.");
-            }
-            Become(http, (await http.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme)).Principal!);
-            return Caller.Guest;
+            return await GivenBackAsync(http, resumed, await SessionCookies.ResumeAsync(http, resumed))
+                ? Caller.Guest
+                : Error.Unavailable(LeveeErrors.GuestUnavailable, "Your guest is back: try again.");
         }
         // A reservation is used under its own credential, which a key claimed for another can't be.
         if (!claimed || reserved is not null && credential != reserved)
@@ -145,9 +164,46 @@ public static partial class LeveeSignIn
     private static async Task<bool> FormHeldAsync(HttpContext http) =>
         HttpMethods.IsPost(http.Request.Method)
         && http.GetEndpoint()?.Metadata.GetMetadata<IAntiforgeryMetadata>() is not { RequiresValidation: false }
-        && (http.Features.Get<IAntiforgeryValidationFeature>() is { } validated
-            ? validated.IsValid
-            : http.RequestServices.GetService<IAntiforgery>() is { } antiforgery && await antiforgery.IsRequestValidAsync(http));
+        && await FormsOwnAsync(http);
+
+    /// <summary>
+    /// The query parameter marking a guest start the browser sent again with the credential just reserved for its guest: that
+    /// try is never sent round again: one that still presents no reservation is answered <see cref="LeveeErrors.GuestUnavailable"/>.
+    /// </summary>
+    internal const string SentAgain = "levee_reserved";
+
+    /// <summary>The failure of a guest start that just reserved its guest's credential, answered by sending the form again.</summary>
+    internal static readonly object SendAgainItem = new();
+
+    /// <summary>The query the browser sent, as it sent it, whatever the pipeline rewrote since: the address it's sent again to.</summary>
+    internal static string SentQuery(HttpContext http)
+    {
+        var target = http.Features.Get<IHttpRequestFeature>()?.RawTarget is { Length: > 0 } raw
+            ? raw
+            : http.Request.QueryString.Value ?? "";
+        return target.IndexOf('?', StringComparison.Ordinal) is var at and >= 0 ? target[(at + 1)..] : "";
+    }
+
+    private static bool SentAgainHere(HttpContext http) => QueryHelpers.ParseQuery(SentQuery(http)).ContainsKey(SentAgain);
+
+    /// <summary>As <see cref="WebSessions.PresentsRetiredAsync"/>, a store that can't answer read as yes: the form isn't sent again on a guess.</summary>
+    private static async Task<bool> PresentsRetiredAsync(WebSessions sessions, HttpContext http, BrowserSession session, ILogger log)
+    {
+        try
+        {
+            return await sessions.PresentsRetiredAsync(http, session);
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !http.RequestAborted.IsCancellationRequested)
+        {
+            LogStoreUnavailable(log, e);
+            return true;
+        }
+    }
+
+    /// <summary>Whether the request carries a token its browser's antiforgery cookie holds for its caller: as checked already, else checked now.</summary>
+    private static async Task<bool> FormsOwnAsync(HttpContext http) => http.Features.Get<IAntiforgeryValidationFeature>() is { } validated
+        ? validated.IsValid
+        : http.RequestServices.GetService<IAntiforgery>() is { } antiforgery && await antiforgery.IsRequestValidAsync(http);
 
     /// <summary>The form key the request carries, as posted (<c>idempotency-key</c>), else its <c>Idempotency-Key</c> header.</summary>
     private static async Task<string?> GuestKeyAsync(HttpContext http)
@@ -241,6 +297,30 @@ public static partial class LeveeSignIn
         }
         Become(http, principal);
         return Caller.Guest;
+    }
+
+    /// <summary>
+    /// A guest whose cookie this response gives the browser, whatever it answers: the request goes on as that guest where its
+    /// session <paramref name="holds"/> now; where it doesn't (its refresh unanswered), it stays who it was, yet the page is handed
+    /// the guest's token all the same, since the browser's next post presents the guest's cookie. Whether it holds.
+    /// </summary>
+    private static async Task<bool> GivenBackAsync(HttpContext http, AuthenticationTicket resumed, bool holds)
+    {
+        if (holds)
+        {
+            Become(http, (await http.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme)).Principal!);
+            return true;
+        }
+        var caller = http.User;
+        try
+        {
+            Become(http, resumed.Principal);
+        }
+        finally
+        {
+            http.User = caller;
+        }
+        return false;
     }
 
     /// <summary>This request goes on as <paramref name="principal"/>: the page's next post carries the antiforgery token of who it is now.</summary>
@@ -598,11 +678,16 @@ internal static partial class GuestMerge
     /// presented since this request was sent) given that guest back as its sign-in begins, so the sign-in carries it and its merge
     /// moves what it made. True where it was.
     /// </summary>
-    public static async Task<bool> ResumeHeldAsync(HttpContext http)
+    public static async Task<bool> ResumeHeldAsync(HttpContext http) => await GiveBackHeldAsync(http) is (_, true);
+
+    /// <summary>As <see cref="ResumeHeldAsync"/>: the guest whose cookie the browser was given, and whether its session holds now.</summary>
+    public static async Task<(AuthenticationTicket Resumed, bool Holds)?> GiveBackHeldAsync(HttpContext http)
     {
         var sessions = WebSessions.Of(http);
         return (await sessions.LoadAsync(http)).Selected is null && await sessions.HeldGuestAsync(http) is { } made
-            && await sessions.ResumeAsync(http, made, held: true) is { } resumed && await SessionCookies.ResumeAsync(http, resumed);
+            && await sessions.ResumeAsync(http, made, held: true) is { } resumed
+            ? (resumed, await SessionCookies.ResumeAsync(http, resumed))
+            : null;
     }
 
     /// <summary>

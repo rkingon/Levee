@@ -1086,7 +1086,7 @@ cookie keeps (2 KB).
 ## Guests
 
 A visitor builds something before signing in. A web makes its visitor a guest on its own server, the first time the visitor
-does something that needs a caller (the funnel's first answer), with no redirect and no page: `await
+does something that needs a caller (the funnel's first answer), never sent to the provider's pages: `await
 HttpContext.SignInAsGuestAsync(ct)`, from a form carrying `<GuestKey />` ([Webs](web.md#in-production)), asks the provider for
 one at its token endpoint with the web's own client credentials, and signs the browser in with the web's cookie. The provider makes an account of nothing and
 issues a token whose caller is the app's `[SignedIn(Caller.Guest)]` record, an `IGuestPrincipal` held to a partition of its

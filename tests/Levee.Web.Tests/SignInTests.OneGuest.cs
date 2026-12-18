@@ -191,7 +191,7 @@ public sealed partial class SignInTests
         held.SetResult();
         using var late = await making;
 
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, reserving.StatusCode);
+        AssertSentAgain(reserving);
         Assert.Equal(HttpStatusCode.OK, meanwhile.StatusCode);
         Assert.NotEqual(HttpStatusCode.OK, late.StatusCode);
         Assert.Equal(["g2"], _notes);

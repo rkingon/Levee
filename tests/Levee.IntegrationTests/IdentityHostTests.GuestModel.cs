@@ -488,8 +488,11 @@ public sealed partial class IdentityHostTests
             if (response.Headers.Location is { } location)
             {
                 var to = location.IsAbsoluteUri ? location : new Uri(hop.Url, location);
-                // A redirect keeps the navigation's chain: same-site only while every address in it is the initiator's site.
-                tab.Next = new Hop(HttpMethod.Get, to, hop.From, SameSite: hop.SameSite && SameSiteOf(hop.From, to));
+                // A redirect keeps the navigation's chain: same-site only while every address in it is the initiator's site. A 307
+                // sends the same request again, its method and body kept.
+                tab.Next = response.StatusCode == HttpStatusCode.TemporaryRedirect
+                    ? hop with { Url = to, SameSite = hop.SameSite && SameSiteOf(hop.From, to) }
+                    : new Hop(HttpMethod.Get, to, hop.From, SameSite: hop.SameSite && SameSiteOf(hop.From, to));
                 if (hop.Url.AbsolutePath == "/signin-oidc" && to.Host == Web.Host && to.AbsolutePath == "/whoami")
                 {
                     tab.Flow = null;
