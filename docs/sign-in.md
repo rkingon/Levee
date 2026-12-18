@@ -1242,8 +1242,8 @@ Tool's change holds on every replica at once:
    A wrong guess at a live code counts towards the lockout of the account holding the address, as the Code page's does.
    Verified, the client is answered `verification`, signed by the provider for it (`typ: levee-verification+jwt`, the
    address in `levee_address`), and nothing else: no account is read or made, no one is signed in. A web verifies a phone
-   in onboarding, or before a credit pull, with no account ever existing; it leaves the challenge's row and the spent code,
-   swept a day past their deadlines, and the send's audit.
+   in onboarding, or before a credit pull, with no account ever existing; it leaves the challenge's row (swept a day past its
+   deadlines), the spent code (swept within the hour) and the send's audit.
 3. **Sign in.** The token endpoint, `grant_type=urn:levee:params:oauth:grant-type:verification`, with
    `levee_verification_token` and `levee_session_token` (the `auth_session`; named so OpenIddict's log redacts them): the
    verification redeemed once, by its client, under the challenge it was verified in, within ten minutes of the

@@ -37,11 +37,8 @@ internal enum Redeemed
     /// <summary>A live code, and not this one: a failed try, counted.</summary>
     Wrong,
 
-    /// <summary>No live code at all (none sent, expired, spent, or superseded): no one's guess to count.</summary>
+    /// <summary>No live code at all (none sent, expired, spent, superseded, or out of tries): no one's guess to count.</summary>
     NoLiveCode,
-
-    /// <summary>The code is unspent and unexpired, and its tries are spent: no one's guess to count either.</summary>
-    Exhausted,
 }
 
 /// <summary>
@@ -71,11 +68,26 @@ internal sealed partial class SignInCodeStore(
     /// </summary>
     public async Task<IssuedCode?> IssueAsync(CodeChannel channel, string address, CodePurpose purpose, string? client, int perAddress, int perClient, CancellationToken ct)
     {
+        await using var connection = await identity.OpenConnectionAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        var issued = await IssueAsync(connection, transaction, channel, address, purpose, client, perAddress, perClient, ct);
+        if (issued is not null)
+        {
+            await transaction.CommitAsync(ct);
+        }
+        return issued;
+    }
+
+    /// <summary>
+    /// As <see cref="IssueAsync(CodeChannel, string, CodePurpose, string?, int, int, CancellationToken)"/>, within
+    /// <paramref name="transaction"/>, which the caller commits: what the code is issued for is written with it or not at all.
+    /// </summary>
+    public async Task<IssuedCode?> IssueAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CodeChannel channel, string address, CodePurpose purpose,
+        string? client, int perAddress, int perClient, CancellationToken ct)
+    {
         var now = time.GetUtcNow();
         var code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6", System.Globalization.CultureInfo.InvariantCulture);
         var key = RandomNumberGenerator.GetBytes(32);
-        await using var connection = await identity.OpenConnectionAsync(ct);
-        await using var transaction = await connection.BeginTransactionAsync(ct);
         // One issue per address and per client at a time, on every replica, so two at once can't both fit under the hour's count.
         foreach (var held in client is null ? [address] : new[] { address, "client:" + client }.Order(StringComparer.Ordinal).ToArray())
         {
@@ -121,7 +133,6 @@ internal sealed partial class SignInCodeStore(
             insert.Parameters.Add(new() { Value = expires });
             await insert.ExecuteNonQueryAsync(ct);
         }
-        await transaction.CommitAsync(ct);
         return new IssuedCode(challenge, new SignInCode(address, code, expires));
     }
 
@@ -161,8 +172,7 @@ internal sealed partial class SignInCodeStore(
             await using var reader = await attempt.ExecuteReaderAsync(ct);
             if (!await reader.ReadAsync(ct))
             {
-                await reader.CloseAsync();
-                return await ExhaustedAsync(connection, transaction, challenge, channel, address, purpose, ct) ? Redeemed.Exhausted : Redeemed.NoLiveCode;
+                return Redeemed.NoLiveCode;
             }
             (id, key, hash) = (reader.GetGuid(0), reader.GetFieldValue<byte[]>(1), reader.GetFieldValue<byte[]>(2));
         }
@@ -191,22 +201,6 @@ internal sealed partial class SignInCodeStore(
         spend.Parameters.Add(new() { Value = Attempts });
         spend.Parameters.Add(new() { Value = id });
         return await spend.ExecuteNonQueryAsync(ct) == 1 ? Redeemed.Yes : Redeemed.NoLiveCode;
-    }
-
-    // Live but for its tries: what a try that found no live code tells apart from one expired, spent or superseded.
-    private async Task<bool> ExhaustedAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid challenge, CodeChannel channel, string address,
-        CodePurpose purpose, CancellationToken ct)
-    {
-        await using var exhausted = new NpgsqlCommand($"""
-            select exists (select from identity.levee_sign_in_codes c
-              where c.id = $5 and c.address = $1 and c.purpose = $2 and c.attempts >= $4 and {Live.Replace("and c.attempts < $4", "", StringComparison.Ordinal)})
-            """, connection, transaction);
-        exhausted.Parameters.Add(new() { Value = address });
-        exhausted.Parameters.Add(new() { Value = Purpose(channel, purpose) });
-        exhausted.Parameters.Add(new() { Value = time.GetUtcNow() });
-        exhausted.Parameters.Add(new() { Value = Attempts });
-        exhausted.Parameters.Add(new() { Value = challenge });
-        return await exhausted.ExecuteScalarAsync(ct) is true;
     }
 
     // Unspent, unexpired, within its tries, and the newest for its address and purpose: a code sent since supersedes it.

@@ -1318,7 +1318,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
         {
             if (session.Selected is not { } presented)
             {
-                await EndUnpresentedAsync(http, now);
+                await EndUnpresentedAsync(http, now, asked);
                 return null;
             }
             return await SignOutAsync(http, session, presented, now, asked);
@@ -1709,7 +1709,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     /// being made makes nothing), and a sign-in begun under the claim's version writes nothing. Against the claim as it's
     /// written: one taken meanwhile (another tab's first form) is read again and ended as well.
     /// </summary>
-    private async Task EndUnpresentedAsync(HttpContext http, DateTimeOffset now)
+    private async Task EndUnpresentedAsync(HttpContext http, DateTimeOffset now, bool asked)
     {
         var browser = BrowserOf(http);
         if (browser.Length == 0)
@@ -1741,7 +1741,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                         Ticket = null, Ended = SignedOut, EndedAt = now, Epoch = NewId(), Refreshing = null, Reference = null, SignedOutGeneration = s.Generation,
                         Unrevoked = TicketSerializer.Default.Deserialize(ticket)?.Properties.GetTokenValue("refresh_token") is { } refresh
                             ? Union(s.Unrevoked, [refresh]) : s.Unrevoked,
-                    }, ct, IdentityTokenOf);
+                    }, ct, IdentityTokenOf, asked);
             }
             if (await store.WriteAsync(stored, slot.Version, slot with { Version = NewId() }, ct))
             {

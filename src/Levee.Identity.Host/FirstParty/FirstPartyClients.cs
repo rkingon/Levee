@@ -69,12 +69,21 @@ internal sealed partial class FirstPartyClients([FromKeyedServices(IdentitySchem
             {
                 return (null, WebClients.Unauthorized());
             }
+            if (!FirstParty(permissions, properties))
+            {
+                return (null, Refused());
+            }
         }
         else if (type == ClientTypes.Public)
         {
             if (!string.IsNullOrEmpty(secret))
             {
                 return (null, Answer(StatusCodes.Status401Unauthorized, Errors.InvalidClient, "A public client has no secret."));
+            }
+            // Registered first-party before its evidence is asked about: never a third party's sent to the app's verifier.
+            if (!FirstParty(permissions, properties))
+            {
+                return (null, Refused());
             }
             if (http.RequestServices.GetService<IFirstPartyAttestation>() is not { } attestation)
             {
@@ -96,10 +105,6 @@ internal sealed partial class FirstPartyClients([FromKeyedServices(IdentitySchem
         else
         {
             return (null, WebClients.Unauthorized());
-        }
-        if (!FirstParty(permissions, properties))
-        {
-            return (null, Refused());
         }
         return (new Asking(client, confidential, instance), null);
     }

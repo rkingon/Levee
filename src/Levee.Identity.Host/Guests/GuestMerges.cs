@@ -167,7 +167,7 @@ internal static class GuestMerges
                 await accounts.EndSessionAsync(guest.Subject, guest.Session, ct);
                 break;
             case { Kind: Caller.Person or Caller.Staff } person when person.FirstParty == client:
-                await accounts.EndSessionAsync(person.Subject, person.Session, ct);
+                // Ended and recorded as signed out in one write, so the sweep tells the app whatever stops after it.
                 await ends.SignedOutAsync(person.Subject, person.Session, ct);
                 break;
             default:

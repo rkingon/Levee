@@ -62,6 +62,12 @@ public static partial class LeveeSignIn
         BrowserMark? mark;
         try
         {
+            // A guest the browser holds by its claim alone (its first form's answer lost) given back now, as a sign-in's challenge
+            // gives it back: the flow is bound to its session, which the browser then holds through a sign-in whose answer is lost.
+            if ((await sessions.LoadAsync(http)).Selected is null)
+            {
+                await GuestMerge.ResumeHeldAsync(http);
+            }
             mark = await MarkAsync(http, sessions, browser, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -87,7 +93,7 @@ public static partial class LeveeSignIn
                     && Kind(Text(body, "levee_channel")) is { } kind:
                 var expires = now.AddSeconds(Number(body, "expires_in") ?? 0);
                 var flow = new FirstPartyFlow(WebSessions.NewId(), session, kept, kind, now.ToUnixTimeSeconds(), now.ToUnixTimeMilliseconds(), browser,
-                    mark.Credential, mark.Epoch, mark.HeldGuest, mark.Transfer, expires.ToUnixTimeSeconds());
+                    mark.Credential, mark.Epoch, mark.Transfer, expires.ToUnixTimeSeconds());
                 flow.Keep(http, now);
                 return new SignInCodeSent(kept, kind, expires, (int)(Number(body, "levee_codes_per_hour") ?? 0), flow.Id);
             case { Status: StatusCodes.Status400BadRequest, Error: "invalid_request" }:
@@ -136,7 +142,7 @@ public static partial class LeveeSignIn
             case { Status: StatusCodes.Status200OK, Body: { ValueKind: JsonValueKind.Object } body }
                 when Text(body, "verification") is { Length: > 0 } token && Number(body, "levee_verified_at") is { } at:
                 var verifiedAt = DateTimeOffset.FromUnixTimeSeconds(at);
-                return new AddressProof(kept.Address, kept.Kind, verifiedAt, Now(http).AddSeconds(Number(body, "expires_in") ?? 0), kept.Id, token);
+                return new AddressProof(kept.Address, kept.Kind, verifiedAt, verifiedAt.AddSeconds(Number(body, "expires_in") ?? 0), kept.Id, token);
             case { Error: "invalid_code" }:
                 return Error.Validation(LeveeErrors.SignInCodeWrong, "That isn't the code we sent.");
             case { Error: "too_many_attempts" }:
@@ -190,16 +196,10 @@ public static partial class LeveeSignIn
         }
         var log = Log(http);
         var sessions = WebSessions.Of(http);
-        // Only from the session the code was sent from: a guest the browser held by its claim alone given back first, as a sign-in's
-        // challenge gives it back; anything else since (signed out, another guest, a sign-in) redeems nothing.
+        // Only from the session the code was sent from: anything since (signed out, another guest, a sign-in) redeems nothing.
         string checkedEpoch;
         try
         {
-            if (flow.HeldGuest && (await sessions.LoadAsync(http)).Selected is null && !await GuestMerge.ResumeHeldAsync(http))
-            {
-                flow.End(http);
-                return Changed(log);
-            }
             var now = await MarkAsync(http, sessions, browser, ct);
             if (now is null)
             {
@@ -237,30 +237,47 @@ public static partial class LeveeSignIn
                 LogFirstPartyRefused(log, asked.Status, asked.Error);
                 return Error.Forbidden(LeveeErrors.SignInRefused, "Signing in here isn't possible.");
         }
-        var oidc = http.RequestServices.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>().Get(OpenIdConnectDefaults.AuthenticationScheme);
-        if (asked.Status != StatusCodes.Status200OK || asked.Body is not { } answer
-            || await TicketAsync(oidc, answer, Now(http), options, identity => LeveeClaims.Parse(identity.FindFirst(LeveeClaims.Caller)?.Value) is Caller.Person or Caller.Staff
-                && identity.FindFirst(LeveeClaims.FirstParty)?.Value == oidc.ClientId, ct) is not var (principal, properties))
+        if (asked.Status != StatusCodes.Status200OK || asked.Body is not { } answer)
         {
             LogFirstPartyUnavailable(log, asked.Status, asked.Error);
             return Error.Unavailable(LeveeErrors.SignInUnavailable, "Signing in isn't possible just now: try again.");
         }
 
-        // The guest is carried only once the person is: a sign-in refused before it leaves the browser's guest as it was.
-        MergeReference? reference;
+        // The person's tokens are issued: from here, what doesn't sign the browser in revokes them, unless the session may hold them.
         try
         {
-            reference = await GuestMerge.CarriedAsync(http);
+            return await InstallAsync(http, flow, answer, checkedEpoch, options, log, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             LogStoreUnavailable(log, e);
-            await OrphanedAsync(http, properties);
+            await OrphanedAsync(http, Text(answer, "refresh_token"));
+            return Error.Unavailable(LeveeErrors.SignInUnavailable, "Signing in isn't possible just now: send a new code to try again.");
+        }
+    }
+
+    /// <summary>
+    /// The person the provider answered, installed over the session the code was sent from, as a sign-in's callback installs one:
+    /// the browser's guest carried and merged first, then the session written, conditional on the epoch this request checked.
+    /// </summary>
+    private static async Task<Result<Caller>> InstallAsync(HttpContext http, FirstPartyFlow flow, JsonElement answer, string checkedEpoch,
+        LeveeSignInOptions options, ILogger log, CancellationToken ct)
+    {
+        var sessions = WebSessions.Of(http);
+        var refresh = Text(answer, "refresh_token");
+        var oidc = http.RequestServices.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>().Get(OpenIdConnectDefaults.AuthenticationScheme);
+        if (await TicketAsync(oidc, answer, Now(http), options, identity => LeveeClaims.Parse(identity.FindFirst(LeveeClaims.Caller)?.Value) is Caller.Person or Caller.Staff
+                && identity.FindFirst(LeveeClaims.FirstParty)?.Value == oidc.ClientId, ct) is not var (principal, properties))
+        {
+            LogFirstPartyUnavailable(log, StatusCodes.Status200OK, "the identity token didn't hold");
+            await OrphanedAsync(http, refresh);
             return Error.Unavailable(LeveeErrors.SignInUnavailable, "Signing in isn't possible just now: try again.");
         }
+        // The guest is carried only once the person is: a sign-in refused before it leaves the browser's guest as it was.
+        var reference = await GuestMerge.CarriedAsync(http);
         if (reference is null && GuestMerge.IsGuest((await GuestMerge.HeldAsync(http))?.Principal))
         {
-            await OrphanedAsync(http, properties);
+            await OrphanedAsync(http, refresh);
             return Changed(log);
         }
         var bound = checkedEpoch;
@@ -268,66 +285,57 @@ public static partial class LeveeSignIn
         {
             if (await sessions.MarkAsync(http, checkedEpoch, reference.Transfer) is not { } marked)
             {
-                await OrphanedAsync(http, properties);
+                await OrphanedAsync(http, refresh);
                 return Changed(log);
             }
             bound = marked;
-            var since = flow.Since.ToString(CultureInfo.InvariantCulture);
             var held = await http.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme);
             var same = held is { Succeeded: true, Principal: { } guest } && guest.FindFirst(LeveeClaims.Subject)?.Value == reference.Guest
                 && guest.FindFirst(LeveeClaims.SessionId)?.Value == reference.Session;
-            var merged = await GuestMerge.AskAsync(http, properties.GetTokenValue("access_token") ?? "", reference.Guest, reference.Transfer, since,
-                same ? held.Properties!.GetTokenValue("access_token") : null, log);
+            var merged = await GuestMerge.AskAsync(http, properties.GetTokenValue("access_token") ?? "", reference.Guest, reference.Transfer,
+                flow.Since.ToString(CultureInfo.InvariantCulture), same ? held.Properties!.GetTokenValue("access_token") : null, log);
             switch (merged)
             {
                 case MergeAnswer.Merged or MergeAnswer.Gone:
                     break;
                 case MergeAnswer.MovedToAnother:
-                    await OrphanedAsync(http, properties);
+                    await OrphanedAsync(http, refresh);
                     return Error.Conflict(LeveeErrors.SignInGuestMoved, "What you made here went to the person who signed in on this browser before: sign in as them, or sign out.");
                 case MergeAnswer.Refused:
-                    await OrphanedAsync(http, properties);
+                    await OrphanedAsync(http, refresh);
                     return Error.Forbidden(LeveeErrors.SignInGuestRefused, "What you made here couldn't be moved to this account; it's kept as it was.");
                 case MergeAnswer.PersonRefused:
-                    await OrphanedAsync(http, properties);
+                    await OrphanedAsync(http, refresh);
                     return Error.Forbidden(LeveeErrors.SignInRefused, "This account can't sign in here.");
                 case MergeAnswer.Ended:
                     await sessions.ForgetReferenceAsync(http, reference.Transfer, marked);
-                    await OrphanedAsync(http, properties);
+                    await OrphanedAsync(http, refresh);
                     return Changed(log);
                 default:
-                    await OrphanedAsync(http, properties);
+                    await OrphanedAsync(http, refresh);
                     return Error.Unavailable(LeveeErrors.SignInUnavailable, "Signing in isn't possible just now: send a new code to try again.");
             }
         }
-
         // Written over the session the code was sent from and nothing since, as a sign-in's callback writes it.
-        try
+        var none = (await sessions.LoadAsync(http)).Selected is null;
+        if (none)
         {
-            var none = (await sessions.LoadAsync(http)).Selected is null;
-            if (none)
+            var credential = WebSessions.NewId();
+            if (!await sessions.ClaimForPersonAsync(WebSessions.BrowserOf(http), checkedEpoch, credential, ct))
             {
-                var credential = WebSessions.NewId();
-                if (!await sessions.ClaimForPersonAsync(browser, checkedEpoch, credential, ct))
-                {
-                    await OrphanedAsync(http, properties);
-                    return Changed(log);
-                }
-                http.Items[WebSessions.BeginsUnder] = credential;
+                await OrphanedAsync(http, refresh);
+                return Changed(log);
             }
-            if (!await sessions.BeginAsync(http, principal, properties, await sessions.LoadAsync(http), none ? null : bound))
-            {
-                await OrphanedAsync(http, properties);
-                return http.Items.ContainsKey(WebSessions.Uncertain)
-                    ? Error.Unavailable(LeveeErrors.SignInUnavailable, "Signing in isn't possible just now: try again.")
-                    : Changed(log);
-            }
+            http.Items[WebSessions.BeginsUnder] = credential;
         }
-        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        if (!await sessions.BeginAsync(http, principal, properties, await sessions.LoadAsync(http), none ? null : bound))
         {
-            LogStoreUnavailable(log, e);
-            return Error.Unavailable(LeveeErrors.SignInUnavailable, "Signing in isn't possible just now: try again.");
+            await OrphanedAsync(http, refresh);
+            return http.Items.ContainsKey(WebSessions.Uncertain)
+                ? Error.Unavailable(LeveeErrors.SignInUnavailable, "Signing in isn't possible just now: try again.")
+                : Changed(log);
         }
+        http.Items[Installed] = true;
         await SessionCookies.AdoptAsync(http, new AuthenticationTicket(principal, properties, CookieAuthenticationDefaults.AuthenticationScheme));
         flow.End(http);
         Become(http, principal);
@@ -361,10 +369,16 @@ public static partial class LeveeSignIn
         return Error.Conflict(LeveeErrors.SignInSessionChanged, "This browser's session changed since the code was sent: send a new one.");
     }
 
-    /// <summary>A sign-in's tokens no session holds, revoked under a bound of their own: never when the session may hold them after all.</summary>
-    private static async Task OrphanedAsync(HttpContext http, AuthenticationProperties properties)
+    /// <summary>Set once a first-party sign-in's session is written: its tokens are the browser's from then.</summary>
+    private static readonly object Installed = new();
+
+    /// <summary>
+    /// A sign-in's tokens no session holds, revoked under a bound of their own: never where the session may hold them after all
+    /// (<see cref="WebSessions.Uncertain"/>). A revocation that fails is logged: they were never kept or sent anywhere.
+    /// </summary>
+    private static async Task OrphanedAsync(HttpContext http, string? refresh)
     {
-        if (http.Items.ContainsKey(WebSessions.Uncertain) || properties.GetTokenValue("refresh_token") is not { } refresh)
+        if (http.Items.ContainsKey(WebSessions.Uncertain) || http.Items.ContainsKey(Installed) || refresh is null)
         {
             return;
         }
@@ -372,8 +386,8 @@ public static partial class LeveeSignIn
         await Provider(http).RevokeAsync(refresh, bounded.Token);
     }
 
-    /// <summary>The browser's session as a first-party flow binds to it: its credential and epoch, else its guest claim's guest's, else the claim's version.</summary>
-    private sealed record BrowserMark(string Credential, string Epoch, bool HeldGuest, string? Transfer);
+    /// <summary>The browser's session as a first-party flow binds to it: its credential and epoch, or, presenting none, its guest claim's version.</summary>
+    private sealed record BrowserMark(string Credential, string Epoch, string? Transfer);
 
     private static async Task<BrowserMark?> MarkAsync(HttpContext http, WebSessions sessions, string browser, CancellationToken ct)
     {
@@ -382,16 +396,9 @@ public static partial class LeveeSignIn
         {
             return null;
         }
-        if (session.Selected is { } credential)
-        {
-            return new(credential.Id, session.State?.Epoch ?? WebSessions.Absent, HeldGuest: false, (await sessions.ReferenceAsync(http))?.Transfer);
-        }
-        if (await sessions.HeldGuestAsync(http) is { } made)
-        {
-            var state = await sessions.StateAsync(new Credential(made, "", default), ct);
-            return new(made, state?.Epoch ?? WebSessions.Absent, HeldGuest: true, state?.Reference is { } kept && kept.Until > Now(http) ? kept.Transfer : null);
-        }
-        return new("-", await sessions.SlotAsync(http, browser, ct), HeldGuest: false, null);
+        return session.Selected is { } credential
+            ? new(credential.Id, session.State?.Epoch ?? WebSessions.Absent, (await sessions.ReferenceAsync(http))?.Transfer)
+            : new("-", await sessions.SlotAsync(http, browser, ct), null);
     }
 
     private static string? ChallengeEndpoint(OpenIdConnectConfiguration configuration) => Web.Provider.Named(configuration, "levee_challenge_endpoint");
@@ -426,7 +433,7 @@ public static partial class LeveeSignIn
 /// </summary>
 /// <param name="Made">When it was kept, to the millisecond: a page naming no flow goes on with the newest.</param>
 internal sealed record FirstPartyFlow(string Id, string Session, string Address, AddressKind Kind, long Since, long Made, string Browser, string Credential,
-    string Epoch, bool HeldGuest, string? Transfer, long Expires)
+    string Epoch, string? Transfer, long Expires)
 {
     /// <summary>A verification lives past its code: the cookie lasts for both.</summary>
     private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(25);
@@ -437,8 +444,17 @@ internal sealed record FirstPartyFlow(string Id, string Session, string Address,
 
     private static IDataProtector Protector(HttpContext http) => http.RequestServices.GetRequiredService<IDataProtectionProvider>().CreateProtector(Purpose);
 
+    /// <summary>How many flows a browser holds at once: a send past them ends the oldest, so its cookies stay a few.</summary>
+    private const int Most = 3;
+
     public void Keep(HttpContext http, DateTimeOffset now)
     {
+        var prefix = Prefix(http);
+        foreach (var older in http.Request.Cookies.Where(c => c.Key.StartsWith(prefix, StringComparison.Ordinal))
+            .Select(c => (c.Key, Flow: Open(http, c.Value))).OrderByDescending(f => f.Flow?.Made ?? 0).Skip(Most - 1))
+        {
+            http.Response.Cookies.Delete(older.Key, Options(http));
+        }
         var sealedFlow = Protector(http).ToTimeLimitedDataProtector().Protect(JsonSerializer.Serialize(this), now + Lifetime);
         var options = Options(http);
         options.MaxAge = Lifetime;

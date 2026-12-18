@@ -51,6 +51,7 @@ public sealed class PipelineFixture : IAsyncLifetime
     /// </summary>
     public VendorWire Mail { get; private set; } = null!;
 
+    /// <summary>Acme Texts' wire, faked: the sign-in codes texted to a phone, read by the funnel's test.</summary>
     public VendorWire Texts { get; private set; } = null!;
 
     /// <summary>Tenants' endpoints' wire, faked, and what their hosts resolve to, as each send's connection would vet it.</summary>

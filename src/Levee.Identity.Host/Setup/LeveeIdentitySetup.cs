@@ -82,7 +82,7 @@ public static class LeveeIdentitySetup
     /// <summary>
     /// A web, as the overload without <paramref name="firstParty"/> registers one; with <paramref name="firstParty"/>, the app's
     /// own web, which may also sign people in from its own pages, server to server (<c>SendSignInCodeAsync</c>,
-    /// <c>VerifySignInCodeAsync</c>, <c>SignInWithVerificationAsync</c>): it sends a code to an address its visitor typed, checks
+    /// <c>VerifySignInCodeAsync</c>, <c>SignInWithProofAsync</c>): it sends a code to an address its visitor typed, checks
     /// the code they typed back, and redeems that verification for their sign-in, never through the provider's pages. Only a client
     /// registered so reaches those endpoints; a third party's never is. Made, or brought to these values.
     /// </summary>

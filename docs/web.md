@@ -1677,12 +1677,15 @@ app.MapPost("/try", async ([FromForm(Name = GuestKey.Field)] Guid key, HttpConte
 ```csharp
 // The funnel's own sign-in, server to server: the phone its page collected gets a code, and the code its page collected signs
 // the person in (the account found or made, the guest's notes merged into it, the session written), never via the provider's pages.
+// The code's page names its flow, so a second tab sending another code never answers for this one.
 app.MapPost("/start/phone", async ([FromForm] string phone, HttpContext http, CancellationToken ct) =>
-    await http.SendSignInCodeAsync(phone, ct) is { IsSuccess: false } refused
-        ? LeveeResults.Failure(refused.Error!)
-        : Results.LocalRedirect("~/start/code"));
-app.MapPost("/start/code", async ([FromForm] string code, HttpContext http, CancellationToken ct) =>
-    await http.SignInWithCodeAsync(code, ct: ct) is { IsSuccess: false } refused
+    await http.SendSignInCodeAsync(phone, ct) switch
+    {
+        { IsSuccess: false } refused => LeveeResults.Failure(refused.Error!),
+        var sent => Results.LocalRedirect($"~/start/code?flow={Uri.EscapeDataString(sent.Value.Flow)}"),
+    });
+app.MapPost("/start/code", async ([FromForm] string code, [FromForm] string? flow, HttpContext http, CancellationToken ct) =>
+    await http.SignInWithCodeAsync(code, flow, ct) is { IsSuccess: false } refused
         ? LeveeResults.Failure(refused.Error!)
         : Results.LocalRedirect("~/welcome"));
 ```

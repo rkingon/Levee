@@ -829,8 +829,8 @@ internal static partial class GuestMerge
     }
 
     /// <summary>
-    /// The guest's session <paramref name="session"/> ended at the provider, as the web signs it out: false where the provider
-    /// couldn't answer.
+    /// A session the web holds with no browser at the provider (its guest's, or its first-party sign-in's) ended there, as the web
+    /// signs it out: false where the provider couldn't answer.
     /// </summary>
     public static async Task<bool> EndAsync(HttpContext http, AuthenticationTicket session, ILogger log)
     {

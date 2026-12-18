@@ -84,11 +84,12 @@ internal sealed class SignInChallengeStore([FromKeyedServices(IdentitySchema.Log
             await reader.ReadAsync(ct);
             if (reader.GetInt64(0) >= perVisitor)
             {
-                var wait = reader.GetFieldValue<DateTimeOffset>(1).AddHours(1) - now;
+                var wait = reader.IsDBNull(1) ? TimeSpan.FromHours(1) : reader.GetFieldValue<DateTimeOffset>(1).AddHours(1) - now;
                 return (null, wait > TimeSpan.Zero ? wait : TimeSpan.FromSeconds(1), null);
             }
         }
-        var issued = await codes.IssueAsync(channel, address, CodePurpose.SignIn, visitor, perAddress, perClientAddress, ct);
+        // Issued in the challenge's own transaction: a code is never issued (counted, superseding the last) for no challenge.
+        var issued = await codes.IssueAsync(connection, transaction, channel, address, CodePurpose.SignIn, visitor, perAddress, perClientAddress, ct);
         var session = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         var expires = issued?.Code.Expires ?? now + SignInCodeStore.Lifetime;
         await using (var insert = new NpgsqlCommand("""

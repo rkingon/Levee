@@ -425,7 +425,7 @@ public sealed record SignInAttempt(string Subject, string Client, string Method,
     public bool ThirdParty { get; init; }
 
     /// <summary>
-    /// Signed in by the first-party client's own server with an address it verified (<c>SignInWithVerificationAsync</c>), not on
+    /// Signed in by the first-party client's own server with an address it verified (<c>SignInWithProofAsync</c>), not on
     /// the provider's pages: asked so at that sign-in and at every refresh of its session.
     /// </summary>
     public bool FirstParty { get; init; }

@@ -36,7 +36,7 @@ public sealed class LeveeIdentityPaths
     /// <summary>Where a web merges the guest it holds into whoever signed in on its session, server to server.</summary>
     public string GuestMerge { get; set; } = "/connect/guest/merge";
 
-    /// <summary>Where a web ends the guest it holds, server to server.</summary>
+    /// <summary>Where a web ends a session it holds with no browser at the provider (its guest's, or its first-party sign-in's), server to server.</summary>
     public string GuestEnd { get; set; } = "/connect/guest/end";
 
     /// <summary>

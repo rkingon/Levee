@@ -39,7 +39,8 @@ public static partial class IdentityEndpoints
         var server = services.GetRequiredService<IOptionsMonitor<OpenIddictServerOptions>>().CurrentValue;
         var challenges = services.GetRequiredService<SignInChallengeStore>();
         if (!SignInChallengeStore.WellFormed(session) || await Verifications.ReadAsync(server, issuer, asking.Client, verification) is not { } challenge
-            || await challenges.RedeemableAsync(challenge, asking.Client, session, asking.Instance, ct) is not var (channel, address))
+            || await challenges.RedeemableAsync(challenge, asking.Client, session, asking.Instance, ct) is not var (channel, address)
+            || (channel == CodeChannel.Email ? options.SignIn.Email : options.SignIn.Sms) is null)
         {
             return Refused(Errors.InvalidGrant, "The verification is spent, expired, or not this client's.");
         }

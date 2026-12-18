@@ -133,7 +133,7 @@ registered so.
 To sign people in from the app's own pages ([first-party sign-in](sign-in.md#first-party-sign-in-server-to-server)):
 
 1. **The Host and every replica of the web, on 0.19.** The web's helpers ask the provider's `levee_challenge_endpoint`,
-   which an 0.18 Host's discovery doesn't name: against one, every step answers `sign_in.refused`.
+   which an 0.18 Host's discovery doesn't name: against one, every step answers `sign_in.unavailable`.
 2. **The Tool registers the web first-party:** `WebClientAsync(..., guests, firstParty: true, ct)` (a native app,
    `NativeClientAsync(..., firstParty: true, ct)`), and a code method the address needs is declared (`EmailCodes`,
    `SmsCodes`). Registering first-party is the app's own clients alone: never a third party's.

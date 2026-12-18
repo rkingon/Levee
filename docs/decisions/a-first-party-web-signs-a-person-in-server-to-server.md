@@ -19,7 +19,7 @@ the provider's, in three steps each callable alone, every one authenticated agai
    the transaction that marks the challenge verified, and the client answered a verification signed for it: the address
    proved, and nothing else. No account is read or made and no one is signed in, so an app verifies a phone in onboarding,
    or before a credit pull, with no account ever existing. It leaves the challenge's row (the address, when it was
-   verified) and the spent code, both swept a day past their deadlines, and the send's audit.
+   verified), swept a day past its deadlines, the spent code, swept within the hour, and the send's audit.
 3. **Sign in** (the token endpoint's `urn:levee:params:oauth:grant-type:verification`): the verification redeemed once, by
    its client, under the challenge it was verified in, within ten minutes of the verification. Only this step finds the
    account holding the address or makes it, asks the app's sign-in decision (`Decides`, told `FirstParty`), and issues the

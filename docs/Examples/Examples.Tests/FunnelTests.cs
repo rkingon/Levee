@@ -130,13 +130,14 @@ public sealed partial class FunnelTests(PipelineFixture pipeline) : IAsyncLifeti
         using var sent = await PostAsync(browser, jar, "/start/phone", [new("phone", phone), new("__RequestVerificationToken", await TokenAsync(start))]);
         var code = Code().Match(JsonDocument.Parse(pipeline.Texts.Sent.Last(s => s.Body.Contains(phone[1..], StringComparison.Ordinal)).Body)
             .RootElement.GetProperty("body").GetString()!).Groups[1].Value;
-        using var codePage = await GetAsync(browser, jar, "/start/code");
-        using var wrong = await PostAsync(browser, jar, "/start/code", [new("code", code == "000000" ? "111111" : "000000"), new("__RequestVerificationToken", await TokenAsync(codePage))]);
-        using var signedIn = await PostAsync(browser, jar, "/start/code", [new("code", code), new("__RequestVerificationToken", await TokenAsync(codePage))]);
+        using var codePage = await GetAsync(browser, jar, sent.Headers.Location!.OriginalString);
+        var (token, flow) = (await FieldAsync(codePage, "__RequestVerificationToken"), await FieldAsync(codePage, "flow"));
+        using var wrong = await PostAsync(browser, jar, "/start/code", [new("code", code == "000000" ? "111111" : "000000"), new("flow", flow), new("__RequestVerificationToken", token)]);
+        using var signedIn = await PostAsync(browser, jar, "/start/code", [new("code", code), new("flow", flow), new("__RequestVerificationToken", token)]);
         using var notes = await GetAsync(browser, jar, $"/{guest}/notes");
 
         Assert.Equal(HttpStatusCode.Redirect, tried.StatusCode);
-        Assert.Equal("/start/code", sent.Headers.Location?.OriginalString);
+        Assert.StartsWith("/start/code?flow=", sent.Headers.Location?.OriginalString, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.BadRequest, wrong.StatusCode);
         Assert.Equal("/welcome", signedIn.Headers.Location?.OriginalString);
         Assert.Equal(HttpStatusCode.OK, notes.StatusCode);
@@ -164,14 +165,16 @@ public sealed partial class FunnelTests(PipelineFixture pipeline) : IAsyncLifeti
         var fields = Hidden().Matches(TryForm().Match(await page.Content.ReadAsStringAsync(Ct)).Groups[1].Value)
             .ToDictionary(m => m.Groups[1].Value, m => WebUtility.HtmlDecode(m.Groups[2].Value));
         using var tried = await PostAsync(browser, jar, "/try", [.. fields]);
-        using var codePage = await GetAsync(browser, jar, "/start/code");
-        using var stale = await PostAsync(browser, jar, "/start/code", [new("code", LastCode()), new("__RequestVerificationToken", await TokenAsync(codePage))]);
+        using var codePage = await GetAsync(browser, jar, sent.Headers.Location!.OriginalString);
+        using var stale = await PostAsync(browser, jar, "/start/code",
+            [new("code", LastCode()), new("flow", await FieldAsync(codePage, "flow")), new("__RequestVerificationToken", await TokenAsync(codePage))]);
         // Sent again from where the browser is now, it signs in.
         pipeline.Texts.Answers(HttpStatusCode.Accepted);
         using var again = await GetAsync(browser, jar, "/start");
         using var resent = await PostAsync(browser, jar, "/start/phone", [new("phone", phone), new("__RequestVerificationToken", await TokenAsync(again))]);
-        using var codeAgain = await GetAsync(browser, jar, "/start/code");
-        using var signedIn = await PostAsync(browser, jar, "/start/code", [new("code", LastCode()), new("__RequestVerificationToken", await TokenAsync(codeAgain))]);
+        using var codeAgain = await GetAsync(browser, jar, resent.Headers.Location!.OriginalString);
+        using var signedIn = await PostAsync(browser, jar, "/start/code",
+            [new("code", LastCode()), new("flow", await FieldAsync(codeAgain, "flow")), new("__RequestVerificationToken", await TokenAsync(codeAgain))]);
         using var signOutPage = await GetAsync(browser, jar, "/sign-out");
         using var signedOut = await PostAsync(browser, jar, "/sign-out", [new("__RequestVerificationToken", await TokenAsync(signOutPage))]);
 
@@ -183,8 +186,10 @@ public sealed partial class FunnelTests(PipelineFixture pipeline) : IAsyncLifeti
         Assert.StartsWith("/", signedOut.Headers.Location!.OriginalString, StringComparison.Ordinal);
     }
 
-    private static async Task<string> TokenAsync(HttpResponseMessage page) =>
-        Hidden().Matches(await page.Content.ReadAsStringAsync(Ct)).First(m => m.Groups[1].Value == "__RequestVerificationToken").Groups[2].Value;
+    private static Task<string> TokenAsync(HttpResponseMessage page) => FieldAsync(page, "__RequestVerificationToken");
+
+    private static async Task<string> FieldAsync(HttpResponseMessage page, string name) =>
+        WebUtility.HtmlDecode(Hidden().Matches(await page.Content.ReadAsStringAsync(Ct)).First(m => m.Groups[1].Value == name).Groups[2].Value);
 
     /// <summary>The cookies a response set, kept as a browser keeps them; or a cookie header's, as the browser holds them.</summary>
     private static void Keep(Dictionary<string, string> jar, HttpResponseMessage response)
