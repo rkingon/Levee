@@ -30,6 +30,7 @@ internal sealed class EvidenceCapture
 {
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, object> Bindings = new();
     private static readonly object Captured = new();
+    private static readonly object TicketPrincipal = new();
 
     private readonly ClaimsPrincipal _claims;
     private readonly Dictionary<string, string?> _items;
@@ -38,15 +39,19 @@ internal sealed class EvidenceCapture
     public EvidenceCapture(object owner, string scheme, EvidenceKind kind, ClaimsPrincipal claims, IDictionary<string, string?> items, object binding, string? token,
         ValidatedCredential? credential, object? endpoint, IDictionary<string, object?>? parameters = null)
     {
-        // What a handler keeps beside its items that a mapping read before (OpenIddict's token principal): a principal copied,
-        // a value as it is, anything else not kept.
+        // What a handler keeps beside its items that a mapping read before (OpenIddict's token principal, the ticket's own): the
+        // ticket's principal kept as that, another copied, plain values as they are, anything else not kept.
         foreach (var (key, value) in parameters ?? new Dictionary<string, object?>())
         {
-            if (value is ClaimsPrincipal principal)
+            if (ReferenceEquals(value, claims))
+            {
+                _parameters[key] = TicketPrincipal;
+            }
+            else if (value is ClaimsPrincipal principal)
             {
                 _parameters[key] = Copy(principal);
             }
-            else if (value is null or string || value.GetType().IsValueType)
+            else if (value is null or string or bool or int or long or DateTimeOffset or DateTime or TimeSpan or Guid || value is Enum)
             {
                 _parameters[key] = value;
             }
@@ -92,8 +97,9 @@ internal sealed class EvidenceCapture
 
     public Dictionary<string, string?> Items() => new(_items, StringComparer.Ordinal);
 
-    public Dictionary<string, object?> Parameters() =>
-        _parameters.ToDictionary(p => p.Key, p => p.Value is ClaimsPrincipal principal ? Copy(principal) : p.Value, StringComparer.Ordinal);
+    /// <summary>Its parameters, fresh copies, the ticket's own principal where it was one of them <paramref name="user"/>, the view's.</summary>
+    public Dictionary<string, object?> Parameters(ClaimsPrincipal user) => _parameters.ToDictionary(p => p.Key,
+        p => ReferenceEquals(p.Value, TicketPrincipal) ? user : p.Value is ClaimsPrincipal principal ? Copy(principal) : p.Value, StringComparer.Ordinal);
 
     public string? Item(string key) => _items.TryGetValue(key, out var value) ? value : null;
 
@@ -239,6 +245,9 @@ internal sealed class EvidenceEvaluation(IReadOnlyList<string> schemes, bool kno
     public object? Endpoint { get; } = endpoint;
 
     public object? Returned { get; set; }
+
+    /// <summary>Whether authorization decided on what it returned: the endpoint's own evaluation.</summary>
+    public bool Authorized { get; set; }
 
     public void Participant(EvidenceAttempt attempt)
     {
@@ -459,16 +468,6 @@ internal sealed class RequestEvidence(object owner)
         }
     }
 
-    /// <summary>The provider's browser session a route naming its scheme selected for this request, where one of Levee's answered it.</summary>
-    public EvidenceCapture? NamedSession()
-    {
-        lock (_gate)
-        {
-            return _selections.Where(s => s.Key is EvidenceNamed).Select(s => s.Value)
-                .LastOrDefault(s => s is { Outcome: SelectionOutcome.Proven, Capture.Kind: EvidenceKind.Session })?.Capture;
-        }
-    }
-
     public EvidenceSelection? Selected(object invocation)
     {
         lock (_gate)
@@ -604,11 +603,8 @@ internal sealed class EvidenceInvocation(object? endpoint, object? evaluation, o
     private static int Hash(object? o) => o is null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o);
 }
 
-/// <summary>A consent's form or begin, as its endpoint's metadata marks it: its form bound to the session it reads.</summary>
-internal sealed class ConsentRouteMetadata
-{
-    public static ConsentRouteMetadata Instance { get; } = new();
-}
+/// <summary>A Host consent's form or begin, as its endpoint's metadata marks it: the one scheme its session is read by.</summary>
+internal sealed record ConsentRouteMetadata(string Scheme);
 
 /// <summary>A route's session, read by the one scheme it names: one key whichever package asks.</summary>
 internal sealed record EvidenceNamed(string Scheme);

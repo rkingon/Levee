@@ -262,8 +262,18 @@ internal sealed class ObservedEvaluator(IPolicyEvaluator inner) : IPolicyEvaluat
         }
     }
 
-    public Task<PolicyAuthorizationResult> AuthorizeAsync(AuthorizationPolicy policy, AuthenticateResult authenticationResult, HttpContext context, object? resource) =>
-        inner.AuthorizeAsync(policy, authenticationResult, context, resource);
+    /// <summary>
+    /// The evaluation whose result authorization then decides on is the one the endpoint ran with: an evaluation middleware made
+    /// for its own ends, before or after, isn't.
+    /// </summary>
+    public Task<PolicyAuthorizationResult> AuthorizeAsync(AuthorizationPolicy policy, AuthenticateResult authenticationResult, HttpContext context, object? resource)
+    {
+        if (LeveeEvidence.Existing(context)?.Evaluations().LastOrDefault(e => ReferenceEquals(e.Returned, authenticationResult)) is { } evaluation)
+        {
+            evaluation.Authorized = true;
+        }
+        return inner.AuthorizeAsync(policy, authenticationResult, context, resource);
+    }
 }
 
 /// <summary>

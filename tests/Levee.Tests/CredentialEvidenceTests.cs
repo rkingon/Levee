@@ -834,6 +834,95 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
         Assert.Equal("no one", await PostAsync(http, "anyone"));
     }
 
+    /// <summary>
+    /// The endpoint's own evaluation is the one authorization decided on: a refusal in it stands whatever the Host evaluates
+    /// afterwards (a policy naming no scheme, under the app's default), and a refusal in one the Host evaluated beforehand
+    /// for its own ends vetoes nothing the endpoint's policy authenticated.
+    /// </summary>
+    [Fact]
+    public async Task The_evaluation_authorization_decided_on_is_the_endpoints_whatever_the_Host_evaluates_around_it()
+    {
+        var anyone = new AuthorizationPolicyBuilder().RequireAssertion(_ => true).Build();
+        var http = await HostAsync(services: s => s.PostConfigure<AuthenticationOptions>(o => o.DefaultAuthenticateScheme = AppScheme.Name), before: app =>
+        {
+            app.Use(async (http, next) =>
+            {
+                if (http.Request.Path == "/own")
+                {
+                    await http.RequestServices.GetRequiredService<IPolicyEvaluator>()
+                        .AuthenticateAsync(new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme).RequireAssertion(_ => true).Build(), http);
+                }
+                await next(http);
+            });
+            app.MapPost("/anyone", async (HttpContext http) =>
+            {
+                await http.RequestServices.GetRequiredService<IPolicyEvaluator>().AuthenticateAsync(anyone, http);
+                return await Mapped(http);
+            }).RequireAuthorization(new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme).RequireAssertion(_ => true).Build());
+            app.MapPost("/own", (Func<HttpContext, Task<string>>)Mapped).RequireAuthorization(new AuthorizationPolicyBuilder(AppScheme.Name).RequireAuthenticatedUser().Build());
+        });
+
+        Assert.Equal("no one", await PostAsync(http, "anyone", bearer: "levee-dev.not-a-token"));
+        Assert.Equal("carol", await PostAsync(http, "own", own: "carol", bearer: "levee-dev.not-a-token"));
+    }
+
+    /// <summary>A selection is the request's as it stands: a user set after one was made is selected again.</summary>
+    [Fact]
+    public async Task A_user_set_after_a_selection_is_selected_again()
+    {
+        var http = await HostAsync(services: s => s.PostConfigure<AuthenticationOptions>(o => o.DefaultAuthenticateScheme = AppScheme.Name),
+            before: app => app.MapPost("/again", async (HttpContext http) =>
+        {
+            var first = await Mapped(http);
+            if ((await http.AuthenticateAsync(LeveeDevelopmentAuthentication.Scheme)).Principal is { } levee)
+            {
+                http.User = levee;
+            }
+            return $"{first}|{await Mapped(http)}";
+        }));
+
+        var answered = await PostAsync(http, "again", development: "ada");
+
+        Assert.NotEqual("no one|no one", answered);
+        Assert.EndsWith("|no one", answered, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A Host consent's session, as its form's binding reads it: its own scheme's answer as its policy authenticated it, before
+    /// the route reads it; none where the route's scheme is the app's own, whatever session of Levee's the request also read.
+    /// </summary>
+    [Fact]
+    public async Task A_consents_session_is_its_own_schemes_answer_never_another_the_request_read()
+    {
+        var http = await HostAsync(services: s =>
+        {
+            s.AddAuthentication().AddScheme<AuthenticationSchemeOptions, SessionLike>(SessionLike.Name, null);
+            LeveeEvidence.Produce(s, SessionLike.Name, EvidenceKind.Session);
+        }, before: app =>
+        {
+            app.MapPost("/levees", (HttpContext http) => CredentialMappings.SessionAnswered(http, SessionLike.Name)?.Claims().FindFirstValue(LeveeClaims.Subject) ?? "none")
+                .RequireAuthorization(new AuthorizationPolicyBuilder(SessionLike.Name).RequireAuthenticatedUser().Build());
+            app.MapPost("/apps", async (HttpContext http) =>
+            {
+                await http.AuthenticateAsync(SessionLike.Name);
+                return CredentialMappings.SessionAnswered(http, AppScheme.Name)?.Claims().FindFirstValue(LeveeClaims.Subject) ?? "none";
+            }).RequireAuthorization(new AuthorizationPolicyBuilder(AppScheme.Name).RequireAuthenticatedUser().Build());
+        });
+
+        Assert.Equal("ada", await PostAsync(http, "levees"));
+        Assert.Equal("none", await PostAsync(http, "apps", own: "carol"));
+    }
+
+    /// <summary>A browser session of Levee's kind: ada's, whenever it's asked.</summary>
+    private sealed class SessionLike(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
+        : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        public const string Name = "LeveeSessionLike";
+
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync() => Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(
+            new ClaimsPrincipal(new ClaimsIdentity([new Claim(LeveeClaims.Subject, "ada"), new Claim(LeveeClaims.Caller, LeveeClaims.Of(Levee.Caller.Person))], Name)), Name)));
+    }
+
     /// <summary>A mapping reads the credential's properties as its scheme answered them, as it did before Levee selected for it.</summary>
     [Fact]
     public async Task A_mapping_reads_its_credentials_properties_as_its_scheme_answered_them()
@@ -844,7 +933,9 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
             return selection.Stops ? "no one" : await CredentialMappings.MapAsync(http, selection, view => ValueTask.FromResult<Principal?>(
                 view.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult?.Properties is { } properties
                 && properties.Items.TryGetValue("locale", out var locale) && locale == "fr"
-                && properties.GetParameter<ClaimsPrincipal>(Second.TokenPrincipal)?.FindFirstValue(LeveeClaims.Subject) == "mallory"
+                && properties.GetParameter<ClaimsPrincipal>(Second.TokenPrincipal) is { } token && token.FindFirstValue(LeveeClaims.Subject) == "mallory"
+                // Handed on as the generated mapping is, it's the view's own user: undecided here, its claims make the caller.
+                && !LeveeStaffCredential.Validated(token, null, null, out _)
                     ? new Member(view.User.FindFirstValue(LeveeClaims.Subject)!, null) : null)) is { } made ? made.Subject : "no one";
         }).RequireAuthorization(new AuthorizationPolicyBuilder(Second.Name).RequireAuthenticatedUser().Build()));
         using var request = new HttpRequestMessage(HttpMethod.Post, "second");
@@ -871,6 +962,8 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
         Assert.False(CredentialCeiling.Holds(new SignedInto("ada", null!), Of(null)));
         Assert.True(CredentialCeiling.Holds(new SignedInto("ada", "s1"), Of("s1")));
         Assert.False(CredentialCeiling.Holds(new SignedInto("ada", "s2"), Of("s1")));
+        // One declared without nullability (an oblivious assembly's) takes one as the generated shape does.
+        Assert.False(CredentialCeiling.Holds(new ObliviousSignedInto("ada", null!), Of(null)));
         // One whose sign-in is optional holds none where the credential names none.
         Assert.True(CredentialCeiling.Holds(new MaybeSignedInto("ada", null), Of(null)));
         Assert.False(CredentialCeiling.Holds(new MaybeSignedInto("ada", "fallback"), Of(null)));
@@ -878,6 +971,11 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
 
     /// <summary>A person's record taking the sign-in it was made of, as the generated mapping's shape takes it.</summary>
     private sealed record SignedInto(string Subject, string SessionId) : Principal(Subject);
+
+#nullable disable
+    /// <summary>A person's record taking a sign-in, declared where nullability isn't.</summary>
+    private sealed record ObliviousSignedInto(string Subject, string SessionId) : Principal(Subject);
+#nullable restore
 
     /// <summary>A person's record of the app's whose sign-in is optional.</summary>
     private sealed record MaybeSignedInto(string Subject, string? SessionId) : Principal(Subject);
@@ -951,7 +1049,7 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
         {
             var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(LeveeClaims.Subject, "mallory"), new Claim(LeveeClaims.Caller, LeveeClaims.Of(Levee.Caller.Person))], Name));
             var properties = new AuthenticationProperties(new Dictionary<string, string?> { ["locale"] = "fr" });
-            properties.SetParameter(TokenPrincipal, principal.Clone());
+            properties.SetParameter(TokenPrincipal, principal);
             return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, properties, Name)));
         }
     }
@@ -988,12 +1086,12 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
             ? made.Subject : "no one";
     }
 
-    private static async Task<string> PostAsync(HttpClient http, string path, string? development = null, string? own = null)
+    private static async Task<string> PostAsync(HttpClient http, string path, string? development = null, string? own = null, string? bearer = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, path);
-        if (development is not null)
+        if ((development is null ? bearer : DevelopmentToken.Make([new("sub", development)])) is { } token)
         {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", DevelopmentToken.Make([new("sub", development)]));
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         }
         if (own is not null)
         {

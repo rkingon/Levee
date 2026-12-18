@@ -64,6 +64,7 @@ Levee.ConsentChecks
 Levee.ConsentChecks.Caller(Levee.OperationContext, string, bool)
 Levee.ConsentChecks.ConsentHeld
 Levee.ConsentRouteMetadata
+Levee.ConsentRouteMetadata.Scheme
 Levee.CredentialKindUsed
 Levee.CredentialKindUsed.Add(Microsoft.Extensions.DependencyInjection.IServiceCollection, Levee.CredentialKindUsed)
 Levee.CredentialKindUsed.CredentialKindUsed(string, string, string)
@@ -129,6 +130,7 @@ Levee.EvidenceAttempt.FailedWithin()
 Levee.EvidenceAttempt.Inner(Levee.EvidenceAttempt)
 Levee.EvidenceAttempt.Owner
 Levee.EvidenceAttempt.Parent
+Levee.EvidenceAttempt.Requested
 Levee.EvidenceAttempt.Resolved
 Levee.EvidenceAttempt.State
 Levee.EvidenceAttempt.TicketScheme
@@ -150,7 +152,7 @@ Levee.EvidenceCapture.Item(string)
 Levee.EvidenceCapture.Items()
 Levee.EvidenceCapture.Kind
 Levee.EvidenceCapture.Owner
-Levee.EvidenceCapture.Parameters()
+Levee.EvidenceCapture.Parameters(System.Security.Claims.ClaimsPrincipal)
 Levee.EvidenceCapture.Scheme
 Levee.EvidenceCapture.Token
 Levee.EvidenceChecks
@@ -161,6 +163,7 @@ Levee.EvidenceChecks.FormsRegisteredAfter
 Levee.EvidenceComposed
 Levee.EvidenceComposed.Identity
 Levee.EvidenceEvaluation
+Levee.EvidenceEvaluation.Authorized
 Levee.EvidenceEvaluation.Endpoint
 Levee.EvidenceEvaluation.EvidenceEvaluation(System.Collections.Generic.IReadOnlyList<string>, bool, bool, object)
 Levee.EvidenceEvaluation.Known
@@ -296,7 +299,6 @@ Levee.RequestEvidence.Evaluated(Levee.EvidenceEvaluation)
 Levee.RequestEvidence.Evaluations()
 Levee.RequestEvidence.Failed(string, Levee.EvidenceKind)
 Levee.RequestEvidence.Holds(object)
-Levee.RequestEvidence.NamedSession()
 Levee.RequestEvidence.Pend(object, object)
 Levee.RequestEvidence.Pended<T>(object)
 Levee.RequestEvidence.RequestEvidence(object)

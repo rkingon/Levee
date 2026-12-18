@@ -26,6 +26,9 @@ internal interface IConsentSide
     /// <summary>The form's page held to the session as routing authorizes it, whatever the app's fallback or group policy names.</summary>
     void RequireSession(IEndpointConventionBuilder form);
 
+    /// <summary>What marks the form's and the begin's endpoints as this side's.</summary>
+    object[] Metadata { get; }
+
     Task<Result<OAuthConsentRequest>> BeginAsync(HttpContext http, IOperation<OAuthConsentRequest> begin);
 
     Task<Result<Unit>> FinishAsync(HttpContext http, IOperation<Unit> finish);
@@ -79,11 +82,11 @@ internal sealed class ConsentMapping : IEndpointConventionBuilder
         {
             throw new InvalidOperationException(_side.Checks.BeginNotAConsent(path, Named(begin.Method.ReturnType)));
         }
-        var form = _endpoints.MapGet(path, (HttpContext http) => ConsentRoutes.FormAsync(http, _side, page)).ExcludeFromDescription().WithMetadata(ConsentRouteMetadata.Instance);
+        var form = _endpoints.MapGet(path, (HttpContext http) => ConsentRoutes.FormAsync(http, _side, page)).ExcludeFromDescription().WithMetadata(_side.Metadata);
         _side.RequireSession(form);
         // The begin checks the token itself, for the session it acts for, so an expired form reaches the app's page rather
         // than the host's own check against another scheme's caller.
-        var post = _endpoints.MapPost(path, begin).DisableAntiforgery().ExcludeFromDescription().WithMetadata(ConsentRouteMetadata.Instance);
+        var post = _endpoints.MapPost(path, begin).DisableAntiforgery().ExcludeFromDescription().WithMetadata(_side.Metadata);
         // Only the begin's own answer is sent: a binding's refusal or a filter of the app's that answered first stands as it is.
         post.AddEndpointFilter(async (context, next) => await next(context) is var answered && (answered is null || answered is IOperation<OAuthConsentRequest>)
             ? await ConsentRoutes.BegunAsync(context.HttpContext, answered as IOperation<OAuthConsentRequest>, _side, _callback)

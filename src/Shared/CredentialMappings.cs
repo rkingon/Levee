@@ -22,7 +22,9 @@ internal static class CredentialMappings
     {
         var evidence = LeveeEvidence.Of(http);
         var endpoint = http.GetEndpoint();
-        var evaluation = evidence.Evaluations().LastOrDefault(e => ReferenceEquals(e.Endpoint, endpoint));
+        // The evaluation authorization decided on, where one did (an anonymous endpoint's decides on none): its last otherwise.
+        var evaluations = evidence.Evaluations().Where(e => ReferenceEquals(e.Endpoint, endpoint)).ToList();
+        var evaluation = evaluations.LastOrDefault(e => e.Authorized) ?? evaluations.LastOrDefault();
         var feature = http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult;
         var result = feature is not null && ReferenceEquals(feature.Principal, http.User) ? feature : null;
         // The user too: one set after a selection is another selection's.
@@ -60,6 +62,26 @@ internal static class CredentialMappings
     }
 
     /// <summary>
+    /// The provider's browser session a route's one scheme answered for this request, where one of Levee's did: as the route
+    /// read it, or before it ran, as its endpoint's policy authenticated that scheme. Null where the scheme is the app's own.
+    /// </summary>
+    public static EvidenceCapture? SessionAnswered(HttpContext http, string scheme)
+    {
+        if (LeveeEvidence.Existing(http) is not { } evidence)
+        {
+            return null;
+        }
+        if (evidence.Selected(new EvidenceNamed(scheme)) is { } kept)
+        {
+            return kept is { Outcome: SelectionOutcome.Proven, Capture.Kind: EvidenceKind.Session } ? kept.Capture : null;
+        }
+        var selecting = new Selecting(http, evidence);
+        return evidence.Evaluations().Where(e => ReferenceEquals(e.Endpoint, http.GetEndpoint()) && e.Schemes.Contains(scheme))
+            .SelectMany(e => e.Participants()).Where(p => p.Requested == scheme).Select(p => selecting.Provenance(p))
+            .LastOrDefault(p => p is (Kind.Levee, { Kind: EvidenceKind.Session })).Capture;
+    }
+
+    /// <summary>
     /// What a projection without HTTP of its own (MCP) maps its message as: the selection of the request it answers. Null where
     /// it's no HTTP request's of this Host (stdio, in-process), which maps as it always has; no one where it's an HTTP message
     /// whose request is gone, isn't the one running it, or is a stream's GET (legacy SSE) rather than the message's own POST.
@@ -93,7 +115,7 @@ internal static class CredentialMappings
         var authenticated = new Authenticated(user, selection.Outcome switch
         {
             SelectionOutcome.Proven or SelectionOutcome.App when selection.Capture is { } capture =>
-                AuthenticateResult.Success(new AuthenticationTicket(user, new AuthenticationProperties(capture.Items(), capture.Parameters()), capture.Scheme)),
+                AuthenticateResult.Success(new AuthenticationTicket(user, new AuthenticationProperties(capture.Items(), capture.Parameters(user)), capture.Scheme)),
             SelectionOutcome.App => selection.AppResult as AuthenticateResult,
             _ => null,
         });
@@ -152,12 +174,6 @@ internal static class CredentialMappings
                 {
                     return participants.Any(p => Provenance(p).Kind is not (Kind.App or Kind.None or Kind.AppRefused)) || result is not null && Markers(result)
                         ? EvidenceSelection.NoOne(NotItsOwn) : UserSet();
-                }
-                // Levee's refusal in any evaluation of the endpoint's stands: a later one (middleware's own) erases none of it.
-                if (evidence.Evaluations().Any(e => !ReferenceEquals(e, evaluation) && ReferenceEquals(e.Endpoint, evaluation.Endpoint)
-                    && e.Participants().Any(p => Provenance(p).Kind == Kind.Refused)))
-                {
-                    return EvidenceSelection.Refused(RefusedText);
                 }
                 return Decide(participants, returned, named: true);
             }

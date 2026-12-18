@@ -7,7 +7,7 @@ bump: patch
   would replace the binding of the provider's forms to the sign-in they were rendered for. Register it above
   `AddLeveeHost(...)`, where Levee keeps its data beside the Host's own.
 - **Under a policy evaluator of the Host's, an endpoint whose policy names no scheme maps no one where the default is
-  Levee's or the evaluator itself asked one of Levee's schemes**, as one whose policy names a Levee scheme already did,
+  Levee's or one of Levee's schemes answered or refused a call the evaluator itself made**, as one whose policy names a Levee scheme already did,
   though the evaluator hands back the default's own result: leave policy evaluation to ASP.NET Core's.
 - **A Host consent read by `Levee.Identity.Session` binds its form to that sign-in:** while 0.18.0 and 0.18.1 Hosts serve
   side by side, a consent form rendered by one and posted to the other is refused as expired and asks again.
@@ -18,7 +18,8 @@ bump: patch
 - **A user one of Levee's schemes answered, or a result bearing anything of Levee's, set where the endpoint's policy
   authenticated no one, maps no one**, never the anonymous caller; a call for the default as it was, answered with another
   scheme's answer, is no app's own.
-- **A Levee refusal in an endpoint's policy stands** whatever policy the Host evaluates for the same endpoint after it.
+- **An endpoint's evaluation is the one authorization decided on:** a Levee refusal in it stands whatever policy the Host
+  evaluates for the same endpoint around it, and one the Host evaluated for its own ends decides nothing.
 - **A mapping reads the credential's properties as its scheme answered them** (its expiry, its token, OpenIddict's token
   principal), as 0.18.0's did.
 

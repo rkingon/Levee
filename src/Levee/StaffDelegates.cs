@@ -255,7 +255,7 @@ internal static class CredentialCeiling
             && (!limits.Words || ((IAccessLimitedPrincipal)made).Access is { Count: > 0 } words && words.All(granted.Contains))
             // A mapping supplies no sign-in of its own, and a record taking one (a `string SessionId`) is made only of a credential naming one.
             && (type.GetProperty("SessionId") is not { } session || session.PropertyType != typeof(string)
-                || (credential.Session is not null || Nullability.Create(session).ReadState != System.Reflection.NullabilityState.NotNull)
+                || (credential.Session is not null || Nullability.Create(session).ReadState == System.Reflection.NullabilityState.Nullable)
                 && string.Equals((string?)session.GetValue(made), credential.Session, StringComparison.Ordinal));
     }
 
