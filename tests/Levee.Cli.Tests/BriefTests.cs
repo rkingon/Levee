@@ -28,6 +28,7 @@ public sealed class BriefTests
         ["Levee.GatedAttribute"] = "Levee.FlagAttribute",
         ["Levee.IInboundHook<TRecord>"] = "Levee.IInboundPoll<TRecord>",
         ["Levee.Identity.IGuestAttestation"] = "Levee.Identity.LeveeIdentitySetup",
+        ["Levee.Identity.IFirstPartyAttestation"] = "Levee.Identity.LeveeIdentitySetup",
         ["Levee.Http.StandInAttribute"] = "Levee.Http.DevUses",
     };
 

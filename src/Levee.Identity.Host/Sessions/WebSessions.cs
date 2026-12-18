@@ -123,45 +123,60 @@ internal sealed class WebSessions([FromKeyedServices(IdentitySchema.Login)] Npgs
                 "A write names the session's key, the version it replaces (or none), its own version, its state and when it expires, within 400 days.");
         }
         // The sign-in the write ends, proved by its identity token as the web was issued it: refused unread otherwise.
-        (string Subject, string Session)? ending = null;
+        GuestMerges.NamedSignIn? ending = null;
         if (form["ends"].ToString() is { Length: > 0 } ends)
         {
-            if (await GuestMerges.SignInAsync(server.CurrentValue, ends, GuestMerges.Issuer(http, options), web.Client, guestsOnly: false) is not { } signIn)
+            if (await GuestMerges.SignInAsync(server.CurrentValue, ends, GuestMerges.Issuer(http, options), web.Client) is not { } signIn)
             {
                 return Answer(StatusCodes.Status400BadRequest, Errors.InvalidGrant, "The identity token doesn't name a sign-in of this web's.");
             }
             ending = signIn;
         }
-        await using var connection = await sessions._identity.OpenConnectionAsync(http.RequestAborted);
-        await using var transaction = await connection.BeginTransactionAsync(http.RequestAborted);
-        // Over the version the web read, or over none: an expired record is none, and a version is the web's random choice, so
-        // one written before a record expired never matches the one written after.
-        await using var command = new NpgsqlCommand(expected.Length == 0
-            ? """
-              insert into identity.levee_web_sessions (client_id, key, version, state, expires_at) values ($1, $2, $3, $4, $5)
-              on conflict (client_id, key) do update set version = excluded.version, state = excluded.state, expires_at = excluded.expires_at
-              where identity.levee_web_sessions.expires_at <= $6
-              """
-            : """
-              update identity.levee_web_sessions set version = $3, state = $4, expires_at = $5
-              where client_id = $1 and key = $2 and expires_at > $6 and version = $7
-              """, connection, transaction);
-        command.Parameters.Add(new() { Value = web.Client });
-        command.Parameters.Add(new() { Value = key });
-        command.Parameters.Add(new() { Value = version });
-        command.Parameters.Add(new() { Value = state });
-        command.Parameters.Add(new() { Value = expires });
-        command.Parameters.Add(new() { Value = now });
-        if (expected.Length > 0)
+        // A sign-out the person asked for, of a session the web's first-party sign-in made, which no browser will end at the
+        // provider: recorded as signed out with the write that ends it, the app's SignsOut told once it commits, or by the sweep.
+        var signedOut = ending is { Kind: Caller.Person or Caller.Staff } named && named.FirstParty == web.Client && form["signed_out"] == "1";
+        bool written;
+        // Its connection given back before the app is told of a sign-out, which takes one of its own.
+        await using (var connection = await sessions._identity.OpenConnectionAsync(http.RequestAborted))
         {
-            command.Parameters.Add(new() { Value = expected });
+            await using var transaction = await connection.BeginTransactionAsync(http.RequestAborted);
+            // Over the version the web read, or over none: an expired record is none, and a version is the web's random choice, so
+            // one written before a record expired never matches the one written after.
+            await using var command = new NpgsqlCommand(expected.Length == 0
+                ? """
+                  insert into identity.levee_web_sessions (client_id, key, version, state, expires_at) values ($1, $2, $3, $4, $5)
+                  on conflict (client_id, key) do update set version = excluded.version, state = excluded.state, expires_at = excluded.expires_at
+                  where identity.levee_web_sessions.expires_at <= $6
+                  """
+                : """
+                  update identity.levee_web_sessions set version = $3, state = $4, expires_at = $5
+                  where client_id = $1 and key = $2 and expires_at > $6 and version = $7
+                  """, connection, transaction);
+            command.Parameters.Add(new() { Value = web.Client });
+            command.Parameters.Add(new() { Value = key });
+            command.Parameters.Add(new() { Value = version });
+            command.Parameters.Add(new() { Value = state });
+            command.Parameters.Add(new() { Value = expires });
+            command.Parameters.Add(new() { Value = now });
+            if (expected.Length > 0)
+            {
+                command.Parameters.Add(new() { Value = expected });
+            }
+            written = await command.ExecuteNonQueryAsync(http.RequestAborted) == 1;
+            if (written && ending is { } ended)
+            {
+                await guests.EndSessionAsync(ended.Subject, ended.Session, http.RequestAborted, within: new GuestWrite(connection, transaction));
+                if (signedOut)
+                {
+                    await SessionEnds.RecordSignedOutAsync(connection, transaction, ended.Subject, ended.Session, sessions._time.GetUtcNow(), http.RequestAborted);
+                }
+            }
+            await transaction.CommitAsync(http.RequestAborted);
         }
-        var written = await command.ExecuteNonQueryAsync(http.RequestAborted) == 1;
-        if (written && ending is var (subject, session))
+        if (written && signedOut)
         {
-            await guests.EndSessionAsync(subject, session, http.RequestAborted, within: new GuestWrite(connection, transaction));
+            await http.RequestServices.GetRequiredService<SessionEnds>().SignedOutAsync(ending!.Subject, ending.Session, http.RequestAborted);
         }
-        await transaction.CommitAsync(http.RequestAborted);
         return Results.Json(new Dictionary<string, object> { ["written"] = written });
     }
 

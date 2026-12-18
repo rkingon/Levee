@@ -167,12 +167,15 @@ flowchart LR
   p41{{"Examples.Application.ITenants"}}
   a1 -->|declares port| p41
   a0 -->|implements| p41
-  p42{{"Examples.Application.IWebhookDeliveries"}}
+  p42{{"Examples.Application.ITexter"}}
   a1 -->|declares port| p42
   a0 -->|implements| p42
-  p43{{"Examples.Onboarding.Application.IChecklists"}}
-  a9 -->|declares port| p43
-  a8 -->|implements| p43
+  p43{{"Examples.Application.IWebhookDeliveries"}}
+  a1 -->|declares port| p43
+  a0 -->|implements| p43
+  p44{{"Examples.Onboarding.Application.IChecklists"}}
+  a9 -->|declares port| p44
+  a8 -->|implements| p44
   v0[/"acme"/]
   v1[/"acme_auth"/]
   v2[/"acme_chat"/]
@@ -186,8 +189,9 @@ flowchart LR
   v10[/"acme_quotes"/]
   v11[/"acme_reports"/]
   v12[/"acme_tenant_ledger"/]
-  v13[/"aws_s3"/]
-  v14[/"tenant_webhooks"/]
+  v13[/"acme_texts"/]
+  v14[/"aws_s3"/]
+  v15[/"tenant_webhooks"/]
   a0 -->|declares provider| v0
   a0 -->|declares provider| v1
   a0 -->|declares provider| v2
@@ -203,6 +207,7 @@ flowchart LR
   a0 -->|declares provider| v12
   a0 -->|declares provider| v13
   a0 -->|declares provider| v14
+  a0 -->|declares provider| v15
   m0 -->|references| m1
   a0 -.->|maps its model| m1
   classDef solution stroke-dasharray: 4 4
@@ -306,7 +311,7 @@ title: "Operations: what the Host serves, by the assembly declaring each, and th
 ---
 flowchart LR
   subgraph a1["Examples.Application"]
-    o131["sso.route<br/>sso · read · unscoped"]
+    o132["sso.route<br/>sso · read · unscoped"]
   end
   subgraph a4["Examples.Contracts"]
     o0["acme.check<br/>member · read · input"]
@@ -406,39 +411,40 @@ flowchart LR
     o120["sign_in.decide<br/>sign-in · read · unscoped"]
     o121["sign_in.keep_guest_work<br/>sign-in · write · input"]
     o122["sign_in.send_email_code<br/>sign-in · external · unscoped"]
-    o123["sign_in.signed_out<br/>sign-in · write · unscoped"]
-    o124["sign_on.claim_domain<br/>owner · write · input"]
-    o125["sign_on.configure<br/>owner · write · input"]
-    o126["sign_on.member<br/>sign-in · write · input"]
-    o127["sign_on.provider<br/>sign-in · read · input"]
-    o128["sign_on.route<br/>sign-in · read · platform"]
-    o129["sign_on.verify_domain<br/>owner · write · input"]
-    o130["sign_on.vouches<br/>sign-in · read · input"]
-    o132["staff.grant<br/>platform-admin · write · platform"]
-    o133["staff.grant_domain<br/>platform-admin · write · platform"]
-    o134["subscriptions.charge<br/>system · write|external · caller"]
-    o135["subscriptions.renew<br/>member · write · input"]
-    o136["suppressions.holder<br/>platform-admin · read · platform"]
-    o137["teams.history<br/>member · read · input"]
-    o138["teams.publish_roster<br/>member · write · input"]
-    o139["teams.rename<br/>member · write · input"]
-    o140["tenants.found<br/>person · write · input"]
-    o141["tenants.list<br/>platform-admin · read · platform"]
-    o142["tenants.name<br/>sign-in · read · input"]
-    o143["tenants.plan<br/>member · read · input"]
-    o144["tenants.set_flag<br/>platform-admin · write · platform"]
-    o145["tenants.set_plan<br/>platform-admin · write · platform"]
-    o146["tenants.set_retention<br/>platform-admin · write · platform"]
-    o147["texts.deliveries<br/>platform-admin · read · platform"]
-    o148["texts.receive<br/>webhook · write · input"]
-    o149["texts.replay<br/>platform-admin · write · platform"]
-    o150["texts.route<br/>webhook · read · parent"]
-    o151["trials.offer<br/>anyone · read · unscoped"]
-    o152["waitlist.join<br/>anyone · write · unscoped"]
-    o153["webhooks.point<br/>member · write · input"]
-    o154["webhooks.send<br/>member · write|external · input"]
-    s155(["notes.follow<br/>member · streams Examples.Contracts.NoteView · input"])
-    s156(["notes.watch<br/>member · streams Examples.Contracts.NoteView · input"])
+    o123["sign_in.send_text_code<br/>sign-in · external · unscoped"]
+    o124["sign_in.signed_out<br/>sign-in · write · unscoped"]
+    o125["sign_on.claim_domain<br/>owner · write · input"]
+    o126["sign_on.configure<br/>owner · write · input"]
+    o127["sign_on.member<br/>sign-in · write · input"]
+    o128["sign_on.provider<br/>sign-in · read · input"]
+    o129["sign_on.route<br/>sign-in · read · platform"]
+    o130["sign_on.verify_domain<br/>owner · write · input"]
+    o131["sign_on.vouches<br/>sign-in · read · input"]
+    o133["staff.grant<br/>platform-admin · write · platform"]
+    o134["staff.grant_domain<br/>platform-admin · write · platform"]
+    o135["subscriptions.charge<br/>system · write|external · caller"]
+    o136["subscriptions.renew<br/>member · write · input"]
+    o137["suppressions.holder<br/>platform-admin · read · platform"]
+    o138["teams.history<br/>member · read · input"]
+    o139["teams.publish_roster<br/>member · write · input"]
+    o140["teams.rename<br/>member · write · input"]
+    o141["tenants.found<br/>person · write · input"]
+    o142["tenants.list<br/>platform-admin · read · platform"]
+    o143["tenants.name<br/>sign-in · read · input"]
+    o144["tenants.plan<br/>member · read · input"]
+    o145["tenants.set_flag<br/>platform-admin · write · platform"]
+    o146["tenants.set_plan<br/>platform-admin · write · platform"]
+    o147["tenants.set_retention<br/>platform-admin · write · platform"]
+    o148["texts.deliveries<br/>platform-admin · read · platform"]
+    o149["texts.receive<br/>webhook · write · input"]
+    o150["texts.replay<br/>platform-admin · write · platform"]
+    o151["texts.route<br/>webhook · read · parent"]
+    o152["trials.offer<br/>anyone · read · unscoped"]
+    o153["waitlist.join<br/>anyone · write · unscoped"]
+    o154["webhooks.point<br/>member · write · input"]
+    o155["webhooks.send<br/>member · write|external · input"]
+    s156(["notes.follow<br/>member · streams Examples.Contracts.NoteView · input"])
+    s157(["notes.watch<br/>member · streams Examples.Contracts.NoteView · input"])
   end
   subgraph a10["Examples.Onboarding.Contracts"]
     o102["onboarding.checklist<br/>member · read · input"]
@@ -520,7 +526,7 @@ What runs, the database its migrations make, and each vendor it declares, as C4.
 ```mermaid
 C4Container
   title "Examples.Host"
-  Container(a6, "Examples.Host", "Host", "155 operations, 2 subscriptions")
+  Container(a6, "Examples.Host", "Host", "156 operations, 2 subscriptions")
   Container(a14, "Examples.Tool", "Tool", "run as the database's owner")
   Container(a17, "Levee.Benchmarks", "Tool", "run as the database's owner")
   Container(a15, "Examples.Web", "Web", "")
@@ -538,8 +544,9 @@ C4Container
   System_Ext(v10, "acme_quotes", "a vendor")
   System_Ext(v11, "acme_reports", "a vendor")
   System_Ext(v12, "acme_tenant_ledger", "a vendor")
-  System_Ext(v13, "aws_s3", "a vendor")
-  System_Ext(v14, "tenant_webhooks", "a vendor")
+  System_Ext(v13, "acme_texts", "a vendor")
+  System_Ext(v14, "aws_s3", "a vendor")
+  System_Ext(v15, "tenant_webhooks", "a vendor")
   Rel(a6, db, "migrations in Examples.Adapters")
   Rel(a15, a6, "references Examples.Contracts")
   Rel(a6, v0, "declares provider")
@@ -557,4 +564,5 @@ C4Container
   Rel(a6, v12, "declares provider")
   Rel(a6, v13, "declares provider")
   Rel(a6, v14, "declares provider")
+  Rel(a6, v15, "declares provider")
 ```

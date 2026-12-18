@@ -94,6 +94,7 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
                 codes.Parameters.Add(new() { Value = now.AddHours(-1) });
                 await codes.ExecuteNonQueryAsync(ct);
             }
+            await SignInChallengeStore.SweepAsync(connection, now, ct);
             await using var scope = scopes.CreateAsyncScope();
             await ResumeAsync(scope.ServiceProvider, now, ct);
             await scope.ServiceProvider.GetRequiredService<GuestMoveStore>().SweepAsync(connection, methods.GuestLifetime, ct);

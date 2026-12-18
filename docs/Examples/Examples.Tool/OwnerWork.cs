@@ -93,7 +93,8 @@ public static class OwnerWork
         // begin-snippet: tool-identity
         // Sign-in's store, every deploy, after Levee's grants: Identity's and OpenIddict's tables as this Levee release ships them,
         // the identity role's grants (that schema, and nothing of the app's), the web the provider signs people in for (its
-        // funnel's /try starts a guest), and the platform's back office, limited to the access words it's registered for (PlatformAccess).
+        // funnel's /try starts a guest, and its /start signs people in from its own pages), and the platform's back office,
+        // limited to the access words it's registered for (PlatformAccess).
         await LeveeIdentitySetup.MigrateAsync(owner, ct);
         await using (var identityGrants = new NpgsqlCommand(LeveeIdentitySetup.Grants(identity), connection))
         {
@@ -101,7 +102,7 @@ public static class OwnerWork
         }
         if (web is not null)
         {
-            await LeveeIdentitySetup.WebClientAsync(owner, web.ClientId, web.Secret, web.Redirect, web.SignedOut, guests: true, ct);
+            await LeveeIdentitySetup.WebClientAsync(owner, web.ClientId, web.Secret, web.Redirect, web.SignedOut, guests: true, firstParty: true, ct);
         }
         if (platform is not null)
         {
@@ -222,6 +223,16 @@ public static class NativeApp
         // A web whose visitors become guests server-to-server: its client registered for the guest grant, the rest as any web's.
         await LeveeIdentitySetup.WebClientAsync(owner, "notes-web", "<from the deployment's secrets>", new Uri("https://notes.example.com/signin-oidc"),
             new Uri("https://notes.example.com/signout-callback-oidc"), guests: true, ct);
+        // end-snippet
+        // begin-snippet: tool-web-first-party
+        // The app's own web, which also signs people in from its own pages, server to server: a code sent to the address its page
+        // collected, checked, and redeemed for the person's session. A third party's client is never registered so.
+        await LeveeIdentitySetup.WebClientAsync(owner, "notes-web", "<from the deployment's secrets>", new Uri("https://notes.example.com/signin-oidc"),
+            new Uri("https://notes.example.com/signout-callback-oidc"), guests: true, firstParty: true, ct);
+        // end-snippet
+        // begin-snippet: tool-native-first-party
+        // The app's own native app, signing in from its own screens with no browser: each step attested by the Host's IFirstPartyAttestation.
+        await LeveeIdentitySetup.NativeClientAsync(owner, "notes-app", "Notes", new Uri("com.example.notes:/signed-in"), guests: true, firstParty: true, ct);
         // end-snippet
         // begin-snippet: tool-native-client
         // A native app: a public client, no secret, sent back to an address it owns; with guests, it starts one at the token endpoint.

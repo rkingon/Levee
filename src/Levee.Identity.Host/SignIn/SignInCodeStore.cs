@@ -37,7 +37,7 @@ internal enum Redeemed
     /// <summary>A live code, and not this one: a failed try, counted.</summary>
     Wrong,
 
-    /// <summary>No live code at all (none sent, expired, spent, or out of tries): no one's guess to count.</summary>
+    /// <summary>No live code at all (none sent, expired, spent, superseded, or out of tries): no one's guess to count.</summary>
     NoLiveCode,
 }
 
@@ -68,11 +68,26 @@ internal sealed partial class SignInCodeStore(
     /// </summary>
     public async Task<IssuedCode?> IssueAsync(CodeChannel channel, string address, CodePurpose purpose, string? client, int perAddress, int perClient, CancellationToken ct)
     {
+        await using var connection = await identity.OpenConnectionAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        var issued = await IssueAsync(connection, transaction, channel, address, purpose, client, perAddress, perClient, ct);
+        if (issued is not null)
+        {
+            await transaction.CommitAsync(ct);
+        }
+        return issued;
+    }
+
+    /// <summary>
+    /// As <see cref="IssueAsync(CodeChannel, string, CodePurpose, string?, int, int, CancellationToken)"/>, within
+    /// <paramref name="transaction"/>, which the caller commits: what the code is issued for is written with it or not at all.
+    /// </summary>
+    public async Task<IssuedCode?> IssueAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CodeChannel channel, string address, CodePurpose purpose,
+        string? client, int perAddress, int perClient, CancellationToken ct)
+    {
         var now = time.GetUtcNow();
         var code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6", System.Globalization.CultureInfo.InvariantCulture);
         var key = RandomNumberGenerator.GetBytes(32);
-        await using var connection = await identity.OpenConnectionAsync(ct);
-        await using var transaction = await connection.BeginTransactionAsync(ct);
         // One issue per address and per client at a time, on every replica, so two at once can't both fit under the hour's count.
         foreach (var held in client is null ? [address] : new[] { address, "client:" + client }.Order(StringComparer.Ordinal).ToArray())
         {
@@ -118,7 +133,6 @@ internal sealed partial class SignInCodeStore(
             insert.Parameters.Add(new() { Value = expires });
             await insert.ExecuteNonQueryAsync(ct);
         }
-        await transaction.CommitAsync(ct);
         return new IssuedCode(challenge, new SignInCode(address, code, expires));
     }
 
@@ -129,13 +143,26 @@ internal sealed partial class SignInCodeStore(
     public async Task<Redeemed> RedeemAsync(Guid challenge, CodeChannel channel, string address, CodePurpose purpose, string code, CancellationToken ct)
     {
         await using var connection = await identity.OpenConnectionAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        var redeemed = await RedeemAsync(connection, transaction, challenge, channel, address, purpose, code, ct);
+        await transaction.CommitAsync(ct);
+        return redeemed;
+    }
+
+    /// <summary>
+    /// As <see cref="RedeemAsync(Guid, CodeChannel, string, CodePurpose, string, CancellationToken)"/>, within
+    /// <paramref name="transaction"/>, so what a spent code proves is written with its spending or not at all.
+    /// </summary>
+    public async Task<Redeemed> RedeemAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid challenge, CodeChannel channel, string address,
+        CodePurpose purpose, string code, CancellationToken ct)
+    {
         Guid id;
         byte[] key, hash;
         await using (var attempt = new NpgsqlCommand($"""
             update identity.levee_sign_in_codes c set attempts = c.attempts + 1
             where c.id = $5 and c.address = $1 and c.purpose = $2 and {Live}
             returning c.id, c.key, c.hash
-            """, connection))
+            """, connection, transaction))
         {
             attempt.Parameters.Add(new() { Value = address });
             attempt.Parameters.Add(new() { Value = Purpose(channel, purpose) });
@@ -167,7 +194,7 @@ internal sealed partial class SignInCodeStore(
         await using var spend = new NpgsqlCommand($"""
             update identity.levee_sign_in_codes c set consumed_at = $3
             where c.id = $5 and c.address = $1 and c.purpose = $2 and {Live.Replace("c.attempts < $4", "c.attempts <= $4", StringComparison.Ordinal)}
-            """, connection);
+            """, connection, transaction);
         spend.Parameters.Add(new() { Value = address });
         spend.Parameters.Add(new() { Value = Purpose(channel, purpose) });
         spend.Parameters.Add(new() { Value = time.GetUtcNow() });

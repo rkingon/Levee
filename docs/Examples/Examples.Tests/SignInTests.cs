@@ -59,6 +59,22 @@ public sealed class SignInTests(PipelineFixture pipeline)
     }
 
     [Fact]
+    public async Task A_sign_in_code_is_texted_by_sign_in_alone_to_the_number_it_was_asked_for()
+    {
+        pipeline.Texts.Answers(HttpStatusCode.Accepted);
+        var expires = DateTimeOffset.UtcNow.AddMinutes(10);
+        var key = $"sign-in:+15550100123:{expires.ToUnixTimeMilliseconds()}";
+
+        var sent = await Dispatcher.SendAsync(new SendSignInText("+15550100123", "123456", expires, key), SignIn, Ct);
+        var byPerson = await Dispatcher.SendAsync(new SendSignInText("+15550100123", "123456", expires, key), new Person($"ada-{Guid.NewGuid():N}"), Ct);
+
+        Assert.True(sent.IsSuccess, sent.Error?.Message);
+        var text = Assert.Single(pipeline.Texts.Sent, s => s.SendId == key);
+        Assert.Equal("+15550100123", JsonDocument.Parse(text.Body).RootElement.GetProperty("to").GetString());
+        Assert.Equal((ErrorKind.Forbidden, "access.denied"), (byPerson.Error!.Kind, byPerson.Error.Code));
+    }
+
+    [Fact]
     public async Task A_tenants_owner_configures_its_provider_which_sign_in_alone_reads_in_that_tenant_by_its_schemes_name()
     {
         var (ada, eve) = (new Person($"ada-{Guid.NewGuid():N}"), new Person($"eve-{Guid.NewGuid():N}"));

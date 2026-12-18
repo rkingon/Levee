@@ -14,7 +14,7 @@ namespace Levee.Identity;
 /// grants, and the clients the provider issues tokens to. Each is safe to run again. A Tool's alone (LEVEE018).
 /// </summary>
 [Brief("Signing people in, in production (a password, a passkey, an external login)",
-    Shape = "In the Tool, as the owner, every deploy: LeveeIdentitySetup.CheckUpgradeAsync(owner, ct) before any migration (the app's first); LeveeIdentitySetup.MigrateAsync(owner, ct); Grants(\"identity\") after LeveeSchema.Roles(app, jobs, \"identity\"); WebClientAsync (guests: true for a web that starts guests server-to-server), ScopedClientAsync, PlatformClientAsync or NativeClientAsync per client (guests attested by the Host's IGuestAttestation).",
+    Shape = "In the Tool, as the owner, every deploy: LeveeIdentitySetup.CheckUpgradeAsync(owner, ct) before any migration (the app's first); LeveeIdentitySetup.MigrateAsync(owner, ct); Grants(\"identity\") after LeveeSchema.Roles(app, jobs, \"identity\"); WebClientAsync (guests: true for a web that starts guests server-to-server; firstParty: true for the app's own web, which signs people in from its own pages), ScopedClientAsync, PlatformClientAsync or NativeClientAsync per client (guests attested by the Host's IGuestAttestation; a first-party native app's every step by its IFirstPartyAttestation).",
     Index = "`LeveeIdentitySetup` in the Tool",
     Doc = "docs/sign-in.md#You write")]
 public static class LeveeIdentitySetup
@@ -76,7 +76,18 @@ public static class LeveeIdentitySetup
     /// <paramref name="guests"/>, it may also start a visitor's guest server-to-server (<c>SignInAsGuestAsync</c>), counted by
     /// the visitor's address it asserts, and merge that guest into whoever signs in on its session. Made, or brought to these values.
     /// </summary>
-    public static Task WebClientAsync(NpgsqlDataSource owner, string clientId, string secret, Uri redirect, Uri signedOut, bool guests, CancellationToken ct)
+    public static Task WebClientAsync(NpgsqlDataSource owner, string clientId, string secret, Uri redirect, Uri signedOut, bool guests, CancellationToken ct) =>
+        WebClientAsync(owner, clientId, secret, redirect, signedOut, guests, firstParty: false, ct);
+
+    /// <summary>
+    /// A web, as the overload without <paramref name="firstParty"/> registers one; with <paramref name="firstParty"/>, the app's
+    /// own web, which may also sign people in from its own pages, server to server (<c>SendSignInCodeAsync</c>,
+    /// <c>VerifySignInCodeAsync</c>, <c>SignInWithProofAsync</c>): it sends a code to an address its visitor typed, checks
+    /// the code they typed back, and redeems that verification for their sign-in, never through the provider's pages. Only a client
+    /// registered so reaches those endpoints; a third party's never is. Made, or brought to these values.
+    /// </summary>
+    public static Task WebClientAsync(NpgsqlDataSource owner, string clientId, string secret, Uri redirect, Uri signedOut, bool guests, bool firstParty,
+        CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(redirect);
         ArgumentNullException.ThrowIfNull(signedOut);
@@ -91,6 +102,10 @@ public static class LeveeIdentitySetup
         if (guests)
         {
             client.Permissions.Add(Permissions.Prefixes.GrantType + IdentityEndpoints.GuestGrant);
+        }
+        if (firstParty)
+        {
+            client.Permissions.Add(Permissions.Prefixes.GrantType + FirstPartyClients.Grant);
         }
         client.Requirements.Add(Requirements.Features.ProofKeyForCodeExchange);
         return SaveAsync(owner, client, ct);
@@ -162,7 +177,17 @@ public static class LeveeIdentitySetup
     /// 8252). With <paramref name="guests"/>, it may start a guest at the token endpoint with no browser, and carry that guest
     /// into its sign-in. <paramref name="displayName"/> is what the provider's pages name it. Made, or brought to these values.
     /// </summary>
-    public static Task NativeClientAsync(NpgsqlDataSource owner, string clientId, string displayName, Uri redirect, bool guests, CancellationToken ct)
+    public static Task NativeClientAsync(NpgsqlDataSource owner, string clientId, string displayName, Uri redirect, bool guests, CancellationToken ct) =>
+        NativeClientAsync(owner, clientId, displayName, redirect, guests, firstParty: false, ct);
+
+    /// <summary>
+    /// A native app, as the overload without <paramref name="firstParty"/> registers one; with <paramref name="firstParty"/>, the
+    /// app's own, which may also sign a person in from its own screens with no browser: a code sent, checked and redeemed at the
+    /// challenge and token endpoints, each step attested by the Host's <c>IFirstPartyAttestation</c>, which a public client can't
+    /// go without. Made, or brought to these values.
+    /// </summary>
+    public static Task NativeClientAsync(NpgsqlDataSource owner, string clientId, string displayName, Uri redirect, bool guests, bool firstParty,
+        CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
         ArgumentException.ThrowIfNullOrWhiteSpace(displayName);
@@ -186,6 +211,10 @@ public static class LeveeIdentitySetup
         if (guests)
         {
             client.Permissions.Add(Permissions.Prefixes.GrantType + IdentityEndpoints.GuestGrant);
+        }
+        if (firstParty)
+        {
+            client.Permissions.Add(Permissions.Prefixes.GrantType + FirstPartyClients.Grant);
         }
         client.Requirements.Add(Requirements.Features.ProofKeyForCodeExchange);
         return SaveAsync(owner, client, ct);

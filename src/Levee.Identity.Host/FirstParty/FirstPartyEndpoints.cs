@@ -1,0 +1,181 @@
+using System.Globalization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
+using OpenIddict.Server;
+using static OpenIddict.Abstractions.OpenIddictConstants;
+
+namespace Levee.Identity;
+
+/// <summary>
+/// The challenge endpoint a first-party client's server reaches with no browser (after draft-ietf-oauth-first-party-apps'
+/// authorization challenge endpoint, adapted): <c>login_hint</c> sends a code to the address and answers the challenge's
+/// <c>auth_session</c>; <c>auth_session</c> and <c>code</c> check it and answer a verification of the address, signed for the
+/// client. Neither makes an account or signs anyone in: a verification is redeemed for that at the token endpoint
+/// (<see cref="FirstPartyClients.Grant"/>).
+/// </summary>
+internal static class FirstPartyEndpoints
+{
+    public static async Task<IResult> ChallengeAsync(HttpContext http, SignInMethods methods, FirstPartyClients clients, SignInChallengeStore challenges,
+        CodeDeliveries deliveries, AddressRoutes routes, Accounts accounts, UserManager<IdentityUser> users, LeveeIdentityOptions options,
+        IHostEnvironment environment, IOptionsMonitor<OpenIddictServerOptions> server)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        if (!methods.Codes)
+        {
+            return Results.NotFound();
+        }
+        if (!http.Request.IsHttps && !environment.IsDevelopment())
+        {
+            return FirstPartyClients.Answer(StatusCodes.Status400BadRequest, Errors.InvalidRequest, "This endpoint is reached over https.");
+        }
+        if (!http.Request.HasFormContentType)
+        {
+            return FirstPartyClients.Answer(StatusCodes.Status400BadRequest, Errors.InvalidRequest, "The request is a form post.");
+        }
+        var form = await http.Request.ReadFormAsync(http.RequestAborted);
+        if (form.Any(f => f.Value.Count > 1))
+        {
+            return FirstPartyClients.Answer(StatusCodes.Status400BadRequest, Errors.InvalidRequest, "Each parameter is sent once.");
+        }
+        var issuer = GuestMerges.Issuer(http, options);
+        var (client, secret, evidence) = (form[Parameters.ClientId].ToString(), form[Parameters.ClientSecret].ToString(), form[FirstPartyClients.Attestation].ToString());
+        if (form.ContainsKey("auth_session"))
+        {
+            return await VerifyAsync(http, form, issuer, client, secret, evidence, methods, clients, challenges, routes, accounts, users, server.CurrentValue);
+        }
+        if (form.ContainsKey(Parameters.LoginHint))
+        {
+            return await SendAsync(http, form, issuer, client, secret, evidence, methods, clients, challenges, deliveries, routes);
+        }
+        return FirstPartyClients.Answer(StatusCodes.Status400BadRequest, Errors.InvalidRequest, "The request names an address to send a code to (login_hint), or a challenge and its code (auth_session, code).");
+    }
+
+    private static async Task<IResult> SendAsync(HttpContext http, IFormCollection form, string issuer, string client, string secret, string evidence,
+        SignInMethods methods, FirstPartyClients clients, SignInChallengeStore challenges, CodeDeliveries deliveries, AddressRoutes routes)
+    {
+        var ct = http.RequestAborted;
+        var hint = form[Parameters.LoginHint].ToString();
+        var (asking, refused) = await clients.AuthenticateAsync(http, issuer, client, secret, evidence, FirstPartyStep.Send, hint);
+        if (asking is null)
+        {
+            return refused!;
+        }
+        if (Addresses.Classify(hint) is not var (channel, address) || (channel == CodeChannel.Email ? methods.Email : methods.Sms) is null)
+        {
+            return FirstPartyClients.Answer(StatusCodes.Status400BadRequest, Errors.InvalidRequest,
+                "login_hint is an email or a phone number (+ and 8 to 15 digits) of a kind the provider sends codes to.");
+        }
+        // The visitor's address a confidential web alone may name, as its guest grant does: anyone else is counted by its own.
+        var visitor = IdentityEndpoints.Canonical(http.Connection.RemoteIpAddress)?.ToString();
+        if (form[IdentityEndpoints.AddressParameter].ToString() is { Length: > 0 } asserted)
+        {
+            if (!asking.Confidential)
+            {
+                return FirstPartyClients.Answer(StatusCodes.Status400BadRequest, Errors.InvalidRequest, "Only a web's server names its visitor's address.");
+            }
+            if (!System.Net.IPAddress.TryParse(asserted, out var named) || asserted.Contains('/', StringComparison.Ordinal))
+            {
+                return FirstPartyClients.Answer(StatusCodes.Status400BadRequest, Errors.InvalidRequest, "The visitor's address isn't one IP address.");
+            }
+            visitor = IdentityEndpoints.Canonical(named)!.ToString();
+        }
+        switch (await routes.AskAsync(channel, address, ct))
+        {
+            case AddressRoute.To:
+                return RedirectToWeb();
+            case AddressRoute.Unavailable:
+                return Unavailable("Whether this address signs in here couldn't be read just now; try again.");
+        }
+        var (started, wait, code) = await challenges.StartAsync(asking.Client, visitor ?? "unknown", asking.Instance, channel, address,
+            methods.CodesPerClientPerHour, methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct);
+        if (started is null)
+        {
+            http.Response.Headers.RetryAfter = ((long)Math.Ceiling(wait.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
+            return FirstPartyClients.Answer(StatusCodes.Status429TooManyRequests, "slow_down", "Too many codes asked for from this address this hour; try again later.");
+        }
+        if (code is not null)
+        {
+            await deliveries.SendAsync(channel, code, ct);
+        }
+        return Results.Json(new Dictionary<string, object>
+        {
+            ["auth_session"] = started.Session,
+            ["expires_in"] = Seconds(started.Expires - challenges.Now),
+            ["levee_address"] = address,
+            ["levee_channel"] = Verifications.ChannelName(channel),
+            ["levee_codes_per_hour"] = methods.CodesPerAddressPerHour,
+        });
+    }
+
+    private static async Task<IResult> VerifyAsync(HttpContext http, IFormCollection form, string issuer, string client, string secret, string evidence,
+        SignInMethods methods, FirstPartyClients clients, SignInChallengeStore challenges, AddressRoutes routes, Accounts accounts, UserManager<IdentityUser> users,
+        OpenIddictServerOptions server)
+    {
+        var ct = http.RequestAborted;
+        var (session, code) = (form["auth_session"].ToString(), form["code"].ToString());
+        var (asking, refused) = await clients.AuthenticateAsync(http, issuer, client, secret, evidence, FirstPartyStep.Verify, FirstPartyClients.Digest(session), code);
+        if (asking is null)
+        {
+            return refused!;
+        }
+        if (!SignInChallengeStore.WellFormed(session) || await challenges.FindAsync(asking.Client, session, asking.Instance, ct) is not { } challenge
+            || (challenge.Channel == CodeChannel.Email ? methods.Email : methods.Sms) is null)
+        {
+            return FirstPartyClients.Answer(StatusCodes.Status400BadRequest, "invalid_session", "The challenge isn't one of this client's.");
+        }
+        if (code.Length is 0 or > 32)
+        {
+            return InvalidCode();
+        }
+        // A code sent before its address was routed proves nothing, and isn't spent; one the route can't be read for waits for it.
+        switch (await routes.AskAsync(challenge.Channel, challenge.Address, ct))
+        {
+            case AddressRoute.To:
+                return RedirectToWeb();
+            case AddressRoute.Unavailable:
+                return Unavailable("The code can't be checked just now; try it again in a minute.");
+        }
+        var verified = await challenges.VerifyAsync(challenge, code, ct);
+        switch (verified.Outcome)
+        {
+            case Verified.Yes:
+                return Results.Json(new Dictionary<string, object>
+                {
+                    ["verification"] = Verifications.Issue(server, issuer, asking.Client, challenge.Id, challenge.Channel, challenge.Address, verified.At, verified.Until),
+                    ["expires_in"] = Seconds(verified.Until - verified.At),
+                    ["levee_address"] = challenge.Address,
+                    ["levee_channel"] = Verifications.ChannelName(challenge.Channel),
+                    ["levee_verified_at"] = verified.At.ToUnixTimeSeconds(),
+                });
+            case Verified.Wrong:
+                // A wrong guess at a live code counts towards the lockout of the account holding the address as it was written, as the
+                // Code page counts one; nothing in the answer says whether one does.
+                if (verified.Counted && users.SupportsUserLockout && await accounts.HolderAsync(challenge.Channel, challenge.Address, ct) is { } holder
+                    && Accounts.HeldAs(holder, challenge.Channel, challenge.Address) && !await accounts.GuestAccountAsync(holder.Id, ct)
+                    && !await users.IsLockedOutAsync(holder))
+                {
+                    await users.AccessFailedAsync(holder);
+                }
+                return InvalidCode();
+            case Verified.Exhausted:
+                return FirstPartyClients.Answer(StatusCodes.Status429TooManyRequests, "too_many_attempts", "This code's tries are spent; send a new one.");
+            case Verified.Expired:
+                return FirstPartyClients.Answer(StatusCodes.Status400BadRequest, "expired_code", "No code is live for this challenge; send a new one.");
+            default:
+                return FirstPartyClients.Answer(StatusCodes.Status400BadRequest, "invalid_session", "The challenge isn't one of this client's.");
+        }
+    }
+
+    private static IResult InvalidCode() => FirstPartyClients.Answer(StatusCodes.Status400BadRequest, "invalid_code", "That isn't the code sent.");
+
+    /// <summary>The draft's answer for an address only the provider's pages sign in (routed to its external login).</summary>
+    public static IResult RedirectToWeb() =>
+        FirstPartyClients.Answer(StatusCodes.Status403Forbidden, "redirect_to_web", "This address signs in at the provider: send the browser there.");
+
+    private static IResult Unavailable(string description) =>
+        FirstPartyClients.Answer(StatusCodes.Status503ServiceUnavailable, Errors.TemporarilyUnavailable, description);
+
+    private static long Seconds(TimeSpan span) => Math.Max(0, (long)Math.Floor(span.TotalSeconds));
+}

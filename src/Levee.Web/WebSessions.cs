@@ -551,11 +551,12 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     /// For a write that signs a session out: the identity token of the ticket it clears, from the state it's made over, so a
     /// store over Levee.Identity ends that sign-in with the write.
     /// </param>
+    /// <param name="signedOut">The person asked to sign out (the web's own sign-out), told the provider with the write that ends it.</param>
     public Task<Updated> UpdateAsync(Credential credential, WebSessionRecord? read, Func<SessionState, SessionState?> change, CancellationToken ct,
-        Func<SessionState, string?>? ends = null) => UpdateAsync(credential.Key, read, change, ends, ct);
+        Func<SessionState, string?>? ends = null, bool signedOut = false) => UpdateAsync(credential.Key, read, change, ends, ct, signedOut);
 
     private async Task<Updated> UpdateAsync(string key, WebSessionRecord? read, Func<SessionState, SessionState?> change, Func<SessionState, string?>? ends,
-        CancellationToken ct)
+        CancellationToken ct, bool signedOut = false)
     {
         var write = NewId();
         var record = read;
@@ -590,7 +591,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             try
             {
                 kept = store is IdentitySessionStore identity && ends?.Invoke(state) is { } token
-                    ? await identity.WriteAsync(key, record.Version, written, token, ct)
+                    ? await identity.WriteAsync(key, record.Version, written, token, ct, signedOut)
                     : await store.WriteAsync(key, record.Version, written, ct);
             }
             catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -723,12 +724,14 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             Unavailable(Unopened());
             return false;
         }
+        var written = false;
         try
         {
             if (!await WriteNewAsync(http, credential, record, state, http.RequestAborted))
             {
                 return false;
             }
+            written = true;
             if (from.Selected is { } presented)
             {
                 var since = epoch ?? read?.Epoch;
@@ -791,6 +794,11 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
         catch (Exception e) when (e is not OperationCanceledException || !http.RequestAborted.IsCancellationRequested)
         {
             Unavailable(e);
+            // The new credential's record written, and what it moved on from unknown: it may be the browser's yet.
+            if (written)
+            {
+                http.Items[Uncertain] = true;
+            }
             return false;
         }
         if (from.Selected is { } earlier)
@@ -1278,7 +1286,8 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     /// read it, so its refresh token is the one to revoke. A test's self-contained session ends by its cookie's deletion, which
     /// can be no other session's.
     /// </summary>
-    public async Task<AuthenticationTicket?> EndAsync(HttpContext http, string reason, long? generation = null)
+    /// <param name="asked">The person asked for it (the web's own sign-out), never a front-channel end or a refused session.</param>
+    public async Task<AuthenticationTicket?> EndAsync(HttpContext http, string reason, long? generation = null, bool asked = false)
     {
         var session = await LoadAsync(http);
         if (reason == SignedOut)
@@ -1309,10 +1318,10 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
         {
             if (session.Selected is not { } presented)
             {
-                await EndUnpresentedAsync(http, now);
+                await EndUnpresentedAsync(http, now, asked);
                 return null;
             }
-            return await SignOutAsync(http, session, presented, now);
+            return await SignOutAsync(http, session, presented, now, asked);
         }
         if (session is not { Selected: { } credential, State: { Ticket: not null } read })
         {
@@ -1350,7 +1359,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     /// which a refresh may have replaced since the request read it, so its refresh token is the one to revoke; null where it
     /// cleared none.
     /// </summary>
-    private async Task<AuthenticationTicket?> SignOutAsync(HttpContext http, BrowserSession session, Credential credential, DateTimeOffset now)
+    private async Task<AuthenticationTicket?> SignOutAsync(HttpContext http, BrowserSession session, Credential credential, DateTimeOffset now, bool asked)
     {
         var ct = http.RequestAborted;
         var record = session.Record;
@@ -1379,7 +1388,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             }
             // Every successor the browser never had ended: this one is no longer moved on, a signed-out session the next sign-in
             // begins from as any, its merge reference dropped with the rest (an explicit end discards the guest it carried).
-            var freed = state.MovedTo is { Length: > 0 } && await EndSuccessorsAsync(http, credential, state, now);
+            var freed = state.MovedTo is { Length: > 0 } && await EndSuccessorsAsync(http, credential, state, now, asked);
             byte[]? cleared = null;
             var ended = await UpdateAsync(credential, record, s =>
             {
@@ -1401,7 +1410,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                     Unrevoked = TicketSerializer.Default.Deserialize(ticket)?.Properties.GetTokenValue("refresh_token") is { } refresh
                         ? Union(s.Unrevoked, [refresh]) : s.Unrevoked,
                 };
-            }, ct, IdentityTokenOf);
+            }, ct, IdentityTokenOf, asked);
             if (ended is { Written: true, Record: { } written, State: { } kept })
             {
                 Remember(http, credential, written, kept);
@@ -1424,7 +1433,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     /// is the browser's, and kept, and so is all after it), following only what took over from this origin. Ended over
     /// Levee.Identity, the provider's sign-in of each ends with the write.
     /// </summary>
-    private async Task<bool> EndSuccessorsAsync(HttpContext http, Credential origin, SessionState state, DateTimeOffset now)
+    private async Task<bool> EndSuccessorsAsync(HttpContext http, Credential origin, SessionState state, DateTimeOffset now, bool asked)
     {
         var to = state.MovedTo;
         for (var hops = 0; hops < 256 && to is { Length: > 0 }; hops++)
@@ -1440,7 +1449,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                     Unrevoked = TicketSerializer.Default.Deserialize(ticket)?.Properties.GetTokenValue("refresh_token") is { } refresh
                         ? Union(s.Unrevoked, [refresh]) : s.Unrevoked,
                 };
-            }, http.RequestAborted, IdentityTokenOf);
+            }, http.RequestAborted, IdentityTokenOf, asked);
             if (updated is { Record: not null, State: null })
             {
                 throw Unopened();
@@ -1700,7 +1709,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     /// being made makes nothing), and a sign-in begun under the claim's version writes nothing. Against the claim as it's
     /// written: one taken meanwhile (another tab's first form) is read again and ended as well.
     /// </summary>
-    private async Task EndUnpresentedAsync(HttpContext http, DateTimeOffset now)
+    private async Task EndUnpresentedAsync(HttpContext http, DateTimeOffset now, bool asked)
     {
         var browser = BrowserOf(http);
         if (browser.Length == 0)
@@ -1732,7 +1741,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                         Ticket = null, Ended = SignedOut, EndedAt = now, Epoch = NewId(), Refreshing = null, Reference = null, SignedOutGeneration = s.Generation,
                         Unrevoked = TicketSerializer.Default.Deserialize(ticket)?.Properties.GetTokenValue("refresh_token") is { } refresh
                             ? Union(s.Unrevoked, [refresh]) : s.Unrevoked,
-                    }, ct, IdentityTokenOf);
+                    }, ct, IdentityTokenOf, asked);
             }
             if (await store.WriteAsync(stored, slot.Version, slot with { Version = NewId() }, ct))
             {
@@ -1868,7 +1877,7 @@ internal sealed class NoSessionStoreException(string message) : InvalidOperation
 internal sealed class IdentitySessionStore(IOptionsMonitor<OpenIdConnectOptions> oidc, ILoggerFactory logs, IHostEnvironment environment) : IWebSessionStore
 {
     /// <summary>
-    /// None: over Levee.Identity a sign-out's write ends its sign-in there (<see cref="WriteAsync(string, string?, WebSessionRecord, string?, CancellationToken)"/>),
+    /// None: over Levee.Identity a sign-out's write ends its sign-in there (<see cref="WriteAsync(string, string?, WebSessionRecord, string?, CancellationToken, bool)"/>),
     /// so every token of it is refused whether or not its revocation is ever acknowledged.
     /// </summary>
     public Task<IReadOnlyList<string>> RevokingAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>([]);
@@ -1891,11 +1900,12 @@ internal sealed class IdentitySessionStore(IOptionsMonitor<OpenIdConnectOptions>
     /// sign-in <paramref name="ends"/> names (the identity token of the ticket the write clears) ended in the same transaction:
     /// every token of it refused from then, a rotation the web never received included, whether or not the browser comes back.
     /// </summary>
-    public async Task<bool> WriteAsync(string key, string? expected, WebSessionRecord record, string? ends, CancellationToken ct)
+    /// <param name="signedOut">The person asked to sign out: a first-party sign-in the write ends is recorded signed out with it.</param>
+    public async Task<bool> WriteAsync(string key, string? expected, WebSessionRecord record, string? ends, CancellationToken ct, bool signedOut = false)
     {
         var answer = await AskAsync("levee_web_session_write_endpoint", ct, ("key", key), ("expected", expected ?? ""), ("version", record.Version),
             ("state", Convert.ToBase64String(record.State.Span)), ("expires", record.Expires.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture)),
-            ("ends", ends ?? ""));
+            ("ends", ends ?? ""), ("signed_out", signedOut && ends is not null ? "1" : ""));
         return answer.TryGetProperty("written", out var written) && written.ValueKind == JsonValueKind.True;
     }
 

@@ -23,6 +23,7 @@ public sealed class AcmePaymentsTests : IAsyncDisposable
             ["Providers:Payments"] = "acme",
             ["Providers:Mail"] = "acme",
             ["AcmeMail:Key"] = "mail-key-1",
+            ["AcmeTexts:Key"] = "texts-key-1",
             ["AcmePay:Url"] = "https://pay.acme.test/",
             ["AcmePay:Key"] = "key-1",
             ["AcmePay:Calls:RetryDelay"] = "00:00:00",

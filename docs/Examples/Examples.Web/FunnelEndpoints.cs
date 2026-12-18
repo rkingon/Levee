@@ -28,6 +28,22 @@ internal static class FunnelEndpoints
         });
         // end-snippet
 
+        // begin-snippet: web-first-party-sign-in
+        // The funnel's own sign-in, server to server: the phone its page collected gets a code, and the code its page collected signs
+        // the person in (the account found or made, the guest's notes merged into it, the session written), never via the provider's pages.
+        // The code's page names its flow, so a second tab sending another code never answers for this one.
+        app.MapPost("/start/phone", async ([FromForm] string phone, HttpContext http, CancellationToken ct) =>
+            await http.SendSignInCodeAsync(phone, ct) switch
+            {
+                { IsSuccess: false } refused => LeveeResults.Failure(refused.Error!),
+                var sent => Results.LocalRedirect($"~/start/code?flow={Uri.EscapeDataString(sent.Value.Flow)}"),
+            });
+        app.MapPost("/start/code", async ([FromForm] string code, [FromForm] string? flow, HttpContext http, CancellationToken ct) =>
+            await http.SignInWithCodeAsync(code, flow, ct) is { IsSuccess: false } refused
+                ? LeveeResults.Failure(refused.Error!)
+                : Results.LocalRedirect("~/welcome"));
+        // end-snippet
+
         // begin-snippet: web-sign-out-landing
         // Where the sign-in lands: the app's own rule, checked once the person signed in, never in the sign-in decision. Someone in
         // no tenant isn't signed in here: signed out, the provider's session with the web's, and sent on.

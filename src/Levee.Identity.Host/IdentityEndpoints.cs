@@ -23,7 +23,7 @@ namespace Levee.Identity;
 /// issuing Levee's claims (<see cref="LeveeClaims"/>) and nothing of the app's, so the generated mapping reads every token
 /// the same way.
 /// </summary>
-public static class IdentityEndpoints
+public static partial class IdentityEndpoints
 {
     /// <summary>The token endpoint's grant that starts a native app's guest, with no browser (an extension grant, RFC 6749 §4.5).</summary>
     internal const string GuestGrant = "urn:levee:params:oauth:grant-type:guest";
@@ -74,6 +74,7 @@ public static class IdentityEndpoints
         endpoints.MapPost(paths.Token, (Delegate)TokenAsync).WithMetadata(IdentityPathChecks.Endpoint(nameof(paths.Token)));
         endpoints.MapPost(paths.GuestMerge, (Delegate)GuestMerges.MergeAsync).WithMetadata(IdentityPathChecks.Endpoint(nameof(paths.GuestMerge)));
         endpoints.MapPost(paths.GuestEnd, (Delegate)GuestMerges.EndAsync).WithMetadata(IdentityPathChecks.Endpoint(nameof(paths.GuestEnd)));
+        endpoints.MapPost(paths.Challenge, (Delegate)FirstPartyEndpoints.ChallengeAsync).WithMetadata(IdentityPathChecks.Endpoint(nameof(paths.Challenge)));
         endpoints.MapPost(paths.WebSession, (Delegate)WebSessions.ReadAsync).WithMetadata(IdentityPathChecks.Endpoint(nameof(paths.WebSession)));
         endpoints.MapPost(paths.WebSessionWrite, (Delegate)WebSessions.WriteAsync).WithMetadata(IdentityPathChecks.Endpoint(nameof(paths.WebSessionWrite)));
         endpoints.MapMethods(paths.EndSession, ["GET", "POST"], (Delegate)EndSessionAsync).WithMetadata(IdentityPathChecks.Endpoint(nameof(paths.EndSession)));
@@ -282,6 +283,10 @@ public static class IdentityEndpoints
                 && await applications.HasClientTypeAsync(guestApplication, ClientTypes.Confidential, http.RequestAborted);
             return await GuestGrantAsync(http, users, guests, decisions, options, identity.Value, request, web);
         }
+        if (request.GrantType == FirstPartyClients.Grant && options.SignIn.Codes)
+        {
+            return await VerifiedGrantAsync(http, users, signIn, decisions, options, identity.Value, request);
+        }
         if (request.IsAuthorizationCodeGrantType() || request.IsRefreshTokenGrantType() || request.IsDeviceCodeGrantType())
         {
             // The code or refresh token's own claims, as the server validated them, never as the app's claims transformation makes
@@ -352,7 +357,9 @@ public static class IdentityEndpoints
             // Signed in for its authorization request is its code's alone: a refresh token is no new sign-in.
             var proof = Proof.Of(issued, guest) with { Here = request.IsAuthorizationCodeGrantType() && issued.GetClaim(LoginProofs.Claim) == "1" };
             var client = request.ClientId ?? issued.GetPresenters().FirstOrDefault() ?? "";
-            var decided = await decisions.DecideAsync(proof.Attempt(subject, client), http.RequestAborted);
+            // A first-party sign-in stays one, its client's, through every refresh: what the web ends server-to-server.
+            var firstParty = issued.GetClaim(LeveeClaims.FirstParty) is { Length: > 0 } madeBy && madeBy == client ? madeBy : null;
+            var decided = await decisions.DecideAsync(proof.Attempt(subject, client) with { FirstParty = firstParty is not null }, http.RequestAborted);
             if (decided.Unanswered)
             {
                 return Refused(Errors.TemporarilyUnavailable, "Whether this sign-in still holds couldn't be decided just now; try again.");
@@ -363,7 +370,7 @@ public static class IdentityEndpoints
                 return await EndedAsync(accounts, guests, authorizations, tokens, http.RequestServices.GetRequiredService<StaffConnectionEnds>(), issued, http.RequestAborted);
             }
             // The grant it was admitted by, held above: one a fresh match would pick now isn't the one a revocation of its own ends.
-            return await CallerAsync(users, identity.Value, options, user, kind.Value, proof, issued.GetScopes(), StaffUnit.HeldBy(issued));
+            return await CallerAsync(users, identity.Value, options, user, kind.Value, proof, issued.GetScopes(), StaffUnit.HeldBy(issued), firstParty: firstParty);
         }
         return Refused(Errors.UnsupportedGrantType, "The grant type isn't one this server issues tokens for.");
     }
@@ -477,8 +484,8 @@ public static class IdentityEndpoints
         || await authorizations.FindByIdAsync(authorization, ct) is { } found && await authorizations.HasStatusAsync(found, Statuses.Valid, ct);
 
     private static async Task<IResult> CallerAsync(UserManager<IdentityUser> users, IdentityOptions identity, LeveeIdentityOptions options, IdentityUser user,
-        Caller kind, Proof proof, IEnumerable<string> scopes, Guid? staff = null, string? web = null) =>
-        Results.SignIn(await PrincipalAsync(users, identity, user, scopes, kind, proof, kind == Caller.Guest ? options.SignIn.GuestLifetime : null, staff, web),
+        Caller kind, Proof proof, IEnumerable<string> scopes, Guid? staff = null, string? web = null, string? firstParty = null) =>
+        Results.SignIn(await PrincipalAsync(users, identity, user, scopes, kind, proof, kind == Caller.Guest ? options.SignIn.GuestLifetime : null, staff, web, firstParty),
             authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
 
     /// <summary>
@@ -487,7 +494,7 @@ public static class IdentityEndpoints
     /// partition, its subject.
     /// </summary>
     internal static async Task<ClaimsPrincipal> PrincipalAsync(UserManager<IdentityUser> users, IdentityOptions identity, IdentityUser user,
-        IEnumerable<string> scopes, Caller kind, Proof proof, TimeSpan? guestLifetime, Guid? staff = null, string? web = null)
+        IEnumerable<string> scopes, Caller kind, Proof proof, TimeSpan? guestLifetime, Guid? staff = null, string? web = null, string? firstParty = null)
     {
         var subject = await users.GetUserIdAsync(user);
         var claims = new ClaimsIdentity(TokenValidationParameters.DefaultAuthenticationType, Claims.Name, Claims.Role)
@@ -515,6 +522,10 @@ public static class IdentityEndpoints
         {
             claims.SetClaim(LeveeClaims.WebGuest, web);
         }
+        if (firstParty is not null)
+        {
+            claims.SetClaim(LeveeClaims.FirstParty, firstParty);
+        }
         if (guestLifetime is { } lifetime)
         {
             // Its own partition, its subject: the generated mapping honors no other.
@@ -534,8 +545,8 @@ public static class IdentityEndpoints
             Claims.Subject or LeveeClaims.Caller or LeveeClaims.SessionId or Claims.AuthenticationTime => [Destinations.AccessToken, Destinations.IdentityToken],
             // A guest's merge asks it of the person's token: signed in for the authorization it came from.
             LoginProofs.Claim => [Destinations.AccessToken],
-            // The web reads it as it keeps its guest, and nothing else does.
-            LeveeClaims.WebGuest => [Destinations.IdentityToken],
+            // The web reads it as it keeps its guest, and nothing else does; and, for a first-party sign-in, as it ends its session.
+            LeveeClaims.WebGuest or LeveeClaims.FirstParty => [Destinations.IdentityToken],
             // Read by the Host as each staff token is used; never told at introspection.
             LeveeClaims.Scope or StaffUnit.Claim => [Destinations.AccessToken],
             // How the sign-in was proved stays in the code and the refresh token, for the app's decision at every issuance.

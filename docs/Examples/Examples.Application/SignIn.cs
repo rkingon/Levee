@@ -4,6 +4,20 @@ using Levee;
 
 namespace Examples.Application;
 
+/// <summary>A text message to a phone number: a sign-in's code.</summary>
+[Port]
+public interface ITexter
+{
+    /// <param name="key">What the vendor answers once: a repeat with the same key sends nothing again.</param>
+    Task<Result<Unit>> SendAsync(string phone, string text, [SendId] string key, CancellationToken ct);
+}
+
+internal sealed class SendSignInTextHandler(ITexter texter) : IOperationHandler<SendSignInText, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(SendSignInText operation, OperationContext context, CancellationToken ct) =>
+        texter.SendAsync(operation.To, $"Your code is {operation.Code}. It works once, for ten minutes.", operation.SendId, ct);
+}
+
 // begin-snippet: sign-in-handlers
 internal sealed class SendSignInEmailHandler(IMailer mailer) : IOperationHandler<SendSignInEmail, Unit>
 {

@@ -54,7 +54,7 @@ public sealed class LeveeSignInOptions
 /// Host's <c>LeveeSignIn</c>, which makes the caller from that token, is generated in <c>Levee.Generated</c>.
 /// </summary>
 [Brief("Signing people in, in production (a password, a passkey, an external login)",
-    Shape = "builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration) (Identity:Authority, ClientId, ClientSecret), app.MapLeveeSignIn() with the web's own pages, AddLeveeWeb(o => { o.Pages.SignOut<YourSignOutPage>(); o.Pages.SignInFailed<YourSignInFailedPage>(); o.Pages.SessionUnavailable<YourSessionUnavailablePage>(); }), each page @inherits LeveePage<SignOutState> (its form <PostForm To=\"@State.SignOut\">) in the web's own layout, at /sign-in, /sign-out, /sign-in/continue and /guest unless o.Paths moves them; User.LeveeCaller(): Guest, Person or Staff; a visitor's guest made on its first write, await HttpContext.SignInAsGuestAsync(ct), from a form carrying <GuestKey />; an endpoint signing its caller out returns LeveeSignIn.SignOut(returnUrl); a test signs in with LeveeWebSession.CookieAsync.",
+    Shape = "builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration) (Identity:Authority, ClientId, ClientSecret), app.MapLeveeSignIn() with the web's own pages, AddLeveeWeb(o => { o.Pages.SignOut<YourSignOutPage>(); o.Pages.SignInFailed<YourSignInFailedPage>(); o.Pages.SessionUnavailable<YourSessionUnavailablePage>(); }), each page @inherits LeveePage<SignOutState> (its form <PostForm To=\"@State.SignOut\">) in the web's own layout, at /sign-in, /sign-out, /sign-in/continue and /guest unless o.Paths moves them; User.LeveeCaller(): Guest, Person or Staff; a visitor's guest made on its first write, await HttpContext.SignInAsGuestAsync(ct), from a form carrying <GuestKey />; a person signed in from the web's own pages, its client registered firstParty: true, await http.SendSignInCodeAsync(address, ct), then await http.SignInWithCodeAsync(code, ct: ct) (or VerifySignInCodeAsync for an AddressProof alone, then SignInWithProofAsync(proof, ct)), each a Result; an endpoint signing its caller out returns LeveeSignIn.SignOut(returnUrl); a test signs in with LeveeWebSession.CookieAsync.",
     Index = "`AddLeveeSignIn`, `MapLeveeSignIn` in a web",
     Doc = "docs/web.md#In production")]
 public static partial class LeveeSignIn
@@ -427,15 +427,19 @@ public static partial class LeveeSignIn
         }
         var held = session.Ticket;
         var guest = held is { Principal: var principal } && GuestMerge.IsGuest(principal);
-        // Over Levee.Identity's store the end's own write ends the guest's sign-in there; over another store it's asked first.
-        if (guest && !sessions.EndsWithWrite && !await GuestMerge.EndAsync(http, held!, Log(http)))
+        // A person the web's first-party sign-in signed in has no session in the browser at the provider either: theirs ends
+        // server-to-server, recorded as the sign-out they asked for.
+        var madeHere = held?.Principal.FindFirst(LeveeClaims.FirstParty)?.Value is { Length: > 0 };
+        // Over Levee.Identity's store the end's own write ends the sign-in there; over another store it's asked first.
+        if ((guest || madeHere) && !sessions.EndsWithWrite && !await GuestMerge.EndAsync(http, held!, Log(http)))
         {
             return new UnavailableResult();
         }
+        FirstPartyFlow.EndAll(http);
         AuthenticationTicket? cleared;
         try
         {
-            cleared = await sessions.EndAsync(http, WebSessions.SignedOut);
+            cleared = await sessions.EndAsync(http, WebSessions.SignedOut, asked: true);
         }
         catch (Exception e)
         {
@@ -459,7 +463,7 @@ public static partial class LeveeSignIn
         }
         // A guest holds no sign-in in the browser at the provider (none is written for one), so its sign-out never asks the
         // provider's own: a person signed in there since is left signed in, and asked nothing.
-        var local = held is not null ? !ended || guest : !noOneAtProvider;
+        var local = held is not null ? !ended || guest || madeHere : !noOneAtProvider;
         return local
             ? Results.LocalRedirect(back)
             : Results.SignOut(new AuthenticationProperties { RedirectUri = back }, [OpenIdConnectDefaults.AuthenticationScheme]);

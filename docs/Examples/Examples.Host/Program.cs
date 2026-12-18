@@ -39,6 +39,7 @@ builder.AddLeveeHost(host => host.Identity(o => o.TakeNamedConnectors(builder).S
         .Passkeys()
         // The vendor's key is made here, where a code is sent: its address and expiry, never the code.
         .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
+        .SmsCodes(code => new SendSignInText(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
         .Guests(guest => new KeepGuestWork(guest.Partition, guest.Member))
         .Decides(attempt => new DecideSignIn(attempt.Subject, attempt.Client, attempt.Guest, attempt.ThirdParty, attempt.Staff,
             Belongs: attempt.Memberships.Count > 0 || attempt.Invitations.Count > 0))

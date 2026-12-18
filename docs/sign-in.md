@@ -44,6 +44,7 @@ builder.AddLeveeHost(host => host.Identity(o => o.TakeNamedConnectors(builder).S
         .Passkeys()
         // The vendor's key is made here, where a code is sent: its address and expiry, never the code.
         .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
+        .SmsCodes(code => new SendSignInText(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
         .Guests(guest => new KeepGuestWork(guest.Partition, guest.Member))
         .Decides(attempt => new DecideSignIn(attempt.Subject, attempt.Client, attempt.Guest, attempt.ThirdParty, attempt.Staff,
             Belongs: attempt.Memberships.Count > 0 || attempt.Invitations.Count > 0))
@@ -189,7 +190,8 @@ each made as [the Tool, whole](postgres.md#the-tool-whole) shows, `LeveeIdentity
 ```csharp
 // Sign-in's store, every deploy, after Levee's grants: Identity's and OpenIddict's tables as this Levee release ships them,
 // the identity role's grants (that schema, and nothing of the app's), the web the provider signs people in for (its
-// funnel's /try starts a guest), and the platform's back office, limited to the access words it's registered for (PlatformAccess).
+// funnel's /try starts a guest, and its /start signs people in from its own pages), and the platform's back office,
+// limited to the access words it's registered for (PlatformAccess).
 await LeveeIdentitySetup.MigrateAsync(owner, ct);
 await using (var identityGrants = new NpgsqlCommand(LeveeIdentitySetup.Grants(identity), connection))
 {
@@ -197,7 +199,7 @@ await using (var identityGrants = new NpgsqlCommand(LeveeIdentitySetup.Grants(id
 }
 if (web is not null)
 {
-    await LeveeIdentitySetup.WebClientAsync(owner, web.ClientId, web.Secret, web.Redirect, web.SignedOut, guests: true, ct);
+    await LeveeIdentitySetup.WebClientAsync(owner, web.ClientId, web.Secret, web.Redirect, web.SignedOut, guests: true, firstParty: true, ct);
 }
 if (platform is not null)
 {
@@ -1207,6 +1209,91 @@ partition but its own and every scope at once (`scope.guest`), the jobs and proc
 only at the end of its web's sign-in, by the app's operation, sent once in one transaction, its outcome the claim it commits; and
 the start refuses that operation declared with an external effect. **You decide:** the operation `Guests(...)` names and what it grants, the one action on which a web makes a
 guest, and whether a guest's partition is kept or swept.
+
+## First-party sign-in, server to server
+
+The app's own web or native app signs a person in from its own pages, a funnel's step or its in-app assistant, with no page
+of the provider's: it collects an address, has a code sent, takes the code back, and has the person signed in, a new
+account or the one holding the address, the browser's guest merged into them. The Tool registers it first-party, and only
+a client registered so reaches any step; a third party's client, an MCP connector, never is:
+
+<!-- snippet: tool-web-first-party -->
+```csharp
+// The app's own web, which also signs people in from its own pages, server to server: a code sent to the address its page
+// collected, checked, and redeemed for the person's session. A third party's client is never registered so.
+await LeveeIdentitySetup.WebClientAsync(owner, "notes-web", "<from the deployment's secrets>", new Uri("https://notes.example.com/signin-oidc"),
+    new Uri("https://notes.example.com/signout-callback-oidc"), guests: true, firstParty: true, ct);
+```
+<!-- end-snippet -->
+
+Three steps, each callable alone, each authenticated against the client's registration as it is now (never a cache), so a
+Tool's change holds on every replica at once:
+
+1. **Send.** `POST connect/challenge` with the client's credentials and `login_hint` (an email, or a phone number in
+   international form, of a kind the Host sends codes to), a web naming its visitor's address (`levee_address`) as its guest
+   grant does: the code goes under the provider's caps, and the client is answered `auth_session`, `expires_in`,
+   `levee_address` (as sign-in keeps it), `levee_channel` and `levee_codes_per_hour`, the same whether the address has an
+   account, had its hour's codes, or the send failed. A visitor's address that asked for its hour's challenges at the client
+   (`CodesPerClientPerHour`) is answered 429 `slow_down`, with its wait: its own rate, never the address's.
+2. **Verify.** `POST connect/challenge` with `auth_session` and `code`: the code checked within the challenge's own five
+   tries, and spent in the transaction that marks the challenge verified. A wrong one is `invalid_code`, the sixth try
+   `too_many_attempts`, a challenge past its time or verified already `expired_code`, a session that isn't this client's
+   `invalid_session`; a challenge whose code a cap held back, or a newer send superseded, answers as one whose code is live.
+   A wrong guess at a live code counts towards the lockout of the account holding the address, as the Code page's does.
+   Verified, the client is answered `verification`, signed by the provider for it (`typ: levee-verification+jwt`, the
+   address in `levee_address`), and nothing else: no account is read or made, no one is signed in. A web verifies a phone
+   in onboarding, or before a credit pull, with no account ever existing; it leaves the challenge's row (swept a day past its
+   deadlines), the spent code (swept within the hour) and the send's audit.
+3. **Sign in.** The token endpoint, `grant_type=urn:levee:params:oauth:grant-type:verification`, with
+   `levee_verification_token` and `levee_session_token` (the `auth_session`; named so OpenIddict's log redacts them): the
+   verification redeemed once, by its client, under the challenge it was verified in, within ten minutes of the
+   verification. Only this step finds the account holding the address or makes it (confirmed, as a code's sign-in on the
+   provider's pages makes one), refuses a guest's account, one holding the address spelled otherwise, one locked out or
+   unable to sign in (`access_denied`), asks the app's decision (`Decides`, its `SignInAttempt.FirstParty` true, and again at
+   every refresh), and issues the person's tokens: signed in for this very challenge (`levee_login_here`, which a guest's
+   merge asks of the person's token, `auth_time` the verification's), a session (`sid`) of its own, and
+   `levee_first_party` naming the client in the identity token through every refresh. Staff grants, verified addresses,
+   invitations and the sweep hold as for any sign-in.
+
+An address an external login holds (`RoutesAddresses`) is answered `redirect_to_web` at the send and the verification (403)
+and `invalid_grant` with `levee_reason=redirect_to_web` at the grant, nothing spent: the browser goes to the web's
+sign-in. Passkeys and external logins are the provider's pages, as they always were. A lost answer is a new send: the
+send's (nothing to redeem), the verification's (its code spent), the grant's (its verification spent); a guest's move a
+grant's sign-in began settles on the next sign-in by its kept transfer.
+
+The web's side is Levee.Web's `SendSignInCodeAsync`, `VerifySignInCodeAsync` and `SignInWithProofAsync`, each a `Result`
+([Webs](web.md#in-production)): it keeps the flow in a cookie of its own per flow, with the session the browser had as the
+code was sent, so a proof is redeemed only in the browser that verified it and only while that session holds
+(`sign_in.session_changed` otherwise, nothing redeemed), and signing in merges the browser's guest through
+`connect/guest/merge` as the sign-in callback does, then writes the web's session. Its sign-out ends a first-party session
+server-to-server, over Levee.Identity's store in the very write that clears it, recorded as the sign-out the person asked
+for (the app's `SignsOut` told, by the sweep if not at once), and the browser goes straight back: it has no session at the
+provider. Over a store of the web's own, the provider's end (`connect/guest/end`, which ends a first-party session too) is
+asked first.
+
+A native app is a public client: every step carries `levee_attestation` (`levee_attestation_token` at the grant), which the
+Host's `IFirstPartyAttestation` judges against the digest of that very request (`FirstPartyAttempt.Request`: the issuer,
+the step, the client and the step's inputs), answering the app instance it attests; a challenge sent for one instance is
+verified and redeemed only by it. A public client is refused every step while no attestation is registered. Its sign-out
+revokes its refresh token, which ends the session.
+
+<!-- snippet: tool-native-first-party -->
+```csharp
+// The app's own native app, signing in from its own screens with no browser: each step attested by the Host's IFirstPartyAttestation.
+await LeveeIdentitySetup.NativeClientAsync(owner, "notes-app", "Notes", new Uri("com.example.notes:/signed-in"), guests: true, firstParty: true, ct);
+```
+<!-- end-snippet -->
+
+**What it costs.** Phishing resistance rests on the first-party check and on the app's own pages: registration keeps
+third parties from using the endpoints, but no registration stops a fraudulent page from collecting a code a person types,
+which no human-entered code resists; passkeys, at the provider, remain the phishing-resistant way in
+([the decision](decisions/a-first-party-web-signs-a-person-in-server-to-server.md)).
+
+**Held:** only a client registered first-party (the verification grant's permission, no property of Levee's own) reaches
+a step, authenticated against its row as it is now, a public one only as its attested instance; a verification is redeemed
+once, by its client, under its challenge, within its lifetime, the database's single update deciding; verifying makes no
+account. **You decide:** which client is first-party, and, for a native app, the attestation (`IFirstPartyAttestation`) and
+its refusal of replayed evidence.
 
 ## Staff, and who signs into which web
 

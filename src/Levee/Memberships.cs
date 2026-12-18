@@ -279,6 +279,12 @@ public static class LeveeClaims
     /// </summary>
     internal const string WebGuest = "levee_web_guest";
 
+    /// <summary>
+    /// A person's or staff's identity token, naming the first-party client whose server signed them in with a verified address
+    /// (no browser at the provider): carried through every refresh, so the web ends that session server-to-server.
+    /// </summary>
+    internal const string FirstParty = "levee_first_party";
+
     /// <summary><see cref="Levee.Caller"/> as the claim writes it.</summary>
     public static string Of(Caller caller) => caller switch
     {

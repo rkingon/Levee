@@ -190,6 +190,12 @@ before the Host's authentication service, claims transformation or decorators se
   still the account's, the account able to sign in), so a validation event that checks nothing opens them to no ended
   or stale sign-in.
 - **Staff:** claims alone never make staff, nor a staff delegate.
+- **A first-party sign-in:** only a client the owner's Tool registered first-party sends a code, checks it or redeems its
+  verification, authenticated at every step against its registration as it is now (a web by its secret, a native app by
+  the Host's attestation of that very request and instance); a verification is redeemed once, by its client, under the
+  challenge it was verified in, within ten minutes, and only that redemption signs anyone in. What it can't defend: a
+  person typing a code into a page that isn't the app's. A code a person reads and types is never phishing-resistant;
+  passkeys at the provider are ([the decision](decisions/a-first-party-web-signs-a-person-in-server-to-server.md)).
 - **What Levee can't see:** an authentication service or policy evaluator registered after Levee's refuses the Host's
   start, and where Levee.Identity is composed, an antiforgery data provider.
 

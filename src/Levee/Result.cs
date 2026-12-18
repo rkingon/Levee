@@ -473,6 +473,77 @@ public static class LeveeErrors
     public const string GuestKeyMissing = "guest.key_missing";
 
     /// <summary>
+    /// The address a first-party sign-in is asked to send a code to is neither an email nor a phone number (<c>+</c> and 8 to 15
+    /// digits), or its kind of code isn't one the provider sends: nothing was sent.
+    /// </summary>
+    [LeveeCode(ErrorKind.Validation, Web = true)]
+    public const string SignInAddressInvalid = "sign_in.address_invalid";
+
+    /// <summary>
+    /// The address signs in at the provider (routed to an external login): send the browser to the web's sign-in, which goes
+    /// there. Nothing was sent or spent.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden, Web = true)]
+    public const string SignInElsewhere = "sign_in.elsewhere";
+
+    /// <summary>The code isn't the one sent: try it again (a few tries a code), or send a new one.</summary>
+    [LeveeCode(ErrorKind.Validation, Web = true)]
+    public const string SignInCodeWrong = "sign_in.code_wrong";
+
+    /// <summary>
+    /// No code is live for this browser's challenge: it expired, was used, a newer one replaced it, or none was asked for in this
+    /// browser. Send a new one.
+    /// </summary>
+    [LeveeCode(ErrorKind.Validation, Web = true)]
+    public const string SignInCodeExpired = "sign_in.code_expired";
+
+    /// <summary>
+    /// Too many tries: the code's tries are spent (send a new one), or the visitor's address asked for its hour's challenges (try
+    /// again after <see cref="Error.RetryAfter"/>). 429 over HTTP: the visitor's own rate.
+    /// </summary>
+    [LeveeCode(ErrorKind.Unavailable, Web = true, Status = 429)]
+    public const string SignInTooMany = "sign_in.too_many";
+
+    /// <summary>
+    /// The verification is spent, expired, another browser's or another client's: verify the address again. Nothing was signed in.
+    /// </summary>
+    [LeveeCode(ErrorKind.Validation, Web = true)]
+    public const string SignInVerificationInvalid = "sign_in.verification_invalid";
+
+    /// <summary>
+    /// The provider refused the sign-in: the app's sign-in decision said no, the account can't sign in (locked out, or the
+    /// address isn't one it signs in by), or the web isn't a first-party client. Nothing changed for the browser.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden, Web = true)]
+    public const string SignInRefused = "sign_in.refused";
+
+    /// <summary>Someone is signed in on this browser already: sign them out first. Nothing was redeemed.</summary>
+    [LeveeCode(ErrorKind.Conflict, Web = true)]
+    public const string SignInSignedIn = "sign_in.signed_in";
+
+    /// <summary>
+    /// The browser's session changed since its code was sent (signed out, or another guest or person since): nothing was
+    /// redeemed. Send a new code from where the browser is now.
+    /// </summary>
+    [LeveeCode(ErrorKind.Conflict, Web = true)]
+    public const string SignInSessionChanged = "sign_in.session_changed";
+
+    /// <summary>
+    /// The browser's guest went to the person an earlier sign-in on this browser proved: sign in as them, or sign out. No one
+    /// was signed in over it.
+    /// </summary>
+    [LeveeCode(ErrorKind.Conflict, Web = true)]
+    public const string SignInGuestMoved = "sign_in.guest_moved";
+
+    /// <summary>The app's <c>Guests(...)</c> operation refused to move the guest's work to the person: no one was signed in, and the guest is kept.</summary>
+    [LeveeCode(ErrorKind.Forbidden, Web = true)]
+    public const string SignInGuestRefused = "sign_in.guest_refused";
+
+    /// <summary>The provider couldn't be asked, or couldn't answer just now (its decision unanswered, a guest's move unsettled): try again.</summary>
+    [LeveeCode(ErrorKind.Unavailable, Web = true)]
+    public const string SignInUnavailable = "sign_in.unavailable";
+
+    /// <summary>
     /// The session's token expired and the provider couldn't refresh it just now (out of reach, failing, or a guest's merge
     /// undecided): the session is kept until its own end, and the next request asks again.
     /// </summary>

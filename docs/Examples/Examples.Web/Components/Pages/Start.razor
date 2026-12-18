@@ -1,0 +1,13 @@
+@* The funnel's own sign-in: its own page collects the phone, and its server asks for the code. No page of the provider's. *@
+@using Microsoft.AspNetCore.Components.Forms
+@page "/start"
+
+<main class="mx-auto flex max-w-md flex-col gap-4 p-4">
+    <h1 class="font-heading text-2xl font-semibold">Keep your notes</h1>
+    <form method="post" action="start/phone" class="flex flex-col gap-2">
+        <AntiforgeryToken />
+        <label for="phone" class="text-sm font-medium">Your mobile number</label>
+        <input id="phone" name="phone" type="tel" autocomplete="tel" class="rounded-control border border-input bg-background p-2" />
+        <button type="submit" class="rounded-control bg-primary p-2 text-primary-foreground">Text me a code</button>
+    </form>
+</main>

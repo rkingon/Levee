@@ -2,6 +2,12 @@ using Levee;
 
 namespace Examples.Contracts;
 
+// A sign-in code's text, as its email is sent.
+[Operation("sign_in.send_text_code", "sign-in", Summary = "Texts a one-time sign-in code.", Internal = true, Unscoped = true,
+    Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record SendSignInText([property: Personal] string To, [property: Secret] string Code, DateTimeOffset Expires, [property: Personal] string SendId)
+    : IOperation<Unit>;
+
 // begin-snippet: sign-in-operations
 // A sign-in code's delivery: the app's own, sent by Levee as the system: the address personal, the code a secret the
 // audit never keeps, the send id made where sign-in composes.

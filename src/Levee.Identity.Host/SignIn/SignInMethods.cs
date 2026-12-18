@@ -423,6 +423,12 @@ public sealed record SignInAttempt(string Subject, string Client, string Method,
     /// <see cref="SignInAs.Person"/>, since a delegate holds no more than its member's memberships.
     /// </summary>
     public bool ThirdParty { get; init; }
+
+    /// <summary>
+    /// Signed in by the first-party client's own server with an address it verified (<c>SignInWithProofAsync</c>), not on
+    /// the provider's pages: asked so at that sign-in and at every refresh of its session.
+    /// </summary>
+    public bool FirstParty { get; init; }
 }
 
 /// <summary>
