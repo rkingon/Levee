@@ -1389,22 +1389,10 @@ The Host adds the external sign-in scheme … and the Host's sign-in declares no
 The Host's sign-in declares a password's second factor and no code to send for it. Fix: declare the code it sends, o.SignIn.Passwords(secondFactor: true).EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).
 ```
 
-### Staff access later
-
-```text wrap
-A resource offers staff access words (.LeveeStaffAccess), and staff connections through third-party clients arrive in 0.18.1: 0.18.0 issues no staff delegate. Fix: take .LeveeStaffAccess off the resource, and keep staff on their own sign-in at the Host, where Levee's administration is theirs.
-```
-
 ### Staff access unmarked
 
 ```text wrap
 … offers staff access words (.LeveeStaffAccess) and isn't a resource, so no client could be issued a token for it. Fix: mark it a resource first, .LeveeResource("<YourName>", "<your.access>").LeveeStaffAccess("<your.staff.access>").
-```
-
-### Staff connections later
-
-```text wrap
-The Host's sign-in takes clients the platform's staff connect (t.Staff()), and staff connections through third-party clients arrive in 0.18.1: 0.18.0 issues no staff delegate. Fix: take t.Staff() out of the Host's third-party clients, and keep staff on their own sign-in at the Host, where Levee's administration is theirs.
 ```
 
 ### Staff ungranted

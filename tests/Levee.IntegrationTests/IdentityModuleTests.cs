@@ -78,20 +78,20 @@ public sealed class IdentityModuleTests : IDisposable
     }
 
     /// <summary>
-    /// Staff connecting clients of their own arrives in 0.18.1: the Host composing either half of it doesn't start,
-    /// told what to take out; a Host taking members' clients and marking its resources starts as before.
+    /// Staff connecting clients of their own, through the public switches an app writes: the Host's sign-in takes their
+    /// connections, with the terms it's given, and a resource marks the words it offers them.
     /// </summary>
     [Fact]
-    public void A_host_taking_staff_connections_through_third_party_clients_does_not_start_until_they_arrive()
+    public void A_host_takes_staff_connections_through_third_party_clients_by_the_switches_an_app_writes()
     {
-        var connections = Assert.Throws<InvalidOperationException>(() => new LeveeIdentityOptions().ThirdPartyClients(t => t.Staff()));
-        Assert.Equal(ThirdPartyChecks.StaffConnectionsLater.Format(), connections.Message);
+        var connections = new LeveeIdentityOptions().ThirdPartyClients(t => t.Staff(s => s.Duration = TimeSpan.FromMinutes(20))).ThirdParty?.StaffConnections;
+        var resource = new Conventions().LeveeResource("Ops", "integration");
+        var marked = resource.Added.Count;
+        resource.LeveeStaffAccess("levee.directory.read");
 
-        var access = Assert.Throws<InvalidOperationException>(() => new Conventions().LeveeResource("Ops", "integration").LeveeStaffAccess("levee.directory.read"));
-        Assert.Equal(ThirdPartyChecks.StaffAccessLater.Format(), access.Message);
-
-        Assert.NotNull(new LeveeIdentityOptions().ThirdPartyClients(t => t.DynamicRegistration()).ThirdParty);
-        Assert.NotEmpty(new Conventions().LeveeResource("Ops", "integration").Added);
+        Assert.Equal(TimeSpan.FromMinutes(20), connections?.Duration);
+        Assert.Equal(marked + 1, resource.Added.Count);
+        Assert.Null(new LeveeIdentityOptions().ThirdPartyClients(t => t.DynamicRegistration()).ThirdParty!.StaffConnections);
     }
 
     private sealed class Conventions : Microsoft.AspNetCore.Builder.IEndpointConventionBuilder

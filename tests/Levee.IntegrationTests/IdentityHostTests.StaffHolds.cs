@@ -88,7 +88,7 @@ public sealed partial class IdentityHostTests
     public async Task A_call_holding_its_connection_and_a_call_it_sends_under_the_same_hold_it_without_an_identity_connection()
     {
         var db = await DatabaseAsync();
-        await using var app = await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.StaffAhead(), staff: true, staffAccess: OpsWords,
+        await using var app = await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.Staff(), staff: true, staffAccess: OpsWords,
             settings: IdentityCeiling(4), services: NoHostedSweep);
         using var http = Connector(app);
         var (kim, grant) = await StaffAsync(app, "kim.ops@example.test", "Correct-horse-93");

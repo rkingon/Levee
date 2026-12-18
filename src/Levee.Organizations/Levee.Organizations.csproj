@@ -3,7 +3,7 @@
     <IsPackable>true</IsPackable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
-    <Description>$(LeveeTagline) The platform's directory, a module of Levee's own: its staff list and found organizations and administer their members, at the Host.</Description>
+    <Description>$(LeveeTagline) The platform's directory, a module of Levee's own: its staff list and found organizations and administer their members, through any client they connect.</Description>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Levee/Levee.csproj" />

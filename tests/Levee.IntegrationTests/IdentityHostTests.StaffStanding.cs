@@ -507,7 +507,7 @@ public sealed partial class IdentityHostTests
     public async Task Calls_spending_under_staff_connections_take_no_identity_connection()
     {
         var db = await DatabaseAsync();
-        await using var app = await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.StaffAhead(), staff: true, staffAccess: OpsWords,
+        await using var app = await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.Staff(), staff: true, staffAccess: OpsWords,
             settings: IdentityCeiling(4), services: NoHostedSweep);
         using var http = Connector(app);
         var (kim, _, connection) = await StaffConnectedAsync(app, http, "kim.ops@example.test", "Correct-horse-312");

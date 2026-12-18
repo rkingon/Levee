@@ -50,21 +50,12 @@ public sealed class LeveeThirdPartyClients
     internal LeveeStaffConnections? StaffConnections { get; private set; }
 
     /// <summary>
-    /// The platform's staff connecting a client of their own, which arrives in 0.18.1: in 0.18.0 it refuses the
-    /// Host's start, and staff work through their own sign-in at the Host.
-    /// </summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822", Justification = "Said of the clients the Host takes: t.Staff(), refused until it arrives.")]
-    public LeveeThirdPartyClients Staff(Action<LeveeStaffConnections>? configure = null) =>
-        throw new InvalidOperationException(ThirdPartyChecks.StaffConnectionsLater.Format());
-
-    /// <summary>
     /// Lets the platform's staff connect a client too (any client a member could), for the access words a resource offers
-    /// staff: each connection begun by a fresh sign-in, under a platform staff grant (<c>o.Staff()</c>), held to the words the
-    /// staff selected, to that grant and to the connection as each token is used. Its lifetime and whether it refreshes are
-    /// <paramref name="configure"/>'s: an hour, with no refresh, by default. Held back from apps until 0.18.1, whose
-    /// work it is; Levee's own tests keep it composed meanwhile.
+    /// staff (<c>.LeveeStaffAccess(...)</c>): each connection begun by a fresh sign-in, under a platform staff grant
+    /// (<c>o.Staff()</c>), held to the words the staff selected, to that grant and to the connection as each token is used.
+    /// Its lifetime and whether it refreshes are <paramref name="configure"/>'s: an hour, with no refresh, by default.
     /// </summary>
-    internal LeveeThirdPartyClients StaffAhead(Action<LeveeStaffConnections>? configure = null)
+    public LeveeThirdPartyClients Staff(Action<LeveeStaffConnections>? configure = null)
     {
         StaffConnections = new();
         configure?.Invoke(StaffConnections);
