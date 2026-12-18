@@ -132,14 +132,28 @@ public static partial class LeveeSignIn
         if (made)
         {
             // The form sent again after its answer was lost: the guest it made, given back, never a second one, and this request
-            // that guest once its session holds as any does (refreshed if due); otherwise its next try, presenting it, is.
+            // that guest once its session holds as any does (refreshed if due); otherwise its next try, presenting it, may be. One
+            // gone for good is ended as it's found, and the form sent again after that starts a guest of its own.
             if (await ResumedAsync(sessions, http, credential!, log) is not { } resumed)
             {
                 return Error.Unavailable(LeveeErrors.GuestUnavailable, "A guest couldn't be started just now: try again.");
             }
-            return await GivenBackAsync(http, resumed, await SessionCookies.ResumeAsync(http, resumed))
-                ? Caller.Guest
-                : Error.Unavailable(LeveeErrors.GuestUnavailable, "Your guest is back: try again.");
+            Resumption resumption;
+            try
+            {
+                resumption = await SessionCookies.ResumeAsync(http, resumed);
+            }
+            catch (Exception e) when (e is not OperationCanceledException || !http.RequestAborted.IsCancellationRequested)
+            {
+                LogStoreUnavailable(log, e);
+                return Error.Unavailable(LeveeErrors.GuestUnavailable, "A guest couldn't be started just now: try again.");
+            }
+            return await GivenBackAsync(http, resumed, resumption) switch
+            {
+                Resumption.Holds => Caller.Guest,
+                Resumption.Unrefreshed => Error.Unavailable(LeveeErrors.GuestUnavailable, "Your guest is back: try again."),
+                _ => Error.Unavailable(LeveeErrors.GuestUnavailable, "A guest couldn't be started just now: try again."),
+            };
         }
         // A reservation is used under its own credential, which a key claimed for another can't be.
         if (!claimed || reserved is not null && credential != reserved)
@@ -301,15 +315,20 @@ public static partial class LeveeSignIn
 
     /// <summary>
     /// A guest whose cookie this response gives the browser, whatever it answers: the request goes on as that guest where its
-    /// session <paramref name="holds"/> now; where it doesn't (its refresh unanswered), it stays who it was, yet the page is handed
-    /// the guest's token all the same, since the browser's next post presents the guest's cookie. Whether it holds.
+    /// session holds now; where its refresh went unanswered, it stays who it was, yet the page is handed the guest's token all the
+    /// same, since the browser's next post presents the guest's cookie. One gone for good was taken back as it was validated
+    /// (<see cref="SessionCookies.ResumeAsync"/>): the page keeps the visitor's token.
     /// </summary>
-    private static async Task<bool> GivenBackAsync(HttpContext http, AuthenticationTicket resumed, bool holds)
+    private static async Task<Resumption> GivenBackAsync(HttpContext http, AuthenticationTicket resumed, Resumption resumption)
     {
-        if (holds)
+        if (resumption == Resumption.Holds)
         {
             Become(http, (await http.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme)).Principal!);
-            return true;
+            return resumption;
+        }
+        if (resumption == Resumption.Gone)
+        {
+            return resumption;
         }
         var caller = http.User;
         try
@@ -320,7 +339,7 @@ public static partial class LeveeSignIn
         {
             http.User = caller;
         }
-        return false;
+        return resumption;
     }
 
     /// <summary>This request goes on as <paramref name="principal"/>: the page's next post carries the antiforgery token of who it is now.</summary>
@@ -477,6 +496,8 @@ public static partial class LeveeSignIn
 
     private static ILogger Log(HttpContext http) => http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(LeveeSignIn));
 
+    internal static void StoreUnavailable(HttpContext http, Exception e) => LogStoreUnavailable(Log(http), e);
+
     [LoggerMessage(LogLevel.Warning, "The identity provider refused the web a guest ({Error}): its sign-in decision or attestation, or the web's client isn't registered for guests (WebClientAsync(..., guests: true)).")]
     private static partial void LogGuestRefused(ILogger logger, string? error);
 
@@ -510,6 +531,19 @@ internal enum MergeAnswer
 
     /// <summary>Not settled now (the provider out of reach, or the move under way): tried again, it settles.</summary>
     Unsettled,
+}
+
+/// <summary>What a guest given back to its browser came to as this request validated its session.</summary>
+internal enum Resumption
+{
+    /// <summary>Its session holds: the request is the guest.</summary>
+    Holds,
+
+    /// <summary>Its token's refresh went unanswered: the session is kept, since a later request's refresh may still hold it.</summary>
+    Unrefreshed,
+
+    /// <summary>Past its end, or its refresh refused: no request is that guest again.</summary>
+    Gone,
 }
 
 /// <summary>
@@ -678,15 +712,19 @@ internal static partial class GuestMerge
     /// presented since this request was sent) given that guest back as its sign-in begins, so the sign-in carries it and its merge
     /// moves what it made. True where it was.
     /// </summary>
-    public static async Task<bool> ResumeHeldAsync(HttpContext http) => await GiveBackHeldAsync(http) is (_, true);
+    public static async Task<bool> ResumeHeldAsync(HttpContext http) => await GiveBackHeldAsync(http) is (_, Resumption.Holds);
 
-    /// <summary>As <see cref="ResumeHeldAsync"/>: the guest whose cookie the browser was given, and whether its session holds now.</summary>
-    public static async Task<(AuthenticationTicket Resumed, bool Holds)?> GiveBackHeldAsync(HttpContext http)
+    /// <summary>
+    /// As <see cref="ResumeHeldAsync"/>: the guest whose cookie the browser was given, and what its session came to; null where
+    /// none was given back, or the one held is gone for good.
+    /// </summary>
+    public static async Task<(AuthenticationTicket Resumed, Resumption Resumption)?> GiveBackHeldAsync(HttpContext http)
     {
         var sessions = WebSessions.Of(http);
         return (await sessions.LoadAsync(http)).Selected is null && await sessions.HeldGuestAsync(http) is { } made
             && await sessions.ResumeAsync(http, made, held: true) is { } resumed
-            ? (resumed, await SessionCookies.ResumeAsync(http, resumed))
+            && await SessionCookies.ResumeAsync(http, resumed) is not Resumption.Gone and var resumption
+            ? (resumed, resumption)
             : null;
     }
 
@@ -1096,13 +1134,43 @@ internal sealed class SessionCookies(IOptionsMonitor<CookieAuthenticationOptions
     private AuthenticationTicket? _signedIn;
 
     /// <summary>
-    /// A guest its form's key gave back, as this request's session: validated as any session is as it's authenticated (its
-    /// end, its token refreshed if due), then what the rest of the request authenticates as. False where it doesn't hold.
+    /// A guest its form's key gave back, as this request's session: validated on its own as any session is as it's authenticated
+    /// (its end, its token refreshed if due), then what the rest of the request authenticates as where it holds. One gone for
+    /// good (past its end, its refresh refused) is ended where it's kept, so no claim or key gives it back again, and taken back
+    /// (<see cref="WebSessions.Withdraw"/>): the request is as it was. Throws where the store couldn't end it, the guest not given back.
     /// </summary>
-    internal static async Task<bool> ResumeAsync(HttpContext http, AuthenticationTicket ticket)
+    internal static async Task<Resumption> ResumeAsync(HttpContext http, AuthenticationTicket ticket)
     {
-        return await http.RequestServices.GetRequiredService<IAuthenticationHandlerProvider>().GetHandlerAsync(http, CookieAuthenticationDefaults.AuthenticationScheme)
-            is SessionCookies cookies && await cookies.ValidateResumedAsync(ticket);
+        var sessions = WebSessions.Of(http);
+        var given = (await sessions.LoadAsync(http)).State?.Generation;
+        var aside = LeveeSignIn.SetAside(http);
+        var kept = false;
+        try
+        {
+            if (await http.RequestServices.GetRequiredService<IAuthenticationHandlerProvider>().GetHandlerAsync(http, CookieAuthenticationDefaults.AuthenticationScheme)
+                is not SessionCookies cookies)
+            {
+                return Resumption.Gone;
+            }
+            var resumption = await cookies.ValidateResumedAsync(ticket);
+            if (resumption != Resumption.Gone)
+            {
+                kept = true;
+                return resumption;
+            }
+            // Conditional on the generation its refresh refused, else the one given back: a session refreshed since is kept.
+            await sessions.EndAsync(http, WebSessions.EndedHere, http.Items[LeveeSignIn.EndOf] as long? ?? given);
+            return resumption;
+        }
+        finally
+        {
+            // Not kept, whatever ended it (a store that couldn't be written included): the request is the browser's as it was.
+            if (!kept)
+            {
+                WebSessions.Withdraw(http);
+                LeveeSignIn.Restore(http, aside);
+            }
+        }
     }
 
     /// <summary>A session this request began itself (a first-party sign-in's), what the rest of the request authenticates as.</summary>
@@ -1115,20 +1183,24 @@ internal sealed class SessionCookies(IOptionsMonitor<CookieAuthenticationOptions
         }
     }
 
-    private async Task<bool> ValidateResumedAsync(AuthenticationTicket ticket)
+    private async Task<Resumption> ValidateResumedAsync(AuthenticationTicket ticket)
     {
         if (ticket.Properties.ExpiresUtc is { } expires && expires < TimeProvider.GetUtcNow())
         {
-            return false;
+            return Resumption.Gone;
         }
         var validating = new CookieValidatePrincipalContext(Context, Scheme, Options, new AuthenticationTicket(ticket.Principal.Clone(), ticket.Properties.Clone(), Scheme.Name));
         await Events.ValidatePrincipal(validating);
-        if (validating.Principal is null || LeveeSignIn.UnrefreshedThisRequest(Context) || LeveeSignIn.EndedThisRequest(Context))
+        if (LeveeSignIn.UnrefreshedThisRequest(Context))
         {
-            return false;
+            return Resumption.Unrefreshed;
+        }
+        if (validating.Principal is null || LeveeSignIn.EndedThisRequest(Context))
+        {
+            return Resumption.Gone;
         }
         _signedIn = new AuthenticationTicket(validating.Principal, validating.Properties, Scheme.Name);
-        return true;
+        return Resumption.Holds;
     }
 
     async Task<AuthenticateResult> IAuthenticationHandler.AuthenticateAsync() =>
