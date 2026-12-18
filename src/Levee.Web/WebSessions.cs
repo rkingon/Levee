@@ -1180,8 +1180,8 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                 {
                     return (false, kept.Credential, true);
                 }
-                // Still being made by another try: nothing in it yet.
-                if (named is not { Ticket: not null } && kept.Claimed is { } claimed && now - claimed < KeyClaimFor)
+                // Still being made by another try: nothing in it yet. One ended (its guest gone for good) is being made by none.
+                if (named is null or { Ticket: null, Ended: null } && kept.Claimed is { } claimed && now - claimed < KeyClaimFor)
                 {
                     return (false, null, false);
                 }

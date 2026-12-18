@@ -128,6 +128,9 @@ public sealed class HtmxTests
         Assert.Same(signedIn, http.User);
         var token = JsonDocument.Parse(http.Response.Headers["HX-Trigger"].ToString()).RootElement.GetProperty("levee:antiforgery").GetProperty("token").GetString();
         Assert.False(string.IsNullOrEmpty(token));
+        // The field a plain form posts it in, which the runtime fills with it.
+        Assert.Equal("__RequestVerificationToken", JsonDocument.Parse(http.Response.Headers["HX-Trigger"].ToString()).RootElement
+            .GetProperty("levee:antiforgery").GetProperty("field").GetString());
         Assert.Contains(".AspNetCore.Antiforgery", http.Response.Headers.SetCookie.ToString(), StringComparison.Ordinal);
     }
 

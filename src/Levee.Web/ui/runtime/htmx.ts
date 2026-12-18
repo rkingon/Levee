@@ -82,7 +82,10 @@ interface RequestDetail {
   readonly requestConfig: { readonly verb: string };
 }
 
-/** The page's token, on every request htmx sends that isn't a GET; replaced when a sign-in mid-page rotates it. */
+/**
+ * The page's token, on every request htmx sends that isn't a GET; replaced when a sign-in mid-page rotates it, in the meta and in
+ * every form's own field, since a plain form posts its field, never htmx's header.
+ */
 function sendAntiforgery(): void {
   const meta = (): HTMLMetaElement | null => document.querySelector<HTMLMetaElement>('meta[name="levee-antiforgery"]');
   document.addEventListener('htmx:configRequest', (event) => {
@@ -93,9 +96,16 @@ function sendAntiforgery(): void {
     detail.headers[header] = token.content;
   });
   document.addEventListener('levee:antiforgery', (event) => {
-    const token = (event as CustomEvent<{ token?: string }>).detail?.token;
+    const detail = (event as CustomEvent<{ token?: string; field?: string }>).detail;
+    const token = detail?.token;
+    if (typeof token !== 'string') return;
     const held = meta();
-    if (held !== null && typeof token === 'string') held.content = token;
+    if (held !== null) held.content = token;
+    if (typeof detail?.field !== 'string') return;
+    for (const form of document.forms) {
+      const field = form.elements.namedItem(detail.field);
+      if (field instanceof HTMLInputElement && field.type === 'hidden') field.value = token;
+    }
   });
 }
 

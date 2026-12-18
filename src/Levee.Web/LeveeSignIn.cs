@@ -192,7 +192,10 @@ public static partial class LeveeSignIn
                 }
                 else
                 {
-                    await GuestMerge.ResumeHeldAsync(context.HttpContext);
+                    if (await GuestMerge.HeldUnboundAsync(context))
+                    {
+                        return;
+                    }
                     await GuestMerge.BindAsync(context);
                 }
                 await GuestMerge.NoteStartAsync(context);
@@ -1170,28 +1173,31 @@ public static partial class LeveeSignIn
     /// What this request's validation decided, set aside so a session validated after another (a guest given back) is judged on
     /// its own: validation answers once a request (<see cref="KeepAsync"/>), and that answer was the other session's.
     /// </summary>
-    internal static (object? Kept, object? EndOf) SetAside(HttpContext http)
+    internal static IReadOnlyDictionary<object, object?> SetAside(HttpContext http)
     {
-        var aside = (http.Items.TryGetValue(KeptThisRequest, out var kept) ? kept : null, http.Items.TryGetValue(EndOf, out var end) ? end : null);
-        http.Items.Remove(KeptThisRequest);
-        http.Items.Remove(EndOf);
+        var aside = Validation.Where(http.Items.ContainsKey).ToDictionary(marker => marker, marker => http.Items[marker]);
+        foreach (var marker in Validation)
+        {
+            http.Items.Remove(marker);
+        }
         return aside;
     }
 
     /// <summary>What <see cref="SetAside"/> took, put back: the session validated meanwhile isn't the request's after all.</summary>
-    internal static void Restore(HttpContext http, (object? Kept, object? EndOf) aside)
+    internal static void Restore(HttpContext http, IReadOnlyDictionary<object, object?> aside)
     {
-        http.Items.Remove(KeptThisRequest);
-        http.Items.Remove(EndOf);
-        if (aside.Kept is { } kept)
+        foreach (var marker in Validation)
         {
-            http.Items[KeptThisRequest] = kept;
+            http.Items.Remove(marker);
         }
-        if (aside.EndOf is { } end)
+        foreach (var (marker, value) in aside)
         {
-            http.Items[EndOf] = end;
+            http.Items[marker] = value;
         }
     }
+
+    // Every marker a session's validation leaves on its request, which the next validation in it reads.
+    private static readonly object[] Validation = [KeptThisRequest, EndOf, HeldThisRequest];
 
     /// <summary>This request's session couldn't be read: refused, its credential kept.</summary>
     internal static void Unavailable(HttpContext http) => http.Items[KeptThisRequest] = Unrefreshed;

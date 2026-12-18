@@ -363,7 +363,9 @@ public static partial class LeveeSignIn
     /// page finds someone it doesn't sign in (a verified person with no household, say); it checks no antiforgery token, so the
     /// endpoint that returns it is the app's to protect: a GET a link reaches signs anyone out who follows the link. htmx is
     /// answered with <c>HX-Redirect</c>. A <paramref name="returnUrl"/> that isn't a path of this web's is its root.
-    /// Under Development's sign-in, its cookie is cleared and the browser goes straight back.
+    /// Under Development's sign-in, its cookie is cleared and the browser goes straight back. Recorded as the web's own sign-out
+    /// is, the person's (a first-party session's end tells the app's <c>SignsOut</c>): an app that needs its own rule's sign-outs
+    /// told apart records them itself.
     /// </summary>
     public static IResult SignOut(string? returnUrl = null) => new SignOutResult(returnUrl);
 
@@ -709,14 +711,8 @@ internal static partial class GuestMerge
 
     /// <summary>
     /// A browser presenting no session whose guest claim names a live guest (a first form's, its answer lost, or one another tab
-    /// presented since this request was sent) given that guest back as its sign-in begins, so the sign-in carries it and its merge
-    /// moves what it made. True where it was.
-    /// </summary>
-    public static async Task<bool> ResumeHeldAsync(HttpContext http) => await GiveBackHeldAsync(http) is (_, Resumption.Holds);
-
-    /// <summary>
-    /// As <see cref="ResumeHeldAsync"/>: the guest whose cookie the browser was given, and what its session came to; null where
-    /// none was given back, or the one held is gone for good.
+    /// presented since this request was sent) given that guest back: the guest whose cookie the browser was given, and what its
+    /// session came to; null where none was given back, or the one held is gone for good.
     /// </summary>
     public static async Task<(AuthenticationTicket Resumed, Resumption Resumption)?> GiveBackHeldAsync(HttpContext http)
     {
@@ -729,6 +725,23 @@ internal static partial class GuestMerge
     }
 
     /// <summary>
+    /// A person's sign-in begun from a browser whose guest its claim holds: that guest given back, so the sign-in carries it and
+    /// its merge moves what it made. One whose refresh went unanswered can't be carried (its tokens aren't the request's), and a
+    /// sign-in begun without it would come back to that guest and be refused: none is begun, and the browser is told to try
+    /// again. True where it answered.
+    /// </summary>
+    public static async Task<bool> HeldUnboundAsync(RedirectContext context)
+    {
+        if (await GiveBackHeldAsync(context.HttpContext) is not (_, Resumption.Unrefreshed))
+        {
+            return false;
+        }
+        Unchallenged(context);
+        await LeveeSignIn.UnavailablePageAsync(context.HttpContext);
+        return true;
+    }
+
+    /// <summary>
     /// A guest's start answered here, nothing asked of the provider, where the browser has someone already: its session, or the
     /// guest its claim holds, given back. True where it was.
     /// </summary>
@@ -736,7 +749,8 @@ internal static partial class GuestMerge
     {
         var http = context.HttpContext;
         var back = LeveeSignIn.Local(context.Properties.RedirectUri, http.Request);
-        if (http.User.SignedIn() || await ResumeHeldAsync(http))
+        // A guest held whose refresh went unanswered is the browser's still: its next request refreshes it, never a second made.
+        if (http.User.SignedIn() || await GiveBackHeldAsync(http) is (_, Resumption.Holds or Resumption.Unrefreshed))
         {
             Unchallenged(context);
             http.Response.Redirect(back);

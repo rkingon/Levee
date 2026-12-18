@@ -499,14 +499,15 @@ public static class LeveeErrors
     public const string SignInCodeWrong = "sign_in.code_wrong";
 
     /// <summary>
-    /// No code is live for this browser's challenge: it expired, was used, or none was asked for in this browser. Send a new one.
+    /// No code is live for this browser's challenge: it expired, was used, its tries are spent, or none was asked for in this
+    /// browser. Fix: send a new code (<c>SendSignInCodeAsync</c>); no wait makes this one work again.
     /// </summary>
     [LeveeCode(ErrorKind.Validation, Web = true)]
     public const string SignInCodeExpired = "sign_in.code_expired";
 
     /// <summary>
-    /// Too many tries: the code's tries are spent (send a new one), or the visitor's address asked for its hour's challenges (try
-    /// again after <see cref="Error.RetryAfter"/>). 429 over HTTP: the visitor's own rate.
+    /// The visitor's address asked for its hour's challenges: try again after <see cref="Error.RetryAfter"/>. 429 over HTTP: the
+    /// visitor's own rate. (A code whose tries are spent is <see cref="SignInCodeExpired"/>: a new code, not a wait.)
     /// </summary>
     [LeveeCode(ErrorKind.Unavailable, Web = true, Status = 429)]
     public const string SignInTooMany = "sign_in.too_many";

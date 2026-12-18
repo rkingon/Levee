@@ -38,9 +38,9 @@ bump: minor
 
 ## Levee
 - **The web's first-party sign-in's codes:** `sign_in.address_invalid`, `sign_in.elsewhere`, `sign_in.code_wrong`,
-  `sign_in.code_expired`, `sign_in.too_many`, `sign_in.verification_invalid`, `sign_in.refused`, `sign_in.signed_in`,
-  `sign_in.session_changed`, `sign_in.guest_moved`, `sign_in.guest_refused`, `sign_in.unavailable`
-  ([errors](docs/reference/errors.md)).
+  `sign_in.code_expired` (a code's tries spent among them: a new code, never a wait), `sign_in.too_many` (the visitor's
+  hour's challenges), `sign_in.verification_invalid`, `sign_in.refused`, `sign_in.signed_in`, `sign_in.session_changed`,
+  `sign_in.guest_moved`, `sign_in.guest_refused`, `sign_in.unavailable` ([errors](docs/reference/errors.md)).
 
 ## Docs
 - **[First-party sign-in, server to server](docs/sign-in.md#first-party-sign-in-server-to-server)**, with the Examples'

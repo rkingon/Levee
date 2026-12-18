@@ -742,3 +742,18 @@ describe("a live page's stream", () => {
     }
   });
 });
+
+describe('a rotated antiforgery token', () => {
+  it("reaches htmx's header and every plain form's own field", () => {
+    document.head.insertAdjacentHTML('beforeend', '<meta name="levee-antiforgery" content="t1" data-header="RequestVerificationToken">');
+    render(`<form method="post" action="/a"><input type="hidden" name="__RequestVerificationToken" value="t1"></form>
+      <form method="post" action="/b"><input type="hidden" name="__RequestVerificationToken" value="t1"><input name="note" value="kept"></form>`);
+
+    document.body.dispatchEvent(new CustomEvent('levee:antiforgery', { bubbles: true, detail: { token: 't2', field: '__RequestVerificationToken' } }));
+
+    assert.equal(document.querySelector('meta[name="levee-antiforgery"]').content, 't2');
+    assert.deepEqual([...document.querySelectorAll('input[name="__RequestVerificationToken"]')].map((i) => i.value), ['t2', 't2']);
+    assert.equal(document.querySelector('input[name="note"]').value, 'kept');
+    document.querySelector('meta[name="levee-antiforgery"]').remove();
+  });
+});
