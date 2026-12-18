@@ -175,4 +175,64 @@ public sealed partial class IdentityHostTests
         Assert.Equal(HttpStatusCode.BadRequest, options.StatusCode);
         Assert.Equal("This page expired. Reload it and try again.", await options.Content.ReadAsStringAsync(Ct));
     }
+
+    /// <summary>
+    /// A consent's form another tab's sign-in of the same account outdated is its page again with a fresh token, nothing
+    /// answered, and answered there it's the code; another account's sign-in has no consent of its own waiting, and is refused.
+    /// </summary>
+    [Fact]
+    public async Task A_consent_form_another_tabs_sign_in_outdated_is_its_page_again_and_answered_there_is_the_code()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await ThirdPartyHostAsync(db);
+        using var http = Connector(app);
+        await MemberAsync(db, "acme", await UserAsync(app, "ada.tabs@example.test", "Correct-horse-71"), "owner");
+        await MemberAsync(db, "acme", await UserAsync(app, "bo.tabs@example.test", "Correct-horse-72"), "owner");
+        var flow = Start();
+        var asked = await SignedInAsync(http, flow.Authorize, "ada.tabs@example.test", "Correct-horse-71");
+        var id = HttpUtility.ParseQueryString(new Uri(new Uri(Origin), asked.Headers.Location!).Query)["id"];
+
+        using var expired = await AnswerAsync(http, asked, partition: "acme", meanwhile: () => PasswordAsync(http, "ada.tabs@example.test", "Correct-horse-71"));
+        var again = new Uri(new Uri(Origin), expired.Headers.Location!);
+        var page = await http.GetStringAsync(again.PathAndQuery.TrimStart('/'), Ct);
+        var code = Returned(await AnswerAsync(http, expired, partition: "acme"))["code"];
+        var other = await SignedInAsync(http, Start().Authorize, "ada.tabs@example.test", "Correct-horse-71");
+        var refused = Returned(await AnswerAsync(http, other, partition: "acme", meanwhile: () => PasswordAsync(http, "bo.tabs@example.test", "Correct-horse-72")));
+
+        Assert.Equal(HttpStatusCode.SeeOther, expired.StatusCode);
+        Assert.Equal(("/Identity/Account/Consent", id, "1"),
+            (again.AbsolutePath, HttpUtility.ParseQueryString(again.Query)["id"], HttpUtility.ParseQueryString(again.Query)["expired"]));
+        Assert.Contains(Expired, page, StringComparison.Ordinal);
+        Assert.True((await ExchangeAsync(http, flow, code!)).TryGetProperty("access_token", out _));
+        Assert.Equal(("access_denied", "That consent isn't one waiting for your answer."), (refused["error"], refused["error_description"]));
+    }
+
+    /// <summary>
+    /// A staff connection's consent form that doesn't verify while the sign-in made for it holds is its page again, and answered
+    /// there it's the code; one another tab's sign-in outdated asks for a sign-in of its own, as every connection is begun by one.
+    /// </summary>
+    [Fact]
+    public async Task A_staff_consent_form_that_doesnt_verify_is_its_page_again_and_once_another_tab_signed_in_a_fresh_sign_in()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StaffConnectorsHostAsync(db);
+        using var http = Connector(app);
+        await StaffAsync(app, "kim.tabs@example.test", "Correct-horse-73");
+        var flow = Start(scope: "ops.read");
+        var asked = await FreshlyAsync(http, flow.Authorize, "kim.tabs@example.test", "Correct-horse-73");
+        var (_, form) = await ConsentFormAsync(http, asked);
+
+        using var expired = await SelectedAsync(http, [.. form.Select(f => f.Key == "__RequestVerificationToken" ? KeyValuePair.Create(f.Key, "outdated") : f)], "ops.read");
+        var (page, fresh) = await ConsentFormAsync(http, expired);
+        var code = Returned(await SelectedAsync(http, fresh, "ops.read"))["code"];
+        var (_, stale) = await ConsentFormAsync(http, await FreshlyAsync(http, Start(scope: "ops.read").Authorize, "kim.tabs@example.test", "Correct-horse-73"));
+        await PasswordAsync(http, "kim.tabs@example.test", "Correct-horse-73");
+        using var resigned = await SelectedAsync(http, stale, "ops.read");
+
+        Assert.Equal(HttpStatusCode.SeeOther, expired.StatusCode);
+        Assert.Equal(asked.Headers.Location + "&expired=1", expired.Headers.Location!.ToString());
+        Assert.Contains(Expired, page, StringComparison.Ordinal);
+        Assert.True((await ExchangeAsync(http, flow, code!)).TryGetProperty("access_token", out _));
+        Assert.Equal("/Identity/Account/Login", new Uri(new Uri(Origin), resigned.Headers.Location!).AbsolutePath);
+    }
 }

@@ -1529,7 +1529,9 @@ and AccessDenied, and SignedOut, where a sign-out lands that named nowhere to re
 `Head` section, and says "This page expired. Please try again." on a page shown with `?expired=1`: a form whose antiforgery
 token no longer holds (another tab signed in or out since it rendered) is sent back to the page it was on, its return and
 its code's flow kept, with a fresh token, never a blank 400, and a passkey's options asked with one are answered "This page
-expired. Reload it and try again."; an app's own layout says it too; a page of the provider's own (a device's verification, a consent) takes it too, and so does
+expired. Reload it and try again."; an app's own layout says it too; a page of the provider's own (a device's
+verification, a consent) takes it too (a consent's answer while that consent still waits for the account signed in now:
+another account's is refused to the client, and staff whose sign-in changed sign in again for the connection), and so does
 `ProviderError`, the view a browser is shown for an error at the authorization or end-session endpoint that can't go
 back to its client (an unknown client id, a redirect not registered): the error, its description and the request's trace
 id, in `ViewData["Error"]`, `["Description"]` and `["TraceId"]`, with the status OpenIddict gave it
