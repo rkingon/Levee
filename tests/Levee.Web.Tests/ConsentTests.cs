@@ -514,11 +514,18 @@ public sealed partial class ConsentTests : IAsyncDisposable
             });
             Things(app);
         });
-        var (_, token, antiforgery) = await FormAsync(web);
+        var (action, token, antiforgery) = await FormAsync(web);
 
         using var arrived = await GetAsync(web, "/acme/things", []);
         using var forged = await GetAsync(web, $"/acme/things?{ConsentRoutes.StepMarker}=x", []);
-        var (begun, _) = await BeginAsync(web);
+        // The form the browser already held, its token and cookie as they were before it arrived from another site.
+        var request = new HttpRequestMessage(HttpMethod.Post, $"{action}?returnUrl={Uri.EscapeDataString("/acme/things")}")
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["__RequestVerificationToken"] = token }),
+        };
+        Carrying(request, [antiforgery], null);
+        Accepting(request);
+        using var begun = await web.SendAsync(request, Ct);
 
         Assert.Contains("http-equiv=\"refresh\"", await arrived.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         Assert.Null(SetCookie(arrived, "Antiforgery"));

@@ -71,6 +71,8 @@ internal static partial class ConsentRoutes
             var path = request.PathBase.HasValue ? request.PathBase.Value : "/";
             if (!taken)
             {
+                // Neither the step nor its link is a form: the cookie the browser holds is kept, whatever minted one before.
+                LeveePages.KeepAntiforgeryCookie(http);
                 var fresh = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
                 http.Response.Cookies.Append(stepCookie, fresh, new CookieOptions
                 {
@@ -85,7 +87,6 @@ internal static partial class ConsentRoutes
                 }
                 http.Response.ContentType = "text/html; charset=utf-8";
                 http.Response.Headers.CacheControl = "no-store";
-                LeveePages.KeepAntiforgeryCookie(http);
                 await http.Response.WriteAsync($"""
                     <!DOCTYPE html>
                     <html lang="en"><head><meta charset="utf-8" /><meta http-equiv="refresh" content="0;url={WebUtility.HtmlEncode(again)}" /><title></title></head><body></body></html>
