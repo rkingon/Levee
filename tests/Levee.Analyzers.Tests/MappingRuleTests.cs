@@ -291,22 +291,30 @@ public sealed class MappingRuleTests
         Assert.Equal("ThirdPartyClients", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
     }
 
-    internal const string StaffLater = "The Host's sign-in takes clients the platform's staff connect (t.Staff()), and staff connections through third-party clients "
-        + "arrive in 0.18.1: 0.18.0 issues no staff delegate, and the Host refuses to start. Fix: take t.Staff() out of the Host's third-party clients, "
-        + "and keep staff on their own sign-in at the Host, where Levee's administration is theirs (dotnet levee explain LEVEE180)";
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Staff_connections_taken_are_refused_until_they_arrive_whatever_records_the_app_marks(bool marked)
+    [Fact]
+    public async Task Staff_connections_taken_where_no_record_is_a_staff_delegates_are_refused()
     {
-        var composition = await PartAsync("Composition", GuestRecordTests.Person + "\n" + Connected + (marked ? "\n" + StaffConnection : ""), "App.Composition");
+        var composition = await PartAsync("Composition", GuestRecordTests.Person + "\n" + Connected, "App.Composition");
 
         var output = await ConsumerAsync("Host", GuestRecordTests.Maps + "\n" + TakesStaff, composition);
 
         var error = Assert.Single(output.Errors, e => e.Id == "LEVEE180");
-        Assert.Equal(StaffLater, error.GetMessage(CultureInfo.InvariantCulture));
+        Assert.Equal("The Host's sign-in takes clients staff connect (t.Staff()), and none of the app's [SignedIn] records is a staff delegate's, so the mapping makes the token "
+            + "staff consent to no caller: a client is listed tools and refused every call. Fix: mark the staff delegate's record in App.Composition, beside the app's other "
+            + "[SignedIn] records, [SignedIn(Caller.StaffDelegate)] internal sealed record <YourStaffConnection>(string Subject, string Client, IReadOnlySet<string> Access) "
+            + ": Principal(Subject), IStaffDelegatePrincipal { public override SubjectKind Kind => SubjectKind.Operator; } (dotnet levee explain LEVEE180)",
+            error.GetMessage(CultureInfo.InvariantCulture));
         Assert.Equal("Staff", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+    }
+
+    [Fact]
+    public async Task Staff_connections_taken_beside_a_staff_delegates_record_build()
+    {
+        var composition = await PartAsync("Composition", GuestRecordTests.Person + "\n" + Connected + "\n" + StaffConnection, "App.Composition");
+
+        var output = await ConsumerAsync("Host", GuestRecordTests.Maps + "\n" + TakesStaff, composition);
+
+        Assert.DoesNotContain(output.Errors, e => e.Id == "LEVEE180");
     }
 
     [Fact]

@@ -55,6 +55,8 @@ public static class LeveeConsentEndpointRouteBuilderExtensions
 
         public void RequireSession(IEndpointConventionBuilder form) => form.RequireAuthorization();
 
+        public object[] Metadata => [];
+
         public Task<Result<OAuthConsentRequest>> BeginAsync(HttpContext http, IOperation<OAuthConsentRequest> begin) =>
             http.RequestServices.GetRequiredService<LeveeClient>().SendAsync(begin, http.RequestAborted);
 

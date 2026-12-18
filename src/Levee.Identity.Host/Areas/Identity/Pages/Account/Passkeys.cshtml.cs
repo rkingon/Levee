@@ -108,7 +108,7 @@ internal sealed class PasskeysModel(SignInManager<IdentityUser> signIn, UserMana
     private async Task<bool> OfferedAsync(IdentityUser user)
     {
         string? session = null;
-        (await HttpContext.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Properties?.Items.TryGetValue(Accounts.SignInId, out session);
+        (await PresentedCookie.ReadAsync(HttpContext))?.Properties.Items.TryGetValue(Accounts.SignInId, out session);
         return session is not null && Proved is { } proof && LoginProofs.OfferHolds(HttpContext, user.Id, session, ReturnUrl ?? "", proof);
     }
 

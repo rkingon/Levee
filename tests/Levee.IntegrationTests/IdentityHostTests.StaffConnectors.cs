@@ -27,7 +27,7 @@ public sealed partial class IdentityHostTests
 
     private Task<WebApplication> StaffConnectorsHostAsync(Database db, Action<LeveeStaffConnections>? connections = null, Action<IServiceCollection>? services = null,
         Action<WebApplication>? front = null, Action<RouteGroupBuilder>? ops = null, Action<WebApplication>? map = null) =>
-        ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.StaffAhead(connections), staff: true, staffAccess: OpsWords, services: services,
+        ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.Staff(connections), staff: true, staffAccess: OpsWords, services: services,
             front: front, ops: ops, map: map);
 
     /// <summary>A staff member under the platform's grant: their account, its address confirmed, granted by the platform's own server.</summary>
@@ -381,7 +381,7 @@ public sealed partial class IdentityHostTests
         var db = await DatabaseAsync();
         var rewrite = new StaffRewrite();
         await using var app = await StaffConnectorsHostAsync(db, services: s => s.AddSingleton<IClaimsTransformation>(rewrite),
-            ops: o => o.LeveeResource("Ops", "integration").LeveeStaffAccessAhead(OpsWords),
+            ops: o => o.LeveeResource("Ops", "integration").LeveeStaffAccess(OpsWords),
             map: change == "Replaced" ? a => a.Use((http, next) =>
             {
                 http.Features.Set<IRecheckedCredential>(new AlwaysHolds());
@@ -439,7 +439,8 @@ public sealed partial class IdentityHostTests
     [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
-    // The Host copies the authenticated result whole (AuthenticateResult.Clone(), every identity anew) and makes it the request's result.
+    // The Host copies the MCP request's authenticated result whole (AuthenticateResult.Clone(), every identity anew) and makes it
+    // the request's result: no one, since Levee never saw that copy answered.
     [InlineData(false, true)]
     public async Task A_staff_connections_token_makes_its_delegate_of_what_was_validated_whatever_the_Hosts_claims_transformation_makes_of_its_claims(bool ownAccessor, bool cloned)
     {
@@ -454,7 +455,7 @@ public sealed partial class IdentityHostTests
             }
         }, map: cloned ? a => a.Use(async (http, next) =>
         {
-            if (http.Features.Get<IAuthenticateResultFeature>() is { AuthenticateResult: { Succeeded: true } authenticated } held)
+            if (http.Request.Path.StartsWithSegments("/mcp") && http.Features.Get<IAuthenticateResultFeature>() is { AuthenticateResult: { Succeeded: true } authenticated } held)
             {
                 held.AuthenticateResult = authenticated.Clone();
             }
@@ -463,16 +464,39 @@ public sealed partial class IdentityHostTests
         using var http = Connector(app);
         var (kim, _) = await StaffAsync(app, "kim.ops@example.test", "Correct-horse-70");
         var token = (await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-70", "ops.read", "ops.read")).GetProperty("access_token").GetString();
-        var made = new List<string>();
+        var made = new List<(HttpStatusCode Status, JsonElement Body)>();
         foreach (var change in new[] { StaffRewrite.Changing.None, StaffRewrite.Changing.InPlace, StaffRewrite.Changing.Copy, StaffRewrite.Changing.Fresh })
         {
             // The very claims validated changed where they are; a copy of them changed; a principal of the Host's own, staff's.
             rewrite.Change = change;
-            made.Add(Tool((await McpAsync(http, "tools/call", Call("identity_ops_look", new { }), token)).Body));
+            var called = await McpAsync(http, "tools/call", Call("identity_ops_look", new { }), token);
+            made.Add((called.Status, called.Body));
         }
 
+        if (cloned)
+        {
+            // A copy of the result is no answer Levee saw: it bears the token's scheme, so it's no one, never staff nor the delegate.
+            Assert.All(made, m => Assert.Equal(HttpStatusCode.Unauthorized, m.Status));
+            return;
+        }
         // The delegate its token was validated as, held to its connection, every time: never staff's own.
-        Assert.All(made, m => Assert.Contains($$"""{"kind":"StaffConnection","subject":"{{kim}}","recorded":"operator","staff":true}""", m, StringComparison.Ordinal));
+        Assert.All(made, m => Assert.Contains($$"""{"kind":"StaffConnection","subject":"{{kim}}","recorded":"operator","staff":true}""", Tool(m.Body), StringComparison.Ordinal));
+    }
+
+    /// <summary>As Levee's entry points map: the endpoint's selection, its mapping handed that selection's user alone.</summary>
+    private static async Task<Principal?> EntryAsync(Microsoft.AspNetCore.Http.HttpContext http) =>
+        await CredentialMappings.SelectAsync(http) is { Stops: false } selection
+            ? await CredentialMappings.MapAsync(http, selection, view => ValueTask.FromResult(LeveeSignIn.Principal(view.User)))
+            : null;
+
+    /// <summary>As a Host's consent route maps: the session its own scheme answered, mapped with that answer alone.</summary>
+    private static async Task<Principal?> SessionEntryAsync(Microsoft.AspNetCore.Http.HttpContext http)
+    {
+        var session = await CredentialMappings.SessionAsync(http, LeveeIdentitySession.Scheme);
+        var user = session.User();
+        return session.Outcome is SelectionOutcome.Proven or SelectionOutcome.App
+            ? await new CredentialMapping(session, user).RunAsync(() => ValueTask.FromResult(LeveeSignIn.Principal(user)))
+            : null;
     }
 
     /// <summary>A Host's own request accessor, which the request's factory sets in place of ASP.NET Core's.</summary>
@@ -502,20 +526,19 @@ public sealed partial class IdentityHostTests
         await using var app = await StaffConnectorsHostAsync(db, map: a =>
         {
             var both = a.MapGroup("/both");
-            both.LeveeResource("Both", "integration").LeveeStaffAccessAhead(OpsWords);
+            both.LeveeResource("Both", "integration").LeveeStaffAccess(OpsWords);
             // As Levee's entry points map: the request's user with what its result was validated as, a session read by its scheme with its own.
             async Task Session(Microsoft.AspNetCore.Http.HttpContext http) => await Microsoft.AspNetCore.Http.HttpResponseWritingExtensions.WriteAsync(http.Response,
-                Said(await http.AuthenticateAsync(LeveeIdentitySession.Scheme) is { Succeeded: true, Principal: { } session } read
-                    ? await (await CredentialMappings.OfAsync(http, read)).RunAsync(() => ValueTask.FromResult(LeveeSignIn.Principal(session))) : null));
+                Said(await SessionEntryAsync(http)));
             both.MapGet("/session", Session);
             // A session's route of the Host's own, off the resource, as a consent's is.
             a.MapGet("/session", Session);
             both.MapGet("/merged", async (Microsoft.AspNetCore.Http.HttpContext http) => await Microsoft.AspNetCore.Http.HttpResponseWritingExtensions.WriteAsync(http.Response,
-                Said(await (await CredentialMappings.DefaultAsync(http)).RunAsync(() => ValueTask.FromResult(LeveeSignIn.Principal(http.User))))))
+                Said(await EntryAsync(http))))
                 .RequireAuthorization(new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder(
                     OpenIddict.Validation.AspNetCore.OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme, LeveeIdentitySession.Scheme).RequireAuthenticatedUser().Build());
             both.MapGet("", async (Microsoft.AspNetCore.Http.HttpContext http) => await Microsoft.AspNetCore.Http.HttpResponseWritingExtensions.WriteAsync(http.Response,
-                Said(await (await CredentialMappings.DefaultAsync(http)).RunAsync(() => ValueTask.FromResult(LeveeSignIn.Principal(http.User))))));
+                Said(await EntryAsync(http))));
         }, services: s => s.AddSingleton<IClaimsTransformation>(rewrite));
         using var http = Connector(app);
         var (kim, _) = await StaffAsync(app, "kim.ops@example.test", "Correct-horse-70");
@@ -538,23 +561,25 @@ public sealed partial class IdentityHostTests
         // The bearer alone, as the default reads it: the delegate.
         Assert.Equal($"200 StaffConnection:{kim}", await BothAsync("both"));
         Assert.Equal($"200 Person:{lee}", await BothAsync("both/session"));
-        Assert.Equal("200 no one", await BothAsync("both/merged"));
+        // Both schemes' results merged: no one, which the resource's gate answers 401 before the route.
+        Assert.Equal("401 ", await BothAsync("both/merged"));
         // The session's result left with no identity by the Host's transformation still succeeded into the merge: no one.
         rewrite.Change = StaffRewrite.Changing.EmptySession;
-        Assert.Equal("200 no one", await BothAsync("both/merged"));
+        Assert.Equal("401 ", await BothAsync("both/merged"));
 
-        // One principal the Host's transformation keeps and answers for every result: the bearer's, then a later request's session.
+        // One principal the Host's transformation keeps and answers for every result: the bearer's, then a later request's
+        // session, which is still that session's own person, made of what its scheme answered, never of the principal kept.
         rewrite.Change = StaffRewrite.Changing.Cache;
         Assert.Equal($"200 StaffConnection:{kim}", await BothAsync("both"));
         using var later = new HttpRequestMessage(HttpMethod.Get, new Uri(new Uri(Origin), "session"));
         later.Headers.Add("Cookie", jar.Header(new Uri(Origin)));
         using var answered = await raw.SendAsync(later, Ct);
-        Assert.Equal("200 no one", $"{(int)answered.StatusCode} {await answered.Content.ReadAsStringAsync(Ct)}");
+        Assert.Equal($"200 Person:{lee}", $"{(int)answered.StatusCode} {await answered.Content.ReadAsStringAsync(Ct)}");
     }
 
     /// <summary>
     /// A staff connection's credential is the result its own token was validated into, on its own request: a user the Host sets
-    /// since (a session it read) is that user's own claims' caller; a policy naming Levee.Identity's scheme, which forwards the
+    /// since (a session it read) in place of that result is no one; a policy naming Levee.Identity's scheme, which forwards the
     /// token to OpenIddict's, maps the delegate; a policy merging it with a session that succeeded is no one, whatever the Host's
     /// transformation made of the bearer's claims; and the request's credentials, kept and set on another request, hold nothing.
     /// </summary>
@@ -564,9 +589,9 @@ public sealed partial class IdentityHostTests
         var db = await DatabaseAsync();
         var rewrite = new StaffRewrite();
         static string Said(Principal? made) => made is null ? "no one" : $"{made.GetType().Name}:{made.Subject}";
-        (RequestCredentials<Microsoft.AspNetCore.Http.HttpContext>? Credentials, AuthenticateResult? Result) kept = default;
+        (RequestEvidence? Evidence, AuthenticateResult? Result) kept = default;
         static async Task Default(Microsoft.AspNetCore.Http.HttpContext http) => await Microsoft.AspNetCore.Http.HttpResponseWritingExtensions.WriteAsync(http.Response,
-            Said(await (await CredentialMappings.DefaultAsync(http)).RunAsync(() => ValueTask.FromResult(LeveeSignIn.Principal(http.User)))));
+            Said(await EntryAsync(http)));
         await using var app = await StaffConnectorsHostAsync(db, map: a =>
         {
             a.Use(async (http, next) =>
@@ -579,12 +604,11 @@ public sealed partial class IdentityHostTests
                 // The Host keeps one request's credentials and result, and sets them on a later request's.
                 if (http.Request.Path.StartsWithSegments("/both/keep"))
                 {
-                    kept = (http.Features.Get<RequestCredentials<Microsoft.AspNetCore.Http.HttpContext>>(),
-                        http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult);
+                    kept = (http.Features.Get<RequestEvidence>(), http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult);
                 }
-                if (http.Request.Path.StartsWithSegments("/copied") && kept is ({ } credentials, { } result))
+                if (http.Request.Path.StartsWithSegments("/copied") && kept is ({ } evidence, { } result))
                 {
-                    http.Features.Set(credentials);
+                    http.Features.Set(evidence);
                     var copied = new CopiedResult(result);
                     http.Features.Set<IAuthenticateResultFeature>(copied);
                     http.Features.Set<Microsoft.AspNetCore.Http.Features.Authentication.IHttpAuthenticationFeature>(copied);
@@ -592,7 +616,7 @@ public sealed partial class IdentityHostTests
                 await next(http);
             });
             var both = a.MapGroup("/both");
-            both.LeveeResource("Both", "integration").LeveeStaffAccessAhead(OpsWords);
+            both.LeveeResource("Both", "integration").LeveeStaffAccess(OpsWords);
             both.MapGet("", Default);
             both.MapGet("/replaced", Default);
             both.MapGet("/keep", Default);
@@ -628,14 +652,15 @@ public sealed partial class IdentityHostTests
         }
 
         Assert.Equal($"200 StaffConnection:{kim}", await AskAsync("both"));
-        // The session the Host made the request's user: its own person, never the bearer's delegate.
-        Assert.Equal($"200 Person:{lee}", await AskAsync("both/replaced"));
+        // The session the Host made the request's user, in place of the bearer's result Levee saw: no one, never the bearer's
+        // delegate nor the person the replacement says, which the resource's gate answers 401.
+        Assert.Equal("401 ", await AskAsync("both/replaced"));
         // A policy naming Levee.Identity's scheme, which forwards the token to OpenIddict's: the delegate.
         Assert.Equal($"200 StaffConnection:{kim}", await AskAsync("both/forwarded", cookie: false));
         // The bearer's claims made a person's by the Host's transformation, merged with a session left with no identity: no one,
-        // never the person its claims now say.
+        // never the person its claims now say; the resource's gate answers it so.
         rewrite.Change = StaffRewrite.Changing.PersonAndEmptySession;
-        Assert.Equal("200 no one", await AskAsync("both/forwarded-merged"));
+        Assert.Equal("401 ", await AskAsync("both/forwarded-merged"));
         rewrite.Change = StaffRewrite.Changing.None;
         // One request's credentials and result, set on a request that presented nothing: nothing of the delegate.
         Assert.Equal($"200 StaffConnection:{kim}", await AskAsync("both/keep", cookie: false));
@@ -665,11 +690,11 @@ public sealed partial class IdentityHostTests
     {
         var db = await DatabaseAsync();
         var rewrite = new StaffRewrite();
-        await using var app = await StaffConnectorsHostAsync(db, services: s =>
-        {
-            s.AddScoped<IAuthenticationService, AuthenticationService>();
-            s.AddSingleton<IClaimsTransformation>(rewrite);
-        });
+        // An authentication service of the Host's own, registered after Levee's, would decide behind it: the Host doesn't start.
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => StaffConnectorsHostAsync(db, services: s => s.AddScoped<IAuthenticationService, AuthenticationService>()));
+        Assert.StartsWith("The Host's IAuthenticationService is AuthenticationService, registered after Levee's", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("above builder.AddLeveeHost(host => host.Identity(...)", refused.Message, StringComparison.Ordinal);
+        await using var app = await StaffConnectorsHostAsync(db, services: s => s.AddSingleton<IClaimsTransformation>(rewrite));
         using var http = Connector(app);
         var (kim, _) = await StaffAsync(app, "kim.ops@example.test", "Correct-horse-72");
         var token = (await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-72", "ops.read", "ops.read")).GetProperty("access_token").GetString();
@@ -912,8 +937,6 @@ public sealed partial class IdentityHostTests
     [InlineData("untaken")]
     [InlineData("ungranted")]
     [InlineData("unmarked")]
-    [InlineData("connections-later")]
-    [InlineData("access-later")]
     public async Task A_host_offering_staff_words_starts_only_taking_staff_connections_under_platform_grants(string wrong)
     {
         var db = await DatabaseAsync();
@@ -922,12 +945,9 @@ public sealed partial class IdentityHostTests
             await using var app = wrong switch
             {
                 "untaken" => await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), staff: true, staffAccess: OpsWords),
-                "ungranted" => await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.StaffAhead(), staffAccess: OpsWords),
-                "connections-later" => await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.Staff(), staff: true),
-                "access-later" => await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), staff: true,
-                    map: a => a.MapPost("/staff-later", () => "").LeveeResource("Later", "integration").LeveeStaffAccess("ops.read")),
-                _ => await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.StaffAhead(), staff: true,
-                    map: a => a.MapPost("/staff-only", () => "").LeveeStaffAccessAhead("ops.read")),
+                "ungranted" => await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.Staff(), staffAccess: OpsWords),
+                _ => await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.Staff(), staff: true,
+                    map: a => a.MapPost("/staff-only", () => "").LeveeStaffAccess("ops.read")),
             };
         });
 
@@ -935,8 +955,6 @@ public sealed partial class IdentityHostTests
         {
             "untaken" => "The resource Example tenant offers staff access words (.LeveeStaffAccess), and the Host's sign-in takes no connections of staff's",
             "ungranted" => "The Host's sign-in takes connections of staff's (t.Staff()), and the app doesn't declare that Levee keeps the platform's staff",
-            "connections-later" => ThirdPartyChecks.StaffConnectionsLater.Format(),
-            "access-later" => ThirdPartyChecks.StaffAccessLater.Format(),
             _ => "HTTP: POST /staff-only offers staff access words (.LeveeStaffAccess) and isn't a resource",
         }, refused.Message, StringComparison.Ordinal);
     }
@@ -972,45 +990,48 @@ public sealed partial class IdentityHostTests
     [Fact]
     public async Task Staff_and_staff_delegates_are_made_of_the_credential_validated_for_the_result_mapped_and_claims_alone_make_no_one()
     {
-        ClaimsPrincipal Named(string caller) => new(new ClaimsIdentity(
-        [
-            new("sub", "kim"), new(LeveeClaims.Caller, caller), new(LeveeClaims.Client, ClientId), new(LeveeClaims.Access, "ops.write"), new(LeveeClaims.SessionId, "s1"),
-        ], "Bearer"));
         var connection = new StaffConsent("consent", Guid.NewGuid(), Mcp, ClientId);
         var delegated = new ValidatedCredential("bearer", Caller.StaffDelegate, "kim", null, connection,
             System.Collections.Frozen.FrozenSet.ToFrozenSet(["ops.read"], StringComparer.Ordinal), null);
         var staff = new ValidatedCredential("bearer", Caller.Staff, "ada", "s9", null,
             System.Collections.Frozen.FrozenSet<string>.Empty, null);
-        // What the Host's claims transformation made of the validated result: staff's own claims.
-        var staffs = new ClaimsPrincipal(new ClaimsIdentity([new("sub", "kim"), new(LeveeClaims.Caller, "staff"), new(LeveeClaims.SessionId, "s1")], "Bearer"));
+        // The claims each credential was validated with.
+        var delegates = new ClaimsPrincipal(new ClaimsIdentity(
+            [new("sub", "kim"), new(LeveeClaims.Caller, "staff_delegate"), new(LeveeClaims.Client, ClientId), new(LeveeClaims.Access, "ops.read")], "Bearer"));
+        var staffs = new ClaimsPrincipal(new ClaimsIdentity([new("sub", "ada"), new(LeveeClaims.Caller, "staff"), new(LeveeClaims.SessionId, "s9")], "Bearer"));
         var session = new ClaimsPrincipal(new ClaimsIdentity([new("sub", "lee"), new(LeveeClaims.Caller, "person"), new(LeveeClaims.SessionId, "s2")], "Session"));
-        static ValueTask<Principal?> Map(CredentialMapping mapping, ClaimsPrincipal user) => mapping.RunAsync(() => ValueTask.FromResult(LeveeSignIn.Principal(user)));
+        static EvidenceSelection Proven(ValidatedCredential credential, ClaimsPrincipal claims) => EvidenceSelection.Proven(
+            new EvidenceCapture(new object(), "bearer", EvidenceKind.Credential, claims, new Dictionary<string, string?>(), new object(), "token", credential, null));
+        // As an entry point maps: the user it hands the mapping, or another the mapping read itself.
+        static async ValueTask<Principal?> Map(EvidenceSelection selection, ClaimsPrincipal? other = null)
+        {
+            var handed = selection.User();
+            return await new CredentialMapping(selection, handed).RunAsync(() => ValueTask.FromResult(LeveeSignIn.Principal(other ?? handed)));
+        }
 
-        // Outside any of Levee's entry points, and in one with no credential, claims make neither.
-        Assert.Null(LeveeSignIn.Principal(Named("staff_delegate")));
-        Assert.Null(LeveeSignIn.Principal(Named("staff")));
-        Assert.Null(await Map(CredentialMapping.None, Named("staff")));
-        // The delegate, of what was validated, whatever the result's claims say now; and staff, of theirs.
-        var made = Assert.IsType<StaffConnection>(await Map(new([delegated], 1, staffs), staffs));
+        // Outside any of Levee's entry points, and under the app's own authentication, claims make neither.
+        Assert.Null(LeveeSignIn.Principal(delegates));
+        Assert.Null(LeveeSignIn.Principal(staffs));
+        Assert.Null(await Map(EvidenceSelection.App(staffs)));
+        // The delegate, of what was validated, bound to its connection; and staff, of theirs.
+        var made = Assert.IsType<StaffConnection>(await Map(Proven(delegated, delegates)));
         Assert.Equal(("kim", ClientId, "ops.read"), (made.Subject, made.Client, string.Join(' ', made.Access.Order())));
         Assert.Equal(connection, StaffDelegation.Of(made));
-        var result = Named("staff_delegate");
-        Assert.Equal(new StaffMember("ada", "s9"), await Map(new([staff], 1, result), result));
-        // Another principal than the result's, mapped as the route read it: its own claims' caller.
-        Assert.Equal("lee", Assert.IsAssignableFrom<Principal>(await Map(new([delegated], 1, staffs), session)).Subject);
-        Assert.Null(await Map(new([delegated], 1, staffs), Named("staff")));
-        // A result of two schemes, or two credentials: no one.
-        Assert.Null(await Map(new([delegated], 2, staffs), staffs));
-        Assert.Null(await Map(new([delegated, staff], 1, staffs), staffs));
+        Assert.Equal(new StaffMember("ada", "s9"), await Map(Proven(staff, staffs)));
+        // Another principal than the one the entry point handed out, under a credential it validated: no one, never its claims' caller.
+        Assert.Null(await Map(Proven(delegated, delegates), session));
+        Assert.Null(await Map(Proven(delegated, delegates), staffs));
         // Work the app's mapping starts and leaves running: what it maps once the mapping has returned is no entry point's.
         var mapped = new TaskCompletionSource();
         Task<Principal?>? later = null;
-        Assert.Null(await new CredentialMapping([delegated], 1, staffs).RunAsync(() =>
+        var running = Proven(delegated, delegates);
+        var handed = running.User();
+        Assert.Null(await new CredentialMapping(running, handed).RunAsync(() =>
         {
             later = Task.Run(async () =>
             {
                 await mapped.Task;
-                return LeveeSignIn.Principal(staffs);
+                return LeveeSignIn.Principal(handed);
             });
             return ValueTask.FromResult<Principal?>(null);
         }));
@@ -1257,6 +1278,51 @@ public sealed partial class IdentityHostTests
     }
 
     /// <summary>
+    /// The staff pages check their sign-in themselves, whatever the Host's cookie validation event: under one that checks nothing,
+    /// a sign-in ended elsewhere, or one whose account's security stamp moved, approves no call and reaches no credential.
+    /// </summary>
+    [Fact]
+    public async Task An_ended_or_stale_staff_sign_in_opens_no_staff_page_under_a_validation_event_of_the_Hosts_that_checks_nothing()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StaffConnectorsHostAsync(db, services: s => s.ConfigureApplicationCookie(o => o.Events.OnValidatePrincipal = _ => Task.CompletedTask));
+        using var http = Connector(app);
+        var (kim, _) = await StaffAsync(app, "kim.ops@example.test", "Correct-horse-88");
+        var token = (await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-88", "ops.read ops.write", "ops.read", "ops.write"))
+            .GetProperty("access_token").GetString();
+        var note = Guid.NewGuid().ToString("N");
+        var receipt = Receipt((await McpAsync(http, "tools/call", Call("identity_ops_forget", new { note }), token)).Body);
+        using var live = await http.GetAsync("Identity/Account/Credentials", Ct);
+        Assert.True(Jars.TryGetValue(http, out var jar));
+        var cookie = jar.Header(new Uri(Origin)).Split("; ").Select(c => c.Split('=', 2)).Single(c => c[0] == IdentityCookie)[1];
+        var session = app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationOptions>>()
+            .Get(IdentityConstants.ApplicationScheme).TicketDataFormat.Unprotect(cookie)!.Properties.Items[Accounts.SignInId];
+        await OwnerScalarAsync(db, $"insert into identity.levee_ended_sessions (session, subject, ended_at) values ('{session}', '{kim}', now())");
+
+        var (_, endedApproval) = await ApproveAsync(http, receipt);
+        using var endedCredentials = await http.GetAsync("Identity/Account/Credentials", Ct);
+        await PasswordAsync(http, "kim.ops@example.test", "Correct-horse-88");
+        using var signedInAgain = await http.GetAsync("Identity/Account/Credentials", Ct);
+        using (var scope = app.Services.CreateScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
+            await users.UpdateSecurityStampAsync((await users.FindByIdAsync(kim))!);
+        }
+        var (_, staleApproval) = await ApproveAsync(http, receipt);
+        using var staleCredentials = await http.GetAsync("Identity/Account/Credentials", Ct);
+
+        Assert.Equal(HttpStatusCode.OK, live.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, signedInAgain.StatusCode);
+        foreach (var refused in new[] { endedApproval, endedCredentials, staleApproval, staleCredentials })
+        {
+            Assert.StartsWith("/Identity/Account/Login", refused.Headers.Location!.AbsolutePath, StringComparison.Ordinal);
+        }
+        // Still waiting for kim, signed in as the pages ask: neither approved it.
+        await PasswordAsync(http, "kim.ops@example.test", "Correct-horse-88");
+        Assert.Contains(Guid.ParseExact(receipt, "N").ToString(), await http.GetStringAsync("Identity/Account/Approvals", Ct), StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// The Approvals page holds its person as the Credentials page does: a call waiting is shown and approved only while its staff
     /// member's account can sign in and a live grant holds them, whatever their cookie; revoked, they read none of its input.
     /// </summary>
@@ -1364,7 +1430,7 @@ public sealed partial class IdentityHostTests
                 using var scope = app.Services.CreateScope();
                 return await scope.ServiceProvider.GetRequiredService<ConsentList>().RevokeAsync(kim, Guid.Parse(first.Consent), Ct);
             }, Ct);
-            await AuthorizationWaitedAsync(db.Owner, revoking);
+            await ConnectionEndWaitedAsync(db.Owner, revoking);
             revokedDuringCall = revoking.IsCompleted;
         });
         var revokedAfterCall = await revoking!;
@@ -1375,13 +1441,13 @@ public sealed partial class IdentityHostTests
         await using var owner = new NpgsqlConnection(db.Owner);
         await owner.OpenAsync(Ct);
         await using var revokingFirst = await owner.BeginTransactionAsync(Ct);
-        await using (var revoke = new NpgsqlCommand("""update identity."OpenIddictAuthorizations" set "Status" = 'revoked' where "Id" = $1""", owner, revokingFirst))
+        await using (var revoke = new NpgsqlCommand("update levee_staff_connection set revoked_at = now() where consent = $1", owner, revokingFirst))
         {
             revoke.Parameters.Add(new() { Value = second.Consent });
             await revoke.ExecuteNonQueryAsync(Ct);
         }
         var holding = HeldInCallAsync(app, kim, second, Ct);
-        await AuthorizationWaitedAsync(db.Owner, holding);
+        await ConnectionEndWaitedAsync(db.Owner, holding);
         await revokingFirst.CommitAsync(Ct);
         var heldAfterRevocation = await holding;
 
@@ -1398,8 +1464,8 @@ public sealed partial class IdentityHostTests
         return new(Assert.Single(consents, c => c.Staff).Id.ToString(), grant, Mcp, ClientId);
     }
 
-    /// <summary>Until a statement on sign-in's authorizations waits on a lock another transaction holds, or <paramref name="done"/> ends without waiting.</summary>
-    private static async Task AuthorizationWaitedAsync(string owner, Task done)
+    /// <summary>Until a statement on staff's connections waits on a lock another transaction holds, or <paramref name="done"/> ends without waiting.</summary>
+    private static async Task ConnectionEndWaitedAsync(string owner, Task done)
     {
         await using var connection = new NpgsqlConnection(owner);
         await connection.OpenAsync(Ct);
@@ -1407,7 +1473,7 @@ public sealed partial class IdentityHostTests
         while (!done.IsCompleted && DateTime.UtcNow < deadline)
         {
             await using var waiting = new NpgsqlCommand(
-                """select exists (select from pg_stat_activity where wait_event_type = 'Lock' and query like '%OpenIddictAuthorizations%' and pid <> pg_backend_pid())""", connection);
+                """select exists (select from pg_stat_activity where wait_event_type = 'Lock' and query like '%levee_staff_connection%' and pid <> pg_backend_pid())""", connection);
             if ((bool)(await waiting.ExecuteScalarAsync(Ct))!)
             {
                 return;
@@ -1497,7 +1563,7 @@ public sealed partial class IdentityHostTests
         var db = await DatabaseAsync();
         var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
         string[] words = ["integration", "levee.credentials.read", "levee.credentials.write"];
-        await using var app = await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.StaffAhead(), staff: true, staffAccess: words,
+        await using var app = await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.Staff(), staff: true, staffAccess: words,
             services: s => s.AddSingleton<TimeProvider>(clock),
             front: a => a.Use((http, next) =>
             {
@@ -1533,7 +1599,13 @@ public sealed partial class IdentityHostTests
         // A third asked, then the account locked out: it's taken by no one, whatever its cookie.
         Assert.False(Failed((await McpAsync(http, "tools/call", Issue(), (await StaffConnectAsync(http, "kim.ops@example.test", "Correct-horse-76",
             string.Join(' ', words), words)).GetProperty("access_token").GetString())).Body));
-        var third = System.Text.RegularExpressions.Regex.Match(await http.GetStringAsync("Identity/Account/Credentials", Ct), "name=\"Receipt\" value=\"([0-9a-f-]{36})\"").Groups[1].Value;
+        // Signed in anew to connect again: the page's form is the new sign-in's, an earlier one's refused.
+        var thirdPage = await http.GetStringAsync("Identity/Account/Credentials", Ct);
+        var third = System.Text.RegularExpressions.Regex.Match(thirdPage, "name=\"Receipt\" value=\"([0-9a-f-]{36})\"").Groups[1].Value;
+        using var earlierSignIns = await http.PostAsync("Identity/Account/Credentials?handler=Take", new FormUrlEncodedContent(
+            new Dictionary<string, string> { ["Receipt"] = third, ["__RequestVerificationToken"] = antiforgery }), Ct);
+        Assert.Equal(HttpStatusCode.SeeOther, earlierSignIns.StatusCode);
+        antiforgery = Antiforgery().Match(thirdPage).Groups[1].Value;
         using (var scope = app.Services.CreateScope())
         {
             var accounts = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();

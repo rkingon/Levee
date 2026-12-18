@@ -161,10 +161,11 @@ internal sealed record BearerScheme(string Scheme, Func<IServiceProvider, IReadO
 /// </summary>
 internal interface IRequestCredential
 {
-    Task<bool> RefusedAsync();
-
-    /// <summary>The credentials of the request's authenticated user, which the projection's delegate maps.</summary>
-    Task<CredentialMapping> MappingAsync();
+    /// <summary>
+    /// The selection of the HTTP request a message came on, which the projection's delegate maps; null where it came on none
+    /// of this Host's (stdio, in-process: <paramref name="carriesUser"/> false), mapped as it always has.
+    /// </summary>
+    Task<EvidenceSelection?> SelectAsync(IServiceProvider services, bool carriesUser);
 }
 
 /// <summary>

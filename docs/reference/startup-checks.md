@@ -971,6 +971,12 @@ The table that names each partition's parent isn't held as Levee holds it, so a 
 … … counted by a member of its input (By = QuotaBy.Member), and …'s Levee schema can't count one (an installation from before 0.10.0), or the runtime role isn't granted levee_quota_take_value, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).
 ```
 
+### Read once not installed
+
+```text wrap
+….levee_policies_read_once() isn't there, which 0.18.0's upgrade of Levee's schema installs, so nothing shows that upgrade ran: where it didn't (a migration recorded without UpgradeLeveeSchema()), Levee's policies may still read its calls again for every row and what 0.18.0 adds may be missing, so it's refused: the Tool's deploy stops here and the Host doesn't start. Fix: as the schema's owner, add a new migration (dotnet ef migrations add LeveeUpgrade) whose Up is migrationBuilder.UpgradeLeveeSchema(…), then run the Tool as every deploy does. A migration already applied isn't run again, so the call goes in a new one, not in an applied one left empty.
+```
+
 ### Registered twice
 
 ```text wrap
@@ -1383,22 +1389,10 @@ The Host adds the external sign-in scheme … and the Host's sign-in declares no
 The Host's sign-in declares a password's second factor and no code to send for it. Fix: declare the code it sends, o.SignIn.Passwords(secondFactor: true).EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).
 ```
 
-### Staff access later
-
-```text wrap
-A resource offers staff access words (.LeveeStaffAccess), and staff connections through third-party clients arrive in 0.18.1: 0.18.0 issues no staff delegate. Fix: take .LeveeStaffAccess off the resource, and keep staff on their own sign-in at the Host, where Levee's administration is theirs.
-```
-
 ### Staff access unmarked
 
 ```text wrap
 … offers staff access words (.LeveeStaffAccess) and isn't a resource, so no client could be issued a token for it. Fix: mark it a resource first, .LeveeResource("<YourName>", "<your.access>").LeveeStaffAccess("<your.staff.access>").
-```
-
-### Staff connections later
-
-```text wrap
-The Host's sign-in takes clients the platform's staff connect (t.Staff()), and staff connections through third-party clients arrive in 0.18.1: 0.18.0 issues no staff delegate. Fix: take t.Staff() out of the Host's third-party clients, and keep staff on their own sign-in at the Host, where Levee's administration is theirs.
 ```
 
 ### Staff ungranted
@@ -1502,10 +1496,28 @@ Each is read by its key, or by the environment variable after it (… for …). 
 
 ## Sign-in
 
+### Authentication registered after
+
+```text wrap
+The Host's IAuthenticationService is …, registered after Levee's, so what decides which credential a request authenticated with is something Levee can't see. Fix: register your own where the Host composes, above …, so Levee's wraps it: builder.Services.AddScoped<IAuthenticationService, YourAuthenticationService>().
+```
+
 ### Document taken
 
 ```text wrap
 … is where … puts the provider's document, and … is mapped there too, so a request there reaches only one of them, or neither (an ambiguous match). Fix: map the app's at a path of its own; a client finds the provider by this one.
+```
+
+### Evaluator registered after
+
+```text wrap
+The Host's IPolicyEvaluator is …, registered after Levee's, so which of an endpoint's schemes its policy authenticated with is something Levee can't see. Fix: leave policy evaluation to ASP.NET Core's, and put what yours adds in middleware or an authorization requirement. Registered where the Host composes, above …, Levee's wraps it and the Host starts (builder.Services.AddTransient<IPolicyEvaluator, YourPolicyEvaluator>()), but a request one of Levee's schemes answers then maps no one where it evaluates the endpoint's policy: which scheme answered is read of ASP.NET Core's own evaluator alone.
+```
+
+### Forms registered after
+
+```text wrap
+The Host's IAntiforgeryAdditionalDataProvider is …, registered after Levee's, so the provider's forms (its pages', its consent answers' and a consent's read by Levee.Identity.Session) are no longer bound to the sign-in they were rendered for: one rendered before the browser signed in again would still be accepted. Fix: register yours where the Host composes, above …, so Levee keeps your data beside its own: builder.Services.AddSingleton<IAntiforgeryAdditionalDataProvider, YourAdditionalDataProvider>().
 ```
 
 ### Not a path

@@ -19,7 +19,7 @@ namespace Levee.Identity;
 /// </summary>
 internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResources resources, Dispatcher dispatcher, IOpenIddictApplicationManager applications,
     IOpenIddictAuthorizationManager authorizations, IOpenIddictTokenManager tokens, UserManager<IdentityUser> users, IAntiforgery antiforgery,
-    Microsoft.Extensions.Options.IOptions<IdentityOptions> identity, LeveeIdentityOptions options, OperationCatalog catalog, TimeProvider time)
+    Microsoft.Extensions.Options.IOptions<IdentityOptions> identity, LeveeIdentityOptions options, OperationCatalog catalog, TimeProvider time, StaffConnectionEnds ends)
 {
     /// <summary>
     /// An authorization request of a third-party client, from a member signed in here (<paramref name="user"/>, by
@@ -69,10 +69,29 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
         return Results.Redirect(http.Request.PathBase + SignInPages.Of(http).Consent + QueryString.Create("id", id.ToString()));
     }
 
+    /// <summary>
+    /// A consent's answer whose form doesn't verify. Its token is bound to the request's user as the page was shown; where that
+    /// user isn't the account the cookie presents, the Host's pipeline put another in its place (a default scheme of its own, a
+    /// middleware setting it), which no person can fix by trying again.
+    /// </summary>
+    private IResult Unverified(HttpContext http, string subject) =>
+        users.GetUserId(http.User) == subject
+            ? IdentityEndpoints.Refused(Errors.AccessDenied, "That consent isn't one waiting for your answer.")
+            : IdentityEndpoints.Refused(Errors.AccessDenied, UserReplaced);
+
+    internal const string UserReplaced = "That consent's answer can't be verified: this request's user (http.User) isn't the account its sign-in "
+        + "cookie presented, and the consent's form is bound to the user its page was shown to. Fix: leave the provider's paths to Levee's "
+        + "default scheme (AddLeveeHost's), and http.User as authentication set it; what the app adds to a person goes in its claims "
+        + "transformation (IClaimsTransformation), which keeps who they are.";
+
     private async Task<IResult> AnswerAsync(HttpContext http, OpenIddictRequest request, object application, string subject, string clientId, Resource resource,
         IReadOnlyDictionary<string, string> original, string answered, Proof proof, DateTimeOffset? authenticated, CancellationToken ct)
     {
-        if (!await antiforgery.IsRequestValidAsync(http) || !Guid.TryParse(answered, out var id)
+        if (!await antiforgery.IsRequestValidAsync(http))
+        {
+            return Unverified(http, subject);
+        }
+        if (!Guid.TryParse(answered, out var id)
             || await store.AnswerAsync(id, subject, ct) is not { } consent
             || consent.ClientId != clientId || !Same(consent.Request, original))
         {
@@ -157,14 +176,29 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
     /// A consent revoked: its authorization, and every token issued under it. Throws when the authorization's row doesn't say
     /// so afterwards, so nothing reports a consent revoked that still holds.
     /// </summary>
-    public async Task RevokeAsync(object authorization, CancellationToken ct)
+    public async Task RevokeAsync(object authorization, CancellationToken ct) => await RevokeAsync(authorization, call: null, ct);
+
+    /// <summary>
+    /// As the other, from inside <paramref name="call"/> where it isn't null. A staff connection's consent ends its row
+    /// (<see cref="PostgresStaffConnections"/>) first, committed in Levee's staff unit, so a call spending under it commits
+    /// before or after, never between: waiting for such calls as long as they run from outside a call, at most 5 seconds from
+    /// inside one, and not at all from a call another call's handler sent, since what it waits on may be waiting on it. False,
+    /// nothing revoked, where that wait ran out.
+    /// </summary>
+    public async Task<bool> RevokeAsync(object authorization, OperationContext? call, CancellationToken ct)
     {
         var id = await authorizations.GetIdAsync(authorization, ct) ?? throw new InvalidOperationException("An authorization has no id.");
+        TimeSpan? wait = call is null ? null : call.SentBy is null ? TimeSpan.FromSeconds(5) : TimeSpan.Zero;
+        if (!await ends.EndAsync(authorization, wait, ct))
+        {
+            return false;
+        }
         if (!await authorizations.TryRevokeAsync(authorization, ct) && await store.ValidAsync(id, ct))
         {
             throw new InvalidOperationException($"The consent {id} couldn't be revoked; it still holds.");
         }
         await tokens.RevokeByAuthorizationIdAsync(id, ct);
+        return true;
     }
 
     /// <summary>

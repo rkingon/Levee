@@ -48,11 +48,13 @@ Levee.IRegisteredClientStore.LiveAsync(System.Guid, System.Threading.Cancellatio
 Levee.IRegisteredClientStore.ResolveAsync(string, System.Threading.CancellationToken)
 Levee.IStaffStanding
 Levee.IStaffStanding.HoldsAsync(string, Levee.StaffConsent, System.Threading.CancellationToken)
+Levee.IStaffStanding.Still(string, Levee.StaffConsent)
 Levee.LeveeModule.LeveeModule()
 Levee.LeveeModule.Register(Microsoft.Extensions.DependencyInjection.IServiceCollection, Microsoft.Extensions.Configuration.IConfiguration, Levee.LeveeOptions)
 Levee.LeveeOptions.Leads
 Levee.OperationContext.DeclaresWrite
 Levee.OperationContext.ReadsBeyondEveryPartition()
+Levee.OperationContext.RefuseOwn(Levee.Error)
 Levee.OperationDescriptor.Cached
 Levee.ReceiptKind
 Levee.ReceiptKind.ApiKey

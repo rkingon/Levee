@@ -1863,6 +1863,14 @@ internal sealed record Staff(string Subject, string SessionId) : Principal(Subje
 [SignedIn(Caller.Delegate)]
 internal sealed record ConnectedApp(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;
 
+// A third-party client (an MCP connector) the platform's staff connected: no membership and no tenant, the words they
+// selected, and the client; recorded as an operator, as they are.
+[SignedIn(Caller.StaffDelegate)]
+internal sealed record StaffConnection(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal
+{
+    public override SubjectKind Kind => SubjectKind.Operator;
+}
+
 // An organization's server: each project under it a call names, held there by the database, and the access words it was issued.
 [SignedIn(Caller.ParentClient)]
 internal sealed record OrganizationClient(string Subject, string ParentKey, IReadOnlySet<string> Access) : Principal(Subject), IParentScopedPrincipal, IAccessLimitedPrincipal;
@@ -3851,9 +3859,9 @@ internal sealed record ConnectedApp(string Subject, string ScopeKey, string Clie
     : Principal(Subject), IDelegatePrincipal;
 ```
 
-Staff connections through third-party clients (`t.Staff()`) arrive in 0.18.1, and 0.18.0's Host refuses to start
-with them. So until then `t.Staff()` is refused here too, whatever records the app marks, with the start's own Fix: take it
-out, and keep staff on their own sign-in at the Host.
+A Host that takes staff's connections (`t.Staff()`) is judged the same way for the staff delegate's record,
+`[SignedIn(Caller.StaffDelegate)]`, an `IStaffDelegatePrincipal`: without it, a client staff connect is consented and refused
+every call.
 
 ```csharp
 // Wrong: staff's connections taken, and no record is a staff delegate's

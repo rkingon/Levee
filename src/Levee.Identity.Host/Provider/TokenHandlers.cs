@@ -38,6 +38,34 @@ internal sealed class EndSignInWithRefreshToken(Accounts accounts) : IOpenIddict
 }
 
 /// <summary>
+/// Revoking a staff connection's refresh token ends the connection's row first, before the token is revoked: a row left live by
+/// a revocation that failed after it is ended by the client's retry, which a revoked token would no longer reach.
+/// </summary>
+internal sealed class EndStaffConnectionWithRefreshToken(IOpenIddictAuthorizationManager authorizations, StaffConnectionEnds ends)
+    : IOpenIddictServerHandler<OpenIddictServerEvents.HandleRevocationRequestContext>
+{
+    public static OpenIddictServerHandlerDescriptor Descriptor { get; } = OpenIddictServerHandlerDescriptor
+        .CreateBuilder<OpenIddictServerEvents.HandleRevocationRequestContext>()
+        .UseScopedHandler<EndStaffConnectionWithRefreshToken>()
+        .SetOrder(OpenIddictServerHandlers.Revocation.RevokeToken.Descriptor.Order - 500)
+        .SetType(OpenIddictServerHandlerType.Custom)
+        .Build();
+
+    public async ValueTask HandleAsync(OpenIddictServerEvents.HandleRevocationRequestContext context)
+    {
+        if (context.IsRejected
+            || context.GenericTokenPrincipal is not { } principal
+            || !principal.HasTokenType(TokenTypeIdentifiers.RefreshToken)
+            || principal.GetAuthorizationId() is not { } id
+            || await authorizations.FindByIdAsync(id, context.CancellationToken) is not { } authorization)
+        {
+            return;
+        }
+        await ends.EndAsync(authorization, wait: null, context.CancellationToken);
+    }
+}
+
+/// <summary>
 /// Revoking a refresh token ends its session: its authorization and every token under it, a successor a refresh issued at
 /// the same moment included, so a web's sign-out is one revocation.
 /// </summary>
@@ -200,4 +228,38 @@ internal sealed class DeviceCodeTries : IOpenIddictServerHandler<OpenIddictServe
 
     /// <summary>Whether this request's tries were spent, so its code wasn't read.</summary>
     public static bool TooMany(HttpContext http) => http.Items.ContainsKey(Spent);
+}
+
+/// <summary>
+/// An end-session request's <c>id_token_hint</c> as OpenIddict's server validated and accepted it (its signature, its entry,
+/// the client it was issued to), kept in the request's own transaction before anything of the Host's reads it: who the end
+/// session names, never the server principal as the Host's transformation made it.
+/// </summary>
+internal sealed class AcceptedHint : IOpenIddictServerHandler<OpenIddictServerEvents.HandleEndSessionRequestContext>
+{
+    private const string Property = ".levee_accepted_hint";
+
+    public static OpenIddictServerHandlerDescriptor Descriptor { get; } = OpenIddictServerHandlerDescriptor
+        .CreateBuilder<OpenIddictServerEvents.HandleEndSessionRequestContext>()
+        .UseSingletonHandler<AcceptedHint>()
+        .SetOrder(OpenIddictServerHandlers.Session.AttachPrincipal.Descriptor.Order + 1_000)
+        .SetType(OpenIddictServerHandlerType.Custom)
+        .Build();
+
+    public ValueTask HandleAsync(OpenIddictServerEvents.HandleEndSessionRequestContext context)
+    {
+        if (!context.IsRejected && context.IdentityTokenHintPrincipal is { } hint && hint.GetClaim(Claims.Subject) is { Length: > 0 } subject)
+        {
+            context.Transaction.Properties[Property] = new Named(subject, hint.GetClaim(LeveeClaims.SessionId));
+        }
+        return default;
+    }
+
+    /// <summary>The accepted hint's subject and sign-in; null where the request's hint wasn't accepted, or it named none.</summary>
+    public static (string Subject, string? Session)? Of(HttpContext http) =>
+        http.Features.Get<OpenIddictServerAspNetCoreFeature>()?.Transaction?.Properties.TryGetValue(Property, out var named) == true && named is Named(var subject, var session)
+            ? (subject, session)
+            : null;
+
+    private sealed record Named(string Subject, string? Session);
 }

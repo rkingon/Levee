@@ -74,9 +74,10 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("member", WebhookConnection c) when request.Input is CreateNote && request.Scope.Key == c.Tenant => null, // a webhook, its one write
             ("member", NoteLink link) when request.Input is GetNote shared && shared.Id == link.Note && request.Scope.Key == link.Tenant => null, // a share link, its one note
             ("platform-admin", Operator or Staff) when request.Scope.Platform => null, // the platform's staff, however they signed in
-            // Levee's own administration, to the platform's staff: a read's word apart from a write's, and nothing but staff passes its gate.
-            ("levee.directory.read" or "levee.credentials.read" or "levee.jobs.read" or "levee.deliveries.read" or "levee.audit.read" or "levee.events.read", Staff) => null,
-            ("levee.directory.write" or "levee.credentials.write" or "levee.jobs.write" or "levee.deliveries.write" or "levee.events.write", Staff) => null,
+            ("platform-admin", StaffConnection) when request.Scope.Platform => null, // a client staff connected: the dispatcher holds it to the words they selected
+            // Levee's own administration, to the staff and the clients they connect: a read's word apart from a write's, and nothing but staff passes its gate.
+            ("levee.directory.read" or "levee.credentials.read" or "levee.jobs.read" or "levee.deliveries.read" or "levee.audit.read" or "levee.events.read", Staff or StaffConnection) => null,
+            ("levee.directory.write" or "levee.credentials.write" or "levee.jobs.write" or "levee.deliveries.write" or "levee.events.write", Staff or StaffConnection) => null,
             ("webhook", ConnectionUnderParent { Source: "texts" }) => null, // the database holds an organization's line to its own projects
             ("acme-events", ConnectionInScope { Source: "acme-events" or "acme-statements" or "acme-chat" or "acme-mail" or "acme-statuses" } c) when request.Scope.Key == c.Scope => null, // a tenant's connection, in its own scope
             ("acme-payments", ConnectionInScope { Source: "acme-payments" } c) when request.Scope.Partition == c.Scope => null, // a tenant's connection, in any of its modes
@@ -99,7 +100,9 @@ internal sealed class AccessPolicy : IAccessPolicy
     public ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor operation, CancellationToken ct) =>
         ValueTask.FromResult((operation.Access, principal) switch
         {
-            ("member", Member or TenantClient or OrganizationClient or ConnectedApp) or ("member" or "owner" or "person", Person) or ("platform-admin", Operator or Staff or BackOffice) or ("webhook", ConnectionUnderParent) or ("acme-events" or "acme-payments", ConnectionInScope) or ("system", SystemPrincipal) or ("member", Guest) or ("anyone", _) => true,
+            ("member", Member or TenantClient or OrganizationClient or ConnectedApp) or ("member" or "owner" or "person", Person) or ("platform-admin", Operator or Staff or StaffConnection or BackOffice) or ("webhook", ConnectionUnderParent) or ("acme-events" or "acme-payments", ConnectionInScope) or ("system", SystemPrincipal) or ("member", Guest) or ("anyone", _) => true,
+            // Levee's own administration, listed to whom the policy grants it: the dispatcher still shows it to staff alone.
+            (var word, Staff or StaffConnection) when word.StartsWith("levee.", StringComparison.Ordinal) => true,
             _ => false,
         });
 }
@@ -167,30 +170,37 @@ A job runs as a `JobPrincipal` for whoever enqueued it, and the access policy de
 
 ## What Levee defends against
 
-The Host's own authentication pipeline is trusted, as the table's first row says: its `IClaimsTransformation`s, an
-`IAuthenticationService` it decorates or replaces, and the authentication results it copies or replaces are the app's own
-code, which could already make any principal it likes
-([the decision](decisions/the-hosts-authentication-pipeline-is-trusted.md)).
+Every decision Levee makes about who a request is reads what one of Levee's own schemes answered, taken at its handler
+before the Host's authentication service, claims transformation or decorators see it
+([the decision](decisions/levee-reads-what-its-own-schemes-answered.md)). Whatever the Host's own pipeline does:
 
-Whatever that pipeline does, Levee holds:
-
+- **A caller:** an entry point maps the credential its endpoint's authentication actually used, as Levee validated it;
+  the app's mapping reads that credential's claims alone, and what it makes is held to that credential's subject and
+  limits. A transformation renaming the caller changes nothing: the caller is the one Levee validated. A result the Host
+  copies or builds, a user it sets in Levee's place, another scheme's answer put in place of what the endpoint's
+  authentication evaluated, or a policy merging Levee's credential with another success maps no one; another request's
+  credential is never this one's.
 - **A delegate's words:** a third-party client's token is held to the words it was validated with; a transformation
-  adding a word grants nothing.
-- **Redemption:** a code or a refresh token is redeemed for the words its stored consent keeps at most, read from the
-  token as the provider validated it.
-- **The provider's own actions:** authorizing a client, approving a device, Connected apps and the staff pages act for
-  the account the provider's cookie presented, read before any transformation.
+  adding a word grants nothing, at the resource's gate or in dispatch.
+- **Redemption:** a code or a refresh token is redeemed for the words its stored consent keeps at most.
+- **The provider's own actions:** authorizing a client, approving a device, a consent, Connected apps, account changes,
+  the staff pages, an external sign-in's callback and a sign-out act for the account and the sign-in the browser
+  presented, its cookie's ticket copied as its handler read it, whatever a validation event of the Host's makes of it,
+  its forms bound to that sign-in. The staff pages also check that sign-in themselves (not ended, its security stamp
+  still the account's, the account able to sign in), so a validation event that checks nothing opens them to no ended
+  or stale sign-in.
 - **Staff:** claims alone never make staff, nor a staff delegate.
+- **What Levee can't see:** an authentication service or policy evaluator registered after Levee's refuses the Host's
+  start, and where Levee.Identity is composed, an antiforgery data provider.
 
-It doesn't defend against a transformation or a decorator of the Host's that substitutes another account, or misreports
-a scheme's result, on:
-
-- the session a consent's route reads (`MapLeveeConsent`'s Host side);
-- the provider key an external sign-in's callback reads;
-- the `id_token_hint` a sign-out reads;
-- a cookie's account paired with another ticket's freshness.
-
-0.18.1 reads each of these from evidence taken before the transformation.
+What Levee assumes rather than defends (the app's own schemes; the Host's own authentication code, an authentication
+service it registers before Levee's and the authentications and policy evaluations its code makes with the user or result
+it then sets, which can choose among the genuine credentials Levee's schemes validated for a request but never make one,
+so forged claims never reach a mapping; the cookie's configuration; the passkey ceremony's state; and the web process's
+sessions, whose tokens the Host validates again) is stated in
+[the trusted-pipeline decision](decisions/the-hosts-authentication-pipeline-is-trusted.md), with one limit, failing
+closed: on an endpoint that allows anonymous callers, an `IAuthorizationPolicyProvider` that answers the endpoint's policy
+differently when it's asked again in the same request can make a valid Levee credential map no one, answered 401.
 
 ## Footholds
 
@@ -442,7 +452,9 @@ every operation is listed, as before, and `Levee.Mcp` asks no one who's listing.
 public ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor operation, CancellationToken ct) =>
     ValueTask.FromResult((operation.Access, principal) switch
     {
-        ("member", Member or TenantClient or OrganizationClient or ConnectedApp) or ("member" or "owner" or "person", Person) or ("platform-admin", Operator or Staff or BackOffice) or ("webhook", ConnectionUnderParent) or ("acme-events" or "acme-payments", ConnectionInScope) or ("system", SystemPrincipal) or ("member", Guest) or ("anyone", _) => true,
+        ("member", Member or TenantClient or OrganizationClient or ConnectedApp) or ("member" or "owner" or "person", Person) or ("platform-admin", Operator or Staff or StaffConnection or BackOffice) or ("webhook", ConnectionUnderParent) or ("acme-events" or "acme-payments", ConnectionInScope) or ("system", SystemPrincipal) or ("member", Guest) or ("anyone", _) => true,
+        // Levee's own administration, listed to whom the policy grants it: the dispatcher still shows it to staff alone.
+        (var word, Staff or StaffConnection) when word.StartsWith("levee.", StringComparison.Ordinal) => true,
         _ => false,
     });
 ```

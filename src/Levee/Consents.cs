@@ -78,6 +78,12 @@ internal static class ConsentChecks
         "{0} lists IConsents from a [Cached] read, and a consent revoked on the sign-in pages moves no generation of the app's, so a kept answer would outlive it. "
         + "Fix: take [Cached] off the read.");
 
+    public static readonly RunTimeCheck ConsentHeld = new(Area,
+        "{0} asked IConsents to revoke consent {1}, and a call in flight spending under the staff connection it consents to holds it until its "
+        + "write commits, longer than a revocation from inside a call waits (5 seconds, none from a call another call's handler sent, since what it "
+        + "waits on may be waiting on it): nothing was revoked. Fix: revoke it from a call of its own, not sent from inside another, or send it again "
+        + "once the call holding it has returned.");
+
     public static readonly RunTimeCheck FromRead = new(Area,
         "{0} revokes a consent and declares no write. Fix: revoke from the person's write, [Operation(..., Effects = Effects.Write, Unscoped = true)].");
 

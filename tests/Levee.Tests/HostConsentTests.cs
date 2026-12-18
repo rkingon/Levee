@@ -39,7 +39,7 @@ public sealed partial class HostConsentTests : IAsyncDisposable
     /// The Host: the consent's session is <see cref="Session"/>'s, its form beneath a group whose policy names another scheme,
     /// <see cref="Other"/>, as an app's group or fallback policy may. Each scheme signs in whoever its header names.
     /// </summary>
-    private async Task<HttpClient> HostAsync(bool components = true, Action<IEndpointRouteBuilder>? map = null)
+    private async Task<HttpClient> HostAsync(bool components = true, Action<IEndpointRouteBuilder>? map = null, bool early = false)
     {
         // Development, so a scoped service read from the root provider is refused as an app's Development start refuses it.
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
@@ -57,6 +57,18 @@ public sealed partial class HostConsentTests : IAsyncDisposable
         _host.UseRouting();
         _host.UseAuthentication();
         _host.UseAuthorization();
+        if (early)
+        {
+            // Middleware of the Host's minting each GET's antiforgery token before the consent's route runs.
+            _host.Use(async (http, next) =>
+            {
+                if (HttpMethods.IsGet(http.Request.Method))
+                {
+                    http.RequestServices.GetRequiredService<Microsoft.AspNetCore.Antiforgery.IAntiforgery>().GetAndStoreTokens(http);
+                }
+                await next(http);
+            });
+        }
         var group = _host.MapGroup("");
         group.RequireAuthorization(new AuthorizeAttribute { AuthenticationSchemes = Other.Name });
         (map ?? (g => g.MapLeveeConsent<AppConsentForm>("/{tenant}/drive", (string tenant) => (IOperation<OAuthConsentRequest>)null!, "/drive/callback",
@@ -154,6 +166,26 @@ public sealed partial class HostConsentTests : IAsyncDisposable
         Assert.Equal("/acme/drive", action);
         Assert.NotEmpty(token);
         Assert.Contains("<button type=\"submit\">Connect</button>", page, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Levee's plain page, a browser from another site without its antiforgery cookie, the Host's middleware minting early: neither
+    /// the step nor the link a step that didn't hold answers replaces the cookie the browser holds.
+    /// </summary>
+    [Fact]
+    public async Task A_plain_consents_step_and_its_link_replace_no_antiforgery_cookie_whatever_minted_early()
+    {
+        var host = await HostAsync(components: false, early: true, map: g =>
+            g.MapLeveeConsent("/{tenant}/drive", (string tenant) => (IOperation<OAuthConsentRequest>)null!, "/drive/callback", callback => null!, Session.Name,
+                p => new Member(p.FindFirst("sub")!.Value, "acme")));
+
+        using var arrived = await host.SendAsync(As(HttpMethod.Get, "/acme/drive", session: "ada", other: "ada"), Ct);
+        using var stale = await host.SendAsync(As(HttpMethod.Get, "/acme/drive?levee-consent-step=x", session: "ada", other: "ada"), Ct);
+
+        Assert.Contains("http-equiv=\"refresh\"", await arrived.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Null(Cookie(arrived, "Antiforgery"));
+        Assert.Contains(">Continue</a>", await stale.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Null(Cookie(stale, "Antiforgery"));
     }
 
     [Fact]

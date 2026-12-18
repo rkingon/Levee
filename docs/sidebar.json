@@ -143,6 +143,8 @@
         "credential-leads-not-installed": "reference/startup-checks/#module-ungranted",
         "handed-over-clients-not-installed": "reference/startup-checks/#module-ungranted",
         "no-delegate": "rules/levee180/",
+        "staff-access-later": "sign-in/#staff-through-any-mcp-client",
+        "staff-connections-later": "sign-in/#staff-through-any-mcp-client",
         "staff-not-installed": "reference/startup-checks/#module-ungranted"
       }
     },
@@ -274,7 +276,8 @@
         "0160": "decisions/#built",
         "0170": "decisions/#built",
         "0172": "decisions/#the-scopes-policy-read-once-a-statement-not-once-a-row",
-        "0180": "decisions/#built"
+        "0180": "decisions/#built",
+        "0181": "decisions/#built"
       }
     },
     "sign-in": {

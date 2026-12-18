@@ -253,6 +253,8 @@ public sealed class StaffOnlyTests
             return await spend.ExecuteScalarAsync(ct) is not null ? ApprovalSpend.Spent : ApprovalSpend.Unapproved;
         }
 
+        public bool Stands(ApprovalAsked asked) => true;
+
         public Task<ApprovalPending> PendingAsync(ApprovalAsked asked, CancellationToken ct)
         {
             Pending.Enqueue(asked);

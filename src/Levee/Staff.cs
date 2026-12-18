@@ -83,8 +83,17 @@ internal sealed record StaffApproval(Guid Id, string Subject, string? Client, st
 /// </summary>
 internal interface IStaffApprovals
 {
-    /// <summary>Keeps the call asked for, or answers the one already waiting for exactly it: its receipt.</summary>
-    Task<Guid> AskAsync(StaffApproval asked, CancellationToken ct);
+    /// <summary>
+    /// One live grant of <paramref name="subject"/>'s held to the asking unit's commit, as a session's call is kept: false where
+    /// they hold none.
+    /// </summary>
+    Task<bool> HeldAsync(string subject, CancellationToken ct);
+
+    /// <summary>
+    /// Keeps the call asked for, or answers the one already waiting for exactly it: its receipt. Asked through a connection, its
+    /// grant is held to the asking unit's commit first, and null answered where it isn't live.
+    /// </summary>
+    Task<Guid?> AskAsync(StaffApproval asked, CancellationToken ct);
 
     /// <summary>The calls waiting for <paramref name="subject"/>'s approval, newest first.</summary>
     Task<IReadOnlyList<StaffApproval>> PendingAsync(string subject, CancellationToken ct);

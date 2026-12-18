@@ -79,8 +79,9 @@ internal sealed class PasswordModel(SignInMethods methods, Accounts accounts, Us
             return null;
         }
         Has = await users.HasPasswordAsync(user);
-        var cookie = await HttpContext.AuthenticateAsync(IdentityConstants.ApplicationScheme);
-        Fresh = methods.Codes && Accounts.Proved(cookie) is { Method: "otp", At: var at } && time.GetUtcNow() - at <= FreshFor;
+        // Proved as the same cookie that named the account presented it.
+        var cookie = await PresentedCookie.ReadAsync(HttpContext);
+        Fresh = methods.Codes && Accounts.Proved(cookie?.Properties) is { Method: "otp", At: var at } && time.GetUtcNow() - at <= FreshFor;
         return user;
     }
 

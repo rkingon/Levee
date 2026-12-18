@@ -35,7 +35,10 @@ public static class LeveeDevelopmentAuthentication
         authentication.Services.AddHttpContextAccessor();
         authentication.Services.TryAddScoped<IRequestCredential, HttpRequestCredential>();
         authentication.Services.PostConfigure<AuthenticationOptions>(o => o.DefaultScheme ??= Scheme);
-        return authentication.AddScheme<AuthenticationSchemeOptions, DevelopmentHandler>(Scheme, null);
+        authentication.AddScheme<AuthenticationSchemeOptions, DevelopmentHandler>(Scheme, null);
+        LeveeEvidence.Produce(authentication.Services, Scheme, EvidenceKind.Credential);
+        LeveeEvidence.Observe(authentication.Services, EvidenceComposed.Development);
+        return authentication;
     }
 
     private sealed class DevelopmentHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
@@ -57,13 +60,8 @@ public static class LeveeDevelopmentAuthentication
             var token = authorization["Bearer ".Length..];
             var properties = new AuthenticationProperties();
             properties.StoreTokens([new AuthenticationToken { Name = "access_token", Value = token }]);
-            // Development's staff, as 0.17's mapping read staff of these claims and the identity provider's validation keeps a
-            // staff token's: the mapping makes staff of this alone, kept by the token the result carries.
-            if (StaffClaims.Of(user) is { } staff)
-            {
-                CredentialMappings.Add(Context, token, new(Scheme.Name, Caller.Staff, staff.Subject, staff.Session, null,
-                    System.Collections.Frozen.FrozenSet<string>.Empty, null));
-            }
+            // What the mapping makes of it: a person of its form's subject, or staff only in 0.17's shape.
+            properties.Parameters[LeveeEvidence.Validated] = ValidatedCredential.Of(Scheme.Name, user, development: true);
             return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(user, properties, Scheme.Name)));
         }
     }

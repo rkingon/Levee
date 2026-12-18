@@ -180,16 +180,16 @@ public sealed class ApiKeyTests
     [Fact]
     public async Task A_stream_opened_with_a_key_ends_once_the_key_is_revoked()
     {
-        // The stream's caller is a member whose key opened it: the policy grants it; only the key's revocation ends it.
-        var (app, keys, _) = await HostAsync(http => http.User.Identity?.IsAuthenticated == true ? new Member("ada", "acme") : null,
-            recheck: TimeSpan.FromMilliseconds(150));
+        // The stream's caller is the key that opened it, as its credential limits it: the policy grants it; only the key's
+        // revocation ends it.
+        var (app, keys, _) = await HostAsync(FromKey, recheck: TimeSpan.FromMilliseconds(150));
         await using var _ = app;
         using var http = app.GetTestClient();
         var key = keys.Issue("acme:live", "member");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
 
-        using var request = new HttpRequestMessage(HttpMethod.Get, "ops/probe.forever/events");
+        using var request = new HttpRequestMessage(HttpMethod.Get, "ops/probe.holder_ticks/events");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token));

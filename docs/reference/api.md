@@ -587,7 +587,7 @@ there to write it with.
 - `ListAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.StaffGrant!>!>!`: Every grant, live and revoked, each with whom it matched. From the platform's operation, never a [Cached] one.
 - `RevokeAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Revokes the grant `id`: everyone it matched is staff by it no longer, from their next call. False when no grant by that id is live. From the platform's write.
 
-**`Levee.IStaffDelegatePrincipal`**: A third-party client the platform's staff connected (an MCP client), acting for them: the staff's subject, held to the access words they selected (`IAccessLimitedPrincipal.Access`), holding no membership and no scope. `IStaffDelegatePrincipal.Client` is the client's id, which the audit keeps beside them. Levee holds it to the staff grant it was issued under and to the connection the staff made, read as each token is used. Arrives for apps in 0.18.1.
+**`Levee.IStaffDelegatePrincipal`**: A third-party client the platform's staff connected (an MCP client), acting for them: the staff's subject, held to the access words they selected (`IAccessLimitedPrincipal.Access`), holding no membership and no scope. `IStaffDelegatePrincipal.Client` is the client's id, which the audit keeps beside them. Levee holds it to the staff grant it was issued under and to the connection the staff made, read as each token is used.
 
 - `Client { get; } -> string!`
 
@@ -1146,7 +1146,7 @@ there to write it with.
 
 **`Levee.LeveeStaffCredential`**: Makes the generated mapping's (`LeveeSignIn.Principal`) staff and staff delegates of the credential Levee's own authentication validated for the very result being mapped, never of claims. Called by that mapping alone; a call written by hand is refused at build (LEVEE020).
 
-- `static Validated(System.Security.Claims.ClaimsPrincipal! user, System.Func<string!, string?, Levee.Principal?>? staff, System.Func<string!, string!, System.Collections.Generic.IReadOnlySet<string!>!, Levee.Principal!>? delegated, out Levee.Principal? principal) -> bool`: Whether the result `user` is mapped as is staff's or a staff delegate's: so where the request's authentication validated such a credential for it, or its claims name either kind. `principal` is the app's record made of that credential alone (`staff` of its subject and sign-in, `delegated` of its subject, client and words), a delegate bound to its connection; null where claims name one that no credential was validated as, where the result merges several schemes' or holds several credentials, or where the app marks no record of its kind.
+- `static Validated(System.Security.Claims.ClaimsPrincipal! user, System.Func<string!, string?, Levee.Principal?>? staff, System.Func<string!, string!, System.Collections.Generic.IReadOnlySet<string!>!, Levee.Principal!>? delegated, out Levee.Principal? principal) -> bool`: Whether the mapping of `user` is decided here: where a Levee entry point maps one credential its own authentication validated, `user` must be the copy of that credential the entry point handed out, and staff or a staff delegate is made of it alone (`staff` of its subject and sign-in, `delegated` of its subject, client and words, a delegate bound to its connection); any other user there is no one. Elsewhere, claims that name staff or a staff delegate are no one. Not decided (false): the claims of `user` make the caller.
 
 **`Levee.LeveeTakesAttribute`**: Generated: one per type of the assembly taking a port a module of Levee's own provides (`port`), by its name, for the composition root to refuse where it composes no module providing it (LEVEE235).
 
@@ -2402,7 +2402,7 @@ there to write it with.
 - `MetadataDocuments { get; set; } -> bool`: Whether a client id that's an `https` URL is fetched as the client's metadata document. On by default.
 - `PartitionNames<TOperation>(System.Func<string!, TOperation>! name) -> Levee.Identity.LeveeThirdPartyClients!`
 - `RegistrationsPerAddressPerHour { get; set; } -> int`: How many clients a client address registers in an hour, where `LeveeThirdPartyClients.DynamicRegistration` allows it.
-- `Staff(System.Action<Levee.Identity.LeveeStaffConnections!>? configure = null) -> Levee.Identity.LeveeThirdPartyClients!`: The platform's staff connecting a client of their own, which arrives in 0.18.1: in 0.18.0 it refuses the Host's start, and staff work through their own sign-in at the Host.
+- `Staff(System.Action<Levee.Identity.LeveeStaffConnections!>? configure = null) -> Levee.Identity.LeveeThirdPartyClients!`: Lets the platform's staff connect a client too (any client a member could), for the access words a resource offers staff (`.LeveeStaffAccess(...)`): each connection begun by a fresh sign-in, under a platform staff grant (`o.Staff()`), held to the words the staff selected, to that grant and to the connection as each token is used. Its lifetime and whether it refreshes are `configure`'s: an hour, with no refresh, by default.
 - `UnusedClientLifetime { get; set; } -> System.TimeSpan`: How long a client no one uses is kept, its consents and tokens with it.
 
 **`Levee.Identity.LockoutState`**: An account locked for a while after too many tries.

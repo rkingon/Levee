@@ -7,9 +7,8 @@ using Npgsql;
 namespace Levee.IntegrationTests;
 
 /// <summary>
-/// What a call spending under a staff connection (an approval's, a credential's receipt's) holds to its commit: the consent, on
-/// one of the identity login's connections and read there, and the grant, in the call's own transaction; a call its handler sends
-/// under the same connection reads its sender's hold.
+/// What a call spending under a staff connection (an approval's, a credential's receipt's) holds to its commit, in its own
+/// transaction: the connection's row, then its grant's.
 /// </summary>
 public sealed partial class IdentityHostTests
 {
@@ -82,14 +81,14 @@ public sealed partial class IdentityHostTests
 
     /// <summary>
     /// At the identity login's least ceiling, its other connections taken and all but one admission: a call holding its
-    /// connection's consent reads it on the connection it holds it on, and a call its handler sends under the same connection
-    /// reads its sender's hold, with a revocation of the consent waiting on both. Neither waits on the pool or an admission.
+    /// connection and a call its handler sends under the same connection both hold it, in their own transactions, with a
+    /// revocation of the consent waiting on both. Neither waits on the identity store's pool or an admission.
     /// </summary>
     [Fact]
-    public async Task A_call_holding_its_connection_and_a_call_it_sends_under_the_same_take_one_identity_connection_between_them()
+    public async Task A_call_holding_its_connection_and_a_call_it_sends_under_the_same_hold_it_without_an_identity_connection()
     {
         var db = await DatabaseAsync();
-        await using var app = await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.StaffAhead(), staff: true, staffAccess: OpsWords,
+        await using var app = await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.Staff(), staff: true, staffAccess: OpsWords,
             settings: IdentityCeiling(4), services: NoHostedSweep);
         using var http = Connector(app);
         var (kim, grant) = await StaffAsync(app, "kim.ops@example.test", "Correct-horse-93");
@@ -125,7 +124,7 @@ public sealed partial class IdentityHostTests
                     using var scope = app.Services.CreateScope();
                     return await scope.ServiceProvider.GetRequiredService<ConsentList>().RevokeAsync(kim, Guid.Parse(connection.Consent), Ct);
                 }, Ct);
-                await AuthorizationWaitedAsync(db.Owner, revoking);
+                await ConnectionEndWaitedAsync(db.Owner, revoking);
                 sentHeld = await HeldInCallAsync(app, kim, connection, limit.Token, context: sent);
             }, outer);
             var revoked = await revoking!;
@@ -161,13 +160,13 @@ public sealed partial class IdentityHostTests
         await using var owner = new NpgsqlConnection(db.Owner);
         await owner.OpenAsync(Ct);
         await using var revoking = await owner.BeginTransactionAsync(Ct);
-        await using (var revoke = new NpgsqlCommand("""update identity."OpenIddictAuthorizations" set "Status" = 'revoked' where "Id" = $1""", owner, revoking))
+        await using (var revoke = new NpgsqlCommand("update levee_staff_connection set revoked_at = now() where consent = $1", owner, revoking))
         {
             revoke.Parameters.Add(new() { Value = connection.Consent });
             await revoke.ExecuteNonQueryAsync(Ct);
         }
         var call = McpAsync(http, "tools/call", Call("identity_ops_forget", new { note = "revoked" }), token);
-        await AuthorizationWaitedAsync(db.Owner, call);
+        await ConnectionEndWaitedAsync(db.Owner, call);
         await revoking.CommitAsync(Ct);
         var answered = await call;
 

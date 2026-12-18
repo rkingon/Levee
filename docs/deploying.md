@@ -232,6 +232,102 @@ routed pages inside it:
 ```
 <!-- end-snippet -->
 
+### From 0.18.0 to 0.18.1
+
+0.18.1 turns on staff through any MCP client, reads every decision Levee makes about who a request is from what its own
+schemes answered, whatever the Host's pipeline does after them, and holds a staff connection's standing where its calls
+run. It has no migration of its own (one where 0.18.0's upgrade never ran, step 4) and moves sign-in's module to schema
+3. A 0.18.0 Host runs beside 0.18.1 on the upgraded database; staff connections are turned on in a deploy of their own,
+once no 0.18.0 Host serves. In order:
+
+1. **Before anything rolls, what runs beside what.** The 0.18.1 Tool runs before any 0.18.1 Host, as every deploy does;
+   a 0.18.0 Host on the upgraded database runs as before (sign-in's functions keep their signatures and answers,
+   0.18.1's are new ones beside them), and the 0.18.0 image stays the rollback. While both serve:
+   - a provider page (sign-in, consent, account, the staff pages) or a Host consent's form rendered by one and posted to
+     the other is refused as an expired form and asks again: 0.18.1 binds those forms to the sign-in that rendered them;
+   - a 0.18.0 Host refuses a staff delegate's token, and whatever it revokes of a staff connection (its consent on
+     Connected apps, or its authorization as it refuses the connection's refresh) it revokes the authorization and
+     tokens alone, leaving the connection's standing row live: its tokens are dead, but a credential's receipt it asked
+     for before can still be taken by its staff member until the receipt or the connection runs out.
+
+   So staff connections stay off (step 6) until every Host that validates, introspects or revokes tokens or consents,
+   and every queue worker, runs 0.18.1.
+2. **The tool and the packages, to 0.18.1**, as for any release ([Upgrading](#upgrading)).
+3. **What the start and a request now refuse,** the patch's breaks, each deliberate, each where 0.18.0 let a Host's own
+   pipeline decide who a request was. A Host that maps as the scaffold and the docs do changes nothing:
+   - **An `IAuthenticationService` or `IPolicyEvaluator` of the Host's registered after Levee's refuses the start**, its
+     Fix in the message: register it above `AddLeveeHost(...)` (and above `AddLeveeDevelopment()` /
+     `AddLeveeApiKeys()`), where Levee's wraps it (`AddScoped` for the service, `AddTransient` for the evaluator). Under
+     an evaluator of the app's, an endpoint whose policy names a Levee scheme, or names none where the default is
+     Levee's, maps no one: leave policy evaluation to ASP.NET Core's, and put what the evaluator did in middleware or an
+     authorization requirement ([startup checks](reference/startup-checks.md)).
+   - **Beside Levee.Identity, an `IAntiforgeryAdditionalDataProvider` registered after Levee's refuses the start:**
+     register it above `AddLeveeHost(...)`, where Levee keeps its data beside the Host's own.
+   - **MCP over the legacy SSE transport, or with `PerSessionExecutionContext`, is answered no one** for listing and
+     calling alike. Fix: the streamable HTTP transport with its default per-request execution context.
+   - **A Levee scheme's result put in the place of the endpoint's own is no one, answered 401:** on an endpoint
+     authenticating by the default scheme, another of Levee's schemes' result the Host authenticates and sets (as its
+     `IAuthenticateResultFeature` or `http.User`), a result it copies, renames, builds or merges with another success,
+     and a user set by middleware after Levee's scheme authenticated. Fix: name the scheme in the endpoint's policy
+     (`RequireAuthorization(new AuthorizationPolicyBuilder(scheme).RequireAuthenticatedUser().Build())`), or make it the
+     default; where a Levee token is meant, name one scheme, not a Levee scheme beside another that also succeeds.
+   - **The mapping reads the token's caller, not the Host's transformation of it:** an `IClaimsTransformation` that
+     renames or rewrites a Levee token's caller still shapes `http.User` for the app's own reads, but the caller is the
+     token's. A mapping that makes a record wider than its credential (an API key or a delegate mapped to a plain
+     member) maps no one: make the record the credential's kind, its `[SignedIn]` shape.
+   - **A credential Levee's scheme refused in any policy evaluation of the endpoint's run refuses the request**, the
+     Host's own (middleware's, an authorization result handler's) included, though another scheme succeeded: a token
+     meant for the app's scheme alone goes where no Levee scheme is evaluated. The other way, an endpoint whose policy
+     names only the app's own scheme (an app JWT beside Levee.Identity) maps by it where Levee's default scheme refused
+     the same bearer token, which 0.18.0 answered 401.
+   - **`IStaff.RevokeAsync` of a grant a call in flight holds, from a call another call's handler sent, throws
+     `conflict`**, nothing revoked (0.18.0 waited 5 seconds, then answered `store.contention`): revoke from a call of
+     its own, or again once the holding call returns.
+
+   What the Host's own authentication code still decides, and what Levee defends whatever it does, is [the
+   decision](decisions/the-hosts-authentication-pipeline-is-trusted.md).
+4. **The Tool, as the owner, before any 0.18.1 Host starts,** as every deploy runs it ([the Tool,
+   whole](postgres.md#the-tool-whole)): `LeveeSchema.Modules(LeveeComposition.Modules)` brings Levee.Identity to schema
+   3 (a staff connection's standing, a row per connection), and a 0.18.1 Host refuses a database at 2, naming the fix.
+   Its `LeveeSchema.Grants` now refuses a schema 0.18.0's upgrade never reached (`levee_policies_read_once()` missing: a
+   `Levee018` recorded without `UpgradeLeveeSchema()`), before any 0.18.1 Host rolls and keeping nothing its transaction
+   ran, so the 0.18.0 Hosts keep running. Fix: add a new migration as the owner (`dotnet ef migrations add
+   LeveeUpgrade`) whose `Up` is `migrationBuilder.UpgradeLeveeSchema()` (`UpgradeLeveeSchema("<schema>")` for a schema
+   of the app's) and run the Tool again; the applied empty `Levee018` isn't run again, so the call can't go in it. A
+   schema 0.18.0's upgrade reached, or one made fresh, needs nothing. The refusal is one line with its Fix in the
+   message: the scaffold's Tool writes it and exits 1, and an existing Tool can do the same around its grants (`catch
+   (PostgresException refused) when (refused.SqlState == PostgresErrorCodes.RaiseException)`, writing
+   `refused.MessageText` and any `refused.Hint`, then `Environment.ExitCode = 1`).
+5. **Then the Hosts,** as [the release](#the-release) rolls them, the queue's workers first. A 0.18.0 Host runs beside
+   them, as step 1 has it.
+6. **Staff through any MCP client, a deploy of its own,** once every Host and worker runs 0.18.1 and no 0.18.0 Host
+   serves ([Staff through any MCP client](sign-in.md#staff-through-any-mcp-client)). In 0.18.0, `t.Staff()` failed the
+   build (LEVEE180) and both it and `.LeveeStaffAccess(...)` refused the start; 0.18.1 takes them:
+   - `o.ThirdPartyClients(t => t.Staff(...))` beside `o.Staff()`, on every replica that serves the provider before staff
+     connect: a replica not taking them refuses a connection's code or refresh token for good. A connection lasts an
+     hour from its fresh sign-in with no refresh token, `s.Duration` changing it; `s.Refreshes(lasting)` keeps it going
+     by refresh tokens to `lasting` from that sign-in (`t.Staff(s => s.Refreshes(TimeSpan.FromHours(8)))`, a working
+     day's);
+   - `.LeveeStaffAccess(...)` on the resource, beside its mark, naming the words it offers staff;
+   - the `[SignedIn(Caller.StaffDelegate)]` record LEVEE180 asks for, granted its words in the access policy as staff's
+     are;
+   - `SignInAs.Staff` for a third-party client in the sign-in decision, under the platform's grant. A staff member's
+     client connected as a member before then is refused at its next code exchange or refresh, its consent revoked: they
+     connect it again, selecting staff words.
+
+   An app that doesn't take staff connections does none of this.
+
+What changes at run time with nothing the app wrote:
+
+- **A member delegate's stream ends once its consent is revoked**, as a staff connection's does, and an MCP call the
+  resource gate reads is held to 1 MiB (413) however it was buffered.
+- **A Development token's member fields are its own claims as its form gave them**, whatever a transformation makes of
+  them.
+- **A Host consent's form under `Levee.Identity.Session` is bound to that one sign-in:** one rendered before the same
+  person signed in again is refused as expired and asks again
+  ([a Host's consent](connections.md#a-users-consent)). The vendor's return keeps the browser's antiforgery cookie, so a
+  form open in another tab still posts, unless the app's own page it lands on mints a token on every request.
+
 ### From 0.17.2 to 0.18.0
 
 0.18.0 moves every policy of Levee's to read each of its calls once a statement, and adds staff's administration as
@@ -330,6 +426,10 @@ start until the database holds it at its package's version, naming the fix. In o
      caller's credential (a back office's client, an API key) doesn't hold every word the top role
      grants, or is bound to a scope key. A back office that founds organizations is issued the top role's words, or founds
      as staff signed in.
+   - **A published catalog records the modules' new operations.** Where a Host publishes `catalog.json` and composes a
+     module that now serves `levee.*` operations (staff's administration, below), `dotnet levee check` stays red, naming
+     them as added, until `dotnet levee catalog <Host project> --write` records the build's catalog; commit it with the
+     upgrade, then run the final `dotnet levee check`.
 
    What an app takes up when it chooses, in this release or a later deploy:
    - **A provider's key split out of its settings** (LEVEE270, [Vendor calls](providers.md#its-settings)), so Development
@@ -350,8 +450,9 @@ start until the database holds it at its package's version, naming the fix. In o
      job, and replaying a vendor's delivery, a webhook or a drain's rejected event. Founding an organization and inviting
      a member run as sent. Issuing a key or a client answers a receipt: the staff person takes its secret on the Host's
      credentials page, never through the call.
-   - **Staff through any MCP client arrives in 0.18.1:** in 0.18.0 a Host composing `t.Staff()` or `.LeveeStaffAccess(...)`
-     doesn't start, told to take it out; staff work through their own sign-in at the Host, where the administration, the
+   - **Staff through any MCP client arrives in 0.18.1:** in 0.18.0 `t.Staff()` fails the build (LEVEE180; suppressed,
+     the Host's start still refuses it), and a mapping's `.LeveeStaffAccess(...)` refuses the Host's start, each told to
+     take it out; staff work through their own sign-in at the Host, where the administration, the
      Approvals page and the Credentials page are theirs
      ([Staff through any MCP client](sign-in.md#staff-through-any-mcp-client)).
    - **A subscription resumed where its reader was** (`IResumableSubscriptionHandler`,
@@ -374,7 +475,8 @@ start until the database holds it at its package's version, naming the fix. In o
      the projects' table, its organization column: a member renames a project there and never makes, moves or removes
      one), and the platform twins (`*_for_member`) and the port are deleted. It ships in a deploy of its own, step 7.
 4. **The release's migration:** one, whose model change may be none (`dotnet ef migrations add Levee018`):
-   `migrationBuilder.UpgradeLeveeSchema()`. It moves each policy one of Levee's installers wrote (0.15.0 to 0.17.2) to
+   `migrationBuilder.UpgradeLeveeSchema()` (`UpgradeLeveeSchema("<schema>")` where Levee is in a schema of the app's). It
+   moves each policy one of Levee's installers wrote (0.15.0 to 0.17.2) to
    the read-once form, adds the membership directory's functions, replaces the job-end functions so an end Oxbow decided
    waits on a staff retry, and lets an organization's members read its audit at its level. The policies' move is the
    catalog's, no row rewritten, but altering a policy holds its table `ACCESS EXCLUSIVE` until the migration commits:
@@ -384,6 +486,10 @@ start until the database holds it at its package's version, naming the fix. In o
    statement ([Postgres](postgres.md#setup-as-the-owner)). A policy of the app's own under Levee's name is left as it is,
    unless it's exactly what an installer of Levee's wrote (its name, table, command, roles and predicates): that one is
    moved too, admitting what it did ([the decision](decisions/the-scope-policy-read-once-a-statement.md)).
+   A `Levee018` recorded without the call passes 0.18.0 unnoticed: the Tool migrates and the Host starts, its policies
+   still read per row. From 0.18.1 the Tool's `LeveeSchema.Grants` refuses that schema on the deploy, before any Host
+   rolls, and a Host refuses to start on it; a migration already applied isn't run again, so add a new one whose `Up` is
+   `migrationBuilder.UpgradeLeveeSchema()` (with Levee's schema named, as above).
 5. **The Tool, as the owner, before any 0.18 Host starts,** as every deploy runs it
    ([the Tool, whole](postgres.md#the-tool-whole)): the migrations, Oxbow's schema, the roles, then
    `LeveeSchema.Modules(LeveeComposition.Modules)`, which brings up each module the app composes: Levee.Identity to 2 (a

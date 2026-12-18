@@ -551,7 +551,18 @@ public sealed record OpsChange(string Note) : IOperation<Unit>;
 
 internal sealed class OpsChangeHandler : IOperationHandler<OpsChange, Unit>
 {
-    public Task<Result<Unit>> HandleAsync(OpsChange operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+    /// <summary>Notes whose call waits here, its standing held, until the test lets it go: entered, then released.</summary>
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (TaskCompletionSource Entered, Task Released)> Held = new();
+
+    public async Task<Result<Unit>> HandleAsync(OpsChange operation, OperationContext context, CancellationToken ct)
+    {
+        if (Held.TryGetValue(operation.Note, out var gate))
+        {
+            gate.Entered.TrySetResult();
+            await gate.Released;
+        }
+        return Unit.Value;
+    }
 }
 
 /// <summary>What staff undo for good: each call approved by a person before it runs; one that fails leaves its approval for its retry.</summary>
@@ -575,6 +586,28 @@ internal sealed class OpsForgetHandler : IOperationHandler<OpsForget, Unit>
         Ran.Enqueue(operation.Note);
         return Task.FromResult<Result<Unit>>(Unit.Value);
     }
+}
+
+/// <summary>Staff's own grant, revoked by a call this one's handler sends as the platform: the sent call's answer, its code where refused.</summary>
+[Operation("identity.ops_drop_grant", "ops.write", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Destructive = true)]
+public sealed record OpsDropGrant(Guid Grant) : IOperation<string>;
+
+internal sealed class OpsDropGrantHandler(Dispatcher dispatcher) : IOperationHandler<OpsDropGrant, string>
+{
+    public async Task<Result<string>> HandleAsync(OpsDropGrant operation, OperationContext context, CancellationToken ct) =>
+        await dispatcher.SendAsync(new RevokeStaff(operation.Grant), new SystemPrincipal("platform-admin"), ct) is var sent && sent.IsSuccess
+            ? $"revoked:{sent.Value}" : sent.Error.Code;
+}
+
+/// <summary>Staff's own consent, revoked by a call this one's handler sends as the person: the sent call's answer, its code where refused.</summary>
+[Operation("identity.ops_drop_consent", "ops.write", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Destructive = true)]
+public sealed record OpsDropConsent(Guid Consent) : IOperation<string>;
+
+internal sealed class OpsDropConsentHandler(Dispatcher dispatcher) : IOperationHandler<OpsDropConsent, string>
+{
+    public async Task<Result<string>> HandleAsync(OpsDropConsent operation, OperationContext context, CancellationToken ct) =>
+        await dispatcher.SendAsync(new RevokeConsent(operation.Consent), new Person(context.Principal.Subject), ct) is var sent && sent.IsSuccess
+            ? $"revoked:{sent.Value}" : sent.Error.Code;
 }
 
 /// <summary>A tenant's write, audited as whoever sent it.</summary>

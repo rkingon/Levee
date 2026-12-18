@@ -359,10 +359,17 @@ public sealed class ApiTests : IAsyncDisposable
             : null;
     }
 
-    /// <summary>The same webhook in both shapes: in MapLeveeApi's group, and hand-written, answering 413 itself.</summary>
-    private static async Task<WebApplication> Hooked()
+    /// <summary>
+    /// The same webhook in both shapes: in MapLeveeApi's group, and hand-written, answering 413 itself. <paramref name="observed"/>:
+    /// on a Host that registers Levee's own authentication, whose mapping reads a view of the request.
+    /// </summary>
+    private static async Task<WebApplication> Hooked(bool observed = false)
     {
-        var app = Host(false, _ => { }, start: false);
+        var app = Host(false, _ => { }, observed ? s =>
+        {
+            s.AddSingleton<IAccessPolicy, TestAccess>();
+            LeveeEvidence.Observe(s.AddAuthentication().Services, EvidenceComposed.Development);
+        } : null, start: false);
         app.MapLeveeApi("/hooks", Hook, "public").MapPost("/{tenant}/counts", (string tenant, LeveeBody<CountBody> body) => new Count(tenant, body.Value.Name));
         app.MapPost("/hand/{tenant}/counts", async (string tenant, HttpContext http, Dispatcher dispatcher) =>
         {
@@ -416,11 +423,13 @@ public sealed class ApiTests : IAsyncDisposable
     }
 
     [Theory]
-    [InlineData("/hooks/acme/counts")]
-    [InlineData("/hand/acme/counts")]
-    public async Task A_webhooks_caller_verifies_the_bytes_its_route_reads(string path)
+    [InlineData("/hooks/acme/counts", false)]
+    [InlineData("/hand/acme/counts", false)]
+    // The mapping reads the body through its view of the request: what it buffered is the route's to bind.
+    [InlineData("/hooks/acme/counts", true)]
+    public async Task A_webhooks_caller_verifies_the_bytes_its_route_reads(string path, bool observed)
     {
-        await using var app = await Hooked();
+        await using var app = await Hooked(observed);
         using var http = app.GetTestClient();
         var name = Name();
 

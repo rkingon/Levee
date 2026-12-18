@@ -8,9 +8,12 @@ namespace Levee;
 /// principal itself, so an approval binds whatever its kind carries: a staff delegate's client and consent, a session), the
 /// operation, the scope it runs in, and its whole input as the wire writes it, with the SHA-256 of its canonical form (as a
 /// key's repeat is compared: a dictionary's entries in any order are one input): an approval is of this very call, never of
-/// the operation alone.
+/// the operation alone. <see cref="SentBy"/> is the call whose handler sent it, whose holds keeping it may share.
 /// </summary>
-internal sealed record ApprovalAsked(Principal Principal, OperationDescriptor Operation, WorkScope Scope, string Input, string Hash);
+internal sealed record ApprovalAsked(Principal Principal, OperationDescriptor Operation, WorkScope Scope, string Input, string Hash)
+{
+    public OperationContext? SentBy { get; init; }
+}
 
 /// <summary>
 /// The approval a person gives a destructive call, which the app composes (Levee.Identity's for staff). Asked by the dispatcher
@@ -26,6 +29,12 @@ internal interface IApprovals
     /// again and runs again, harmlessly, as its operation declares (Idempotent or Conflicts).
     /// </summary>
     Task<ApprovalSpend> ConsumeAsync(ApprovalAsked asked, CancellationToken ct);
+
+    /// <summary>
+    /// Whether what the caller of <paramref name="asked"/>, its approval spent, came through still stands by the clock now, read
+    /// as its handler starts: false answers it as <see cref="ApprovalSpend.CallerEnded"/>, the spend rolled back.
+    /// </summary>
+    bool Stands(ApprovalAsked asked);
 
     /// <summary>
     /// Records <paramref name="asked"/> for a person to approve, once the refused call's unit has rolled back, apart from it; and
@@ -72,16 +81,19 @@ internal static class Approvals
 {
     /// <summary>The call as an approval is asked for, and what spending one of it came to.</summary>
     public static async Task<(ApprovalSpend Spend, ApprovalAsked Asked)> ConsumedAsync(IServiceProvider services, OperationDescriptor descriptor, IOperation operation,
-        Principal principal, WorkScope scope, CancellationToken ct)
+        Principal principal, WorkScope scope, OperationContext? sentBy, CancellationToken ct)
     {
         var input = JsonSerializer.SerializeToElement(operation, descriptor.InputType, LeveeJson.Options);
         // As a key's repeat is compared: members in one order, numbers by value, arrays as they are, where it was asked by kind.
-        var asked = new ApprovalAsked(principal, descriptor, scope, input.GetRawText(), Convert.ToHexStringLower(Dispatcher.Hash(scope, input, byValue: true)));
+        var asked = new ApprovalAsked(principal, descriptor, scope, input.GetRawText(), Convert.ToHexStringLower(Dispatcher.Hash(scope, input, byValue: true)))
+        {
+            SentBy = sentBy,
+        };
         // None composed: no one can approve it, so nothing runs.
         return (services.GetService<IApprovals>() is { } approvals ? await approvals.ConsumeAsync(asked, ct) : ApprovalSpend.Unapproved, asked);
     }
 
-    /// <summary>A call whose caller's connection ended before its approval was spent or kept: answered as a revoked credential is.</summary>
+    /// <summary>A call whose caller's connection ended before its write: answered as a revoked credential is.</summary>
     public static Error Ended(string operation) =>
         Error.Unauthenticated($"{operation} was sent through a connection that no longer holds (its consent or the grant behind it was revoked, or it ended): "
             + "nothing was done, and nothing was kept for approval.");
@@ -97,7 +109,17 @@ internal static class Approvals
         {
             return Error.Forbidden(LeveeErrors.ApprovalRequired, ApprovalChecks.Uncomposed.Format(asked.Operation.Name));
         }
-        return await approvals.PendingAsync(asked, ct) switch
+        ApprovalPending pending;
+        try
+        {
+            pending = await approvals.PendingAsync(asked, ct);
+        }
+        // Kept in a unit of its own, after the call's rolled back: what its store refused (a hold's wait run out) is answered as the call's would be.
+        catch (Exception e) when (services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>().Classify(e) is { } refused)
+        {
+            return refused;
+        }
+        return pending switch
         {
             ApprovalPending.Kept kept => Error.Forbidden(LeveeErrors.ApprovalRequired,
                 $"{asked.Operation.Name} needs a person's approval of this very call: nothing was done. Its receipt is {kept.Receipt}; once they approve it, send the same call again."),

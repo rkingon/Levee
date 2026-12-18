@@ -7,8 +7,12 @@ namespace Levee;
 /// A third-party client the platform's staff connected (an MCP client), acting for them: the staff's subject, held to the
 /// access words they selected (<see cref="IAccessLimitedPrincipal.Access"/>), holding no membership and no scope.
 /// <see cref="Client"/> is the client's id, which the audit keeps beside them. Levee holds it to the staff grant it was issued
-/// under and to the connection the staff made, read as each token is used. Arrives for apps in 0.18.1.
+/// under and to the connection the staff made, read as each token is used.
 /// </summary>
+[Brief("A third-party MCP client the platform's staff connect, for staff-only work",
+    Shape = HostComposition.Head + "o.ThirdPartyClients(t => t.Staff()))), beside services.AddLeveeOperations(configuration, o => o.Staff()) where the app composes; MapMcp(...).LeveeResource(\"<YourName>\", \"<your.access>\").LeveeStaffAccess(\"levee.<set>.read\", ...); [SignedIn(Caller.StaffDelegate)] record (string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal with Kind => SubjectKind.Operator; the sign-in decision answering SignInAs.Staff for a third-party client's attempt under the platform's grant.",
+    Index = "`t.Staff()`, `.LeveeStaffAccess(...)`, a `[SignedIn(Caller.StaffDelegate)]` record",
+    Doc = "docs/sign-in.md#Staff through any MCP client")]
 public interface IStaffDelegatePrincipal : IAccessLimitedPrincipal
 {
     string Client { get; }
@@ -23,48 +27,50 @@ public interface IStaffDelegatePrincipal : IAccessLimitedPrincipal
 public static class LeveeStaffCredential
 {
     /// <summary>
-    /// Whether the result <paramref name="user"/> is mapped as is staff's or a staff delegate's: so where the request's
-    /// authentication validated such a credential for it, or its claims name either kind. <paramref name="principal"/> is the
-    /// app's record made of that credential alone (<paramref name="staff"/> of its subject and sign-in,
-    /// <paramref name="delegated"/> of its subject, client and words), a delegate bound to its connection; null where claims
-    /// name one that no credential was validated as, where the result merges several schemes' or holds several credentials,
-    /// or where the app marks no record of its kind.
+    /// Whether the mapping of <paramref name="user"/> is decided here: where a Levee entry point maps one credential its own
+    /// authentication validated, <paramref name="user"/> must be the copy of that credential the entry point handed out, and
+    /// staff or a staff delegate is made of it alone (<paramref name="staff"/> of its subject and sign-in,
+    /// <paramref name="delegated"/> of its subject, client and words, a delegate bound to its connection); any other user
+    /// there is no one. Elsewhere, claims that name staff or a staff delegate are no one. Not decided (false): the claims of
+    /// <paramref name="user"/> make the caller.
     /// </summary>
     public static bool Validated(ClaimsPrincipal user, Func<string, string?, Principal?>? staff, Func<string, string, IReadOnlySet<string>, Principal>? delegated,
         out Principal? principal)
     {
         ArgumentNullException.ThrowIfNull(user);
         principal = null;
-        var current = CredentialMapping.Current;
-        var mapped = current is not null && current.Maps(user) ? current.Credentials : [];
-        if (mapped.Count == 0)
+        if (CredentialMapping.Current is { Selection: { Outcome: SelectionOutcome.Proven, Capture: { } capture } } current)
         {
-            return user.FindAll(LeveeClaims.Caller).Any(c => c.Value == LeveeClaims.Of(Caller.Staff) || c.Value == LeveeClaims.Of(Caller.StaffDelegate));
+            if (!ReferenceEquals(user, current.Handed))
+            {
+                return true;
+            }
+            if (capture.Credential is { Kind: Caller.Staff } held)
+            {
+                principal = staff?.Invoke(held.Subject, held.Session) is { } made && made.Subject == held.Subject && made is not IAccessLimitedPrincipal ? made : null;
+                return true;
+            }
+            if (capture.Credential is { Kind: Caller.StaffDelegate } connected)
+            {
+                if (connected.Connection is { } connection && delegated?.Invoke(connected.Subject, connection.Client, connected.Access) is IStaffDelegatePrincipal bound
+                    and Principal made && made.Subject == connected.Subject && bound.Client == connection.Client && bound.Access.SetEquals(connected.Access))
+                {
+                    StaffDelegation.Keep(made, connection, connected.Recheck);
+                    principal = made;
+                }
+                return true;
+            }
+            return Names(user);
         }
-        if (mapped.Count > 1 || current!.Succeeded > 1)
-        {
-            return true;
-        }
-        var credential = mapped[0];
-        if (credential.Kind == Caller.Staff)
-        {
-            principal = staff?.Invoke(credential.Subject, credential.Session) is { } made && made.Subject == credential.Subject && made is not IAccessLimitedPrincipal
-                ? made : null;
-        }
-        else if (credential.Connection is { } connection && delegated?.Invoke(credential.Subject, connection.Client, credential.Access) is IStaffDelegatePrincipal held
-            and Principal made && made.Subject == credential.Subject && held.Client == connection.Client && held.Access.SetEquals(credential.Access))
-        {
-            StaffDelegation.Keep(made, connection, credential.Recheck);
-            principal = made;
-        }
-        return true;
+        return Names(user);
     }
+
+    private static bool Names(ClaimsPrincipal user) =>
+        user.FindAll(LeveeClaims.Caller).Any(c => c.Value == LeveeClaims.Of(Caller.Staff) || c.Value == LeveeClaims.Of(Caller.StaffDelegate));
 
     /// <summary>Why <paramref name="user"/>, refused, is no one, where its claims name staff or a staff delegate; null otherwise.</summary>
     internal static string? Refused(ClaimsPrincipal? user) =>
-        user?.FindAll(LeveeClaims.Caller).Any(c => c.Value == LeveeClaims.Of(Caller.Staff) || c.Value == LeveeClaims.Of(Caller.StaffDelegate)) == true
-            ? StaffCredentialChecks.Unvalidated.Format()
-            : null;
+        user is not null && Names(user) ? StaffCredentialChecks.Unvalidated.Format() : null;
 }
 
 internal static class StaffCredentialChecks
@@ -89,7 +95,41 @@ internal sealed record StaffConsent(string Consent, Guid Grant, string Resource,
 /// connection and words, and what a stream it opens asks again.
 /// </summary>
 internal sealed record ValidatedCredential(string Scheme, Caller Kind, string Subject, string? Session, StaffConsent? Connection,
-    IReadOnlySet<string> Access, IRecheckedCredential? Recheck);
+    IReadOnlySet<string> Access, IRecheckedCredential? Recheck)
+{
+    /// <summary>
+    /// A credential as its claims name it, read as the generated mapping reads them: its kind and subject each named once and
+    /// not blank; null where they name neither. Development's sign-in is staff only in 0.17's shape, and otherwise names what
+    /// the app's own form asked (its fields are the app's vocabulary, not Levee's): null, so it maps as the app's own claims.
+    /// </summary>
+    public static ValidatedCredential? Of(string scheme, ClaimsPrincipal claims, bool development = false, IRecheckedCredential? recheck = null)
+    {
+        if (development)
+        {
+            return StaffClaims.Of(claims) is var (staff, staffSession)
+                ? new(scheme, Caller.Staff, staff, staffSession, null, System.Collections.Frozen.FrozenSet<string>.Empty, recheck)
+                : null;
+        }
+        var kind = CredentialClaims.Single(claims, LeveeClaims.Caller) is { } named ? LeveeClaims.Parse(named) : null;
+        // Staff are made only of what Levee's own validation kept of a staff token (or Development's 0.17 shape), never read here.
+        if (kind is null or Caller.Staff or Caller.StaffDelegate || CredentialClaims.Single(claims, LeveeClaims.Subject) is not { } subject)
+        {
+            return null;
+        }
+        return new(scheme, kind.Value, subject, CredentialClaims.Single(claims, LeveeClaims.SessionId), null, CredentialClaims.Access(claims), recheck);
+    }
+}
+
+/// <summary>A credential's claims read as the generated mapping reads them.</summary>
+internal static class CredentialClaims
+{
+    // Its type in any case, present once, not blank: one present twice is refused, never one of them chosen.
+    public static string? Single(ClaimsPrincipal user, string type) =>
+        user.FindAll(type).Take(2).ToList() is [{ Value: var value }] && !string.IsNullOrWhiteSpace(value) ? value : null;
+
+    public static IReadOnlySet<string> Access(ClaimsPrincipal user) =>
+        System.Collections.Frozen.FrozenSet.ToFrozenSet(user.FindAll(LeveeClaims.Access).Select(c => c.Value), StringComparer.Ordinal);
+}
 
 /// <summary>
 /// Claims that name staff as 0.17's generated mapping made staff of them: the caller and the subject each named once and not
@@ -110,78 +150,34 @@ internal static class StaffClaims
 }
 
 /// <summary>
-/// The staff and staff delegates' credentials one request's authentication validated, each by the bearer token it validated:
-/// a result names its credential by carrying that very token (its properties keep it, and keep it through a transformation or
-/// a clone of the result), never by the scheme's name or by the principal object it holds now. Held to the request it was
-/// made for (<typeparamref name="TRequest"/>) and to that request's life: found in another, or after it ended, it holds nothing.
+/// The selection a Levee entry point is mapping now, and the one user it handed the app's mapping: current only while that
+/// entry point runs the mapping, never as an ambient lookup of the request, nor after it returns.
 /// </summary>
-internal sealed class RequestCredentials<TRequest>(TRequest owner) where TRequest : class
-{
-    private readonly Lock _gate = new();
-    private readonly Dictionary<string, ValidatedCredential> _validated = new(StringComparer.Ordinal);
-    private volatile bool _ended;
-
-    public void Add(string token, ValidatedCredential credential)
-    {
-        lock (_gate)
-        {
-            _validated[token] = credential;
-        }
-    }
-
-    /// <summary>What <paramref name="token"/> was validated as, by the scheme a result of it names, for <paramref name="request"/> alone.</summary>
-    public ValidatedCredential? Of(TRequest request, string? token, string scheme)
-    {
-        if (_ended || !ReferenceEquals(request, owner) || token is null)
-        {
-            return null;
-        }
-        lock (_gate)
-        {
-            return _validated.TryGetValue(token, out var credential) && credential.Scheme == scheme ? credential : null;
-        }
-    }
-
-    /// <summary>Whether it's <paramref name="request"/>'s, still running.</summary>
-    public bool Holds(TRequest request) => !_ended && ReferenceEquals(request, owner);
-
-    /// <summary>Its request answered: a context the server reuses for the next one, or a copy kept since, finds nothing here.</summary>
-    public void End() => _ended = true;
-}
-
-/// <summary>
-/// The credentials of the authentication result Levee's entry point maps (a request's default, a policy's merge of several,
-/// a route's session read by its own scheme), and how many schemes' results succeeded into it: current only while that entry
-/// point runs the app's mapping, never as an ambient lookup of the request, nor after it returns.
-/// </summary>
-internal sealed record CredentialMapping(IReadOnlyList<ValidatedCredential> Credentials, int Succeeded, ClaimsPrincipal? Result)
+internal sealed class CredentialMapping(EvidenceSelection selection, ClaimsPrincipal? handed)
 {
     private static readonly AsyncLocal<Running?> Mapped = new();
 
-    public static CredentialMapping None { get; } = new([], 0, null);
+    public EvidenceSelection Selection { get; } = selection;
 
-    /// <summary>
-    /// Whether <paramref name="user"/> is the result this is of, or holds only its identities: a principal the app's mapping
-    /// reads of anything else (another scheme's result its route read) is that one's, which no credential here is.
-    /// </summary>
-    public bool Maps(ClaimsPrincipal user) =>
-        Result is { } result && (ReferenceEquals(user, result) || user.Identities.Any() && user.Identities.All(i => result.Identities.Any(r => ReferenceEquals(r, i))));
+    /// <summary>The user the mapping was handed: under a proven credential, the one principal it may map.</summary>
+    public ClaimsPrincipal? Handed { get; } = handed;
 
     /// <summary>The mapping a Levee entry point is running now; none outside one, nor in work it started that outlives it.</summary>
     public static CredentialMapping? Current => Mapped.Value?.Mapping;
 
     /// <summary>
-    /// Runs <paramref name="map"/>, the app's mapping of this result, with this current. A task <paramref name="map"/> starts
-    /// carries the same holder, which is emptied as the mapping returns: what it asks afterwards is no entry point's.
+    /// Runs <paramref name="map"/>, the app's mapping, with this current, and holds what it made to the credential it was
+    /// made of. A task <paramref name="map"/> starts carries the same holder, which is emptied as the mapping returns.
     /// </summary>
-    public async ValueTask<T> RunAsync<T>(Func<ValueTask<T>> map)
+    public async ValueTask<Principal?> RunAsync(Func<ValueTask<Principal?>> map)
     {
         var before = Mapped.Value;
         var running = new Running(this);
         Mapped.Value = running;
         try
         {
-            return await map();
+            var made = await map();
+            return made is null || Selection.Outcome != SelectionOutcome.Proven || CredentialCeiling.Holds(made, Selection.Capture!) ? made : null;
         }
         finally
         {
@@ -200,6 +196,85 @@ internal sealed record CredentialMapping(IReadOnlyList<ValidatedCredential> Cred
             set => _mapping = value;
         }
     }
+}
+
+/// <summary>
+/// What a mapping may make of a credential Levee validated, whoever wrote the mapping: never wider than the credential. Its
+/// subject the credential's; every limit the credential's kind carries present on the record and the credential's own (a
+/// client's scope, words and holder, a delegate's scope, client and words, a parent client's parent, a guest's partition, a
+/// staff delegate's connection); its sign-in the credential's where it takes one; staff's mark only on staff's own; never
+/// anonymous, the system or a job. A record narrower than the credential (a person placed in one tenant) is the app's to make.
+/// </summary>
+internal static class CredentialCeiling
+{
+    // The limits the generated mapping's shapes give each kind (OperationGenerator.SignIn's Callers): a person's shape needs no
+    // interface here, since a person's token carries no limit and apps map people to records of their own (the scaffold's).
+    private static readonly Dictionary<Caller, (Type[] Required, Type[] Never)> Shapes = new()
+    {
+        [Caller.Person] = ([], []),
+        [Caller.Client] = ([typeof(IScopedPrincipal), typeof(IAccessLimitedPrincipal)], []),
+        [Caller.Platform] = ([typeof(IAccessLimitedPrincipal)], []),
+        [Caller.Guest] = ([typeof(IGuestPrincipal)], []),
+        [Caller.Delegate] = ([typeof(IDelegatePrincipal)], []),
+        [Caller.Staff] = ([], [typeof(IMemberPrincipal), typeof(IScopedPrincipal), typeof(IParentScopedPrincipal), typeof(IAccessLimitedPrincipal), typeof(IDelegatePrincipal)]),
+        [Caller.ParentClient] = ([typeof(IParentScopedPrincipal), typeof(IAccessLimitedPrincipal)], [typeof(IScopedPrincipal), typeof(IMemberPrincipal), typeof(IDelegatePrincipal)]),
+        [Caller.StaffDelegate] = ([typeof(IStaffDelegatePrincipal)], [typeof(IMemberPrincipal), typeof(IScopedPrincipal), typeof(IParentScopedPrincipal), typeof(IDelegatePrincipal)]),
+    };
+
+    public static bool Holds(Principal made, EvidenceCapture capture)
+    {
+        if (capture.Credential is not { } credential || made is AnonymousPrincipal or SystemPrincipal or JobPrincipal || made.Subject != credential.Subject)
+        {
+            return false;
+        }
+        var kind = credential.Kind;
+        var type = made.GetType();
+        var staff = kind is Caller.Staff or Caller.StaffDelegate;
+        if (type.GetCustomAttributes(typeof(SignedInAttribute), inherit: false) is [SignedInAttribute { Caller: var marked }] && marked != kind
+            || !staff && made is IStaffDelegatePrincipal)
+        {
+            return false;
+        }
+        var (required, never) = Shapes[kind];
+        if (required.Any(r => !r.IsAssignableFrom(type)) || never.Any(n => n.IsAssignableFrom(type)))
+        {
+            return false;
+        }
+        if (kind == Caller.StaffDelegate && (StaffDelegation.Of(made) is not { } bound || bound != credential.Connection))
+        {
+            return false;
+        }
+        var claims = capture.Claims();
+        var limits = Limits(kind);
+        var granted = kind == Caller.StaffDelegate ? credential.Access : CredentialClaims.Access(claims);
+        return (!limits.Scope || Same(((IScopedPrincipal)made).ScopeKey, claims, LeveeClaims.Scope))
+            && (!limits.Parent || Same(((IParentScopedPrincipal)made).ParentKey, claims, LeveeClaims.Parent))
+            && (!limits.Client || Same((made as IDelegatePrincipal)?.Client ?? (made as IStaffDelegatePrincipal)?.Client, claims, LeveeClaims.Client))
+            && (kind != Caller.Client || made is not IHeldPrincipal held || Same(held.Holder, claims, LeveeClaims.Holder))
+            && (kind != Caller.Client || made is IHeldPrincipal || !claims.HasClaim(c => c.Type == LeveeClaims.Holder))
+            && (!limits.Words || ((IAccessLimitedPrincipal)made).Access is { Count: > 0 } words && words.All(granted.Contains))
+            // A mapping supplies no sign-in of its own, and a record taking one (a `string SessionId`) is made only of a credential naming one.
+            && (type.GetProperty("SessionId") is not { } session || session.PropertyType != typeof(string)
+                || (credential.Session is not null || Nullability.Create(session).ReadState == System.Reflection.NullabilityState.Nullable)
+                && string.Equals((string?)session.GetValue(made), credential.Session, StringComparison.Ordinal));
+    }
+
+    private static System.Reflection.NullabilityInfoContext Nullability => new();
+
+    private static (bool Scope, bool Parent, bool Client, bool Words) Limits(Caller kind) => kind switch
+    {
+        Caller.Client => (true, false, false, true),
+        Caller.Platform => (false, false, false, true),
+        Caller.Guest => (true, false, false, false),
+        Caller.Delegate => (true, false, true, true),
+        Caller.ParentClient => (false, true, false, true),
+        Caller.StaffDelegate => (false, false, true, true),
+        _ => (false, false, false, false),
+    };
+
+    // What the record names is what the credential names, ordinally (a key's holder it names none of, empty).
+    private static bool Same(string? taken, ClaimsPrincipal claims, string type) =>
+        string.Equals(taken ?? "", CredentialClaims.Single(claims, type) ?? "", StringComparison.Ordinal);
 }
 
 internal static class StaffDelegation
@@ -231,4 +306,10 @@ internal static class StaffDelegation
 internal interface IStaffStanding
 {
     Task<bool> HoldsAsync(string subject, StaffConsent connection, CancellationToken ct);
+
+    /// <summary>
+    /// Whether the connection this call holds still stands by the clock now (its deadline as the app sets it): read again after
+    /// whatever the call waited on since it was held. False where this call holds it no longer.
+    /// </summary>
+    bool Still(string subject, StaffConsent connection);
 }

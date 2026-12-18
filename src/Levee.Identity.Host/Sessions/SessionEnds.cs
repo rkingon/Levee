@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -125,19 +124,19 @@ internal sealed partial class SessionEnds(LeveeUsersDb db, SignInMethods methods
 /// </summary>
 internal static class EndedCookie
 {
-    private static readonly object Key = new();
+    /// <summary>
+    /// Kept by the cookie's validation just before it refuses the ended sign-in; as that refusal is answered, the cookie as its
+    /// handler read it says who it was.
+    /// </summary>
+    public static void Keep(HttpContext http) => LeveeEvidence.Of(http).Pend(EndedSignIn.Key, new EndedSignIn());
 
-    public static void Keep(HttpContext http, ClaimsPrincipal? principal, string session)
+    /// <summary>Who the ended sign-in the request's cookie refused was, for the sign-out that ends in it; null where none.</summary>
+    public static (string Subject, string? Session)? Of(HttpContext http)
     {
         var userId = http.RequestServices.GetRequiredService<IOptions<IdentityOptions>>().Value.ClaimsIdentity.UserIdClaimType;
-        if (principal?.FindFirst(userId)?.Value is { Length: > 0 } subject)
-        {
-            http.Items[Key] = new Kept(subject, session);
-        }
+        return LeveeEvidence.Existing(http)?.Captures().LastOrDefault(c => c.Kind == EvidenceKind.EndedBrowser) is { } ended
+            && ended.Claims().FindFirst(userId)?.Value is { Length: > 0 } subject && ended.Item(Accounts.SignInId) is { Length: > 0 } session
+            ? (subject, session)
+            : null;
     }
-
-    public static (string Subject, string? Session)? Of(HttpContext http) =>
-        http.Items.TryGetValue(Key, out var kept) && kept is Kept(var subject, var session) ? (subject, session) : null;
-
-    private sealed record Kept(string Subject, string Session);
 }

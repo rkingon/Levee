@@ -128,9 +128,24 @@ internal sealed class StaffUnit(Dispatcher dispatcher)
 {
     private static readonly SystemPrincipal Matcher = new(StaffText.Matcher);
 
-    public Task<Guid?> MatchAsync(string subject, IReadOnlyList<string> addresses, CancellationToken ct) =>
-        dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Matcher, "staff's match",
-            (unit, token) => unit.GetRequiredService<IStaffStore>().MatchAsync(subject, addresses, token), ct);
+    /// <summary>
+    /// The grant <paramref name="subject"/> is matched to now; its waits bounded where <paramref name="bounded"/> (matched from
+    /// inside a call, which a lock it waits on may be waiting on).
+    /// </summary>
+    public Task<Guid?> MatchAsync(string subject, IReadOnlyList<string> addresses, CancellationToken ct, bool bounded = false) =>
+        dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Matcher, "staff's match", async (unit, token) =>
+        {
+            if (bounded)
+            {
+                await StaffLocks.BoundAsync(unit.GetRequiredService<IAmbientTransaction>(), token);
+            }
+            return await unit.GetRequiredService<IStaffStore>().MatchAsync(subject, addresses, token);
+        }, ct);
+
+    /// <summary>Whether a staff connection's row stands, and its grant: as each of its tokens is used.</summary>
+    public Task<bool> LiveAsync(string consent, string subject, Guid grant, CancellationToken ct) =>
+        dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true), Matcher, "a staff connection's standing",
+            (unit, token) => unit.GetRequiredService<PostgresStaffConnections>().LiveAsync(consent, subject, grant, token), ct);
 
     public Task<bool> LiveAsync(Guid grant, string subject, CancellationToken ct) =>
         dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true), Matcher, "a staff token's grant",

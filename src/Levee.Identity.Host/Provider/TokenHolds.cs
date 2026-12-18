@@ -125,19 +125,17 @@ internal sealed class HeldTokens(TokenHolds holds, IServiceScopeFactory scopes, 
         {
             return;
         }
-        var recheck = held.Held ? new Rechecked(scopes, held, time) : null;
-        if (recheck is not null)
-        {
-            http.Features.Set<IRecheckedCredential>(recheck);
-        }
-        // Kept by the token itself, which the scheme's result carries (its properties), whatever becomes of its principal.
+        // A member delegate's stream asks after its consent too, which its token's hold doesn't carry.
+        var consent = LeveeClaims.Parse(principal.GetClaim(LeveeClaims.Caller)) == Caller.Delegate ? principal.GetAuthorizationId() : null;
+        var recheck = held.Held || consent is not null ? new Rechecked(scopes, held, time, consent) : null;
+        // Taken up by the scheme's answer that carries this very token, as the handler returns it, before any transformation.
         if (context.AccessToken is { Length: > 0 } token && Credential(principal, held, recheck) is { } validated)
         {
-            CredentialMappings.Add(http, token, validated);
+            LeveeEvidence.Of(http).Pend(token, validated);
         }
     }
 
-    /// <summary>A staff member's or a staff delegate's token, as it was just validated; null for any other's.</summary>
+    /// <summary>A token as it was just validated: staff and a staff delegate of what holds them alone, anyone else of its claims.</summary>
     private static ValidatedCredential? Credential(ClaimsPrincipal token, HeldToken held, IRecheckedCredential? recheck) =>
         held.Subject is not { Length: > 0 } subject ? null
         : LeveeClaims.Parse(token.GetClaim(LeveeClaims.Caller)) switch
@@ -147,7 +145,8 @@ internal sealed class HeldTokens(TokenHolds holds, IServiceScopeFactory scopes, 
             Caller.StaffDelegate when held.Connection is { } connection => new(OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme,
                 Caller.StaffDelegate, subject, held.Session, connection,
                 System.Collections.Frozen.FrozenSet.ToFrozenSet(token.GetClaims(LeveeClaims.Access), StringComparer.Ordinal), recheck),
-            _ => null,
+            Caller.StaffDelegate => null,
+            _ => ValidatedCredential.Of(OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme, token, recheck: recheck),
         };
 
     public async ValueTask HandleAsync(OpenIddictServerEvents.ValidateIntrospectionRequestContext context)
@@ -159,7 +158,7 @@ internal sealed class HeldTokens(TokenHolds holds, IServiceScopeFactory scopes, 
     }
 
     /// <summary>Each recheck in a scope of its own: the request's may be gone, or busy, by the time a stream asks.</summary>
-    private sealed class Rechecked(IServiceScopeFactory scopes, HeldToken token, TimeProvider time) : IRecheckedCredential
+    private sealed class Rechecked(IServiceScopeFactory scopes, HeldToken token, TimeProvider time, string? consent) : IRecheckedCredential
     {
         public async Task<bool> HoldsAsync(CancellationToken ct)
         {
@@ -168,7 +167,8 @@ internal sealed class HeldTokens(TokenHolds holds, IServiceScopeFactory scopes, 
                 return false;
             }
             await using var scope = scopes.CreateAsyncScope();
-            return await scope.ServiceProvider.GetRequiredService<TokenHolds>().RefusedAsync(token, ct) is null;
+            return await scope.ServiceProvider.GetRequiredService<TokenHolds>().RefusedAsync(token, ct) is null
+                && (consent is null || await scope.ServiceProvider.GetRequiredService<ThirdPartyStore>().ValidAsync(consent, ct));
         }
     }
 }
