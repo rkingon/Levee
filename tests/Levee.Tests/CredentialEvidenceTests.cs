@@ -909,8 +909,14 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
             app.MapPost("/own", (Func<HttpContext, Task<string>>)Mapped).RequireAuthorization(new AuthorizationPolicyBuilder(AppScheme.Name).RequireAuthenticatedUser().Build());
             app.MapPost("/allowed", async (HttpContext http) =>
             {
+                var (user, result) = (http.User, http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult);
                 await http.RequestServices.GetRequiredService<IPolicyEvaluator>()
                     .AuthenticateAsync(new AuthorizationPolicyBuilder(AppScheme.Name).RequireAssertion(_ => true).Build(), http);
+                http.User = user;
+                if (http.Features.Get<IAuthenticateResultFeature>() is { } feature)
+                {
+                    feature.AuthenticateResult = result;
+                }
                 return await Mapped(http);
             }).RequireAuthorization(new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme).RequireAuthenticatedUser().Build()).AllowAnonymous();
             app.MapPost("/handled", (Func<HttpContext, Task<string>>)Mapped)
@@ -921,11 +927,13 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
             app.MapPost("/read-twice", async (HttpContext http) =>
             {
                 var first = await Mapped(http);
-                var (user, feature) = (http.User, http.Features.Get<IAuthenticateResultFeature>());
+                var (user, result) = (http.User, http.Features.Get<IAuthenticateResultFeature>()!.AuthenticateResult);
                 await http.RequestServices.GetRequiredService<IPolicyEvaluator>()
                     .AuthenticateAsync(new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme).RequireAssertion(_ => true).Build(), http);
-                (http.User, _) = (user, 0);
-                http.Features.Set(feature);
+                http.User = user;
+                http.Features.Get<IAuthenticateResultFeature>()!.AuthenticateResult = result;
+                Assert.Same(user, http.User);
+                Assert.Same(result, http.Features.Get<IAuthenticateResultFeature>()!.AuthenticateResult);
                 return $"{first}|{await Mapped(http)}";
             }).RequireAuthorization(new AuthorizationPolicyBuilder(AppScheme.Name).RequireAuthenticatedUser().Build());
         }, first: s => s.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationMiddlewareResultHandler, Auxiliary>());
@@ -939,6 +947,36 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
         Assert.Equal("ada", await PostAsync(http, "handled", development: "ada"));
         Assert.Equal("no one", await PostAsync(http, "handled-both", development: "ada", own: "carol"));
         Assert.Equal("carol|no one", await PostAsync(http, "read-twice", own: "carol", bearer: "levee-dev.not-a-token"));
+        // The endpoint's own evaluation decides, whatever the Host evaluates of another policy around it.
+        Assert.Equal("ada", await PostAsync(http, "allowed", development: "ada"));
+    }
+
+    /// <summary>
+    /// An endpoint whose own policy names no scheme maps what the default answered, though the Host evaluated and authorized a
+    /// named policy of its own before it, which answered no one.
+    /// </summary>
+    [Fact]
+    public async Task An_endpoint_naming_no_scheme_maps_its_default_whatever_named_policy_the_Host_authorized_before_it()
+    {
+        var http = await HostAsync(services: s => s.PostConfigure<AuthenticationOptions>(o => o.DefaultAuthenticateScheme = AppScheme.Name), before: app =>
+        {
+            app.Use(async (http, next) =>
+            {
+                var (user, result) = (http.User, http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult);
+                var evaluator = http.RequestServices.GetRequiredService<IPolicyEvaluator>();
+                var named = new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme).RequireAssertion(_ => true).Build();
+                await evaluator.AuthorizeAsync(named, await evaluator.AuthenticateAsync(named, http), http, null);
+                http.User = user;
+                if (http.Features.Get<IAuthenticateResultFeature>() is { } feature)
+                {
+                    feature.AuthenticateResult = result;
+                }
+                await next(http);
+            });
+            app.MapPost("/plain", (Func<HttpContext, Task<string>>)Mapped).RequireAuthorization(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
+        });
+
+        Assert.Equal("carol", await PostAsync(http, "plain", own: "carol"));
     }
 
     /// <summary>
@@ -968,7 +1006,8 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
             if (context.Request.Path.StartsWithSegments("/handled") || context.Request.Path == "/handled-both")
             {
                 var evaluator = context.RequestServices.GetRequiredService<IPolicyEvaluator>();
-                var own = new AuthorizationPolicyBuilder().RequireAssertion(_ => true).Build();
+                var own = (context.Request.Path == "/handled-both" ? new AuthorizationPolicyBuilder(AppScheme.Name) : new AuthorizationPolicyBuilder())
+                    .RequireAssertion(_ => true).Build();
                 await evaluator.AuthorizeAsync(own, await evaluator.AuthenticateAsync(own, context), context, null);
             }
             await _inner.HandleAsync(next, context, policy, authorizeResult);

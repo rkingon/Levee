@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Http.Features.Authentication;
@@ -22,11 +23,8 @@ internal static class CredentialMappings
     {
         var evidence = LeveeEvidence.Of(http);
         var endpoint = http.GetEndpoint();
-        // This run's evaluation authorization decided on, where one did (an anonymous endpoint's decides on none), one naming
-        // schemes before one that names none, which only hands on what the request already holds; its last otherwise.
         var evaluations = Run(http, evidence);
-        var evaluation = evaluations.LastOrDefault(e => e.Authorized && e.Schemes.Count > 0) ?? evaluations.LastOrDefault(e => e.Authorized)
-            ?? evaluations.LastOrDefault(e => e.Schemes.Count > 0) ?? evaluations.LastOrDefault();
+        var evaluation = await OwnAsync(http, evaluations);
         var feature = http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult;
         var result = feature is not null && ReferenceEquals(feature.Principal, http.User) ? feature : null;
         // The user, and the run's latest evaluation, too: one set or made after a selection is another selection's.
@@ -61,6 +59,29 @@ internal static class CredentialMappings
                 _ => EvidenceSelection.NoOne(NotSession),
             };
         });
+    }
+
+    /// <summary>
+    /// The evaluation of the endpoint's own policy, as authorization combines it from the endpoint (its fallback where it names
+    /// none): of this run's evaluations, those of that policy's schemes, the one authorization decided on else the last. An
+    /// evaluation the Host makes of another policy for its own ends, before or after, is never it; none where the endpoint
+    /// has no policy.
+    /// </summary>
+    private static async Task<EvidenceEvaluation?> OwnAsync(HttpContext http, List<EvidenceEvaluation> evaluations)
+    {
+        if (evaluations.Count == 0 || http.RequestServices.GetService<IAuthorizationPolicyProvider>() is not { } provider)
+        {
+            return null;
+        }
+        var endpoint = http.GetEndpoint();
+        var policy = await AuthorizationPolicy.CombineAsync(provider, endpoint?.Metadata.GetOrderedMetadata<IAuthorizeData>() ?? [],
+            endpoint?.Metadata.GetOrderedMetadata<AuthorizationPolicy>() ?? []);
+        if (policy is null)
+        {
+            return null;
+        }
+        var own = evaluations.Where(e => e.Schemes.ToHashSet(StringComparer.Ordinal).SetEquals(policy.AuthenticationSchemes)).ToList();
+        return own.LastOrDefault(e => e.Authorized) ?? own.LastOrDefault();
     }
 
     /// <summary>Every evaluation of the endpoint the request is running now, in the run of its pipeline it's in.</summary>

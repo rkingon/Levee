@@ -11,8 +11,8 @@ bump: patch
   though the evaluator hands back the default's own result: leave policy evaluation to ASP.NET Core's.
 - **A credential Levee's scheme refused in any policy evaluation of an endpoint's run refuses the request**, an evaluation
   the Host makes for its own ends (in middleware, an authorization result handler) included, though the endpoint's own
-  policy names only the app's scheme: a request presenting a Levee token it means to be read by the app's scheme alone
-  sends it where no Levee scheme is evaluated.
+  policy names only the app's scheme, and one naming no scheme the Host evaluates makes the default's refusal count: a
+  request presenting a token it means to be read by the app's scheme alone sends it where no Levee scheme is evaluated.
 - **A Host consent read by `Levee.Identity.Session` binds its form to that sign-in:** while 0.18.0 and 0.18.1 Hosts serve
   side by side, a consent form rendered by one and posted to the other is refused as expired and asks again.
 
@@ -23,8 +23,9 @@ bump: patch
   authenticated no one, maps no one**, never the anonymous caller; a call for the default as it was, answered with another
   scheme's answer, is no app's own.
 - **A Levee refusal in any evaluation of an endpoint's run refuses it**, whatever the Host evaluates around the endpoint's
-  own (middleware's, an authorization result handler's, on an endpoint allowing anyone); otherwise the endpoint maps the
-  evaluation authorization decided on, and a run an error handler or a status page makes is selected of its own alone.
+  own (middleware's, an authorization result handler's, on an endpoint allowing anyone), one naming no scheme handing on
+  the default's refusal; otherwise the endpoint maps the evaluation of its own policy as authorization combines it, never
+  one the Host makes of another, and a run an error handler or a status page makes is selected of its own alone.
 - **A mapping reads the credential's properties as its scheme answered them** (its expiry, its token, OpenIddict's token
   principal), as 0.18.0's did.
 
