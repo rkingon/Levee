@@ -167,30 +167,27 @@ A job runs as a `JobPrincipal` for whoever enqueued it, and the access policy de
 
 ## What Levee defends against
 
-The Host's own authentication pipeline is trusted, as the table's first row says: its `IClaimsTransformation`s, an
-`IAuthenticationService` it decorates or replaces, and the authentication results it copies or replaces are the app's own
-code, which could already make any principal it likes
-([the decision](decisions/the-hosts-authentication-pipeline-is-trusted.md)).
+Every decision Levee makes about who a request is reads what one of Levee's own schemes answered, taken at its handler
+before the Host's authentication service, claims transformation or decorators see it
+([the decision](decisions/levee-reads-what-its-own-schemes-answered.md)). Whatever the Host's own pipeline does:
 
-Whatever that pipeline does, Levee holds:
-
+- **A caller:** an entry point maps the credential its endpoint's authentication actually used, as Levee validated it;
+  the app's mapping reads that credential's claims alone, and what it makes is held to that credential's subject and
+  limits. A transformation renaming the caller, a result the Host copies or builds, a user it sets in Levee's place, or a
+  policy merging Levee's credential with another success maps no one.
 - **A delegate's words:** a third-party client's token is held to the words it was validated with; a transformation
-  adding a word grants nothing.
-- **Redemption:** a code or a refresh token is redeemed for the words its stored consent keeps at most, read from the
-  token as the provider validated it.
-- **The provider's own actions:** authorizing a client, approving a device, Connected apps and the staff pages act for
-  the account the provider's cookie presented, read before any transformation.
+  adding a word grants nothing, at the resource's gate or in dispatch.
+- **Redemption:** a code or a refresh token is redeemed for the words its stored consent keeps at most.
+- **The provider's own actions:** authorizing a client, approving a device, a consent, Connected apps, account changes,
+  the staff pages, an external sign-in's callback and a sign-out act for the account and the sign-in the browser
+  presented, its forms bound to that sign-in.
 - **Staff:** claims alone never make staff, nor a staff delegate.
+- **What Levee can't see:** an authentication service or policy evaluator registered after Levee's refuses the Host's
+  start.
 
-It doesn't defend against a transformation or a decorator of the Host's that substitutes another account, or misreports
-a scheme's result, on:
-
-- the session a consent's route reads (`MapLeveeConsent`'s Host side);
-- the provider key an external sign-in's callback reads;
-- the `id_token_hint` a sign-out reads;
-- a cookie's account paired with another ticket's freshness.
-
-0.18.1 reads each of these from evidence taken before the transformation.
+The app's own schemes stay the app's: their answers map as their claims, never as staff. So does the web process, whose
+pipeline and generated `ForwardCredentials` choose which of the browser's tokens a call carries; the Host validates
+whatever is sent.
 
 ## Footholds
 

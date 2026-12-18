@@ -464,7 +464,8 @@ internal static class EvidenceChecks
 {
     public static readonly StartupCheck RegisteredAfter = new("Sign-in",
         "The Host's {0} is {1}, registered after Levee's, so what decides which credential a request authenticated with is something Levee can't see. "
-        + "Fix: register your own {0} before Levee's schemes are added (before builder.AddLeveeHost(...), AddLeveeDevelopment() or AddLeveeApiKeys()), so Levee's wraps it.");
+        + "Fix: register your own {0} where the Host composes, above builder.AddLeveeHost(host => host.Identity(o => o.SignIn.Passwords())) "
+        + "and above AddAuthentication().AddLeveeDevelopment(), so Levee's wraps it: builder.Services.AddScoped<{0}, Your{0}>().");
 }
 
 /// <summary>One of Levee's schemes and what its answers are evidence of: null for one that answers nothing itself (a forwarder).</summary>

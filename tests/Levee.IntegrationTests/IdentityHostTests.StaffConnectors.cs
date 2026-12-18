@@ -1563,6 +1563,9 @@ public sealed partial class IdentityHostTests
         // Signed in anew to connect again: the page's form is the new sign-in's, an earlier one's refused.
         var thirdPage = await http.GetStringAsync("Identity/Account/Credentials", Ct);
         var third = System.Text.RegularExpressions.Regex.Match(thirdPage, "name=\"Receipt\" value=\"([0-9a-f-]{36})\"").Groups[1].Value;
+        using var earlierSignIns = await http.PostAsync("Identity/Account/Credentials?handler=Take", new FormUrlEncodedContent(
+            new Dictionary<string, string> { ["Receipt"] = third, ["__RequestVerificationToken"] = antiforgery }), Ct);
+        Assert.Equal(HttpStatusCode.SeeOther, earlierSignIns.StatusCode);
         antiforgery = Antiforgery().Match(thirdPage).Groups[1].Value;
         using (var scope = app.Services.CreateScope())
         {
