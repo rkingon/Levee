@@ -759,6 +759,10 @@ starts on 0.12.
   ```
 
   A load balancer or ingress in front sets its own header limit the same way.
+- **A proxy in front of a web passes `levee_reserved`.** A guest start from a browser whose session isn't live is
+  answered with a `307` back to the address it posted to, `levee_reserved=1` added to its query, and the browser sends the
+  form again there ([Webs](web.md#in-production)). The marker sends a try round once at most: a proxy that drops it sends
+  a browser whose reservation's cookie didn't come back round until the browser gives up, never answered `guest.unavailable`.
 - **One public address, with Levee.Identity.** A token names the address it was issued at as its issuer, its mount
   included, and a Host takes only its own issuer's: replicas behind one address share it, and two reached at different
   addresses (two development ports) each refuse the other's tokens, unless each names the one issuer (`o.Issuer` in

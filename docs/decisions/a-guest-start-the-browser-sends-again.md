@@ -16,7 +16,8 @@ nor is one sent before a sign-out that retired the reservation it carried; one s
 goes on only under a token naming them, so its visitor's form is refused; an app answering the failure itself answers it
 as it did. A fragment's failure, which clears the response before answering, keeps the cookies the response already
 carried, as an endpoint's failure does, but an antiforgery cookie minted for the form it was rendering (it would replace the
-browser's own), and isn't stored.
+browser's own), and isn't stored. The marker is the query's, so a proxy in front of the web passes `levee_reserved`
+through ([Every replica](../deploying.md#every-replica)).
 
 **Why:** a consumer's funnel, its first answer a post fragment, answered `guest.unavailable` to every first answer after its
 person was signed out by the sign-in's landing. The reservation is the browser's to present, and the fragment's failure

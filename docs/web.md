@@ -1607,7 +1607,7 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   Someone signed in already stays who they are. Too many guests from the visitor's address is `guest.too_many` (429, its
   wait), a refusal `guest.refused`, the provider out of reach `guest.unavailable`: an answer the app shows, never an
   exception. The form that starts it carries a key, fresh as its page renders: `<GuestKey />` inside a plain form, beside
-  `<AntiforgeryToken />` (an `HxForm` carries one already). The guest is the browser's, claimed under its antiforgery cookie
+  `<AntiforgeryToken />` (an `HxForm` carries one already, and a `<GuestKey />` inside it writes none). The guest is the browser's, claimed under its antiforgery cookie
   (whose token the start checks itself): every form the browser sends at once converges on one guest, the second answered
   `guest.unavailable` before any writes and its retry that guest; a form sent again after its answer was lost is that guest
   again, its credential written again and its session validated (refreshed if due) as any is, never a second guest; one
@@ -1624,12 +1624,13 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   still presents no reservation (a client that kept no reservation's cookie) is answered `guest.unavailable`, as are one
   sent before a sign-out that retired the reservation it carried, and the first where the app answers the failure itself.
   Sent again once someone signed in meanwhile (another tab), its form's token names its visitor, never them, and it's
-  refused (`antiforgery.invalid`). A proxy in front of the web passes `levee_reserved` through, as any query. The whole post runs twice, so an endpoint does nothing before the start it wouldn't do
-  again. A fragment's failure keeps the cookies its response already carried, as an endpoint's does, but an antiforgery
-  cookie minted for the form it was rendering, and isn't stored. A sign-out that
-  presents the session but not the reservation (sent before the browser held it), landing between the guest's move into
-  the reservation and its first write there, leaves that guest signed in: the browser's next request is that guest, and
-  signing out again ends it. A person's sign-in begun with no session takes the browser's guest claim before its callback writes, so a
+  refused (`antiforgery.invalid`). A proxy in front of the web passes `levee_reserved` through, as any query
+  ([Deploying](deploying.md#every-replica)). The whole post runs twice, so an endpoint does nothing before the start it
+  wouldn't do again. A fragment's failure keeps the cookies its response already carried, as an endpoint's does, but an
+  antiforgery cookie minted for the form it was rendering, and isn't stored. A sign-out that presents the session but not
+  the reservation (sent before the browser held it), landing between the guest's move into the reservation and its first
+  write there, leaves that guest signed in: the browser's next request is that guest, and signing out again ends it. A
+  person's sign-in begun with no session takes the browser's guest claim before its callback writes, so a
   first guest made meanwhile keeps the browser; one a first form made and never got the answer of is given back as the
   sign-in begins, and carried. A sign-in begun by a link from another site, which never carries the browser's Strict
   antiforgery cookie, takes one step of the web's own first (`/sign-in/continue`, its challenge protected in the

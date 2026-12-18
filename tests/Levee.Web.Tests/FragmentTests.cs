@@ -165,6 +165,20 @@ public sealed class FragmentTests
     }
 
     [Fact]
+    public async Task A_guest_key_inside_a_form_writes_no_second_key_the_forms_own_serving()
+    {
+        RenderFragment guestKey = builder =>
+        {
+            builder.OpenComponent<GuestKey>(0);
+            builder.CloseComponent();
+        };
+
+        var html = await RenderAsync<HxForm>(new() { ["Post"] = Save, ["ChildContent"] = guestKey });
+
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(html, "name=\"idempotency-key\""));
+    }
+
+    [Fact]
     public async Task A_button_posts_its_one_thing_and_morphs_the_region_its_in_once_its_confirmed()
     {
         var html = await RenderAsync<HxButton>(new() { ["Post"] = Save, ["Confirm"] = "Sure?" });

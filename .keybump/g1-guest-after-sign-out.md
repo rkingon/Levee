@@ -11,7 +11,11 @@ bump: patch
   a form's `FormData`. The post runs twice: an endpoint does nothing before the start it wouldn't do again. A try already
   sent again (`levee_reserved` in its query) that still presents no reservation, or one sent before a sign-out that retired
   its reservation, is answered `503` as before; one sent again after someone signed in meanwhile is refused
-  `antiforgery.invalid`.
+  `antiforgery.invalid`. A proxy in front of the web passes `levee_reserved` through, as any query: dropped, a browser
+  whose reservation's cookie didn't come back is sent round until it gives up
+  ([Every replica](docs/deploying.md#every-replica)). Stated limit: a sign-out sent before the browser held the
+  reservation, landing between the guest's move into it and its first write there, leaves that guest signed in; the
+  browser's next request is that guest, and signing out again ends it.
 - **A fragment's failure keeps the response's cookies:** a post fragment or page fragment whose render fails (`OrFail`, a
   load's failure) used to clear every header before answering; the cookies already set on its response are now kept, as an
   endpoint's failure keeps them (but an antiforgery cookie minted for the form it was rendering), and the answer isn't stored.
@@ -22,3 +26,5 @@ bump: patch
   reserved for the guest; it's kept now, and the browser sends the form again itself with it
   ([A guest start the browser sends again](docs/decisions/a-guest-start-the-browser-sends-again.md),
   [Signing in](docs/web.md#in-production)).
+- **A `<GuestKey />` inside an `HxForm` writes no second key:** the form posted two `idempotency-key` fields, which a
+  guest start refused `guest.key_missing`; the form's own key serves.
