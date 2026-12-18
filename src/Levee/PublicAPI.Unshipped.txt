@@ -1,13 +1,1 @@
 #nullable enable
-const Levee.LeveeErrors.SignInAddressInvalid = "sign_in.address_invalid" -> string!
-const Levee.LeveeErrors.SignInCodeExpired = "sign_in.code_expired" -> string!
-const Levee.LeveeErrors.SignInCodeWrong = "sign_in.code_wrong" -> string!
-const Levee.LeveeErrors.SignInElsewhere = "sign_in.elsewhere" -> string!
-const Levee.LeveeErrors.SignInGuestMoved = "sign_in.guest_moved" -> string!
-const Levee.LeveeErrors.SignInGuestRefused = "sign_in.guest_refused" -> string!
-const Levee.LeveeErrors.SignInRefused = "sign_in.refused" -> string!
-const Levee.LeveeErrors.SignInSessionChanged = "sign_in.session_changed" -> string!
-const Levee.LeveeErrors.SignInSignedIn = "sign_in.signed_in" -> string!
-const Levee.LeveeErrors.SignInTooMany = "sign_in.too_many" -> string!
-const Levee.LeveeErrors.SignInUnavailable = "sign_in.unavailable" -> string!
-const Levee.LeveeErrors.SignInVerificationInvalid = "sign_in.verification_invalid" -> string!

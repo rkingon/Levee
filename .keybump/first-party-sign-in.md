@@ -6,7 +6,7 @@ bump: minor
 - **Sign-in's store has a challenge table:** run the 0.19 Tool's `LeveeIdentitySetup.MigrateAsync` and grants, as every
   deploy does, before rolling 0.19 Hosts; an 0.18 Host runs beside it. To sign people in from the app's own pages, the Tool
   registers the web `firstParty: true` and the Host and the web are both on 0.19
-  ([From 0.18 to 0.19](docs/deploying.md#from-018-to-019)).
+  ([From 0.18.2 to 0.19.0](docs/deploying.md#from-0182-to-0190)).
 - **The Host maps `/connect/challenge`** (`LeveeIdentityPaths.Challenge`), for every app: one whose own endpoint has that
   path moves either, `o.Paths.Challenge` for the Host's.
 

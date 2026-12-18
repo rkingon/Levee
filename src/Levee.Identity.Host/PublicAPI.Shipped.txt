@@ -492,3 +492,27 @@ Levee.Identity.LeveeStaffConnections.Refreshes(System.TimeSpan lasting) -> Levee
 Levee.Identity.LeveeThirdPartyClients.Staff(System.Action<Levee.Identity.LeveeStaffConnections!>? configure = null) -> Levee.Identity.LeveeThirdPartyClients!
 const Levee.Identity.ConsentState.WordField = "levee_word" -> string!
 static Levee.Identity.LeveeStaffAccessExtensions.LeveeStaffAccess<TBuilder>(this TBuilder builder, params string![]! access) -> TBuilder
+Levee.Identity.FirstPartyAttempt
+Levee.Identity.FirstPartyAttempt.Address.get -> System.Net.IPAddress?
+Levee.Identity.FirstPartyAttempt.ClientId.get -> string!
+Levee.Identity.FirstPartyAttempt.Evidence.get -> string!
+Levee.Identity.FirstPartyAttempt.FirstPartyAttempt(string! clientId, string! evidence, Levee.Identity.FirstPartyStep step, string! request, System.Net.IPAddress? address) -> void
+Levee.Identity.FirstPartyAttempt.Request.get -> string!
+Levee.Identity.FirstPartyAttempt.Step.get -> Levee.Identity.FirstPartyStep
+Levee.Identity.FirstPartyAttestation
+Levee.Identity.FirstPartyStep
+Levee.Identity.FirstPartyStep.Send = 0 -> Levee.Identity.FirstPartyStep
+Levee.Identity.FirstPartyStep.SignIn = 2 -> Levee.Identity.FirstPartyStep
+Levee.Identity.FirstPartyStep.Verify = 1 -> Levee.Identity.FirstPartyStep
+Levee.Identity.IFirstPartyAttestation
+Levee.Identity.IFirstPartyAttestation.AttestAsync(Levee.Identity.FirstPartyAttempt! attempt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Identity.FirstPartyAttestation!>!
+Levee.Identity.LeveeIdentityPaths.Challenge.get -> string!
+Levee.Identity.LeveeIdentityPaths.Challenge.set -> void
+Levee.Identity.SignInAttempt.FirstParty.get -> bool
+Levee.Identity.SignInAttempt.FirstParty.init -> void
+override Levee.Identity.FirstPartyAttempt.ToString() -> string!
+override Levee.Identity.FirstPartyAttestation.ToString() -> string!
+static Levee.Identity.FirstPartyAttestation.Attested(string! instanceKey) -> Levee.Identity.FirstPartyAttestation!
+static Levee.Identity.FirstPartyAttestation.Refused.get -> Levee.Identity.FirstPartyAttestation!
+static Levee.Identity.LeveeIdentitySetup.NativeClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! displayName, System.Uri! redirect, bool guests, bool firstParty, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
+static Levee.Identity.LeveeIdentitySetup.WebClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, System.Uri! redirect, System.Uri! signedOut, bool guests, bool firstParty, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
