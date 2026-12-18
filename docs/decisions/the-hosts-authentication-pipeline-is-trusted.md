@@ -15,13 +15,13 @@ the results it copies, builds or puts in the request's place are still the app's
 
 - **The caller an entry point maps** (`/ops`, `MapLeveeApi`, a stream, MCP and its resource gate) is the credential its
   endpoint's own authentication evaluated, the default authentication or ASP.NET Core's evaluation of the endpoint's
-  policy, as Levee's scheme answered it for that request, its mapping held to that credential's subject and limits. Mapped as no one (refused, never the anonymous caller): another scheme's answer, or a user one of Levee's
-  schemes answered, put in the place of what the endpoint evaluated; a result copied, renamed or built from Levee's; a
-  policy merging Levee's credential with another success, or evaluated by an evaluator other than ASP.NET Core's; and
-  another request's credential, where the Host's authentication service answers one request with another in flight's.
-  A Levee scheme's answer is its own handler's: one of Levee's schemes answered with another's maps no one. A Host's
-  consent reads the session the one scheme its route names answered, whatever a policy merges beside it, its form bound to
-  that sign-in.
+  policy, as Levee's scheme answered it for that request, its mapping held to that credential's subject and limits.
+  Mapped as no one (refused, never the anonymous caller): another scheme's answer, or a user one of Levee's schemes
+  answered, put in the place of what the endpoint evaluated; a result copied, renamed or built from Levee's; a policy
+  merging Levee's credential with another success, or evaluated by an evaluator other than ASP.NET Core's; and another
+  request's credential, where the Host's authentication service answers one request with another in flight's. A Levee
+  refusal in any evaluation of the endpoint's run refuses it. A Host's consent reads the session the one scheme its route
+  names answered, whatever a policy merges beside it, its form bound to that sign-in.
 - **A delegate's words** are those it was validated with; a code or refresh token is redeemed for the words its stored
   consent keeps at most.
 - **The provider's own actions** (authorizing a client, approving a device, a consent, Connected apps, account changes,
@@ -37,6 +37,11 @@ the results it copies, builds or puts in the request's place are still the app's
 
 **Assumed**, and the app's to hold:
 
+- **An authentication service the Host registers before Levee's** is the app's own code: Levee wraps it but can't see
+  inside it. It can choose among the genuine credentials Levee's schemes validated for the request (answer a call for one
+  of Levee's schemes with another's), but never make one: the caller is always a credential one of Levee's schemes
+  validated, held to its subject and limits, forged claims never reach a mapping, and another request's credential is
+  still no one. It isn't refused at start, since that is where a legitimate decorator is registered.
 - **A scheme of the app's own** is the app's authentication: its answers map as their claims, never as staff, and what
   a hand-written mapping makes of them is the app's.
 - **The cookie's own configuration:** its data protection keys, data format and session store; what they read back is
@@ -58,5 +63,6 @@ the results it copies, builds or puts in the request's place are still the app's
 **Why:** 0.18.0 trusted the pipeline because Levee's reads came after it; five reviews each found a decision reading a
 principal that pipeline had passed through, or pairing facts from two reads. Reading every decision from what Levee's
 own scheme answered for that request ends that, and what stays assumed is what Levee doesn't produce: the app's own
-schemes, the cookie's configuration, Identity's ceremony state and the web's own sessions
+schemes, the choice its own authentication service makes among genuine credentials, the cookie's configuration,
+Identity's ceremony state and the web's own sessions
 ([What Levee defends against](../security.md#what-levee-defends-against)).

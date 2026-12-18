@@ -192,8 +192,10 @@ before the Host's authentication service, claims transformation or decorators se
 - **What Levee can't see:** an authentication service or policy evaluator registered after Levee's refuses the Host's
   start, and where Levee.Identity is composed, an antiforgery data provider.
 
-What Levee assumes rather than defends (the app's own schemes, the cookie's configuration, the passkey ceremony's state,
-and the web process's sessions, whose tokens the Host validates again) is stated in
+What Levee assumes rather than defends (the app's own schemes; an authentication service the Host registers before
+Levee's, which can choose among the genuine credentials Levee's schemes validated for a request but never make one, so
+forged claims never reach a mapping; the cookie's configuration; the passkey ceremony's state; and the web process's
+sessions, whose tokens the Host validates again) is stated in
 [the trusted-pipeline decision](decisions/the-hosts-authentication-pipeline-is-trusted.md).
 
 ## Footholds

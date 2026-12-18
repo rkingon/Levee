@@ -18,7 +18,7 @@ bump: patch
 
 ## Levee.AspNetCore
 - **A Levee scheme's answer is the one its own handler gave:** a result for one of Levee's schemes that another of them
-  answered (an authentication service of the Host's asked for one, answering with another's) maps no one.
+  answered (an authentication service of the Host's asked for one, answering directly with another's) maps no one.
 - **A user one of Levee's schemes answered, or a result bearing anything of Levee's, set where the endpoint's policy
   authenticated no one, maps no one**, never the anonymous caller; a call for the default as it was, answered with another
   scheme's answer, is no app's own.
@@ -36,3 +36,9 @@ bump: patch
 ## Levee.Identity.Host
 - **A Host consent's form is bound to the sign-in its session read**, as the provider's pages' are, a token the Host mints
   before the route runs included: one rendered before the same person signed in again is refused as expired.
+
+## Docs
+- **An authentication service the Host registers before Levee's is assumed, not defended**
+  ([the decision](docs/decisions/the-hosts-authentication-pipeline-is-trusted.md)): the app's own code, it can choose among
+  the genuine credentials Levee's schemes validated for a request but never make one, so forged claims never reach a
+  mapping; it isn't refused at start, where legitimate decorators are registered.
