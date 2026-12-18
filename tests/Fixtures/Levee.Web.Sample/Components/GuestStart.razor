@@ -1,0 +1,11 @@
+@* A funnel's first answer as a post fragment: the visitor made a guest as it loads, a failure answered as the fragment's. *@
+@attribute [Fragment("/guest-start", Method = FragmentMethod.Post)]
+@inherits Fragment<Caller>
+
+<p id="started">@Data:@Http.User.FindFirst("sub")?.Value:@Answer</p>
+
+@code {
+    [Parameter] public string? Answer { get; set; }
+
+    protected override Task<Result<Caller>> LoadAsync(CancellationToken ct) => Http.SignInAsGuestAsync(ct);
+}

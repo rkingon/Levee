@@ -1614,15 +1614,23 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   sent before the browser had the guest's cookie is told to try again, and a page rendered after the browser lost that
   cookie begins a new one. The key is the first write's: the endpoint sends it under the same key (`GuestKey.Field`), so
   that write is made once too. A start with no key, one that isn't a form's own, or no antiforgery cookie to tie it to, is
-  refused 400 `guest.key_missing`, logged at Error with the fix. A browser's guest goes into a credential it held before
-  the guest's first write, so no answer lost or late on the way can take it: the answer that ends its session (its
-  sign-out, or an end the web makes as a request uses it) hands it that credential, reserved for its next guest, and its
-  first form after makes the guest at once. That answer hands one only where it carries the browser's antiforgery cookie
-  (a request from the web's own pages) and the session was the browser's last, nothing it moved to still on its way. A
-  browser holding a session that isn't live and no such credential (that answer lost, or sent from another site) is
-  answered `guest.unavailable` once, with one reserved, one per browser so every form it sends goes on into the same one;
-  the form sent again makes the guest in it. A person's sign-in begun with no session takes the browser's guest claim
-  before its callback writes, so a first guest made meanwhile keeps the browser; one a first form made and never got the answer of is given back as the
+  refused 400 `guest.key_missing`, logged at Error with the fix. A browser holding a session that isn't live (it signed out,
+  its session ended, a sign-in's answer is still on its way) is answered with a credential reserved for its guest, one
+  per browser so every form it sends goes on into the same one, and the form sent again makes the guest in it, so its
+  first write is under a credential the browser held before it, and no answer lost or late on the way can take it. The
+  browser sends it again itself: answered through `LeveeResults.Failure` or a fragment's failure, that answer is a `307`
+  to the address it posted to (`levee_reserved=1` added to its query), which a plain form, `fetch` and htmx follow with the
+  same method and body, its token and key, so one action makes the guest. That try is never sent round again: one that
+  still presents no reservation (a client that kept no reservation's cookie) is answered `guest.unavailable`, as are one
+  sent before a sign-out that retired the reservation it carried, and the first where the app answers the failure itself.
+  Sent again once someone signed in meanwhile (another tab), its form's token names its visitor, never them, and it's
+  refused (`antiforgery.invalid`). The whole post runs twice, so an endpoint does nothing before the start it wouldn't do
+  again. A fragment's failure keeps the cookies its response already carried, as an endpoint's does, but an antiforgery
+  cookie minted for the form it was rendering, and isn't stored. A sign-out that
+  presents the session but not the reservation (sent before the browser held it), landing between the guest's move into
+  the reservation and its first write there, leaves that guest signed in: the browser's next request is that guest, and
+  signing out again ends it. A person's sign-in begun with no session takes the browser's guest claim before its callback writes, so a
+  first guest made meanwhile keeps the browser; one a first form made and never got the answer of is given back as the
   sign-in begins, and carried. A sign-in begun by a link from another site, which never carries the browser's Strict
   antiforgery cookie, takes one step of the web's own first (`/sign-in/continue`, its challenge protected in the
   address, the app's handler not run again), where the cookie is read; a browser with none is given its first. Signing in

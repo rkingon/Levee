@@ -9,9 +9,9 @@ using Microsoft.AspNetCore.TestHost;
 namespace Levee.IntegrationTests;
 
 /// <summary>
-/// A browser whose person signed out from a page of the web's own (the web's sign-out page, an endpoint's sign-out through the
-/// provider's, or the sign-in's own landing signing them straight out) starts a new guest on its first form after: never told
-/// to try again.
+/// A browser whose person signed out (the web's sign-out page, an endpoint's sign-out through the provider's, or the
+/// sign-in's own landing signing them straight out) starts a new guest with one send of its first form: the browser sends it
+/// again itself, once, with the credential reserved for its guest.
 /// </summary>
 public sealed partial class IdentityHostTests
 {
@@ -29,13 +29,14 @@ public sealed partial class IdentityHostTests
     [InlineData(false, "page")]
     [InlineData(false, "endpoint")]
     [InlineData(false, "landing")]
-    public async Task A_browser_whose_person_signed_out_starts_a_new_guest_on_its_first_form(bool guestFirst, string signOut)
+    public async Task A_browser_whose_person_signed_out_starts_a_new_guest_with_one_send_of_its_first_form(bool guestFirst, string signOut)
     {
         var db = await DatabaseAsync();
         await using var host = await HostAsync(db, Guests);
         var (web, _) = await WebAsync(host, recheck: TimeSpan.FromMinutes(5), client: "funnel", map: MapLanding);
         await using var _web = web;
-        using var browser = new HttpClient(new TwoSites(host, web)) { BaseAddress = new Uri("https://localhost/") };
+        var sites = new TwoSites(host, web);
+        using var browser = new HttpClient(sites) { BaseAddress = new Uri("https://localhost/") };
         using var api = Client(host);
         var guest = guestFirst ? await SubjectAsync(host, (await StartAsync(browser)).Token) : null;
 
@@ -70,23 +71,23 @@ public sealed partial class IdentityHostTests
         var body = await started.Content.ReadAsStringAsync(Ct);
 
         Assert.True(started.StatusCode == HttpStatusCode.OK, $"{started.StatusCode}: {body}");
-        Assert.StartsWith("Guest:", body, StringComparison.Ordinal);
+        Assert.Equal("https://web.test/start?levee_reserved=1", started.RequestMessage!.RequestUri!.ToString());
         var now = (await SendAsync(api, "identity.whoami", new { }, body["Guest:".Length..])).Body;
         Assert.Equal("Visitor", now.GetProperty("kind").GetString());
         Assert.NotEqual(guest, now.GetProperty("subject").GetString());
     }
 
     /// <summary>
-    /// As a browser keeps its cookies (Strict only along a same-site chain): signed out from the web's own page, its first form
-    /// after makes the guest at once and a new tab's is that guest; signed out at the sign-in's landing, reached from the
-    /// provider's redirect without the browser's antiforgery cookie, its first form reserves its own first, as before.
+    /// As a browser keeps its cookies (Strict only along a same-site chain): signed out from the web's own page, or at the sign-in's
+    /// landing reached from the provider's redirect without the browser's antiforgery cookie, its first form after makes the guest
+    /// once the browser follows the 307 it's answered with, and a new tab's first form is that guest.
     /// </summary>
     [Theory]
     [InlineData(true, false)]
     [InlineData(false, false)]
     [InlineData(true, true)]
     [InlineData(false, true)]
-    public async Task A_browser_as_it_keeps_its_cookies_starts_its_next_guest_after_a_sign_out_in_any_tab(bool guestFirst, bool atLanding)
+    public async Task A_browser_as_it_keeps_its_cookies_starts_its_next_guest_with_one_send_after_a_sign_out(bool guestFirst, bool atLanding)
     {
         var db = await DatabaseAsync();
         await using var host = await HostAsync(db, MovesNotes);
@@ -120,20 +121,23 @@ public sealed partial class IdentityHostTests
         }
         Assert.StartsWith("no one", await WhoAsync(browser));
 
-        var (_, first) = await FirstFormAsync(browser);
-        browser.Keep(ModelWeb, first);
-        if (atLanding)
-        {
-            Assert.Equal(HttpStatusCode.ServiceUnavailable, first.StatusCode);
-            (_, first) = await FirstFormAsync(browser);
-            browser.Keep(ModelWeb, first);
-        }
-        var made = await first.Content.ReadAsStringAsync(Ct);
-        // A new tab's first form: the same browser, its guest the one just made.
-        var (_, tab) = await FirstFormAsync(browser);
+        var made = await NoteOnceAsync(browser);
+        var tab = await NoteOnceAsync(browser);
 
-        Assert.True(first.StatusCode == HttpStatusCode.OK, $"{first.StatusCode}: {made}");
         Assert.NotEqual(guest, made.Split(':')[1]);
-        Assert.Equal(made.Split(':')[1], (await tab.Content.ReadAsStringAsync(Ct)).Split(':')[1]);
+        Assert.Equal(made, tab);
+    }
+
+    /// <summary>A page's first form, rendered and posted once, the 307 it may be answered with followed as a browser does.</summary>
+    private static async Task<string> NoteOnceAsync(ModelBrowser browser)
+    {
+        using var form = await browser.SendAsync(new Hop(HttpMethod.Get, new Uri(ModelWeb, "/form"), ModelWeb, SameSite: true), Ct);
+        browser.Keep(ModelWeb, form);
+        var (noted, _) = await ArriveAsync(browser, new Hop(HttpMethod.Post, new Uri(ModelWeb, "/note"), ModelWeb, SameSite: true,
+            Headers: [("Idempotency-Key", Guid.CreateVersion7().ToString()), ("RequestVerificationToken", await form.Content.ReadAsStringAsync(Ct))]));
+        using var _ = noted;
+        var body = await noted.Content.ReadAsStringAsync(Ct);
+        Assert.True(noted.StatusCode == HttpStatusCode.OK, $"{noted.StatusCode}: {body}");
+        return body;
     }
 }

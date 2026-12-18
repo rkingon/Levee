@@ -142,24 +142,50 @@ public sealed partial class IdentityHostTests
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            // The request each answer is to, its body kept: a 307 sends that one again.
+            var (sent, body) = (request, request.Content is null ? null : await request.Content.ReadAsByteArrayAsync(cancellationToken));
             var response = await base.SendAsync(request, cancellationToken);
             for (var hops = 0; hops < 10; hops++)
             {
-                if (response.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.Found or HttpStatusCode.SeeOther && response.Headers.Location is { } location)
+                if (response.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.Found or HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect
+                    && response.Headers.Location is { } location)
                 {
-                    var next = location.IsAbsoluteUri ? location : new Uri(response.RequestMessage?.RequestUri ?? request.RequestUri!, location);
+                    var next = location.IsAbsoluteUri ? location : new Uri(response.RequestMessage?.RequestUri ?? sent.RequestUri!, location);
                     if (Stop?.Invoke(next) == true)
                     {
                         return response;
                     }
                     Visited.Enqueue(next);
+                    var again = response.StatusCode == HttpStatusCode.TemporaryRedirect;
                     response.Dispose();
                     if (Before is { } before && before.At(next))
                     {
                         Before = null;
                         await before.Run();
                     }
-                    response = await base.SendAsync(new HttpRequestMessage(HttpMethod.Get, next), cancellationToken);
+                    var follow = new HttpRequestMessage(again ? sent.Method : HttpMethod.Get, next);
+                    if (again)
+                    {
+                        // A 307 sends the same request again, its method, headers and body kept, as a browser does.
+                        foreach (var header in sent.Headers.Where(h => h.Key != "Cookie"))
+                        {
+                            follow.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                        }
+                        if (body is not null)
+                        {
+                            follow.Content = new ByteArrayContent(body);
+                            foreach (var header in sent.Content!.Headers)
+                            {
+                                follow.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        body = null;
+                    }
+                    sent = follow;
+                    response = await base.SendAsync(follow, cancellationToken);
                     continue;
                 }
                 // The provider's answer as a form the page posts back at once (response_mode=form_post), as a browser's script does.
@@ -167,10 +193,11 @@ public sealed partial class IdentityHostTests
                 // A page that refreshes to another address at once (a sign-in's same-site step), as a browser follows it.
                 if (Refresh().Match(html) is { Success: true } refresh)
                 {
-                    var at = new Uri(response.RequestMessage?.RequestUri ?? request.RequestUri!, WebUtility.HtmlDecode(refresh.Groups[1].Value));
+                    var at = new Uri(response.RequestMessage?.RequestUri ?? sent.RequestUri!, WebUtility.HtmlDecode(refresh.Groups[1].Value));
                     Visited.Enqueue(at);
                     response.Dispose();
-                    response = await base.SendAsync(new HttpRequestMessage(HttpMethod.Get, at), cancellationToken);
+                    (sent, body) = (new HttpRequestMessage(HttpMethod.Get, at), null);
+                    response = await base.SendAsync(sent, cancellationToken);
                     continue;
                 }
                 if (FormPost().Match(html) is not { Success: true } form)
@@ -179,8 +206,10 @@ public sealed partial class IdentityHostTests
                 }
                 var fields = Field().Matches(form.Groups[2].Value).Select(m => KeyValuePair.Create(m.Groups[1].Value, WebUtility.HtmlDecode(m.Groups[2].Value)));
                 response.Dispose();
-                response = await base.SendAsync(new HttpRequestMessage(HttpMethod.Post, WebUtility.HtmlDecode(form.Groups[1].Value)) { Content = new FormUrlEncodedContent(fields) },
-                    cancellationToken);
+                var posted = new FormUrlEncodedContent(fields);
+                (sent, body) = (new HttpRequestMessage(HttpMethod.Post, WebUtility.HtmlDecode(form.Groups[1].Value)) { Content = posted },
+                    await posted.ReadAsByteArrayAsync(cancellationToken));
+                response = await base.SendAsync(sent, cancellationToken);
             }
             return response;
         }
@@ -424,10 +453,8 @@ public sealed partial class IdentityHostTests
         // A browser presenting nothing takes the sign-in's one step of the web's own first.
         Assert.Contains("/sign-in/continue?state=", await signIn.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         Assert.Equal(LeveeErrors.Unauthenticated, JsonDocument.Parse(await fragment.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("code").GetString());
-        // Ended in the store, its credential kept: what the sign-in it's sent to moves on from. Its answer deletes no cookie (it may
-        // add the reservation the browser's next guest goes into).
-        Assert.DoesNotContain(fragment.Headers.TryGetValues("Set-Cookie", out var set) ? set : [],
-            c => c.Contains("expires=Thu, 01 Jan 1970", StringComparison.OrdinalIgnoreCase));
+        // Ended in the store, its credential kept: what the sign-in it's sent to moves on from.
+        Assert.False(fragment.Headers.Contains("Set-Cookie"));
         // A page is sent to sign in again, and back to itself.
         Assert.Equal(HttpStatusCode.Redirect, page.StatusCode);
         Assert.StartsWith("https://localhost/connect/authorize", page.Headers.Location!.ToString(), StringComparison.Ordinal);
