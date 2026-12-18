@@ -44,7 +44,8 @@ internal sealed record RedeemedVerification(CodeChannel Channel, string Address,
 /// <summary>
 /// First-party challenges on the identity login: begun under a per-client, per-visitor count that refuses the caller's own excess
 /// openly, with a code issued as the provider's pages issue one (whose own caps answer nothing different); verified in the
-/// transaction that spends the code; redeemed once, by the client and session it was made for, within its verification's life.
+/// transaction that spends the code; redeemed once, by the client registration and session it was made for, within its
+/// verification's life.
 /// </summary>
 internal sealed class SignInChallengeStore([FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity, SignInCodeStore codes, TimeProvider time)
 {
@@ -56,9 +57,10 @@ internal sealed class SignInChallengeStore([FromKeyedServices(IdentitySchema.Log
     /// the challenge never tells), or null with how long to wait when <paramref name="visitor"/> began its hour's
     /// <paramref name="perVisitor"/> challenges at this client; and the code to send, if one was issued.
     /// </summary>
-    public async Task<(StartedChallenge? Started, TimeSpan Wait, SignInCode? Issued)> StartAsync(string client, string visitor, byte[]? instance,
+    public async Task<(StartedChallenge? Started, TimeSpan Wait, SignInCode? Issued)> StartAsync(FirstPartyClients.Asking asking, string visitor,
         CodeChannel channel, string address, int perVisitor, int perAddress, int perClientAddress, CancellationToken ct)
     {
+        var client = asking.Client;
         var now = time.GetUtcNow();
         await using var connection = await identity.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
@@ -89,36 +91,40 @@ internal sealed class SignInChallengeStore([FromKeyedServices(IdentitySchema.Log
         var session = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         var expires = issued?.Code.Expires ?? now + SignInCodeStore.Lifetime;
         await using (var insert = new NpgsqlCommand("""
-            insert into identity.levee_sign_in_challenges (id, session_hash, client_id, visitor, instance_hash, channel, address, code_id, created_at, expires_at)
-            values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            insert into identity.levee_sign_in_challenges (id, session_hash, client_id, visitor, instance_hash, channel, address, code_id, created_at, expires_at,
+              registration)
+            values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
             """, connection, transaction))
         {
             insert.Parameters.Add(new() { Value = Guid.CreateVersion7() });
             insert.Parameters.Add(new() { Value = Hash(session) });
             insert.Parameters.Add(new() { Value = client });
             insert.Parameters.Add(new() { Value = visitor });
-            insert.Parameters.Add(new() { Value = (object?)instance ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Bytea });
+            insert.Parameters.Add(new() { Value = (object?)asking.Instance ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Bytea });
             insert.Parameters.Add(new() { Value = Channel(channel) });
             insert.Parameters.Add(new() { Value = address });
             insert.Parameters.Add(new() { Value = (object?)issued?.Challenge ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Uuid });
             insert.Parameters.Add(new() { Value = now });
             insert.Parameters.Add(new() { Value = expires });
+            insert.Parameters.Add(new() { Value = asking.Registration });
             await insert.ExecuteNonQueryAsync(ct);
         }
         await transaction.CommitAsync(ct);
         return (new StartedChallenge(session), TimeSpan.Zero, issued?.Code);
     }
 
-    /// <summary>The challenge <paramref name="session"/> names for <paramref name="client"/> (and its instance), as it is now; null for none.</summary>
-    public async Task<SignInChallenge?> FindAsync(string client, string session, byte[]? instance, CancellationToken ct)
+    /// <summary>
+    /// The challenge <paramref name="session"/> names for <paramref name="asking"/>'s registration (and its instance), as it is now;
+    /// null for none.
+    /// </summary>
+    public async Task<SignInChallenge?> FindAsync(FirstPartyClients.Asking asking, string session, CancellationToken ct)
     {
         await using var command = identity.CreateCommand($"""
             select id, client_id, channel, address, expires_at from identity.levee_sign_in_challenges
-            where session_hash = $1 and client_id = $2 and instance_hash is not distinct from $3
+            where session_hash = $4 and {Owned}
             """);
+        Own(command, asking);
         command.Parameters.Add(new() { Value = Hash(session) });
-        command.Parameters.Add(new() { Value = client });
-        command.Parameters.Add(new() { Value = (object?)instance ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Bytea });
         await using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct)
             ? new SignInChallenge(reader.GetGuid(0), reader.GetString(1), reader.GetString(2) == "email" ? CodeChannel.Email : CodeChannel.Sms, reader.GetString(3),
@@ -129,9 +135,10 @@ internal sealed class SignInChallengeStore([FromKeyedServices(IdentitySchema.Log
     /// <summary>
     /// A try at <paramref name="challenge"/>'s code: the code spent and the challenge verified in one transaction, or neither. What
     /// the client is told is the challenge's own count, so a challenge whose code the caps held back, or a newer send superseded,
-    /// answers as one whose code is live; only a wrong guess at a live code is <see cref="Verification.Counted"/>.
+    /// answers as one whose code is live; only a wrong guess at a live code is <see cref="Verification.Counted"/>. A
+    /// <paramref name="code"/> of null, one no code could be, is a wrong try compared with nothing.
     /// </summary>
-    public async Task<Verification> VerifyAsync(SignInChallenge challenge, string code, CancellationToken ct)
+    public async Task<Verification> VerifyAsync(SignInChallenge challenge, string? code, CancellationToken ct)
     {
         var now = time.GetUtcNow();
         await using var connection = await identity.OpenConnectionAsync(ct);
@@ -159,7 +166,7 @@ internal sealed class SignInChallengeStore([FromKeyedServices(IdentitySchema.Log
         {
             return new(Verified.Exhausted);
         }
-        var redeemed = codeId is { } id
+        var redeemed = codeId is { } id && code is not null
             ? await codes.RedeemAsync(connection, transaction, id, challenge.Channel, challenge.Address, CodePurpose.SignIn, code, ct)
             : Redeemed.NoLiveCode;
         if (redeemed == Redeemed.Yes)
@@ -185,21 +192,20 @@ internal sealed class SignInChallengeStore([FromKeyedServices(IdentitySchema.Log
     }
 
     /// <summary>
-    /// The verification <paramref name="id"/> redeemed, once: <paramref name="client"/>'s (and its instance's), by the session it
-    /// was made under, verified and within its lifetime. Null when it isn't, whatever else it is.
+    /// The verification <paramref name="id"/> redeemed, once: <paramref name="asking"/>'s registration's (and its instance's), by
+    /// the session it was made under, verified and within its lifetime. Null when it isn't, whatever else it is.
     /// </summary>
-    public async Task<RedeemedVerification?> RedeemAsync(Guid id, string client, string session, byte[]? instance, CancellationToken ct)
+    public async Task<RedeemedVerification?> RedeemAsync(Guid id, FirstPartyClients.Asking asking, string session, CancellationToken ct)
     {
-        await using var command = identity.CreateCommand("""
-            update identity.levee_sign_in_challenges set redeemed_at = $5
-            where id = $1 and client_id = $2 and session_hash = $3 and instance_hash is not distinct from $4
-              and verified_at is not null and redeemed_at is null and verification_expires_at > $5
+        await using var command = identity.CreateCommand($"""
+            update identity.levee_sign_in_challenges set redeemed_at = $6
+            where id = $5 and session_hash = $4 and {Owned}
+              and verified_at is not null and redeemed_at is null and verification_expires_at > $6
             returning channel, address, verified_at
             """);
-        command.Parameters.Add(new() { Value = id });
-        command.Parameters.Add(new() { Value = client });
+        Own(command, asking);
         command.Parameters.Add(new() { Value = Hash(session) });
-        command.Parameters.Add(new() { Value = (object?)instance ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Bytea });
+        command.Parameters.Add(new() { Value = id });
         command.Parameters.Add(new() { Value = time.GetUtcNow() });
         await using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct)
@@ -211,17 +217,16 @@ internal sealed class SignInChallengeStore([FromKeyedServices(IdentitySchema.Log
     /// The address a verification <paramref name="id"/> proved, read without redeeming it, while it could still be redeemed: so the
     /// grant asks the address's route before it spends anything.
     /// </summary>
-    public async Task<(CodeChannel Channel, string Address)?> RedeemableAsync(Guid id, string client, string session, byte[]? instance, CancellationToken ct)
+    public async Task<(CodeChannel Channel, string Address)?> RedeemableAsync(Guid id, FirstPartyClients.Asking asking, string session, CancellationToken ct)
     {
-        await using var command = identity.CreateCommand("""
+        await using var command = identity.CreateCommand($"""
             select channel, address from identity.levee_sign_in_challenges
-            where id = $1 and client_id = $2 and session_hash = $3 and instance_hash is not distinct from $4
-              and verified_at is not null and redeemed_at is null and verification_expires_at > $5
+            where id = $5 and session_hash = $4 and {Owned}
+              and verified_at is not null and redeemed_at is null and verification_expires_at > $6
             """);
-        command.Parameters.Add(new() { Value = id });
-        command.Parameters.Add(new() { Value = client });
+        Own(command, asking);
         command.Parameters.Add(new() { Value = Hash(session) });
-        command.Parameters.Add(new() { Value = (object?)instance ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Bytea });
+        command.Parameters.Add(new() { Value = id });
         command.Parameters.Add(new() { Value = time.GetUtcNow() });
         await using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct) ? (reader.GetString(0) == "email" ? CodeChannel.Email : CodeChannel.Sms, reader.GetString(1)) : null;
@@ -234,6 +239,17 @@ internal sealed class SignInChallengeStore([FromKeyedServices(IdentitySchema.Log
             "delete from identity.levee_sign_in_challenges where greatest(expires_at, coalesce(verification_expires_at, expires_at)) < $1", connection);
         command.Parameters.Add(new() { Value = now.AddDays(-1) });
         await command.ExecuteNonQueryAsync(ct);
+    }
+
+    // The client, its registration as the step read it (one made again under the same client_id is another), and its instance:
+    // $1 to $3, the first parameters a command adds.
+    private const string Owned = "client_id = $1 and registration = $2 and instance_hash is not distinct from $3";
+
+    private static void Own(NpgsqlCommand command, FirstPartyClients.Asking asking)
+    {
+        command.Parameters.Add(new() { Value = asking.Client });
+        command.Parameters.Add(new() { Value = asking.Registration });
+        command.Parameters.Add(new() { Value = (object?)asking.Instance ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Bytea });
     }
 
     public static bool WellFormed(string? session) =>

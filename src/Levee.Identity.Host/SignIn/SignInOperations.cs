@@ -39,21 +39,32 @@ internal sealed partial class CodeDeliveries(SignInMethods methods, Dispatcher d
     public async Task SendAsync(CodeChannel channel, SignInCode code, CancellationToken ct)
     {
         var delivery = (channel == CodeChannel.Email ? methods.Email : methods.Sms) ?? throw new InvalidOperationException($"No {channel} code is declared.");
-        var operation = delivery.Make(code);
-        if (SignInMethodsAtStart.Leaks(delivery, code.Address, code.Expires, operation) is { } why)
+        try
         {
-            LogUnsent(log, delivery.Operation.Name, why);
-            return;
+            var operation = delivery.Make(code);
+            if (SignInMethodsAtStart.Leaks(delivery, code.Address, code.Expires, operation) is { } why)
+            {
+                LogUnsent(log, delivery.Operation.Name, why);
+                return;
+            }
+            var sent = await dispatcher.SendAsync(operation, SignInCaller.Principal, ct);
+            if (!sent.IsSuccess)
+            {
+                LogFailed(log, delivery.Operation.Name, sent.Error.Code, sent.Error.Message);
+            }
         }
-        var sent = await dispatcher.SendAsync(operation, SignInCaller.Principal, ct);
-        if (!sent.IsSuccess)
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            LogFailed(log, delivery.Operation.Name, sent.Error.Code, sent.Error.Message);
+            // Answered as a send that went: whether a code went is never the caller's to tell, whatever failed.
+            LogThrew(log, delivery.Operation.Name, e.GetType().Name);
         }
     }
 
     [LoggerMessage(LogLevel.Error, "A sign-in code wasn't sent: {Operation} {Why}.")]
     private static partial void LogUnsent(ILogger logger, string operation, string why);
+
+    [LoggerMessage(LogLevel.Error, "A sign-in code's send threw: {Operation} ({Exception}); whether it went is unknown, and it's answered as one sent.")]
+    private static partial void LogThrew(ILogger logger, string operation, string exception);
 
     [LoggerMessage(LogLevel.Warning, "A sign-in code's send failed: {Operation} answered {Code}: {Message}")]
     private static partial void LogFailed(ILogger logger, string operation, string code, string message);
