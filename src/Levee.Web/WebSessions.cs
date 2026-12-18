@@ -1272,14 +1272,18 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     }
 
     /// <summary>
-    /// A guest <see cref="ResumeAsync"/> gave back whose session is gone for good: its cookie taken back, and the request the
-    /// browser's as it was, so nothing it answers hands the page a token for a guest no request can be.
+    /// A guest <see cref="ResumeAsync"/> gave back that isn't kept: the cookie this response was to give taken off it, never a
+    /// deletion (another tab may hold that credential's cookie, from a give-back that held), and the request the browser's as
+    /// it was, so nothing it answers hands the page a token for a guest no request can be.
     /// </summary>
-    internal void Withdraw(HttpContext http)
+    internal static void Withdraw(HttpContext http)
     {
-        if (http.Items[Key] is BrowserSession { Selected: { } given } && http.Items.Remove(GivenBackFrom, out var before))
+        if (http.Items[Key] is BrowserSession { Selected: { } given } && http.Items.TryGetValue(GivenBackFrom, out var before))
         {
-            Delete(http, given.Cookie);
+            http.Items.Remove(GivenBackFrom);
+            var prefix = given.Cookie + "=";
+            http.Response.Headers.SetCookie = new Microsoft.Extensions.Primitives.StringValues(
+                [.. http.Response.Headers.SetCookie.Where(c => c is not null && !c.StartsWith(prefix, StringComparison.Ordinal))]);
             http.Items[Key] = before;
         }
     }

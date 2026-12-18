@@ -194,7 +194,8 @@ public sealed partial class SignInTests
         Assert.Equal(1, Asked.Count(a => a.Contains("grant_type=refresh_token", StringComparison.Ordinal)));
         Assert.Equal(keyed ? 2 : 1, Asked.Count(a => a.Contains("grant_type=urn", StringComparison.Ordinal) && a.Contains("guest", StringComparison.Ordinal)));
         Assert.Equal((keyed ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK, HttpStatusCode.OK), (answered.StatusCode, again.StatusCode));
-        Assert.DoesNotContain(".Levee.Session", jar.Header, StringComparison.Ordinal);
+        // Nothing written for the guest's credential, not even its deletion: another tab may hold its cookie.
+        Assert.DoesNotContain(answered.Headers.TryGetValues("Set-Cookie", out var set) ? set : [], c => c.StartsWith(".Levee.Session", StringComparison.Ordinal));
         Assert.Equal(":True", await checkedNext.Content.ReadAsStringAsync(Ct));
     }
 
