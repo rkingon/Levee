@@ -172,6 +172,53 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
         Assert.Equal("ada", await HelloAsync(http, development: "ada"));
     }
 
+    [Fact]
+    public async Task The_apps_own_scheme_reaches_its_mapping_as_it_answered_its_ticket_and_principal_whole()
+    {
+        var http = await HostAsync(http => http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult is { Ticket: { } ticket } result
+            ? new Member($"{ticket.AuthenticationScheme}:{result.Properties!.Items["locale"]}:{http.User.GetType().Name}", null)
+            : null, services: s => s.PostConfigure<AuthenticationOptions>(o => o.DefaultAuthenticateScheme = AppScheme.Name));
+
+        Assert.Equal($"{AppScheme.Name}:fr:{nameof(OwnPrincipal)}", await HelloAsync(http, own: "carol"));
+    }
+
+    [Fact]
+    public async Task An_authentication_service_of_the_apps_keeps_its_lifetime_under_Levees_watch()
+    {
+        // A singleton the app registered and a singleton consuming it: the Host still builds with its scopes validated.
+        var singleton = await HostAsync(first: s => s.AddAuthentication().Services.AddSingleton<IAuthenticationService, PerRequest>().AddSingleton<UsesAuthentication>());
+        // A transient, made anew each time it's asked for: each still watched.
+        var transient = await HostAsync(first: s => s.AddAuthentication().Services.AddTransient<IAuthenticationService, PerRequest>());
+
+        Assert.Equal("ada", await HelloAsync(singleton, development: "ada"));
+        Assert.Equal("ada", await HelloAsync(transient, development: "ada"));
+    }
+
+    /// <summary>An authentication service of the app's own, made once: ASP.NET Core's asked anew on each request's services.</summary>
+    private sealed class PerRequest : IAuthenticationService
+    {
+        private static AuthenticationService Of(HttpContext context) => ActivatorUtilities.CreateInstance<AuthenticationService>(context.RequestServices);
+
+        public Task<AuthenticateResult> AuthenticateAsync(HttpContext context, string? scheme) => Of(context).AuthenticateAsync(context, scheme);
+
+        public Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) => Of(context).ChallengeAsync(context, scheme, properties);
+
+        public Task ForbidAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) => Of(context).ForbidAsync(context, scheme, properties);
+
+        public Task SignInAsync(HttpContext context, string? scheme, ClaimsPrincipal principal, AuthenticationProperties? properties) =>
+            Of(context).SignInAsync(context, scheme, principal, properties);
+
+        public Task SignOutAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) => Of(context).SignOutAsync(context, scheme, properties);
+    }
+
+    private sealed class UsesAuthentication(IAuthenticationService authentication)
+    {
+        public IAuthenticationService Authentication { get; } = authentication;
+    }
+
+    /// <summary>The app's own principal type, which its scheme answers.</summary>
+    private sealed class OwnPrincipal(ClaimsIdentity identity) : ClaimsPrincipal(identity);
+
     private static async Task<string> Mapped(HttpContext http)
     {
         var selection = await CredentialMappings.SelectAsync(http);
@@ -274,7 +321,8 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
 
         protected override Task<AuthenticateResult> HandleAuthenticateAsync() =>
             Task.FromResult(Request.Headers[Header] is { Count: 1 } named && named[0] is { Length: > 0 } subject
-                ? AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", subject)], Name)), Name))
+                ? AuthenticateResult.Success(new AuthenticationTicket(new OwnPrincipal(new ClaimsIdentity([new Claim("sub", subject)], Name)),
+                    new AuthenticationProperties(new Dictionary<string, string?> { ["locale"] = "fr" }), Name))
                 : AuthenticateResult.NoResult());
     }
 

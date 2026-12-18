@@ -232,9 +232,9 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
     {
         var services = request.Services ?? root;
         var ours = listed.Tools.Where(t => tools.ContainsKey(t.Name)).Select(t => tools[t.Name].Descriptor).ToList();
-        await using var listing = ours.Count > 0 ? services.GetService<Dispatcher>()?.Listing() : null;
+        await using var listing = ours.Count > 0 && mcp.Send is null ? services.GetService<Dispatcher>()?.Listing() : null;
         // A remote projection's platform lists by caller itself; only an in-process one asks its own access policy.
-        var byCaller = mcp.Send is null && listing is { ByCaller: true } ? listing : null;
+        var byCaller = listing is { ByCaller: true } ? listing : null;
         // A credential presented and refused, or one that can't be attributed, is no one, as a call's and GET /ops' are, never
         // the anonymous caller it would resolve to.
         var credential = request.Services?.GetService<IRequestCredential>();

@@ -60,14 +60,17 @@ internal static class LeveeEvidence
         if (authentication is null || !registration.Observers.Contains(authentication))
         {
             var key = new object();
-            services.Add(authentication is null ? ServiceDescriptor.KeyedScoped<IAuthenticationService, AuthenticationService>(key) : Keyed(authentication, key));
+            services.Add(authentication is null ? ServiceDescriptor.KeyedScoped<IAuthenticationService, AuthenticationService>(key) : Keyed(authentication, key, registration));
             if (authentication is not null)
             {
                 services.Remove(authentication);
             }
-            var observer = ServiceDescriptor.Scoped<IAuthenticationService>(provider => new EvidenceObserver(provider.GetRequiredKeyedService<IAuthenticationService>(key)));
+            // As long-lived as what it wraps, so a consumer of the app's own service resolves as it did.
+            Func<IServiceProvider, bool, object> made = (provider, outermost) => new EvidenceObserver(provider.GetRequiredKeyedService<IAuthenticationService>(key), outermost);
+            var observer = new ServiceDescriptor(typeof(IAuthenticationService), provider => made(provider, true), authentication?.Lifetime ?? ServiceLifetime.Scoped);
             services.Add(observer);
             registration.Observers.Add(observer);
+            registration.Made[observer] = made;
         }
         var evaluator = services.LastOrDefault(d => d.ServiceType == typeof(IPolicyEvaluator) && !d.IsKeyedService);
         if (evaluator is null || !registration.Evaluators.Contains(evaluator))
@@ -75,7 +78,7 @@ internal static class LeveeEvidence
             var key = new object();
             if (evaluator is not null)
             {
-                services.Add(Keyed(evaluator, key));
+                services.Add(Keyed(evaluator, key, registration));
                 services.Remove(evaluator);
             }
             // ASP.NET Core's own where authorization isn't registered yet, made only when authorization asks for it, which needs
@@ -118,8 +121,13 @@ internal static class LeveeEvidence
         }
     }
 
-    private static ServiceDescriptor Keyed(ServiceDescriptor descriptor, object key) =>
-        descriptor.ImplementationInstance is { } instance ? new ServiceDescriptor(descriptor.ServiceType, key, instance)
+    /// <summary>
+    /// <paramref name="descriptor"/> registered under <paramref name="key"/> as it was, the container still making and disposing
+    /// what it made; one of Levee's own observers so wrapped records nothing, since another now answers the request.
+    /// </summary>
+    internal static ServiceDescriptor Keyed(ServiceDescriptor descriptor, object key, EvidenceRegistration? registration = null) =>
+        registration?.Made.TryGetValue(descriptor, out var made) == true ? new ServiceDescriptor(descriptor.ServiceType, key, (provider, _) => made(provider, false), descriptor.Lifetime)
+        : descriptor.ImplementationInstance is { } instance ? new ServiceDescriptor(descriptor.ServiceType, key, instance)
         : descriptor.ImplementationFactory is { } factory ? new ServiceDescriptor(descriptor.ServiceType, key, (provider, _) => factory(provider), descriptor.Lifetime)
         : new ServiceDescriptor(descriptor.ServiceType, key, descriptor.ImplementationType!, descriptor.Lifetime);
 
@@ -153,14 +161,16 @@ internal static class LeveeEvidence
 
 /// <summary>
 /// The Host's authentication service, the app's own where it registered one, observed: each call it answers recorded as an
-/// attempt, with what Levee's schemes answered within it. Only the request's own service records, so one Levee wrapped
-/// again further in never records twice.
+/// attempt, with what Levee's schemes answered within it. Only the outermost records, so one Levee wrapped again further in
+/// never records twice.
 /// </summary>
-internal sealed class EvidenceObserver(IAuthenticationService inner) : IAuthenticationService, IEvidenceObserver
+internal sealed class EvidenceObserver(IAuthenticationService inner, bool outermost) : IAuthenticationService, IEvidenceObserver
 {
+    public bool Outermost => outermost;
+
     public async Task<AuthenticateResult> AuthenticateAsync(HttpContext context, string? scheme)
     {
-        if (!ReferenceEquals(context.RequestServices.GetService<IAuthenticationService>(), this))
+        if (!outermost)
         {
             return await inner.AuthenticateAsync(context, scheme);
         }
@@ -215,10 +225,9 @@ internal sealed class ObservedEvaluator(IPolicyEvaluator inner) : IPolicyEvaluat
 
     public async Task<AuthenticateResult> AuthenticateAsync(AuthorizationPolicy policy, HttpContext context)
     {
-        var observed = context.RequestServices.GetService<IAuthenticationService>() is IEvidenceObserver;
+        var observed = context.RequestServices.GetService<IAuthenticationService>() is IEvidenceObserver { Outermost: true };
         var evaluation = new EvidenceEvaluation(policy.AuthenticationSchemes, inner.GetType() == typeof(PolicyEvaluator), observed, context.GetEndpoint());
-        var before = EvidenceEvaluations.Running;
-        EvidenceEvaluations.Running = evaluation;
+        var running = EvidenceEvaluations.Begin(evaluation);
         try
         {
             var result = await inner.AuthenticateAsync(policy, context);
@@ -228,7 +237,7 @@ internal sealed class ObservedEvaluator(IPolicyEvaluator inner) : IPolicyEvaluat
         }
         finally
         {
-            EvidenceEvaluations.Running = before;
+            EvidenceEvaluations.End(running);
         }
     }
 

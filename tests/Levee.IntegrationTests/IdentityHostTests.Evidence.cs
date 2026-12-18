@@ -154,6 +154,48 @@ public sealed partial class IdentityHostTests
         Assert.Null(await HolderOfAsync(app, "someone-else"));
     }
 
+    [Fact]
+    public async Task The_apps_own_antiforgery_data_provider_is_still_asked_and_still_the_containers_to_dispose()
+    {
+        var db = await DatabaseAsync();
+        await using (var app = await HostAsync(db, context: s =>
+        {
+            s.AddDbContext<Sample.Adapters.SampleDbContext>((sp, o) => Microsoft.EntityFrameworkCore.NpgsqlDbContextOptionsBuilderExtensions.UseNpgsql(o,
+                sp.GetRequiredService<Npgsql.NpgsqlDataSource>()));
+            Levee.EntityFrameworkCore.LeveePostgresServiceCollectionExtensions.AddLeveePostgres<Sample.Adapters.SampleDbContext>(s);
+            s.AddSingleton<Microsoft.AspNetCore.Antiforgery.IAntiforgeryAdditionalDataProvider, TaggedForms>();
+        }))
+        {
+            using var http = Client(app);
+            var page = await http.GetAsync("Identity/Account/Login", Ct);
+            Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+            Assert.True(TaggedForms.Asked > 0);
+        }
+
+        Assert.Equal(1, TaggedForms.Disposed);
+    }
+
+    /// <summary>An app's own antiforgery data, registered by type before the provider's: the container makes and disposes it.</summary>
+    private sealed class TaggedForms : Microsoft.AspNetCore.Antiforgery.IAntiforgeryAdditionalDataProvider, IDisposable
+    {
+        private static int _asked;
+        private static int _disposed;
+
+        public static int Asked => _asked;
+
+        public static int Disposed => _disposed;
+
+        public string GetAdditionalData(HttpContext context)
+        {
+            Interlocked.Increment(ref _asked);
+            return "app";
+        }
+
+        public bool ValidateAdditionalData(HttpContext context, string additionalData) => additionalData == "app";
+
+        public void Dispose() => Interlocked.Increment(ref _disposed);
+    }
+
     /// <summary>A member of acme connects the example client for the word integration, as an MCP client's flow does.</summary>
     private async Task<string> DelegateTokenAsync(WebApplication app, Database db, HttpClient http, string email, string password)
     {

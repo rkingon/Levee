@@ -208,25 +208,30 @@ internal enum SelectionOutcome
 }
 
 /// <summary>
-/// The selection of one endpoint's invocation: its outcome and the facts it maps, frozen as it's made. Every principal it
-/// hands out is a fresh copy, so nothing read since, and nothing a mapper does, changes what the next reader is given.
+/// The selection of one endpoint's invocation: its outcome and the facts it maps, decided once. A credential of Levee's is
+/// handed out as a fresh copy each time, so nothing a mapper does changes what the next reader is given; the app's own
+/// authentication is handed out as it answered (its principal, its result), as it always was.
 /// </summary>
 internal sealed class EvidenceSelection
 {
     private readonly ClaimsPrincipal? _app;
 
-    private EvidenceSelection(SelectionOutcome outcome, EvidenceCapture? capture, ClaimsPrincipal? app, string? why) =>
-        (Outcome, Capture, _app, Why) = (outcome, capture, app is null ? null : EvidenceCapture.Copy(app), why);
+    private EvidenceSelection(SelectionOutcome outcome, EvidenceCapture? capture, ClaimsPrincipal? app, object? appResult, string? why) =>
+        (Outcome, Capture, _app, AppResult, Why) = (outcome, capture, app, appResult, why);
 
-    public static EvidenceSelection Refused(string why) => new(SelectionOutcome.Refused, null, null, why);
+    public static EvidenceSelection Refused(string why) => new(SelectionOutcome.Refused, null, null, null, why);
 
-    public static EvidenceSelection NoOne(string why) => new(SelectionOutcome.NoOne, null, null, why);
+    public static EvidenceSelection NoOne(string why) => new(SelectionOutcome.NoOne, null, null, null, why);
 
-    public static EvidenceSelection Proven(EvidenceCapture capture) => new(SelectionOutcome.Proven, capture, null, null);
+    public static EvidenceSelection Proven(EvidenceCapture capture) => new(SelectionOutcome.Proven, capture, null, null, null);
 
-    public static EvidenceSelection App(ClaimsPrincipal user) => new(SelectionOutcome.App, null, user, null);
+    /// <summary>The app's own: its principal and, where one answered, its authentication's result, both as they are.</summary>
+    public static EvidenceSelection App(ClaimsPrincipal user, object? result = null) => new(SelectionOutcome.App, null, user, result, null);
 
-    public static EvidenceSelection None { get; } = new(SelectionOutcome.None, null, null, null);
+    public static EvidenceSelection None { get; } = new(SelectionOutcome.None, null, null, null, null);
+
+    /// <summary>The app's own authentication's result, its scheme and properties the app's, where one answered.</summary>
+    public object? AppResult { get; }
 
     public SelectionOutcome Outcome { get; }
 
@@ -238,11 +243,11 @@ internal sealed class EvidenceSelection
     /// <summary>Whether no mapper runs: the request is answered 401.</summary>
     public bool Stops => Outcome is SelectionOutcome.Refused or SelectionOutcome.NoOne;
 
-    /// <summary>The user a mapper is handed: the credential's claims, the app's principal, or no one signed in; always a fresh copy.</summary>
+    /// <summary>The user a mapper is handed: a fresh copy of the credential's claims, the app's principal, or no one signed in.</summary>
     public ClaimsPrincipal User() => Outcome switch
     {
         SelectionOutcome.Proven => Capture!.Claims(),
-        SelectionOutcome.App => EvidenceCapture.Copy(_app!),
+        SelectionOutcome.App => _app!,
         _ => new ClaimsPrincipal(new ClaimsIdentity()),
     };
 }
@@ -451,6 +456,9 @@ internal sealed class EvidenceRegistration(object services)
     public List<object> Observers { get; } = [];
 
     public List<object> Evaluators { get; } = [];
+
+    /// <summary>How each of Levee's observers is made, outermost or not: one wrapped again further in never records.</summary>
+    public Dictionary<object, Func<IServiceProvider, bool, object>> Made { get; } = new(ReferenceEqualityComparer.Instance);
 }
 
 /// <summary>What Levee's watch over the Host's authentication refuses as the Host starts.</summary>
@@ -501,7 +509,11 @@ internal sealed record EndedSignIn(ClaimsPrincipal Principal, IDictionary<string
 internal interface ICapturedHandler;
 
 /// <summary>Levee's observer of the request's authentication service, whichever of its packages registered it.</summary>
-internal interface IEvidenceObserver;
+internal interface IEvidenceObserver
+{
+    /// <summary>Whether it's the one the request's services answer: only that one records.</summary>
+    bool Outermost { get; }
+}
 
 /// <summary>
 /// The current call through a request's authentication service, which a scheme's answer given within it belongs to: one holder
@@ -546,11 +558,35 @@ internal static class EvidenceAttempts
 /// <summary>The policy evaluation running now, whose evaluator's own calls are its participants.</summary>
 internal static class EvidenceEvaluations
 {
-    private static readonly AsyncLocal<EvidenceEvaluation?> Current = new();
+    private static readonly AsyncLocal<Holder?> Current = new();
 
-    public static EvidenceEvaluation? Running
+    public static EvidenceEvaluation? Running => Current.Value?.Evaluation;
+
+    public static object Begin(EvidenceEvaluation evaluation)
     {
-        get => Current.Value;
-        set => Current.Value = value;
+        var holder = new Holder(evaluation, Current.Value);
+        Current.Value = holder;
+        return holder;
+    }
+
+    /// <summary>The evaluation returned: emptied for work it started that outlives it.</summary>
+    public static void End(object token)
+    {
+        var holder = (Holder)token;
+        holder.Evaluation = null;
+        Current.Value = holder.Before;
+    }
+
+    private sealed class Holder(EvidenceEvaluation evaluation, Holder? before)
+    {
+        private volatile EvidenceEvaluation? _evaluation = evaluation;
+
+        public EvidenceEvaluation? Evaluation
+        {
+            get => _evaluation;
+            set => _evaluation = value;
+        }
+
+        public Holder? Before { get; } = before;
     }
 }

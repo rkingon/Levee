@@ -360,13 +360,17 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         LeveeEvidence.Produce(services, LeveeIdentitySession.Scheme, EvidenceKind.Session);
         LeveeEvidence.Own(services, Scheme);
         LeveeEvidence.Observe(services);
-        // The provider's forms bound to the sign-in its cookie presented, the app's own binding kept beside it.
+        // The provider's forms bound to the sign-in its cookie presented, the app's own binding kept beside it, made and disposed
+        // by the container as it registered it.
         var forms = services.LastOrDefault(d => d.ServiceType == typeof(IAntiforgeryAdditionalDataProvider) && !d.IsKeyedService);
-        services.RemoveAll<IAntiforgeryAdditionalDataProvider>();
-        services.AddSingleton<IAntiforgeryAdditionalDataProvider>(provider => new BrowserBoundForms(provider.GetRequiredService<LeveeIdentityOptions>(),
-            forms is null ? null : forms.ImplementationInstance as IAntiforgeryAdditionalDataProvider
-                ?? (IAntiforgeryAdditionalDataProvider?)forms.ImplementationFactory?.Invoke(provider)
-                ?? (IAntiforgeryAdditionalDataProvider)ActivatorUtilities.CreateInstance(provider, forms.ImplementationType!)));
+        var own = new object();
+        if (forms is not null)
+        {
+            services.Remove(forms);
+            services.Add(LeveeEvidence.Keyed(forms, own));
+        }
+        services.Add(new ServiceDescriptor(typeof(IAntiforgeryAdditionalDataProvider), provider => new BrowserBoundForms(provider.GetRequiredService<LeveeIdentityOptions>(),
+            forms is null ? null : provider.GetRequiredKeyedService<IAntiforgeryAdditionalDataProvider>(own)), forms?.Lifetime ?? ServiceLifetime.Singleton));
         return authentication;
     }
 

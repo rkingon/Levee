@@ -51,7 +51,7 @@ internal static class CredentialMappings
             {
                 (Kind.Refused or Kind.AppRefused, _) => EvidenceSelection.Refused(RefusedText),
                 (Kind.Levee, { Kind: EvidenceKind.Session } session) => EvidenceSelection.Proven(session),
-                (Kind.App, _) when answer.Principal is { } principal => EvidenceSelection.App(principal),
+                (Kind.App, _) when answer.Principal is { } principal => EvidenceSelection.App(principal, answer),
                 (Kind.None, _) => EvidenceSelection.None,
                 _ => EvidenceSelection.NoOne(NotSession),
             };
@@ -87,7 +87,12 @@ internal static class CredentialMappings
     public static ValueTask<Principal?> MapAsync(HttpContext http, EvidenceSelection selection, Func<HttpContext, ValueTask<Principal?>> mapper)
     {
         var user = selection.User();
-        var authenticated = new Authenticated(user, selection.Outcome == SelectionOutcome.None ? null : AuthenticateResult.Success(new AuthenticationTicket(user, "Levee")));
+        var authenticated = new Authenticated(user, selection.Outcome switch
+        {
+            SelectionOutcome.Proven => AuthenticateResult.Success(new AuthenticationTicket(user, selection.Capture!.Scheme)),
+            SelectionOutcome.App => selection.AppResult as AuthenticateResult,
+            _ => null,
+        });
         var view = new DefaultHttpContext(new View(http.Features, authenticated));
         return new CredentialMapping(selection, user).RunAsync(() => mapper(view));
     }
@@ -121,7 +126,7 @@ internal static class CredentialMappings
                 {
                     return participants.Any(p => Provenance(p).Kind is not (Kind.App or Kind.None or Kind.AppRefused)) || DefaultInvolvesLevee()
                         ? EvidenceSelection.NoOne(NotSeen)
-                        : returned is { Succeeded: true, Principal: { } merged } && ReferenceEquals(returned, result) ? EvidenceSelection.App(merged)
+                        : returned is { Succeeded: true, Principal: { } merged } && ReferenceEquals(returned, result) ? EvidenceSelection.App(merged, returned)
                         : EvidenceSelection.None;
                 }
                 // The evaluation's result is the request's only while the request still holds it.
@@ -130,7 +135,7 @@ internal static class CredentialMappings
                     return participants.Any(p => Provenance(p).Kind is not (Kind.App or Kind.None or Kind.AppRefused)) ? EvidenceSelection.NoOne(NotItsOwn)
                         : http.User.Identity?.IsAuthenticated == true ? EvidenceSelection.App(http.User) : EvidenceSelection.None;
                 }
-                return Decide(participants, returned?.Principal, named: true);
+                return Decide(participants, returned, named: true);
             }
             // A policy naming no scheme authenticates nothing: what it returns is the request's default authentication, or a
             // user made of the request's user, whose provenance is the default's.
@@ -147,10 +152,10 @@ internal static class CredentialMappings
             {
                 if (evidence.Attempts().LastOrDefault(a => ReferenceEquals(a.Answer, result)) is { } answered)
                 {
-                    return Decide([answered], result.Principal, named: false);
+                    return Decide([answered], result, named: false);
                 }
                 // A result no authentication answered: the app made it. Its own, unless it bears anything of Levee's.
-                return Markers(result) || DefaultInvolvesLevee() ? EvidenceSelection.NoOne(NotSeen) : EvidenceSelection.App(result.Principal!);
+                return Markers(result) || DefaultInvolvesLevee() ? EvidenceSelection.NoOne(NotSeen) : EvidenceSelection.App(result.Principal!, result);
             }
             var kinds = DefaultAttempts().Select(a => Provenance(a).Kind).ToList();
             if (kinds.Contains(Kind.Refused))
@@ -169,7 +174,7 @@ internal static class CredentialMappings
             return kinds.Contains(Kind.AppRefused) ? EvidenceSelection.Refused(RefusedText) : EvidenceSelection.None;
         }
 
-        private EvidenceSelection Decide(IReadOnlyList<EvidenceAttempt> participants, ClaimsPrincipal? merged, bool named)
+        private EvidenceSelection Decide(IReadOnlyList<EvidenceAttempt> participants, AuthenticateResult? merged, bool named)
         {
             var read = participants.Select(p => (Attempt: p, Read: Provenance(p))).ToList();
             // Levee's refusal stands beside any success; an app scheme's, only where it's the request's default, as it always was.
@@ -188,12 +193,14 @@ internal static class CredentialMappings
             }
             if (succeeded.Count > 1)
             {
-                return succeeded.Any(r => r.Read.Kind == Kind.Levee) || merged is null ? EvidenceSelection.NoOne(NotItsOwn) : EvidenceSelection.App(merged);
+                return succeeded.Any(r => r.Read.Kind == Kind.Levee) || merged?.Principal is not { } all ? EvidenceSelection.NoOne(NotItsOwn) : EvidenceSelection.App(all, merged);
             }
             var (attempt, (kind, capture)) = succeeded[0];
             if (kind == Kind.App)
             {
-                return ((AuthenticateResult)attempt.Answer!).Principal is { } own ? EvidenceSelection.App(own) : EvidenceSelection.None;
+                // The app's own, as the endpoint holds it: the result its request carries (a policy's merge of it), else its answer.
+                var held = merged is { Succeeded: true } ? merged : (AuthenticateResult)attempt.Answer!;
+                return held.Principal is { } own ? EvidenceSelection.App(own, held) : EvidenceSelection.None;
             }
             // A provider page's cookie, an external ticket or a consent's session is no caller of an entry point; a token taken
             // for one resource's audience is taken on that endpoint alone.
