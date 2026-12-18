@@ -27,7 +27,7 @@ public sealed partial class IdentityHostTests
 
     private Task<WebApplication> StaffConnectorsHostAsync(Database db, Action<LeveeStaffConnections>? connections = null, Action<IServiceCollection>? services = null,
         Action<WebApplication>? front = null, Action<RouteGroupBuilder>? ops = null, Action<WebApplication>? map = null) =>
-        ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.StaffAhead(connections), staff: true, staffAccess: OpsWords, services: services,
+        ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.Staff(connections), staff: true, staffAccess: OpsWords, services: services,
             front: front, ops: ops, map: map);
 
     /// <summary>A staff member under the platform's grant: their account, its address confirmed, granted by the platform's own server.</summary>
@@ -381,7 +381,7 @@ public sealed partial class IdentityHostTests
         var db = await DatabaseAsync();
         var rewrite = new StaffRewrite();
         await using var app = await StaffConnectorsHostAsync(db, services: s => s.AddSingleton<IClaimsTransformation>(rewrite),
-            ops: o => o.LeveeResource("Ops", "integration").LeveeStaffAccessAhead(OpsWords),
+            ops: o => o.LeveeResource("Ops", "integration").LeveeStaffAccess(OpsWords),
             map: change == "Replaced" ? a => a.Use((http, next) =>
             {
                 http.Features.Set<IRecheckedCredential>(new AlwaysHolds());
@@ -526,7 +526,7 @@ public sealed partial class IdentityHostTests
         await using var app = await StaffConnectorsHostAsync(db, map: a =>
         {
             var both = a.MapGroup("/both");
-            both.LeveeResource("Both", "integration").LeveeStaffAccessAhead(OpsWords);
+            both.LeveeResource("Both", "integration").LeveeStaffAccess(OpsWords);
             // As Levee's entry points map: the request's user with what its result was validated as, a session read by its scheme with its own.
             async Task Session(Microsoft.AspNetCore.Http.HttpContext http) => await Microsoft.AspNetCore.Http.HttpResponseWritingExtensions.WriteAsync(http.Response,
                 Said(await SessionEntryAsync(http)));
@@ -616,7 +616,7 @@ public sealed partial class IdentityHostTests
                 await next(http);
             });
             var both = a.MapGroup("/both");
-            both.LeveeResource("Both", "integration").LeveeStaffAccessAhead(OpsWords);
+            both.LeveeResource("Both", "integration").LeveeStaffAccess(OpsWords);
             both.MapGet("", Default);
             both.MapGet("/replaced", Default);
             both.MapGet("/keep", Default);
@@ -936,8 +936,6 @@ public sealed partial class IdentityHostTests
     [InlineData("untaken")]
     [InlineData("ungranted")]
     [InlineData("unmarked")]
-    [InlineData("connections-later")]
-    [InlineData("access-later")]
     public async Task A_host_offering_staff_words_starts_only_taking_staff_connections_under_platform_grants(string wrong)
     {
         var db = await DatabaseAsync();
@@ -946,12 +944,9 @@ public sealed partial class IdentityHostTests
             await using var app = wrong switch
             {
                 "untaken" => await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), staff: true, staffAccess: OpsWords),
-                "ungranted" => await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.StaffAhead(), staffAccess: OpsWords),
-                "connections-later" => await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.Staff(), staff: true),
-                "access-later" => await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), staff: true,
-                    map: a => a.MapPost("/staff-later", () => "").LeveeResource("Later", "integration").LeveeStaffAccess("ops.read")),
-                _ => await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.StaffAhead(), staff: true,
-                    map: a => a.MapPost("/staff-only", () => "").LeveeStaffAccessAhead("ops.read")),
+                "ungranted" => await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.Staff(), staffAccess: OpsWords),
+                _ => await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.Staff(), staff: true,
+                    map: a => a.MapPost("/staff-only", () => "").LeveeStaffAccess("ops.read")),
             };
         });
 
@@ -959,8 +954,6 @@ public sealed partial class IdentityHostTests
         {
             "untaken" => "The resource Example tenant offers staff access words (.LeveeStaffAccess), and the Host's sign-in takes no connections of staff's",
             "ungranted" => "The Host's sign-in takes connections of staff's (t.Staff()), and the app doesn't declare that Levee keeps the platform's staff",
-            "connections-later" => ThirdPartyChecks.StaffConnectionsLater.Format(),
-            "access-later" => ThirdPartyChecks.StaffAccessLater.Format(),
             _ => "HTTP: POST /staff-only offers staff access words (.LeveeStaffAccess) and isn't a resource",
         }, refused.Message, StringComparison.Ordinal);
     }
@@ -1524,7 +1517,7 @@ public sealed partial class IdentityHostTests
         var db = await DatabaseAsync();
         var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
         string[] words = ["integration", "levee.credentials.read", "levee.credentials.write"];
-        await using var app = await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.StaffAhead(), staff: true, staffAccess: words,
+        await using var app = await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.Staff(), staff: true, staffAccess: words,
             services: s => s.AddSingleton<TimeProvider>(clock),
             front: a => a.Use((http, next) =>
             {

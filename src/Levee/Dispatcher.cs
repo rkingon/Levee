@@ -947,6 +947,14 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 HeldTo = ReadHold.Both(observed.Within is { } within ? new ReadHold(within) : null, observed.PartOf?.HeldTo),
             };
             services.ServiceProvider.GetRequiredService<CurrentOperation>().Context = context;
+            // A client staff connected writes only while its connection holds, held from here to the write's commit: a
+            // revocation of its consent or grant commits before this reads them, and it's refused, or after its write.
+            var connected = scope.ReadOnly ? null : StaffDelegation.Of(principal);
+            var standing = connected is null ? null : services.ServiceProvider.GetService<IStaffStanding>();
+            if (connected is not null && (standing is null || !await standing.HoldsAsync(principal.Subject, connected, ct)))
+            {
+                return Approvals.Ended(descriptor.Name);
+            }
             // Its generation before anything reads: what an admission loads stays tracked, and a handler handed it would
             // otherwise keep it under a generation a write since has moved.
             var keeping = await KeepingAsync(descriptor, operation, context, unit, services.ServiceProvider, ct);
@@ -1095,9 +1103,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 unit.HoldConflicts(descriptor.Name, context.Minted);
             }
             var handle = descriptor.HandlerOf(services.ServiceProvider);
-            // Read again as its handler starts: what it waited on since its approval was spent (its quota, its versions, its
-            // handler's making) may have outlasted what its caller came through; the spend rolls back with the unit.
-            if (approved is not null && services.ServiceProvider.GetService<IApprovals>() is { } approvals && !approvals.Stands(approved))
+            // Read again as its handler starts: what it waited on since its standing was held or its approval spent (its
+            // admissions, quota, versions, its handler's making) may have outlasted what its caller came through; the write,
+            // and a spend, roll back with the unit.
+            if (connected is not null && !standing!.Still(principal.Subject, connected)
+                || approved is not null && services.ServiceProvider.GetService<IApprovals>() is { } approvals && !approvals.Stands(approved))
             {
                 return Approvals.Ended(descriptor.Name);
             }

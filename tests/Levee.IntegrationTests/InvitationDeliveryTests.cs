@@ -81,7 +81,16 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
         builder.Services.AddSingleton<IAccessPolicy>(new DeliveryAccess(sender));
         builder.Services.AddScoped<IJobPrincipals, Restores>();
         builder.Services.AddScoped<IVerifiedAddresses, ProbeAddresses>();
+        builder.Services.AddScoped<IStaffStanding, Standing>();
         return builder.Build();
+    }
+
+    /// <summary>A staff connection's standing as a Host taking staff connections answers it for a live one: it holds.</summary>
+    private sealed class Standing : IStaffStanding
+    {
+        public Task<bool> HoldsAsync(string subject, StaffConsent connection, CancellationToken ct) => Task.FromResult(true);
+
+        public bool Still(string subject, StaffConsent connection) => true;
     }
 
     private static async Task<long> CountAsync(Database db, string sql)

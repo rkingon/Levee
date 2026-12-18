@@ -49,19 +49,11 @@ public static class LeveeResourceExtensions
 public static class LeveeStaffAccessExtensions
 {
     /// <summary>
-    /// The access words a resource offers the platform's staff for a client they connect, which arrives in 0.18.1:
-    /// in 0.18.0 it refuses the Host's start.
-    /// </summary>
-    public static TBuilder LeveeStaffAccess<TBuilder>(this TBuilder builder, params string[] access) where TBuilder : IEndpointConventionBuilder =>
-        throw new InvalidOperationException(ThirdPartyChecks.StaffAccessLater.Format());
-
-    /// <summary>
     /// Offers the platform's staff <paramref name="access"/> on the resource <paramref name="builder"/> marks
     /// (<c>.LeveeResource(...)</c>): a client a staff member connects there is issued only the words they select of these,
-    /// a word any write declares never selected for them. Held back from apps until 0.18.1, as
-    /// <see cref="LeveeThirdPartyClients.StaffAhead"/> is.
+    /// a word any write declares never selected for them. Needs <c>o.ThirdPartyClients(t =&gt; t.Staff())</c>.
     /// </summary>
-    internal static TBuilder LeveeStaffAccessAhead<TBuilder>(this TBuilder builder, params string[] access) where TBuilder : IEndpointConventionBuilder
+    public static TBuilder LeveeStaffAccess<TBuilder>(this TBuilder builder, params string[] access) where TBuilder : IEndpointConventionBuilder
     {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(access);

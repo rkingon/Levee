@@ -824,15 +824,17 @@ public sealed class MessageTests
     }
 
     [Fact]
-    public async Task Staff_connections_taken_before_they_arrive_are_told_to_take_them_out_which_makes_their_Host_build_clean()
+    public async Task Staff_connections_with_no_staff_delegates_record_are_told_the_record_that_makes_their_Host_build_clean()
     {
+        const string Host = GuestRecordTests.Maps + "\n" + MappingRuleTests.TakesStaff;
         const string Records = GuestRecordTests.Person + "\n" + MappingRuleTests.Connected;
-        var composition = await MappingRuleTests.PartAsync("Composition", Records, "App.Composition");
-        var refused = await MappingRuleTests.ConsumerAsync("Host", GuestRecordTests.Maps + "\n" + MappingRuleTests.TakesStaff, composition);
+        var refused = await MappingRuleTests.ConsumerAsync("Host", Host, await MappingRuleTests.PartAsync("Composition", Records, "App.Composition"));
 
-        Assert.Equal(MappingRuleTests.StaffLater, Assert.Single(refused.Errors, d => d.Id == "LEVEE180").GetMessage(CultureInfo.InvariantCulture));
-        var output = await MappingRuleTests.ConsumerAsync("Host", GuestRecordTests.Maps + "\n" + MappingRuleTests.TakesStaff.Replace("t => t.Staff()", "t => { }", StringComparison.Ordinal),
-            composition);
+        var record = Pasted(Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE180")),
+            @"in App\.Composition, beside the app's other \[SignedIn\] records, (?<code>\[SignedIn\(Caller\.StaffDelegate\)\] internal sealed record <YourStaffConnection>"
+            + @"\(string Subject, string Client, IReadOnlySet<string> Access\) : Principal\(Subject\), IStaffDelegatePrincipal \{ public override SubjectKind Kind => SubjectKind\.Operator; \})",
+            ("<YourStaffConnection>", "StaffConnection"));
+        var output = await MappingRuleTests.ConsumerAsync("Host", Host, await MappingRuleTests.PartAsync("Composition", Records + "\n" + record, "App.Composition"));
 
         Assert.Empty(output.Errors);
     }

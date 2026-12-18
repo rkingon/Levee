@@ -93,7 +93,7 @@ internal static class Approvals
         return (services.GetService<IApprovals>() is { } approvals ? await approvals.ConsumeAsync(asked, ct) : ApprovalSpend.Unapproved, asked);
     }
 
-    /// <summary>A call whose caller's connection ended before its approval was spent or kept: answered as a revoked credential is.</summary>
+    /// <summary>A call whose caller's connection ended before its write: answered as a revoked credential is.</summary>
     public static Error Ended(string operation) =>
         Error.Unauthenticated($"{operation} was sent through a connection that no longer holds (its consent or the grant behind it was revoked, or it ended): "
             + "nothing was done, and nothing was kept for approval.");

@@ -38,7 +38,6 @@ public sealed class BriefTests
     {
         ["Levee.IOperation"] = "The base IOperation<TResult> and ISubscription<TItem> share, for code over any operation (a request a policy is asked about, a job's input); an app declares one of those.",
         ["Levee.IVersionedOperation"] = "The base IVersionedOperation<TId> shares, which an app implements beside it.",
-        ["Levee.IStaffDelegatePrincipal"] = "A client the platform's staff connect, which arrives in 0.18.1: 0.18.0's Host refuses t.Staff() at its start, so no app writes one yet.",
         ["Levee.LeveeRoleAttribute"] = Generated,
         ["Levee.LeveeRegistrationAttribute"] = Generated,
         ["Levee.LeveeHandlesAttribute"] = Generated,

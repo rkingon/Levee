@@ -7,8 +7,12 @@ namespace Levee;
 /// A third-party client the platform's staff connected (an MCP client), acting for them: the staff's subject, held to the
 /// access words they selected (<see cref="IAccessLimitedPrincipal.Access"/>), holding no membership and no scope.
 /// <see cref="Client"/> is the client's id, which the audit keeps beside them. Levee holds it to the staff grant it was issued
-/// under and to the connection the staff made, read as each token is used. Arrives for apps in 0.18.1.
+/// under and to the connection the staff made, read as each token is used.
 /// </summary>
+[Brief("A third-party MCP client the platform's staff connect, for staff-only work",
+    Shape = HostComposition.Head + "o.ThirdPartyClients(t => t.Staff()))), beside services.AddLeveeOperations(configuration, o => o.Staff()) where the app composes; MapMcp(...).LeveeResource(\"<YourName>\", \"<your.access>\").LeveeStaffAccess(\"levee.<set>.read\", ...); [SignedIn(Caller.StaffDelegate)] record (string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal with Kind => SubjectKind.Operator; the sign-in decision answering SignInAs.Staff for a third-party client's attempt under the platform's grant.",
+    Index = "`t.Staff()`, `.LeveeStaffAccess(...)`, a `[SignedIn(Caller.StaffDelegate)]` record",
+    Doc = "docs/sign-in.md#Staff through any MCP client")]
 public interface IStaffDelegatePrincipal : IAccessLimitedPrincipal
 {
     string Client { get; }

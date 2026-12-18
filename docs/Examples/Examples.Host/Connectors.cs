@@ -13,8 +13,16 @@ internal static class Connectors
 
     // begin-snippet: third-party-clients-named
     // As above, each tenant named by the app's own read where a member picks one, and in Development a connector's
-    // metadata document served from this machine.
+    // metadata document served from this machine; and the platform's staff connecting clients of their own (TakeStaffConnections).
     public static LeveeIdentityOptions TakeNamedConnectors(this LeveeIdentityOptions o, WebApplicationBuilder builder) =>
-        o.ThirdPartyClients(t => t.PartitionNames(tenant => new NameTenant(tenant)), localhost: builder.Environment.IsDevelopment());
+        o.ThirdPartyClients(t => t.PartitionNames(tenant => new NameTenant(tenant)).TakeStaffConnections(), localhost: builder.Environment.IsDevelopment());
+    // end-snippet
+
+    // begin-snippet: staff-connections
+    // The platform's staff connecting a client of their own (any MCP client), for the words the resource offers staff: each
+    // connection begun by a sign-in of its own, under their staff grant. An hour and no refresh unless set otherwise, as here
+    // a working day's, kept going by refresh tokens.
+    public static LeveeThirdPartyClients TakeStaffConnections(this LeveeThirdPartyClients t) =>
+        t.Staff(s => s.Refreshes(TimeSpan.FromHours(8)));
     // end-snippet
 }

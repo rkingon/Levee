@@ -1030,10 +1030,6 @@ The Host's sign-in takes third-party clients (o.ThirdPartyClients), and …, the
 ```
 
 ```text wrap
-The Host's sign-in takes clients the platform's staff connect (t.Staff()), and staff connections through third-party clients arrive in 0.18.1: 0.18.0 issues no staff delegate, and the Host refuses to start. Fix: take t.Staff() out of the Host's third-party clients, and keep staff on their own sign-in at the Host, where Levee's administration is theirs
-```
-
-```text wrap
 The Host's sign-in takes clients staff connect (t.Staff()), and none of the app's [SignedIn] records is a staff delegate's, so the mapping makes the token staff consent to no caller: a client is listed tools and refused every call. Fix: mark the staff delegate's record in …, beside the app's other [SignedIn] records, [SignedIn(Caller.StaffDelegate)] … sealed record <YourStaffConnection>(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal { public override SubjectKind Kind => SubjectKind.Operator; }
 ```
 
