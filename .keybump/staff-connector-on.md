@@ -9,9 +9,9 @@ bump: patch
   every queue worker, to 0.18.1; then compose `o.ThirdPartyClients(t => t.Staff(...))` beside `o.Staff()` on every replica
   that serves the provider before staff connect, mark the resource's staff words with `.LeveeStaffAccess(...)`, write the
   `[SignedIn(Caller.StaffDelegate)]` record LEVEE180 asks for, and answer `SignInAs.Staff` for a third-party client in the
-  sign-in decision ([Staff through any MCP client](docs/sign-in.md#staff-through-any-mcp-client)). An earlier Host neither
-  holds a staff delegate's token to its connection nor ends a connection's standing as it revokes its consent, and a
-  replica not taking them refuses a connection's code or refresh token for good. A staff member's client connected as a
+  sign-in decision ([Staff through any MCP client](docs/sign-in.md#staff-through-any-mcp-client)). A 0.18.0 Host
+  refuses a staff delegate's token, and as it revokes a staff connection's consent it revokes its authorization and tokens
+  alone, leaving its standing live; a replica not taking them refuses a connection's code or refresh token for good. A staff member's client connected as a
   member before the app answers `SignInAs.Staff` is refused at its next code exchange or refresh, its consent revoked: they
   connect it again, selecting staff words; grant the `[SignedIn(Caller.StaffDelegate)]` record its words in the access
   policy as staff's are. An app that doesn't take staff connections changes nothing.

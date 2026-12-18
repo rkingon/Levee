@@ -2517,8 +2517,8 @@ every word of the roles they invite to (a member's to invite a member, the top r
   connection that sent the write.
 
 **Rolling it out:** every Host that validates, introspects or revokes tokens or consents, and every queue worker, runs
-0.18.1 before any Host takes staff's connections (`t.Staff()`): an earlier Host neither holds a staff delegate's token to
-its connection nor ends a connection's standing as it revokes its consent. Then every replica that serves the provider
+0.18.1 before any Host takes staff's connections (`t.Staff()`): a 0.18.0 Host refuses a staff delegate's token, and as it
+revokes a staff connection's consent it revokes its authorization and tokens alone, leaving its standing live. Then every replica that serves the provider
 takes them before staff connect: a code or refresh token of a connection reaching one that doesn't is refused for good,
 and the connection with it.
 

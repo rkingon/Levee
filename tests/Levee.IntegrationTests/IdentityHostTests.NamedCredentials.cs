@@ -260,8 +260,8 @@ public sealed partial class IdentityHostTests
 
         public List<(string Subject, StaffConsent Connection)> Asked { get; } = [];
 
-        /// <summary>What the clock says of it once the call's own statements have run: set by the test.</summary>
-        public bool StillHolds { get; set; } = true;
+        /// <summary>How many more times the clock says it still holds, each read once (the call's start, then after its write).</summary>
+        public int StillFor { get; set; } = int.MaxValue;
 
         public Task<bool> HoldsAsync(string subject, StaffConsent connection, CancellationToken ct)
         {
@@ -269,7 +269,7 @@ public sealed partial class IdentityHostTests
             return Task.FromResult(Holds);
         }
 
-        public bool Still(string subject, StaffConsent connection) => Holds && StillHolds;
+        public bool Still(string subject, StaffConsent connection) => Holds && StillFor-- > 0;
     }
 
     /// <summary>
@@ -327,13 +327,15 @@ public sealed partial class IdentityHostTests
         StaffDelegation.Keep(connection, consent);
         var sam = new StaffSignedIn("sam");
 
-        standing.StillHolds = false;
+        // Holding as the call starts, lapsed once its receipt is written.
+        standing.StillFor = 1;
         var lapsedIssue = await dispatcher.SendAsync(new Levee.Admin.IssueKey(Guid.CreateVersion7(), "acme:live", ["integration"]), connection, Ct);
         var receiptsAfterIssue = await OwnerScalarAsync(db, "select count(*) from levee_credential_receipt");
-        standing.StillHolds = true;
+        standing.StillFor = int.MaxValue;
         var issued = await dispatcher.SendAsync(new Levee.Admin.IssueKey(Guid.CreateVersion7(), "acme:live", ["integration"]), connection, Ct);
         var keys = await OwnerScalarAsync(db, "select count(*) from levee_api_key");
-        standing.StillHolds = false;
+        // Lapsed once its credential is minted: the person's own call reads it there alone.
+        standing.StillFor = 0;
         var lapsedRedemption = await dispatcher.SendAsync(new Levee.Admin.RedeemCredential(issued.Value.Receipt), sam, Ct);
 
         Assert.Equal(LeveeErrors.Unauthenticated, lapsedIssue.Error?.Code);
