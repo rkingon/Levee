@@ -236,7 +236,7 @@ routed pages inside it:
 
 0.18.1 turns on staff through any MCP client, reads every decision Levee makes about who a request is from what its own
 schemes answered, whatever the Host's pipeline does after them, and holds a staff connection's standing where its calls
-run. It has no migration of its own (one where 0.18.0's upgrade never ran, step 3) and moves sign-in's module to schema
+run. It has no migration of its own (one where 0.18.0's upgrade never ran, step 4) and moves sign-in's module to schema
 3. A 0.18.0 Host runs beside 0.18.1 on the upgraded database; staff connections are turned on in a deploy of their own,
 once no 0.18.0 Host serves. In order:
 
