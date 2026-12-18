@@ -358,6 +358,7 @@ public sealed partial class IdentityHostTests
         var sam = new StaffSignedIn("sam");
         var issued = await dispatcher.SendAsync(new Levee.Admin.IssueKey(Guid.CreateVersion7(), "acme:live", ["integration"]), new StaffMember("sam", "s1"), Ct);
         Assert.True(issued.IsSuccess, issued.Error?.Message);
+        // A second left to redeem it in.
         await OwnerScalarAsync(db, $"update levee_credential_receipt set redeem_by = clock_timestamp() + interval '1 second' where id = '{issued.Value.Receipt}'");
         var keys = await OwnerScalarAsync(db, "select count(*) from levee_api_key");
 
@@ -369,7 +370,12 @@ public sealed partial class IdentityHostTests
             await rotate.ExecuteNonQueryAsync(Ct);
         }
         var redeeming = dispatcher.SendAsync(new Levee.Admin.RedeemCredential(issued.Value.Receipt), sam, Ct);
-        await Task.Delay(TimeSpan.FromSeconds(2), Ct);
+        await LockWaitedAsync(db.Owner, "levee_credential_receipt_redeem", redeeming);
+        // Lapsed as it waits on the lead.
+        while (await OwnerScalarAsync(db, $"select clock_timestamp() > redeem_by from levee_credential_receipt where id = '{issued.Value.Receipt}'") is not true)
+        {
+            await Task.Delay(50, Ct);
+        }
         await rotating.RollbackAsync(Ct);
         var redeemed = await redeeming;
 

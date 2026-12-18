@@ -47,7 +47,7 @@ internal sealed class PostgresStaff(DbContext db, CurrentOperation current, Staf
         }
         // Sent from inside a call, which waits on it in-process: a grant its sender holds would hold this forever, unseen by Postgres.
         return await db.Database.SqlQuery<bool?>(FormattableStringFactory.Create($"select {Schema}.levee_staff_revoke_now({{0}}) as \"Value\"", id)).SingleAsync(ct)
-            ?? throw new OperationRefusedException(Error.Conflict(LeveeErrors.Conflict, StaffChecks.RevokeHeld.Format(context.Descriptor.Name, id)));
+            ?? throw new OperationRefusedException(Error.Conflict(LeveeErrors.Conflict, StaffChecks.GrantHeld.Format(context.Descriptor.Name, id)));
     }
 
     public async Task<IReadOnlyList<StaffGrant>> ListAsync(CancellationToken ct)

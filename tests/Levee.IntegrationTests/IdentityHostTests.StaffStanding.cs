@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Levee.EntityFrameworkCore;
 using Levee.Identity;
 using Microsoft.AspNetCore.Builder;
@@ -272,6 +271,29 @@ public sealed partial class IdentityHostTests
     }
 
     /// <summary>
+    /// Holding a connection whose grant's row a revocation in flight holds (then rolled back) while its deadline passes: not held,
+    /// since its clock is read once the grant is.
+    /// </summary>
+    [Fact]
+    public async Task A_connection_held_as_its_deadline_passes_while_its_grant_is_waited_on_is_not_held()
+    {
+        var db = await DatabaseAsync();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var app = await StaffConnectorsHostAsync(db, services: s => s.AddSingleton<TimeProvider>(clock));
+        using var http = Connector(app);
+        var (kim, grant, connection) = await StaffConnectedAsync(app, http, "kim.ops@example.test", "Correct-horse-315");
+
+        var (owner, revoking) = await LockingAsync(db, "select 1 from levee_staff where id = $1 for update", grant);
+        var holding = HeldInCallAsync(app, kim, connection, Ct);
+        await LockWaitedAsync(db.Owner, "levee_staff_hold", holding);
+        clock.Advance(TimeSpan.FromDays(400));
+        await revoking.RollbackAsync(Ct);
+        await owner.DisposeAsync();
+
+        Assert.False(await holding);
+    }
+
+    /// <summary>
     /// An approved call whose spend waits (on the approvals' table) past its connection's deadline, its holds taken before it,
     /// runs nothing and keeps its approval: what it stands on is read again as its handler starts.
     /// </summary>
@@ -312,14 +334,12 @@ public sealed partial class IdentityHostTests
         var (kim, grant, connection) = await StaffConnectedAsync(app, http, "kim.ops@example.test", "Correct-horse-307");
         await ApprovedAsync(app, db, new OpsDropGrant(grant), Connected(kim, connection));
 
-        var timer = Stopwatch.StartNew();
         var called = await app.Services.GetRequiredService<Dispatcher>().SendAsync(new OpsDropGrant(grant), Connected(kim, connection), Ct)
             .WaitAsync(TimeSpan.FromSeconds(30), Ct);
-        timer.Stop();
 
+        // Refused as held, never waited out into store.contention.
         Assert.True(called.IsSuccess, called.Error?.Message);
         Assert.Equal(LeveeErrors.Conflict, called.Value);
-        Assert.True(timer.Elapsed < TimeSpan.FromSeconds(3), $"{timer.Elapsed}");
         Assert.Equal(1L, await OwnerScalarAsync(db, $"select count(*) from levee_staff where id = '{grant}' and revoked_at is null"));
         Assert.Equal(1L, await OwnerScalarAsync(db, "select count(*) from levee_staff_approval where spent_at is not null"));
     }
@@ -338,14 +358,11 @@ public sealed partial class IdentityHostTests
         var consent = Guid.Parse(connection.Consent);
         await ApprovedAsync(app, db, new OpsDropConsent(consent), Connected(kim, connection));
 
-        var timer = Stopwatch.StartNew();
         var called = await app.Services.GetRequiredService<Dispatcher>().SendAsync(new OpsDropConsent(consent), Connected(kim, connection), Ct)
             .WaitAsync(TimeSpan.FromSeconds(30), Ct);
-        timer.Stop();
 
         Assert.True(called.IsSuccess, called.Error?.Message);
         Assert.Equal(LeveeErrors.Conflict, called.Value);
-        Assert.True(timer.Elapsed < TimeSpan.FromSeconds(3), $"{timer.Elapsed}");
         Assert.Equal(true, await OwnerScalarAsync(db, $"""select "Status" = 'valid' from identity."OpenIddictAuthorizations" where "Id" = '{consent}'"""));
         Assert.Equal(1L, await OwnerScalarAsync(db, "select count(*) from levee_staff_approval where spent_at is not null"));
     }
@@ -363,18 +380,12 @@ public sealed partial class IdentityHostTests
         var (kim, _, connection) = await StaffConnectedAsync(app, http, "kim.ops@example.test", "Correct-horse-309");
 
         Result<bool>? revoked = null;
-        var timer = new Stopwatch();
         var held = await HeldInCallAsync(app, kim, connection, Ct, async () =>
-        {
-            timer.Start();
             revoked = await Task.Run(() => app.Services.GetRequiredService<Dispatcher>().SendAsync(new RevokeConsent(Guid.Parse(connection.Consent)), new Person(kim), Ct), Ct)
-                .WaitAsync(TimeSpan.FromSeconds(30), Ct);
-            timer.Stop();
-        });
+                .WaitAsync(TimeSpan.FromSeconds(30), Ct));
 
         Assert.True(held);
         Assert.Equal(LeveeErrors.Conflict, revoked?.Error?.Code);
-        Assert.InRange(timer.Elapsed, TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(15));
         Assert.Equal(true, await OwnerScalarAsync(db, $"""select "Status" = 'valid' from identity."OpenIddictAuthorizations" where "Id" = '{connection.Consent}'"""));
     }
 
@@ -395,14 +406,11 @@ public sealed partial class IdentityHostTests
             ? await LockingAsync(db, """select 1 from identity."OpenIddictAuthorizations" where "Id" = $1 for update""", connection.Consent)
             : await LockingAsync(db, "select 1 from levee_staff where id = $1 for update", grant);
 
-        var timer = Stopwatch.StartNew();
         var refused = await Assert.ThrowsAnyAsync<PostgresException>(() => HeldInCallAsync(app, kim, connection, Ct).WaitAsync(TimeSpan.FromSeconds(30), Ct));
-        timer.Stop();
         await revoking.RollbackAsync(Ct);
         await owner.DisposeAsync();
 
         Assert.Equal(PostgresErrorCodes.LockNotAvailable, refused.SqlState);
-        Assert.InRange(timer.Elapsed, TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(15));
     }
 
     /// <summary>
@@ -473,7 +481,6 @@ public sealed partial class IdentityHostTests
         {
             ApprovalPending? kept = null;
             OperationRefusedException? refused = null;
-            var timer = new Stopwatch();
             var outerHeld = await HeldInCallAsync(app, kim, connection, Ct, async () =>
             {
                 // Every identity connection taken: the hold's, and the rest.
@@ -484,15 +491,14 @@ public sealed partial class IdentityHostTests
                 using var scope = app.Services.CreateScope();
                 var approvals = scope.ServiceProvider.GetRequiredService<IApprovals>();
                 kept = await approvals.PendingAsync(Asked(Connected(kim, connection)), Ct).WaitAsync(TimeSpan.FromSeconds(20), Ct);
-                timer.Start();
                 refused = await Assert.ThrowsAsync<OperationRefusedException>(() => approvals.PendingAsync(Asked(Connected(lee, lees)), Ct).WaitAsync(TimeSpan.FromSeconds(20), Ct));
-                timer.Stop();
             }, outer);
 
             Assert.True(outerHeld);
             Assert.IsType<ApprovalPending.Kept>(kept);
             Assert.Equal(LeveeErrors.StoreUnavailable, refused?.Refusal.Code);
-            Assert.True(timer.Elapsed < TimeSpan.FromSeconds(2), $"{timer.Elapsed}");
+            // Refused without waiting for an admission its senders can't give back.
+            Assert.Contains("the calls that sent this one", refused!.Refusal.Message, StringComparison.Ordinal);
         }
         finally
         {

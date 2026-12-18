@@ -23,6 +23,7 @@ Levee.ApprovalAsked.Input
 Levee.ApprovalAsked.Operation
 Levee.ApprovalAsked.Principal
 Levee.ApprovalAsked.Scope
+Levee.ApprovalAsked.SentBy
 Levee.ApprovalPending
 Levee.ApprovalPending.CallerEnded
 Levee.ApprovalPending.CallerEnded.CallerEnded()
@@ -57,6 +58,7 @@ Levee.ComposedModules
 Levee.ComposedModules.All
 Levee.ConsentChecks
 Levee.ConsentChecks.Caller(Levee.OperationContext, string, bool)
+Levee.ConsentChecks.ConsentHeld
 Levee.CredentialKindUsed
 Levee.CredentialKindUsed.Add(Microsoft.Extensions.DependencyInjection.IServiceCollection, Levee.CredentialKindUsed)
 Levee.CredentialKindUsed.CredentialKindUsed(string, string, string)
@@ -117,9 +119,11 @@ Levee.HostComposition.SignInWith(string, string)
 Levee.HostStarted
 Levee.HostStarted.At
 Levee.HostStarted.Past(System.TimeSpan, System.DateTimeOffset)
+Levee.IAmbientTransaction
 Levee.IApprovals
 Levee.IApprovals.ConsumeAsync(Levee.ApprovalAsked, System.Threading.CancellationToken)
 Levee.IApprovals.PendingAsync(Levee.ApprovalAsked, System.Threading.CancellationToken)
+Levee.IApprovals.Stands(Levee.ApprovalAsked)
 Levee.IEndpointResolver
 Levee.IGuestWrites
 Levee.IGuestWrites.HoldsAsync(string, System.Threading.CancellationToken)
@@ -145,10 +149,12 @@ Levee.ISealedRows.Unmapped(System.Type, string)
 Levee.IStaffApprovals
 Levee.IStaffApprovals.ApproveAsync(System.Guid, string, System.Threading.CancellationToken)
 Levee.IStaffApprovals.AskAsync(Levee.StaffApproval, System.Threading.CancellationToken)
+Levee.IStaffApprovals.HeldAsync(string, System.Threading.CancellationToken)
 Levee.IStaffApprovals.PendingAsync(string, System.Threading.CancellationToken)
 Levee.IStaffApprovals.SpendAsync(Levee.StaffApproval, System.Threading.CancellationToken)
 Levee.IStaffStanding
 Levee.IStaffStanding.HoldsAsync(string, Levee.StaffConsent, System.Threading.CancellationToken)
+Levee.IStaffStanding.Still(string, Levee.StaffConsent)
 Levee.IStaffStore
 Levee.IStaffStore.HoldAsync(System.Guid, string, System.Threading.CancellationToken)
 Levee.IStaffStore.LiveAsync(System.Guid, string, System.Threading.CancellationToken)
@@ -272,6 +278,8 @@ Levee.EntityFrameworkCore.LeveePostgresServiceCollectionExtensions.HostStartedAt
 Levee.EntityFrameworkCore.MadeDataSource
 Levee.EntityFrameworkCore.MadeDataSource.Ceiling
 Levee.EntityFrameworkCore.MadeDataSource.Login
+Levee.EntityFrameworkCore.OperationRefusedException
+Levee.EntityFrameworkCore.OperationRefusedException.OperationRefusedException(Levee.Error)
 Levee.EntityFrameworkCore.StartChecksHost
 
 [Levee.Identity]
@@ -287,6 +295,8 @@ Levee.Identity.SchemeSecretsKept.Issuer
 Levee.Identity.SchemeSecretsKept.Key(string)
 Levee.Identity.SchemeSecretsKept.Root
 Levee.Identity.SchemeSecretsKept.Secret
+Levee.Identity.StaffLocks
+Levee.Identity.StaffLocks.NoWaitAsync<T>(Levee.IAmbientTransaction, System.Func<System.Threading.Tasks.Task<T>>, System.Threading.CancellationToken)
 Levee.Identity.StaffOptions
 Levee.Identity.StaffOptions.Declared
 Levee.Identity.StaffText

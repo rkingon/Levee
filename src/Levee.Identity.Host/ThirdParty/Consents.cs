@@ -56,7 +56,7 @@ internal sealed class ConsentList(IOpenIddictAuthorizationManager authorizations
     }
 
     private static OperationRefusedException Held(OperationContext call, Guid id) =>
-        new(Error.Conflict(LeveeErrors.Conflict, ConsentChecks.RevokeHeld.Format(call.Descriptor.Name, id)));
+        new(Error.Conflict(LeveeErrors.Conflict, ConsentChecks.ConsentHeld.Format(call.Descriptor.Name, id)));
 
     private async Task<Consent?> Read(object authorization, CancellationToken ct)
     {

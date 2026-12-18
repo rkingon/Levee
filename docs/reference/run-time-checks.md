@@ -1325,6 +1325,12 @@ The Tool registered the client …, and a registered client's row holds it (IReg
 AddLeveeSchemeSecrets names … as where the secret is sealed, which isn't one of …'s own Sealed<…> properties: Levee reads it from the row's own column, never a value computed from it. Fix: name the property itself, r => r.<YourSecretColumn>.
 ```
 
+### Consent held
+
+```text wrap
+… asked IConsents to revoke consent …, and a call in flight holds it (this one or one that sent it, spending under the staff connection it consents to until its write commits, or another, past the wait a revocation from inside a call is given): nothing was revoked. Fix: revoke it from a call of its own, not sent from inside one spending under it, or send it again once the call holding it has returned.
+```
+
 ### Declared twice
 
 ```text wrap
@@ -1359,6 +1365,12 @@ AddLeveeSchemeSecrets is called twice, and a confidential scheme's secret is sea
 
 ```text wrap
 … revokes a consent and declares no write. Fix: revoke from the person's write, [Operation(..., Effects = Effects.Write, Unscoped = true)].
+```
+
+### Grant held
+
+```text wrap
+… asked IStaff to revoke grant … from a call another call's handler sent, and a call in flight holds the grant (the one that sent it, spending under staff standing to its commit, or another): a revocation sent from inside a call never waits, since what sent it may be what it waits on, so nothing was revoked. Fix: revoke it from a call of its own, not sent from inside another, or send it again once the call holding the grant has returned.
 ```
 
 ### Holders unserved
