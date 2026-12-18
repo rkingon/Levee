@@ -123,6 +123,12 @@ internal sealed class ExpiredForms : IAsyncAlwaysRunResultFilter
     public static IActionResult Again(PageModel model) =>
         new SeeOther(Shown(model.HttpContext, model.Url, model.PageContext.ActionDescriptor.ViewEnginePath, new { }));
 
+    /// <summary>
+    /// A form posted to a route of the provider's rather than its own page (a consent's answer, to the authorization endpoint):
+    /// the route names <paramref name="page"/>, the page it was on, since no page filter knows it.
+    /// </summary>
+    public static IResult Again(string page) => new SeeOther(page);
+
     private static string Path(string address) => address.IndexOfAny(['?', '#']) is var end and >= 0 ? address[..end] : address;
 
     private static string Shown(HttpContext http, IUrlHelper url, string page, object values)
@@ -132,12 +138,14 @@ internal sealed class ExpiredForms : IAsyncAlwaysRunResultFilter
     }
 
     /// <summary>A post answered with the page to GET: 303, so no browser replays the post.</summary>
-    private sealed class SeeOther(string location) : IActionResult
+    private sealed class SeeOther(string location) : IActionResult, IResult
     {
-        public Task ExecuteResultAsync(ActionContext context)
+        public Task ExecuteResultAsync(ActionContext context) => ExecuteAsync(context.HttpContext);
+
+        public Task ExecuteAsync(HttpContext http)
         {
-            context.HttpContext.Response.StatusCode = StatusCodes.Status303SeeOther;
-            context.HttpContext.Response.Headers.Location = location;
+            http.Response.StatusCode = StatusCodes.Status303SeeOther;
+            http.Response.Headers.Location = location;
             return Task.CompletedTask;
         }
     }

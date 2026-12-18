@@ -189,8 +189,7 @@ public sealed partial class IdentityHostTests
 
     /// <summary>
     /// A Host middleware that sets the request's user itself, so the consent's way back carries another user than its page was
-    /// shown to: refused, as any form that doesn't verify is, its description naming that cause and its Fix. A form that
-    /// doesn't verify otherwise is told as before.
+    /// shown to: refused, its description naming that cause and its Fix. A form that doesn't verify otherwise is its page again.
     /// </summary>
     [Fact]
     public async Task A_consent_answered_under_a_request_user_the_Host_replaced_is_refused_naming_it()
@@ -214,13 +213,14 @@ public sealed partial class IdentityHostTests
 
         var replaced = Returned(await AnswerAsync(adas, await SignedInAsync(adas, Start().Authorize, "ada.setuser@example.test", "Correct-horse-85"), partition: "acme"));
         other = null;
-        var tampered = Returned(await AnswerAsync(adas, await SignedInAsync(adas, Start().Authorize, "ada.setuser@example.test", "Correct-horse-85"), partition: "acme",
-            tamper: form => form["__RequestVerificationToken"] = "tampered"));
+        using var tampered = await AnswerAsync(adas, await SignedInAsync(adas, Start().Authorize, "ada.setuser@example.test", "Correct-horse-85"), partition: "acme",
+            tamper: form => form["__RequestVerificationToken"] = "tampered");
 
         Assert.Equal("access_denied", replaced["error"]);
         Assert.Equal(Levee.Identity.Delegates.UserReplaced, replaced["error_description"]);
-        Assert.Equal("access_denied", tampered["error"]);
-        Assert.Equal("That consent isn't one waiting for your answer.", tampered["error_description"]);
+        Assert.Equal(HttpStatusCode.SeeOther, tampered.StatusCode);
+        Assert.StartsWith("/Identity/Account/Consent?id=", tampered.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.EndsWith("&expired=1", tampered.Headers.Location!.ToString(), StringComparison.Ordinal);
     }
 
     /// <summary>

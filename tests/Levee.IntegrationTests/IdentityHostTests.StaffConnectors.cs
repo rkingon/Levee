@@ -61,7 +61,7 @@ public sealed partial class IdentityHostTests
     /// <summary>The consent page's form, read: its fields as the page posts them back.</summary>
     private static async Task<(string Page, List<KeyValuePair<string, string>> Form)> ConsentFormAsync(HttpClient http, HttpResponseMessage asked)
     {
-        Assert.True(asked.StatusCode == HttpStatusCode.Redirect, await asked.Content.ReadAsStringAsync(Ct));
+        Assert.True(asked.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.SeeOther, await asked.Content.ReadAsStringAsync(Ct));
         Assert.StartsWith("/Identity/Account/Consent", asked.Headers.Location!.ToString(), StringComparison.Ordinal);
         var page = await http.GetStringAsync(asked.Headers.Location!.ToString().TrimStart('/'), Ct);
         return (page, [.. Hidden().Matches(page).Select(m => KeyValuePair.Create(WebUtility.HtmlDecode(m.Groups[1].Value), WebUtility.HtmlDecode(m.Groups[2].Value)))]);
