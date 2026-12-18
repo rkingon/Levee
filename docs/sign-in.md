@@ -1217,13 +1217,13 @@ public sealed record DecideSignIn(string Subject, string Client, bool Guest, boo
 internal sealed class DecideSignInHandler(IOperatorAccounts operators) : IOperationHandler<DecideSignIn, SignInAs>
 {
     // Admin is the platform's staff's alone (its grant, or the operators table), the portal its people's and guests', the
-    // partners' console only someone who belongs to a tenant or is invited to one, and a connector acts for whoever connects it:
-    // staff under the platform's grant as staff, anyone else as a member. What it reads is read at every token, so standing taken
-    // away ends a session at its next refresh.
+    // partners' console only someone who belongs to a tenant or is invited to one, and a connector acts for whoever connects it
+    // as a member, staff included (a client staff connect as staff arrives in 0.18.1). What it reads is read at every token, so
+    // standing taken away ends a session at its next refresh.
     public async Task<Result<SignInAs>> HandleAsync(DecideSignIn operation, OperationContext context, CancellationToken ct) =>
         (operation.Client, operation.Guest, operation.Granted || await operators.HoldsAsync(operation.Subject, ct)) switch
         {
-            (_, false, _) when operation.ThirdParty => operation.Granted ? SignInAs.Staff : SignInAs.Person,
+            (_, false, _) when operation.ThirdParty => SignInAs.Person,
             ("admin", false, true) => SignInAs.Staff,
             ("portal", false, false) => SignInAs.Person,
             ("portal", true, _) => SignInAs.Guest,

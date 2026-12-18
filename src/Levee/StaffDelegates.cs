@@ -7,7 +7,7 @@ namespace Levee;
 /// A third-party client the platform's staff connected (an MCP client), acting for them: the staff's subject, held to the
 /// access words they selected (<see cref="IAccessLimitedPrincipal.Access"/>), holding no membership and no scope.
 /// <see cref="Client"/> is the client's id, which the audit keeps beside them. Levee holds it to the staff grant it was issued
-/// under and to the connection the staff made, read as each token is used. Arrives for apps in a 0.18.x release.
+/// under and to the connection the staff made, read as each token is used. Arrives for apps in 0.18.1.
 /// </summary>
 public interface IStaffDelegatePrincipal : IAccessLimitedPrincipal
 {

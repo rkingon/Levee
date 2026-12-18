@@ -288,12 +288,12 @@ internal sealed class ResourcesUntaken(EndpointDataSource endpoints) : IHostedLi
 internal static class ThirdPartyChecks
 {
     public static readonly StartupCheck StaffConnectionsLater = new("Security",
-        "The Host's sign-in takes clients the platform's staff connect (t.Staff()), and staff connections through third-party clients arrive in a 0.18.x release: "
+        "The Host's sign-in takes clients the platform's staff connect (t.Staff()), and staff connections through third-party clients arrive in 0.18.1: "
         + "0.18.0 issues no staff delegate. Fix: take t.Staff() out of the Host's third-party clients, and keep staff on their own sign-in at the Host, "
         + "where Levee's administration is theirs.");
 
     public static readonly StartupCheck StaffAccessLater = new("Security",
-        "A resource offers staff access words (.LeveeStaffAccess), and staff connections through third-party clients arrive in a 0.18.x release: "
+        "A resource offers staff access words (.LeveeStaffAccess), and staff connections through third-party clients arrive in 0.18.1: "
         + "0.18.0 issues no staff delegate. Fix: take .LeveeStaffAccess off the resource, and keep staff on their own sign-in at the Host, "
         + "where Levee's administration is theirs.");
 

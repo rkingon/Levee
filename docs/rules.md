@@ -3851,7 +3851,7 @@ internal sealed record ConnectedApp(string Subject, string ScopeKey, string Clie
     : Principal(Subject), IDelegatePrincipal;
 ```
 
-Staff connections through third-party clients (`t.Staff()`) arrive in a 0.18.x release, and 0.18.0's Host refuses to start
+Staff connections through third-party clients (`t.Staff()`) arrive in 0.18.1, and 0.18.0's Host refuses to start
 with them. So until then `t.Staff()` is refused here too, whatever records the app marks, with the start's own Fix: take it
 out, and keep staff on their own sign-in at the Host.
 

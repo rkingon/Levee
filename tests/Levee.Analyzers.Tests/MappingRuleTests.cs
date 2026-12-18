@@ -292,7 +292,7 @@ public sealed class MappingRuleTests
     }
 
     internal const string StaffLater = "The Host's sign-in takes clients the platform's staff connect (t.Staff()), and staff connections through third-party clients "
-        + "arrive in a 0.18.x release: 0.18.0 issues no staff delegate, and the Host refuses to start. Fix: take t.Staff() out of the Host's third-party clients, "
+        + "arrive in 0.18.1: 0.18.0 issues no staff delegate, and the Host refuses to start. Fix: take t.Staff() out of the Host's third-party clients, "
         + "and keep staff on their own sign-in at the Host, where Levee's administration is theirs (dotnet levee explain LEVEE180)";
 
     [Theory]
