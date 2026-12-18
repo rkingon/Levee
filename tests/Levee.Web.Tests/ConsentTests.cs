@@ -536,6 +536,46 @@ public sealed partial class ConsentTests : IAsyncDisposable
         Assert.Equal(HttpStatusCode.Redirect, begun.StatusCode);
     }
 
+    /// <summary>
+    /// A web whose own middleware mints an antiforgery token on every GET: the vendor's return (another site's navigation, without
+    /// the Strict cookie), finished or declined, replaces no antiforgery cookie, so a form open in another tab still begins.
+    /// </summary>
+    [Theory]
+    [InlineData("code=c-1&state=s-1")]
+    [InlineData("error=access_denied&state=s-1")]
+    public async Task The_vendors_return_where_the_webs_middleware_minted_early_keeps_another_tabs_form(string query)
+    {
+        var web = await WebAsync(map: app =>
+        {
+            app.Use(async (http, next) =>
+            {
+                if (HttpMethods.IsGet(http.Request.Method))
+                {
+                    http.RequestServices.GetRequiredService<Microsoft.AspNetCore.Antiforgery.IAntiforgery>().GetAndStoreTokens(http);
+                }
+                await next(http);
+            });
+            Things(app);
+        });
+        var (action, token, antiforgery) = await FormAsync(web);
+        var (_, attempt) = await BeginAsync(web, returnUrl: null);
+
+        using var returned = await CallbackAsync(web, attempt, query);
+        // The browser as it keeps what the return set: a cookie of antiforgery's there would replace the one the open form holds.
+        var held = SetCookie(returned, "Antiforgery") ?? antiforgery;
+        var request = new HttpRequestMessage(HttpMethod.Post, $"{action}?returnUrl={Uri.EscapeDataString("/acme/things")}")
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["__RequestVerificationToken"] = token }),
+        };
+        Carrying(request, [held], null);
+        Accepting(request);
+        using var begun = await web.SendAsync(request, Ct);
+
+        Assert.Equal(HttpStatusCode.Redirect, returned.StatusCode);
+        Assert.Null(SetCookie(returned, "Antiforgery"));
+        Assert.Equal(HttpStatusCode.Redirect, begun.StatusCode);
+    }
+
     [Fact]
     public async Task The_apps_own_query_and_an_escaped_segment_go_through_the_form_the_begin_and_the_way_back()
     {
