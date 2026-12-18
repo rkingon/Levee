@@ -312,7 +312,7 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
             }
         });
         LeveeEvidence.Produce(builder.Services, scheme, EvidenceKind.Browser);
-        LeveeEvidence.Observe(builder.Services);
+        LeveeEvidence.Observe(builder.Services, EvidenceComposed.Identity);
         var app = builder.Build();
         _apps.Add(app);
         app.MapPost("/in", (HttpContext http) => http.SignInAsync(scheme, new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "ada")], scheme))));
