@@ -527,20 +527,22 @@ internal sealed record EvidenceScheme(string Scheme, EvidenceKind? Kind);
 
 /// <summary>
 /// One endpoint's invocation, by the very objects that identify it (the endpoint, its policy's evaluation, the result its
-/// request holds): one key whichever package asks, so the gate and dispatch read one selection.
+/// request holds, the run of its pipeline): one key whichever package asks, so the gate and dispatch read one selection.
 /// </summary>
-internal sealed class EvidenceInvocation(object? endpoint, object? evaluation, object? result) : IEquatable<EvidenceInvocation>
+internal sealed class EvidenceInvocation(object? endpoint, object? evaluation, object? result, (object? ReExecuted, object? Handled) run) : IEquatable<EvidenceInvocation>
 {
     private readonly object? _endpoint = endpoint;
     private readonly object? _evaluation = evaluation;
     private readonly object? _result = result;
+    private readonly (object? ReExecuted, object? Handled) _run = run;
 
     public bool Equals(EvidenceInvocation? other) =>
-        other is not null && ReferenceEquals(_endpoint, other._endpoint) && ReferenceEquals(_evaluation, other._evaluation) && ReferenceEquals(_result, other._result);
+        other is not null && ReferenceEquals(_endpoint, other._endpoint) && ReferenceEquals(_evaluation, other._evaluation) && ReferenceEquals(_result, other._result)
+        && ReferenceEquals(_run.ReExecuted, other._run.ReExecuted) && ReferenceEquals(_run.Handled, other._run.Handled);
 
     public override bool Equals(object? obj) => Equals(obj as EvidenceInvocation);
 
-    public override int GetHashCode() => HashCode.Combine(Hash(_endpoint), Hash(_evaluation), Hash(_result));
+    public override int GetHashCode() => HashCode.Combine(Hash(_endpoint), Hash(_evaluation), Hash(_result), Hash(_run.ReExecuted), Hash(_run.Handled));
 
     private static int Hash(object? o) => o is null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o);
 }

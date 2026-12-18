@@ -17,6 +17,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features.Authentication;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -32,12 +33,17 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private readonly List<WebApplication> _apps = [];
+    private readonly List<IHost> _hosts = [];
 
     public async ValueTask DisposeAsync()
     {
         foreach (var app in _apps)
         {
             await app.DisposeAsync();
+        }
+        foreach (var host in _hosts)
+        {
+            host.Dispose();
         }
     }
 
@@ -321,24 +327,54 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
 
     /// <summary>
     /// An endpoint an error handler runs again (its route matching the handler's path too) is selected again for that run,
-    /// its default that run's: what the first run selected isn't the second's.
+    /// its default that run's: what the first run selected isn't the second's, whether the handler routes again to the same
+    /// endpoint (a pipeline the app composes itself) or to one of its own (a WebApplication's).
     /// </summary>
-    [Fact]
-    public async Task An_endpoint_run_again_by_an_error_handler_is_selected_again()
+    [Theory]
+    [InlineData(false, null)]
+    [InlineData(true, null)]
+    [InlineData(true, "carol")]
+    public async Task An_endpoint_run_again_by_an_error_handler_is_selected_again(bool composed, string? own)
     {
-        var http = await HostAsync(services: s => s.AddHttpContextAccessor().AddSingleton<IAuthenticationSchemeProvider, Handled>(),
-            front: app => app.UseExceptionHandler("/item/again"),
-            before: app => app.MapPost("/item/{id}", async (HttpContext http, string id) =>
+        static async Task<string> Item(HttpContext http, string id)
+        {
+            var mapped = await Mapped(http);
+            return id == "boom" ? throw new InvalidOperationException(mapped) : mapped;
+        }
+        static void Defaults(IServiceCollection s) => s.AddHttpContextAccessor().AddSingleton<IAuthenticationSchemeProvider, Handled>();
+        HttpClient http;
+        if (composed)
+        {
+            var host = new HostBuilder().UseEnvironment("Development").ConfigureWebHost(web => web.UseTestServer().ConfigureServices(s =>
             {
-                var mapped = await Mapped(http);
-                return id == "boom" ? throw new InvalidOperationException(mapped) : mapped;
-            }));
+                s.AddRouting().AddAuthorization().AddAuthentication().AddLeveeDevelopment().AddScheme<AuthenticationSchemeOptions, AppScheme>(AppScheme.Name, null);
+                Defaults(s);
+            }).Configure(app =>
+            {
+                app.UseExceptionHandler("/item/again");
+                app.UseRouting();
+                app.UseAuthentication();
+                app.UseAuthorization();
+                app.UseEndpoints(e => e.MapPost("/item/{id}", Item));
+            })).Build();
+            _hosts.Add(host);
+            await host.StartAsync(Ct);
+            http = host.GetTestClient();
+        }
+        else
+        {
+            http = await HostAsync(services: Defaults, front: app => app.UseExceptionHandler("/item/again"), before: app => app.MapPost("/item/{id}", Item));
+        }
         using var request = new HttpRequestMessage(HttpMethod.Post, "item/boom");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", DevelopmentToken.Prefix + "unreadable");
+        if (own is not null)
+        {
+            request.Headers.Add(AppScheme.Header, own);
+        }
 
         using var response = await http.SendAsync(request, Ct);
 
-        // The first run's default, the app's, answered no one; the error handler's, Development's, refused the token.
+        // The first run's default, the app's, answered its own caller or no one; the error handler's, Development's, refused the token.
         Assert.Equal("no one", (await response.Content.ReadAsStringAsync(Ct)).Trim('"'));
     }
 

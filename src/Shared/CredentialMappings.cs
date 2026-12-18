@@ -25,7 +25,7 @@ internal static class CredentialMappings
         var evaluation = evidence.Evaluations().LastOrDefault(e => ReferenceEquals(e.Endpoint, endpoint));
         var feature = http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult;
         var result = feature is not null && ReferenceEquals(feature.Principal, http.User) ? feature : null;
-        return evidence.Select(new EvidenceInvocation(endpoint, evaluation, result), () => new Selecting(http, evidence).Make(evaluation, result));
+        return evidence.Select(new EvidenceInvocation(endpoint, evaluation, result, LeveeEvidence.Execution(http)), () => new Selecting(http, evidence).Make(evaluation, result));
     }
 
     /// <summary>
