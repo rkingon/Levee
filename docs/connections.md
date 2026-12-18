@@ -618,8 +618,10 @@ builder.Services.AddLeveeHostPages(o => o.ConsentRefused<Components.ConsentRefus
 
 The form's page is authorized for that scheme (whatever the app's fallback or a group's policy names), and its token
 minted for the session the scheme reads, never another scheme's caller merged in: no one signed in is sent to that
-scheme's sign-in page, under the mount. A token holds for the person it was rendered for, as this scheme names them
-(`sub`), not for one sign-in of theirs: one rendered before signing in, or for another person, is refused as expired. The
+scheme's sign-in page, under the mount. A token holds for the sign-in it was rendered for: under `Levee.Identity.Session`,
+the person and that one sign-in of theirs, so one rendered before they signed in again is refused as expired; under a
+scheme of the app's own, the person as it names them (`sub`). One rendered before signing in, or for another person, is
+refused as expired. The
 app's sign-in decision (`o.SignIn.Decides`) isn't asked: it decides who signs into a client, and the Host's own route is
 none. The cookie proves the account; the connect operation's access policy decides whether it may connect. A Host whose
 browsers sign in some other way names its own cookie's scheme and maps its principal.

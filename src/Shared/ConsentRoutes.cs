@@ -207,6 +207,9 @@ internal static partial class ConsentRoutes
     /// </summary>
     public static async Task<IResult> CallbackAsync(HttpContext http, Func<OAuthConsentCallback, Task<Result<Unit>>> finish)
     {
+        // A navigation back from the vendor's site, which never carries the Strict antiforgery cookie: whatever it answers, the
+        // cookie the browser holds is kept, so a form open in another tab still posts.
+        LeveePages.KeepAntiforgeryCookie(http);
         var query = http.Request.Query;
         var code = One(query["code"]);
         if (One(query["state"]) is not { } state || query["code"].Count + query["error"].Count != 1 || (code is null && One(query["error"]) is null)
