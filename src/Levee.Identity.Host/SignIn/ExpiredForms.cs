@@ -123,7 +123,10 @@ internal sealed class ExpiredForms : IAsyncAlwaysRunResultFilter
     public static IActionResult Again(PageModel model) =>
         new SeeOther(Shown(model.HttpContext, model.Url, model.PageContext.ActionDescriptor.ViewEnginePath, new { }));
 
-    /// <summary>A post to a route, not a page, whose form no longer holds: <paramref name="page"/>, the page it was on, to GET again.</summary>
+    /// <summary>
+    /// A form posted to a route of the provider's rather than its own page (a consent's answer, to the authorization endpoint):
+    /// the route names <paramref name="page"/>, the page it was on, since no page filter knows it.
+    /// </summary>
     public static IResult Again(string page) => new SeeOther(page);
 
     private static string Path(string address) => address.IndexOfAny(['?', '#']) is var end and >= 0 ? address[..end] : address;

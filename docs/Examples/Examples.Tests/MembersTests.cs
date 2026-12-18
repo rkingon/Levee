@@ -82,8 +82,9 @@ public sealed class MembersTests(PipelineFixture pipeline)
     }
 
     /// <summary>
-    /// Invites <paramref name="address"/> to own <paramref name="organization"/>, its email answered by the vendor and delivered
-    /// before it returns, as <see cref="InvitedAsync"/> does a tenant's: its email's body.
+    /// Invites <paramref name="address"/> to own <paramref name="organization"/>, its email answered and delivered before it
+    /// returns, as <see cref="InvitedAsync"/>'s is: left to its job, the send finds no answer, and its retry takes the one the
+    /// next test queued.
     /// </summary>
     private async Task<string> OrganizationInvitedAsync(string organization, string address, Principal by)
     {

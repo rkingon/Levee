@@ -178,7 +178,8 @@ public sealed partial class IdentityHostTests
 
     /// <summary>
     /// A consent's form another tab's sign-in of the same account outdated is its page again with a fresh token, nothing
-    /// answered, and answered there it's the code; another account's sign-in has no consent of its own waiting, and is refused.
+    /// answered, and answered there it's the code; one whose request was edited, or answered under another account's sign-in,
+    /// has no consent of that account's waiting for it, and is refused.
     /// </summary>
     [Fact]
     public async Task A_consent_form_another_tabs_sign_in_outdated_is_its_page_again_and_answered_there_is_the_code()
@@ -189,9 +190,11 @@ public sealed partial class IdentityHostTests
         await MemberAsync(db, "acme", await UserAsync(app, "ada.tabs@example.test", "Correct-horse-71"), "owner");
         await MemberAsync(db, "acme", await UserAsync(app, "bo.tabs@example.test", "Correct-horse-72"), "owner");
         var flow = Start();
-        var asked = await SignedInAsync(http, flow.Authorize, "ada.tabs@example.test", "Correct-horse-71");
+        var asked = await FreshlyAsync(http, flow.Authorize, "ada.tabs@example.test", "Correct-horse-71");
         var id = HttpUtility.ParseQueryString(new Uri(new Uri(Origin), asked.Headers.Location!).Query)["id"];
 
+        var edited = Returned(await AnswerAsync(http, asked, partition: "acme", tamper: form => form["state"] = "edited",
+            meanwhile: () => PasswordAsync(http, "ada.tabs@example.test", "Correct-horse-71")));
         using var expired = await AnswerAsync(http, asked, partition: "acme", meanwhile: () => PasswordAsync(http, "ada.tabs@example.test", "Correct-horse-71"));
         var again = new Uri(new Uri(Origin), expired.Headers.Location!);
         var page = await http.GetStringAsync(again.PathAndQuery.TrimStart('/'), Ct);
@@ -199,6 +202,7 @@ public sealed partial class IdentityHostTests
         var other = await SignedInAsync(http, Start().Authorize, "ada.tabs@example.test", "Correct-horse-71");
         var refused = Returned(await AnswerAsync(http, other, partition: "acme", meanwhile: () => PasswordAsync(http, "bo.tabs@example.test", "Correct-horse-72")));
 
+        Assert.Equal(("access_denied", "That consent isn't one waiting for your answer."), (edited["error"], edited["error_description"]));
         Assert.Equal(HttpStatusCode.SeeOther, expired.StatusCode);
         Assert.Equal(("/Identity/Account/Consent", id, "1"),
             (again.AbsolutePath, HttpUtility.ParseQueryString(again.Query)["id"], HttpUtility.ParseQueryString(again.Query)["expired"]));
