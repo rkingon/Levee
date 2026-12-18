@@ -41,7 +41,7 @@ internal sealed class IdentityModuleSchema : ModuleSchema
     [
         $"{schema}.levee_staff_connection_keep(text, text, text, uuid, text, timestamptz, timestamptz, bigint, boolean)",
         $"{schema}.levee_staff_connection_hold(text, text)", $"{schema}.levee_staff_connection_end(text)",
-        $"{schema}.levee_staff_connection_live(text, text, uuid)",
+        $"{schema}.levee_staff_connection_live(text, text, uuid)", $"{schema}.levee_staff_connection_end_client(text)",
     ];
 
     /// <summary>
@@ -113,6 +113,20 @@ internal sealed class IdentityModuleSchema : ModuleSchema
                 insert into {{schema}}.{{ConnectionTable}} as c (consent, revoked_at) values (p_consent, now())
                   on conflict (consent) do update set revoked_at = now() where c.revoked_at is null;
                 return found;
+              end $$;
+            -- Every connection made through client p_client ended, by Levee's staff unit, as the client is forgotten.
+            create or replace function {{schema}}.levee_staff_connection_end_client(p_client text) returns integer
+              language plpgsql volatile security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              declare v_ended integer;
+              begin
+                if not {{schema}}.levee_staff_reader() then
+                  raise exception 'A staff connection is ended by Levee''s staff unit' using errcode = '42501';
+                end if;
+                update {{schema}}.{{ConnectionTable}} c set revoked_at = now() where c.client = p_client and c.revoked_at is null;
+                get diagnostics v_ended = row_count;
+                return v_ended;
               end $$;
             -- Whether p_subject's connection p_consent, made under grant p_grant, still stands, that grant live: as each of its
             -- tokens is used.

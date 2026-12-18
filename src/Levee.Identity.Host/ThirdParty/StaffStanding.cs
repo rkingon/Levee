@@ -145,18 +145,10 @@ internal sealed class StaffConnectionEnds(Dispatcher dispatcher, IOpenIddictAuth
         }
     }
 
-    /// <summary>Each staff connection under <paramref name="application"/> ended, as its client is forgotten.</summary>
-    public async Task EndAllAsync(object application, IOpenIddictApplicationManager applications, CancellationToken ct)
-    {
-        if (await applications.GetIdAsync(application, ct) is not { } id)
-        {
-            return;
-        }
-        await foreach (var authorization in authorizations.FindByApplicationIdAsync(id, ct))
-        {
-            await EndAsync(authorization, wait: null, ct);
-        }
-    }
+    /// <summary>Each staff connection made through <paramref name="clientId"/> ended, as the client is forgotten.</summary>
+    public Task EndAllAsync(string clientId, CancellationToken ct) =>
+        dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Matcher, "a client's staff connections' end",
+            (unit, token) => unit.GetService<PostgresStaffConnections>() is { } connections ? connections.EndClientAsync(clientId, token) : Task.FromResult(0), ct);
 
     private static bool LockWaitRanOut(Exception e)
     {

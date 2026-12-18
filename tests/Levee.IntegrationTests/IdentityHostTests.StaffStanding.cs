@@ -620,4 +620,31 @@ public sealed partial class IdentityHostTests
         Assert.Equal(1L, await OwnerScalarAsync(db, $"select count(*) from levee_staff_connection where consent = '{connection.Consent}' and revoked_at is not null"));
         Assert.False(await HeldInCallAsync(app, kim, connection, Ct));
     }
+
+    /// <summary>
+    /// The sweep forgetting a client no one has used ends its staff connections' rows first, under the turn connections to it are
+    /// made under, taken on the sweep's own connection: with an identity pool of two, it completes.
+    /// </summary>
+    [Fact]
+    public async Task The_sweep_forgetting_an_unused_client_ends_its_staff_connections_with_a_pool_of_two()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StaffConnectorsHostAsync(db, services: s =>
+        {
+            PoolOfTwo(s);
+            NoHostedSweep(s);
+        });
+        using var http = Connector(app);
+        var (kim, grant, connection) = await StaffConnectedAsync(app, http, "kim.ops@example.test", "Correct-horse-320");
+        await OwnerScalarAsync(db, $"""
+            with aged as (update identity.levee_third_party_clients set used_at = now() - interval '400 days', created_at = now() - interval '400 days'
+              where client_id = '{ClientId}' returning 1) select count(*) from aged
+            """);
+
+        var swept = await ActivatorUtilities.CreateInstance<IdentitySweep>(app.Services).SweepAsync(Ct).WaitAsync(TimeSpan.FromSeconds(30), Ct);
+
+        Assert.True(swept);
+        Assert.Equal(1L, await OwnerScalarAsync(db, $"select count(*) from levee_staff_connection where consent = '{connection.Consent}' and revoked_at is not null"));
+        Assert.False(await HeldInCallAsync(app, kim, connection, Ct));
+    }
 }

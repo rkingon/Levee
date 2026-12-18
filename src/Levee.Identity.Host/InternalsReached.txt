@@ -293,6 +293,7 @@ Levee.Identity.IdentityModuleSchema
 Levee.Identity.IdentityModuleSchema.Name
 Levee.Identity.PostgresStaffConnections
 Levee.Identity.PostgresStaffConnections.EndAsync(string, System.TimeSpan?, System.Threading.CancellationToken)
+Levee.Identity.PostgresStaffConnections.EndClientAsync(string, System.Threading.CancellationToken)
 Levee.Identity.PostgresStaffConnections.HoldAsync(string, string, System.Threading.CancellationToken)
 Levee.Identity.PostgresStaffConnections.KeepAsync(string, string, string, System.Guid, string, System.DateTimeOffset, System.DateTimeOffset, System.TimeSpan, bool, System.Threading.CancellationToken)
 Levee.Identity.PostgresStaffConnections.LiveAsync(string, string, System.Guid, System.Threading.CancellationToken)

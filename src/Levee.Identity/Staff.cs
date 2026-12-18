@@ -220,6 +220,10 @@ internal sealed class PostgresStaffConnections(DbContext db)
             + $"duration_seconds as \"DurationSeconds\", refreshes as \"Refreshes\" from {Schema}.levee_staff_connection_hold({{0}}, {{1}})", consent, subject))
             .ToListAsync(ct)).SingleOrDefault();
 
+    /// <summary>Every connection made through <paramref name="client"/> ended, by Levee's staff unit, as the client is forgotten.</summary>
+    public Task<int> EndClientAsync(string client, CancellationToken ct) =>
+        db.Database.SqlQuery<int>(FormattableStringFactory.Create($"select {Schema}.levee_staff_connection_end_client({{0}}) as \"Value\"", client)).SingleAsync(ct);
+
     /// <summary>Whether <paramref name="subject"/>'s connection <paramref name="consent"/> under <paramref name="grant"/> still stands, as its tokens are used.</summary>
     public Task<bool> LiveAsync(string consent, string subject, Guid grant, CancellationToken ct) =>
         db.Database.SqlQuery<bool>(FormattableStringFactory.Create($"select {Schema}.levee_staff_connection_live({{0}}, {{1}}, {{2}}) as \"Value\"", consent, subject, grant))

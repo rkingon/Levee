@@ -99,7 +99,7 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
             await scope.ServiceProvider.GetRequiredService<GuestMoveStore>().SweepAsync(connection, methods.GuestLifetime, ct);
             await scope.ServiceProvider.GetRequiredService<Registrations>().SweepAsync(now, ct);
             await ExpireGuestsAsync(scope.ServiceProvider, connection, now, ct);
-            await ForgetClientsAsync(scope.ServiceProvider, ct);
+            await ForgetClientsAsync(scope.ServiceProvider, connection, ct);
             await WebSessions.SweepAsync(connection, now, ct);
             await WebRefreshes.SweepAsync(connection, now, scope.ServiceProvider.GetRequiredService<LeveeIdentityOptions>().RefreshTokenLifetime, ct);
             await scope.ServiceProvider.GetRequiredService<SessionEnds>().RetryAsync(ct);
@@ -221,7 +221,7 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
     }
 
     // Third-party clients no one has used for their lifetime, and consents asked for and never answered: gone, with what they held.
-    private static async Task ForgetClientsAsync(IServiceProvider services, CancellationToken ct)
+    private static async Task ForgetClientsAsync(IServiceProvider services, NpgsqlConnection connection, CancellationToken ct)
     {
         if (services.GetService<LeveeIdentityOptions>()?.ThirdParty is not { } thirdParty)
         {
@@ -233,8 +233,9 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
         foreach (var clientId in await store.UnusedAsync(thirdParty.UnusedClientLifetime, ct))
         {
             ct.ThrowIfCancellationRequested();
-            // Under the turn its staff connections are made under, still unused: none is made meanwhile that this misses.
-            await using var turn = await store.TurnAsync(ThirdPartyStore.StaffTurn(clientId), ct);
+            // Under the turn its staff connections are made under, still unused: none is made meanwhile that this misses. Taken on
+            // the sweep's own connection, whose admission it already holds.
+            await using var turn = await ThirdPartyStore.TurnOnAsync(connection, ThirdPartyStore.StaffTurn(clientId), ct);
             if (!await store.UnusedAsync(clientId, thirdParty.UnusedClientLifetime, ct))
             {
                 continue;
@@ -242,7 +243,7 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
             if (await applications.FindByClientIdAsync(clientId, ct) is { } application && ThirdParty.Kind(await applications.GetPropertiesAsync(application, ct)) is not null)
             {
                 // Its consents go with it: a staff connection's row ends first, as any revocation ends it.
-                await services.GetRequiredService<StaffConnectionEnds>().EndAllAsync(application, applications, ct);
+                await services.GetRequiredService<StaffConnectionEnds>().EndAllAsync(clientId, ct);
                 await applications.DeleteAsync(application, ct);
             }
             await store.ForgetAsync(clientId, ct);

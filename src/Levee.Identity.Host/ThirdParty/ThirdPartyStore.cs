@@ -285,6 +285,30 @@ internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] 
         return new Turn(connection, key, admitted);
     }
 
+    /// <summary>
+    /// As <see cref="TurnAsync"/>, on <paramref name="connection"/>, which its caller already holds with its admission: the turn
+    /// let go when disposed, the connection kept.
+    /// </summary>
+    public static async Task<IAsyncDisposable> TurnOnAsync(NpgsqlConnection connection, string key, CancellationToken ct)
+    {
+        await using (var take = new NpgsqlCommand("select pg_advisory_lock(hashtextextended('levee_consents:' || $1, 0))", connection))
+        {
+            take.Parameters.Add(new() { Value = key });
+            await take.ExecuteNonQueryAsync(ct);
+        }
+        return new HeldTurn(connection, key);
+    }
+
+    private sealed class HeldTurn(NpgsqlConnection connection, string key) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            await using var release = new NpgsqlCommand("select pg_advisory_unlock(hashtextextended('levee_consents:' || $1, 0))", connection);
+            release.Parameters.Add(new() { Value = key });
+            await release.ExecuteNonQueryAsync(CancellationToken.None);
+        }
+    }
+
     private sealed class Turn(NpgsqlConnection connection, string key, IAsyncDisposable admitted) : IAsyncDisposable
     {
         public async ValueTask DisposeAsync()
