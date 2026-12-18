@@ -5,8 +5,9 @@
 Every platform's staff end up doing the same few acts: found an organization, grant and revoke its members, invite one,
 issue and revoke a tenant's credentials, retry a stuck job, replay a delivery, read who did what. Levee ships them as
 operations of its own, the staff's alone, each composed by the module that holds what it reaches, so staff run them at the
-Host or through an AI's client they connect (MCP) with the same guards: a read's word apart from a write's, a destructive
-call approved by a person, a credential's secret taken by the person and never by the model.
+Host with the same guards everywhere: a read's word apart from a write's, a destructive call approved by a person, a
+credential's secret taken by the person on the Host's page. Through an AI's client staff connect (MCP), they arrive in 0.18.1
+([Staff through any MCP client](sign-in.md#staff-through-any-mcp-client)).
 
 ## You write
 
@@ -20,36 +21,23 @@ A reference per module, from the project that declares the app's context, as any
 <PackageReference Include="Levee.ApiAccess" />
 ```
 
-Staff take the credentials they ask for on the Host's own page, which Levee.Identity's Host side serves where the app takes
-staff connections ([Staff through any MCP client](sign-in.md)).
+Staff take the credentials they ask for on the Host's own page, which Levee.Identity's Host side serves where the app
+declares the platform's staff ([A credential staff take](sign-in.md#a-credential-staff-take)).
 
 Staff are the app's `[SignedIn(Caller.Staff)]` record, as the app's sign-in decision makes them ([Staff](sign-in.md)); the
 access policy grants the words to them:
 
 <!-- snippet: admin-policy -->
 ```csharp
-// Levee's own administration, to the staff and the clients they connect: a read's word apart from a write's, and nothing but staff passes its gate.
-("levee.directory.read" or "levee.credentials.read" or "levee.jobs.read" or "levee.deliveries.read" or "levee.audit.read" or "levee.events.read", Staff or StaffConnection) => null,
-("levee.directory.write" or "levee.credentials.write" or "levee.jobs.write" or "levee.deliveries.write" or "levee.events.write", Staff or StaffConnection) => null,
+// Levee's own administration, to the platform's staff: a read's word apart from a write's, and nothing but staff passes its gate.
+("levee.directory.read" or "levee.credentials.read" or "levee.jobs.read" or "levee.deliveries.read" or "levee.audit.read" or "levee.events.read", Staff) => null,
+("levee.directory.write" or "levee.credentials.write" or "levee.jobs.write" or "levee.deliveries.write" or "levee.events.write", Staff) => null,
 ```
 <!-- end-snippet -->
 
-Through a client staff connect ([Staff through any MCP client](sign-in.md#staff-through-any-mcp-client)), the resource
-offers staff these words and every word the app's top role grants: a connection makes a role only holding every word of it.
 `levee.orgs.found` makes the organization's owner, of the top role, so it needs every word the top role grants;
 `levee.invitations.invite` needs every word of the role it invites (a member's words to invite a member, the top role's to
-invite an owner). Without them, each is refused `access.beyond_issuer`:
-
-<!-- snippet: mcp-http-resource -->
-```csharp
-// A resource third-party clients may be consented to, for what a member may do, and what staff may connect a client for: its
-// metadata served, a token for it taken here alone. Staff make a role only holding every word of it (access.beyond_issuer):
-// founding an organization makes its owner, of the top role, and an invitation makes the role it names, so the top role's
-// words are offered beside the administration's.
-app.MapMcp("/mcp").LeveeResource("Examples", "member")
-    .LeveeStaffAccess("platform-admin", "levee.directory.read", "levee.directory.write", "owner", "member");
-```
-<!-- end-snippet -->
+invite an owner). Without them, each is refused `access.beyond_issuer`.
 
 An organization's invitation is emailed through the app's operation declared for parents, apart from a partition's:
 `o.Invitations(i => i.Deliver(...).DeliverToParents(...))` ([An invitation by address](security.md#an-invitation-by-address)).
@@ -127,8 +115,7 @@ row holds, and whether to keep one at all.
 
 `levee.keys.issue` and `levee.clients.issue` make nothing and answer no secret: they answer a receipt. The staff person who
 asked takes the credential on the Host's own page, signed in afresh, within 15 minutes: the page shows what was asked (the
-kind, where it's bound, its words, its expiry, the client that asked) and answers the secret there, once, while the consent
-they gave that client, and their staff grant, still hold. Only then is the credential made; a receipt never taken makes none, and a revocation's needed only for what was taken.
+kind, where it's bound, its words, its expiry) and answers the secret there, once, while their staff grant still holds. Only then is the credential made; a receipt never taken makes none, and a revocation's needed only for what was taken.
 
 A key is named by its scope key, whole (mode and all), and a holder there if it's a holder's; a client by its scope key or its
 organization. `Request` is the caller's own id for what it asks, the same across its retries: asked again, it answers the
@@ -185,13 +172,13 @@ does.
 ## What holds it
 
 - **The staff's alone.** Each operation is a module's own (its handler the module's, registered as its package declares), and
-  the dispatcher runs it only for the app's staff record or a staff person's connection, whatever the policy grants
+  the dispatcher runs it only for the app's staff record, whatever the policy grants
   (`access.staff_only`), unless the app opens one with `o.BeyondStaff<TOperation>()`. An app's own operation or word can't
   take a `levee.` name ([LEVEE261](rules.md#levee261-levees-own-operations-are-named-for-levee)).
 - **A person approves what can't be taken back**, each call by its whole input (`approval.required`). A caller no one approves
   for (one that isn't staff, where the app opened the operation beyond staff) is refused with no receipt: nothing is kept.
-- **A connection's words are its ceiling.** A staff person's connection runs only the words they consented to, and grants,
-  invites or founds no role, and asks for no credential, beyond them (`access.beyond_issuer`).
+- **A caller's words are its ceiling.** Staff grant, invite or found no role, and ask for no credential, beyond the words
+  they hold (`access.beyond_issuer`).
 - **A secret only the person sees.** No credential exists before its receipt is redeemed; the redemption is sent in-process
   by the Host's Credentials page alone, as the staff person who asked, freshly signed in under a live grant: no client, and no
   other caller app code sends it as, staff included, sees, takes or declines a receipt (`levee.credentials.*` are internal,

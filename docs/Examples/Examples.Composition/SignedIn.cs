@@ -38,14 +38,6 @@ internal sealed record Staff(string Subject, string SessionId) : Principal(Subje
 [SignedIn(Caller.Delegate)]
 internal sealed record ConnectedApp(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;
 
-// A third-party client (an MCP connector) the platform's staff connected: no membership and no tenant, the words they
-// selected, and the client; recorded as an operator, as they are.
-[SignedIn(Caller.StaffDelegate)]
-internal sealed record StaffConnection(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal
-{
-    public override SubjectKind Kind => SubjectKind.Operator;
-}
-
 // An organization's server: each project under it a call names, held there by the database, and the access words it was issued.
 [SignedIn(Caller.ParentClient)]
 internal sealed record OrganizationClient(string Subject, string ParentKey, IReadOnlySet<string> Access) : Principal(Subject), IParentScopedPrincipal, IAccessLimitedPrincipal;

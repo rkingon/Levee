@@ -38,7 +38,15 @@ public sealed record Consent(Guid Id, string Client, string ClientName, string S
 /// <summary>Consents where the process doesn't serve sign-in's third-party clients: every call refused with where they're served.</summary>
 internal sealed class UnservedConsents(CurrentOperation current) : IConsents
 {
-    private InvalidOperationException Refused(string what) => new(ConsentChecks.Unserved.Format(current.Context?.Descriptor.Name ?? "An operation", what));
+    // A credential's call is refused as where consents are served, before the process is told it serves none.
+    private InvalidOperationException Refused(string what)
+    {
+        if (current.Context is { } context)
+        {
+            ConsentChecks.Person(context, what);
+        }
+        return new(ConsentChecks.Unserved.Format(current.Context?.Descriptor.Name ?? "An operation", what));
+    }
 
     public Task<IReadOnlyList<Consent>> MineAsync(CancellationToken ct) => throw Refused("list its consents");
 
@@ -76,15 +84,8 @@ internal static class ConsentChecks
     /// <summary>The handler's caller, a person's own, in no scope; refused otherwise.</summary>
     public static OperationContext Caller(OperationContext? running, string what, bool write)
     {
-        var context = running ?? throw new InvalidOperationException(ConsentChecks.OutsideHandler.Format(what));
+        var context = Person(running ?? throw new InvalidOperationException(ConsentChecks.OutsideHandler.Format(what)), what);
         var name = context.Descriptor.Name;
-        // The caller's, not the app's mistake: the same operation lists a person's own. Refused for the whole call, whatever its
-        // handler makes of the exception.
-        if (context.Principal is not IMemberPrincipal || CredentialLimits.Of(context.Principal) is not null)
-        {
-            throw new OperationFailedException(context.Refuse(Error.Forbidden(LeveeErrors.AccessNotGranted,
-                ConsentChecks.NotAPerson.Format(name, what, context.Principal.GetType().Name))));
-        }
         if (!context.Scope.Unscoped || context.Scope.Key is not null)
         {
             throw new InvalidOperationException(ConsentChecks.Scoped.Format(name, what));
@@ -96,6 +97,19 @@ internal static class ConsentChecks
         if (write && !context.DeclaresWrite)
         {
             throw new InvalidOperationException(ConsentChecks.FromRead.Format(name));
+        }
+        return context;
+    }
+
+    /// <summary>The handler's caller, a person signed in; a delegate's, a key's or a client's call refused whole.</summary>
+    public static OperationContext Person(OperationContext context, string what)
+    {
+        // The caller's, not the app's mistake: the same operation lists a person's own. Refused for the whole call, whatever its
+        // handler makes of the exception.
+        if (context.Principal is not IMemberPrincipal || CredentialLimits.Of(context.Principal) is not null)
+        {
+            throw new OperationFailedException(context.Refuse(Error.Forbidden(LeveeErrors.AccessNotGranted,
+                ConsentChecks.NotAPerson.Format(context.Descriptor.Name, what, context.Principal.GetType().Name))));
         }
         return context;
     }
