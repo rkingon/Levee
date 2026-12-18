@@ -1680,8 +1680,8 @@ app.MapPost("/try", async ([FromForm(Name = GuestKey.Field)] Guid key, HttpConte
   holding the address found or made, the app's sign-in decision asked, the browser's guest merged as the sign-in callback
   merges it, and the web's session written, this same request's platform calls the person's. `SignInWithCodeAsync(code)` is
   the last two at once. An `AddressProof` is a plain record a web may keep server-side between its pages (a phone verified
-  in onboarding, signed in with later): what signs in is the provider's challenge its token names, never its `Address`, so
-  it needs no shape of its own to be trusted. Each is a post of the web's own page (its antiforgery token held) and answers a `Result`, never an
+  in onboarding, signed in with later): what signs in is the provider's challenge its token names, never its `Address`; an app
+  reading `Address` reads what it kept, so it keeps it where only it writes. Each is a post of the web's own page (its antiforgery token held) and answers a `Result`, never an
   exception: `sign_in.address_invalid`, `sign_in.elsewhere` (the address signs in at its provider: send the browser to
   `/sign-in`), `sign_in.code_wrong`, `sign_in.code_expired`, `sign_in.too_many` (429), `sign_in.verification_invalid`,
   `sign_in.refused`, `sign_in.signed_in`, `sign_in.session_changed` (send a new code from where the browser is now),
@@ -1924,8 +1924,8 @@ refusal is answered as any failure is ([Failures and 422](#failures-and-422)): t
 plain form's post, the status alone, its body the app's status page's.
 
 - **A sign-in mid-page** hands the page a token for its new caller: `HttpContext.RotateAntiforgery(user)` in the
-  endpoint that signed in, so the next request isn't refused. The runtime puts it in htmx's header and in every form's
-  own field on the page, so a plain form posted next carries it too.
+  endpoint that signed in, so the next request isn't refused. The runtime puts it in htmx's header and in the field of
+  every form on the page that posts to this web (never another's), so a plain form posted next carries it too.
 - **A post from elsewhere** (a payment provider's return) is an endpoint that says so, `DisableAntiforgery()`.
 - **Each web's cookie is its own,** `.Levee.Antiforgery.<ApplicationName>` (`IHostEnvironment.ApplicationName`), so two
   webs on localhost, whose key rings differ, never read each other's token. A web that names the cookie itself

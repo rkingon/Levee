@@ -1299,13 +1299,15 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
         if (LeveeSignIn.UnrefreshedThisRequest(_http))
         {
             // The cookie is still the session's, which a later request refreshes: nothing runs as no one, and nothing signs it
-            // out. The web's sign-in goes on, so a sign-in carrying a guest's merge still to be answered finishes from it.
+            // out. The web's sign-in goes on, so a sign-in carrying a guest's merge still to be answered finishes from it; a
+            // guest's with no merge to finish waits, since a sign-in begun now couldn't carry it and would come back to it refused.
             // A refresh answered late leaves the session whole for the next request, which binds its guest to the sign-in as ever.
-            if (HttpMethods.IsGet(request.Method) && request.Path == paths.SignIn && !LeveeSignIn.AnsweredLateThisRequest(_http))
+            if (HttpMethods.IsGet(request.Method) && request.Path == paths.SignIn && !LeveeSignIn.AnsweredLateThisRequest(_http)
+                && !(GuestMerge.IsGuest((await WebSessions.Of(_http).LoadAsync(_http)).Ticket?.Principal) && await WebSessions.Of(_http).ReferenceAsync(_http) is null))
             {
                 return false;
             }
-            await UnavailableAsync(request);
+            await UnavailableAsync(_http);
             return true;
         }
         // A credential whose session is gone (swept past its end, its key ring gone) is a session ended too, never no one.
@@ -1317,7 +1319,7 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
         if (LeveeSignIn.UnrefreshedThisRequest(_http))
         {
             // Its end couldn't be put in the store: a sign-in started now would have nothing its callback could match.
-            await UnavailableAsync(request);
+            await UnavailableAsync(_http);
             return true;
         }
         if (await WebSessions.Of(_http).LoadAsync(_http) is { State.Ended: WebSessions.SignedOut })
@@ -1359,20 +1361,26 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
         return true;
     }
 
-    private async Task UnavailableAsync(HttpRequest request)
+
+    /// <summary>
+    /// The session couldn't be kept just now, answered as its request is: htmx's failure, a stream's bare 503, else the
+    /// session-unavailable page.
+    /// </summary>
+    internal static async Task UnavailableAsync(HttpContext http)
     {
+        var request = http.Request;
         if (request.IsHtmx())
         {
-            await LeveeResults.Failure(LeveeSignIn.SessionUnavailable).ExecuteAsync(_http);
+            await LeveeResults.Failure(LeveeSignIn.SessionUnavailable).ExecuteAsync(http);
         }
-        else if (request.Path == LeveeWebPaths.Of(_http.RequestServices).LiveRecheck || IsStream(request))
+        else if (request.Path == LeveeWebPaths.Of(http.RequestServices).LiveRecheck || IsStream(request))
         {
-            _http.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
-            _http.Response.ContentLength = 0;
+            http.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            http.Response.ContentLength = 0;
         }
         else
         {
-            await LeveeSignIn.UnavailablePageAsync(_http);
+            await LeveeSignIn.UnavailablePageAsync(http);
         }
     }
 

@@ -37,15 +37,22 @@ public sealed partial class SignInTests
     [Fact]
     public async Task A_persons_sign_in_from_a_browser_whose_held_guests_refresh_went_unanswered_begins_none_and_keeps_the_guest()
     {
-        await HeldUnrefreshedAsync();
+        var refreshDown = await HeldUnrefreshedAsync();
 
         using var signIn = await SendAsync("/sign-in?returnUrl=%2Fdrafts", Browser);
         var jar = new Jar();
+        jar.Put(Browser);
         jar.Apply(signIn);
+        // Tried again with the guest's cookie now, its refresh still unanswered: still none begun.
+        using var again = await SendAsync("/sign-in?returnUrl=%2Fdrafts", jar.Header);
+        refreshDown(false);
+        using var answered = await SendAsync("/sign-in?returnUrl=%2Fdrafts", jar.Header);
 
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, signIn.StatusCode);
-        Assert.DoesNotContain("identity.test", signIn.Headers.Location?.ToString() ?? "", StringComparison.Ordinal);
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, HttpStatusCode.ServiceUnavailable), (signIn.StatusCode, again.StatusCode));
+        Assert.DoesNotContain("identity.test", (signIn.Headers.Location?.ToString() ?? "") + again.Headers.Location, StringComparison.Ordinal);
         Assert.Contains(".Levee.Session", jar.Header, StringComparison.Ordinal);
+        // Once its refresh is answered, the sign-in begins, carrying the guest.
+        Assert.StartsWith("https://identity.test/connect/authorize", answered.Headers.Location?.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -139,16 +146,19 @@ public sealed partial class SignInTests
         var markers = new[] { "KeptThisRequest", "EndOf", "HeldThisRequest" }
             .Select(name => typeof(LeveeSignIn).GetField(name, BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!.GetValue(null)!)
             .ToArray();
-        foreach (var marker in markers)
-        {
-            http.Items[marker] = true;
-        }
+        // Two decided, one not: what's validated in between leaves all three, and only the two come back.
+        http.Items[markers[0]] = true;
+        http.Items[markers[2]] = true;
 
         var aside = LeveeSignIn.SetAside(http);
         var left = markers.Count(http.Items.ContainsKey);
+        foreach (var marker in markers)
+        {
+            http.Items[marker] = false;
+        }
         LeveeSignIn.Restore(http, aside);
 
         Assert.Equal(0, left);
-        Assert.All(markers, marker => Assert.Equal(true, http.Items[marker]));
+        Assert.Equal((true, false, true), (http.Items[markers[0]] is true, http.Items.ContainsKey(markers[1]), http.Items[markers[2]] is true));
     }
 }

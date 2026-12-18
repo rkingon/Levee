@@ -319,7 +319,7 @@ public static partial class LeveeSignIn
     /// same, since the browser's next post presents the guest's cookie. One gone for good was taken back as it was validated
     /// (<see cref="SessionCookies.ResumeAsync"/>): the page keeps the visitor's token.
     /// </summary>
-    private static async Task<Resumption> GivenBackAsync(HttpContext http, AuthenticationTicket resumed, Resumption resumption)
+    internal static async Task<Resumption> GivenBackAsync(HttpContext http, AuthenticationTicket resumed, Resumption resumption)
     {
         if (resumption == Resumption.Holds)
         {
@@ -732,12 +732,14 @@ internal static partial class GuestMerge
     /// </summary>
     public static async Task<bool> HeldUnboundAsync(RedirectContext context)
     {
-        if (await GiveBackHeldAsync(context.HttpContext) is not (_, Resumption.Unrefreshed))
+        if (await GiveBackHeldAsync(context.HttpContext) is not ({ } resumed, Resumption.Unrefreshed))
         {
             return false;
         }
         Unchallenged(context);
-        await LeveeSignIn.UnavailablePageAsync(context.HttpContext);
+        // The browser holds the guest's cookie from this answer on: the page posts as that guest next.
+        await LeveeSignIn.GivenBackAsync(context.HttpContext, resumed, Resumption.Unrefreshed);
+        await SessionGuard.UnavailableAsync(context.HttpContext);
         return true;
     }
 
