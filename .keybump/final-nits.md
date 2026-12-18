@@ -18,9 +18,12 @@ bump: patch
   the Host composed them.
 
 ## Levee.Identity.Host
-- **A member's or staff member's consent answered under a request user the Host replaced says so:** where the consent's
-  form doesn't verify and the request's user (`http.User`) isn't the account its sign-in cookie presented, the refusal's
-  description names that the Host replaced it, with its Fix, in place of "That consent isn't one waiting for your answer."
+- **A member's or staff member's consent answered under another request user says so:** where the consent's form doesn't
+  verify and the request's user (`http.User`) isn't the account its sign-in cookie presented, the refusal's description
+  names that mismatch, with its Fix, in place of "That consent isn't one waiting for your answer."
+- **What a staff connection spends under holds its consent's authorization too:** an approval kept or given and a
+  credential's receipt issued or redeemed refuse a connection whose authorization is revoked though its standing row is
+  live, as a 0.18.0 Host's revocation leaves it.
 
 ## Levee.Cli
 - **The scaffold's Tool fails a refused deploy with the refusal's one line and exit code 1**, not an unhandled exception.

@@ -13,7 +13,8 @@ bump: patch
   refuses a staff delegate's token, and a replica not taking them refuses a connection's code or refresh token for good.
   Whatever a 0.18.0 Host revokes of a staff connection, its consent (Connected apps) or its authorization as it refuses
   the connection's refresh, it revokes the authorization and tokens alone, leaving the connection's standing row live:
-  inert, since its tokens are dead, and refused again by every 0.18.1 Host. A staff member's client connected as a
+  inert, since its tokens are dead and every 0.18.1 Host refuses what it would spend under it (an approval, a credential's
+  receipt). A staff member's client connected as a
   member before the app answers `SignInAs.Staff` is refused at its next code exchange or refresh, its consent revoked: they
   connect it again, selecting staff words; grant the `[SignedIn(Caller.StaffDelegate)]` record its words in the access
   policy as staff's are. An app that doesn't take staff connections changes nothing.

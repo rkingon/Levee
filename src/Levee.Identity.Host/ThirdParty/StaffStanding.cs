@@ -78,7 +78,9 @@ internal sealed class StaffStanding(ThirdPartyStore store, StaffUnit staff, Leve
     public async Task<bool> HoldsAsync(string subject, StaffConsent connection, CancellationToken ct)
     {
         if (services.GetService<PostgresStaffConnections>() is not { } connections || await connections.HoldAsync(connection.Consent, subject, ct) is not { } held
-            || held.Client != connection.Client || held.Grant != connection.Grant || held.Resource != connection.Resource)
+            || held.Client != connection.Client || held.Grant != connection.Grant || held.Resource != connection.Resource
+            // A 0.18.0 Host revokes the consent's authorization without ending the row: still a refusal here, read after the hold.
+            || await store.ConsentAsync(connection.Consent, ct) is not { } consent || consent.Subject != subject || consent.Client != connection.Client)
         {
             return false;
         }

@@ -254,8 +254,8 @@ public sealed class ScaffoldToolTests : IDisposable
         await ScalarAsync(owner, "drop function public.levee_policies_read_once()");
         var unupgraded = await RunAsync(tool, Logins(port, owner: true, AppPassword), steps.Next("tool refused"));
         Assert.Equal(1, unupgraded.Code);
-        Assert.Contains("public.levee_policies_read_once() isn't there", unupgraded.Output, StringComparison.Ordinal);
-        Assert.Contains("Fix: as the schema's owner, add a new migration (dotnet ef migrations add LeveeUpgrade)", unupgraded.Output, StringComparison.Ordinal);
+        Assert.Single(unupgraded.Output.Split('\n'), line => line.Contains("public.levee_policies_read_once() isn't there", StringComparison.Ordinal)
+            && line.Contains("Fix: as the schema's owner, add a new migration (dotnet ef migrations add LeveeUpgrade)", StringComparison.Ordinal));
         Assert.DoesNotContain("Unhandled exception", unupgraded.Output, StringComparison.Ordinal);
         Assert.DoesNotContain("Migrated.", unupgraded.Output, StringComparison.Ordinal);
 

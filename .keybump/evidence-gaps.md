@@ -13,8 +13,7 @@ bump: patch
   schemes, belongs to the request it authenticated, and a request maps only an answer its own call made of its own
   credential. An authentication service of the Host's that answers one request with another in flight's (asking it
   within this request's call, or handing over what it answered, as it is or renamed) maps no one, the request's own
-  credential neither, though its scheme validated it too; a service that hands each request back its own answer maps
-  each its own.
+  credential neither, though its scheme validated it too.
 - **An endpoint maps only what its authentication evaluated:** the default authentication's answer, or the endpoint's
   policy's; another scheme's answer of Levee's, or a user one of Levee's schemes answered, put in its place maps no one.
 

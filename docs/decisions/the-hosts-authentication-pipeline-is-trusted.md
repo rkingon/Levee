@@ -38,10 +38,11 @@ the results it copies, builds or puts in the request's place are still the app's
 - **A scheme of the app's own** is the app's authentication: its answers map as their claims, never as staff, and what
   a hand-written mapping makes of them is the app's.
 - **The cookie's own configuration:** its data protection keys, data format and session store; what they read back is
-  what the browser presented.
+  what the browser presented. So is what the Host writes into it: a ticket its validation event renews, or one its store
+  hands back changed, is what the next request presents.
 - **The cookie's validation:** Levee's `OnValidatePrincipal` refuses a sign-in that ended, a guest moved or swept, and a
   stale security stamp. A Host that replaces it takes those checks over: Levee still acts only for the account the
-  cookie names, but outside the staff pages no longer refuses it for them.
+  cookie names, but outside the staff pages may serve a sign-in Levee's would have refused.
 - **Passkey ceremony state:** Identity keeps a ceremony's operation, challenge, browser and lifetime in its two-factor
   cookie and reads it through the Host's authentication service; Levee trusts that state's integrity. It holds the
   account a ceremony acts for: a passkey is added only to the account the browser's cookie presented, a sign-in is the
