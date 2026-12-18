@@ -18,8 +18,9 @@ bump: patch
 - **A user one of Levee's schemes answered, or a result bearing anything of Levee's, set where the endpoint's policy
   authenticated no one, maps no one**, never the anonymous caller; a call for the default as it was, answered with another
   scheme's answer, is no app's own.
-- **An endpoint's evaluation is the one authorization decided on:** a Levee refusal in it stands whatever policy the Host
-  evaluates for the same endpoint around it, and one the Host evaluated for its own ends decides nothing.
+- **A Levee refusal in any evaluation of an endpoint's run refuses it**, whatever the Host evaluates around the endpoint's
+  own (middleware's, an authorization result handler's, on an endpoint allowing anyone); otherwise the endpoint maps the
+  evaluation authorization decided on, and a run an error handler or a status page makes is selected of its own alone.
 - **A mapping reads the credential's properties as its scheme answered them** (its expiry, its token, OpenIddict's token
   principal), as 0.18.0's did.
 

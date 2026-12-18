@@ -22,8 +22,8 @@ internal static class CredentialMappings
     {
         var evidence = LeveeEvidence.Of(http);
         var endpoint = http.GetEndpoint();
-        // The evaluation authorization decided on, where one did (an anonymous endpoint's decides on none): its last otherwise.
-        var evaluations = evidence.Evaluations().Where(e => ReferenceEquals(e.Endpoint, endpoint)).ToList();
+        // This run's evaluation authorization decided on, where one did (an anonymous endpoint's decides on none): its last otherwise.
+        var evaluations = Run(http, evidence);
         var evaluation = evaluations.LastOrDefault(e => e.Authorized) ?? evaluations.LastOrDefault();
         var feature = http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult;
         var result = feature is not null && ReferenceEquals(feature.Principal, http.User) ? feature : null;
@@ -59,6 +59,13 @@ internal static class CredentialMappings
                 _ => EvidenceSelection.NoOne(NotSession),
             };
         });
+    }
+
+    /// <summary>Every evaluation of the endpoint the request is running now, in the run of its pipeline it's in.</summary>
+    private static List<EvidenceEvaluation> Run(HttpContext http, RequestEvidence evidence)
+    {
+        var (endpoint, execution) = (http.GetEndpoint(), LeveeEvidence.Execution(http));
+        return [.. evidence.Evaluations().Where(e => ReferenceEquals(e.Endpoint, endpoint) && LeveeEvidence.SameRun(e.Execution, execution))];
     }
 
     /// <summary>
@@ -157,6 +164,12 @@ internal static class CredentialMappings
 
         private EvidenceSelection Choose(EvidenceEvaluation? evaluation, AuthenticateResult? result)
         {
+            // Levee's refusal in any evaluation of the endpoint's run stands: one the Host made for its own ends, before or after
+            // the endpoint's own, erases none of it.
+            if (Run(http, evidence).Any(e => e.Participants().Any(p => Provenance(p).Kind == Kind.Refused)))
+            {
+                return EvidenceSelection.Refused(RefusedText);
+            }
             if (evaluation is { Schemes.Count: > 0 })
             {
                 var participants = evaluation.Participants();

@@ -249,6 +249,9 @@ internal sealed class EvidenceEvaluation(IReadOnlyList<string> schemes, bool kno
     /// <summary>Whether authorization decided on what it returned: the endpoint's own evaluation.</summary>
     public bool Authorized { get; set; }
 
+    /// <summary>The run of the request's pipeline it was made in: a status page's or an error handler's run is another.</summary>
+    public (object? ReExecuted, object? Handled) Execution { get; set; }
+
     public void Participant(EvidenceAttempt attempt)
     {
         lock (_gate)

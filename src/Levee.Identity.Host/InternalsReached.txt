@@ -166,6 +166,7 @@ Levee.EvidenceEvaluation
 Levee.EvidenceEvaluation.Authorized
 Levee.EvidenceEvaluation.Endpoint
 Levee.EvidenceEvaluation.EvidenceEvaluation(System.Collections.Generic.IReadOnlyList<string>, bool, bool, object)
+Levee.EvidenceEvaluation.Execution
 Levee.EvidenceEvaluation.Known
 Levee.EvidenceEvaluation.Observed
 Levee.EvidenceEvaluation.Participant(Levee.EvidenceAttempt)

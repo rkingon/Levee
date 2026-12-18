@@ -38,6 +38,9 @@ internal static class LeveeEvidence
         return evidence;
     }
 
+    public static bool SameRun((object? ReExecuted, object? Handled) a, (object? ReExecuted, object? Handled) b) =>
+        ReferenceEquals(a.ReExecuted, b.ReExecuted) && ReferenceEquals(a.Handled, b.Handled);
+
     /// <summary>
     /// The run of the request's pipeline it's in now: a status page or an error handler runs it again with a feature of its
     /// own set, for another endpoint.
@@ -247,7 +250,10 @@ internal sealed class ObservedEvaluator(IPolicyEvaluator inner) : IPolicyEvaluat
     public async Task<AuthenticateResult> AuthenticateAsync(AuthorizationPolicy policy, HttpContext context)
     {
         var observed = context.RequestServices.GetService<IAuthenticationService>() is IEvidenceObserver { Outermost: true };
-        var evaluation = new EvidenceEvaluation(policy.AuthenticationSchemes, inner.GetType() == typeof(PolicyEvaluator), observed, context.GetEndpoint());
+        var evaluation = new EvidenceEvaluation(policy.AuthenticationSchemes, inner.GetType() == typeof(PolicyEvaluator), observed, context.GetEndpoint())
+        {
+            Execution = LeveeEvidence.Execution(context),
+        };
         var running = EvidenceEvaluations.Begin(evaluation);
         try
         {
@@ -268,7 +274,8 @@ internal sealed class ObservedEvaluator(IPolicyEvaluator inner) : IPolicyEvaluat
     /// </summary>
     public Task<PolicyAuthorizationResult> AuthorizeAsync(AuthorizationPolicy policy, AuthenticateResult authenticationResult, HttpContext context, object? resource)
     {
-        if (LeveeEvidence.Existing(context)?.Evaluations().LastOrDefault(e => ReferenceEquals(e.Returned, authenticationResult)) is { } evaluation)
+        if (LeveeEvidence.Existing(context)?.Evaluations().LastOrDefault(e => ReferenceEquals(e.Returned, authenticationResult)
+            && ReferenceEquals(e.Endpoint, context.GetEndpoint()) && LeveeEvidence.SameRun(e.Execution, LeveeEvidence.Execution(context))) is { } evaluation)
         {
             evaluation.Authorized = true;
         }
