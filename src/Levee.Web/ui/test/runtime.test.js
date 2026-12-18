@@ -742,3 +742,24 @@ describe("a live page's stream", () => {
     }
   });
 });
+
+describe('a rotated antiforgery token', () => {
+  it("reaches htmx's header and the field of every form posting to this web, no other", () => {
+    document.head.insertAdjacentHTML('beforeend', '<meta name="levee-antiforgery" content="t1" data-header="RequestVerificationToken">');
+    render(`<form method="post" action="/a"><input type="hidden" name="__RequestVerificationToken" value="t1"></form>
+      <form method="post" action="/b"><input type="hidden" name="__RequestVerificationToken" value="t1"><input name="note" value="kept">
+        <input type="hidden" id="__RequestVerificationToken" name="other" value="its-own"></form>
+      <form method="post" action="https://pay.example/return"><input type="hidden" name="__RequestVerificationToken" value="theirs"></form>
+      <form method="post" action="/c"><input type="hidden" name="__RequestVerificationToken" value="t1">
+        <button formaction="https://pay.example/elsewhere">Pay</button></form>`);
+
+    document.body.dispatchEvent(new CustomEvent('levee:antiforgery', { bubbles: true, detail: { token: 't2', field: '__RequestVerificationToken' } }));
+    const configured = { verb: 'post', headers: {} };
+    document.body.dispatchEvent(new CustomEvent('htmx:configRequest', { bubbles: true, detail: configured }));
+
+    assert.equal(configured.headers.RequestVerificationToken, 't2');
+    assert.deepEqual([...document.querySelectorAll('input[name="__RequestVerificationToken"]')].map((i) => i.value), ['t2', 't2', 'theirs', 't1']);
+    assert.deepEqual([document.querySelector('input[name="note"]').value, document.querySelector('input[name="other"]').value], ['kept', 'its-own']);
+    document.querySelector('meta[name="levee-antiforgery"]').remove();
+  });
+});

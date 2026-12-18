@@ -82,7 +82,10 @@ interface RequestDetail {
   readonly requestConfig: { readonly verb: string };
 }
 
-/** The page's token, on every request htmx sends that isn't a GET; replaced when a sign-in mid-page rotates it. */
+/**
+ * The page's token, on every request htmx sends that isn't a GET; replaced when a sign-in mid-page rotates it, in the meta and in
+ * the field of every form that posts to this web, since a plain form posts its field, never htmx's header.
+ */
 function sendAntiforgery(): void {
   const meta = (): HTMLMetaElement | null => document.querySelector<HTMLMetaElement>('meta[name="levee-antiforgery"]');
   document.addEventListener('htmx:configRequest', (event) => {
@@ -93,10 +96,32 @@ function sendAntiforgery(): void {
     detail.headers[header] = token.content;
   });
   document.addEventListener('levee:antiforgery', (event) => {
-    const token = (event as CustomEvent<{ token?: string }>).detail?.token;
+    const detail = (event as CustomEvent<{ token?: string; field?: string }>).detail;
+    const token = detail?.token;
+    if (typeof token !== 'string') return;
     const held = meta();
-    if (held !== null && typeof token === 'string') held.content = token;
+    if (held !== null) held.content = token;
+    const field = detail?.field;
+    if (typeof field !== 'string') return;
+    for (const form of document.forms) {
+      if (!postsHere(form)) continue;
+      for (const input of form.querySelectorAll<HTMLInputElement>('input[type="hidden"]')) {
+        if (input.name === field) input.value = token;
+      }
+    }
   });
+}
+
+/** Whether every way `form` submits (its action, each submitter's formaction) is this web's: another service's field keeps its own. */
+function postsHere(form: HTMLFormElement): boolean {
+  const here = (url: string): boolean => {
+    try {
+      return new URL(url, document.baseURI).origin === location.origin;
+    } catch {
+      return false;
+    }
+  };
+  return here(form.action) && [...form.querySelectorAll<HTMLElement>('[formaction]')].every((submitter) => here(submitter.getAttribute('formaction') ?? ''));
 }
 
 /** The position each live stream's URL last read from a run, sent back as its stream is opened anew (`levee-after`). */
