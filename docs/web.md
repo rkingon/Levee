@@ -1624,7 +1624,7 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   still presents no reservation (a client that kept no reservation's cookie) is answered `guest.unavailable`, as are one
   sent before a sign-out that retired the reservation it carried, and the first where the app answers the failure itself.
   Sent again once someone signed in meanwhile (another tab), its form's token names its visitor, never them, and it's
-  refused (`antiforgery.invalid`). The whole post runs twice, so an endpoint does nothing before the start it wouldn't do
+  refused (`antiforgery.invalid`). A proxy in front of the web passes `levee_reserved` through, as any query. The whole post runs twice, so an endpoint does nothing before the start it wouldn't do
   again. A fragment's failure keeps the cookies its response already carried, as an endpoint's does, but an antiforgery
   cookie minted for the form it was rendering, and isn't stored. A sign-out that
   presents the session but not the reservation (sent before the browser held it), landing between the guest's move into
