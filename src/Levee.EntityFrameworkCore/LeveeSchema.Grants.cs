@@ -1,3 +1,4 @@
+using System.Globalization;
 
 namespace Levee.EntityFrameworkCore;
 
@@ -51,6 +52,7 @@ public static partial class LeveeSchema
             declare reached text;
             declare belongs text;
             begin
+            {Unupgraded(schema)}
             {Reset(role, "the runtime role holds Levee's grants", "Levee's grants")}
               execute 'grant usage on schema {schema} to {role}';
               -- Here too, for an installation whose schema an app's migration made once and never upgrades.
@@ -402,6 +404,22 @@ public static partial class LeveeSchema
               if reached is not null then
                 raise exception '{role} reaches more than its grants allow, through PUBLIC: %', reached
                   using hint = 'Fix: as the owner of each, revoke it from PUBLIC (revoke create on schema public from public; revoke execute on function f() from public; revoke select on large object n from public), and grant what needs it to its role alone. {then}';
+              end if;
+            """;
+    }
+
+    /// <summary>
+    /// The Host's refusal of a schema 0.18.0's upgrade didn't reach, made by the deploy that runs these grants, before any Host
+    /// rolls. A schema from before 0.15.0 is left to its own refusal at the start, which names the upgrade too.
+    /// </summary>
+    private static string Unupgraded(string schema)
+    {
+        var refusal = string.Format(CultureInfo.InvariantCulture, PostgresChecks.ReadOnceNotInstalled.Message, schema, schema == "public" ? "" : $"\"{schema}\"");
+        var fix = refusal.IndexOf(" Fix: ", StringComparison.Ordinal);
+        return $"""
+              if to_regprocedure('{schema}.levee_keys_exact()') is not null and to_regprocedure('{schema}.levee_policies_read_once()') is null then
+                raise exception using message = '{refusal[..fix].Replace("'", "''", StringComparison.Ordinal)}',
+                  hint = '{refusal[(fix + 1)..].Replace("'", "''", StringComparison.Ordinal)}';
               end if;
             """;
     }

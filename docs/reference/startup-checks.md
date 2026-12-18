@@ -1496,10 +1496,22 @@ Each is read by its key, or by the environment variable after it (… for …). 
 
 ## Sign-in
 
+### Authentication registered after
+
+```text wrap
+The Host's IAuthenticationService is …, registered after Levee's, so what decides which credential a request authenticated with is something Levee can't see. Fix: register your own where the Host composes, above …, so Levee's wraps it: builder.Services.AddScoped<IAuthenticationService, YourAuthenticationService>().
+```
+
 ### Document taken
 
 ```text wrap
 … is where … puts the provider's document, and … is mapped there too, so a request there reaches only one of them, or neither (an ambiguous match). Fix: map the app's at a path of its own; a client finds the provider by this one.
+```
+
+### Evaluator registered after
+
+```text wrap
+The Host's IPolicyEvaluator is …, registered after Levee's, so which of an endpoint's schemes its policy authenticated with is something Levee can't see. Fix: leave policy evaluation to ASP.NET Core's, and put what yours adds in middleware or an authorization requirement. Registered where the Host composes, above …, Levee's wraps it and the Host starts (builder.Services.AddTransient<IPolicyEvaluator, YourPolicyEvaluator>()), but a request one of Levee's schemes answers then maps no one where it evaluates the endpoint's policy: which scheme answered is read of ASP.NET Core's own evaluator alone.
 ```
 
 ### Not a path
@@ -1518,12 +1530,6 @@ Sign-in's … (…) meets … (…): the same route, or one beneath the other, w
 
 ```text wrap
 Sign-in's data source is the … login's, which Postgres:Logins:…:PoolMode declares a pooler in transaction mode: its sweep, and a consent's turn, hold a session lock across what they run on one connection, and the pooler hands the backend to another client between transactions, the lock still held on it. Fix: reach Postgres itself for the identity login, the same database: Postgres:Logins:identity:Host and :Port Postgres's own, not the pooler's, with no PoolMode. The app's login stays behind the pooler.
-```
-
-### Registered after
-
-```text wrap
-The Host's … is …, registered after Levee's, so what decides which credential a request authenticated with is something Levee can't see. Fix: register your own … where the Host composes, above builder.AddLeveeHost(host => host.Identity(o => o.SignIn.Passwords())) (which adds Levee.Identity's and API keys' schemes) and above AddAuthentication().AddLeveeDevelopment(), so Levee's wraps it: builder.Services.AddScoped<…, Your…>().
 ```
 
 ### Shared
