@@ -316,6 +316,37 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
         });
 
         Assert.Equal("401", await HelloAsync(http, development: null, bearer: DevelopmentToken.Prefix + "unreadable"));
+        Assert.Equal("401", await HelloAsync(http, development: null, own: "carol", bearer: DevelopmentToken.Prefix + "unreadable"));
+    }
+
+    /// <summary>
+    /// An endpoint an error handler runs again (its route matching the handler's path too) is selected again for that run,
+    /// its default that run's: what the first run selected isn't the second's.
+    /// </summary>
+    [Fact]
+    public async Task An_endpoint_run_again_by_an_error_handler_is_selected_again()
+    {
+        var http = await HostAsync(services: s => s.AddHttpContextAccessor().AddSingleton<IAuthenticationSchemeProvider, Handled>(),
+            front: app => app.UseExceptionHandler("/item/again"),
+            before: app => app.MapPost("/item/{id}", async (HttpContext http, string id) =>
+            {
+                var mapped = await Mapped(http);
+                return id == "boom" ? throw new InvalidOperationException(mapped) : mapped;
+            }));
+        using var request = new HttpRequestMessage(HttpMethod.Post, "item/boom");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", DevelopmentToken.Prefix + "unreadable");
+
+        using var response = await http.SendAsync(request, Ct);
+
+        // The first run's default, the app's, answered no one; the error handler's, Development's, refused the token.
+        Assert.Equal("no one", (await response.Content.ReadAsStringAsync(Ct)).Trim('"'));
+    }
+
+    /// <summary>A scheme provider whose default authenticate scheme is the app's, and Development's as an error handler runs the pipeline again.</summary>
+    private sealed class Handled(IOptions<AuthenticationOptions> options, IHttpContextAccessor accessor) : AuthenticationSchemeProvider(options)
+    {
+        public override Task<AuthenticationScheme?> GetDefaultAuthenticateSchemeAsync() =>
+            accessor.HttpContext?.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>() is null ? GetSchemeAsync(AppScheme.Name) : base.GetDefaultAuthenticateSchemeAsync();
     }
 
     /// <summary>A scheme provider whose default authenticate scheme is Development's until the request is routed, the app's after.</summary>

@@ -155,7 +155,8 @@ internal static class CredentialMappings
                 // put in the request's place is no more its own than a result the app built.
                 if (defaults.LastOrDefault(a => ReferenceEquals(a.Answer, result)) is { } answered)
                 {
-                    return Decide([answered], result, named: false);
+                    // Levee's refusal by the same run's default stands beside the success it then answered.
+                    return defaults.Any(a => Provenance(a).Kind == Kind.Refused) ? EvidenceSelection.Refused(RefusedText) : Decide([answered], result, named: false);
                 }
                 // A result the default didn't answer: the app's own, unless it bears anything of Levee's.
                 return Markers(result) || AnsweredByLevee(result.Principal) || DefaultInvolvesLevee()
