@@ -6,60 +6,43 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Levee.Web.Tests;
 
 /// <summary>
-/// A browser whose session ended (signed out, from this site or another, two sign-outs at once, or ended as a request used it)
-/// is handed the credential its next guest goes into with the answer that ended it: its first form after makes the guest at
-/// once, never a "try again" first, and a sign-in still carrying its last guest is answered first all the same.
+/// A browser whose session ended (signed out, two sign-outs at once, or ended as a request used it) is handed the credential its
+/// next guest goes into with the answer that ended it, where that answer can bind it to the browser and nothing the session moved
+/// to may yet outrank it: its first form after makes the guest at once, and a sign-in still carrying its last guest is answered
+/// first all the same.
 /// </summary>
 public sealed partial class SignInTests
 {
     [Fact]
-    public async Task A_sign_out_from_another_site_reserves_the_next_guest_and_a_form_sent_before_its_answer_reserves_no_second()
+    public async Task A_sign_out_from_another_site_hands_over_no_reservation_and_the_first_form_reserves_its_own_as_before()
     {
         _provider = Guests;
         await WebAsync();
         var jar = new Jar();
         jar.Put(await SessionAsync(TimeSpan.FromMinutes(15)));
-        // Sent from another site: no antiforgery cookie to bind its reservation to.
-        using var left = await SendAsync("/leave", jar.Header, method: HttpMethod.Post, browser: null);
+        // Sent from another site: no antiforgery cookie to bind a reservation to.
+        jar.Apply(await SendAsync("/leave", jar.Header, method: HttpMethod.Post, browser: null));
 
-        // Another tab's form, sent before the sign-out's answer arrived.
-        using var early = await SendAsync("/start", jar.Header, method: HttpMethod.Post);
-        jar.Apply(left);
-        jar.Apply(early);
-        using var made = await SendAsync("/start", jar.Header, method: HttpMethod.Post);
-
-        Assert.NotNull(SessionCookie(left));
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, early.StatusCode);
-        Assert.Null(SessionCookie(early));
-        Assert.Equal("Guest:guest-access", await made.Content.ReadAsStringAsync(Ct));
-        Assert.Equal(1, GuestsAsked);
-        Assert.Equal([await MeAsync(jar.Header)], _notes);
-    }
-
-    [Fact]
-    public async Task A_sign_out_from_another_site_whose_answer_is_late_leaves_the_browser_one_reservation_it_can_use_once_that_answer_is_past()
-    {
-        _provider = Guests;
-        await WebAsync();
-        var jar = new Jar();
-        jar.Put(await SessionAsync(TimeSpan.FromMinutes(15)));
-        using var late = await SendAsync("/leave", jar.Header, method: HttpMethod.Post, browser: null);
-
-        using var waiting = await SendAsync("/start", jar.Header, method: HttpMethod.Post);
-        _time.Advance(WebSessions.ReservedFor);
         using var reserving = await SendAsync("/start", jar.Header, method: HttpMethod.Post);
         jar.Apply(reserving);
-        // The sign-out's answer arrives after all: the reservation it carries was retired as the browser's own was made.
-        jar.Apply(late);
         using var made = await SendAsync("/start", jar.Header, method: HttpMethod.Post);
 
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, waiting.StatusCode);
-        Assert.Null(SessionCookie(waiting));
         Assert.Equal(HttpStatusCode.ServiceUnavailable, reserving.StatusCode);
         Assert.NotNull(SessionCookie(reserving));
         Assert.Equal("Guest:guest-access", await made.Content.ReadAsStringAsync(Ct));
         Assert.Equal(1, GuestsAsked);
-        Assert.Equal([await MeAsync(jar.Header)], _notes);
+    }
+
+    [Fact]
+    public async Task A_sign_out_of_a_session_that_moved_to_one_the_browser_never_presented_hands_over_no_reservation()
+    {
+        _provider = Guests;
+        await WebAsync();
+        var (jar, _) = await MovedOnAsync();
+
+        using var left = await SendAsync("/leave", jar.Header, method: HttpMethod.Post);
+
+        Assert.Null(SessionCookie(left));
     }
 
     [Fact]

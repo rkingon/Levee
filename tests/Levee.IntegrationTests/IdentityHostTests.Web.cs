@@ -424,8 +424,10 @@ public sealed partial class IdentityHostTests
         // A browser presenting nothing takes the sign-in's one step of the web's own first.
         Assert.Contains("/sign-in/continue?state=", await signIn.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         Assert.Equal(LeveeErrors.Unauthenticated, JsonDocument.Parse(await fragment.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("code").GetString());
-        // Ended in the store, its credential kept: what the sign-in it's sent to moves on from.
-        Assert.False(fragment.Headers.Contains("Set-Cookie"));
+        // Ended in the store, its credential kept: what the sign-in it's sent to moves on from. Its answer deletes no cookie (it may
+        // add the reservation the browser's next guest goes into).
+        Assert.DoesNotContain(fragment.Headers.TryGetValues("Set-Cookie", out var set) ? set : [],
+            c => c.Contains("expires=Thu, 01 Jan 1970", StringComparison.OrdinalIgnoreCase));
         // A page is sent to sign in again, and back to itself.
         Assert.Equal(HttpStatusCode.Redirect, page.StatusCode);
         Assert.StartsWith("https://localhost/connect/authorize", page.Headers.Location!.ToString(), StringComparison.Ordinal);

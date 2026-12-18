@@ -264,12 +264,6 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     /// <summary>A key claimed and still unanswered this long is one whose try died with it: claimed again, for the same credential.</summary>
     private static readonly TimeSpan KeyClaimFor = TimeSpan.FromMinutes(2);
 
-    /// <summary>
-    /// How long a reservation made for another request's browser holds off any other over the same session: past its answer's
-    /// way to the browser, which presents it from then. One whose answer was lost is retired past that, and reserved afresh.
-    /// </summary>
-    internal static readonly TimeSpan ReservedFor = TimeSpan.FromSeconds(30);
-
     /// <summary>How far apart two replicas' clocks may be: a form's render and its guest's first presentation are read across them.</summary>
     internal static readonly TimeSpan ClockSkew = TimeSpan.FromSeconds(30);
 
@@ -1058,28 +1052,15 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                 forfeits = successor;
                 after = Latest(after, (read.Successor ?? presented.BegunAt).AddTicks(1));
             }
-            // One reservation at a time over what the browser presents, so every form it sends at once goes on into the same one.
-            var browser = BrowserOf(http);
-            var shared = KeyOf("reserve\n" + presented.Id + "\n" + read?.Epoch);
+            // One reservation per browser over what it presents, so every form it sends at once goes on into the same one.
+            var shared = KeyOf("reserve\n" + BrowserOf(http) + "\n" + presented.Id + "\n" + read?.Epoch);
             var slot = await store.ReadAsync(shared, http.RequestAborted);
-            if (slot is not null && OpenKey(slot) is { } earlier && await UnusedAsync(earlier, http.RequestAborted) is var (unused, state))
+            if (slot is not null && OpenKey(slot) is { } earlier
+                && await store.ReadAsync(new Credential(earlier.Credential, "", default).Key, http.RequestAborted) is { } existing
+                && Open(existing) is { Reserved: not null, Ticket: null, MovedTo: null, Ended: null } unused)
             {
-                if (browser.Length > 0 && earlier.Browser == browser)
-                {
-                    Append(http, unused);
-                    return true;
-                }
-                // Made for a request this one can't be told to share a browser with (an end answered from another site, with no
-                // antiforgery cookie, its answer on its way; another holding this credential): never given to it. None made beside
-                // it while that answer may still arrive; past that, retired first, unused and over the session as read, so the
-                // browser only ever holds one it can use.
-                if (earlier.Claimed is not { } made || now - made < ReservedFor
-                    || await store.ReadAsync(presented.Key, http.RequestAborted) is not { } origin || Open(origin)?.Epoch != read?.Epoch
-                    || !(await UpdateAsync(unused, null, s => s.Epoch != state.Epoch || s is not { Reserved: not null, Ticket: null, MovedTo: null, Ended: null } ? null
-                        : s with { Ended = SignedOut, EndedAt = now, Epoch = NewId() }, http.RequestAborted)).Written)
-                {
-                    return false;
-                }
+                Append(http, new Credential(earlier.Credential, CookieName(earlier.Credential), unused.BegunAt));
+                return true;
             }
             var begun = Latest(now, after);
             var credential = new Credential(NewId(), "", begun);
@@ -1093,7 +1074,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             {
                 return false;
             }
-            var claim = new WebSessionRecord(NewId(), _keys.Protect(JsonSerializer.SerializeToUtf8Bytes(new KeyedGuest(credential.Id, browser, now), Json)),
+            var claim = new WebSessionRecord(NewId(), _keys.Protect(JsonSerializer.SerializeToUtf8Bytes(new KeyedGuest(credential.Id, BrowserOf(http), now), Json)),
                 reserved.Ends);
             if (!await store.WriteAsync(shared, slot?.Version, claim, http.RequestAborted))
             {
@@ -1113,13 +1094,6 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     }
 
     private static DateTimeOffset Latest(DateTimeOffset one, DateTimeOffset other) => one > other ? one : other;
-
-    /// <summary>The reservation a slot names, while it's still unused.</summary>
-    private async Task<(Credential, SessionState)?> UnusedAsync(KeyedGuest earlier, CancellationToken ct) =>
-        await store.ReadAsync(new Credential(earlier.Credential, "", default).Key, ct) is { } existing
-            && Open(existing) is { Reserved: not null, Ticket: null, MovedTo: null, Ended: null } unused
-            ? (new Credential(earlier.Credential, CookieName(earlier.Credential), unused.BegunAt), unused)
-            : null;
 
     /// <summary>
     /// Whether the browser presents a reservation it can still use: reserved against the session it presents at the epoch that
@@ -1391,17 +1365,20 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
         }
         session.Ticket = null;
         session.Status = SessionStatus.Ended;
-        await ReserveAsEndedAsync(http);
+        await ReserveAsEndedAsync(http, read);
         return TicketSerializer.Default.Deserialize(cleared);
     }
 
     /// <summary>
     /// The browser's next guest reserved in the answer that ended its session, over the end's own write: so its first form after
-    /// presents the reservation and makes the guest at once. An answer lost, or one already under way, leaves it to that form.
+    /// presents the reservation and makes the guest at once. Only a session that was the browser's last (<paramref name="ended"/>,
+    /// as the end read it: nothing it moved to, now or before, whose answer may yet arrive and outrank it), ended by a request
+    /// carrying the browser's own antiforgery cookie, which binds the reservation to the browser as a form's is. Any other end,
+    /// an answer lost, or one already under way, leaves it to the browser's first form, as it reserves one itself.
     /// </summary>
-    private async Task ReserveAsEndedAsync(HttpContext http)
+    private async Task ReserveAsEndedAsync(HttpContext http, SessionState ended)
     {
-        if (!http.Response.HasStarted)
+        if (ended is { MovedTo: null, Successor: null } && !http.Response.HasStarted && http.Items[IssuedKey] is null && BrowserOf(http).Length > 0)
         {
             await ReserveAsync(http, owing: false);
         }
@@ -1473,7 +1450,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                 // No one, as written: another sign-out of it at once (which cleared the ticket first) included.
                 session.Ticket = null;
                 session.Status = SessionStatus.NoOne;
-                await ReserveAsEndedAsync(http);
+                await ReserveAsEndedAsync(http, state);
                 return cleared is null ? null : TicketSerializer.Default.Deserialize(cleared);
             }
             record = ended.Record;

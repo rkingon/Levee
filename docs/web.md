@@ -1616,13 +1616,13 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   that write is made once too. A start with no key, one that isn't a form's own, or no antiforgery cookie to tie it to, is
   refused 400 `guest.key_missing`, logged at Error with the fix. A browser's guest goes into a credential it held before
   the guest's first write, so no answer lost or late on the way can take it: the answer that ends its session (its
-  sign-out, from this site or another, or an end the web makes as a request uses it) hands it that credential, reserved
-  for its next guest, and its first form after makes the guest at once. A browser holding a session that isn't live and
-  no such credential (that answer lost, a sign-in's answer still on its way) is answered `guest.unavailable` with one
-  reserved, one per browser so every form it sends goes on into the same one; the form sent again makes the guest in it.
-  While an end's answer from another site is still on its way (half a minute), a form is told to try again with none,
-  never given that one, and past it the end's is retired as the form's own is reserved. A person's sign-in begun with no session takes the browser's guest claim before its callback writes, so a
-  first guest made meanwhile keeps the browser; one a first form made and never got the answer of is given back as the
+  sign-out, or an end the web makes as a request uses it) hands it that credential, reserved for its next guest, and its
+  first form after makes the guest at once. That answer hands one only where it carries the browser's antiforgery cookie
+  (a request from the web's own pages) and the session was the browser's last, nothing it moved to still on its way. A
+  browser holding a session that isn't live and no such credential (that answer lost, or sent from another site) is
+  answered `guest.unavailable` once, with one reserved, one per browser so every form it sends goes on into the same one;
+  the form sent again makes the guest in it. A person's sign-in begun with no session takes the browser's guest claim
+  before its callback writes, so a first guest made meanwhile keeps the browser; one a first form made and never got the answer of is given back as the
   sign-in begins, and carried. A sign-in begun by a link from another site, which never carries the browser's Strict
   antiforgery cookie, takes one step of the web's own first (`/sign-in/continue`, its challenge protected in the
   address, the app's handler not run again), where the cookie is read; a browser with none is given its first. Signing in

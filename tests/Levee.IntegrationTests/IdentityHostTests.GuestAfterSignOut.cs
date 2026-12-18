@@ -9,8 +9,9 @@ using Microsoft.AspNetCore.TestHost;
 namespace Levee.IntegrationTests;
 
 /// <summary>
-/// A browser whose person signed out, however it did (the web's sign-out page, an endpoint's sign-out through the provider's,
-/// or the sign-in's own landing signing them straight out), starts a new guest on its first form after: never told to try again.
+/// A browser whose person signed out from a page of the web's own (the web's sign-out page, an endpoint's sign-out through the
+/// provider's, or the sign-in's own landing signing them straight out) starts a new guest on its first form after: never told
+/// to try again.
 /// </summary>
 public sealed partial class IdentityHostTests
 {
@@ -76,13 +77,16 @@ public sealed partial class IdentityHostTests
     }
 
     /// <summary>
-    /// As a browser keeps its cookies (Strict only along a same-site chain): the sign-in's landing reached from the provider's
-    /// redirect, signing out there without the browser's antiforgery cookie, then a first form in this tab and one in a new tab.
+    /// As a browser keeps its cookies (Strict only along a same-site chain): signed out from the web's own page, its first form
+    /// after makes the guest at once and a new tab's is that guest; signed out at the sign-in's landing, reached from the
+    /// provider's redirect without the browser's antiforgery cookie, its first form reserves its own first, as before.
     /// </summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task A_browser_signed_out_at_its_sign_ins_landing_from_another_site_starts_its_next_guest_at_once_in_any_tab(bool guestFirst)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task A_browser_as_it_keeps_its_cookies_starts_its_next_guest_after_a_sign_out_in_any_tab(bool guestFirst, bool atLanding)
     {
         var db = await DatabaseAsync();
         await using var host = await HostAsync(db, MovesNotes);
@@ -102,14 +106,28 @@ public sealed partial class IdentityHostTests
             browser.Keep(ModelWeb, noted);
             guest = (await noted.Content.ReadAsStringAsync(Ct)).Split(':')[1];
         }
-        var (callback, answer) = await SignInToCallbackAsync(browser, Address(), "/attempt");
+        var (callback, answer) = await SignInToCallbackAsync(browser, Address(), atLanding ? "/attempt" : AppSignIn.SignIn + "?returnUrl=/whoami");
         browser.Keep(callback, answer);
         var (landed, _) = await ArriveAsync(browser, new Hop(HttpMethod.Get, new Uri(callback, answer.Headers.Location!), ModelProvider, SameSite: false));
         landed.Dispose();
+        if (!atLanding)
+        {
+            using var form = await browser.SendAsync(new Hop(HttpMethod.Get, new Uri(ModelWeb, "/form"), ModelWeb, SameSite: true), Ct);
+            browser.Keep(ModelWeb, form);
+            var (signedOut, _) = await ArriveAsync(browser, new Hop(HttpMethod.Post, new Uri(ModelWeb, AppSignIn.SignOut), ModelWeb, SameSite: true,
+                Headers: [("RequestVerificationToken", await form.Content.ReadAsStringAsync(Ct))]));
+            signedOut.Dispose();
+        }
         Assert.StartsWith("no one", await WhoAsync(browser));
 
         var (_, first) = await FirstFormAsync(browser);
         browser.Keep(ModelWeb, first);
+        if (atLanding)
+        {
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, first.StatusCode);
+            (_, first) = await FirstFormAsync(browser);
+            browser.Keep(ModelWeb, first);
+        }
         var made = await first.Content.ReadAsStringAsync(Ct);
         // A new tab's first form: the same browser, its guest the one just made.
         var (_, tab) = await FirstFormAsync(browser);
