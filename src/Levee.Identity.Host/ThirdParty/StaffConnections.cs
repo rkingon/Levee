@@ -4,6 +4,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 using OpenIddict.Abstractions;
 using OpenIddict.Server.AspNetCore;
@@ -164,7 +165,17 @@ internal sealed partial class Delegates
             descriptor.Properties[name] = value;
         }
         var made = await authorizations.CreateAsync(descriptor, ct);
-        return (await authorizations.GetIdAsync(made, ct))!;
+        var id = (await authorizations.GetIdAsync(made, ct))!;
+        // Where its calls hold it: a consent without its row stands for nothing there, so one lost between the two is refused, not
+        // let through. Its terms as the consent keeps them, to the second, so both read the same deadline.
+        var kept = StaffTerms.Of(terms.Properties().ToImmutableDictionary(StringComparer.Ordinal))!;
+        await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), new SystemPrincipal(StaffText.Matcher), "a staff connection's keeping", async (unit, token) =>
+        {
+            await unit.GetRequiredService<PostgresStaffConnections>().KeepAsync(id, subject, clientId, kept.Grant, kept.Resource, kept.SignedIn, kept.Deadline,
+                kept.Duration, kept.Refreshes, token);
+            return true;
+        }, ct);
+        return id;
     }
 
     /// <summary>

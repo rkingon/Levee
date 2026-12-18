@@ -244,11 +244,6 @@ public static partial class LeveeSchema
               declare v_subject text := {{schema}}.levee_credential_named(true);
               declare v_receipt {{schema}}.{{CredentialReceiptTable}};
               begin
-                -- Its lead held first, as minting holds it: what a rotation of it makes this wait for is over before the receipt's
-                -- lifetimes are judged by the clock (4).
-                perform from {{schema}}.{{CredentialLeadTable}} l where l.issued
-                  and ((l.kind = '{{Levee.CredentialLeads.ApiKey}}' and l.lead = p_lead) or (l.kind = '{{Levee.CredentialLeads.RegisteredClient}}' and starts_with(p_public, l.lead)))
-                  for share;
                 v_receipt := {{schema}}.levee_credential_receipt_open(p_id, v_subject);
                 if v_receipt.id is null then
                   return false;

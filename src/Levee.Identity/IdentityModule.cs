@@ -27,6 +27,7 @@ public sealed class IdentityModule : LeveeModule, ISchemaModule
         services.Replace(ServiceDescriptor.Scoped<IStaff, PostgresStaff>());
         services.TryAddScoped<IStaffStore, PostgresStaffStore>();
         services.TryAddScoped<IStaffApprovals, PostgresStaffApprovals>();
+        services.TryAddScoped<PostgresStaffConnections>();
     }
 }
 

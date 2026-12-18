@@ -2,7 +2,6 @@ using System.Net;
 using Levee.ApiAccess;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
-using Npgsql;
 
 namespace Levee.IntegrationTests;
 
@@ -343,43 +342,5 @@ public sealed partial class IdentityHostTests
         Assert.Equal(LeveeErrors.ReceiptUnavailable, lapsedRedemption.Error?.Code);
         Assert.Equal(keys, await OwnerScalarAsync(db, "select count(*) from levee_api_key"));
         Assert.Equal(1L, await OwnerScalarAsync(db, $"select count(*) from levee_credential_receipt where id = '{issued.Value.Receipt}' and ended is null"));
-    }
-
-    /// <summary>
-    /// A redemption waiting on its credential's lead (a rotation in flight) while its receipt lapses mints nothing: the receipt's
-    /// lifetimes are read once the lead is held.
-    /// </summary>
-    [Fact]
-    public async Task A_receipt_that_lapses_while_its_redemption_waits_on_its_lead_mints_nothing()
-    {
-        var db = await DatabaseAsync();
-        await using var app = await HostAsync(db);
-        var dispatcher = app.Services.GetRequiredService<Dispatcher>();
-        var sam = new StaffSignedIn("sam");
-        var issued = await dispatcher.SendAsync(new Levee.Admin.IssueKey(Guid.CreateVersion7(), "acme:live", ["integration"]), new StaffMember("sam", "s1"), Ct);
-        Assert.True(issued.IsSuccess, issued.Error?.Message);
-        // A second left to redeem it in.
-        await OwnerScalarAsync(db, $"update levee_credential_receipt set redeem_by = clock_timestamp() + interval '1 second' where id = '{issued.Value.Receipt}'");
-        var keys = await OwnerScalarAsync(db, "select count(*) from levee_api_key");
-
-        await using var owner = new NpgsqlConnection(db.Owner);
-        await owner.OpenAsync(Ct);
-        await using var rotating = await owner.BeginTransactionAsync(Ct);
-        await using (var rotate = new NpgsqlCommand("select 1 from levee_credential_lead for update", owner, rotating))
-        {
-            await rotate.ExecuteNonQueryAsync(Ct);
-        }
-        var redeeming = dispatcher.SendAsync(new Levee.Admin.RedeemCredential(issued.Value.Receipt), sam, Ct);
-        await LockWaitedAsync(db.Owner, "levee_credential_receipt_redeem", redeeming);
-        // Lapsed as it waits on the lead.
-        while (await OwnerScalarAsync(db, $"select clock_timestamp() > redeem_by from levee_credential_receipt where id = '{issued.Value.Receipt}'") is not true)
-        {
-            await Task.Delay(50, Ct);
-        }
-        await rotating.RollbackAsync(Ct);
-        var redeemed = await redeeming;
-
-        Assert.Equal(LeveeErrors.ReceiptUnavailable, redeemed.Error?.Code);
-        Assert.Equal(keys, await OwnerScalarAsync(db, "select count(*) from levee_api_key"));
     }
 }

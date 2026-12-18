@@ -29,12 +29,12 @@ internal static class ThirdPartyComposition
         services.AddScoped<ThirdPartyStore>();
         services.AddScoped<ClientMetadataDocuments>();
         services.AddScoped<Delegates>();
+        services.AddScoped<StaffConnectionEnds>();
         services.AddScoped<ConsentList>();
         services.AddScoped<PartitionNames>();
         services.AddScoped<IConsents, IdentityConsents>();
         if (options.ThirdParty?.StaffConnections is not null)
         {
-            services.AddScoped<ConsentHolds>();
             services.AddScoped<StaffStanding>();
             services.AddScoped<IStaffStanding>(provider => provider.GetRequiredService<StaffStanding>());
         }

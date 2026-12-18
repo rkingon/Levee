@@ -1094,13 +1094,13 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             {
                 unit.HoldConflicts(descriptor.Name, context.Minted);
             }
-            // Read again as its handler starts: what it waited on since its approval was spent (its quota, its versions) may have
-            // outlasted what its caller came through; the spend rolls back with the unit.
+            var handle = descriptor.HandlerOf(services.ServiceProvider);
+            // Read again as its handler starts: what it waited on since its approval was spent (its quota, its versions, its
+            // handler's making) may have outlasted what its caller came through; the spend rolls back with the unit.
             if (approved is not null && services.ServiceProvider.GetService<IApprovals>() is { } approvals && !approvals.Stands(approved))
             {
                 return Approvals.Ended(descriptor.Name);
             }
-            var handle = descriptor.HandlerOf(services.ServiceProvider);
             observed.Ran();
             Result<object?> result = Error.Uninitialized;
             var handling = observed.Dev is null ? 0 : DevCapture.Mark();

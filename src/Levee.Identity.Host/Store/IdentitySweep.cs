@@ -235,6 +235,11 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
             ct.ThrowIfCancellationRequested();
             if (await applications.FindByClientIdAsync(clientId, ct) is { } application && ThirdParty.Kind(await applications.GetPropertiesAsync(application, ct)) is not null)
             {
+                // Its consents go with it: a staff connection's row ends first, as any revocation ends it.
+                if (services.GetService<StaffConnectionEnds>() is { } ends)
+                {
+                    await ends.EndAllAsync(application, applications, ct);
+                }
                 await applications.DeleteAsync(application, ct);
             }
             await store.ForgetAsync(clientId, ct);

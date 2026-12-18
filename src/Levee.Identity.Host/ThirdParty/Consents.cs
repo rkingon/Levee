@@ -37,22 +37,18 @@ internal sealed class ConsentList(IOpenIddictAuthorizationManager authorizations
     }
 
     /// <summary>
-    /// As <see cref="RevokeAsync"/>, from inside <paramref name="call"/>: never waiting on a call that holds the consent (this
-    /// one, one that sent it, or another past a bounded wait), which could be waiting on this one. Refused then, nothing revoked.
+    /// As <see cref="RevokeAsync"/>, from inside <paramref name="call"/>: a staff connection's consent a call in flight holds is
+    /// waited on for a bounded while (<see cref="Delegates.RevokeAsync(object, OperationContext?, CancellationToken)"/>), then
+    /// refused, nothing revoked.
     /// </summary>
     public async Task<bool> RevokeInAsync(OperationContext call, string subject, Guid id, CancellationToken ct)
     {
-        // Held by this call or one that sent it: read from the hold, so asking the identity store can't wait on a connection the hold keeps.
-        if (ConsentHolds.HeldBy(call, id.ToString()) is { } held)
-        {
-            return held.Subject == subject ? throw Held(call, id) : false;
-        }
         if (await authorizations.FindByIdAsync(id.ToString(), ct) is not { } authorization
             || await authorizations.GetSubjectAsync(authorization, ct) != subject || await Read(authorization, ct) is null)
         {
             return false;
         }
-        return await delegates.RevokeWithinAsync(id.ToString(), now: call.SentBy is not null, ct) ?? throw Held(call, id);
+        return await delegates.RevokeAsync(authorization, call, ct) ? true : throw Held(call, id);
     }
 
     private static OperationRefusedException Held(OperationContext call, Guid id) =>

@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
 using System.Text.Json;
-using System.Runtime.CompilerServices;
 using Microsoft.Extensions.DependencyInjection;
+using OpenIddict.Abstractions;
 
 namespace Levee.Identity;
 
@@ -59,171 +59,114 @@ internal sealed record StaffTerms(Guid Grant, string Resource, DateTimeOffset Si
 
 /// <summary>
 /// A staff connection's standing, as each of its tokens is used and as an operation sent through it is spent under later: its
-/// consent's row valid, its staff member's and client's, under the grant and for the resource it was granted, before its
-/// deadline as the app sets it now (an access token, within its duration too), and that grant live.
+/// consent valid, its staff member's and client's, under the grant and for the resource it was granted, before its deadline as
+/// the app sets it now (an access token, within its duration too), and that grant live.
 /// </summary>
 /// <remarks>
-/// What spends under it (an approval asked for or spent, a credential's receipt issued or redeemed) holds it to its end, taking
-/// shared locks alone, in one order, its operation's unit already open: the consent's row on an identity connection admitted for
-/// it (<see cref="ConsentHolds"/>), then the grant's row in the unit's own transaction, then what the path itself waits on; the
-/// clock is read after the last of them. A revocation takes one row's exclusive lock, so it commits before a holder reads that
-/// row (the holder is refused) or after the holder's unit ends. Each hold waits at most 5s: a revocation still holding a grant
-/// as it waits on a consent a holder holds is a cycle Postgres can't see, so the holder gives up first, refused as contention.
+/// What spends under it (an approval asked for or spent, a credential's receipt issued or redeemed) holds it in its own
+/// transaction to its commit: the connection's row (<see cref="PostgresStaffConnections"/>), then its grant's, for share, and the
+/// clock read after whatever the call waits on last. Every revocation Levee makes of its consent ends the row first, so it
+/// commits before a holder reads it, or after the holder's write, and Postgres sees every wait between them.
 /// </remarks>
-internal sealed class StaffStanding(ThirdPartyStore store, StaffUnit staff, LeveeIdentityOptions options, TimeProvider time, ConsentHolds holds,
-    CurrentOperation current, IServiceProvider services) : IStaffStanding
+internal sealed class StaffStanding(ThirdPartyStore store, StaffUnit staff, LeveeIdentityOptions options, TimeProvider time, IServiceProvider services)
+    : IStaffStanding
 {
-    public async Task<bool> HoldsAsync(string subject, StaffConsent connection, CancellationToken ct) =>
-        await ConsentHeldAsync(subject, connection, current.Context?.SentBy, ct)
-        && services.GetService<IStaffStore>() is { } grants && await grants.HoldAsync(connection.Grant, subject, ct) && Still(subject, connection);
+    // What this call holds, by consent, as it was read under its hold.
+    private readonly Dictionary<(string Consent, string Subject), StaffTerms> _held = [];
+    private readonly Lock _lock = new();
 
-    public bool Still(string subject, StaffConsent connection) =>
-        holds.Kept(connection.Consent) is { } row && Stands(row, subject, connection, issued: null);
+    public async Task<bool> HoldsAsync(string subject, StaffConsent connection, CancellationToken ct)
+    {
+        if (services.GetService<PostgresStaffConnections>() is not { } connections || await connections.HoldAsync(connection.Consent, subject, ct) is not { } held
+            || held.Client != connection.Client || held.Grant != connection.Grant || held.Resource != connection.Resource)
+        {
+            return false;
+        }
+        lock (_lock)
+        {
+            _held[(connection.Consent, subject)] = new StaffTerms(held.Grant, held.Resource, held.SignedIn, held.Deadline, TimeSpan.FromSeconds(held.DurationSeconds),
+                held.Refreshes);
+        }
+        return Still(subject, connection);
+    }
 
-    /// <summary>
-    /// The connection's consent held as <see cref="ConsentHolds"/> holds it, for the call <paramref name="sender"/> sent (null for
-    /// none), and its row the connection's; its clock not yet read.
-    /// </summary>
-    public async Task<bool> ConsentHeldAsync(string subject, StaffConsent connection, OperationContext? sender, CancellationToken ct) =>
-        await holds.HoldAsync(connection.Consent, sender, ct) is { } row && Matches(row, subject, connection);
+    public bool Still(string subject, StaffConsent connection)
+    {
+        StaffTerms? terms;
+        lock (_lock)
+        {
+            terms = _held.GetValueOrDefault((connection.Consent, subject));
+        }
+        return terms?.Now(options.ThirdParty?.StaffConnections) is { } now && now.Deadline > time.GetUtcNow();
+    }
 
     /// <summary>As each of its tokens is used: an access token <paramref name="issued"/> then, held to the duration the connection holds now too.</summary>
     public async Task<bool> StandsAsync(string subject, StaffConsent connection, DateTimeOffset? issued, CancellationToken ct) =>
-        await store.ConsentAsync(connection.Consent, ct) is { } row && Stands(row, subject, connection, issued)
-        && await staff.LiveAsync(connection.Grant, subject, ct);
-
-    private static bool Matches(ConsentRow row, string subject, StaffConsent connection) =>
-        row.Subject == subject && row.Client == connection.Client
-        && StaffTerms.Of(row.Properties) is { } terms && terms.Grant == connection.Grant && terms.Resource == connection.Resource;
+        // Its clock read after both reads: either may wait.
+        await store.ConsentAsync(connection.Consent, ct) is { } row && await staff.LiveAsync(connection.Consent, subject, connection.Grant, ct)
+        && Stands(row, subject, connection, issued);
 
     private bool Stands(ConsentRow row, string subject, StaffConsent connection, DateTimeOffset? issued) =>
-        Matches(row, subject, connection) && StaffTerms.Of(row.Properties)!.Now(options.ThirdParty?.StaffConnections) is { } now
-        && now.Deadline > time.GetUtcNow() && !(issued is { } at && at + now.Duration <= time.GetUtcNow());
+        row.Subject == subject && row.Client == connection.Client
+        && StaffTerms.Of(row.Properties) is { } terms && terms.Grant == connection.Grant && terms.Resource == connection.Resource
+        && terms.Now(options.ThirdParty?.StaffConnections) is { } now && now.Deadline > time.GetUtcNow()
+        && !(issued is { } at && at + now.Duration <= time.GetUtcNow());
 }
 
 /// <summary>
-/// The consents of staff connections a call spends under, each held valid until the call's scope ends, after its unit has
-/// committed or rolled back: a revocation of one then commits before the call reads it, and the call is refused, or waits for
-/// the call's write, never between. A call its handler sends under a consent the handler's call holds takes a lease on that
-/// hold rather than one of its own: the identity store's connection, and the admission that came with it, are kept until the
-/// sender and every lease have ended. One holding another consent under a sender that holds any takes an admission only if
-/// one is free now: what its senders hold, they can't give back while it waits.
+/// A staff connection's row ended (<see cref="PostgresStaffConnections.EndAsync"/>), committed in Levee's staff unit, before
+/// anything revokes its consent's authorization: what every revocation Levee makes of a consent asks first, so a call spending
+/// under it commits before or after, never between. A consent that isn't a staff connection's has none.
 /// </summary>
-internal sealed class ConsentHolds(ThirdPartyStore store, CurrentOperation current) : IAsyncDisposable, IDisposable
+internal sealed class StaffConnectionEnds(Dispatcher dispatcher, IOpenIddictAuthorizationManager authorizations)
 {
-    // Each call's holds, found by the calls its handler sends; gone with the call.
-    private static readonly ConditionalWeakTable<OperationContext, ConsentHolds> Calls = [];
-
-    private readonly Dictionary<string, ThirdPartyStore.HeldConsent> _held = new(StringComparer.Ordinal);
-    private readonly Lock _lock = new();
-    private bool _ended;
-
-    /// <summary>The consent's row as <paramref name="context"/>, or a call that sent it, holds it now; null where none does.</summary>
-    public static ConsentRow? HeldBy(OperationContext? context, string consent)
-    {
-        for (var call = context; call is not null; call = call.SentBy)
-        {
-            if (Calls.TryGetValue(call, out var holds) && holds.Kept(consent) is { } row)
-            {
-                return row;
-            }
-        }
-        return null;
-    }
+    private static readonly SystemPrincipal Matcher = new(StaffText.Matcher);
 
     /// <summary>
-    /// The consent as it's held valid until this call's end, for the call <paramref name="sender"/> sent (null for none); null
-    /// where it isn't valid, and nothing is held.
+    /// Ended, waiting for the calls holding it at most <paramref name="wait"/> (null: as long as they run); false where that
+    /// wait ran out, and nothing ended.
     /// </summary>
-    public async Task<ConsentRow?> HoldAsync(string consent, OperationContext? sender, CancellationToken ct)
+    public async Task<bool> EndAsync(object authorization, TimeSpan? wait, CancellationToken ct)
     {
-        if (Kept(consent) is { } mine)
+        if (!(await authorizations.GetPropertiesAsync(authorization, ct)).ContainsKey(ThirdParty.GrantProperty)
+            || await authorizations.GetIdAsync(authorization, ct) is not { } id)
         {
-            return mine;
+            return true;
         }
-        var underHold = false;
-        for (var above = sender; above is not null; above = above.SentBy)
+        try
         {
-            if (Calls.TryGetValue(above, out var holds))
+            await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Matcher, "a staff connection's end",
+                (unit, token) => unit.GetRequiredService<PostgresStaffConnections>().EndAsync(id, wait, token), ct);
+            return true;
+        }
+        catch (Exception e) when (wait is not null && LockWaitRanOut(e))
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Each staff connection under <paramref name="application"/> ended, as its client is forgotten.</summary>
+    public async Task EndAllAsync(object application, IOpenIddictApplicationManager applications, CancellationToken ct)
+    {
+        if (await applications.GetIdAsync(application, ct) is not { } id)
+        {
+            return;
+        }
+        await foreach (var authorization in authorizations.FindByApplicationIdAsync(id, ct))
+        {
+            await EndAsync(authorization, wait: null, ct);
+        }
+    }
+
+    private static bool LockWaitRanOut(Exception e)
+    {
+        for (var each = e; each is not null; each = each.InnerException)
+        {
+            if (each is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.LockNotAvailable })
             {
-                if (holds.Lend(consent) is { } lent)
-                {
-                    return await KeepAsync(consent, lent);
-                }
-                underHold |= holds.Holding;
+                return true;
             }
         }
-        return await store.HoldValidAsync(consent, underHold, ct) is { } held ? await KeepAsync(consent, held) : null;
+        return false;
     }
-
-    /// <summary>The consent's row as this call holds it now; null where it holds none.</summary>
-    public ConsentRow? Kept(string consent)
-    {
-        // Ended, it holds nothing: a task its call left running takes a hold of its own.
-        lock (_lock)
-        {
-            return !_ended && _held.TryGetValue(consent, out var held) ? held.Row : null;
-        }
-    }
-
-    private bool Holding
-    {
-        get
-        {
-            lock (_lock)
-            {
-                return !_ended && _held.Count > 0;
-            }
-        }
-    }
-
-    // A lease on this call's hold of the consent, taken as it's found, so it outlasts this call's end.
-    private ThirdPartyStore.HeldConsent? Lend(string consent)
-    {
-        lock (_lock)
-        {
-            return !_ended && _held.TryGetValue(consent, out var held) && held.TryLease() ? held : null;
-        }
-    }
-
-    private async Task<ConsentRow?> KeepAsync(string consent, ThirdPartyStore.HeldConsent held)
-    {
-        ConsentRow? kept = null;
-        lock (_lock)
-        {
-            if (!_ended && _held.TryAdd(consent, held))
-            {
-                if (current.Context is { } context)
-                {
-                    Calls.AddOrUpdate(context, this);
-                }
-                return held.Row;
-            }
-            if (!_ended)
-            {
-                kept = _held[consent].Row;
-            }
-        }
-        // Held twice at once by one call, or after it ended: the one taken here isn't kept.
-        await held.DisposeAsync();
-        return kept;
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        List<ThirdPartyStore.HeldConsent> held;
-        lock (_lock)
-        {
-            _ended = true;
-            held = [.. _held.Values];
-            _held.Clear();
-        }
-        foreach (var each in held)
-        {
-            await each.DisposeAsync();
-        }
-    }
-
-    // A scope ended without awaiting: the same release.
-    public void Dispose() => DisposeAsync().AsTask().GetAwaiter().GetResult();
 }

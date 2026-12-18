@@ -19,12 +19,6 @@ internal sealed record ConsentRequest(Guid Id, string Subject, string ClientId, 
 /// </summary>
 internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity, TimeProvider time, HeldConnections held)
 {
-    /// <summary>
-    /// The longest a hold of a consent waits, for an admission or its row: what it waits on may wait on what the holding call
-    /// holds elsewhere, where Postgres sees no cycle.
-    /// </summary>
-    public static readonly TimeSpan HoldWait = TimeSpan.FromSeconds(5);
-
     /// <summary>How long a consent asked for waits for its answer.</summary>
     public static readonly TimeSpan ConsentLifetime = TimeSpan.FromMinutes(10);
 
@@ -217,89 +211,22 @@ internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] 
     }
 
     /// <summary>
-    /// Revokes the authorization <paramref name="id"/> from inside a call, waiting on its row at most <see cref="HoldWait"/>, or not
-    /// at all where <paramref name="now"/>: a call holding the consent may wait on what this call holds, where Postgres sees no
-    /// cycle. True where it was revoked here, false where it wasn't valid; null where a call in flight holds it, nothing revoked.
-    /// </summary>
-    public async Task<bool?> RevokeWithinAsync(string id, bool now, CancellationToken ct)
-    {
-        await using var connection = await identity.OpenConnectionAsync(ct);
-        await using var transaction = await connection.BeginTransactionAsync(ct);
-        await using (var bounded = new NpgsqlCommand($"set local lock_timeout = '{(now ? 1 : (int)HoldWait.TotalMilliseconds)}ms'", connection, transaction))
-        {
-            await bounded.ExecuteNonQueryAsync(ct);
-        }
-        await using var revoke = new NpgsqlCommand("""
-            update identity."OpenIddictAuthorizations" set "Status" = 'revoked', "ConcurrencyToken" = $2 where "Id" = $1 and "Status" = 'valid'
-            """, connection, transaction);
-        revoke.Parameters.Add(new() { Value = id });
-        revoke.Parameters.Add(new() { Value = Guid.NewGuid().ToString() });
-        try
-        {
-            var revoked = await revoke.ExecuteNonQueryAsync(ct) > 0;
-            await transaction.CommitAsync(ct);
-            return revoked;
-        }
-        catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.LockNotAvailable)
-        {
-            return null;
-        }
-    }
-
-    /// <summary>
     /// The authorization <paramref name="id"/> as its row stands, valid; null where it isn't. Read from its row: never OpenIddict's
     /// entity cache, which another replica's revocation doesn't reach.
     /// </summary>
     public async Task<ConsentRow?> ConsentAsync(string id, CancellationToken ct)
     {
         await using var connection = await identity.OpenConnectionAsync(ct);
-        return await ConsentAsync(connection, null, id, hold: false, ct);
+        return await ConsentAsync(connection, id, ct);
     }
 
-    /// <summary>
-    /// The authorization <paramref name="id"/>, held valid until the returned hold's last lease ends: a share lock on its row, in a
-    /// transaction of the store's own, so a revocation of it commits before this reads it or waits for the hold's end. What it
-    /// is is read on the very connection that holds it, so a holder never asks the pool for another. Null where it isn't valid
-    /// now, and nothing is held. Its admission, and its lock, are each waited for at most <see cref="HoldWait"/>; its admission
-    /// not at all where <paramref name="underHold"/> (a call sending it holds one).
-    /// </summary>
-    public async Task<HeldConsent?> HoldValidAsync(string id, bool underHold, CancellationToken ct)
+    private static async Task<ConsentRow?> ConsentAsync(NpgsqlConnection connection, string id, CancellationToken ct)
     {
-        // The hold keeps one connection, and takes no other.
-        var admission = underHold ? held.AdmitNow() : await held.AdmitWithinAsync(HoldWait, ct);
-        NpgsqlConnection? connection = null;
-        NpgsqlTransaction? transaction = null;
-        try
-        {
-            connection = await identity.OpenConnectionAsync(ct);
-            transaction = await connection.BeginTransactionAsync(ct);
-            // A revocation holding the consent's row may itself wait on what the holder holds on another connection, where
-            // Postgres sees no cycle: the holder gives up first.
-            await using (var bounded = new NpgsqlCommand($"set local lock_timeout = '{(int)HoldWait.TotalMilliseconds}ms'", connection, transaction))
-            {
-                await bounded.ExecuteNonQueryAsync(ct);
-            }
-            if (await ConsentAsync(connection, transaction, id, hold: true, ct) is { } row)
-            {
-                return new HeldConsent(row, connection, transaction, admission);
-            }
-        }
-        catch
-        {
-            await ReleaseAsync(connection, transaction, admission);
-            throw;
-        }
-        await ReleaseAsync(connection, transaction, admission);
-        return null;
-    }
-
-    private static async Task<ConsentRow?> ConsentAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string id, bool hold, CancellationToken ct)
-    {
-        await using var read = new NpgsqlCommand($"""
+        await using var read = new NpgsqlCommand("""
             select a."Subject", c."ClientId", a."Properties" from identity."OpenIddictAuthorizations" a
               left join identity."OpenIddictApplications" c on c."Id" = a."ApplicationId"
-              where a."Id" = $1 and a."Status" = 'valid'{(hold ? " for share of a" : "")}
-            """, connection, transaction);
+              where a."Id" = $1 and a."Status" = 'valid'
+            """, connection);
         read.Parameters.Add(new() { Value = id });
         await using var reader = await read.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct))
@@ -309,64 +236,6 @@ internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] 
         var properties = reader.IsDBNull(2) ? null : JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(reader.GetString(2));
         return new(reader.IsDBNull(0) ? null : reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1),
             properties?.ToImmutableDictionary(StringComparer.Ordinal) ?? ImmutableDictionary<string, JsonElement>.Empty);
-    }
-
-    // Its transaction read only: ended, nothing to commit.
-    private static async Task ReleaseAsync(NpgsqlConnection? connection, NpgsqlTransaction? transaction, IAsyncDisposable admitted)
-    {
-        try
-        {
-            if (transaction is not null)
-            {
-                await transaction.DisposeAsync();
-            }
-            if (connection is not null)
-            {
-                await connection.DisposeAsync();
-            }
-        }
-        finally
-        {
-            await admitted.DisposeAsync();
-        }
-    }
-
-    /// <summary>
-    /// A consent held valid (<see cref="HoldValidAsync"/>), as it was read under its hold, until its last lease ends: its taker's,
-    /// and each a call it sent took with <see cref="TryLease"/>. Each lease is ended once, by disposing it.
-    /// </summary>
-    internal sealed class HeldConsent(ConsentRow row, NpgsqlConnection connection, NpgsqlTransaction transaction, IAsyncDisposable admitted) : IAsyncDisposable
-    {
-        private readonly Lock _lock = new();
-        private int _leases = 1;
-
-        public ConsentRow Row { get; } = row;
-
-        /// <summary>Another lease, while any is still out; false once the hold has ended.</summary>
-        public bool TryLease()
-        {
-            lock (_lock)
-            {
-                if (_leases == 0)
-                {
-                    return false;
-                }
-                _leases++;
-                return true;
-            }
-        }
-
-        public ValueTask DisposeAsync()
-        {
-            lock (_lock)
-            {
-                if (_leases == 0 || --_leases > 0)
-                {
-                    return ValueTask.CompletedTask;
-                }
-            }
-            return new(ReleaseAsync(connection, transaction, admitted));
-        }
     }
 
     /// <summary>

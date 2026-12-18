@@ -41,7 +41,7 @@ internal sealed class EndSignInWithRefreshToken(Accounts accounts) : IOpenIddict
 /// Revoking a refresh token ends its session: its authorization and every token under it, a successor a refresh issued at
 /// the same moment included, so a web's sign-out is one revocation.
 /// </summary>
-internal sealed class RevokeSessionWithRefreshToken(IOpenIddictAuthorizationManager authorizations, IOpenIddictTokenManager tokens)
+internal sealed class RevokeSessionWithRefreshToken(IOpenIddictAuthorizationManager authorizations, IOpenIddictTokenManager tokens, IServiceProvider services)
     : IOpenIddictServerHandler<OpenIddictServerEvents.HandleRevocationRequestContext>
 {
     public static OpenIddictServerHandlerDescriptor Descriptor { get; } = OpenIddictServerHandlerDescriptor
@@ -60,6 +60,10 @@ internal sealed class RevokeSessionWithRefreshToken(IOpenIddictAuthorizationMana
             || await authorizations.FindByIdAsync(id, context.CancellationToken) is not { } authorization)
         {
             return;
+        }
+        if (services.GetService<StaffConnectionEnds>() is { } ends)
+        {
+            await ends.EndAsync(authorization, wait: null, context.CancellationToken);
         }
         await authorizations.TryRevokeAsync(authorization, context.CancellationToken);
         await tokens.RevokeByAuthorizationIdAsync(id, context.CancellationToken);

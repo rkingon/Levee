@@ -106,7 +106,7 @@ internal sealed class PostgresStaff(DbContext db, CurrentOperation current, Staf
 }
 
 /// <summary>Levee's staff unit's match of a signing-in person and its check of a staff token's grant.</summary>
-internal sealed class PostgresStaffStore(DbContext db, IAmbientTransaction ambient, CurrentOperation current) : IStaffStore
+internal sealed class PostgresStaffStore(DbContext db, IAmbientTransaction ambient) : IStaffStore
 {
     private string Schema => db.LeveeSchemaName();
 
@@ -117,10 +117,7 @@ internal sealed class PostgresStaffStore(DbContext db, IAmbientTransaction ambie
     public Task<bool> LiveAsync(Guid id, string subject, CancellationToken ct) =>
         db.Database.SqlQuery<bool>(FormattableStringFactory.Create($"select {Schema}.levee_staff_live({{0}}, {{1}}) as \"Value\"", id, subject)).SingleAsync(ct);
 
-    public Task<bool> HoldAsync(Guid id, string subject, CancellationToken ct) =>
-        StaffLocks.SentAsync(ambient, current, () => HeldAsync(id, subject, ct), ct);
-
-    private async Task<bool> HeldAsync(Guid id, string subject, CancellationToken ct)
+    public async Task<bool> HoldAsync(Guid id, string subject, CancellationToken ct)
     {
         var (connection, transaction) = ambient.Current ?? throw new InvalidOperationException("A staff grant is held inside the call that spends under it.");
         await using var hold = connection.CreateCommand();
@@ -141,7 +138,7 @@ internal sealed class PostgresStaffStore(DbContext db, IAmbientTransaction ambie
 /// Levee's staff unit's approvals of destructive calls: asked for, listed and approved in a platform unit of its own as the system
 /// subject that matches staff; spent through the approved call's own transaction, as its caller.
 /// </summary>
-internal sealed class PostgresStaffApprovals(DbContext db, IAmbientTransaction ambient, CurrentOperation current) : IStaffApprovals
+internal sealed class PostgresStaffApprovals(DbContext db, IAmbientTransaction ambient) : IStaffApprovals
 {
     private string Schema => db.LeveeSchemaName();
 
@@ -150,7 +147,7 @@ internal sealed class PostgresStaffApprovals(DbContext db, IAmbientTransaction a
 
     public Task<Guid?> AskAsync(StaffApproval asked, CancellationToken ct) =>
         db.Database.SqlQuery<Guid?>(FormattableStringFactory.Create(
-            $"select {Schema}.levee_staff_approval_ask({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}, {{8}}::jsonb) as \"Value\"",
+            $"select {Schema}.levee_staff_approval_keep({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}, {{8}}::jsonb) as \"Value\"",
             asked.Id, asked.Subject, (object?)asked.Client ?? DBNull.Value, (object?)asked.Consent ?? DBNull.Value, (object?)asked.Grant ?? DBNull.Value,
             asked.Operation, asked.Scope, asked.Hash, asked.Input)).SingleAsync(ct);
 
@@ -163,14 +160,12 @@ internal sealed class PostgresStaffApprovals(DbContext db, IAmbientTransaction a
     public Task<bool> ApproveAsync(Guid id, string subject, CancellationToken ct) =>
         db.Database.SqlQuery<bool>(FormattableStringFactory.Create($"select {Schema}.levee_staff_approval_approve({{0}}, {{1}}) as \"Value\"", id, subject)).SingleAsync(ct);
 
-    public Task<bool> SpendAsync(StaffApproval call, CancellationToken ct) => StaffLocks.SentAsync(ambient, current, () => SpentAsync(call, ct), ct);
-
-    private async Task<bool> SpentAsync(StaffApproval call, CancellationToken ct)
+    public async Task<bool> SpendAsync(StaffApproval call, CancellationToken ct)
     {
         var (connection, transaction) = ambient.Current ?? throw new InvalidOperationException("An approval is spent inside the call it approves.");
         await using var spend = connection.CreateCommand();
         spend.Transaction = transaction;
-        spend.CommandText = $"select {Schema}.levee_staff_approval_spend($1, $2, $3, $4, $5, $6, $7, $8::jsonb)";
+        spend.CommandText = $"select {Schema}.levee_staff_approval_take($1, $2, $3, $4, $5, $6, $7, $8::jsonb)";
         foreach (var (value, type) in new (object?, System.Data.DbType)[]
         {
             (call.Subject, System.Data.DbType.String), (call.Client, System.Data.DbType.String), (call.Consent, System.Data.DbType.String),
@@ -201,41 +196,76 @@ internal sealed class PostgresStaffApprovals(DbContext db, IAmbientTransaction a
 }
 
 /// <summary>
-/// The locks staff standing is held by, as a call sent from inside another takes them: never waiting. Its sender, which may hold
-/// what it would wait on (a grant it revoked), waits on it in-process, where Postgres sees no cycle; refused as contention instead.
+/// A staff connection's row (<see cref="IdentityModuleSchema.ConnectionTable"/>), in the transaction of the unit asking: kept as
+/// its consent is made, held by a call spending under it, and ended before its consent is revoked.
+/// </summary>
+internal sealed class PostgresStaffConnections(DbContext db)
+{
+    private string Schema => db.LeveeSchemaName();
+
+    /// <summary>The connection as its consent was granted, by Levee's staff unit.</summary>
+    public Task KeepAsync(string consent, string subject, string client, Guid grant, string resource, DateTimeOffset signedIn, DateTimeOffset deadline,
+        TimeSpan duration, bool refreshes, CancellationToken ct) =>
+        db.Database.ExecuteSqlAsync(FormattableStringFactory.Create(
+            $"select {Schema}.levee_staff_connection_keep({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}, {{8}})",
+            consent, subject, client, grant, resource, signedIn.ToUniversalTime(), deadline.ToUniversalTime(), (long)duration.TotalSeconds, refreshes), ct);
+
+    /// <summary>
+    /// <paramref name="subject"/>'s connection <paramref name="consent"/>, and its grant, held for share to the transaction's end:
+    /// what it was granted, its client, grant and resource; null where it or its grant has ended, and nothing held.
+    /// </summary>
+    public async Task<HeldConnection?> HoldAsync(string consent, string subject, CancellationToken ct) =>
+        (await db.Database.SqlQuery<HeldConnection>(FormattableStringFactory.Create(
+            $"select client as \"Client\", grant_id as \"Grant\", resource as \"Resource\", signed_in as \"SignedIn\", deadline as \"Deadline\", "
+            + $"duration_seconds as \"DurationSeconds\", refreshes as \"Refreshes\" from {Schema}.levee_staff_connection_hold({{0}}, {{1}})", consent, subject))
+            .ToListAsync(ct)).SingleOrDefault();
+
+    /// <summary>Whether <paramref name="subject"/>'s connection <paramref name="consent"/> under <paramref name="grant"/> still stands, as its tokens are used.</summary>
+    public Task<bool> LiveAsync(string consent, string subject, Guid grant, CancellationToken ct) =>
+        db.Database.SqlQuery<bool>(FormattableStringFactory.Create($"select {Schema}.levee_staff_connection_live({{0}}, {{1}}, {{2}}) as \"Value\"", consent, subject, grant))
+            .SingleAsync(ct);
+
+    /// <summary>
+    /// Ended by Levee's staff unit, waiting for each call holding it at most <paramref name="wait"/> (null: until it ends); true
+    /// where this ended it. A wait run out throws, as Postgres's lock timeout, the unit to roll back.
+    /// </summary>
+    public async Task<bool> EndAsync(string consent, TimeSpan? wait, CancellationToken ct)
+    {
+        if (wait is { } most)
+        {
+            // The least Postgres takes is a millisecond: 0 would wait forever.
+            await db.Database.ExecuteSqlAsync(FormattableStringFactory.Create("select set_config('lock_timeout', {0}, true)",
+                $"{Math.Max(1, (int)most.TotalMilliseconds)}ms"), ct);
+        }
+        return await db.Database.SqlQuery<bool>(FormattableStringFactory.Create($"select {Schema}.levee_staff_connection_end({{0}}) as \"Value\"", consent)).SingleAsync(ct);
+    }
+}
+
+/// <summary>A staff connection as a call holds it: what its consent was granted.</summary>
+internal sealed class HeldConnection
+{
+    public string Client { get; init; } = "";
+    public Guid Grant { get; init; }
+    public string Resource { get; init; } = "";
+    public DateTimeOffset SignedIn { get; init; }
+    public DateTimeOffset Deadline { get; init; }
+    public long DurationSeconds { get; init; }
+    public bool Refreshes { get; init; }
+}
+
+/// <summary>
+/// The waits of a unit Levee's staff unit opens from inside a call: at most 5 seconds each, as a call's sent from inside another
+/// are, since the call it's opened from waits on it in-process, where Postgres sees no cycle.
 /// </summary>
 internal static class StaffLocks
 {
-    public static Task<T> SentAsync<T>(IAmbientTransaction ambient, CurrentOperation current, Func<Task<T>> run, CancellationToken ct) =>
-        current.Context?.SentBy is null ? run() : NoWaitAsync(ambient, run, ct);
-
-    /// <summary>What <paramref name="run"/> locks, in the ambient transaction, taken without waiting; its own lock wait kept for the rest.</summary>
-    public static async Task<T> NoWaitAsync<T>(IAmbientTransaction ambient, Func<Task<T>> run, CancellationToken ct)
+    public static async Task BoundAsync(IAmbientTransaction ambient, CancellationToken ct)
     {
-        var (connection, transaction) = ambient.Current ?? throw new InvalidOperationException("Staff standing is held inside a unit of work.");
-        string wait;
-        await using (var read = connection.CreateCommand())
-        {
-            read.Transaction = transaction;
-            read.CommandText = "select current_setting('lock_timeout')";
-            wait = (string)(await read.ExecuteScalarAsync(ct))!;
-        }
-        // The least Postgres takes: 0 would wait forever.
-        await SetAsync("1ms");
-        var value = await run();
-        await SetAsync(wait);
-        return value;
-
-        async Task SetAsync(string to)
-        {
-            await using var set = connection.CreateCommand();
-            set.Transaction = transaction;
-            set.CommandText = "select set_config('lock_timeout', $1, true)";
-            var parameter = set.CreateParameter();
-            parameter.Value = to;
-            set.Parameters.Add(parameter);
-            await set.ExecuteNonQueryAsync(ct);
-        }
+        var (connection, transaction) = ambient.Current ?? throw new InvalidOperationException("A staff unit's waits are bounded inside it.");
+        await using var bound = connection.CreateCommand();
+        bound.Transaction = transaction;
+        bound.CommandText = "set local lock_timeout = '5s'";
+        await bound.ExecuteNonQueryAsync(ct);
     }
 }
 
