@@ -25,7 +25,9 @@ internal static class CredentialMappings
         var evaluation = evidence.Evaluations().LastOrDefault(e => ReferenceEquals(e.Endpoint, endpoint));
         var feature = http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult;
         var result = feature is not null && ReferenceEquals(feature.Principal, http.User) ? feature : null;
-        return evidence.Select(new EvidenceInvocation(endpoint, evaluation, result, LeveeEvidence.Execution(http)), () => new Selecting(http, evidence).Make(evaluation, result));
+        // The user too: one set after a selection is another selection's.
+        return evidence.Select(new EvidenceInvocation(endpoint, evaluation, result, LeveeEvidence.Execution(http), feature, http.User),
+            () => new Selecting(http, evidence).Make(evaluation, result));
     }
 
     /// <summary>
@@ -86,11 +88,12 @@ internal static class CredentialMappings
     public static ValueTask<Principal?> MapAsync(HttpContext http, EvidenceSelection selection, Func<HttpContext, ValueTask<Principal?>> mapper)
     {
         var user = selection.User();
-        // A credential of Levee's reaches the mapping as its scheme answered it, its properties (an expiry, its token) a fresh copy.
+        // A credential of Levee's reaches the mapping as its scheme answered it, its properties (an expiry, its token, OpenIddict's
+        // token principal) a fresh copy.
         var authenticated = new Authenticated(user, selection.Outcome switch
         {
             SelectionOutcome.Proven or SelectionOutcome.App when selection.Capture is { } capture =>
-                AuthenticateResult.Success(new AuthenticationTicket(user, new AuthenticationProperties(capture.Items()), capture.Scheme)),
+                AuthenticateResult.Success(new AuthenticationTicket(user, new AuthenticationProperties(capture.Items(), capture.Parameters()), capture.Scheme)),
             SelectionOutcome.App => selection.AppResult as AuthenticateResult,
             _ => null,
         });
@@ -118,14 +121,17 @@ internal static class CredentialMappings
     private sealed class Selecting(HttpContext http, RequestEvidence evidence)
     {
         /// <summary>
-        /// The selection, never the anonymous caller where the request's user is one Levee's scheme answered: a user set in the
-        /// place of what the endpoint evaluated is no one, whatever the evaluation answered.
+        /// The selection, never the anonymous caller where the request's user is one Levee's scheme answered, or its result
+        /// bears anything of Levee's: what's set in the place of what the endpoint evaluated is no one, whatever it answered.
         /// </summary>
         public EvidenceSelection Make(EvidenceEvaluation? evaluation, AuthenticateResult? result)
         {
             var chosen = Choose(evaluation, result);
-            return chosen.Outcome == SelectionOutcome.None && AnsweredByLevee(http.User) ? EvidenceSelection.NoOne(NotItsOwn) : chosen;
+            return chosen.Outcome == SelectionOutcome.None && (AnsweredByLevee(http.User) || Published() is { } published && Markers(published))
+                ? EvidenceSelection.NoOne(NotItsOwn) : chosen;
         }
+
+        private AuthenticateResult? Published() => http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult;
 
         private EvidenceSelection Choose(EvidenceEvaluation? evaluation, AuthenticateResult? result)
         {
@@ -158,7 +164,8 @@ internal static class CredentialMappings
             // A policy naming no scheme authenticates nothing: what it returns is the request's default authentication, or a
             // user made of the request's user, whose provenance is the default's. Under an evaluator of the app's, which may
             // have done anything with it, that's no one's where the default is Levee's.
-            if (evaluation is { Known: false } && DefaultInvolvesLevee())
+            if (evaluation is { Known: false } custom
+                && (DefaultInvolvesLevee() || custom.Participants().Any(p => Provenance(p).Kind is not (Kind.App or Kind.None or Kind.AppRefused))))
             {
                 return EvidenceSelection.NoOne(NotSeen);
             }
@@ -270,7 +277,7 @@ internal static class CredentialMappings
             switch (attempt.State)
             {
                 case AttemptState.Failed:
-                    return within.Count > 0 || Levees(attempt.Requested) ? (Kind.Refused, null) : (Kind.AppRefused, null);
+                    return within.Count > 0 || Levees(attempt.Resolved) ? (Kind.Refused, null) : (Kind.AppRefused, null);
                 case AttemptState.NoResult:
                     return within.Count > 0 ? (Kind.Lost, null) : (Kind.None, null);
             }
@@ -280,7 +287,7 @@ internal static class CredentialMappings
             {
                 return (Kind.Levee, capture);
             }
-            return within.Count > 0 || Levees(attempt.Requested) || Levees(attempt.TicketScheme) || Markers(answer)
+            return within.Count > 0 || Levees(attempt.Resolved) || Levees(attempt.TicketScheme) || Markers(answer)
                 ? (Kind.Unprovable, null)
                 : (Kind.App, null);
         }

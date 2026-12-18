@@ -10,9 +10,10 @@ Built: a Levee decision reads only evidence — the answer one of Levee's own sc
 validation and cookies, the session `Levee.Identity.Session` names, the external ticket, the end-session hint as the
 provider accepted it, Development's sign-in, an API key), taken at its handler before the Host's authentication service,
 claims transformation or decorators see it, claims and properties together, bound to the very result it became. An entry
-point (`/ops`, `MapLeveeApi`, a stream, MCP and its resource gate, a Host's consent) maps the credential its endpoint's
-authentication actually used, read from what Levee observed of that request: the default authentication, or the
-evaluation of the endpoint's own policy by ASP.NET Core's evaluator. The app's mapping is handed a view of the request
+point (`/ops`, `MapLeveeApi`, a stream, MCP and its resource gate) maps the credential its endpoint's authentication
+actually used, read from what Levee observed of that request: the default authentication, or the evaluation of the
+endpoint's own policy by ASP.NET Core's evaluator. A Host's consent reads the session the one scheme its route names
+answered, whatever a group's or fallback policy merges beside it. The app's mapping is handed a view of the request
 whose user is that credential's claims alone, and what it makes is held to that credential: its subject, and every limit
 its kind carries (a client's scope and words, a delegate's client, a parent's, a staff delegate's connection).
 
@@ -26,8 +27,8 @@ What that means for a Host's own pipeline, which stays the app's code:
   selects — is no one, answered 401, never the anonymous caller or the claims it carries. A Levee credential refused anywhere in
   the endpoint's authentication refuses, beside any success.
 - **An authentication service or policy evaluator of the Host's own** is watched where it's registered before Levee's;
-  one registered after refuses the Host's start, since what decided a request's credential would then be unseen. So does
-  an antiforgery data provider, which would replace the binding of the provider's forms.
+  one registered after refuses the Host's start, since what decided a request's credential would then be unseen. Where
+  Levee.Identity is composed, so does an antiforgery data provider, which would replace the binding of its forms.
 - **The provider's pages** act for the cookie the browser presented, its ticket copied as its handler read it, whatever a
   validation event of the Host's makes of it, and their forms (a consent's answer too, and a Host's consent read by
   `Levee.Identity.Session`) are bound to that sign-in: one rendered for another sign-in is refused.

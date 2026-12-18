@@ -383,7 +383,8 @@ internal class CapturedHandler<THandler>(IServiceProvider services) : IAuthentic
             : token is not null ? evidence.Pended<ValidatedCredential>(token)
             : null;
         return new EvidenceCapture(http, scheme, kind, principal, items, properties, token,
-            kind is EvidenceKind.Credential or EvidenceKind.Session ? validated ?? ValidatedCredential.Of(scheme, principal) : null, http.GetEndpoint());
+            kind is EvidenceKind.Credential or EvidenceKind.Session ? validated ?? ValidatedCredential.Of(scheme, principal) : null, http.GetEndpoint(),
+            properties.Parameters.Where(p => p.Key != LeveeEvidence.Validated).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal));
     }
 }
 

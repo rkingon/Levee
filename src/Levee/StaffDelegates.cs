@@ -253,10 +253,13 @@ internal static class CredentialCeiling
             && (kind != Caller.Client || made is not IHeldPrincipal held || Same(held.Holder, claims, LeveeClaims.Holder))
             && (kind != Caller.Client || made is IHeldPrincipal || !claims.HasClaim(c => c.Type == LeveeClaims.Holder))
             && (!limits.Words || ((IAccessLimitedPrincipal)made).Access is { Count: > 0 } words && words.All(granted.Contains))
-            // A sign-in the credential names none of is no record's either: a mapping supplies no session of its own.
+            // A mapping supplies no sign-in of its own, and a record taking one (a `string SessionId`) is made only of a credential naming one.
             && (type.GetProperty("SessionId") is not { } session || session.PropertyType != typeof(string)
-                || string.Equals((string?)session.GetValue(made), credential.Session, StringComparison.Ordinal));
+                || (credential.Session is not null || Nullability.Create(session).ReadState != System.Reflection.NullabilityState.NotNull)
+                && string.Equals((string?)session.GetValue(made), credential.Session, StringComparison.Ordinal));
     }
+
+    private static System.Reflection.NullabilityInfoContext Nullability => new();
 
     private static (bool Scope, bool Parent, bool Client, bool Words) Limits(Caller kind) => kind switch
     {

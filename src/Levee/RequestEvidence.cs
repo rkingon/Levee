@@ -33,10 +33,24 @@ internal sealed class EvidenceCapture
 
     private readonly ClaimsPrincipal _claims;
     private readonly Dictionary<string, string?> _items;
+    private readonly Dictionary<string, object?> _parameters = new(StringComparer.Ordinal);
 
     public EvidenceCapture(object owner, string scheme, EvidenceKind kind, ClaimsPrincipal claims, IDictionary<string, string?> items, object binding, string? token,
-        ValidatedCredential? credential, object? endpoint)
+        ValidatedCredential? credential, object? endpoint, IDictionary<string, object?>? parameters = null)
     {
+        // What a handler keeps beside its items that a mapping read before (OpenIddict's token principal): a principal copied,
+        // a value as it is, anything else not kept.
+        foreach (var (key, value) in parameters ?? new Dictionary<string, object?>())
+        {
+            if (value is ClaimsPrincipal principal)
+            {
+                _parameters[key] = Copy(principal);
+            }
+            else if (value is null or string || value.GetType().IsValueType)
+            {
+                _parameters[key] = value;
+            }
+        }
         Owner = owner;
         Scheme = scheme;
         Kind = kind;
@@ -77,6 +91,9 @@ internal sealed class EvidenceCapture
     public ClaimsPrincipal Claims() => Copy(_claims);
 
     public Dictionary<string, string?> Items() => new(_items, StringComparer.Ordinal);
+
+    public Dictionary<string, object?> Parameters() =>
+        _parameters.ToDictionary(p => p.Key, p => p.Value is ClaimsPrincipal principal ? Copy(principal) : p.Value, StringComparer.Ordinal);
 
     public string? Item(string key) => _items.TryGetValue(key, out var value) ? value : null;
 
@@ -565,22 +582,32 @@ internal sealed record EvidenceScheme(string Scheme, EvidenceKind? Kind);
 /// One endpoint's invocation, by the very objects that identify it (the endpoint, its policy's evaluation, the result its
 /// request holds, the run of its pipeline): one key whichever package asks, so the gate and dispatch read one selection.
 /// </summary>
-internal sealed class EvidenceInvocation(object? endpoint, object? evaluation, object? result, (object? ReExecuted, object? Handled) run) : IEquatable<EvidenceInvocation>
+internal sealed class EvidenceInvocation(object? endpoint, object? evaluation, object? result, (object? ReExecuted, object? Handled) run, object? published = null,
+    object? user = null) : IEquatable<EvidenceInvocation>
 {
     private readonly object? _endpoint = endpoint;
     private readonly object? _evaluation = evaluation;
     private readonly object? _result = result;
     private readonly (object? ReExecuted, object? Handled) _run = run;
+    private readonly object? _published = published;
+    private readonly object? _user = user;
 
     public bool Equals(EvidenceInvocation? other) =>
         other is not null && ReferenceEquals(_endpoint, other._endpoint) && ReferenceEquals(_evaluation, other._evaluation) && ReferenceEquals(_result, other._result)
-        && ReferenceEquals(_run.ReExecuted, other._run.ReExecuted) && ReferenceEquals(_run.Handled, other._run.Handled);
+        && ReferenceEquals(_run.ReExecuted, other._run.ReExecuted) && ReferenceEquals(_run.Handled, other._run.Handled)
+        && ReferenceEquals(_published, other._published) && ReferenceEquals(_user, other._user);
 
     public override bool Equals(object? obj) => Equals(obj as EvidenceInvocation);
 
-    public override int GetHashCode() => HashCode.Combine(Hash(_endpoint), Hash(_evaluation), Hash(_result), Hash(_run.ReExecuted), Hash(_run.Handled));
+    public override int GetHashCode() => HashCode.Combine(Hash(_endpoint), Hash(_evaluation), Hash(_result), Hash(_run.ReExecuted), Hash(_run.Handled), Hash(_published), Hash(_user));
 
     private static int Hash(object? o) => o is null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o);
+}
+
+/// <summary>A consent's form or begin, as its endpoint's metadata marks it: its form bound to the session it reads.</summary>
+internal sealed class ConsentRouteMetadata
+{
+    public static ConsentRouteMetadata Instance { get; } = new();
 }
 
 /// <summary>A route's session, read by the one scheme it names: one key whichever package asks.</summary>

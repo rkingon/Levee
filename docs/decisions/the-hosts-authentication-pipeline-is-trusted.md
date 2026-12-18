@@ -30,8 +30,8 @@ the results it copies, builds or puts in the request's place are still the app's
   forms are bound to that sign-in. An external callback reads the provider's ticket the same way, and a sign-out the
   `id_token_hint` as the provider accepted it.
 - **Staff:** claims alone never make staff, nor a staff delegate.
-- **What Levee can't see:** an authentication service, policy evaluator or antiforgery data provider registered after
-  Levee's refuses the Host's start.
+- **What Levee can't see:** an authentication service or policy evaluator registered after Levee's refuses the Host's
+  start, and where Levee.Identity is composed, an antiforgery data provider.
 
 **Assumed**, and the app's to hold:
 

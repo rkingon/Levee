@@ -290,7 +290,7 @@ and a tenant's providers and what their first sign-in makes ([below](#a-first-si
   OpenIddict validated it, the app's mapping handed a view of the request whose user is that token's claims alone, and
   what it makes held to the token's subject and limits. A result Levee didn't see answered (one the Host copies or builds,
   a user it sets in the token's place, a policy merging it with another scheme's success) maps no one, and an
-  authentication service, policy evaluator or antiforgery data provider the Host registers after Levee's refuses its start
+  authentication service, policy evaluator or (beside Levee.Identity) antiforgery data provider the Host registers after Levee's refuses its start
   ([the decision](decisions/levee-reads-what-its-own-schemes-answered.md)).
 - **The token's claims:** Levee's vocabulary, set by its endpoints alone (`LeveeClaims`): `sub`, who it was issued to,
   and `levee_caller`, which kind: `person`, `staff`, `client` (with `levee_scope`, the scope key it was registered for, mode

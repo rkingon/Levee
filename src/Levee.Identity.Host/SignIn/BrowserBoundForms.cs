@@ -40,8 +40,11 @@ internal sealed class BrowserBoundForms(LeveeIdentityOptions options, IAntiforge
     {
         if (!IdentityEndpoints.Pages(context.Request.Path, options))
         {
-            // A consent's route reads its session before its form renders or its begin is admitted.
-            return LeveeEvidence.Existing(context)?.NamedSession() is { } named && named.Claims() is var claims
+            // A consent's session, as its route read it or, for a token minted before the route ran (after its form's policy
+            // authenticated it), as that policy did.
+            var evidence = LeveeEvidence.Existing(context);
+            return context.GetEndpoint()?.Metadata.GetMetadata<ConsentRouteMetadata>() is not null
+                && (evidence?.NamedSession() ?? evidence?.Captures().LastOrDefault(c => c.Kind == EvidenceKind.Session)) is { } named && named.Claims() is var claims
                 && claims.FindFirst(LeveeClaims.Subject)?.Value is { Length: > 0 } person
                 ? Of(person, claims.FindFirst(LeveeClaims.SessionId)?.Value)
                 : null;

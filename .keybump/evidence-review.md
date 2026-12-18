@@ -3,27 +3,30 @@ bump: patch
 ---
 
 ## Upgrading
-- **An antiforgery data provider of the Host's registered after Levee's refuses the start:** it would replace the binding of
-  the provider's forms to the sign-in they were rendered for. Register it above `AddLeveeHost(...)`, where Levee keeps its
-  data beside the Host's own.
-- **Under a policy evaluator of the Host's, an endpoint that authenticates by Levee's default maps no one**, as one whose
-  policy names a Levee scheme already did, though the evaluator hands back the default's own result: leave policy
-  evaluation to ASP.NET Core's.
+- **Beside Levee.Identity, an antiforgery data provider of the Host's registered after Levee's refuses the start:** it
+  would replace the binding of the provider's forms to the sign-in they were rendered for. Register it above
+  `AddLeveeHost(...)`, where Levee keeps its data beside the Host's own.
+- **Under a policy evaluator of the Host's, an endpoint whose policy names no scheme maps no one where the default is
+  Levee's or the evaluator itself asked one of Levee's schemes**, as one whose policy names a Levee scheme already did,
+  though the evaluator hands back the default's own result: leave policy evaluation to ASP.NET Core's.
 - **A Host consent read by `Levee.Identity.Session` binds its form to that sign-in:** while 0.18.0 and 0.18.1 Hosts serve
   side by side, a consent form rendered by one and posted to the other is refused as expired and asks again.
 
 ## Levee.AspNetCore
 - **A Levee scheme's answer is the one its own handler gave:** a result for one of Levee's schemes that another of them
   answered (an authentication service of the Host's asked for one, answering with another's) maps no one.
-- **A user one of Levee's schemes answered, set where the endpoint's policy authenticated no one, maps no one**, never the
-  anonymous caller.
+- **A user one of Levee's schemes answered, or a result bearing anything of Levee's, set where the endpoint's policy
+  authenticated no one, maps no one**, never the anonymous caller; a call for the default as it was, answered with another
+  scheme's answer, is no app's own.
 - **A Levee refusal in an endpoint's policy stands** whatever policy the Host evaluates for the same endpoint after it.
-- **A mapping reads the credential's properties as its scheme answered them** (its expiry, its token), as 0.18.0's did.
+- **A mapping reads the credential's properties as its scheme answered them** (its expiry, its token, OpenIddict's token
+  principal), as 0.18.0's did.
 
 ## Levee
-- **A mapping supplies no sign-in of its own:** a record taking a `SessionId` holds only the one its credential names, none
-  where it names none.
+- **A mapping supplies no sign-in of its own:** a record taking a `string SessionId` holds only the one its credential
+  names, and is made only of a credential naming one, as the generated mapping makes it; one whose `SessionId` is optional
+  holds none where the credential names none.
 
 ## Levee.Identity.Host
-- **A Host consent's form is bound to the sign-in its session read**, as the provider's pages' are: one rendered before the
-  same person signed in again is refused as expired.
+- **A Host consent's form is bound to the sign-in its session read**, as the provider's pages' are, a token the Host mints
+  before the route runs included: one rendered before the same person signed in again is refused as expired.
