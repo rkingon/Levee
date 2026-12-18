@@ -59,7 +59,11 @@ public sealed partial class ReleaseUpgradeTests
                 await File.ReadAllTextAsync(Path.Combine(printed, "grants.sql"), Ct));
         await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
 
-        Assert.Empty(await StartProblemsAsync(AppOf(owner)));
+        var app = AppOf(owner);
+        Assert.Empty(await StartProblemsAsync(app));
+        using var host = LeadsHost(app, null);
+        await host.StartAsync(Ct);
+        await host.StopAsync(Ct);
     }
 
     /// <summary>
