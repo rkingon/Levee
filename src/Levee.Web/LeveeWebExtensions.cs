@@ -9,6 +9,8 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
+using Microsoft.Net.Http.Headers;
 
 namespace Levee.Web;
 
@@ -87,10 +89,15 @@ public static class LeveeWebApplicationExtensions
                 {
                     await next(http);
                 }
-                // A fragment that failed as it rendered (OrFail) is answered as an endpoint's failure would be, nothing it wrote kept.
+                // A fragment that failed as it rendered (OrFail) is answered as an endpoint's failure would be, never stored: nothing
+                // it wrote kept but its cookies, as an endpoint's failure keeps them, since one set before the render failed (a
+                // guest's reservation, a session's renewal) is what the browser's next request goes on with.
                 catch (FragmentFailedException failed) when (!http.Response.HasStarted)
                 {
+                    var cookies = KeptCookies(http);
                     http.Response.Clear();
+                    http.Response.Headers.SetCookie = cookies;
+                    http.Response.Headers.CacheControl = "no-cache,no-store";
                     await LeveeResults.Failure(failed.Error).ExecuteAsync(http);
                 }
             }
@@ -123,5 +130,16 @@ public static class LeveeWebApplicationExtensions
         }).AllowAnonymous().ExcludeFromDescription().WithMetadata(LeveeWebPaths.Route(nameof(LeveeWebPaths.LiveRecheck)));
         LeveeWebPaths.CheckedOnceStarted(app, nameof(MapLeveeWeb), registered: true, "builder.Services.AddLeveeWeb()", LeveeWebPaths.AssetsAnswered);
         return app.MapRazorComponents<TApp>();
+    }
+
+    /// <summary>
+    /// The cookies a failed render's response set, but an antiforgery cookie minted for the form it was preparing: sent, it would
+    /// replace the browser's own (a request from another site never carries its Strict one), and every form open elsewhere with it.
+    /// </summary>
+    private static StringValues KeptCookies(HttpContext http)
+    {
+        var antiforgery = http.RequestServices.GetService<IOptions<AntiforgeryOptions>>()?.Value.Cookie.Name;
+        return new([.. http.Response.Headers.SetCookie.Where(c => c is not null
+            && !(antiforgery is not null && SetCookieHeaderValue.TryParse(c, out var set) && set.Name.Value == antiforgery))]);
     }
 }

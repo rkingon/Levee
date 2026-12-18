@@ -83,6 +83,13 @@ public sealed partial class SignInTests
 
     private bool RevokedAny(string prefix) => Asked.Any(a => a.Contains("token_type_hint", StringComparison.Ordinal) && a.Contains("token=" + prefix, StringComparison.Ordinal));
 
+    /// <summary>A guest start answered by the browser sending its form again, the credential just reserved for its guest with it.</summary>
+    private static void AssertSentAgain(HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.TemporaryRedirect, response.StatusCode);
+        Assert.Equal("?levee_reserved=1", response.Headers.Location?.OriginalString);
+    }
+
     private static string? Code(string body) => System.Text.Json.JsonDocument.Parse(body).RootElement.GetProperty("code").GetString();
 
     /// <summary>The credential a response wrote, by its name: its value is sealed afresh each time it's written.</summary>
@@ -122,7 +129,7 @@ public sealed partial class SignInTests
         var latePerson = new Jar();
         latePerson.Apply(person);
 
-        Assert.Equal((HttpStatusCode.ServiceUnavailable, LeveeErrors.GuestUnavailable), (reserving.StatusCode, Code(await reserving.Content.ReadAsStringAsync(Ct))));
+        AssertSentAgain(reserving);
         Assert.Equal(0, asked);
         Assert.Equal(HttpStatusCode.OK, made.StatusCode);
         var guest = await after.Content.ReadAsStringAsync(Ct);
@@ -186,7 +193,7 @@ public sealed partial class SignInTests
         jar.Apply(reserving);
         using var made = await SendAsync("/start", jar.Header, method: HttpMethod.Post, guestKey: key);
 
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, lost.StatusCode);
+        AssertSentAgain(lost);
         Assert.Equal(HttpStatusCode.OK, made.StatusCode);
         Assert.Equal([await MeAsync(jar.Header)], _notes);
     }
@@ -205,7 +212,7 @@ public sealed partial class SignInTests
         jar.Apply(reserving);
         using var made = await SendAsync("/start", jar.Header, method: HttpMethod.Post, guestKey: key);
 
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, reserving.StatusCode);
+        AssertSentAgain(reserving);
         Assert.Equal("Guest:guest-access", await made.Content.ReadAsStringAsync(Ct));
         Assert.Equal([await MeAsync(jar.Header)], _notes);
     }
@@ -282,10 +289,12 @@ public sealed partial class SignInTests
         using var stale = await SendAsync("/start", first, method: HttpMethod.Post);
         using var again = await SendAsync("/start", jar.Header, method: HttpMethod.Post);
 
+        // Sent before the sign-out that retired its reservation: never sent round again into a guest after it.
         Assert.Equal(HttpStatusCode.ServiceUnavailable, stale.StatusCode);
+        Assert.Null(stale.Headers.Location);
         Assert.Empty(_notes);
         // No reservation left in the browser: this try reserves anew, and no guest was asked for.
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, again.StatusCode);
+        AssertSentAgain(again);
         Assert.Equal(0, GuestsAsked);
     }
 
@@ -312,7 +321,7 @@ public sealed partial class SignInTests
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, lost.StatusCode);
         Assert.True(Cleared(lost));
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, reserving.StatusCode);
+        AssertSentAgain(reserving);
         Assert.Equal(HttpStatusCode.OK, made.StatusCode);
         Assert.Equal([await MeAsync(jar.Header)], _notes);
     }
@@ -577,11 +586,17 @@ public sealed partial class SignInTests
         var later = await SessionAsync(TimeSpan.FromMinutes(15));
         await ChangeAsync(later, s => s with { MovedTo = "elsewhere", Ticket = null });
         jar.Put(later);
+        var beforeLeave = jar.Header;
 
         jar.Apply(await SendAsync("/leave", jar.Header, method: HttpMethod.Post));
         using var stale = await SendAsync("/start", reserved, method: HttpMethod.Post);
+        // The same, its retired reservation beneath the later credential.
+        using var staleBeneath = await SendAsync("/start", beforeLeave, method: HttpMethod.Post);
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, stale.StatusCode);
+        Assert.Null(stale.Headers.Location);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, staleBeneath.StatusCode);
+        Assert.Null(staleBeneath.Headers.Location);
         Assert.Equal(0, GuestsAsked);
         Assert.Empty(_notes);
     }
