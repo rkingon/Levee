@@ -113,8 +113,11 @@ internal sealed class EvidenceAttempt(string? requested, EvidenceAttempt? parent
     /// <summary>Whether it asked for the request's default scheme as that scheme was when it ran: the default authentication.</summary>
     public bool Default { get; set; }
 
-    /// <summary>The endpoint the request was routed to as it ran: a request executed again for another runs its own.</summary>
-    public object? Endpoint { get; set; }
+    /// <summary>
+    /// Which run of the request's pipeline it ran in, by the features a status page or an error handler sets as it runs the
+    /// pipeline again: each run authenticates for its own endpoint.
+    /// </summary>
+    public (object? ReExecuted, object? Handled) Execution { get; set; }
 
     public AttemptState State { get; private set; }
 
@@ -545,8 +548,11 @@ internal sealed class EvidenceInvocation(object? endpoint, object? evaluation, o
 /// <summary>A route's session, read by the one scheme it names: one key whichever package asks.</summary>
 internal sealed record EvidenceNamed(string Scheme);
 
-/// <summary>A sign-in cookie whose sign-in had ended: who it was, kept by its validation for the sign-out that ends in it.</summary>
-internal sealed record EndedSignIn(ClaimsPrincipal Principal, IDictionary<string, string?> Items)
+/// <summary>
+/// That the sign-in a cookie names had ended, as its validation found it: who it was is the cookie's as its handler read it,
+/// for the sign-out that ends in it.
+/// </summary>
+internal sealed record EndedSignIn
 {
     public const string Key = "ended";
 }

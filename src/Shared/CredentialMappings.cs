@@ -161,10 +161,7 @@ internal static class CredentialMappings
                 return Markers(result) || AnsweredByLevee(result.Principal) || DefaultInvolvesLevee()
                     ? EvidenceSelection.NoOne(NotSeen) : EvidenceSelection.App(result.Principal!, result);
             }
-            // What the default answered for this endpoint's execution: one the request was executed again for (a status page, an
-            // error handler) authenticates again, and what an earlier one answered isn't this one's.
-            var here = defaults.Where(a => ReferenceEquals(a.Endpoint, http.GetEndpoint())).ToList();
-            var kinds = (here.Count > 0 ? here : defaults.Where(a => a.Endpoint is null)).Select(a => Provenance(a).Kind).ToList();
+            var kinds = defaults.Select(a => Provenance(a).Kind).ToList();
             if (kinds.Contains(Kind.Refused))
             {
                 return EvidenceSelection.Refused(RefusedText);
@@ -283,8 +280,20 @@ internal static class CredentialMappings
 
         private bool DefaultInvolvesLevee() => DefaultAttempts().Any(a => Provenance(a).Kind is not (Kind.App or Kind.None or Kind.AppRefused));
 
-        private IReadOnlyList<EvidenceAttempt> DefaultAttempts() =>
-            [.. evidence.Attempts().Where(a => a.Default)];
+        /// <summary>
+        /// The default authentication of the pipeline's run the endpoint is in: a run for another endpoint (the one a status
+        /// page or an error handler ran again from) isn't this one's. Where this run authenticated nothing itself, the last run
+        /// that did is the one it carries.
+        /// </summary>
+        private IReadOnlyList<EvidenceAttempt> DefaultAttempts()
+        {
+            var defaults = evidence.Attempts().Where(a => a.Default).ToList();
+            var run = defaults.Count == 0 || defaults.Any(a => Same(a.Execution, LeveeEvidence.Execution(http))) ? LeveeEvidence.Execution(http) : defaults[^1].Execution;
+            return [.. defaults.Where(a => Same(a.Execution, run))];
+        }
+
+        private static bool Same((object? ReExecuted, object? Handled) a, (object? ReExecuted, object? Handled) b) =>
+            ReferenceEquals(a.ReExecuted, b.ReExecuted) && ReferenceEquals(a.Handled, b.Handled);
     }
 
     /// <summary>

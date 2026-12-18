@@ -187,6 +187,49 @@ public sealed partial class IdentityHostTests
         Assert.DoesNotContain(" in acme:", WebUtility.HtmlDecode(await listed.Content.ReadAsStringAsync(Ct)), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A sign-in that ended still names who's signing out as its cookie was read, whatever a validation event of the Host's
+    /// around Levee's makes of it: the sign-out its own web asks for is recorded, and its app told.
+    /// </summary>
+    [Fact]
+    public async Task An_ended_sign_in_is_who_its_cookie_named_whatever_a_validation_event_around_Levees_makes_of_it()
+    {
+        var db = await DatabaseAsync();
+        var renamed = false;
+        await using var app = await HostAsync(db, services: s => s.PostConfigure<Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationOptions>(
+            IdentityConstants.ApplicationScheme, o =>
+            {
+                var levees = o.Events.OnValidatePrincipal;
+                o.Events.OnValidatePrincipal = context =>
+                {
+                    if (renamed)
+                    {
+                        context.ReplacePrincipal(new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "someone-else")], IdentityConstants.ApplicationScheme)));
+                    }
+                    return levees(context);
+                };
+            }));
+        using var http = Client(app);
+        var fay = await UserAsync(app, "fay.ended@example.test", "Correct-horse-87");
+        var tokens = await SignInAsync(http, "fay.ended@example.test", "Correct-horse-87");
+        using (var revoked = await http.PostAsync("connect/revoke", new FormUrlEncodedContent(new Dictionary<string, string>
+               {
+                   ["client_id"] = "web", ["client_secret"] = "web-secret", ["token"] = tokens.GetProperty("refresh_token").GetString()!,
+                   ["token_type_hint"] = "refresh_token",
+               }), Ct))
+        {
+            Assert.Equal(HttpStatusCode.OK, revoked.StatusCode);
+        }
+        renamed = true;
+
+        using var signedOut = await EndSessionAsync(http, tokens.GetProperty("id_token").GetString(), WebSignedOut);
+
+        await using var source = Npgsql.NpgsqlDataSource.Create(db.Owner);
+        await using var read = source.CreateCommand("select count(*) from identity.levee_ended_sessions where subject = $1 and signed_out_at is not null");
+        read.Parameters.Add(new() { Value = fay });
+        Assert.Equal(1L, await read.ExecuteScalarAsync(Ct));
+    }
+
     [Fact]
     public async Task The_apps_own_antiforgery_data_provider_is_still_asked_and_still_the_containers_to_dispose()
     {

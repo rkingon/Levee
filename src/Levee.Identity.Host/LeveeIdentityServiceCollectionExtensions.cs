@@ -327,7 +327,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
                     if (context.Properties.Items.TryGetValue(Accounts.SignInId, out var session) && session is { Length: > 0 }
                         && await context.HttpContext.RequestServices.GetRequiredService<SessionEnds>().EndedAsync(session, context.HttpContext.RequestAborted))
                     {
-                        EndedCookie.Keep(context.HttpContext, context.Principal, context.Properties);
+                        EndedCookie.Keep(context.HttpContext);
                         context.RejectPrincipal();
                         return;
                     }

@@ -38,6 +38,13 @@ internal static class LeveeEvidence
         return evidence;
     }
 
+    /// <summary>
+    /// The run of the request's pipeline it's in now: a status page or an error handler runs it again with a feature of its
+    /// own set, for another endpoint.
+    /// </summary>
+    public static (object? ReExecuted, object? Handled) Execution(HttpContext http) =>
+        (http.Features.Get<Microsoft.AspNetCore.Diagnostics.IStatusCodeReExecuteFeature>(), http.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>());
+
     /// <summary>The request's evidence where any was recorded; null on a request no scheme of Levee's answered.</summary>
     public static RequestEvidence? Existing(HttpContext http) =>
         http.Features.Get<RequestEvidence>() is { } evidence && evidence.Holds(http) ? evidence : null;
@@ -190,7 +197,7 @@ internal sealed class EvidenceObserver(IAuthenticationService inner, bool outerm
             // Which scheme is the default is read as the call runs: a provider answering by the request can name another later.
             attempt.Default = scheme is null
                 || context.RequestServices.GetService<IAuthenticationSchemeProvider>() is { } schemes && (await schemes.GetDefaultAuthenticateSchemeAsync())?.Name == scheme;
-            attempt.Endpoint = context.GetEndpoint();
+            attempt.Execution = LeveeEvidence.Execution(context);
             LeveeEvidence.Of(context).Attempted(attempt);
             ObservedEvaluator.Participant(context, attempt);
         }
@@ -343,10 +350,11 @@ internal class CapturedHandler<THandler>(IServiceProvider services) : IAuthentic
             {
                 _failed = true;
                 evidence.Failed(scheme, kind);
-                // A sign-in cookie refused only because its sign-in ended still says who it was, for the sign-out that ends in it.
-                if (kind == EvidenceKind.Browser && evidence.Pended<EndedSignIn>(EndedSignIn.Key) is { } ended)
+                // A sign-in cookie refused only because its sign-in ended still says who it was, as its handler read it, for the
+                // sign-out that ends in it.
+                if (kind == EvidenceKind.Browser && evidence.Pended<EndedSignIn>(EndedSignIn.Key) is { } ended && _presented is { } presented)
                 {
-                    evidence.Captured(new EvidenceCapture(http, scheme, EvidenceKind.EndedBrowser, ended.Principal, ended.Items, ended, null, null, null));
+                    evidence.Captured(new EvidenceCapture(http, scheme, EvidenceKind.EndedBrowser, presented.Principal, presented.Items, ended, null, null, null));
                 }
             }
             EvidenceAttempts.Current?.Failed(scheme);

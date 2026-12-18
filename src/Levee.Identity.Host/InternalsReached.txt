@@ -112,10 +112,8 @@ Levee.Dispatcher.SentOnceAsync(Levee.Principal, string, string, System.Threading
 Levee.Dispatcher.SentOnceStateAsync(Levee.Principal, string, string, System.Threading.CancellationToken)
 Levee.DnsEndpointResolver
 Levee.EndedSignIn
-Levee.EndedSignIn.EndedSignIn(System.Security.Claims.ClaimsPrincipal, System.Collections.Generic.IDictionary<string, string>)
-Levee.EndedSignIn.Items
+Levee.EndedSignIn.EndedSignIn()
 Levee.EndedSignIn.Key
-Levee.EndedSignIn.Principal
 Levee.EndpointGuard
 Levee.EvidenceAttempt
 Levee.EvidenceAttempt.Answer
@@ -123,7 +121,7 @@ Levee.EvidenceAttempt.Answered(Levee.AttemptState, object, object, string, strin
 Levee.EvidenceAttempt.AnsweredWithin()
 Levee.EvidenceAttempt.Captured(Levee.EvidenceCapture)
 Levee.EvidenceAttempt.Default
-Levee.EvidenceAttempt.Endpoint
+Levee.EvidenceAttempt.Execution
 Levee.EvidenceAttempt.Failed(string)
 Levee.EvidenceAttempt.FailedWithin()
 Levee.EvidenceAttempt.Inner(Levee.EvidenceAttempt)

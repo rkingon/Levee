@@ -71,12 +71,12 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
         return app.GetTestClient();
     }
 
-    private static async Task<string> HelloAsync(HttpClient http, string? development = null, string? own = null)
+    private static async Task<string> HelloAsync(HttpClient http, string? development = null, string? own = null, string? bearer = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "ops/probe.hello") { Content = JsonContent.Create(new { }) };
-        if (development is not null)
+        if ((development is null ? bearer : DevelopmentToken.Make([new("sub", development)])) is { } token)
         {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", DevelopmentToken.Make([new("sub", development)]));
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         }
         if (own is not null)
         {
@@ -273,7 +273,7 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
     [Fact]
     public async Task A_request_executed_again_for_another_endpoint_reads_that_executions_default_alone()
     {
-        var http = await HostAsync(services: s => s.AddHttpContextAccessor().AddSingleton<IAuthenticationSchemeProvider, ByPath>()
+        var http = await HostAsync(services: s => s.AddHttpContextAccessor().AddSingleton(new ByPath.Missing(Refusing.Name)).AddSingleton<IAuthenticationSchemeProvider, ByPath>()
                 .AddAuthentication().AddScheme<AuthenticationSchemeOptions, Refusing>(Refusing.Name, null),
             front: app => app.UseStatusCodePagesWithReExecute("/ops/probe.hello"));
         using var request = new HttpRequestMessage(HttpMethod.Post, "missing") { Content = JsonContent.Create(new { }) };
@@ -284,11 +284,54 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
         Assert.Equal("anonymous", JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("subject").GetString());
     }
 
-    /// <summary>A scheme provider whose default authenticate scheme is the app's refusing one on a path nothing maps.</summary>
-    private sealed class ByPath(IOptions<AuthenticationOptions> options, IHttpContextAccessor accessor) : AuthenticationSchemeProvider(options)
+    /// <summary>
+    /// A request executed again for another endpoint whose default refuses its credential is refused, whatever an earlier
+    /// execution's default answered: that execution's caller is no later endpoint's.
+    /// </summary>
+    [Fact]
+    public async Task A_request_executed_again_whose_default_refuses_is_refused_whatever_an_earlier_execution_answered()
+    {
+        var http = await HostAsync(services: s => s.AddHttpContextAccessor().AddSingleton(new ByPath.Missing(AppScheme.Name)).AddSingleton<IAuthenticationSchemeProvider, ByPath>(),
+            front: app => app.UseStatusCodePagesWithReExecute("/ops/probe.hello"));
+        using var request = new HttpRequestMessage(HttpMethod.Post, "missing") { Content = JsonContent.Create(new { }) };
+        request.Headers.Add(AppScheme.Header, "carol");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", DevelopmentToken.Prefix + "unreadable");
+
+        using var response = await http.SendAsync(request, Ct);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    /// <summary>
+    /// One run of the pipeline that authenticates by its default twice (before routing, and again after, where a scheme
+    /// provider of the Host's answers another default): a refusal by either stands.
+    /// </summary>
+    [Fact]
+    public async Task A_refusal_by_the_default_before_routing_stands_whatever_a_later_default_answers()
+    {
+        var http = await HostAsync(services: s => s.AddHttpContextAccessor().AddSingleton<IAuthenticationSchemeProvider, Routed>(), front: app =>
+        {
+            app.UseAuthentication();
+            app.UseRouting();
+        });
+
+        Assert.Equal("401", await HelloAsync(http, development: null, bearer: DevelopmentToken.Prefix + "unreadable"));
+    }
+
+    /// <summary>A scheme provider whose default authenticate scheme is Development's until the request is routed, the app's after.</summary>
+    private sealed class Routed(IOptions<AuthenticationOptions> options, IHttpContextAccessor accessor) : AuthenticationSchemeProvider(options)
     {
         public override Task<AuthenticationScheme?> GetDefaultAuthenticateSchemeAsync() =>
-            accessor.HttpContext?.Request.Path.StartsWithSegments("/missing") == true ? GetSchemeAsync(Refusing.Name) : base.GetDefaultAuthenticateSchemeAsync();
+            accessor.HttpContext?.GetEndpoint() is not null ? GetSchemeAsync(AppScheme.Name) : base.GetDefaultAuthenticateSchemeAsync();
+    }
+
+    /// <summary>A scheme provider whose default authenticate scheme is another on a path nothing maps.</summary>
+    private sealed class ByPath(IOptions<AuthenticationOptions> options, IHttpContextAccessor accessor, ByPath.Missing missing) : AuthenticationSchemeProvider(options)
+    {
+        public sealed record Missing(string Scheme);
+
+        public override Task<AuthenticationScheme?> GetDefaultAuthenticateSchemeAsync() =>
+            accessor.HttpContext?.Request.Path.StartsWithSegments("/missing") == true ? GetSchemeAsync(missing.Scheme) : base.GetDefaultAuthenticateSchemeAsync();
     }
 
     /// <summary>An app scheme that refuses whatever it's asked.</summary>
