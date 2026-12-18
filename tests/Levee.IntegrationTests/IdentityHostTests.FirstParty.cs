@@ -150,12 +150,13 @@ public sealed partial class IdentityHostTests
         var (unknown, unknownBody) = await FirstSendAsync(api, "not an address");
         var (session, verification) = await FirstVerifiedAsync(api, address);
         var (otherSession, _) = await FirstVerifiedAsync(api, Address());
-        // Another client's grant, another first-party client's check or grant, another challenge's session, a forged verification:
-        // none redeems it.
         var (byOther, _) = await FirstGrantAsync(api, verification, session, client: "web");
-        var (sentByOther, sentByOtherBody) = await FirstSendAsync(api, Address());
-        var (checkedBySibling, checkedBySiblingBody) = await FirstVerifyAsync(api, sentByOther == HttpStatusCode.OK
-            ? sentByOtherBody.GetProperty("auth_session").GetString()! : "", "123456", client: "first-two");
+        // A second first-party client passes the client's own checks: what refuses it is whose challenge it is.
+        var siblings = Address();
+        var (_, siblingsChallenge) = await FirstSendAsync(api, siblings);
+        var siblingsSession = siblingsChallenge.GetProperty("auth_session").GetString()!;
+        var (checkedBySibling, checkedBySiblingBody) = await FirstVerifyAsync(api, siblingsSession, Outbox.Last(siblings), client: "first-two");
+        var (checkedByOwner, _) = await FirstVerifyAsync(api, siblingsSession, Outbox.Last(siblings));
         var (bySibling, bySiblingBody) = await FirstGrantAsync(api, verification, session, client: "first-two");
         var (bySession, bySessionBody) = await FirstGrantAsync(api, verification, otherSession);
         var (forged, forgedBody) = await FirstGrantAsync(api, verification[..^4] + "AAAA", session);
@@ -167,6 +168,7 @@ public sealed partial class IdentityHostTests
         Assert.Equal((HttpStatusCode.BadRequest, "invalid_request"), (unknown, Error(unknownBody)));
         Assert.NotEqual(HttpStatusCode.OK, byOther);
         Assert.Equal((HttpStatusCode.BadRequest, "invalid_session"), (checkedBySibling, Error(checkedBySiblingBody)));
+        Assert.Equal(HttpStatusCode.OK, checkedByOwner);
         Assert.Equal((HttpStatusCode.BadRequest, "invalid_grant"), (bySibling, Error(bySiblingBody)));
         Assert.Equal((HttpStatusCode.BadRequest, "invalid_grant"), (bySession, Error(bySessionBody)));
         Assert.Equal((HttpStatusCode.BadRequest, "invalid_grant"), (forged, Error(forgedBody)));
@@ -182,16 +184,25 @@ public sealed partial class IdentityHostTests
         using var api = Client(app);
         var address = Address();
         // A vendor taking its time over each code it sends: the five sent answer as the one the cap held back.
+        var began = clock.GetUtcNow();
         Outbox.Sending[address] = () => clock.Advance(TimeSpan.FromSeconds(30));
         var sessions = new List<string>();
         var expiresIn = new List<long>();
-        for (var i = 0; i < 6; i++)
+        try
         {
-            var (status, body) = await FirstSendAsync(api, address);
-            Assert.Equal(HttpStatusCode.OK, status);
-            sessions.Add(body.GetProperty("auth_session").GetString()!);
-            expiresIn.Add(body.GetProperty("expires_in").GetInt64());
+            for (var i = 0; i < 6; i++)
+            {
+                var (status, body) = await FirstSendAsync(api, address);
+                Assert.Equal(HttpStatusCode.OK, status);
+                sessions.Add(body.GetProperty("auth_session").GetString()!);
+                expiresIn.Add(body.GetProperty("expires_in").GetInt64());
+            }
         }
+        finally
+        {
+            Outbox.Sending.TryRemove(address, out _);
+        }
+        Assert.Equal(TimeSpan.FromSeconds(150), clock.GetUtcNow() - began);
         Assert.All(expiresIn, e => Assert.Equal((long)SignInCodeStore.Lifetime.TotalSeconds, e));
         // The sixth's code the address's hourly cap held back: it answers as the fifth's, which a newer send never superseded.
         var codes = Outbox.Codes[address].Count;
@@ -286,12 +297,12 @@ public sealed partial class IdentityHostTests
         var (verified, proof) = await ChallengeAsync(api, ("client_id", "first-app"), ("auth_session", session), ("code", code),
             ("levee_attestation", Evidence("phone-a", FirstPartyStep.Verify, FirstPartyClients.Digest(session), code)));
         var verification = proof.GetProperty("verification").GetString()!;
-        // Evidence of the grant signs the scope it asks for: the same verification asking for more is another request.
-        var (widened, widenedBody) = await FirstGrantAsync(api, verification, session, "first-app",
+        // Evidence of the grant signs the scope as the request sends it: the same verification asking for more is another request.
+        var (widened, widenedBody) = await FirstGrantAsync(api, verification, session, "first-app", ("scope", "offline_access openid"),
             ("levee_attestation_token", Evidence("phone-a", FirstPartyStep.SignIn, FirstPartyClients.Digest(session), FirstPartyClients.Digest(verification), "openid")));
-        var (granted, tokens) = await FirstGrantAsync(api, verification, session, "first-app",
+        var (granted, tokens) = await FirstGrantAsync(api, verification, session, "first-app", ("scope", "offline_access openid"),
             ("levee_attestation_token", Evidence("phone-a", FirstPartyStep.SignIn, FirstPartyClients.Digest(session), FirstPartyClients.Digest(verification),
-                "openid offline_access")));
+                "offline_access openid")));
 
         Assert.Equal((HttpStatusCode.BadRequest, "unauthorized_client"), (refused, Error(refusedBody)));
         Assert.Equal(HttpStatusCode.BadRequest, stale);

@@ -525,8 +525,8 @@ public static class LeveeErrors
 
     /// <summary>
     /// The browser's session changed since its code was sent (signed out, or another guest or person since): no one was signed in
-    /// here. Send a new code from where the browser is now: a change seen only as the session was written found the verification
-    /// spent already, and the tokens it issued are revoked.
+    /// here. Send a new code from where the browser is now: a change seen only as the session was written finds the verification
+    /// spent already, the tokens it issued asked to be revoked.
     /// </summary>
     [LeveeCode(ErrorKind.Conflict, Web = true)]
     public const string SignInSessionChanged = "sign_in.session_changed";

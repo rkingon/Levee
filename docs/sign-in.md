@@ -1247,10 +1247,10 @@ Tool's change holds on every replica at once:
 3. **Sign in.** The token endpoint, `grant_type=urn:levee:params:oauth:grant-type:verification`, with
    `levee_verification_token` and `levee_session_token` (the `auth_session`; named so OpenIddict's log redacts them): the
    verification redeemed once, by its client, under the challenge it was verified in, within ten minutes of the
-   verification. Only this step finds the account holding the address or makes it (confirmed, as a code's sign-in on the
-   provider's pages makes one), refuses a guest's account, one holding the address spelled otherwise, one locked out or
-   unable to sign in (`access_denied`), asks the app's decision (`Decides`, its `SignInAttempt.FirstParty` true, and again at
-   every refresh), and issues the person's tokens: signed in for this very challenge (`levee_login_here`, which a guest's
+   verification. Only this step makes the account or signs anyone in: it finds the account holding the address or makes
+   it (confirmed, as a code's sign-in on the provider's pages makes one), refuses a guest's account, one holding the
+   address spelled otherwise, one locked out or unable to sign in (`access_denied`), asks the app's decision (`Decides`,
+   its `SignInAttempt.FirstParty` true, and again at every refresh), and issues the person's tokens: signed in for this very challenge (`levee_login_here`, which a guest's
    merge asks of the person's token, `auth_time` the verification's), a session (`sid`) of its own, and
    `levee_first_party` naming the client in the identity token through every refresh. Staff grants, verified addresses,
    invitations and the sweep hold as for any sign-in.
@@ -1265,8 +1265,8 @@ The web's side is Levee.Web's `SendSignInCodeAsync`, `VerifySignInCodeAsync` and
 ([Webs](web.md#in-production)): it keeps the flow in a cookie of its own per flow, with the session the browser had as the
 code was sent, so a proof is redeemed only in the browser that verified it and only while that session holds
 (`sign_in.session_changed` otherwise: nothing redeemed where the change is seen before the grant; seen only as the session
-is written, a sign-in or sign-out in the same moment, the verification is spent and the tokens it issued revoked, so a new
-code either way), and signing in merges the browser's guest through
+is written, a sign-in or sign-out in the same moment, the verification is spent and the provider asked to revoke the tokens
+it issued, so a new code either way), and signing in merges the browser's guest through
 `connect/guest/merge` as the sign-in callback does, then writes the web's session. Its sign-out ends a first-party session
 server-to-server, over Levee.Identity's store in the very write that clears it, recorded as the sign-out the person asked
 for (the app's `SignsOut` told, by the sweep if not at once), and the browser goes straight back: it has no session at the

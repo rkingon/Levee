@@ -134,8 +134,8 @@ the Host's (`o.Paths.Challenge`).
 To sign people in from the app's own pages ([first-party sign-in](sign-in.md#first-party-sign-in-server-to-server)):
 
 1. **The Host and every replica of the web, on 0.19.** The web's helpers ask the provider's `levee_challenge_endpoint`,
-   which an 0.18 Host's discovery doesn't name: against one, every step answers `sign_in.unavailable`, and a sign-in whose
-   grant reaches an 0.18 replica mid-roll, `sign_in.refused`.
+   which an 0.18 Host's discovery doesn't name: against one, a send or a check answers `sign_in.unavailable`; mid-roll, a
+   step an 0.18 replica answers (404 at the challenge endpoint, `unsupported_grant_type` at the grant) is `sign_in.refused`.
 2. **The Tool registers the web first-party:** `WebClientAsync(..., guests, firstParty: true, ct)` (a native app,
    `NativeClientAsync(..., firstParty: true, ct)`), and a code method the address needs is declared (`EmailCodes`,
    `SmsCodes`). Registering first-party is the app's own clients alone: never a third party's.

@@ -23,10 +23,10 @@ the provider's, in three steps each callable alone, every one authenticated agai
    onboarding, or before a credit pull, with no account ever existing. It leaves the challenge's row (the address, when it
    was verified), swept a day past its deadlines, the spent code, swept once it's an hour old, and the send's audit.
 3. **Sign in** (the token endpoint's `urn:levee:params:oauth:grant-type:verification`): the verification redeemed once, by
-   its client, under the challenge it was verified in, within ten minutes of the verification. Only this step finds the
-   account holding the address or makes it, asks the app's sign-in decision (`Decides`, told `FirstParty`), and issues the
-   person's tokens, signed in for this very challenge (`levee_login_here`, `auth_time` the verification's) and marked
-   `levee_first_party` through every refresh.
+   its client, under the challenge it was verified in, within ten minutes of the verification. Only this step makes an
+   account or signs anyone in: it finds the account holding the address or makes it, asks the app's sign-in decision
+   (`Decides`, told `FirstParty`), and issues the person's tokens, signed in for this very challenge (`levee_login_here`,
+   `auth_time` the verification's) and marked `levee_first_party` through every refresh.
 
 Levee.Web's `SendSignInCodeAsync`, `VerifySignInCodeAsync` and `SignInWithProofAsync` (with `SignInWithCodeAsync` for both
 of the last) are the web's side: each answers a `Result`, never an exception. The flow is the browser's (a protected cookie
