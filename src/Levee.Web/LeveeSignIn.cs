@@ -1166,6 +1166,33 @@ public static partial class LeveeSignIn
     /// <summary>The generation a refresh this request made or waited on ended the session at: its end is conditional on it.</summary>
     internal static readonly object EndOf = new();
 
+    /// <summary>
+    /// What this request's validation decided, set aside so a session validated after another (a guest given back) is judged on
+    /// its own: validation answers once a request (<see cref="KeepAsync"/>), and that answer was the other session's.
+    /// </summary>
+    internal static (object? Kept, object? EndOf) SetAside(HttpContext http)
+    {
+        var aside = (http.Items.TryGetValue(KeptThisRequest, out var kept) ? kept : null, http.Items.TryGetValue(EndOf, out var end) ? end : null);
+        http.Items.Remove(KeptThisRequest);
+        http.Items.Remove(EndOf);
+        return aside;
+    }
+
+    /// <summary>What <see cref="SetAside"/> took, put back: the session validated meanwhile isn't the request's after all.</summary>
+    internal static void Restore(HttpContext http, (object? Kept, object? EndOf) aside)
+    {
+        http.Items.Remove(KeptThisRequest);
+        http.Items.Remove(EndOf);
+        if (aside.Kept is { } kept)
+        {
+            http.Items[KeptThisRequest] = kept;
+        }
+        if (aside.EndOf is { } end)
+        {
+            http.Items[EndOf] = end;
+        }
+    }
+
     /// <summary>This request's session couldn't be read: refused, its credential kept.</summary>
     internal static void Unavailable(HttpContext http) => http.Items[KeptThisRequest] = Unrefreshed;
 

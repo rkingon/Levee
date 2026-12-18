@@ -40,8 +40,9 @@ pages: they need the browser there.
 
 **Stated limit:** the web's replicas share one Data Protection key ring, as every web's must
 ([Every replica](../deploying.md#every-replica)). A session record no key it holds opens is taken as retired, so under
-rings of their own a sign-in on one replica writes over a session another holds live, and a sign-out of a guest held by
-its claim alone answers done while another replica can give the guest back; neither is guarded beyond the requirement.
+rings of their own a sign-in on a replica that reads the browser's credential but not its session's record can write over
+that session, and a sign-out of a guest held by its claim alone, on a replica that opens the claim but not the guest's
+record, answers done while another replica can give the guest back; neither is guarded beyond the requirement.
 
 **Why:** a first-party app's onboarding (a funnel's step, its in-app assistant) had to bounce a person across the
 provider's pages to create an account or sign in, which is counter to an onboarding that's the app's own. 0.13 held that

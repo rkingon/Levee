@@ -132,7 +132,8 @@ public static partial class LeveeSignIn
         if (made)
         {
             // The form sent again after its answer was lost: the guest it made, given back, never a second one, and this request
-            // that guest once its session holds as any does (refreshed if due); otherwise its next try, presenting it, is.
+            // that guest once its session holds as any does (refreshed if due); otherwise its next try, presenting it, may be. One
+            // gone for good is ended as it's found, and the form sent again after that starts a guest of its own.
             if (await ResumedAsync(sessions, http, credential!, log) is not { } resumed)
             {
                 return Error.Unavailable(LeveeErrors.GuestUnavailable, "A guest couldn't be started just now: try again.");
@@ -485,6 +486,8 @@ public static partial class LeveeSignIn
 
     private static ILogger Log(HttpContext http) => http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(LeveeSignIn));
 
+    internal static void StoreUnavailable(HttpContext http, Exception e) => LogStoreUnavailable(Log(http), e);
+
     [LoggerMessage(LogLevel.Warning, "The identity provider refused the web a guest ({Error}): its sign-in decision or attestation, or the web's client isn't registered for guests (WebClientAsync(..., guests: true)).")]
     private static partial void LogGuestRefused(ILogger logger, string? error);
 
@@ -526,7 +529,7 @@ internal enum Resumption
     /// <summary>Its session holds: the request is the guest.</summary>
     Holds,
 
-    /// <summary>Its token's refresh went unanswered: the session is kept, and a later request is the guest.</summary>
+    /// <summary>Its token's refresh went unanswered: the session is kept, since a later request's refresh may still hold it.</summary>
     Unrefreshed,
 
     /// <summary>Past its end, or its refresh refused: no request is that guest again.</summary>
@@ -1121,18 +1124,33 @@ internal sealed class SessionCookies(IOptionsMonitor<CookieAuthenticationOptions
     private AuthenticationTicket? _signedIn;
 
     /// <summary>
-    /// A guest its form's key gave back, as this request's session: validated as any session is as it's authenticated (its
-    /// end, its token refreshed if due), then what the rest of the request authenticates as where it holds. One gone for good
-    /// (past its end, its refresh refused) is taken back (<see cref="WebSessions.Withdraw"/>).
+    /// A guest its form's key gave back, as this request's session: validated on its own as any session is as it's authenticated
+    /// (its end, its token refreshed if due), then what the rest of the request authenticates as where it holds. One gone for
+    /// good (past its end, its refresh refused) is ended where it's kept, so no claim or key gives it back again, and taken back
+    /// (<see cref="WebSessions.Withdraw"/>): the request is as it was.
     /// </summary>
     internal static async Task<Resumption> ResumeAsync(HttpContext http, AuthenticationTicket ticket)
     {
+        var aside = LeveeSignIn.SetAside(http);
         var resumption = await http.RequestServices.GetRequiredService<IAuthenticationHandlerProvider>().GetHandlerAsync(http, CookieAuthenticationDefaults.AuthenticationScheme)
             is SessionCookies cookies ? await cookies.ValidateResumedAsync(ticket) : Resumption.Gone;
-        if (resumption == Resumption.Gone)
+        if (resumption != Resumption.Gone)
         {
-            WebSessions.Of(http).Withdraw(http);
+            return resumption;
         }
+        var sessions = WebSessions.Of(http);
+        try
+        {
+            // Conditional on the refresh that refused it, as the guard's end of any session is: one refreshed since is kept.
+            await sessions.EndAsync(http, WebSessions.EndedHere, http.Items[LeveeSignIn.EndOf] as long?);
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !http.RequestAborted.IsCancellationRequested)
+        {
+            // Unended, it's still not given back: a later request that can reach the store ends it.
+            LeveeSignIn.StoreUnavailable(http, e);
+        }
+        sessions.Withdraw(http);
+        LeveeSignIn.Restore(http, aside);
         return resumption;
     }
 

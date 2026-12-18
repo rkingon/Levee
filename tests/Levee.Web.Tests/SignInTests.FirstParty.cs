@@ -185,9 +185,39 @@ public sealed partial class SignInTests
         next.Headers.Add("Cookie", cookies);
         next.Headers.Add("RequestVerificationToken", token);
         using var checkedNext = await client.SendAsync(next, Ct);
+        // Ended where it's kept as it was found gone: sent again, nothing gives it back (its refresh isn't asked again), and the
+        // form sent again starts a guest of its own.
+        using var again = keyed
+            ? await SendAsync("/start", Browser, htmx: true, method: HttpMethod.Post, guestKey: key)
+            : await SendAsync("/start/send", Browser, htmx: true, method: HttpMethod.Post);
 
+        Assert.Equal(1, Asked.Count(a => a.Contains("grant_type=refresh_token", StringComparison.Ordinal)));
+        Assert.Equal(keyed ? 2 : 1, Asked.Count(a => a.Contains("grant_type=urn", StringComparison.Ordinal) && a.Contains("guest", StringComparison.Ordinal)));
+        Assert.Equal((keyed ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK, HttpStatusCode.OK), (answered.StatusCode, again.StatusCode));
         Assert.DoesNotContain(".Levee.Session", jar.Header, StringComparison.Ordinal);
         Assert.Equal(":True", await checkedNext.Content.ReadAsStringAsync(Ct));
+    }
+
+    [Fact]
+    public async Task A_held_guest_given_back_after_another_credential_was_found_gone_is_judged_on_its_own()
+    {
+        _provider = Guests;
+        await WebAsync();
+        // The guest's first form committed and its answer lost: the browser never had its cookie, and its claim names the guest.
+        string made;
+        using (var first = await SendAsync("/start", Browser, method: HttpMethod.Post, guestKey: RenderedNow))
+        {
+            made = SessionCookie(first)!;
+        }
+        // A credential of this web's that nothing opens, found gone as the page loads: its sign-in begins, carrying the guest.
+        var unopened = made[..made.IndexOf('=', StringComparison.Ordinal)][..^12] + "AAAAAAAAAAAA=not-a-credential";
+
+        using var page = await SendAsync("/", Browser + "; " + unopened);
+        var jar = new Jar();
+        jar.Apply(page);
+
+        Assert.Equal(HttpStatusCode.Redirect, page.StatusCode);
+        Assert.Contains(made[..(made.IndexOf('=', StringComparison.Ordinal) + 1)], jar.Header, StringComparison.Ordinal);
     }
 
     [Fact]

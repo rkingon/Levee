@@ -464,8 +464,8 @@ public static class LeveeErrors
     /// <summary>
     /// The provider couldn't make the visitor a guest just now (out of reach, failing, or its decision unanswered), or the guest an
     /// earlier try made is back in the browser with its token's refresh unanswered: try again. A start that just reserved its
-    /// guest's credential, answered by <c>LeveeResults.Failure</c>, is a 307 instead, sending the form again once (its query marked
-    /// <c>levee_reserved</c>), never this error's 503.
+    /// guest's credential and may be sent again (never a try sent again already, nor one sent before a sign-out), answered by
+    /// <c>LeveeResults.Failure</c>, is a 307 instead, sending the form again once with its query marked <c>levee_reserved</c>.
     /// </summary>
     [LeveeCode(ErrorKind.Unavailable, Web = true)]
     public const string GuestUnavailable = "guest.unavailable";

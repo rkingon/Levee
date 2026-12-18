@@ -1685,7 +1685,8 @@ app.MapPost("/try", async ([FromForm(Name = GuestKey.Field)] Guid key, HttpConte
   `sign_in.guest_moved`, `sign_in.guest_refused`, `sign_in.unavailable`. The flow is the browser's, a protected cookie of the
   web's per flow, holding the session the browser had as the code was sent: verified and redeemed only there, and redeemed
   only while that session holds. Every replica of the web shares one key ring: a record it can't open is taken as retired,
-  so a replica on a ring of its own signs in over a session it can't read ([Every replica](deploying.md#every-replica)). A
+  so a replica on a ring of its own can sign in over a session whose record it can't read
+  ([Every replica](deploying.md#every-replica)). A
   first-party session signs out with the web's sign-out, ended server-to-server and recorded as the person's sign-out, and
   the browser goes straight back ([Sign-in](sign-in.md#first-party-sign-in-server-to-server)):
 
