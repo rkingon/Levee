@@ -122,6 +122,33 @@ An upgrade is a release like any other, its Tool first. Each step, in order:
 6. **Then the Hosts**, as [the release](#the-release) rolls them, or, where the release's section below says so, started once
    the Tool is done, the old release stopped before it ran.
 
+### From 0.18.2 to 0.18.3
+
+0.18.3 changes no schema and gives no migration: the tool and the packages to 0.18.3, the Tool as every deploy runs it,
+then the Hosts, as for any release ([Upgrading](#upgrading)). A 0.18.2 Host runs beside it on the same database, and the
+0.18.2 image stays the rollback.
+
+What changes at run time with nothing the app wrote:
+
+- **A guest start that reserves its guest's credential answers `307`, not `503`:** from a browser holding a session that
+  isn't live (its person signed out, say), `SignInAsGuestAsync`'s `guest.unavailable` answered through
+  `LeveeResults.Failure` or a fragment's failure is a `307` to the same address, `levee_reserved=1` added to its query,
+  which the browser follows with the same method and body, and that try makes the guest: one action, where 0.18.2 needed
+  the form sent twice ([Signing in](web.md#in-production)). An app or test that matched the first answer's `503` sees it
+  only on a second miss: a try already sent again that still presents no reservation, or one sent before a sign-out that
+  retired the reservation it carried; an app answering the failure itself answers it as before. The post runs twice, so an
+  endpoint does nothing before the start it wouldn't do again. A `fetch` with a streamed body can't follow a 307: send a
+  form's `FormData`.
+- **A proxy in front of the web keeps the `levee_reserved` query parameter,** as any query: without it, a try sent again is
+  read as a first one, and one whose client kept no cookie is sent round again until the client gives up.
+- **A fragment's failure keeps the cookies its response set:** a post or page fragment whose render fails (`OrFail`, a
+  load's failure) used to clear every header; the cookies already set on its response are kept, as an endpoint's failure
+  keeps them (but an antiforgery cookie minted for the form it was rendering), and the answer isn't stored.
+
+A sign-out sent before the browser held its reservation, landing between a guest's move into the reservation and its
+first write there, leaves that guest signed in: the browser's next request is that guest, and signing out again ends it
+([why](decisions/a-guest-start-the-browser-sends-again.md)).
+
 ### From 0.18.1 to 0.18.2
 
 0.18.2 changes no schema and gives no migration: the tool and the packages to 0.18.2, the Tool as every deploy runs it,
