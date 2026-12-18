@@ -355,7 +355,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         LeveeEvidence.Produce(services, IdentityConstants.ExternalScheme, EvidenceKind.External);
         LeveeEvidence.Produce(services, LeveeIdentitySession.Scheme, EvidenceKind.Session);
         LeveeEvidence.Own(services, Scheme);
-        LeveeEvidence.Observe(services);
+        LeveeEvidence.Observe(services, EvidenceComposed.Identity);
         // The provider's forms bound to the sign-in its cookie presented, the app's own binding kept beside it, made and disposed
         // by the container as it registered it.
         var forms = services.LastOrDefault(d => d.ServiceType == typeof(IAntiforgeryAdditionalDataProvider) && !d.IsKeyedService);

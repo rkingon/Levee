@@ -391,8 +391,9 @@ start until the database holds it at its package's version, naming the fix. In o
    unless it's exactly what an installer of Levee's wrote (its name, table, command, roles and predicates): that one is
    moved too, admitting what it did ([the decision](decisions/the-scope-policy-read-once-a-statement.md)).
    A `Levee018` recorded without the call passes 0.18.0 unnoticed: the Tool migrates and the Host starts, its policies
-   still read per row. From 0.18.1 a Host refuses to start on that schema; a migration already applied isn't run again,
-   so add a new one whose `Up` is `migrationBuilder.UpgradeLeveeSchema()` (with Levee's schema named, as above).
+   still read per row. From 0.18.1 the Tool's `LeveeSchema.Grants` refuses that schema on the deploy, before any Host
+   rolls, and a Host refuses to start on it; a migration already applied isn't run again, so add a new one whose `Up` is
+   `migrationBuilder.UpgradeLeveeSchema()` (with Levee's schema named, as above).
 5. **The Tool, as the owner, before any 0.18 Host starts,** as every deploy runs it
    ([the Tool, whole](postgres.md#the-tool-whole)): the migrations, Oxbow's schema, the roles, then
    `LeveeSchema.Modules(LeveeComposition.Modules)`, which brings up each module the app composes: Levee.Identity to 2 (a

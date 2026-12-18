@@ -693,6 +693,7 @@ public sealed partial class IdentityHostTests
         // An authentication service of the Host's own, registered after Levee's, would decide behind it: the Host doesn't start.
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => StaffConnectorsHostAsync(db, services: s => s.AddScoped<IAuthenticationService, AuthenticationService>()));
         Assert.StartsWith("The Host's IAuthenticationService is AuthenticationService, registered after Levee's", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("above builder.AddLeveeHost(host => host.Identity(...)", refused.Message, StringComparison.Ordinal);
         await using var app = await StaffConnectorsHostAsync(db, services: s => s.AddSingleton<IClaimsTransformation>(rewrite));
         using var http = Connector(app);
         var (kim, _) = await StaffAsync(app, "kim.ops@example.test", "Correct-horse-72");

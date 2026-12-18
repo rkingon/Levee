@@ -151,7 +151,11 @@ Levee.EvidenceCapture.Owner
 Levee.EvidenceCapture.Scheme
 Levee.EvidenceCapture.Token
 Levee.EvidenceChecks
-Levee.EvidenceChecks.RegisteredAfter
+Levee.EvidenceChecks.Above(System.Collections.Generic.IReadOnlyCollection<Levee.EvidenceComposed>)
+Levee.EvidenceChecks.AuthenticationRegisteredAfter
+Levee.EvidenceChecks.EvaluatorRegisteredAfter
+Levee.EvidenceComposed
+Levee.EvidenceComposed.Identity
 Levee.EvidenceEvaluation
 Levee.EvidenceEvaluation.Endpoint
 Levee.EvidenceEvaluation.EvidenceEvaluation(System.Collections.Generic.IReadOnlyList<string>, bool, bool, object)
@@ -178,6 +182,7 @@ Levee.EvidenceKind.operator ==(Levee.EvidenceKind, Levee.EvidenceKind)
 Levee.EvidenceNamed
 Levee.EvidenceNamed.EvidenceNamed(string)
 Levee.EvidenceRegistration
+Levee.EvidenceRegistration.Composed
 Levee.EvidenceRegistration.Evaluators
 Levee.EvidenceRegistration.EvidenceRegistration(object)
 Levee.EvidenceRegistration.Made

@@ -368,7 +368,7 @@ public sealed class ApiTests : IAsyncDisposable
         var app = Host(false, _ => { }, observed ? s =>
         {
             s.AddSingleton<IAccessPolicy, TestAccess>();
-            LeveeEvidence.Observe(s.AddAuthentication().Services);
+            LeveeEvidence.Observe(s.AddAuthentication().Services, EvidenceComposed.Development);
         } : null, start: false);
         app.MapLeveeApi("/hooks", Hook, "public").MapPost("/{tenant}/counts", (string tenant, LeveeBody<CountBody> body) => new Count(tenant, body.Value.Name));
         app.MapPost("/hand/{tenant}/counts", async (string tenant, HttpContext http, Dispatcher dispatcher) =>

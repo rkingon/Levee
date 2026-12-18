@@ -37,7 +37,7 @@ public static class LeveeDevelopmentAuthentication
         authentication.Services.PostConfigure<AuthenticationOptions>(o => o.DefaultScheme ??= Scheme);
         authentication.AddScheme<AuthenticationSchemeOptions, DevelopmentHandler>(Scheme, null);
         LeveeEvidence.Produce(authentication.Services, Scheme, EvidenceKind.Credential);
-        LeveeEvidence.Observe(authentication.Services);
+        LeveeEvidence.Observe(authentication.Services, EvidenceComposed.Development);
         return authentication;
     }
 

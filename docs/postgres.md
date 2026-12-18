@@ -1106,7 +1106,10 @@ The grants are an allow-list:
   ordinary function, `usage` on a type or language. It fails, naming them, on what no revoke takes back: what the role owns, a grant another role made, a
   role it belongs to (a group, or a predefined one such as `pg_read_all_data`), `superuser`, `bypassrls`, `createrole`,
   `createdb` or `replication`, and what PUBLIC holds beyond the list (a table, sequence or large object, `create` in a
-  schema or the database, a `security definer` function in a schema the role can use).
+  schema or the database, a `security definer` function in a schema the role can use). It refuses, before it changes
+  anything, a schema from 0.15.0 on that 0.18.0's upgrade didn't reach (`levee_policies_read_once()` missing), as a
+  Host's start would, so the deploy that would roll a Host onto it stops at the Tool
+  ([startup checks](reference/startup-checks.md)).
 - **`levee_scope()` and `levee_platform()`**, which the policies call: PUBLIC's default execute on them is revoked, and
   the schema and its upgrade, and the grants, refuse while PUBLIC can still run either (another role's grant to it). A login of the database's other than Levee's, granted an isolated table (a
   reporting or CDC reader), is refused its rows, whatever scope it sets

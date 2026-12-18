@@ -10,6 +10,7 @@ using Levee.Generated;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -378,9 +379,43 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
         var http = await HostAsync(first: s => s.AddAuthentication().Services.AddScoped<IAuthenticationService, AuthenticationService>());
 
         Assert.StartsWith("The Host's IAuthenticationService is AuthenticationService, registered after Levee's", refused.Message, StringComparison.Ordinal);
-        Assert.Contains("Fix: register your own IAuthenticationService where the Host composes, above", refused.Message, StringComparison.Ordinal);
+        // The Fix is the Host's own composition: Development's scheme alone, no Identity it doesn't serve.
+        Assert.Contains("Fix: register your own where the Host composes, above builder.Services.AddAuthentication().AddLeveeDevelopment(), so Levee's "
+            + "wraps it: builder.Services.AddScoped<IAuthenticationService, YourAuthenticationService>().", refused.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Identity", refused.Message, StringComparison.Ordinal);
         Assert.Equal("ada", await HelloAsync(http, development: "ada"));
     }
+
+    [Fact]
+    public async Task A_policy_evaluator_registered_after_Levees_refuses_the_start_its_Fix_transient_and_saying_what_it_leaves_unmapped()
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(services: s => s.AddTransient<IPolicyEvaluator, PolicyEvaluator>()));
+
+        Assert.StartsWith("The Host's IPolicyEvaluator is PolicyEvaluator, registered after Levee's", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("above builder.Services.AddAuthentication().AddLeveeDevelopment(), Levee's wraps it and the Host starts "
+            + "(builder.Services.AddTransient<IPolicyEvaluator, YourPolicyEvaluator>()), but a request one of Levee's schemes answers then maps no one "
+            + "where it evaluates the endpoint's policy", refused.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("AddScoped", refused.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Identity", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_Host_reading_keys_alone_is_told_its_own_AddLeveeHost()
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => KeyHostAsync(http => new Member("ada", "acme"),
+            services: s => s.AddScoped<IAuthenticationService, AuthenticationService>()));
+
+        Assert.Contains("above builder.AddLeveeHost(host => host.ApiKeys()), so", refused.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Identity", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Identity", "builder.AddLeveeHost(host => host.Identity(...))")]
+    [InlineData("Identity ApiKeys", "builder.AddLeveeHost(host => host.Identity(...).ApiKeys())")]
+    [InlineData("Development Identity", "builder.AddLeveeHost(host => host.Identity(...)) and builder.Services.AddAuthentication().AddLeveeDevelopment()")]
+    [InlineData("Development", "builder.Services.AddAuthentication().AddLeveeDevelopment()")]
+    public void A_refusals_Fix_names_where_the_Host_composed_what_observes_it(string composed, string above) =>
+        Assert.Equal(above, EvidenceChecks.Above([.. composed.Split(' ').Select(Enum.Parse<EvidenceComposed>)]));
 
     [Fact]
     public async Task The_apps_own_scheme_reaches_its_mapping_as_it_answered_its_ticket_and_principal_whole()
@@ -464,7 +499,8 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
         return response.IsSuccessStatusCode ? JsonDocument.Parse(body).RootElement.GetProperty("subject").GetString()! : $"{(int)response.StatusCode}";
     }
 
-    private async Task<(KeyTable Keys, HttpClient Http)> KeyHostAsync(Func<HttpContext, Principal?> principal, KeyTable? keys = null)
+    private async Task<(KeyTable Keys, HttpClient Http)> KeyHostAsync(Func<HttpContext, Principal?> principal, KeyTable? keys = null,
+        Action<IServiceCollection>? services = null)
     {
         var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.Parse("2026-12-06T12:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
         keys ??= new KeyTable(time);
@@ -479,6 +515,7 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
             .AddScoped<IApiKeyStore>(services => services.GetRequiredService<KeyTable>())
             .AddLeveeOperations(builder.Configuration, o => o.CredentialLeads(KeyTable.Leads));
         builder.Services.AddAuthentication(LeveeApiKeys.Scheme).AddLeveeApiKeys();
+        services?.Invoke(builder.Services);
         var app = builder.Build();
         _apps.Add(app);
         app.UseAuthentication();

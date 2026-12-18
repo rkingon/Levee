@@ -14,8 +14,9 @@ public sealed partial class ReleaseUpgradeTests
     private static readonly string Unmoved = PostgresChecks.ReadOnceNotInstalled.Format("public", "");
 
     /// <summary>
-    /// 0.18's migration recorded without UpgradeLeveeSchema(): the Tool runs the modules and the grants over a 0.17.2
-    /// installation and says it migrated. The Host's start refuses it, naming a new migration; once one runs the upgrade, it starts.
+    /// 0.18's migration recorded without UpgradeLeveeSchema(): the Tool's grants, run over a 0.17.2 installation on the
+    /// deploy, refuse it as the Host's start would, naming a new migration, so no Host rolls onto it; once one runs the
+    /// upgrade, the grants run and a Host starts.
     /// </summary>
     [Fact]
     public async Task A_0_17_2_installation_its_upgrade_left_out_of_the_migration_starts_no_Host_until_a_new_one_runs_it()
@@ -24,7 +25,9 @@ public sealed partial class ReleaseUpgradeTests
         var owner = await InstalledAsync("unmoved",
             await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct),
             await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
-        await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
+        var tool = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants));
+        Assert.Equal(Unmoved, $"{tool.MessageText} {tool.Hint}");
+        Assert.StartsWith("Fix: ", tool.Hint, StringComparison.Ordinal);
         var app = AppOf(owner);
 
         Assert.Contains(Unmoved, await StartProblemsAsync(app));
@@ -68,8 +71,8 @@ public sealed partial class ReleaseUpgradeTests
 
     /// <summary>
     /// Levee in a schema of the app's, a Host composing no module: the probe asks the runtime role, which isn't granted the
-    /// upgrade's function, only whether it's there, and the Fix names that schema. A schema from before 0.15.0 is told the
-    /// upgrade once, by its own refusal.
+    /// upgrade's function, only whether it's there, and the Fix names that schema, the Tool's grants refusing it the same. A
+    /// schema from before 0.15.0 is told the upgrade once, by its own refusal at the start.
     /// </summary>
     [Fact]
     public async Task A_named_schema_without_the_upgrade_is_refused_with_its_own_fix_as_the_runtime_role_and_starts_once_upgraded()
@@ -85,11 +88,15 @@ public sealed partial class ReleaseUpgradeTests
         var refused = Assert.Single(await NamedProblemsAsync(app));
         Assert.Equal(PostgresChecks.ReadOnceNotInstalled.Format("guard_named", "\"guard_named\""), refused);
         Assert.Contains("migrationBuilder.UpgradeLeveeSchema(\"guard_named\")", refused, StringComparison.Ordinal);
+        var tool = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(owner, LeveeSchema.Grants("app", "guard_named")));
+        Assert.Equal(refused, $"{tool.MessageText} {tool.Hint}");
+        Assert.StartsWith("Fix: ", tool.Hint, StringComparison.Ordinal);
 
         await OwnerAsync(owner, "drop function guard_named.levee_keys_exact();");
         var before = await NamedProblemsAsync(app);
         Assert.Contains(PostgresChecks.KeysNotInstalled.Format("guard_named"), before);
         Assert.DoesNotContain(before, p => p.Contains("levee_policies_read_once", StringComparison.Ordinal));
+        await OwnerAsync(owner, LeveeSchema.Grants("app", "guard_named"));
 
         await OwnerAsync(owner, LeveeSchema.Upgrade("guard_named") + LeveeSchema.Grants("app", "guard_named"));
         Assert.Empty(await NamedProblemsAsync(app));

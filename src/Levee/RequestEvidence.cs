@@ -469,6 +469,9 @@ internal sealed class EvidenceRegistration(object services)
 
     public List<object> Evaluators { get; } = [];
 
+    /// <summary>What of Levee's the Host composed that observes its authentication, in order, as a start's refusal names it.</summary>
+    public List<EvidenceComposed> Composed { get; } = [];
+
     /// <summary>How each of Levee's observers is made, outermost or not: one wrapped again further in never records.</summary>
     public Dictionary<object, Func<IServiceProvider, bool, object>> Made { get; } = new(ReferenceEqualityComparer.Instance);
 }
@@ -476,10 +479,37 @@ internal sealed class EvidenceRegistration(object services)
 /// <summary>What Levee's watch over the Host's authentication refuses as the Host starts.</summary>
 internal static class EvidenceChecks
 {
-    public static readonly StartupCheck RegisteredAfter = new("Sign-in",
-        "The Host's {0} is {1}, registered after Levee's, so what decides which credential a request authenticated with is something Levee can't see. "
-        + "Fix: register your own {0} where the Host composes, above builder.AddLeveeHost(host => host.Identity(o => o.SignIn.Passwords())) "
-        + "(which adds Levee.Identity's and API keys' schemes) and above AddAuthentication().AddLeveeDevelopment(), so Levee's wraps it: builder.Services.AddScoped<{0}, Your{0}>().");
+    public static readonly StartupCheck AuthenticationRegisteredAfter = new("Sign-in",
+        "The Host's IAuthenticationService is {0}, registered after Levee's, so what decides which credential a request authenticated with is something "
+        + "Levee can't see. Fix: register your own where the Host composes, above {1}, so Levee's wraps it: "
+        + "builder.Services.AddScoped<IAuthenticationService, YourAuthenticationService>().");
+
+    public static readonly StartupCheck EvaluatorRegisteredAfter = new("Sign-in",
+        "The Host's IPolicyEvaluator is {0}, registered after Levee's, so which of an endpoint's schemes its policy authenticated with is something "
+        + "Levee can't see. Fix: leave policy evaluation to ASP.NET Core's, and put what yours adds in middleware or an authorization requirement. "
+        + "Registered where the Host composes, above {1}, Levee's wraps it and the Host starts "
+        + "(builder.Services.AddTransient<IPolicyEvaluator, YourPolicyEvaluator>()), but a request one of Levee's schemes answers then maps no one "
+        + "where it evaluates the endpoint's policy: which scheme answered is read of ASP.NET Core's own evaluator alone.");
+
+    /// <summary>As the Host writes it: Identity and API keys are parts of one AddLeveeHost call.</summary>
+    public static string Above(IReadOnlyCollection<EvidenceComposed> composed)
+    {
+        var host = composed.Where(c => c != EvidenceComposed.Development)
+            .Select(c => c == EvidenceComposed.Identity ? ".Identity(...)" : ".ApiKeys()").ToList();
+        return string.Join(" and ", ((string?[])
+        [
+            host.Count > 0 ? $"builder.AddLeveeHost(host => host{string.Concat(host)})" : null,
+            composed.Contains(EvidenceComposed.Development) ? "builder.Services.AddAuthentication().AddLeveeDevelopment()" : null,
+        ]).OfType<string>());
+    }
+}
+
+/// <summary>What of Levee's observes the Host's authentication.</summary>
+internal enum EvidenceComposed
+{
+    Identity,
+    ApiKeys,
+    Development,
 }
 
 /// <summary>One of Levee's schemes and what its answers are evidence of: null for one that answers nothing itself (a forwarder).</summary>
