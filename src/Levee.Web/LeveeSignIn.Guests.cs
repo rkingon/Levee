@@ -31,8 +31,8 @@ public static partial class LeveeSignIn
 
     /// <summary>
     /// Makes this request's visitor a guest, the first time it needs a caller (its first write, the funnel's first answer):
-    /// the web asks the provider for one server-to-server, with no redirect and no page, and signs this browser in with the web's
-    /// own cookie, as a sign-in would, so this same request's platform calls already carry the guest's token. Someone signed in
+    /// the web asks the provider for one server-to-server, the browser sent to no page of the provider's, and signs this browser
+    /// in with the web's own cookie, as a sign-in would, so this same request's platform calls already carry the guest's token. Someone signed in
     /// already (a person, staff, a guest) stays who they are, and nothing is asked. Browsing creates nothing: call it from the
     /// one action that needs a caller, never from several at once, since two calls from a browser with no cookie yet are two
     /// visitors. Signing in later carries what the guest made to the person who signs in, merged server-to-server; the guest has

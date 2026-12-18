@@ -12,8 +12,8 @@ bump: patch
   sent again (`levee_reserved` in its query) that still presents no reservation, or one sent before a sign-out that retired
   its reservation, is answered `503` as before; one sent again after someone signed in meanwhile is refused
   `antiforgery.invalid`. A proxy in front of the web passes `levee_reserved` through, as any query: dropped, a browser
-  whose reservation's cookie didn't come back is sent round until it gives up
-  ([Every replica](docs/deploying.md#every-replica)). Stated limit: a sign-out sent before the browser held the
+  whose reservation's cookie didn't come back can be sent round until it gives up, and a try presenting neither the
+  reservation nor its session begins a guest afresh ([Every replica](docs/deploying.md#every-replica)). Stated limit: a sign-out sent before the browser held the
   reservation, landing between the guest's move into it and its first write there, leaves that guest signed in; the
   browser's next request is that guest, and signing out again ends it.
 - **A fragment's failure keeps the response's cookies:** a post fragment or page fragment whose render fails (`OrFail`, a
@@ -28,3 +28,9 @@ bump: patch
   [Signing in](docs/web.md#in-production)).
 - **A `<GuestKey />` inside an `HxForm` writes no second key:** the form posted two `idempotency-key` fields, which a
   guest start refused `guest.key_missing`; the form's own key serves.
+- **A first-party code's send that gives the browser its guest back hands the page that guest's token:** a send from a
+  browser whose guest its claim alone held (its first form's answer lost) wrote the guest's cookie but left the page's
+  antiforgery token the visitor's, so the page's next post was refused `antiforgery.invalid`; the send now rotates it, as a
+  guest start does, whatever the send answers.
+- **A guest start presenting a session this replica can't open is never sent again:** read as a retired reservation, as
+  one beneath it already was.

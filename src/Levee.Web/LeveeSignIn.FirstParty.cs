@@ -64,9 +64,10 @@ public static partial class LeveeSignIn
         {
             // A guest the browser holds by its claim alone (its first form's answer lost) given back now, as a sign-in's challenge
             // gives it back: the flow is bound to its session, which the browser then holds through a sign-in whose answer is lost.
-            if ((await sessions.LoadAsync(http)).Selected is null)
+            if ((await sessions.LoadAsync(http)).Selected is null && await GuestMerge.ResumeHeldAsync(http))
             {
-                await GuestMerge.ResumeHeldAsync(http);
+                // Its cookie is the browser's whatever the send answers, so the page's next post carries the guest's token.
+                Become(http, (await http.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme)).Principal!);
             }
             mark = await MarkAsync(http, sessions, browser, ct);
         }

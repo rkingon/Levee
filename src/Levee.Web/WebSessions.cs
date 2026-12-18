@@ -1099,11 +1099,12 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
 
     /// <summary>
     /// Whether the request presents a reservation retired unused, wherever it sorts among what it sent: one sent before the
-    /// sign-out that retired it, which the browser asked to be no one after. A record this replica can't open is read as one.
+    /// sign-out that retired it, which the browser asked to be no one after. A record this replica can't open is read as one,
+    /// the one selected too.
     /// </summary>
     public async Task<bool> PresentsRetiredAsync(HttpContext http, BrowserSession session)
     {
-        if (session.Retired)
+        if (session.Retired || session is { Record: not null, State: null })
         {
             return true;
         }

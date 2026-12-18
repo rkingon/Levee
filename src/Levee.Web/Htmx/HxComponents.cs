@@ -216,6 +216,9 @@ public sealed class HxForm : ComponentBase
 
     [Inject] private IServiceProvider Services { get; set; } = null!;
 
+    // Named, so no app's own cascading parameter takes it.
+    internal const string Cascaded = "Levee.HxForm";
+
     // Once per form: rendered again (a parent rendering twice), it keeps the key it took, the one its refusal kept included.
     private string? _key;
 
@@ -255,9 +258,10 @@ public sealed class HxForm : ComponentBase
         builder.CloseElement();
         // A <GuestKey /> inside reads it and writes no second key: two make the post's key none.
         builder.OpenComponent<CascadingValue<HxForm>>(12);
-        builder.AddComponentParameter(13, nameof(CascadingValue<HxForm>.Value), this);
-        builder.AddComponentParameter(14, nameof(CascadingValue<HxForm>.IsFixed), true);
-        builder.AddComponentParameter(15, nameof(CascadingValue<HxForm>.ChildContent), ChildContent);
+        builder.AddComponentParameter(13, nameof(CascadingValue<HxForm>.Name), Cascaded);
+        builder.AddComponentParameter(14, nameof(CascadingValue<HxForm>.Value), this);
+        builder.AddComponentParameter(15, nameof(CascadingValue<HxForm>.IsFixed), true);
+        builder.AddComponentParameter(16, nameof(CascadingValue<HxForm>.ChildContent), ChildContent);
         builder.CloseComponent();
         builder.CloseElement();
     }
@@ -270,7 +274,7 @@ public sealed class HxForm : ComponentBase
 /// </summary>
 public sealed class GuestKey : ComponentBase
 {
-    [CascadingParameter] private HxForm? Form { get; set; }
+    [CascadingParameter(Name = HxForm.Cascaded)] private HxForm? Form { get; set; }
 
     /// <summary>The field it posts: an endpoint reads the form's key from it, to send the guest's first write under the same key.</summary>
     public const string Field = PostedKey.Field;

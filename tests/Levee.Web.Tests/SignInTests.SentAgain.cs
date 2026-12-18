@@ -201,6 +201,30 @@ public sealed partial class SignInTests
     }
 
     [Fact]
+    public async Task A_guest_start_sent_before_a_sign_out_presenting_a_reservation_this_replica_cant_open_is_never_sent_again()
+    {
+        _provider = Guests;
+        await WebAsync();
+        var jar = new Jar();
+        jar.Put(await SessionAsync(TimeSpan.FromMinutes(15)));
+        jar.Apply(await SendAsync("/leave", jar.Header, method: HttpMethod.Post));
+        var before = _sessions!.Keys.ToHashSet();
+        jar.Apply(await SendAsync("/start", jar.Header, method: HttpMethod.Post));
+        var first = jar.Header;
+        var reserved = _sessions.Keys.Where(k => !before.Contains(k)).ToHashSet();
+        jar.Apply(await SendAsync("/leave", jar.Header, method: HttpMethod.Post));
+        // Sent before the sign-out retired its reservation, and read where no key ring opens that reservation's record.
+        _sessions.GarbledKey = reserved.Contains;
+
+        using var stale = await SendAsync("/start", first, method: HttpMethod.Post);
+        _sessions.GarbledKey = null;
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, stale.StatusCode);
+        Assert.Null(stale.Headers.Location);
+        Assert.Equal(0, GuestsAsked);
+    }
+
+    [Fact]
     public async Task Another_unavailable_failure_the_same_request_answers_is_never_sent_again()
     {
         _provider = Guests;
