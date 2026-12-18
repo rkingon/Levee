@@ -585,7 +585,7 @@ internal sealed record EvidenceScheme(string Scheme, EvidenceKind? Kind);
 /// request holds, the run of its pipeline): one key whichever package asks, so the gate and dispatch read one selection.
 /// </summary>
 internal sealed class EvidenceInvocation(object? endpoint, object? evaluation, object? result, (object? ReExecuted, object? Handled) run, object? published = null,
-    object? user = null) : IEquatable<EvidenceInvocation>
+    object? user = null, object? latest = null) : IEquatable<EvidenceInvocation>
 {
     private readonly object? _endpoint = endpoint;
     private readonly object? _evaluation = evaluation;
@@ -593,15 +593,16 @@ internal sealed class EvidenceInvocation(object? endpoint, object? evaluation, o
     private readonly (object? ReExecuted, object? Handled) _run = run;
     private readonly object? _published = published;
     private readonly object? _user = user;
+    private readonly object? _latest = latest;
 
     public bool Equals(EvidenceInvocation? other) =>
         other is not null && ReferenceEquals(_endpoint, other._endpoint) && ReferenceEquals(_evaluation, other._evaluation) && ReferenceEquals(_result, other._result)
         && ReferenceEquals(_run.ReExecuted, other._run.ReExecuted) && ReferenceEquals(_run.Handled, other._run.Handled)
-        && ReferenceEquals(_published, other._published) && ReferenceEquals(_user, other._user);
+        && ReferenceEquals(_published, other._published) && ReferenceEquals(_user, other._user) && ReferenceEquals(_latest, other._latest);
 
     public override bool Equals(object? obj) => Equals(obj as EvidenceInvocation);
 
-    public override int GetHashCode() => HashCode.Combine(Hash(_endpoint), Hash(_evaluation), Hash(_result), Hash(_run.ReExecuted), Hash(_run.Handled), Hash(_published), Hash(_user));
+    public override int GetHashCode() => HashCode.Combine(Hash(_endpoint), Hash(_evaluation), Hash(_result), Hash(_run.ReExecuted), Hash(_run.Handled), Hash(_published), Hash(_user), Hash(_latest));
 
     private static int Hash(object? o) => o is null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o);
 }

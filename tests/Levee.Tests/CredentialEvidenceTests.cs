@@ -869,6 +869,19 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
             }).RequireAuthorization(new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme).RequireAuthenticatedUser().Build()).AllowAnonymous();
             app.MapPost("/handled", (Func<HttpContext, Task<string>>)Mapped)
                 .RequireAuthorization(new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme).RequireAssertion(_ => true).Build());
+            app.MapPost("/handled-both", (Func<HttpContext, Task<string>>)Mapped)
+                .RequireAuthorization(new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme, AppScheme.Name).RequireAuthenticatedUser().Build());
+            // Read once, then a policy the Host evaluates for its own ends refuses, and the Host puts back what the request held.
+            app.MapPost("/read-twice", async (HttpContext http) =>
+            {
+                var first = await Mapped(http);
+                var (user, feature) = (http.User, http.Features.Get<IAuthenticateResultFeature>());
+                await http.RequestServices.GetRequiredService<IPolicyEvaluator>()
+                    .AuthenticateAsync(new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme).RequireAssertion(_ => true).Build(), http);
+                (http.User, _) = (user, 0);
+                http.Features.Set(feature);
+                return $"{first}|{await Mapped(http)}";
+            }).RequireAuthorization(new AuthorizationPolicyBuilder(AppScheme.Name).RequireAuthenticatedUser().Build());
         }, first: s => s.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationMiddlewareResultHandler, Auxiliary>());
 
         Assert.Equal("no one", await PostAsync(http, "anyone", bearer: "levee-dev.not-a-token"));
@@ -876,6 +889,27 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
         Assert.Equal("carol", await PostAsync(http, "own", own: "carol"));
         Assert.Equal("no one", await PostAsync(http, "allowed", bearer: "levee-dev.not-a-token"));
         Assert.Equal("no one", await PostAsync(http, "handled", bearer: "levee-dev.not-a-token"));
+        // The handler's evaluation naming no scheme hands on what the endpoint's own authenticated, decided by that alone.
+        Assert.Equal("ada", await PostAsync(http, "handled", development: "ada"));
+        Assert.Equal("no one", await PostAsync(http, "handled-both", development: "ada", own: "carol"));
+        Assert.Equal("carol|no one", await PostAsync(http, "read-twice", own: "carol", bearer: "levee-dev.not-a-token"));
+    }
+
+    /// <summary>
+    /// An endpoint whose policy names no scheme hands on the default's refusal: a policy the Host evaluates after it, answering
+    /// no one, makes it no anonymous caller.
+    /// </summary>
+    [Fact]
+    public async Task A_default_refusal_an_endpoint_naming_no_scheme_handed_on_stands_whatever_the_Host_evaluates_after()
+    {
+        var http = await HostAsync(before: app => app.MapPost("/anyone", async (HttpContext http) =>
+        {
+            await http.RequestServices.GetRequiredService<IPolicyEvaluator>()
+                .AuthenticateAsync(new AuthorizationPolicyBuilder(AppScheme.Name).RequireAssertion(_ => true).Build(), http);
+            return await Mapped(http);
+        }).RequireAuthorization(new AuthorizationPolicyBuilder().RequireAssertion(_ => true).Build()).AllowAnonymous());
+
+        Assert.Equal("no one", await PostAsync(http, "anyone", bearer: "levee-dev.not-a-token"));
     }
 
     /// <summary>An authorization result handler of the app's that evaluates and authorizes a policy naming no scheme of its own first.</summary>
@@ -885,7 +919,7 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
 
         public async Task HandleAsync(RequestDelegate next, HttpContext context, AuthorizationPolicy policy, PolicyAuthorizationResult authorizeResult)
         {
-            if (context.Request.Path == "/handled")
+            if (context.Request.Path.StartsWithSegments("/handled") || context.Request.Path == "/handled-both")
             {
                 var evaluator = context.RequestServices.GetRequiredService<IPolicyEvaluator>();
                 var own = new AuthorizationPolicyBuilder().RequireAssertion(_ => true).Build();

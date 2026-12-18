@@ -9,6 +9,10 @@ bump: patch
 - **Under a policy evaluator of the Host's, an endpoint whose policy names no scheme maps no one where the default is
   Levee's or one of Levee's schemes answered or refused a call the evaluator itself made**, as one whose policy names a Levee scheme already did,
   though the evaluator hands back the default's own result: leave policy evaluation to ASP.NET Core's.
+- **A credential Levee's scheme refused in any policy evaluation of an endpoint's run refuses the request**, an evaluation
+  the Host makes for its own ends (in middleware, an authorization result handler) included, though the endpoint's own
+  policy names only the app's scheme: a request presenting a Levee token it means to be read by the app's scheme alone
+  sends it where no Levee scheme is evaluated.
 - **A Host consent read by `Levee.Identity.Session` binds its form to that sign-in:** while 0.18.0 and 0.18.1 Hosts serve
   side by side, a consent form rendered by one and posted to the other is refused as expired and asks again.
 

@@ -22,13 +22,15 @@ internal static class CredentialMappings
     {
         var evidence = LeveeEvidence.Of(http);
         var endpoint = http.GetEndpoint();
-        // This run's evaluation authorization decided on, where one did (an anonymous endpoint's decides on none): its last otherwise.
+        // This run's evaluation authorization decided on, where one did (an anonymous endpoint's decides on none), one naming
+        // schemes before one that names none, which only hands on what the request already holds; its last otherwise.
         var evaluations = Run(http, evidence);
-        var evaluation = evaluations.LastOrDefault(e => e.Authorized) ?? evaluations.LastOrDefault();
+        var evaluation = evaluations.LastOrDefault(e => e.Authorized && e.Schemes.Count > 0) ?? evaluations.LastOrDefault(e => e.Authorized)
+            ?? evaluations.LastOrDefault(e => e.Schemes.Count > 0) ?? evaluations.LastOrDefault();
         var feature = http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult;
         var result = feature is not null && ReferenceEquals(feature.Principal, http.User) ? feature : null;
-        // The user too: one set after a selection is another selection's.
-        return evidence.Select(new EvidenceInvocation(endpoint, evaluation, result, LeveeEvidence.Execution(http), feature, http.User),
+        // The user, and the run's latest evaluation, too: one set or made after a selection is another selection's.
+        return evidence.Select(new EvidenceInvocation(endpoint, evaluation, result, LeveeEvidence.Execution(http), feature, http.User, evaluations.LastOrDefault()),
             () => new Selecting(http, evidence).Make(evaluation, result));
     }
 
@@ -83,7 +85,7 @@ internal static class CredentialMappings
             return kept is { Outcome: SelectionOutcome.Proven, Capture.Kind: EvidenceKind.Session } ? kept.Capture : null;
         }
         var selecting = new Selecting(http, evidence);
-        return evidence.Evaluations().Where(e => ReferenceEquals(e.Endpoint, http.GetEndpoint()) && e.Schemes.Contains(scheme))
+        return Run(http, evidence).Where(e => e.Schemes.Contains(scheme))
             .SelectMany(e => e.Participants()).Where(p => p.Requested == scheme).Select(p => selecting.Provenance(p))
             .LastOrDefault(p => p is (Kind.Levee, { Kind: EvidenceKind.Session })).Capture;
     }
@@ -165,8 +167,10 @@ internal static class CredentialMappings
         private EvidenceSelection Choose(EvidenceEvaluation? evaluation, AuthenticateResult? result)
         {
             // Levee's refusal in any evaluation of the endpoint's run stands: one the Host made for its own ends, before or after
-            // the endpoint's own, erases none of it.
-            if (Run(http, evidence).Any(e => e.Participants().Any(p => Provenance(p).Kind == Kind.Refused)))
+            // the endpoint's own, erases none of it. One naming no scheme hands on the default's, refusal included.
+            var run = Run(http, evidence);
+            if (run.Any(e => e.Participants().Any(p => Provenance(p).Kind == Kind.Refused))
+                || run.Any(e => e.Schemes.Count == 0) && DefaultAttempts().Any(a => Provenance(a).Kind == Kind.Refused))
             {
                 return EvidenceSelection.Refused(RefusedText);
             }
@@ -347,12 +351,9 @@ internal static class CredentialMappings
         private IReadOnlyList<EvidenceAttempt> DefaultAttempts()
         {
             var defaults = evidence.Attempts().Where(a => a.Default).ToList();
-            var run = defaults.Count == 0 || defaults.Any(a => Same(a.Execution, LeveeEvidence.Execution(http))) ? LeveeEvidence.Execution(http) : defaults[^1].Execution;
-            return [.. defaults.Where(a => Same(a.Execution, run))];
+            var run = defaults.Count == 0 || defaults.Any(a => LeveeEvidence.SameRun(a.Execution, LeveeEvidence.Execution(http))) ? LeveeEvidence.Execution(http) : defaults[^1].Execution;
+            return [.. defaults.Where(a => LeveeEvidence.SameRun(a.Execution, run))];
         }
-
-        private static bool Same((object? ReExecuted, object? Handled) a, (object? ReExecuted, object? Handled) b) =>
-            ReferenceEquals(a.ReExecuted, b.ReExecuted) && ReferenceEquals(a.Handled, b.Handled);
     }
 
     /// <summary>
