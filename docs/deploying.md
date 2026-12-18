@@ -323,8 +323,10 @@ What changes at run time with nothing the app wrote:
   resource gate reads is held to 1 MiB (413) however it was buffered.
 - **A Development token's member fields are its own claims as its form gave them**, whatever a transformation makes of
   them.
-- **A Host consent's form is bound to the sign-in its session read:** one rendered before the same person signed in
-  again is refused as expired and asks again.
+- **A Host consent's form under `Levee.Identity.Session` is bound to that one sign-in:** one rendered before the same
+  person signed in again is refused as expired and asks again
+  ([a Host's consent](connections.md#a-users-consent)). The vendor's return keeps the browser's antiforgery cookie, so a
+  form open in another tab still posts, unless the app's own page it lands on mints a token on every request.
 
 ### From 0.17.2 to 0.18.0
 
