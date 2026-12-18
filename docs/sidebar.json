@@ -29,6 +29,7 @@
         "failures",
         "sign-in",
         "security",
+        "admin",
         "modules",
         "plans",
         "telemetry",
@@ -121,6 +122,7 @@
     },
     "decisions": {
       "fragments": {
+        "consentrefusedyourconsentrefusedpage-reads-as-doubled-brackets": "decisions/#consentrefusedyourconsentrefusedpage-a-type-argument-the-app-names-is-written-as-a-name",
         "trust-model": "security/#what-holds-it",
         "forks": "decisions/#built",
         "decided": "decisions/#built",
@@ -271,7 +273,8 @@
         "0150": "decisions/#built",
         "0160": "decisions/#built",
         "0170": "decisions/#built",
-        "0172": "decisions/#the-scopes-policy-read-once-a-statement-not-once-a-row"
+        "0172": "decisions/#the-scopes-policy-read-once-a-statement-not-once-a-row",
+        "0180": "decisions/#built"
       }
     },
     "sign-in": {
@@ -283,11 +286,13 @@
     },
     "decisions/why-not": {
       "fragments": {
+        "consentrefusedyourconsentrefusedpage-reads-as-doubled-brackets": "decisions/#consentrefusedyourconsentrefusedpage-a-type-argument-the-app-names-is-written-as-a-name",
         "keep-a-value-derived-from-an-aggregate-its-stamp-when-its-stale-and-its-recompute-a-households-forecast": "decisions/why-not/#keep-a-value-derived-from-an-aggregate-its-stamp-when-its-stale-and-its-recompute-a-teams-forecast",
         "a-unit-on-a-lists-numeric-items": "decisions/#a-unit-on-a-lists-numeric-items",
         "a-quota-counted-by-an-inputs-member-sign-ups-per-address": "decisions/#a-quota-counted-by-an-inputs-member-sign-ups-per-address",
         "a-child-its-converter-cant-read-holding-back-its-siblings-poll": "decisions/#a-child-its-converter-cant-read-holding-back-its-siblings-poll",
-        "a-signed-in-webs-session-cookie-under-a-proxys-default-header-limit": "decisions/#a-signed-in-webs-session-cookie-under-a-proxys-default-header-limit"
+        "a-signed-in-webs-session-cookie-under-a-proxys-default-header-limit": "decisions/#a-signed-in-webs-session-cookie-under-a-proxys-default-header-limit",
+        "an-operation-held-to-a-parent-an-organizations-own-writes": "decisions/#an-operation-held-to-a-parent-an-organizations-own-writes"
       }
     },
     "reference/options": {

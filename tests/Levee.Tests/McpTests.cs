@@ -84,17 +84,17 @@ public sealed class McpTests
     }
 
     [Fact]
-    public void Two_operations_one_tool_name_fail_at_startup()
+    public void Two_operations_one_tool_name_fail_as_the_catalog_is_made_naming_where_each_is_declared()
     {
-        var catalog = new OperationCatalog(
+        var clash = Assert.Throws<InvalidOperationException>(() => new OperationCatalog(
         [
             OperationDescriptor.Create<Echo, EchoView>("a.b_c", "", "member", Effects.Read, Idempotency.Safe, platform: true),
             OperationDescriptor.Create<Crash, Unit>("a_b.c", "", "member", Effects.Read, Idempotency.Safe, platform: true),
-        ]);
+        ]));
 
-        var clash = Assert.Throws<InvalidOperationException>(() => OperationTool.For(catalog, new LeveeMcpOptions()));
-
-        Assert.Contains("a_b_c", clash.Message, StringComparison.Ordinal);
+        Assert.Contains("MCP tool a_b_c", clash.Message, StringComparison.Ordinal);
+        Assert.Contains($"{typeof(Echo).FullName} in Levee.Tests", clash.Message, StringComparison.Ordinal);
+        Assert.Contains($"{typeof(Crash).FullName} in Levee.Tests", clash.Message, StringComparison.Ordinal);
     }
 
     [Fact]

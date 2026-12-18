@@ -84,7 +84,7 @@ internal sealed class DeliverEventHandler(IWebhooks webhooks) : IOperationHandle
 
 <!-- snippet: webhooks-grant -->
 ```csharp
-("webhooks", { Subject: WebhookSender.Subject, Kind: SubjectKind.System }) => null, // each webhook delivery, sent by Levee's job as the platform
+_ when request.ModuleGranted => null, // what a module grants: its own words, its sender's deliveries; an arm above refuses what it grants
 ```
 <!-- end-snippet -->
 
@@ -100,7 +100,8 @@ process adds Levee's jobs, refuses the start, as does an app that takes `IWebhoo
 holder for a delivery is recorded unsent without running; only the delivery operation,
 run by Levee's job for the delivery it was made for, sends one; the app's SQL reaching webhooks' functions fails the build
 ([LEVEE004](rules.md#levee004-only-the-dispatcher-saves-and-commits)). **You decide:** who may subscribe (the operations'
-access), the names each endpoint takes, and the policy's arm for `WebhookSender`.
+access), the names each endpoint takes, and whether the policy accepts the module's grant of its delivery to `WebhookSender`
+(`_ when request.ModuleGranted => null`) or vetoes it in an arm above.
 
 ### Managing them
 
@@ -153,6 +154,10 @@ public sealed record UnsubscribeEndpoint(Guid Endpoint, string Tenant) : IOperat
 }
 ```
 <!-- end-snippet -->
+
+Staff reach every tenant's from Levee's admin operations (`levee.webhooks.list`, `levee.webhooks.replay`): each
+delivery by its endpoint's origin alone, never its body or a secret, and a replay named with its tenant, made as the
+tenant's own replay is; an unsubscribed endpoint's is left as it is, and one turned off waits until the tenant turns it on.
 
 ## Recorded with the write
 
@@ -251,7 +256,7 @@ public async Task A_note_reaches_the_tenants_endpoint_signed_by_its_secret()
 
 ## Your choice
 
-The delivery operation's name and access, and the policy's arm that grants it to `WebhookSender`; who may subscribe and
+The delivery operation's name and access, which the module grants to `WebhookSender` alone and the policy may veto; who may subscribe and
 manage endpoints; and the timing: `o.Webhooks(w => { w.Every = ...; w.Attempts = ...; w.RetryAfter = ...; w.TurnOffAfter = ...; w.Overlap = ...; })`.
 
 ## Not here

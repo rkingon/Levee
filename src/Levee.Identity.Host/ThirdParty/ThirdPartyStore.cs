@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text.Json;
 using Levee.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -5,6 +6,9 @@ using Npgsql;
 using NpgsqlTypes;
 
 namespace Levee.Identity;
+
+/// <summary>An authorization as its row stands: whose, which client's, and what it was granted under.</summary>
+internal sealed record ConsentRow(string? Subject, string? Client, ImmutableDictionary<string, JsonElement> Properties);
 
 /// <summary>A consent asked for, as it waits for the member's answer: the authorization request it answers, and where it may act.</summary>
 internal sealed record ConsentRequest(Guid Id, string Subject, string ClientId, IReadOnlyDictionary<string, string> Request, string[] Partitions);
@@ -125,6 +129,41 @@ internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] 
         return id;
     }
 
+    /// <summary>
+    /// Keeps the consent one sign-in's proof asks for, once: <paramref name="id"/> is the proof's own, so the request asked again with
+    /// it opens the same consent, still waiting; false where that one was answered or let lapse, and nothing new is kept.
+    /// </summary>
+    public async Task<bool> AskOnceAsync(Guid id, string subject, string clientId, IReadOnlyDictionary<string, string> request, CancellationToken ct)
+    {
+        var now = time.GetUtcNow();
+        await using (var insert = identity.CreateCommand("""
+            insert into identity.levee_consent_requests (id, subject, client_id, request, partitions, created_at) values ($1, $2, $3, $4, '{}', $5)
+            on conflict (id) do nothing
+            """))
+        {
+            insert.Parameters.Add(new() { Value = id });
+            insert.Parameters.Add(new() { Value = subject });
+            insert.Parameters.Add(new() { Value = clientId });
+            insert.Parameters.Add(new() { Value = JsonSerializer.Serialize(request), NpgsqlDbType = NpgsqlDbType.Jsonb });
+            insert.Parameters.Add(new() { Value = now });
+            if (await insert.ExecuteNonQueryAsync(ct) == 1)
+            {
+                return true;
+            }
+        }
+        // Kept by another visit of the same proof: read in a statement of its own, whose snapshot holds what that visit committed,
+        // which the insert's own statement, waiting on it, never sees.
+        await using var kept = identity.CreateCommand("""
+            select exists (select from identity.levee_consent_requests
+                           where id = $1 and subject = $2 and client_id = $3 and consumed_at is null and created_at > $4)
+            """);
+        kept.Parameters.Add(new() { Value = id });
+        kept.Parameters.Add(new() { Value = subject });
+        kept.Parameters.Add(new() { Value = clientId });
+        kept.Parameters.Add(new() { Value = now - ConsentLifetime });
+        return await kept.ExecuteScalarAsync(ct) is true;
+    }
+
     /// <summary>A consent asked of <paramref name="subject"/> and not yet answered, for its page; null otherwise.</summary>
     public async Task<ConsentRequest?> AskedAsync(Guid id, string subject, CancellationToken ct) =>
         await ReadAsync("""
@@ -169,6 +208,92 @@ internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] 
         await using var command = identity.CreateCommand("""select "Status" = 'valid' from identity."OpenIddictAuthorizations" where "Id" = $1""");
         command.Parameters.Add(new() { Value = id });
         return await command.ExecuteScalarAsync(ct) is true;
+    }
+
+    /// <summary>
+    /// The authorization <paramref name="id"/> as its row stands, valid; null where it isn't. Read from its row: never OpenIddict's
+    /// entity cache, which another replica's revocation doesn't reach.
+    /// </summary>
+    public async Task<ConsentRow?> ConsentAsync(string id, CancellationToken ct)
+    {
+        await using var connection = await identity.OpenConnectionAsync(ct);
+        return await ConsentAsync(connection, null, id, hold: false, ct);
+    }
+
+    /// <summary>
+    /// The authorization <paramref name="id"/>, held valid until the returned hold is disposed: a share lock on its row, in a
+    /// transaction of the store's own, so a revocation of it commits before this reads it or waits for the hold's end. What it
+    /// is is read on the very connection that holds it, so a holder never asks the pool for another. Null where it isn't valid
+    /// now, and nothing is held.
+    /// </summary>
+    public async Task<HeldConsent?> HoldValidAsync(string id, CancellationToken ct)
+    {
+        // The hold keeps one connection, and takes no other.
+        var admitted = await held.AdmitAsync(ct);
+        NpgsqlConnection? connection = null;
+        NpgsqlTransaction? transaction = null;
+        try
+        {
+            connection = await identity.OpenConnectionAsync(ct);
+            transaction = await connection.BeginTransactionAsync(ct);
+            if (await ConsentAsync(connection, transaction, id, hold: true, ct) is { } row)
+            {
+                return new HeldConsent(row, connection, transaction, admitted);
+            }
+        }
+        catch
+        {
+            await ReleaseAsync(connection, transaction, admitted);
+            throw;
+        }
+        await ReleaseAsync(connection, transaction, admitted);
+        return null;
+    }
+
+    private static async Task<ConsentRow?> ConsentAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string id, bool hold, CancellationToken ct)
+    {
+        await using var read = new NpgsqlCommand($"""
+            select a."Subject", c."ClientId", a."Properties" from identity."OpenIddictAuthorizations" a
+              left join identity."OpenIddictApplications" c on c."Id" = a."ApplicationId"
+              where a."Id" = $1 and a."Status" = 'valid'{(hold ? " for share of a" : "")}
+            """, connection, transaction);
+        read.Parameters.Add(new() { Value = id });
+        await using var reader = await read.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct))
+        {
+            return null;
+        }
+        var properties = reader.IsDBNull(2) ? null : JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(reader.GetString(2));
+        return new(reader.IsDBNull(0) ? null : reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1),
+            properties?.ToImmutableDictionary(StringComparer.Ordinal) ?? ImmutableDictionary<string, JsonElement>.Empty);
+    }
+
+    // Its transaction read only: ended, nothing to commit.
+    private static async Task ReleaseAsync(NpgsqlConnection? connection, NpgsqlTransaction? transaction, IAsyncDisposable admitted)
+    {
+        try
+        {
+            if (transaction is not null)
+            {
+                await transaction.DisposeAsync();
+            }
+            if (connection is not null)
+            {
+                await connection.DisposeAsync();
+            }
+        }
+        finally
+        {
+            await admitted.DisposeAsync();
+        }
+    }
+
+    /// <summary>A consent held valid (<see cref="HoldValidAsync"/>), as it was read under its hold, until disposed.</summary>
+    internal sealed class HeldConsent(ConsentRow row, NpgsqlConnection connection, NpgsqlTransaction transaction, IAsyncDisposable admitted) : IAsyncDisposable
+    {
+        public ConsentRow Row { get; } = row;
+
+        public ValueTask DisposeAsync() => new(ReleaseAsync(connection, transaction, admitted));
     }
 
     /// <summary>

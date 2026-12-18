@@ -147,6 +147,13 @@ public sealed class NewAppTests : IDisposable
         Assert.True(fixture.IndexOf("Modules = LeveeComposition.Modules,", StringComparison.Ordinal) < fixture.IndexOf("CredentialLeads = FullCredentials.Leads,", StringComparison.Ordinal), fixture);
         Assert.DoesNotContain("Sql = ", fixture, StringComparison.Ordinal);
         Assert.Contains(".CredentialLeads(FullCredentials.Leads));", Read("Full", "src", "Full.Composition", "FullComposition.cs"), StringComparison.Ordinal);
+        // The Tool reads the drains from the Composition's own registration, and grants none a setting alone names.
+        Assert.Contains("registered.AddFull(builder.Configuration, builder.Environment);", tool, StringComparison.Ordinal);
+        Assert.Contains("LeveeOwnerPlan.Of(registered).DrainLogins", tool, StringComparison.Ordinal);
+        Assert.Contains("{LeveeSchema.Drains([.. drains.Select(d => d.Role)])}", tool, StringComparison.Ordinal);
+        // The pipeline fixture reads the same registration over the settings its Host reads, so its database makes the drains that
+        // Host declares and no other.
+        Assert.Contains("Plan = LeveeHostPlan.Of<Entry>((services, configuration, environment) => services.AddFull(configuration, environment)),", fixture, StringComparison.Ordinal);
         Assert.Single(Directory.EnumerateFiles(Path.Combine(_dir, "Full"), "*.cs", SearchOption.AllDirectories), f => File.ReadAllText(f).Contains("\"full_\"", StringComparison.Ordinal));
         Assert.Contains("builder.Services.AddSingleton<IJobPrincipals, JobPrincipals>();", plain, StringComparison.Ordinal);
         Assert.Contains("ValueTask.FromResult<Principal>(job.Member ? new Member(job.Subject) : job);", Read("Plain", "src", "Plain.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
@@ -322,8 +329,7 @@ public sealed class NewAppTests : IDisposable
         var migration = Assert.Single(app.Migrations);
         Assert.Equal((NewApp.InitialMigration, true), (migration.Id, migration.AddsLeveeSchema));
         Assert.True(app.DotnetEf);
-        // No drain's grants: the scaffold composes no Levee.Events, and a role it granted them would read every tenant's audit.
-        Assert.Equal((tool && jobs, tool, false), (app.ToolInstallsJobs, app.ToolGrants, app.ToolGrantsDrains));
+        Assert.Equal((tool && jobs, tool), (app.ToolInstallsJobs, app.ToolGrants));
         if (!tool)
         {
             return;

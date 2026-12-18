@@ -1,55 +1,85 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using OpenIddict.Abstractions;
 using OpenIddict.Server;
 using OpenIddict.Validation;
+using OpenIddict.Validation.AspNetCore;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace Levee.Identity;
 
 /// <summary>
-/// What a token Levee issued is held to beyond its signature and lifetime, read as it's used: a guest's, that it's still a
-/// guest; a registered client's, that its row is live; one of a provider sign-in (<c>sid</c>), that it hasn't ended; a staff
-/// token under the platform's grant, that the grant is live. One
-/// answer for every place a token is used (a request, a stream's recheck, introspection, a code's or refresh token's
-/// redemption), so no place holds a token to less than another.
+/// What a token Levee issued is held to beyond its signature and lifetime, read once of its claims as they're validated and
+/// never of them again: whatever the Host changes of a request's claims since changes nothing of what its token is held to.
 /// </summary>
-internal sealed class TokenHolds(GuestStore guests, RegisteredClientUnit registered, StaffUnit staff, SessionEnds sessions)
+internal sealed record HeldToken(string? Subject, bool Guest, string? Registered, string? Session, bool Staff, Guid? Grant, bool Delegate,
+    StaffConsent? Connection, DateTimeOffset? Issued, DateTimeOffset? Expires)
 {
-    /// <summary>Whether anything holds <paramref name="token"/> beyond its signature, so a long-lived response asks again.</summary>
-    public static bool Held(ClaimsPrincipal token) =>
-        token.GetClaim(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Guest)
-        || token.GetClaim(RegisteredClientUnit.RegisteredProperty) is not null
-        || token.GetClaim(StaffUnit.Claim) is not null
-        || token.GetClaim(LeveeClaims.SessionId) is not null;
+    public static HeldToken Of(ClaimsPrincipal token) => new(
+        token.GetClaim(Claims.Subject),
+        token.GetClaim(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Guest),
+        token.GetClaim(RegisteredClientUnit.RegisteredProperty),
+        token.GetClaim(LeveeClaims.SessionId) is { Length: > 0 } session ? session : null,
+        token.GetClaim(StaffUnit.Claim) is not null,
+        StaffUnit.HeldBy(token),
+        ThirdParty.Staff(token),
+        Connected(token),
+        // An access token's issue, which the connection's duration counts from; a code or a refresh token lasts to its deadline.
+        token.HasTokenType(TokenTypeIdentifiers.AccessToken) ? token.GetCreationDate() ?? DateTimeOffset.MinValue : null,
+        token.GetExpirationDate());
 
+    /// <summary>Whether anything holds it beyond its signature, so a long-lived response asks again.</summary>
+    public bool Held => Guest || Delegate || Registered is not null || Staff || Session is not null;
+
+    // A staff delegate's connection as any of its tokens names it: an access token's resource is its audience, a code's or a
+    // refresh token's the resource it was issued for.
+    private static StaffConsent? Connected(ClaimsPrincipal token) =>
+        token.GetAuthorizationId() is { } consent && StaffUnit.HeldBy(token) is { } grant && token.GetClaim(LeveeClaims.Client) is { } client
+        && (token.GetResources() is [var resource] ? resource : token.GetAudiences() is [var audience] ? audience : null) is { } named
+            ? new StaffConsent(consent, grant, named, client)
+            : null;
+}
+
+/// <summary>
+/// What a token Levee issued is held to: a guest's, that it's still a guest; a registered client's, that its row is live; one
+/// of a provider sign-in (<c>sid</c>), that it hasn't ended; a staff token under the platform's grant, that the grant is live;
+/// a staff delegate's, its grant and its connection. One answer for every place a token is used (a request, a stream's
+/// recheck, introspection, a code's or refresh token's redemption), so no place holds a token to less than another.
+/// </summary>
+internal sealed class TokenHolds(GuestStore guests, RegisteredClientUnit registered, StaffUnit staff, SessionEnds sessions, IServiceProvider services)
+{
     /// <summary>
     /// Why <paramref name="token"/> no longer holds, or null while it does. A guest's while a move of it is under way doesn't,
     /// so nothing it sends lands between its work moving and its tokens ending; with <paramref name="movingHolds"/> it does here,
     /// for a caller that answers it as not yet, never as gone.
     /// </summary>
-    public async Task<string?> RefusedAsync(ClaimsPrincipal token, CancellationToken ct, bool movingHolds = false)
+    public async Task<string?> RefusedAsync(HeldToken token, CancellationToken ct, bool movingHolds = false)
     {
-        var subject = token.GetClaim(Claims.Subject);
-        if (token.GetClaim(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Guest)
-            && (subject is null || await guests.FindAsync(subject, ct) is not { Live: true } guest || guest.Moving && !movingHolds))
+        if (token.Guest && (token.Subject is null || await guests.FindAsync(token.Subject, ct) is not { Live: true } guest || guest.Moving && !movingHolds))
         {
             return "The guest this token was issued to isn't a guest any more.";
         }
-        if (token.GetClaim(RegisteredClientUnit.RegisteredProperty) is { } client
-            && (!Guid.TryParse(client, out var row) || !await registered.LiveAsync(row, ct)))
+        if (token.Registered is { } client && (!Guid.TryParse(client, out var row) || !await registered.LiveAsync(row, ct)))
         {
             return "The client this token was issued to is revoked.";
         }
-        if (token.GetClaim(LeveeClaims.SessionId) is { Length: > 0 } session && await sessions.EndedAsync(session, ct))
+        if (token.Session is { } session && await sessions.EndedAsync(session, ct))
         {
             return "The sign-in this token was issued under has ended.";
         }
-        if (token.GetClaim(StaffUnit.Claim) is not null
-            && (subject is null || StaffUnit.HeldBy(token) is not { } grant || !await staff.LiveAsync(grant, subject, ct)))
+        // A staff delegate's grant is read with its connection, below.
+        if (token.Staff && !token.Delegate && (token.Subject is null || token.Grant is not { } grant || !await staff.LiveAsync(grant, token.Subject, ct)))
         {
             return "The staff grant this token was issued under is revoked.";
+        }
+        // A staff delegate is held to its grant and its connection whatever else it carries: without either it holds nothing.
+        if (token.Delegate && (token.Subject is null || token.Connection is not { } connection
+            || services.GetService<StaffStanding>() is not { } standing
+            || !await standing.StandsAsync(token.Subject, connection, token.Issued, ct)))
+        {
+            return "The connection this token was issued under was revoked, or has ended.";
         }
         return null;
     }
@@ -57,8 +87,9 @@ internal sealed class TokenHolds(GuestStore guests, RegisteredClientUnit registe
 
 /// <summary>
 /// Every token the Host is presented, and every one a resource server introspects, held to <see cref="TokenHolds"/>: refused
-/// once what it's held to is gone. A request's token is set as the one credential its long-lived response (a stream) asks
-/// after again, so nothing it's held to is left out of the recheck.
+/// once what it's held to is gone. A request's token is held as it was validated: what it's held to, the one credential its
+/// long-lived response (a stream) asks after again; and a staff member's or a staff delegate's, the credential the request's
+/// mapping makes them of, kept with the request under this scheme, before any claims transformation of the Host's.
 /// </summary>
 internal sealed class HeldTokens(TokenHolds holds, IServiceScopeFactory scopes, TimeProvider time)
     : IOpenIddictValidationHandler<OpenIddictValidationEvents.ProcessAuthenticationContext>,
@@ -84,31 +115,55 @@ internal sealed class HeldTokens(TokenHolds holds, IServiceScopeFactory scopes, 
         {
             return;
         }
-        if (await holds.RefusedAsync(principal, context.CancellationToken) is { } why)
+        var held = HeldToken.Of(principal);
+        if (await holds.RefusedAsync(held, context.CancellationToken) is { } why)
         {
             context.Reject(Errors.InvalidToken, why);
             return;
         }
-        if (TokenHolds.Held(principal) && context.Transaction.GetHttpRequest()?.HttpContext is { } http)
+        if (context.Transaction.GetHttpRequest()?.HttpContext is not { } http)
         {
-            http.Features.Set<IRecheckedCredential>(new Rechecked(scopes, principal, principal.GetExpirationDate(), time));
+            return;
+        }
+        var recheck = held.Held ? new Rechecked(scopes, held, time) : null;
+        if (recheck is not null)
+        {
+            http.Features.Set<IRecheckedCredential>(recheck);
+        }
+        // Kept by the token itself, which the scheme's result carries (its properties), whatever becomes of its principal.
+        if (context.AccessToken is { Length: > 0 } token && Credential(principal, held, recheck) is { } validated)
+        {
+            CredentialMappings.Add(http, token, validated);
         }
     }
 
+    /// <summary>A staff member's or a staff delegate's token, as it was just validated; null for any other's.</summary>
+    private static ValidatedCredential? Credential(ClaimsPrincipal token, HeldToken held, IRecheckedCredential? recheck) =>
+        held.Subject is not { Length: > 0 } subject ? null
+        : LeveeClaims.Parse(token.GetClaim(LeveeClaims.Caller)) switch
+        {
+            Caller.Staff => new(OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme, Caller.Staff, subject, held.Session, null,
+                System.Collections.Frozen.FrozenSet<string>.Empty, recheck),
+            Caller.StaffDelegate when held.Connection is { } connection => new(OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme,
+                Caller.StaffDelegate, subject, held.Session, connection,
+                System.Collections.Frozen.FrozenSet.ToFrozenSet(token.GetClaims(LeveeClaims.Access), StringComparer.Ordinal), recheck),
+            _ => null,
+        };
+
     public async ValueTask HandleAsync(OpenIddictServerEvents.ValidateIntrospectionRequestContext context)
     {
-        if (!context.IsRejected && context.GenericTokenPrincipal is { } principal && await holds.RefusedAsync(principal, context.CancellationToken) is { } why)
+        if (!context.IsRejected && context.GenericTokenPrincipal is { } principal && await holds.RefusedAsync(HeldToken.Of(principal), context.CancellationToken) is { } why)
         {
             context.Reject(Errors.InvalidToken, why);
         }
     }
 
     /// <summary>Each recheck in a scope of its own: the request's may be gone, or busy, by the time a stream asks.</summary>
-    private sealed class Rechecked(IServiceScopeFactory scopes, ClaimsPrincipal token, DateTimeOffset? expires, TimeProvider time) : IRecheckedCredential
+    private sealed class Rechecked(IServiceScopeFactory scopes, HeldToken token, TimeProvider time) : IRecheckedCredential
     {
         public async Task<bool> HoldsAsync(CancellationToken ct)
         {
-            if (expires is { } at && at <= time.GetUtcNow())
+            if (token.Expires is { } at && at <= time.GetUtcNow())
             {
                 return false;
             }

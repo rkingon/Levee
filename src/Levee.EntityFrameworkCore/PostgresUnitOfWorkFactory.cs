@@ -64,6 +64,15 @@ internal sealed class NotAMemberException() : Exception("The caller holds no mem
 
 internal sealed class ParentElsewhereException() : Exception("The caller is held to a parent this transaction isn't under.");
 
+/// <summary>
+/// A call that fails its operation with a refusal of the caller's (its credential's ceiling), where the call answers no result to
+/// carry it: answered as <see cref="Refusal"/>, the write rolled back.
+/// </summary>
+internal sealed class OperationRefusedException(Error refusal) : Exception(refusal.Message)
+{
+    public Error Refusal { get; } = refusal;
+}
+
 internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTransaction ambient, IOptions<OneContext> one,
     IEnumerable<OwnedRelations> owned, IsolationChecked isolated, IEnumerable<BilledActions> billed, TlsChecked tls,
     Microsoft.Extensions.Logging.ILoggerFactory? logs = null, OperationCatalog? catalog = null, JobEndsUsed? ending = null,
@@ -94,7 +103,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
               from pg_catalog.pg_class c
               join pg_catalog.pg_namespace s on s.oid = c.relnamespace
               where c.relkind in ('r', 'p', 'v', 'm', 'f')
-                and s.nspname <> 'information_schema' and s.nspname not like 'pg\_%' and has_schema_privilege(s.oid, 'usage')
+                and s.nspname <> 'information_schema' and s.nspname not like E'pg\\_%' and has_schema_privilege(s.oid, 'usage')
                 and not (s.nspname || '.' || c.relname = any ({1})) and c.relname <> '__EFMigrationsHistory'
                 and not exists (select 1 from pg_catalog.pg_depend e where e.classid = 'pg_catalog.pg_class'::regclass and e.objid = c.oid and e.deptype = 'e')
                 and (has_table_privilege(c.oid, 'select') or has_table_privilege(c.oid, 'insert')
@@ -141,7 +150,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             union all
             select current_user || ' owns ' || c.oid::regclass::text
             from pg_catalog.pg_class c join pg_catalog.pg_namespace s on s.oid = c.relnamespace
-            where c.relrowsecurity and s.nspname <> 'information_schema' and s.nspname not like 'pg\_%'
+            where c.relrowsecurity and s.nspname <> 'information_schema' and s.nspname not like E'pg\\_%'
               and pg_catalog.pg_has_role(c.relowner, 'member')
             """).ToListAsync(ct);
         if (unbound.Count > 0)
@@ -261,11 +270,12 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             select distinct c.oid::int8 as "Oid", c.oid::regclass::text as "Name" from reached
             join pg_catalog.pg_class c on c.oid = reached.oid
             where c.relkind in ('r', 'p') and not (c.oid = any (select r from unnest({2}) t, pg_catalog.to_regclass(t) r where r is not null))
-              and exists (select 1 from pg_catalog.pg_policy p where p.polrelid = c.oid and p.polname in ('levee_scope', 'levee_partition_read', 'levee_partition_write', 'levee_parent_read', 'levee_parent_write')
+              and exists (select 1 from pg_catalog.pg_policy p where p.polrelid = c.oid and p.polname in ('levee_scope', 'levee_partition_read', 'levee_partition_write', 'levee_parent_read', 'levee_parent_write',
+                  'levee_parent_member_write')
                 -- Another installation's, reading its own schema's functions, is its own role's to hold, as Levee's grants leave it.
                 and not exists (select 1 from pg_catalog.pg_depend d join pg_catalog.pg_proc f on f.oid = d.refobjid
                   where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = p.oid and d.refclassid = 'pg_catalog.pg_proc'::regclass
-                    and f.proname in ('levee_scope', 'levee_parent', 'levee_platform') and f.pronamespace <> pg_catalog.to_regnamespace({3})))
+                    and f.proname in ('levee_scope', 'levee_parent', 'levee_parent_writer', 'levee_platform') and f.pronamespace <> pg_catalog.to_regnamespace({3})))
             """, names, theirs, LeveeSchema.OwnPoliced(Schema), Schema)).ToListAsync(ct);
         var (inexact, unkeyed) = (new List<string>(), new List<string>());
         foreach (var relation in keyed.OrderBy(r => r.Name, StringComparer.Ordinal))
@@ -507,16 +517,20 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     private sealed record KeyedRelation(long Oid, string Name);
 
     /// <summary>
-    /// How row-level security holds a table, policy by policy: the names of the table's own columns each reads, and each
-    /// predicate as Postgres stores it, a tree in which a column is its number in the table (<see cref="PolicyTree"/>), and as
-    /// it prints it.
+    /// How row-level security holds a table, policy by policy: whether it's the root's, the names of the table's own columns each
+    /// reads, and each predicate as Postgres stores it, a tree in which a column is its number in the table (<see cref="PolicyTree"/>).
     /// </summary>
-    private sealed record Policy(string Name, string Command, bool Permissive, string Roles, string[] Columns, string? Using, string? Check,
-        string? PrintedUsing, string? PrintedCheck);
+    private sealed record Policy(bool Root, string Name, string Command, bool Permissive, string Roles, string[] Columns, string? Using, string? Check);
 
-    /// <summary>A key from a child table to its root's, column to column, by their names, as a policy prints them, and their numbers.</summary>
-    private sealed record Reference(string[] Child, string[] Root, string[] ChildPrinted, string[] RootPrinted, int[] ChildNumbers, int[] RootNumbers,
-        bool Valid, long[] Operators, string Name, string Definition, string Index);
+    /// <summary>A key from a child table to its root's, column to column, by their names and their numbers.</summary>
+    private sealed record Reference(string[] Child, string[] Root, int[] ChildNumbers, int[] RootNumbers, bool Valid, long[] Operators, string Name,
+        string Definition, string Index);
+
+    /// <summary>A column of a table, its type as Postgres prints it.</summary>
+    private sealed record TypedColumn(string Name, string Type);
+
+    /// <summary>An operator by its oid, and its name.</summary>
+    private sealed record NamedOperator(long Oid, string Name);
 
     /// <summary>
     /// Each child table held as its root is: its own policies the root's, over its own copy of the root's scope, and a key
@@ -531,27 +545,23 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             foreach (var part in AggregateLanguage.Of(db.Model).PartsOf(root))
             {
                 var (rootTable, childTable) = (AuditedAggregate.RelationOf(root), AuditedAggregate.RelationOf(part.Type));
-                async Task<List<Policy>> PoliciesAsync(string relation) => await db.Database.SqlQuery<Policy>($"""
-                    select p.polname::text as "Name", p.polcmd::text as "Command", p.polpermissive as "Permissive",
+                // Both tables' in one statement, one snapshot: read apart, an upgrade moving both could commit between the two.
+                var policies = await db.Database.SqlQuery<Policy>($"""
+                    select p.polrelid = to_regclass({rootTable}) as "Root", p.polname::text as "Name", p.polcmd::text as "Command", p.polpermissive as "Permissive",
                       array_to_string(array(select r::regrole::text from unnest(p.polroles) r order by 1), ',') as "Roles",
                       array(select distinct a.attname::text from pg_catalog.pg_depend d
                             join pg_catalog.pg_attribute a on a.attrelid = p.polrelid and a.attnum = d.refobjsubid
                             where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = p.oid and d.refclassid = 'pg_catalog.pg_class'::regclass
                               and d.refobjid = p.polrelid and d.refobjsubid > 0 order by 1) as "Columns",
-                      p.polqual::text as "Using", p.polwithcheck::text as "Check",
-                      pg_catalog.pg_get_expr(p.polqual, p.polrelid) as "PrintedUsing", pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid) as "PrintedCheck"
-                    from pg_catalog.pg_policy p where p.polrelid = to_regclass({relation})
+                      p.polqual::text as "Using", p.polwithcheck::text as "Check"
+                    from pg_catalog.pg_policy p where p.polrelid in (to_regclass({rootTable}), to_regclass({childTable}))
                     """).ToListAsync(ct);
-                var (rootPolicies, childPolicies) = (await PoliciesAsync(rootTable), await PoliciesAsync(childTable));
+                var (rootPolicies, childPolicies) = (policies.Where(p => p.Root).ToList(), policies.Where(p => !p.Root).ToList());
                 var references = await db.Database.SqlQuery<Reference>($"""
                     select array(select a.attname::text from unnest(c.conkey) with ordinality k(n, i)
                                  join pg_catalog.pg_attribute a on a.attrelid = c.conrelid and a.attnum = k.n order by k.i) as "Child",
                       array(select a.attname::text from unnest(c.confkey) with ordinality k(n, i)
                             join pg_catalog.pg_attribute a on a.attrelid = c.confrelid and a.attnum = k.n order by k.i) as "Root",
-                      array(select quote_ident(a.attname) from unnest(c.conkey) with ordinality k(n, i)
-                            join pg_catalog.pg_attribute a on a.attrelid = c.conrelid and a.attnum = k.n order by k.i) as "ChildPrinted",
-                      array(select quote_ident(a.attname) from unnest(c.confkey) with ordinality k(n, i)
-                            join pg_catalog.pg_attribute a on a.attrelid = c.confrelid and a.attnum = k.n order by k.i) as "RootPrinted",
                       c.conkey::int4[] as "ChildNumbers", c.confkey::int4[] as "RootNumbers",
                       -- A key not validated proves nothing of the rows before it, and one over a null column holds no row at all.
                       c.convalidated and not exists (select 1 from unnest(c.conkey) k(n)
@@ -609,20 +619,18 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                         continue;
                     }
                 }
-                // The child's policies, its key's columns read as the root's: the same, or a root could load what its child table
-                // hides. Proven as Postgres stores them, or, wholly as 0.17.1 proved it, as it prints them once renamed under the
-                // key 0.17.1 found: a child 0.17.1 held is held still (one whose policy reads a column's type, the same in print,
-                // among them) until 0.18 proves the former alone, and none 0.17.1 refused is held by print.
+                // The child's policies, its key's columns read as the root's: the same as Postgres stores them, or a root could load
+                // what its child table hides.
                 var roots = rootPolicies.Select(p => p with { Using = PolicyTree.Renumbered(p.Using), Check = PolicyTree.Renumbered(p.Check) }).ToList();
-                var printedHeld = references.FirstOrDefault(r => r.Valid && pairs.All(p => PairedAsPrinted(r, p.Child, p.Root))
-                    && scope.All(c => r.Root.Contains(c, StringComparer.Ordinal)));
-                var stored = SameAll(roots, childPolicies, held, Mapped, (a, b) => a.Using == b.Using && a.Check == b.Check);
-                var printed = (scope.Count == 0 || printedHeld is not null) && SameAll(rootPolicies, childPolicies, printedHeld, Printed,
-                    (a, b) => a.PrintedUsing == b.PrintedUsing && a.PrintedCheck == b.PrintedCheck);
-                if (!stored && !printed)
+                if (SameAll(roots, childPolicies, held, Mapped, (a, b) => a.Using == b.Using && a.Check == b.Check))
                 {
-                    refusals.Add(scope.Count > 0 ? PostgresChecks.ChildPolicies.Format(found) : PostgresChecks.ChildNotShared.Format(found));
+                    continue;
                 }
+                var typed = await TypedApartAsync(rootTable, childTable, roots, childPolicies, held, ct);
+                refusals.Add(typed is { } apart
+                    ? PostgresChecks.ChildPoliciesTyped.Format(childTableName.Name, root.ClrType.Name, part.Navigation.Name, rootTableName.Name,
+                        string.Join(", ", apart.Policies), string.Join("; ", apart.Columns.Select(t => t.Described)), string.Join(", ", apart.Columns.Select(t => t.Moved)))
+                    : scope.Count > 0 ? PostgresChecks.ChildPolicies.Format(found) : PostgresChecks.ChildNotShared.Format(found));
             }
         }
         return refusals;
@@ -634,16 +642,56 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     private static bool Paired(Reference reference, string child, string root) =>
         reference.Child.Select((c, i) => (c, r: reference.Root[i])).Any(p => p.c == child && p.r == root);
 
-    /// <summary>Paired as 0.17.1 paired them: the mapping's names quoted as <see cref="Ident"/> does, the key's as Postgres does.</summary>
-    private static bool PairedAsPrinted(Reference reference, string child, string root) =>
-        reference.ChildPrinted.Select((c, i) => (c, r: reference.RootPrinted[i])).Any(p => p.c == Ident(child) && p.r == Ident(root));
-
     /// <summary>
-    /// A column's name quoted as 0.17.1 did, short of Postgres's <c>quote_ident</c>, which quotes a keyword too: a key over one
-    /// is a key 0.17.1 didn't find.
+    /// Where the child's policies pair with the root's, name, command, roles and columns, and each pair that Postgres stores apart
+    /// is the same read with no column's type and each operator by its name, over columns of other types: what's apart is what
+    /// each type's operator or cast reads (pg_typeof, a comparison with a number). Those policies, how each column is typed on
+    /// both, and the clause moving the child's to the root's; null for any other difference, which the refusal can't put down
+    /// to types.
     /// </summary>
-    private static string Ident(string name) =>
-        System.Text.RegularExpressions.Regex.IsMatch(name, "^[a-z_][a-z0-9_$]*$") ? name : $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
+    private async Task<(List<string> Policies, List<(string Described, string Moved)> Columns)?> TypedApartAsync(string rootTable, string childTable,
+        List<Policy> roots, List<Policy> children, Reference? held, CancellationToken ct)
+    {
+        if (roots.Count != children.Count)
+        {
+            return null;
+        }
+        var trees = roots.Concat(children).SelectMany(p => new[] { p.Using, p.Check }).ToList();
+        var operators = (await db.Database.SqlQuery<NamedOperator>($"""
+            select o.oid::int8 as "Oid", o.oprname::text as "Name" from pg_catalog.pg_operator o
+            where o.oid = any ({trees.SelectMany(PolicyTree.Operators).Distinct().ToArray()})
+            """).ToListAsync(ct)).ToDictionary(o => o.Oid, o => o.Name);
+        var pairs = new List<(Policy Root, Policy Child)>();
+        foreach (var root in roots)
+        {
+            if (children.FirstOrDefault(c => c.Name == root.Name && c.Command == root.Command && c.Permissive == root.Permissive && c.Roles == root.Roles
+                    && Keyed(c, held).SequenceEqual(root.Columns, StringComparer.Ordinal)) is not { } child)
+            {
+                return null;
+            }
+            if (Mapped(child, held) is var mapped && (mapped.Using != root.Using || mapped.Check != root.Check))
+            {
+                if (PolicyTree.TypeBlind(mapped.Using, operators) != PolicyTree.TypeBlind(root.Using, operators)
+                    || PolicyTree.TypeBlind(mapped.Check, operators) != PolicyTree.TypeBlind(root.Check, operators))
+                {
+                    return null;
+                }
+                pairs.Add((root, child));
+            }
+        }
+        var read = pairs.SelectMany(p => p.Child.Columns).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
+            .Select(c => (Child: c, Root: held?.Child.Zip(held.Root).FirstOrDefault(p => p.First == c).Second ?? c)).ToList();
+        async Task<Dictionary<string, string>> TypesAsync(string relation, string[] columns) =>
+            (await db.Database.SqlQuery<TypedColumn>($"""
+                select a.attname::text as "Name", pg_catalog.format_type(a.atttypid, a.atttypmod) as "Type" from pg_catalog.pg_attribute a
+                where a.attrelid = to_regclass({relation}) and a.attname = any ({columns}) and a.attnum > 0 and not a.attisdropped
+                """).ToListAsync(ct)).ToDictionary(c => c.Name, c => c.Type, StringComparer.Ordinal);
+        var (rootTypes, childTypes) = (await TypesAsync(rootTable, [.. read.Select(c => c.Root)]), await TypesAsync(childTable, [.. read.Select(c => c.Child)]));
+        List<(string Described, string Moved)> apart = [.. read.Where(c => rootTypes.TryGetValue(c.Root, out var r) && childTypes.TryGetValue(c.Child, out var t) && r != t)
+            .Select(c => ($"its {c.Child} is {childTypes[c.Child]} where the root's {c.Root} is {rootTypes[c.Root]}",
+                $"alter column {Identifiers.Quote(c.Child)} type {rootTypes[c.Root]}"))];
+        return apart.Count == 0 ? null : ([.. pairs.Select(p => p.Root.Name).Order(StringComparer.Ordinal)], apart);
+    }
 
     /// <summary>
     /// Each root policy has its child's, read under <paramref name="held"/> by <paramref name="map"/>: the same name, command,
@@ -681,34 +729,6 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     private static string[] Keyed(Policy policy, Reference? held) => held is null ? policy.Columns
         : [.. policy.Columns.Select(c => held.Child.Zip(held.Root).FirstOrDefault(p => p.First == c).Second ?? c).Order(StringComparer.Ordinal)];
 
-    /// <summary>A child's policy as 0.17.1 read it: in print, each scope column it reads renamed to the root's it's keyed to.</summary>
-    private static Policy Printed(Policy policy, Reference? held)
-    {
-        string? Rename(string? expression)
-        {
-            if (expression is null || held is null)
-            {
-                return expression;
-            }
-            // The key's collation and a subquery's alias are no column, nor is a call, whatever a column is named.
-            string[] masked = ["COLLATE \"C\"", "AS \"nullif\")", "AS levee_platform)", "AS levee_parent)", "AS levee_holders_any)"];
-            for (var i = 0; i < masked.Length; i++)
-            {
-                expression = expression.Replace(masked[i], $"\0{i}\0", StringComparison.Ordinal);
-            }
-            foreach (var (c, r) in held.ChildPrinted.Zip(held.RootPrinted).Where((_, i) => policy.Columns.Contains(held.Child[i], StringComparer.Ordinal)))
-            {
-                expression = System.Text.RegularExpressions.Regex.Replace(expression, $@"(?<![\w""]){System.Text.RegularExpressions.Regex.Escape(c)}(?![\w""(])", r.Replace("$", "$$", StringComparison.Ordinal));
-            }
-            for (var i = 0; i < masked.Length; i++)
-            {
-                expression = expression.Replace($"\0{i}\0", masked[i], StringComparison.Ordinal);
-            }
-            return expression;
-        }
-        return policy with { Columns = Keyed(policy, held), PrintedUsing = Rename(policy.PrintedUsing), PrintedCheck = Rename(policy.PrintedCheck) };
-    }
-
     private void Verify()
     {
         if (OneContextValidation.Unfit(db) is { } problem)
@@ -717,7 +737,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         }
     }
 
-    public Error? Classify(Exception exception)
+    public Error? Classify(Exception exception, ScopeLevel level = ScopeLevel.Partition)
     {
         // The caller's cancellation is the dispatcher's to answer (Npgsql wraps the server's 57014 in it), never the store's.
         if (exception is OperationCanceledException)
@@ -738,8 +758,15 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                             + "that role from its last holder (revoking them, or granting them a lesser one), or grants a lesser one where no one "
                             + "holds it yet. Fix: grant someone the top role first, in this write or before it."),
                         LeveeSchema.TakenState => Error.Conflict(LeveeErrors.Taken, "The partition has its members already, or was written in."),
-                        PostgresErrorCodes.InsufficientPrivilege when pg.MessageText.Contains("row-level security", StringComparison.Ordinal) =>
-                            Error.Forbidden(LeveeErrors.ScopeViolation, "It tried to write outside its scope."),
+                        LeveeSchema.ParentMovedState => Error.Forbidden(LeveeErrors.ScopeViolation, "It made, moved or removed a partition in a write that isn't the "
+                            + "platform's: a member's at its parent's level changes a partition's other columns alone. Fix: make, move or remove it from a platform write (Platform = true)."),
+                        PostgresErrorCodes.InsufficientPrivilege when RowSecurityRefused(pg) => Error.Forbidden(LeveeErrors.ScopeViolation, level == ScopeLevel.Parent
+                            // Refused by a row's policy before the parents' trigger, which carries the fix, ever sees the statement.
+                            ? "It tried to write outside its scope: at its parent's level, a member writes only the rows of the parent its membership pins, "
+                                + "in tables opened to its members, and never makes, moves or removes a partition. Fix: make, move or remove a partition from a "
+                                + "platform write (Platform = true), and open a parent's own table to its members where the app migrates, "
+                                + "migrationBuilder.EnableScopeParentWrites(\"<your_table>\", \"<your_parent_column>\")."
+                            : "It tried to write outside its scope."),
                         // Any other integrity rule, or a trigger's refusal, at a statement or at COMMIT (deferred): not transient.
                         _ when pg.SqlState.StartsWith("23", StringComparison.Ordinal) || pg.SqlState == PostgresErrorCodes.RaiseException =>
                             Error.Conflict(LeveeErrors.ConstraintViolation, $"The database refused it ({pg.ConstraintName ?? pg.MessageText})."),
@@ -761,6 +788,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                     return Error.Forbidden(LeveeErrors.NotAMember, "The caller isn't a member here.");
                 case ParentElsewhereException:
                     return Error.Forbidden(LeveeErrors.ParentElsewhere, "The caller is held to a parent this isn't under.");
+                case OperationRefusedException refused:
+                    return refused.Refusal;
                 case DbUpdateConcurrencyException:
                     return Error.Conflict(LeveeErrors.Stale, "There was no row to change: another write changed it first, or it isn't this scope's.");
                 // Npgsql's own timeouts come wrapped in it; a bare timeout is the handler's dependency's, not the store's.
@@ -772,6 +801,13 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     }
 
     /// <summary>
+    /// A row a policy refused: the executor's check of a written row (an insert's or update's WITH CHECK, an upsert's conflicting
+    /// row its USING hides), told by the routine that raised it, which no server translates, never by its text. Any other 42501
+    /// (an EXECUTE never granted, a refusal of Levee's own functions), or one whose server named no routine, isn't the caller's scope.
+    /// </summary>
+    internal static bool RowSecurityRefused(PostgresException pg) => pg.Routine == "ExecWithCheckOptions";
+
+    /// <summary>
     /// Sets the transaction's scope, and who it runs as (the caller a job it enqueues may name: Levee.Oxbow's insert policy),
     /// and in the same round trip says where it resolves names. A call <paramref name="sent"/> from inside another's handler or
     /// check waits on a lock at most 5s, or the session's own <c>lock_timeout</c> where that's shorter: its sender holds what it
@@ -779,7 +815,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     /// migration's, on a table both read) would hold this one forever.
     /// </summary>
     private Task<IsolationTarget> ScopeAsync(string key, string platform, Enqueuer caller, bool membered, string access, CancellationToken ct, bool guest = false,
-        string joining = "", string bound = "", bool sent = false, string holder = "", bool everyHolder = false) => db.Database.SqlQuery<IsolationTarget>($"""
+        string joining = "", string bound = "", bool sent = false, string holder = "", bool everyHolder = false, bool parentWrite = false) => db.Database.SqlQuery<IsolationTarget>($"""
         select inet_server_addr()::text as "Address", inet_server_port()::text as "Port", extract(epoch from pg_postmaster_start_time())::text as "Started",
           current_database()::text as "Database", current_user::text as "Role", current_setting('search_path') as "SearchPath"
         from (select set_config('levee.scope', {key}, true), set_config('levee.platform', {platform}, true),
@@ -788,6 +824,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
           set_config('levee.member', '', true), set_config('levee.access', {access}, true), set_config('levee.guest', {(guest ? "on" : "")}, true),
           set_config('levee.joining', {joining}, true), set_config('levee.job_bound', {bound}, true),
           set_config('levee.holder', {holder}, true), set_config('levee.holders', {(everyHolder ? "any" : "")}, true),
+          set_config('levee.parent_write', {(parentWrite ? "on" : "")}, true),
           case when {sent} then set_config('lock_timeout',
             (extract(epoch from least(coalesce(nullif(current_setting('lock_timeout')::interval, '0'), '5s'), '5s')) * 1000)::bigint::text, true) end) as scoped
         """).SingleAsync(ct);
@@ -1112,9 +1149,13 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             {
                 continue;
             }
+            // A parent's member writes its rows at its level where the table is theirs to write (levee_parent_member_write).
+            var atParent = operation.Level == ScopeLevel.Parent && typeof(IParentScopedOperation).IsAssignableFrom(operation.InputType);
             var policy = await db.Database.SqlQuery<string>($"""
                 select p.polname::text as "Value" from pg_catalog.pg_policy p
                 where p.polrelid = to_regclass({AuditedAggregate.RelationOf(root)}) and p.polname in ('levee_shared_read', 'levee_parent_read', 'levee_platform_only', 'levee_partition_read')
+                  and not ({atParent} and p.polname = 'levee_parent_read' and exists (select 1 from pg_catalog.pg_policy w
+                    where w.polrelid = p.polrelid and w.polname = 'levee_parent_member_write'))
                 """).FirstOrDefaultAsync(ct);
             if (policy is not null)
             {
@@ -1168,7 +1209,9 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 CredentialLimits.Stored(principal) is { } access ? System.Text.Json.JsonSerializer.Serialize(access) : "", ct, Guests.Confined(principal),
                 join is null || (scope.Key is null && !memberAtParent) ? "" : join.Kind == Join.Found ? "found" : "invited",
                 DeliveryBound.Of(principal) is { } bound ? System.Text.Json.JsonSerializer.Serialize(bound) : "",
-                sent: witness is Observation { SentFrom.By: Sender.Kind.Handler or Sender.Kind.Check }, holder: scope.Holder ?? "", everyHolder: scope.EveryHolder);
+                sent: witness is Observation { SentFrom.By: Sender.Kind.Handler or Sender.Kind.Check }, holder: scope.Holder ?? "", everyHolder: scope.EveryHolder,
+                // A member's own write at their parent's level writes its rows; an invitee's acceptance there joins and writes none.
+                parentWrite: memberAtParent && !scope.ReadOnly && join is null);
             await IsolatedAsync(target, ct);
             // Before the parent's pin, which reads levee_scope(): a member's transaction has none until its membership pins it, or
             // a person's joining write joins them.
@@ -1205,7 +1248,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 await PinParentAsync(target, ct);
             }
             ambient.Current = (db.Database.GetDbConnection(), tx.GetDbTransaction());
-            var work = new PostgresUnitOfWork(db, tx, scope, ambient, witness, target, logs) { MemberRole = role, MemberParentRole = parentRole, Joined = joined };
+            var work = new PostgresUnitOfWork(db, tx, scope, ambient, witness, target, logs) { MemberRole = role, MemberParentRole = parentRole, Joined = joined,
+                JoinsAtParent = memberAtParent && join is not null };
             var tables = await SealedTablesAsync(target, ct);
             var (platform, withheld) = await PlatformAsync(work, tables, witness, target, snapshot && pinned, ct);
             Aggregates.Begin(db, new SealedUnit(protection, target.Database, tables.Schemas, platform, work, target)

@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- Levee's own projections ask the dispatcher what a client mustn't: a scope pinned from earlier, a stream's opening. -->
+    <InternalsVisibleTo Include="Levee.Admin" />
     <InternalsVisibleTo Include="Levee.ApiAccess" />
     <InternalsVisibleTo Include="Levee.ApiAccess.Host" />
     <InternalsVisibleTo Include="Levee.AspNetCore" />
@@ -31,12 +32,16 @@
     <InternalsVisibleTo Include="Levee.EntityFrameworkCore" />
     <!-- Levee's own modules reach what core keeps internal, shipping in lockstep with it. -->
     <InternalsVisibleTo Include="Levee.Invitations" />
+    <InternalsVisibleTo Include="Levee.Organizations" />
+    <!-- The contracts of Levee's own administration carry the mark that makes each operation a module's. -->
+    <InternalsVisibleTo Include="Levee.Admin.Contracts" />
     <InternalsVisibleTo Include="Levee.Webhooks" />
     <!-- Every package's shapes carry the brief's attribute, which is Levee's alone. -->
     <InternalsVisibleTo Include="Levee.Testing" />
     <InternalsVisibleTo Include="Levee.Tests" />
     <!-- The fixture module proves a module of Levee's own against what Levee's own packages reach, and its tests read what it installed. -->
     <InternalsVisibleTo Include="Levee.Fixtures.Tally" />
+    <InternalsVisibleTo Include="Levee.Fixtures.Tally.Contracts" />
     <InternalsVisibleTo Include="Levee.Modules.Tests" />
     <InternalsVisibleTo Include="Levee.IntegrationTests" />
     <!-- The reference pages read the registries they are generated from. -->

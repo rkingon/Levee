@@ -77,6 +77,53 @@ public sealed class IdentityModuleTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// Staff connecting clients of their own arrives in 0.18.1: the Host composing either half of it doesn't start,
+    /// told what to take out; a Host taking members' clients and marking its resources starts as before.
+    /// </summary>
+    [Fact]
+    public void A_host_taking_staff_connections_through_third_party_clients_does_not_start_until_they_arrive()
+    {
+        var connections = Assert.Throws<InvalidOperationException>(() => new LeveeIdentityOptions().ThirdPartyClients(t => t.Staff()));
+        Assert.Equal(ThirdPartyChecks.StaffConnectionsLater.Format(), connections.Message);
+
+        var access = Assert.Throws<InvalidOperationException>(() => new Conventions().LeveeResource("Ops", "integration").LeveeStaffAccess("levee.directory.read"));
+        Assert.Equal(ThirdPartyChecks.StaffAccessLater.Format(), access.Message);
+
+        Assert.NotNull(new LeveeIdentityOptions().ThirdPartyClients(t => t.DynamicRegistration()).ThirdParty);
+        Assert.NotEmpty(new Conventions().LeveeResource("Ops", "integration").Added);
+    }
+
+    private sealed class Conventions : Microsoft.AspNetCore.Builder.IEndpointConventionBuilder
+    {
+        public List<Action<Microsoft.AspNetCore.Builder.EndpointBuilder>> Added { get; } = [];
+
+        public void Add(Action<Microsoft.AspNetCore.Builder.EndpointBuilder> convention) => Added.Add(convention);
+
+        public void Finally(Action<Microsoft.AspNetCore.Builder.EndpointBuilder> convention) => Added.Add(convention);
+    }
+
+    /// <summary>
+    /// A credential's call asking a process that serves no third-party clients for consents is refused as where they're served,
+    /// access.not_granted for the whole call, before it's told where consents are: never an exception its handler could keep.
+    /// </summary>
+    [Fact]
+    public async Task A_credentials_call_asking_for_consents_where_none_are_served_is_refused_whole()
+    {
+        var current = new CurrentOperation();
+        var consents = new UnservedConsents(current);
+        var context = new OperationContext(new Connector("ada", "tenant-a", "https://client.example/oauth.json", new HashSet<string> { "integration" }),
+            OperationDescriptor.Create<OpsConsents, int>("identity.ops_consents", "Staff's consents.", "ops.read", Effects.Read, Idempotency.Safe, platform: true),
+            new WorkScope(null, ReadOnly: true), DateTimeOffset.UtcNow);
+        current.Context = context;
+
+        var refused = await Assert.ThrowsAsync<OperationFailedException>(() => consents.MineAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal(LeveeErrors.AccessNotGranted, refused.Error.Code);
+        Assert.Equal(ConsentChecks.NotAPerson.Format("identity.ops_consents", "list its consents", nameof(Connector)), refused.Error.Message);
+        Assert.Same(refused.Error, context.Refused);
+    }
+
     [Fact]
     public void A_scheme_secrets_column_declared_by_the_Composition_is_opened_by_the_Host_side_alone()
     {

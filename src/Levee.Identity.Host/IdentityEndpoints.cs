@@ -120,14 +120,14 @@ public static class IdentityEndpoints
         // A web's alone: a public client (a native app) starts its guest by the guest grant, where its attestation is asked.
         var wantsGuest = methods.Guest is not null && asked == "1"
             && await applications.FindByClientIdAsync(request.ClientId!, ct) is { } client && await applications.HasClientTypeAsync(client, ClientTypes.Confidential, ct);
-        var cookie = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
-        var proved = Accounts.Proved(cookie);
+        var cookie = await PresentedCookie.ReadAsync(http);
+        var proved = cookie is null ? null : Accounts.Proved(cookie.Result);
         // The stamp as it is now: a cookie an account change ended (a guest promoted elsewhere, a password reset) is no one's; and a
         // web's server-made guest, which no browser holds here, is no one's either: neither a guest's token nor a person's.
-        var user = cookie.Principal is { } signedIn ? await signIn.ValidateSecurityStampAsync(signedIn) : null;
+        var user = cookie is null ? null : await signIn.ValidateSecurityStampAsync(cookie.Principal);
         // Signed in on the provider's pages for this very request, as its way back says: whichever cookie the browser presents now
         // (another tab's sign-in since) is the one it's held to.
-        var here = user is not null && cookie.Properties?.Items.TryGetValue(Accounts.SignInId, out var session) == true && session is { Length: > 0 }
+        var here = user is not null && cookie!.Properties.Items.TryGetValue(Accounts.SignInId, out var session) && session is { Length: > 0 }
             && LoginProofs.Holds(http, user.Id, session, RequestParameters(http));
         // A fresh login asked for, or a way back that brings a proof: either goes on only for the sign-in it names.
         var demanded = request.HasPromptValue(PromptValues.Login) || (string?)request[LoginProofs.Demanded] == "1" || request[LoginProofs.Parameter] is not null;
@@ -139,7 +139,7 @@ public static class IdentityEndpoints
             var guest = row is { Live: true };
             if (guest && wantsGuest || !guest && recent && await signIn.CanSignInAsync(user))
             {
-                var proof = Proof.Of(cookie, guest) with { Here = here && !guest };
+                var proof = Proof.Of(cookie!.Result, guest) with { Here = here && !guest };
                 var decided = await decisions.DecideAsync(proof.Attempt(user.Id, request.ClientId ?? ""), ct);
                 return Refusal(decided) ?? await CallerAsync(users, identity.Value, options, user, decided.Kind!.Value, proof, request.GetScopes(), decided.StaffGrant);
             }
@@ -167,7 +167,8 @@ public static class IdentityEndpoints
         http.Request.HasFormContentType ? http.Request.Form.AsEnumerable() : http.Request.Query.AsEnumerable();
 
     // A member's consent to a third-party client: the app decides whether they sign into it, as it does for its own clients,
-    // and only as a person, since a delegate holds no more than its member's memberships.
+    // as a person, since a delegate holds no more than its member's memberships; or, where the app takes staff's connections,
+    // as staff under the platform's grant, signed in on these pages for this very request whatever the client asked.
     private static async Task<IResult> ThirdPartyAsync(HttpContext http, OpenIddictRequest request, object application, UserManager<IdentityUser> users,
         SignInManager<IdentityUser> signIn, GuestStore guests, SignInMethods methods, SignInDecisions decisions, TimeProvider time)
     {
@@ -179,24 +180,54 @@ public static class IdentityEndpoints
         {
             return Refused(Errors.ConsentRequired, "A member consents to a third-party client on the provider's page.");
         }
-        var cookie = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
-        var proved = Accounts.Proved(cookie);
-        var recent = !request.HasPromptValue(PromptValues.Login)
+        // What the provider adds to a request it keeps is its own; only the consent's answer carries them back.
+        if (!ThirdParty.Answering(http) && RequestParameters(http).Any(p => ThirdParty.Added(p.Key)))
+        {
+            return Refused(Errors.InvalidRequest, $"The request names {string.Join(" or ", ThirdParty.ServerAdded)}, which are the provider's own.");
+        }
+        var cookie = await PresentedCookie.ReadAsync(http);
+        var proved = cookie is null ? null : Accounts.Proved(cookie.Result);
+        // Signed in on these pages for this very request, as staff connect.
+        var session = cookie?.Properties.Items.TryGetValue(Accounts.SignInId, out var id) == true ? id : null;
+        var attempt = cookie is not null && signIn.UserManager.GetUserId(cookie.Principal) is { } who && session is { Length: > 0 }
+            ? LoginProofs.Attempt(http, who, session, ThirdParty.ClientParameters(http, proof: true)) : null;
+        var here = attempt is not null;
+        // A max_age of 0 asks for a sign-in now, which one made for this very request is, whatever second it finished in.
+        var recent = here && request.MaxAge == 0 || !request.HasPromptValue(PromptValues.Login)
             && (request.MaxAge is not { } maxAge || proved is { At: var at } && time.GetUtcNow() - at <= TimeSpan.FromSeconds(maxAge));
-        if (recent && cookie.Principal is { } signedIn && await signIn.ValidateSecurityStampAsync(signedIn) is { } user
+        var demanded = false;
+        if (recent && cookie is { Principal: var signedIn } && await signIn.ValidateSecurityStampAsync(signedIn) is { } user
             && await guests.FindAsync(user.Id, http.RequestAborted) is not { Live: true } && await signIn.CanSignInAsync(user))
         {
-            var proof = Proof.Of(cookie, guest: false);
+            var proof = Proof.Of(cookie.Result, guest: false);
             var decided = await decisions.DecideAsync(proof.Attempt(user.Id, request.ClientId!) with { ThirdParty = true, Session = null }, http.RequestAborted);
-            return Refusal(decided with { Kind = decided.Kind == Caller.Person ? Caller.Person : null })
-                ?? await delegates.AuthorizeAsync(http, request, application, user, proof, proved?.At);
+            if (decided is { Kind: Caller.Staff, StaffGrant: { } grant } && delegates.TakesStaff)
+            {
+                // Staff connect only from a sign-in made for this request: a cookie of before, another tab's, or another request's, asks again.
+                // Its sign-in spent on a consent answered already asks again too.
+                if (attempt is { } made && user.Id == signIn.UserManager.GetUserId(signedIn)
+                    && await delegates.AuthorizeStaffAsync(http, request, application, user, proof, made, proved?.At, grant) is { } answered)
+                {
+                    return answered;
+                }
+                demanded = true;
+            }
+            else
+            {
+                return Refusal(decided with { Kind = decided.Kind == Caller.Person ? Caller.Person : null })
+                    ?? await delegates.AuthorizeAsync(http, request, application, user, proof, proved?.At);
+            }
         }
         if (!methods.Any)
         {
             return Refused(Errors.LoginRequired, "No one is signed in, and no one signs in here.");
         }
-        var parameters = (http.Request.HasFormContentType ? http.Request.Form.AsEnumerable() : http.Request.Query.AsEnumerable())
-            .Where(p => p.Key != Parameters.Prompt && !ThirdParty.Answers(http, p.Key));
+        // Back here once signed in, with the client's parameters; a fresh sign-in demanded is asked of the way back until one is proved for it.
+        var parameters = ThirdParty.ClientParameters(http, proof: false).Where(p => p.Key != Parameters.Prompt);
+        if (demanded)
+        {
+            parameters = parameters.Where(p => p.Key != LoginProofs.Demanded).Append(KeyValuePair.Create(LoginProofs.Demanded, new StringValues("1")));
+        }
         return Results.Challenge(new() { RedirectUri = http.Request.PathBase + http.Request.Path + QueryString.Create(parameters) },
             [IdentityConstants.ApplicationScheme]);
     }
@@ -253,9 +284,10 @@ public static class IdentityEndpoints
         }
         if (request.IsAuthorizationCodeGrantType() || request.IsRefreshTokenGrantType() || request.IsDeviceCodeGrantType())
         {
-            // The code or refresh token's own claims, as they were issued: whoever they name must still be able to sign in, and
-            // still be who they were (a password changed, a sign-out everywhere or a guest's promotion since moves the stamp).
-            var issued = (await http.AuthenticateAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme)).Principal;
+            // The code or refresh token's own claims, as the server validated them, never as the app's claims transformation makes
+            // them: whoever they name must still be able to sign in, and still be who they were (a password changed, a sign-out
+            // everywhere or a guest's promotion since moves the stamp).
+            var issued = IssuedGrant.Of(http);
             if (issued?.GetClaim(Claims.Subject) is not { } subject
                 || await users.FindByIdAsync(subject) is not { } user
                 || (users.SupportsUserLockout && await users.IsLockedOutAsync(user))
@@ -265,28 +297,34 @@ public static class IdentityEndpoints
             }
             // Held to what it was issued under, as every access token is as it's used: ended for good when that's gone. A guest whose
             // move is under way may yet stay the guest: answered below, never ended.
-            if (await holds.RefusedAsync(issued, http.RequestAborted, movingHolds: true) is not null)
+            if (await holds.RefusedAsync(HeldToken.Of(issued), http.RequestAborted, movingHolds: true) is not null)
             {
                 return await EndedAsync(accounts, guests, authorizations, tokens, issued, http.RequestAborted);
             }
             // A delegate's token and a third-party client go together, or neither is honored.
             var application = request.ClientId is { } clientId ? await applications.FindByClientIdAsync(clientId, http.RequestAborted) : null;
             var thirdParty = application is not null && ThirdParty.Kind(await applications.GetPropertiesAsync(application, http.RequestAborted)) is not null;
-            if (thirdParty || issued.GetClaim(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Delegate))
+            if (thirdParty || ThirdParty.Delegated(issued))
             {
-                if (!(thirdParty && issued.GetClaim(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Delegate)
+                if (!(thirdParty && ThirdParty.Delegated(issued)
                     && http.RequestServices.GetService<Delegates>() is { } delegates && await signIn.CanSignInAsync(user)))
                 {
                     return Refused(Errors.InvalidGrant, "The sign-in this token carries no longer holds.");
                 }
-                // The member's say on this client, asked again for every token: any answer but a person's ends the consent for good.
+                // The say on this client, asked again for every token: any answer but the kind it was issued as (a person's for a
+                // member's delegate, staff's under a grant for a staff delegate) ends the consent for good.
                 var asked = await decisions.DecideAsync(Proof.Of(issued, guest: false).Attempt(subject, request.ClientId!) with { ThirdParty = true, Session = null },
                     http.RequestAborted);
                 if (asked.Unanswered)
                 {
                     return Refused(Errors.TemporarilyUnavailable, "Whether this sign-in still holds couldn't be decided just now; try again.");
                 }
-                if (asked.Kind != Caller.Person)
+                var staff = ThirdParty.Staff(issued);
+                if (staff && asked is { Kind: Caller.Staff, StaffGrant: not null })
+                {
+                    return await delegates.RedeemStaffAsync(request, issued, user, http.RequestAborted);
+                }
+                if (staff || asked.Kind != Caller.Person)
                 {
                     if (issued.GetAuthorizationId() is { } consent && await authorizations.FindByIdAsync(consent, http.RequestAborted) is { } authorization)
                     {
@@ -603,10 +641,10 @@ public static class IdentityEndpoints
     // ended (its web revoked it first) still names who's signing out, and is asked about by no one: nothing's left to sign out.
     private static async Task<IResult> EndSessionAsync(HttpContext http, SignInMethods methods, IOpenIddictApplicationManager applications, SessionEnds sessions)
     {
-        var cookie = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
+        var cookie = await PresentedCookie.ReadAsync(http);
         var userId = http.RequestServices.GetRequiredService<IOptions<IdentityOptions>>().Value.ClaimsIdentity.UserIdClaimType;
-        (string Subject, string? Session)? signedIn = cookie.Principal?.FindFirstValue(userId) is { } live
-            ? (live, cookie.Properties?.Items.TryGetValue(Accounts.SignInId, out var id) == true ? id : null)
+        (string Subject, string? Session)? signedIn = cookie?.Principal.FindFirstValue(userId) is { } live
+            ? (live, cookie.Properties.Items.TryGetValue(Accounts.SignInId, out var id) ? id : null)
             : EndedCookie.Of(http);
         if (signedIn is var (who, session))
         {
@@ -615,7 +653,7 @@ public static class IdentityEndpoints
             var named = hint?.GetClaim(Claims.Subject) is { } subject ? (subject, hint.GetClaim(LeveeClaims.SessionId)) : await EndSessionHint.BoundAsync(http, applications);
             // A hint naming another sign-in of the same account (an earlier one, ended) signs this one out only once asked.
             var matched = named is var (hinted, hintedSession) && hinted == who && (hintedSession is null || hintedSession == session);
-            if (!matched && cookie.Principal is not null)
+            if (!matched && cookie is not null)
             {
                 if (!methods.Any)
                 {
@@ -630,11 +668,11 @@ public static class IdentityEndpoints
                 await http.RequestServices.GetRequiredService<Accounts>().EndSessionAsync(who, session, http.RequestAborted);
                 await sessions.SignedOutAsync(who, session, http.RequestAborted);
             }
-            if (matched && cookie.Principal is not null)
+            if (matched && cookie is not null)
             {
                 // A guest's cookie (an earlier release's) is left: deleted by an answer that arrives after a person signed in on this
                 // browser, it would sign them out.
-                if (!Accounts.IsGuest(cookie.Properties!))
+                if (!Accounts.IsGuest(cookie.Properties))
                 {
                     await http.SignOutAsync(IdentityConstants.ApplicationScheme);
                 }

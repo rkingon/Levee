@@ -115,7 +115,7 @@ public sealed partial class IdentityHostTests
         // A database with none, and a Host reading keys that declares none: each refused, with the declaration it lacks.
         await OwnerAsync(db, LeveeSchema.CredentialLeads(new CredentialLeads()));
         var undeclared = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, levee: o => o.CredentialLeads(new CredentialLeads())));
-        Assert.Contains(CredentialLeadChecks.UndeclaredAtStart.Format("reads API keys (AddLeveeApiKeys)", "api_key", "ApiKeys"), undeclared.Message, StringComparison.Ordinal);
+        Assert.Contains(CredentialLeadChecks.UndeclaredAtStart.Format("reads API keys (o.ApiKeys() in AddLeveeHost)", "api_key", "ApiKeys"), undeclared.Message, StringComparison.Ordinal);
 
         await OwnerAsync(db, "revoke execute on function levee_credential_leads() from app");
         var unread = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db));
@@ -257,7 +257,7 @@ public sealed partial class IdentityHostTests
             var keys = (await app.Services.GetRequiredService<Dispatcher>().SendAsync(new IssueUndeclaredCredential("acme:live", Key: true), ada, Ct)).Value;
             Assert.Equal(CredentialLeadChecks.Undeclared.Format("IApiKeys", "api_key", "ApiKeys"), keys);
             Assert.Contains("o.CredentialLeads(<YourApp>Credentials.Leads), public static CredentialLeads Leads { get; } = new CredentialLeads { ApiKeys = new(\"<your-lead>_\") }", keys, StringComparison.Ordinal);
-            Assert.Contains("migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))", keys, StringComparison.Ordinal);
+            Assert.Contains("migrationBuilder.Sql(LeveeSchema.CredentialLeads(new CredentialLeads { ApiKeys = new(\"<your-lead>_\") }))", keys, StringComparison.Ordinal);
         }
 
         var keysOnly = new CredentialLeads { ThirdPartyClients = new("samplec_"), ApiKeys = new("samplek_") };
@@ -267,7 +267,7 @@ public sealed partial class IdentityHostTests
             var clients = (await app.Services.GetRequiredService<Dispatcher>().SendAsync(new IssueUndeclaredCredential("acme:live", Key: false), ada, Ct)).Value;
             Assert.Equal(CredentialLeadChecks.Undeclared.Format("IRegisteredClients", "registered_client", "RegisteredClients"), clients);
             Assert.Contains("o.CredentialLeads(<YourApp>Credentials.Leads), public static CredentialLeads Leads { get; } = new CredentialLeads { RegisteredClients = new(\"<your-lead>_\") }", clients, StringComparison.Ordinal);
-            Assert.Contains("migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))", clients, StringComparison.Ordinal);
+            Assert.Contains("migrationBuilder.Sql(LeveeSchema.CredentialLeads(new CredentialLeads { RegisteredClients = new(\"<your-lead>_\") }))", clients, StringComparison.Ordinal);
         }
         Assert.Equal(0L, await OwnerScalarAsync(db, "select (select count(*) from levee_api_key) + (select count(*) from levee_registered_client)"));
     }

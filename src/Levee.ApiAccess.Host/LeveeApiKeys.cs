@@ -20,8 +20,8 @@ namespace Levee.AspNetCore;
 /// <c>[SignedIn(Caller.Client)]</c> record from it as from a registered client's token.
 /// </summary>
 [Brief("A caller bound to one tenant by its credentials (an API key, an OAuth client)",
-    Shape = "AddLeveeIdentity(...).AddLeveeApiKeys(), or AddAuthentication(LeveeApiKeys.Scheme).AddLeveeApiKeys() without Levee.Identity; app.UseAuthentication() before MapLeveeOperations(http => LeveeSignIn.Principal(http.User)).",
-    Index = "`.AddLeveeApiKeys()` on the Host's authentication",
+    Shape = "builder.AddLeveeHost(host => host.ApiKeys()) in the Host, beside host.Identity(o => <YourOptions>) or, without Levee.Identity, host.ApiKeys(asDefault: true); app.UseAuthentication() before MapLeveeOperations(http => LeveeSignIn.Principal(http.User)).",
+    Index = "`o.ApiKeys()` in the Host's `AddLeveeHost`",
     Doc = "docs/sign-in.md#API keys")]
 public static class LeveeApiKeys
 {
@@ -37,7 +37,7 @@ public static class LeveeApiKeys
         ArgumentNullException.ThrowIfNull(builder);
         BearerScheme.Add(builder.Services, new(Scheme, (services, authorization) =>
             ApiKeyText.Bearer(authorization, services.GetRequiredService<LeveeOptions>().Leads.ApiKeys, out _, out _, out _)));
-        CredentialKindUsed.Add(builder.Services, new(CredentialLeads.ApiKey, nameof(CredentialLeads.ApiKeys), "reads API keys (AddLeveeApiKeys)"));
+        CredentialKindUsed.Add(builder.Services, new(CredentialLeads.ApiKey, nameof(CredentialLeads.ApiKeys), "reads API keys (o.ApiKeys() in AddLeveeHost)"));
         builder.Services.TryAddSingleton(services => new ApiKeyResolver(services.GetRequiredService<Dispatcher>(),
             services.GetService<TimeProvider>() ?? TimeProvider.System, services.GetRequiredService<ILogger<ApiKeyResolver>>()));
         builder.Services.AddHttpContextAccessor();

@@ -325,9 +325,18 @@ public sealed class SignedOutState
 public sealed class ConsentState
 {
     internal ConsentState(string? refused, string clientName, string clientHost, string redirectHost, bool loopback, bool registered, string resourceName,
-        IReadOnlyList<ConsentWord> words, IReadOnlyList<ConsentPartition> partitions, PostTarget? answer, string consents) =>
-        (Refused, ClientName, ClientHost, RedirectHost, Loopback, Registered, ResourceName, Words, Partitions, Answer, Consents) =
-        (refused, clientName, clientHost, redirectHost, loopback, registered, resourceName, words, partitions, answer, consents);
+        IReadOnlyList<ConsentWord> words, IReadOnlyList<ConsentPartition> partitions, PostTarget? answer, string consents, bool staff = false) =>
+        (Refused, ClientName, ClientHost, RedirectHost, Loopback, Registered, ResourceName, Words, Partitions, Answer, Consents, Staff) =
+        (refused, clientName, clientHost, redirectHost, loopback, registered, resourceName, words, partitions, answer, consents, staff);
+
+    /// <summary>
+    /// Staff connect it, for themselves, in no partition: each word is a checkbox named <see cref="WordField"/>, valued the word,
+    /// checked where <see cref="ConsentWord.Selected"/>; what's checked is all it's granted. <see cref="Partitions"/> is empty.
+    /// </summary>
+    public bool Staff { get; }
+
+    /// <summary>A word's field, one per word staff select.</summary>
+    public const string WordField = ThirdParty.WordField;
 
     /// <summary>Why there's nothing to answer; null otherwise.</summary>
     public string? Refused { get; }
@@ -381,13 +390,19 @@ public sealed class ConsentState
 /// <summary>An access word a consent would allow, and what it lets the client do.</summary>
 public sealed class ConsentWord
 {
-    internal ConsentWord(string word, string line) => (Word, Line) = (word, line);
+    internal ConsentWord(string word, string line, bool mutates = false) => (Word, Line, Mutates) = (word, line, mutates);
 
     /// <summary>The word.</summary>
     public string Word { get; }
 
     /// <summary>What it lets a caller do, in the app's one line.</summary>
     public string Line { get; }
+
+    /// <summary>An operation declaring it writes: a staff member selects it by hand, never by default.</summary>
+    public bool Mutates { get; }
+
+    /// <summary>Whether its checkbox starts checked, for staff: a word that only reads.</summary>
+    public bool Selected => !Mutates;
 }
 
 /// <summary>A partition a consent could be given in.</summary>
@@ -400,6 +415,84 @@ public sealed class ConsentPartition
 
     /// <summary>What it's called, its key where the app names none.</summary>
     public string Name { get; }
+}
+
+/// <summary>The destructive calls waiting for the signed-in staff member's approval, each approved once, then run when it's sent again.</summary>
+public sealed class ApprovalsState
+{
+    internal ApprovalsState(IReadOnlyList<ApprovalForm> approvals, string? answered) => (Approvals, Answered) = (approvals, answered);
+
+    /// <summary>The calls waiting, newest first.</summary>
+    public IReadOnlyList<ApprovalForm> Approvals { get; }
+
+    /// <summary>What happened to the approval just given; null otherwise.</summary>
+    public string? Answered { get; }
+}
+
+/// <summary>One call waiting for approval, as it was kept when it was asked.</summary>
+public sealed class ApprovalForm
+{
+    internal ApprovalForm(string receipt, string operation, string summary, string client, string where, string input, DateTimeOffset askedAt, PostTarget approve) =>
+        (Receipt, Operation, Summary, Client, Where, Input, AskedAt, Approve) = (receipt, operation, summary, client, where, input, askedAt, approve);
+
+    /// <summary>The receipt the refused call carried, which its caller was told.</summary>
+    public string Receipt { get; }
+
+    /// <summary>The operation's name.</summary>
+    public string Operation { get; }
+
+    /// <summary>What it does, its operation's summary; empty where it has none.</summary>
+    public string Summary { get; }
+
+    /// <summary>Who asked: a client by its name and id, or a session of the staff member's own.</summary>
+    public string Client { get; }
+
+    /// <summary>Where it runs: a partition, an organization, no one's scope, or the platform.</summary>
+    public string Where { get; }
+
+    /// <summary>Its whole input, as the call carried it.</summary>
+    public string Input { get; }
+
+    /// <summary>When it was asked.</summary>
+    public DateTimeOffset AskedAt { get; }
+
+    /// <summary>Approves it, a button alone.</summary>
+    public PostTarget Approve { get; }
+}
+
+/// <summary>The credentials waiting for the signed-in staff member to take, and the one just taken, its secret shown once.</summary>
+public sealed class CredentialsState
+{
+    internal CredentialsState(IReadOnlyList<CredentialForm> pending, Levee.Admin.CredentialTaken? taken, string? refused) =>
+        (Pending, Taken, Refused) = (pending, taken, refused);
+
+    /// <summary>The credentials asked for and not yet taken.</summary>
+    public IReadOnlyList<CredentialForm> Pending { get; }
+
+    /// <summary>The credential just taken, its secret on this answer alone; null otherwise.</summary>
+    public Levee.Admin.CredentialTaken? Taken { get; }
+
+    /// <summary>Why nothing was taken or declined; null otherwise.</summary>
+    public string? Refused { get; }
+}
+
+/// <summary>One credential waiting to be taken.</summary>
+public sealed class CredentialForm
+{
+    internal CredentialForm(Levee.Admin.CredentialPending pending, string askedBy, PostTarget take, PostTarget decline) =>
+        (Pending, AskedBy, Take, Decline) = (pending, askedBy, take, decline);
+
+    /// <summary>What it is, where it's bound, its words, the client that asked and when it lapses.</summary>
+    public Levee.Admin.CredentialPending Pending { get; }
+
+    /// <summary>Who asked: a client by the name it gave and its id, or "you".</summary>
+    public string AskedBy { get; }
+
+    /// <summary>Takes it, its secret shown once: a button alone.</summary>
+    public PostTarget Take { get; }
+
+    /// <summary>Declines it: a button alone.</summary>
+    public PostTarget Decline { get; }
 }
 
 /// <summary>The signed-in member's consents to third-party clients, each revoked at once with every token issued under it.</summary>

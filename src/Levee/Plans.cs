@@ -51,7 +51,7 @@ public sealed class PlanLimitAttribute(string quota, int limit) : Attribute
 /// <param name="name">Lowercase and dotted (<c>exports.csv</c>): what the platform sets it by, so never renamed.</param>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [Brief("A feature on for some tenants (a plan's feature, a beta)",
-    Shape = "A [Flag(\"<your.flag>\")] public sealed record in Contracts; [Gated(typeof(<YourFlag>))] on an operation behind it, refused flag.off and unlisted where it's off; await plans.IsOnAsync<<YourFlag>>(ct) in a handler that only varies. Never a flag read by its name, nor a setting of the deployment's.",
+    Shape = "A [Flag(\"<your.flag>\")] public sealed record in Contracts; [Gated(typeof(<YourFlag>))] on an operation behind it, refused flag.off and unlisted where it's off; await plans.IsOnAsync<YourFlag>(ct) in a handler that only varies. Never a flag read by its name, nor a setting of the deployment's.",
     Index = "a `[Flag(name)]` record, `[Gated(typeof(...))]` on an operation",
     Doc = "docs/plans.md#A flag")]
 public sealed class FlagAttribute(string name) : Attribute
@@ -81,7 +81,7 @@ public sealed class GatedAttribute(Type flag) : Attribute
 /// <param name="name">Lowercase and dotted (<c>branding</c>): what they're kept under, so never renamed.</param>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [Brief("Values the platform sets per tenant (its seats, how long it keeps history)",
-    Shape = "A [TenantSettings(\"<your.settings>\")] public sealed record in Contracts, every member defaulted; await plans.SettingsAsync<<YourSettings>>(ct) in the partition's operation, plans.SetSettingsAsync(partition, value, ct) from a platform write. Never [Settings] (the deployment's), nor a table of the app's a tenant's write can change.",
+    Shape = "A [TenantSettings(\"<your.settings>\")] public sealed record in Contracts, every member defaulted; await plans.SettingsAsync<YourSettings>(ct) in the partition's operation, plans.SetSettingsAsync(partition, value, ct) from a platform write. Never [Settings] (the deployment's), nor a table of the app's a tenant's write can change.",
     Index = "a `[TenantSettings(name)]` record, read with `IPlans.SettingsAsync`",
     Doc = "docs/plans.md#A tenant's settings")]
 public sealed class TenantSettingsAttribute(string name) : Attribute

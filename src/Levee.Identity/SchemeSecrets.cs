@@ -87,7 +87,7 @@ internal static class SchemeSecretChecks
 
     public static readonly RunTimeCheck DeclaredTwice = new(Area,
         "AddLeveeSchemeSecrets is called twice, and a confidential scheme's secret is sealed in one place: its provider's row. "
-        + "Fix: call it once, in the Composition, services.AddLeveeSchemeSecrets<<YourProviderRoot>, <YourClientCredential>>(r => r.<YourSecretColumn>, c => c.<YourIssuer>, c => c.<YourSecret>).");
+        + "Fix: call it once, in the Composition, services.AddLeveeSchemeSecrets<YourProviderRoot, YourClientCredential>(r => r.<YourSecretColumn>, c => c.<YourIssuer>, c => c.<YourSecret>).");
 
     public static readonly RunTimeCheck ColumnNotSealed = new(Area,
         "AddLeveeSchemeSecrets names {0} as where the secret is sealed, which isn't one of {1}'s own Sealed<{2}> properties: Levee reads it from the row's own "
@@ -106,14 +106,14 @@ internal static class SchemeSecretChecks
         + "Fix: mark it, [property: Secret] string {1}, in {0}, the client's own [Credential] record.");
 
     public static readonly StartupCheck NoSource = new(Area,
-        "AddLeveeSchemeSecrets says where the secrets of {0}'s providers are sealed, and AddLeveeIdentity supplies no scheme as it runs, so none is ever sent. "
+        "AddLeveeSchemeSecrets says where the secrets of {0}'s providers are sealed, and the Host's sign-in supplies no scheme as it runs, so none is ever sent. "
         + "Fix: o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>) {{ Confidential = <YourHasSecret> }}); or take AddLeveeSchemeSecrets out.");
 
     public static readonly StartupCheck NoStore = new(Area,
         "AddLeveeSchemeSecrets says the secrets are sealed on {0}, and the Host has no store of Levee's that reads a sealed column. "
-        + "Fix: builder.Services.AddLeveePostgres<<YourDbContext>>(), the context mapping {0}.");
+        + "Fix: builder.Services.AddLeveePostgres<YourDbContext>(), the context mapping {0}.");
 
     public static readonly StartupCheck Unmapped = new(Area,
         "AddLeveeSchemeSecrets says the secrets are sealed in {0}.{1}, and {2} doesn't map {0} to one table of its own with {1} a sealed column of it, so none is ever read. "
-        + "Fix: map {0} in {2}, a table of its own keyed by one Guid (the id the scheme's name carries), {1} its Sealed<<YourClientCredential>>? column.");
+        + "Fix: map {0} in {2}, a table of its own keyed by one Guid (the id the scheme's name carries), {1} its Sealed<YourClientCredential>? column.");
 }

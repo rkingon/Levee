@@ -174,6 +174,10 @@ public static partial class LeveeSchema
               if to_regprocedure('{ParentAdminFunctions(schema)[0]}') is not null then
                 execute 'grant execute on function {string.Join(", ", ParentAdminFunctions(schema))} to {role}';
               end if;
+              -- An installation from before 0.18.0 lists no parents until the owner upgrades it.
+              if to_regprocedure('{ParentDirectoryFunctions(schema)[0]}') is not null then
+                execute 'grant execute on function {string.Join(", ", ParentDirectoryFunctions(schema))} to {role}';
+              end if;
               -- An installation from before 0.8.0 keeps no API keys, and one from before 0.15.0 none by its lead, until the owner upgrades it.
               if to_regprocedure('{schema}.levee_api_key_resolve(text, text)') is not null then
                 execute 'grant execute on function {string.Join(", ", ApiKeyFunctions(schema))} to {role}';
@@ -236,7 +240,7 @@ public static partial class LeveeSchema
               )
               select string_agg(distinct c.oid::regclass::text, ', ') into reached from pg_class c
               join pg_namespace s on s.oid = c.relnamespace
-              where c.relkind in ('r', 'p', 'v', 'm', 'f', 'S') and s.nspname <> 'information_schema' and s.nspname not like 'pg\_%'
+              where c.relkind in ('r', 'p', 'v', 'm', 'f', 'S') and s.nspname <> 'information_schema' and s.nspname not like E'pg\\_%'
                 -- An extension's own relations (PostGIS's spatial_ref_sys, granted to PUBLIC) are the extension's, not the app's.
                 and not exists (select 1 from pg_depend e where e.classid = 'pg_class'::regclass and e.objid = c.oid and e.deptype = 'e')
                 and (pg_has_role('{role}', c.relowner, 'member')
@@ -376,7 +380,7 @@ public static partial class LeveeSchema
         return $"""
               select string_agg(what, ', ') into reached from (
                 select format('schema %I (create)', n.nspname) as what from pg_namespace n
-                  where n.nspname <> 'information_schema' and n.nspname not like 'pg\_%' and has_schema_privilege('{role}', n.oid, 'CREATE')
+                  where n.nspname <> 'information_schema' and n.nspname not like E'pg\\_%' and has_schema_privilege('{role}', n.oid, 'CREATE')
                 union all
                 select format('database %I (create)', current_database()) where has_database_privilege('{role}', current_database(), 'CREATE')
                 union all
@@ -386,7 +390,7 @@ public static partial class LeveeSchema
                 -- A function that runs as its owner, which the role may call through PUBLIC: Levee's own are revoked from PUBLIC, and
                 -- granted. One in a schema the role can't use it can't call, so an app's private schema is left.
                 select format('function %s (security definer)', p.oid::regprocedure) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-                  where p.prosecdef and n.nspname <> 'information_schema' and n.nspname not like 'pg\_%'
+                  where p.prosecdef and n.nspname <> 'information_schema' and n.nspname not like E'pg\\_%'
                     and has_schema_privilege('{role}', n.oid, 'USAGE')
                     and not exists (select 1 from pg_depend e where e.classid = 'pg_proc'::regclass and e.objid = p.oid and e.deptype = 'e')
                     and (p.proacl is null or exists (select 1 from aclexplode(p.proacl) x where x.grantee = 0 and x.privilege_type = 'EXECUTE'))
@@ -406,6 +410,77 @@ public static partial class LeveeSchema
         raise exception '{role}''s grants would leave out the drains'' cursors and rejections in {schema}: Levee''s events module keeps them from 0.17.0, and it isn''t installed there'
                     using hint = 'Fix: reference Levee.Events from the project that declares the app''s context, and run LeveeSchema.Modules(LeveeComposition.Modules) as the owner before the drains'' grants, every deploy.';
         """;
+
+    /// <summary>The drains' roles the owner granted, by the role itself (its oid, which a rename keeps), so a drain the app no longer declares loses what it was granted.</summary>
+    internal const string DrainRoleTable = "levee_drain_role";
+
+    /// <summary>
+    /// Every drain's role the app declares (<c>LeveeOwnerPlan.DrainLogins</c>, each login's role), granted as
+    /// <see cref="DrainGrants(string, string)"/> grants one, and every role granted as a drain's before and named no longer
+    /// stripped of what that granted (the audit's drain policies for it, its select on the audit, the privileges each module
+    /// declares on its drain tables and functions, its use of the schema), nothing else of it touched. The roles are kept by
+    /// oid in <c>levee_drain_role</c>, so a renamed role is still the one granted; the first run reads a database an earlier
+    /// release granted for the roles its audit's drain policies name, and later runs take only what they recorded, so a drain
+    /// the owner grants by hand stays. Run by the owner after <see cref="Grants(string, string)"/>, in the grants' transaction,
+    /// every deploy.
+    /// </summary>
+    public static string Drains(IReadOnlyList<string> roles, string schema = "public")
+    {
+        ArgumentNullException.ThrowIfNull(roles);
+        Identifier(schema, nameof(schema));
+        foreach (var role in roles)
+        {
+            Identifier(role, nameof(roles));
+        }
+        var distinct = roles.Distinct(StringComparer.Ordinal).ToList();
+        var named = distinct.Count == 0 ? "array[]::text[]" : $"array[{string.Join(", ", distinct.Select(r => $"'{r}'"))}]";
+        var audits = $"to_regclass('{schema}.{AuditTable}'), to_regclass('{schema}.{AuditAggregateTable}')";
+        return $$"""
+            do $levee$
+            declare r record;
+            declare f record;
+            declare first boolean := to_regclass('{{schema}}.{{DrainRoleTable}}') is null;
+            begin
+              create table if not exists {{schema}}.{{DrainRoleTable}} (role oid primary key);
+              revoke all on table {{schema}}.{{DrainRoleTable}} from public;
+              -- Once, where an earlier release granted drains and kept no record: the roles its audit's drain policies name.
+              if first then
+                insert into {{schema}}.{{DrainRoleTable}} (role)
+                  select distinct o.oid from pg_policy p cross join lateral unnest(p.polroles) as o(oid)
+                  where p.polrelid in ({{audits}}) and p.polname like 'levee\_drain\_%' and o.oid <> 0
+                  on conflict do nothing;
+              end if;
+              for r in select d.role, g.rolname from {{schema}}.{{DrainRoleTable}} d left join pg_roles g on g.oid = d.role
+                       where g.rolname is null or g.rolname <> all ({{named}}) order by d.role loop
+                if r.rolname is not null then
+                  for f in select p.polname, p.polrelid from pg_policy p
+                           where p.polrelid in ({{audits}}) and p.polname like 'levee\_drain\_%' and r.role = any (p.polroles) loop
+                    execute format('drop policy %I on %s', f.polname, f.polrelid::regclass);
+                  end loop;
+                  execute format('revoke select on {{schema}}.{{AuditTable}}, {{schema}}.{{AuditAggregateTable}} from %I', r.rolname);
+                  if to_regclass('{{schema}}.{{ModuleTableTable}}') is not null then
+                    for f in select t.relation, t.privileges from {{schema}}.{{ModuleTableTable}} t where t.role = 'drain' loop
+                      if to_regclass(f.relation) is not null then
+                        execute format('revoke %s on %s from %I', array_to_string(f.privileges, ', '), to_regclass(f.relation), r.rolname);
+                      end if;
+                    end loop;
+                  end if;
+                  if to_regclass('{{schema}}.{{ModuleFunctionTable}}') is not null then
+                    for f in select m.function from {{schema}}.{{ModuleFunctionTable}} m where m.role = 'drain' loop
+                      if to_regprocedure(f.function) is not null then
+                        execute format('revoke execute on function %s from %I', to_regprocedure(f.function), r.rolname);
+                      end if;
+                    end loop;
+                  end if;
+                  execute format('revoke usage on schema {{schema}} from %I', r.rolname);
+                end if;
+                delete from {{schema}}.{{DrainRoleTable}} d where d.role = r.role;
+              end loop;
+              insert into {{schema}}.{{DrainRoleTable}} (role) select g.oid from pg_roles g where g.rolname = any ({{named}}) on conflict do nothing;
+            end $levee$;
+            {{string.Join(Environment.NewLine, distinct.Select(role => DrainGrants(role, schema)))}}
+            """;
+    }
 
     /// <summary>
     /// What a drain's role may reach, run by the owner after <see cref="Grants(string, string)"/>: the audit and the aggregates it names, every
@@ -477,7 +552,7 @@ public static partial class LeveeSchema
               )
               select string_agg(distinct c.oid::regclass::text, ', ') into reached from pg_class c
               join pg_namespace s on s.oid = c.relnamespace
-              where c.relkind in ('r', 'p', 'v', 'm', 'f', 'S') and s.nspname <> 'information_schema' and s.nspname not like 'pg\_%'
+              where c.relkind in ('r', 'p', 'v', 'm', 'f', 'S') and s.nspname <> 'information_schema' and s.nspname not like E'pg\\_%'
                 and not exists (select 1 from pg_depend e where e.classid = 'pg_class'::regclass and e.objid = c.oid and e.deptype = 'e')
                 and (pg_has_role('{role}', c.relowner, 'member')
                   or exists (select 1 from held h
@@ -548,7 +623,7 @@ public static partial class LeveeSchema
               )
               select string_agg(distinct c.oid::regclass::text, ', ') into reached from pg_class c
               join pg_namespace s on s.oid = c.relnamespace
-              where c.relkind in ('r', 'p', 'v', 'm', 'f', 'S') and s.nspname <> 'information_schema' and s.nspname not like 'pg\_%'
+              where c.relkind in ('r', 'p', 'v', 'm', 'f', 'S') and s.nspname <> 'information_schema' and s.nspname not like E'pg\\_%'
                 and not exists (select 1 from pg_depend e where e.classid = 'pg_class'::regclass and e.objid = c.oid and e.deptype = 'e')
                 and (pg_has_role('{role}', c.relowner, 'member')
                   or exists (select 1 from held h

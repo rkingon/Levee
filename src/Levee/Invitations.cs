@@ -9,7 +9,7 @@ namespace Levee;
 /// holds an address is never looked up as it's invited, so inviting one no one holds reads the same.
 /// </summary>
 [Brief("Who may do what",
-    Shape = "IInvitations in the partition's write: InviteAsync(address, role, expiresAt), RevokeAsync(id), ListAsync(); the invitee's MineAsync(), DeclineAsync(id) and accepting write (Joins = Join.Invited) against IVerifiedAddresses. Email: o.Invitations(i => i.Deliver(invite => new <YourSendInvitation>(...))), with the Levee.Invitations package referenced where the app's context is.",
+    Shape = "IInvitations in the partition's write: InviteAsync(address, role, expiresAt), RevokeAsync(id), ListAsync(); the invitee's MineAsync(), DeclineAsync(id) and accepting write (Joins = Join.Invited) against IVerifiedAddresses. Email: o.Invitations(i => i.Deliver(invite => new <YourSendInvitation>(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))), with the Levee.Invitations package referenced where the app's context is.",
     Index = "`IInvitations` in the partition's write, `Joins = Join.Invited` on the invitee's",
     Doc = "docs/security.md#An invitation by address")]
 [ProvidedByModule("Levee.Invitations")]
@@ -119,7 +119,7 @@ public static class InvitationSender
 /// <summary>
 /// The verified addresses (an email, a phone number) of a person: what an invitation is matched against and
 /// <see cref="ICallerAddresses"/> answers, only ever those confirmed on their account, or vouched for by a provider the app
-/// trusts to, never one given and not proved. Levee.Identity's, registered by <c>AddLeveeIdentity</c>; an app on another
+/// trusts to, never one given and not proved. Levee.Identity's, registered where the Host serves sign-in (<c>o.Identity</c> in <c>AddLeveeHost</c>); an app on another
 /// provider reads them from its caller (<c>AddLeveeVerifiedAddresses</c>), each vouched. Levee alone asks, for the calling person.
 /// </summary>
 public interface IVerifiedAddresses
@@ -144,7 +144,7 @@ public sealed class VerifiedAddressRequest
 }
 
 [Brief("Who may do what",
-    Shape = "Signed in by another provider: services.AddLeveeVerifiedAddresses<<YourMember>>(m => [m.<YourVerifiedEmail>]), the Host's record carrying only what the provider verified.",
+    Shape = "Signed in by another provider: services.AddLeveeVerifiedAddresses<YourMember>(m => [m.<YourVerifiedEmail>]), the Host's record carrying only what the provider verified.",
     Index = "`AddLeveeVerifiedAddresses` in the Host, off Levee.Identity",
     Doc = "docs/security.md#Verified addresses")]
 public static class VerifiedAddressesServiceCollectionExtensions

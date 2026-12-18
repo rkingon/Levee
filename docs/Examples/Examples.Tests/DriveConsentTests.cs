@@ -63,17 +63,31 @@ public sealed partial class DriveConsentTests : IAsyncDisposable
         await host.StartAsync(Ct);
         using var browser = host.GetTestClient();
 
-        var form = await browser.GetStringAsync(Page, Ct);
+        var form = await FormPageAsync(browser, Page);
         var action = WebUtility.HtmlDecode(Action().Match(form).Groups[1].Value);
         // A form whose token isn't there is refused before anything is begun, and its page links back to where it began.
         using var refused = await Post(browser, action);
         var back = WebUtility.HtmlDecode(Back().Match(await refused.Content.ReadAsStringAsync(Ct)).Groups[1].Value);
-        var again = await browser.GetStringAsync(back, Ct);
+        var again = await FormPageAsync(browser, back);
 
-        Assert.Equal($"{Page}/connect", action);
+        Assert.Equal(Page, action);
         Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
         Assert.Equal(Page, back);
         Assert.Equal(action, WebUtility.HtmlDecode(Action().Match(again).Groups[1].Value));
+    }
+
+    [GeneratedRegex("""url=([^"]*)" """)]
+    private static partial Regex Refresh();
+
+    /// <summary>The form's page, its one same-site step taken as a browser holding no antiforgery cookie takes it.</summary>
+    private static async Task<string> FormPageAsync(HttpClient browser, string address)
+    {
+        using var step = await browser.GetAsync(address, Ct);
+        var nonce = step.Headers.GetValues("Set-Cookie").Single(c => c.Contains("ConsentStep", StringComparison.Ordinal)).Split(';')[0];
+        using var request = new HttpRequestMessage(HttpMethod.Get, WebUtility.HtmlDecode(Refresh().Match(await step.Content.ReadAsStringAsync(Ct)).Groups[1].Value));
+        request.Headers.Add("Cookie", nonce);
+        using var page = await browser.SendAsync(request, Ct);
+        return await page.Content.ReadAsStringAsync(Ct);
     }
 
     [Fact]
@@ -82,9 +96,10 @@ public sealed partial class DriveConsentTests : IAsyncDisposable
         await using var web = Web();
         using var browser = web.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
 
-        using var refused = await Post(browser, $"{Page}/connect");
+        // No one signed in: nothing begun, and the page links back to the form's own address.
+        using var refused = await Post(browser, Page);
 
-        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
         Assert.Equal(Page, WebUtility.HtmlDecode(Back().Match(await refused.Content.ReadAsStringAsync(Ct)).Groups[1].Value));
     }
 

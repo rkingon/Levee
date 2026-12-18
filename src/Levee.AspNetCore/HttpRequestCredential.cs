@@ -7,4 +7,7 @@ internal sealed class HttpRequestCredential(IHttpContextAccessor accessor) : IRe
 {
     public async Task<bool> RefusedAsync() =>
         accessor.HttpContext is { } http && await LeveeEndpointRouteBuilderExtensions.CredentialRefusedAsync(http);
+
+    public async Task<CredentialMapping> MappingAsync() =>
+        accessor.HttpContext is { } http ? await CredentialMappings.DefaultAsync(http) : CredentialMapping.None;
 }

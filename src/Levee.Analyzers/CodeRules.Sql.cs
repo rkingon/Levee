@@ -89,12 +89,12 @@ public sealed partial class CodeRules
         var names = flat.Contains("levee.scope") || flat.Contains("levee.plat") || flat.Contains("leveescope") || flat.Contains("leveeplatform")
             || flat.Contains("levee.subject") || flat.Contains("levee.system") || flat.Contains("levee.caller") || flat.Contains("levee.parent")
             || flat.Contains("levee.job") || flat.Contains("levee.inbound") || flat.Contains("levee.member") || flat.Contains("levee.joining")
-            || flat.Contains("levee.holder") || flat.Contains("leveeholder")
+            || flat.Contains("levee.holder") || flat.Contains("leveeholder") || flat.Contains("levee.admin")
             || flat.Contains("levee." + Hole);
-        var refused = (names && Sets(text)) || CallsLevee(text)
+        var refused = (names && Sets(text)) || CallsLevee(text) || CallsAdmin(text)
             || PgSettingsWrite.IsMatch(SqlComment.Replace(text, " "))
-            || (flat is "levee.scope" or "levee.platform" or "levee.subject" or "levee.system" or "levee.caller_scope" or "levee.caller_holder" or "levee.parent" or "levee.job_end"
-                or "levee.inbound" or "levee.member" or "levee.membered" or "levee.joining" or "levee.job_bound" or "levee.holder" or "levee.holders"
+            || (flat is "levee.scope" or "levee.platform" or "levee.subject" or "levee.system" or "levee.caller_scope" or "levee.caller_holder" or "levee.parent" or "levee.parent_member" or "levee.parent_write" or "levee.job_end"
+                or "levee.inbound" or "levee.member" or "levee.membered" or "levee.joining" or "levee.job_bound" or "levee.holder" or "levee.holders" or "levee.admin"
                 && !ReadOnly(operation));
         if (refused)
         {
@@ -198,18 +198,32 @@ public sealed partial class CodeRules
 
     private static readonly Regex CancelCall = new("levee_[a-z0-9_" + Hole + "]*cancel_job\\(", RegexOptions.CultureInvariant);
 
+    /// <summary>
+    /// A statement calling one of staff's admin functions (the queue's, a module's), at whatever table prefix or schema, written in
+    /// or put in by a hole: Levee's admin operations' alone, which mark their transaction as they call it.
+    /// </summary>
+    private static bool CallsAdmin(string text)
+    {
+        var clean = SqlComment.Replace(text, " ");
+        return (Statement.IsMatch(clean) || ValuesStatement.IsMatch(clean))
+            && AdminCall.IsMatch(new string(clean.ToLowerInvariant().Where(c => !char.IsWhiteSpace(c) && c is not ('\'' or '"' or '|' or '+')).ToArray()));
+    }
+
+    private static readonly Regex AdminCall = new("levee_[a-z0-9_" + Hole + "]*admin_[a-z_]+\\(", RegexOptions.CultureInvariant);
+
     private static readonly Regex ValuesStatement = new(@"^\s*values\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     // A parent's pin, hold and claims set or write what the parent policies trust: the unit of work's and IPartitionClaims' alone.
     // A job's end is Levee's jobs' alone: a platform operation's SQL could otherwise end a job before it runs, or refuse its discard.
     // A vendor's delivery is Levee's inbox's alone: SQL of the app's could otherwise accept one no signature verified, or settle one unprocessed.
     // A membership, a partition's or a parent's, is the unit of work's pin and IMemberships' alone: SQL of the app's could otherwise
-    // pin a member anywhere, or grant a role no declaration names past the top role's hold. An invitation is IInvitations' and a joining write's alone: SQL
+    // pin a member anywhere, grant a role no declaration names past the top role's hold, or list every parent from a partition's transaction. An invitation is IInvitations' and a joining write's alone: SQL
     // of the app's could otherwise accept one for an address its caller never verified. A once marker is IExternalEffects' and
     // Levee.Http's alone: SQL of the app's could otherwise land, take over or settle one no read or operator spoke for. A webhook is
-    // IWebhooks' and Levee's job's alone: SQL of the app's could otherwise claim, open or settle a tenant's delivery. A key and a
-    // registered client are IApiKeys' and IRegisteredClients' alone: SQL of the app's could otherwise issue one beyond its caller's words.
-    private static readonly Regex LeveeCall = new(@"levee_(?:audit_write|idempotency_[a-z_]+|scope_parent_(?:pin|hold)[a-z_]*|partition_(?:claim|route)[a-z_]*|job_end_[a-z_]+|inbound_[a-z_]+|(?:parent_)?membership_[a-z_]+|(?:parent_)?invitation_[a-z_]+|once_[a-z_]+|billed_send_[a-z_]+|oauth_[a-z_]+|webhook_[a-z_]+|api_key_[a-z_]+|registered_client_[a-z_]+)\(",
+    // IWebhooks' and Levee's job's alone: SQL of the app's could otherwise claim, open or settle a tenant's delivery. A key, a
+    // registered client and a receipt for one are IApiKeys', IRegisteredClients' and Levee's own alone: SQL of the app's could otherwise issue one beyond its caller's words.
+    // A staff member's approval is Levee.Identity's alone: SQL of the app's could otherwise spend one on a write its handler never ran.
+    private static readonly Regex LeveeCall = new(@"levee_(?:audit_write|idempotency_[a-z_]+|scope_parent_(?:pin|hold)[a-z_]*|partition_(?:claim|route)[a-z_]*|job_end_[a-z_]+|inbound_[a-z_]+|(?:parent_)?membership_[a-z_]+|parent_directory[a-z_]*|(?:parent_)?invitation_[a-z_]+|once_[a-z_]+|billed_send_[a-z_]+|oauth_[a-z_]+|webhook_[a-z_]+|api_key_[a-z_]+|registered_client_[a-z_]+|credential_(?:receipt|named)[a-z_]*|staff_approval_[a-z_]+)\(",
         RegexOptions.CultureInvariant);
 
     // How a statement that calls a function begins: a query, a CTE, a write whose values or condition call it, or a DO block (whose body PERFORMs it).

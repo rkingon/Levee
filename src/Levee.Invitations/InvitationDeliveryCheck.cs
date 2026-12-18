@@ -7,7 +7,8 @@ namespace Levee.Invitations;
 /// <summary>
 /// An invitation's delivery, held as the Host starts, beside the module's schema: the app's operation in the catalog and
 /// handled, internal and of no one's scope, one a job may run, the address it's made with carried to it and kept out of the
-/// audit, and jobs to enqueue it with.
+/// audit, and jobs to enqueue it with; and a parent's declared where the staff's invite to an organization is served beside a
+/// partition's.
 /// </summary>
 internal sealed class InvitationDeliveryCheck(InvitationOptions invitations, OperationCatalog catalog, IServiceProviderIsService known, IServiceProvider services)
     : IModuleCheck
@@ -43,6 +44,10 @@ internal sealed class InvitationDeliveryCheck(InvitationOptions invitations, Ope
             {
                 problems.Add(InvitationChecks.DeliveryWithoutJobs.Format("LeveeOptions.Invitations", name, declared));
             }
+        }
+        if (invitations is { Delivery: { } partitions, ParentDelivery: null } && catalog.Find(typeof(Levee.Admin.InviteMember)) is { } staff)
+        {
+            problems.Add(InvitationChecks.ParentUndelivered.Format(staff.Name, partitions.Operation.Name));
         }
         return Task.FromResult<IReadOnlyList<string>>(problems);
     }

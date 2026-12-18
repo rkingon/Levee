@@ -64,6 +64,13 @@ public sealed record SendInvitationEmail(Guid Invitation, [property: Personal] s
     : IOperation<Unit>;
 // end-snippet
 
+// An organization's invitation, declared apart so a tenant's email is never sent for one; the staff invite to an organization too.
+[Operation("invitations.send_to_organization", "invitations", Summary = "Emails an invitation to an organization.", Internal = true, Unscoped = true,
+    Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record SendOrganizationInvitationEmail(Guid Invitation, [property: Personal] string To, string Organization, string Role, DateTimeOffset Expires,
+    string InvitedBy, string SendId)
+    : IOperation<Unit>;
+
 public sealed record TenantInvitation(Guid Id, [property: Personal] string Address, string Role, DateTimeOffset ExpiresAt, InvitationStatus Status);
 
 public sealed record MyInvitation(Guid Id, string Tenant, string Role, DateTimeOffset ExpiresAt);

@@ -24,11 +24,13 @@ by what their principal declares (`SubjectKind.Operator`), never a flag the app 
 
 A drain reads every scope's audit, so it connects as a role of its own, `Postgres:Logins:drain`, whose name is the app's.
 Beside the module, that role is what composing drains asks: the Tool makes it with the app's roles
-(`LeveeSchema.Roles(app, jobs, ..., drain)`) and grants it after Levee's grants, `LeveeSchema.DrainGrants(drain)`, every
-deploy ([the drains' role](postgres.md#the-drains-role)); `dotnet levee dev` does both where the Tool doesn't, and a
-pipeline test's database makes and grants it with the modules (`Modules = LeveeComposition.Modules`), its login in
+(`LeveeSchema.Roles(app, jobs, ..., drain)`) and grants the drains the app declares after Levee's grants,
+`LeveeSchema.Drains(roles)` from `LeveeOwnerPlan.Of(registered).DrainLogins`, every deploy
+([the drains' role](postgres.md#the-drains-role)); `dotnet levee dev` makes the role and grants it nothing itself,
+since which drains the app declares is read by running its registration, the Tool's to do; and a pipeline test's
+database makes and grants the drains its registration declares (`Plan = LeveeOwnerPlan.Of(services)`), its login in
 `LeveePostgres.Settings` ([Testing](testing.md#what-the-database-holds)). A Host whose drain's login is unset, or whose
-role lacks what `DrainGrants` gives it, doesn't start, naming the step.
+role lacks what a drain's grants give it, doesn't start, naming the step.
 
 <!-- snippet: event-drains -->
 ```csharp
@@ -45,7 +47,7 @@ internal static class EventDrains
         // the company's own operators left out as their principal declares them.
         events.Drain("warehouse", EventsFrom.Beginning, _ => new JsonLinesEventDrain(configuration["Events:Directory"] ?? "events"), d =>
         {
-            d.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain");
+            d.Login = "drain"; // its role the Tool grants, read from this same declaration
             d.Filter.WithoutSubjects(SubjectKind.Operator);
         });
         // Only committed notes, from now: a receiver that acts on what it's sent is never sent history. Only where a bucket is
@@ -54,7 +56,7 @@ internal static class EventDrains
         {
             events.Drain("workflows", EventsFrom.Now, sp => new S3EventDrain(sp.GetRequiredService<IAmazonS3>(), bucket), d =>
             {
-                d.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain");
+                d.Login = "drain";
                 d.Filter.Committed().On<CreateNote>().On<NotesImported>();
             });
             services.AddScoped<IStartCheck, S3DrainAtStart>(); // its client composed, or the Host doesn't start
@@ -360,7 +362,7 @@ if (configuration["Events:S3:Bucket"] is { Length: > 0 } bucket)
 {
     events.Drain("workflows", EventsFrom.Now, sp => new S3EventDrain(sp.GetRequiredService<IAmazonS3>(), bucket), d =>
     {
-        d.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain");
+        d.Login = "drain";
         d.Filter.Committed().On<CreateNote>().On<NotesImported>();
     });
     services.AddScoped<IStartCheck, S3DrainAtStart>(); // its client composed, or the Host doesn't start
@@ -446,7 +448,12 @@ replays before it reads past its cursor, unless a batch is in flight there, whic
 batch rejected, as it did. A replay that fails is sent again on the next run, and holds back nothing past the cursor.
 One run at a time holds the drain, so two never send a replay at once.
 
-The requests are the owner's alone (`levee_event_replay`): the drain's role takes and settles what was asked through two
+Staff ask too, from Levee's admin operations (`levee.events.replay`, one event by its id), the same request the owner's
+makes; `levee.events.drains` shows each drain's place (the record its cursor names, a batch in flight, what it rejected and
+was asked again) and `levee.events.rejected` which events it rejected, never why nor the event as kept. A cursor past a
+record says the drain read it, not that its receiver took it.
+
+The requests are the owner's and staff's alone (`levee_event_replay`): the drain's role takes and settles what was asked through two
 functions run as the owner (`levee_event_replay_take`, `levee_event_replay_settle`), and can neither ask for a replay nor
 erase a rejection nobody asked about. An installation not yet upgraded, or a role not yet granted them
 (`dotnet levee db drain <role>` again), drains as before, the requests waiting and the drain's run saying why. Asked where

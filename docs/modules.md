@@ -138,13 +138,15 @@ one, with what a Host calls of it, as their packages declare them:
 <!-- generated: modules -->
 | Module | Its schema | Its Host side | Activated with | Mapped with |
 |---|---|---|---|---|
-| `Levee.ApiAccess` | 2 | `Levee.ApiAccess.Host` | `AddLeveeApiKeys` on `AuthenticationBuilder` | · |
-| `Levee.Events` | 1 | · | · | · |
-| `Levee.Identity` | 1 | `Levee.Identity.Host` | `AddLeveeIdentity` on `IServiceCollection` | `MapLeveeIdentity` on `IEndpointRouteBuilder` |
-| `Levee.Inbound` | 2 | `Levee.Inbound.Host` | · | `MapLeveeWebhook<TSource>` on `IEndpointRouteBuilder` |
-| `Levee.Invitations` | 2 | · | · | · |
+| `Levee.Admin` | none | · | · | · |
+| `Levee.ApiAccess` | 3 | `Levee.ApiAccess.Host` | `AddLeveeApiKeys` on `AuthenticationBuilder` | · |
+| `Levee.Events` | 2 | · | · | · |
+| `Levee.Identity` | 2 | `Levee.Identity.Host` | `AddLeveeIdentity` on `IServiceCollection` | `MapLeveeIdentity` on `IEndpointRouteBuilder` |
+| `Levee.Inbound` | 3 | `Levee.Inbound.Host` | · | `MapLeveeWebhook<TSource>` on `IEndpointRouteBuilder` |
+| `Levee.Invitations` | 3 | · | · | · |
+| `Levee.Organizations` | none | · | · | · |
 | `Levee.Plans` | 1 | · | · | · |
-| `Levee.Webhooks` | 2 | · | · | · |
+| `Levee.Webhooks` | 3 | · | · | · |
 <!-- end-generated -->
 
 A module of Levee's own ships in lockstep with Levee, at the version every Levee package shares. Its package is referenced
@@ -169,8 +171,13 @@ functions, its triggers) is installed by the owner after the app's migrations (L
 the credential leads and the roles' grants, every deploy:
 `LeveeSchema.Modules(LeveeComposition.Modules)`, which installs each composed module the first time and brings it up to its
 package's release after, and installs nothing of a module the app doesn't compose. The grants then give each role the
-functions its modules declare for it, and a drain's role the tables they declare for it with what it may do on each,
-which is then all it may hold of them through any grant; they do again whenever they're run. The scaffold's Tool runs it after the migrations;
+functions its modules declare for it, and each drain's role the tables they declare for it with what it may do on each,
+which is then all it may hold of them through any grant; they do again whenever they're run. Which roles are drains' is
+read from the app's own registration, the one its Hosts compose with, which the Tool calls on a collection of its own
+(`LeveeOwnerPlan.Of(services)` after `services.Add<YourApp>(configuration, environment)`, the Composition's):
+each drain names its login (`d.Login = "drain"`), and `LeveeSchema.Drains(roles)` grants those and takes back from a role
+granted as a drain's before what that granted, once no drain names it (a database an earlier release granted is read for
+its drains the first time). A login merely in the settings grants nothing. The scaffold's Tool runs it after the migrations;
 one that grants too runs it in the grants' transaction:
 
 <!-- snippet: tool-grants -->
@@ -185,7 +192,7 @@ await using (var grant = await connection.BeginTransactionAsync(ct))
         {LeveeSchema.Modules(LeveeComposition.Modules)}
         {LeveeSchema.Grants(app)}
         {LeveeJobsSchema.Grants(app, jobs)}
-        {(drain is null ? "" : LeveeSchema.DrainGrants(drain))}
+        {LeveeSchema.Drains(drains)}
         """, connection, grant);
     await grants.ExecuteNonQueryAsync(ct);
     await grant.CommitAsync(ct);
@@ -215,20 +222,60 @@ sharing the Composition serving none of it. A module with nothing only a Host se
 <PackageReference Include="Levee.<YourModule>.Host" />
 ```
 
-Each Host that references it calls what it declares, as the table above lists: its activation where it has one, an `Add…`
-where the Host registers its services (or on its authentication, for a scheme: `AddLeveeApiKeys()`), and its mapping where
-it has one, a `Map…` beside `MapLeveeOperations` (`MapLeveeWebhook<TSource>`, a route per source)
-([LEVEE196](rules.md#levee196-a-host-maps-each-host-part-it-references)), its module composed where the Host composes
-([LEVEE198](rules.md#levee198-a-host-parts-module-is-composed)). The Tool may reference a Host side too, for the module's
+A Host is generated what activates and maps each Host side it references, and nothing else is: `AddLeveeHost` where it
+registers its services, each side's choices in it (`o.Identity(...)`, `o.ApiKeys()`, `o.Webhook<TSource>(pattern)` a route per
+source it serves), and `MapLeveeHost` where it maps, no operations needed, so a Host that signs people in alone serves
+sign-in without `/ops`. A worker sharing the Composition references no Host side and gets none; a Tool referencing one for its
+owner verbs serves nothing. A Host that calls neither, or that calls a side's own `Add…` or `Map…` beside them, fails the
+build with where its choices go ([LEVEE196](rules.md#levee196-a-host-maps-each-host-part-it-references)), its module composed
+where the Host composes ([LEVEE198](rules.md#levee198-a-host-parts-module-is-composed)). An app's own Host part keeps its
+`Map…`, which takes the Host's caller. The Tool may reference a Host side too, for the module's
 owner verbs alone (sign-in's `LeveeIdentitySetup`); nothing else may
 ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)). `dotnet levee dev` reads the modules each Host composes
 from its build, and refuses an app whose Tool doesn't install those with tables, naming each and its version.
 
 Sign-in is one with a Host side: `Levee.Identity`, the platform's staff and where a supplied scheme's secret is sealed,
 referenced where the app's context is, and `Levee.Identity.Host`, Identity's users, OpenIddict's server and the sign-in
-pages, which the Host that signs people in references, activates with `AddLeveeIdentity` and maps with `MapLeveeIdentity`
-([Sign-in](sign-in.md#you-write)). Its store keeps a schema and a role of its own, set up by the Tool with the Host side's
+pages, which the Host that signs people in references, its choices in `AddLeveeHost(host => host.Identity(...))` and its pages and
+endpoints mapped by `MapLeveeHost` ([Sign-in](sign-in.md#you-write)). Its store keeps a schema and a role of its own, set up by the Tool with the Host side's
 `LeveeIdentitySetup`.
+
+## A module's operations
+
+A module of Levee's own may contribute operations to the app's catalog (the admin operations Levee ships for the platform's
+staff among them, [The platform's administration](admin.md)): in the catalog of every root that composes the module, by the same one reference, and of none that
+doesn't, whatever else it references. Each is named `levee.<module>.<verb>` and granted by a word `levee.<set>.read` or
+`levee.<set>.write`, which no operation of the app's may take
+([LEVEE261](rules.md#levee261-levees-own-operations-are-named-for-levee)).
+
+Its contracts are in a contracts package of the module's (`Levee.<Module>.Contracts`, built under the Contracts role, as an
+app's Contracts project is; the administration's, every module's, in `Levee.Admin.Contracts`), which a client or a web references alone, never the module's package: its catalog
+(`LeveeCatalog`) goes into the web's (`LeveeWebCatalog`) as any Contracts project's does, and its client sends them over the
+wire. Its handlers are the module's package's own: a handler of the app's for one fails the build
+([LEVEE102](rules.md#levee102-every-operation-has-one-handler)), and the Host doesn't start where the handler the container
+resolves for one isn't the module's.
+
+**The platform's staff's alone.** A module's operation is refused `access.staff_only` to any caller that isn't staff, before
+the app's access policy is asked, however it grants: staff are the record the Host's sign-in mapping makes for them
+(`[SignedIn(Caller.Staff)]`; a staff delegate consented through a third-party client from 0.18.1), never a principal that says it's an
+operator (`SubjectKind.Operator`), nor the system, its jobs or the platform's client. Staff are granted it as a module's
+grants grant (`request.ModuleGranted`), so the app's policy still decides, refusing it in an arm above its
+`_ when request.ModuleGranted => null`. The app opens one to other callers where it composes, and its policy then decides
+them as it decides its own operations: `o.BeyondStaff<TOperation>()` inside `AddLeveeOperations`.
+
+`GET /ops` and an MCP server's `tools/list` show a module's operation to staff alone (and to whom the app opened it),
+whatever its policy answers of listing. An MCP server sending over the wire (`LeveeMcpOptions.Send`) projects none: it can't
+judge who lists it, so they're the Host's own server's.
+
+**A person approves what can't be taken back.** An operation declared `Destructive = true` runs only once a person approved
+that very call, through the approval the app composes (Levee.Identity's for staff): its operation, its whole input and its
+caller, spent in the call's own transaction, whoever sends it and from wherever. Without one it's refused
+`approval.required`, the refusal carrying the receipt the person finds the call by
+([LEVEE260](rules.md#levee260-a-destructive-operation-is-a-write-a-person-approves)).
+
+They aren't the app's to test: Levee's suites hold them, and composing the module adds nothing to what the app's pipeline
+tests owe ([LEVEE127](rules.md#levee127-what-the-catalog-declares-a-test-asserts)). `dotnet levee catalog`, `diff` and
+`check` read them from the Host's build as its own, marked as the module's and, where they are, approved.
 
 ## What holds it
 
@@ -248,6 +295,10 @@ pages, which the Host that signs people in references, activates with `AddLeveeI
   ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)), activated and mapped by a Host where it declares
   each ([LEVEE196](rules.md#levee196-a-host-maps-each-host-part-it-references)), its module composed
   ([LEVEE198](rules.md#levee198-a-host-parts-module-is-composed)).
+- **A module's operations are Levee's**: in the catalog where the module is composed, handled by its package alone, named for
+  Levee ([LEVEE261](rules.md#levee261-levees-own-operations-are-named-for-levee)), the platform's staff's unless the app opens
+  one, a destructive one run once a person approves each call
+  ([LEVEE260](rules.md#levee260-a-destructive-operation-is-a-write-a-person-approves)).
 - **A module of Levee's own with tables is referenced where the app's context is**
   ([LEVEE210](rules.md#levee210-a-module-of-levees-own-is-referenced-where-the-apps-context-is)), never made or composed by
   hand ([LEVEE020](rules.md#levee020-the-catalog-is-the-generators)); a Host composing one doesn't start where the database

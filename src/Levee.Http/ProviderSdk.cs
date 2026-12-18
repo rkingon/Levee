@@ -159,7 +159,7 @@ internal static class SdkChecks
     public static readonly RunTimeCheck Undeclared = new("Vendor calls",
         "{0}'s SDK sent a {1} request outside any of its typed client's actions: nothing declares what it does at the vendor, and it isn't sent. "
         + "Fix: make each SDK call in an action of its typed client, [ProviderAction(\"<your-action>\", Acts.Reads)] (or Acts.Idempotently, Acts.ByKey) "
-        + "public Task<Result<<YourSdkResult>>> <YourActionAsync>(CancellationToken ct) => <yourClient>.SendAsync<<YourSdkResult>>(async t => await <yourSdkCall>(t), ct); "
+        + "public Task<Result<YourSdkResult>> <YourActionAsync>(CancellationToken ct) => <yourClient>.SendAsync<YourSdkResult>(async t => await <yourSdkCall>(t), ct); "
         + "enumerate an SDK's paginator inside the action, and make an operation the SDK sends in several requests one action per request.");
 
     public static readonly RunTimeCheck SentAgain = new("Vendor calls",
@@ -170,11 +170,11 @@ internal static class SdkChecks
     public static readonly RunTimeCheck Once = new("Vendor calls",
         "{0} {1} acts once (Acts.Once), and was sent through its vendor's SDK, which has no read of the vendor's Levee can run before it sends: a run after a lost answer would send it again blind. "
         + "Fix: if the SDK sends the vendor's idempotency key, declare it [ProviderAction(\"{1}\", Acts.ByKey)] and hand Levee the send id and the SDK the key its call is handed, "
-        + "<yourClient>.SendAsync<<YourSdkResult>>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct); otherwise send it as a typed request with its read, "
+        + "<yourClient>.SendAsync<YourSdkResult>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct); otherwise send it as a typed request with its read, "
         + "SendAsync(ProviderRequest.Post(\"<your-path>\", <yourBody>).WithIdempotencyKey(<yourSendId>), ct => <yourLandedRead>(<yourSendId>, ct), ct).");
 
     public static readonly RunTimeCheck KeyMissing = new("Vendor calls",
         "{0} {1} is held to its key, and its SDK call was sent with none: every send of it (a retry, a job's, a run after a crash) would be a new act at the vendor. "
-        + "Fix: hand Levee the send id, and the SDK the key its call is handed as its idempotency key, <yourClient>.SendAsync<<YourSdkResult>>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct), "
+        + "Fix: hand Levee the send id, and the SDK the key its call is handed as its idempotency key, <yourClient>.SendAsync<YourSdkResult>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct), "
         + "the send id taken from what the operation was asked (its job's input).");
 }

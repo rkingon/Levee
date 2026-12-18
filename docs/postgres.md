@@ -119,6 +119,7 @@ dotnet levee db isolate plans Tenant --partition --read-only   # read by the par
 dotnet levee db share plans                         # every scope reads, only platform operations write: ShareAcrossScopes
 dotnet levee db platform staff_secrets              # only platform operations read and write: EnablePlatformOnly
 dotnet levee db isolate org_members OrganizationId --parent   # a parent's rows, read by its partitions: EnableScopeParentIsolation
+dotnet levee db isolate org_profiles OrganizationId --parent --members-write   # written by its members at its level too: EnableScopeParentWrites
 dotnet levee db parents projects Id OrganizationId  # where each partition's parent is: EnableScopeParents
 dotnet levee db child team_members team_id teams id tenant_id   # a child table held to its root's scope: HoldChildToRoot
 dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime role needs; with jobs, enqueuing, and the jobs role's
@@ -134,6 +135,11 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
   nothing. The column is a key's type, text or varchar, a uuid, or a smallint, integer or bigint, whose text is one
   spelling of each value; the installer refuses another (a timestamp, a numeric, citext), and takes no type: the third
   argument is `schema`, named, which LEVEE189 holds. Founding a partition judges its rows by the same key.
+- **Read once a statement.** Each of Levee's calls in an isolation's policy (the platform's, the scope's key, the parent's,
+  the holder's) is in a scalar subquery Postgres evaluates once a statement, not again for each row the policy filters, so
+  a statement over many of one tenant's rows costs what its index finds. An installation from before 0.18 is moved by
+  `UpgradeLeveeSchema`: each policy exactly as one of Levee's installers wrote it, a policy of the app's own under Levee's
+  name left as it is ([the decision](decisions/the-scope-policy-read-once-a-statement.md)).
 - **A schema of Levee's own.** `LeveeSchema.Create(schema)` and `Grants(role, schema)` put Levee's objects in a schema other
   than `public` (Oxbow's tables stay in `public`), each qualified by it, so they hold whatever a role's `search_path` is.
   For `Isolation`, `Shared` and their migration helpers, `schema` names where Levee's functions are, not the table: pass
@@ -161,7 +167,11 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
   under a policy only the platform writes, so no partition chooses its own parent: `EnableScopePartitionReadOnly` (each
   project reads its own row), `EnableScopeParentIsolation` or `ShareAcrossScopes`. A schema has one such table, and a
   parent's table has its column's type. Run on a table that was shared, `EnableScopeParentIsolation` takes its policy's place.
-  [Why, and what isn't built yet](decisions/a-parent-above-the-partition.md).
+  A parent's table its members change at its level (its profile, its settings) is under
+  `EnableScopeParentWrites(table, "OrganizationId")` instead: read the same, and written by a member's write at the
+  parent's level, only its own parent's rows, as well as by the platform; on the table naming the parents, by its parent
+  column, a member changes a partition's other columns and never makes, moves or removes one
+  ([Security](security.md#an-organizations-own-rows)). [Why](decisions/a-parent-above-the-partition.md).
 - **Work a parent hands its partitions.** A caller held to a parent (an organization's webhook, an
   `IParentScopedPrincipal`) runs a partition's operation only where the partition's parent is its own as the unit of work
   pins it, and a write holds the partition's mapping row for share until it commits, so a move waits for it. A read at the
@@ -238,7 +248,7 @@ Then the app's roles, before their grants:
 ```csharp
 // The app's logins, made the first time and held every deploy to what the grants accept: no superuser, no bypassing
 // row-level security, no making roles or databases. Their passwords are the Tool's to set from its secrets.
-await using (var roles = new NpgsqlCommand(LeveeSchema.Roles([app, jobs, identity, .. drain is null ? [] : new[] { drain }]), connection))
+await using (var roles = new NpgsqlCommand(LeveeSchema.Roles([app, jobs, identity, .. drains]), connection))
 {
     await roles.ExecuteNonQueryAsync(ct);
 }
@@ -257,7 +267,7 @@ await using (var grant = await connection.BeginTransactionAsync(ct))
         {LeveeSchema.Modules(LeveeComposition.Modules)}
         {LeveeSchema.Grants(app)}
         {LeveeJobsSchema.Grants(app, jobs)}
-        {(drain is null ? "" : LeveeSchema.DrainGrants(drain))}
+        {LeveeSchema.Drains(drains)}
         """, connection, grant);
     await grants.ExecuteNonQueryAsync(ct);
     await grant.CommitAsync(ct);
@@ -491,8 +501,12 @@ then what it reads, handed to the owner's work:
 var app = builder.Configuration["Postgres:Logins:app:Username"] ?? "app";
 var jobs = builder.Configuration["Postgres:Logins:jobs:Username"] ?? "jobs";
 var identity = builder.Configuration["Postgres:Logins:identity:Username"] ?? "identity";
-// The drains' role only where the Hosts drain: their composition declares no drain without its login.
-var drain = builder.Configuration["Postgres:Logins:drain:Username"];
+// The drains' roles the app's registration declares, read by calling it as a Host does: a login merely in the settings grants
+// nothing, and one it names is granted as the role its settings give it.
+var registered = new ServiceCollection();
+registered.AddExamples(builder.Configuration, builder.Environment);
+string[] drains = [.. LeveeOwnerPlan.Of(registered).DrainLogins.Select(login => builder.Configuration[$"Postgres:Logins:{login}:Username"]
+    ?? throw new InvalidOperationException($"The app declares a drain with the login {login}, which the settings don't name (Postgres:Logins:{login}:Username). Fix: give it its role's name there, as the Hosts are given it."))];
 // A web's redirects are its URL's: dev gives the Tool Levee:Webs:Site once it knows it, so a later run registers it, and a
 // deploy sets the same key.
 var web = builder.Configuration["Identity:Web:ClientId"] is { Length: > 0 } id && builder.Configuration["Levee:Webs:Site"] is { Length: > 0 } site
@@ -502,7 +516,7 @@ var platform = builder.Configuration["Identity:Platform:ClientId"] is { Length: 
     ? new PlatformClient(platformId, builder.Configuration["Identity:Platform:Secret"]!)
     : null;
 // A release task runs to its end, or fails the rollout with its exception.
-await OwnerWork.RunAsync(owner, app, jobs, identity, drain, web, platform, args, CancellationToken.None);
+await OwnerWork.RunAsync(owner, app, jobs, identity, drains, web, platform, args, CancellationToken.None);
 ```
 <!-- end-snippet -->
 
@@ -532,13 +546,13 @@ public static IReadOnlyCollection<string> PlatformAccess { get; } = ["platform-a
 /// <param name="app">The app's runtime role.</param>
 /// <param name="jobs">The role that works the queue.</param>
 /// <param name="identity">Sign-in's store's role.</param>
-/// <param name="drain">The drains' role, which reads every scope's audit; null where the Hosts declare no drain's login.</param>
+/// <param name="drains">The drains' roles, each reading every scope's audit: the logins the Hosts' options declare for them, none where they declare no drain.</param>
 /// <param name="web">
 /// The web the identity provider signs people in for, registered as its client, its funnel starting guests server-to-server;
 /// null where none is set.
 /// </param>
 /// <param name="platform">The platform's own back office, registered as its client; null where none is set.</param>
-public static async Task RunAsync(NpgsqlDataSource owner, string app, string jobs, string identity, string? drain, WebClient? web,
+public static async Task RunAsync(NpgsqlDataSource owner, string app, string jobs, string identity, IReadOnlyList<string> drains, WebClient? web,
     PlatformClient? platform, string[] args, CancellationToken ct)
 {
     // A verb short of an argument would run every deploy step, then nothing of its own: refused before any runs.
@@ -569,7 +583,7 @@ public static async Task RunAsync(NpgsqlDataSource owner, string app, string job
 
     // The app's logins, made the first time and held every deploy to what the grants accept: no superuser, no bypassing
     // row-level security, no making roles or databases. Their passwords are the Tool's to set from its secrets.
-    await using (var roles = new NpgsqlCommand(LeveeSchema.Roles([app, jobs, identity, .. drain is null ? [] : new[] { drain }]), connection))
+    await using (var roles = new NpgsqlCommand(LeveeSchema.Roles([app, jobs, identity, .. drains]), connection))
     {
         await roles.ExecuteNonQueryAsync(ct);
     }
@@ -584,7 +598,7 @@ public static async Task RunAsync(NpgsqlDataSource owner, string app, string job
             {LeveeSchema.Modules(LeveeComposition.Modules)}
             {LeveeSchema.Grants(app)}
             {LeveeJobsSchema.Grants(app, jobs)}
-            {(drain is null ? "" : LeveeSchema.DrainGrants(drain))}
+            {LeveeSchema.Drains(drains)}
             """, connection, grant);
         await grants.ExecuteNonQueryAsync(ct);
         await grant.CommitAsync(ct);
@@ -789,8 +803,14 @@ database up one way:
 - **Each Host** is given the server (`Postgres__Host`, `Postgres__Port`, `Postgres__Database`, and `Postgres__SslMode`
   `Disable`, since the container speaks no TLS) and the logins `app` and, with jobs, `jobs` as the roles above
   (`Postgres__Logins__app__Username` and `__Password`), never the owner; a Host signing people in, `identity`; and, in an
-  app whose Hosts compose Levee's events module (`Levee.Events`, read from their evaluated references), each Host `drain`, made and granted the drains' reads
-  (`LeveeSchema.DrainGrants`, unless the Tool grants it) as [the drains' role](#the-drains-role) is in production. A Host
+  app whose Hosts compose Levee's events module (`Levee.Events`, read from their evaluated references), each Host and the
+  Tool `drain`, made and granted only as the Tool grants it, as [the drains' role](#the-drains-role) is in production:
+  which drains the app declares is read by running its registration, which dev never does, so dev grants none and takes
+  none back, and says which roles the Tool's run left granted as drains. A Host declaring a drain its Tool didn't grant
+  doesn't start, naming the Tool's step. Once the Tool ran, a kept database is refused where a role still reads the audit as a
+  drain other than the one the Hosts name, unless the Tool's `LeveeSchema.Drains` recorded it as a drain the app declares,
+  which that takes back itself once no drain names it: read after the Tool, so a database an earlier release granted another
+  drain's role is the Tool's first `LeveeSchema.Drains` run to reconcile, never a reset. A Host
   naming a server of its own (its appsettings, user secrets, launch profile or the environment) keeps its database: a
   `Postgres:Host`, or a login's own `Host` or `Port` under `Postgres:Logins`, which the login is reached at over the server's,
   and `--no-database` provisions nothing. A login its appsettings.json names that dev doesn't make (a separate context's) is
@@ -1163,15 +1183,18 @@ ran isn't seen until the process restarts.
 
 Product events ([events.md](events.md)) are read from the audit by drains, which read every scope's records: what the
 runtime role, held to one scope at a time, must never do. So a drain connects as a role of its own, made by the owner and
-granted, after Levee's grants:
+granted, after Levee's grants.
+
+The role's name is the app's, the login its drains connect as (`d.Login = "drain"`, `Postgres:Logins:drain`), so making and
+granting it is the Tool's, as sign-in's store's role is: made with the app's roles (`LeveeSchema.Roles(app, jobs, ..., drain)`),
+granted after Levee's grants in the same transaction by `LeveeSchema.Drains(roles)`, the roles of the drains the app declares
+(`LeveeOwnerPlan.Of(registered).DrainLogins`), which takes back from a role granted as a drain's before what that granted
+once no drain names it ([the Tool, whole](#the-tool-whole)). A drain kept on a connection string or a data source of its
+own is granted by hand, one role at a time:
 
 ```sh
 dotnet levee db drain levee_drain    # LeveeSchema.DrainGrants("levee_drain")
-```
-
-The role's name is the app's, the login its drains connect as (`Postgres:Logins:drain`), so making and granting it is the
-Tool's, as sign-in's store's role is: made with the app's roles (`LeveeSchema.Roles(app, jobs, ..., drain)`), granted after
-Levee's grants in the same transaction ([the Tool, whole](#the-tool-whole) does both where the Hosts name the login). A
+``` A
 module's install can't do it for the app: it can't name the role. A Host composing a drain asks, as the drain's role, for
 what this grants it, and doesn't start without it, naming the step; a pipeline test's database makes and grants it with the
 modules ([Testing](testing.md#what-the-database-holds)).

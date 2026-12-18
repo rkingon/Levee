@@ -60,6 +60,12 @@ internal sealed class ProviderClientCredentials
         _events = ObservedEvents.In(services);
     }
 
+    /// <summary>
+    /// The provider's one client read from its key record as an exchange starts (<c>AddLeveeClientCredentials&lt;TSettings, TKey&gt;</c>),
+    /// so a token held fresh, or a provider Development answers itself, never reads it.
+    /// </summary>
+    public Func<ClientCredentials>? Keyed { get; init; }
+
     /// <summary>The provider whose calls it authenticates, by its name.</summary>
     public string Provider { get; }
 
@@ -91,7 +97,7 @@ internal sealed class ProviderClientCredentials
             {
                 return held;
             }
-            exchange = _exchange ??= Exchange(client?.Invoke() ?? _client!);
+            exchange = _exchange ??= Exchange(client?.Invoke() ?? _client ?? Keyed!());
         }
         return await exchange.WaitAsync(ct);
     }
@@ -276,7 +282,7 @@ internal static class ClientCredentialsChecks
 
     public static readonly StartupCheck ResourceUnregistered = new("Vendor calls",
         "{0} authenticates by client credentials, and its registration makes no https base address: its token goes only to the vendor it was registered for, which a configuration after it can't name. "
-        + "Fix: set the provider's address where it's registered, AddLeveeProvider<<YourApi>, <YourSettings>>(settings => settings.Url), its setting https.");
+        + "Fix: set the provider's address where it's registered, AddLeveeProvider<YourApi, YourSettings>(settings => settings.Url), its setting https.");
 
     public static readonly RunTimeCheck ResourceMoved = new("Vendor calls",
         "{0} {1} would carry its client-credentials token to {3}, and {0} is registered at {2}: a configuration of its named client after AddLeveeProvider moved it, and the token would go there. "

@@ -4,15 +4,14 @@ What's planned for the next releases; each item becomes a decision in `docs/deci
 section leaves once it ships: what shipped is in [the changelog](../CHANGELOG.md), its earlier releases in
 [docs/changelog](https://github.com/rkingon/Levee/tree/main/docs/changelog), and the decisions.
 
-## 0.18.0
+## 0.18.1
 
-- **The scope's policy read once a statement:** the installers and the upgrade write the read-once form, which 0.17.2's
-  readers recognise. Gated on 0.17.2 Hosts deployed everywhere first, the oldest Host it starts beside set by a trial of
-  the published Hosts against a database the 0.18 Tool switched
-  ([its decision](decisions/the-scope-policy-read-once-a-statement.md)).
-- **A consent's form, begin and callback mapped by one call,** the form a page the app can replace
-  ([its decision](decisions/a-consent-mapped-by-one-call.md)).
-- **Third-party clients taken with fewer pieces:** defaults for what's configuration, the delegate record and each
-  word's line kept the app's ([its decision](decisions/third-party-clients-with-fewer-pieces.md)).
-- **A module's Host side activated by composing it,** decided with its grants
-  ([its decision](decisions/a-module-composed-by-its-references.md)).
+The next patch, already under way:
+
+- **Staff through any MCP client:** the platform's staff connecting a client of their own, as a member does, which 0.18.0
+  refuses at start; it continues on `staff-connector/0.18.1`
+  ([the decision](decisions/staff-through-any-mcp-client.md)).
+- **The Host's authentication pipeline, read past:** the session a consent's route reads, the provider key an external
+  sign-in's callback reads, the `id_token_hint` a sign-out reads and the cookie's account with its freshness, each read
+  from evidence taken before the Host's claims transformation
+  ([the decision](decisions/the-hosts-authentication-pipeline-is-trusted.md)).

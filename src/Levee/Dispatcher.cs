@@ -106,6 +106,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         {
             throw new InvalidOperationException($"{descriptor.Name} is a read: only a write is sent once.");
         }
+        // A once-send is held by its claim, and a destructive call keeps none: each is a call a person approves.
+        if (descriptor.Destructive)
+        {
+            throw new InvalidOperationException(ApprovalChecks.SentOnce.Format(descriptor.Name));
+        }
         using var observed = Observe(Call.Send, descriptor, principal, entry: null);
         var claim = new SentOnce(once, partition, alone);
         observed.Once = claim;
@@ -851,6 +856,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         try
         {
             var result = await RunTurnAsync(descriptor, operation, input, principal, scope, wire, sent, key, step, enlist, observed, turn, ct, job, child);
+            if (turn.Unapproved is { } unapproved)
+            {
+                return await Approvals.PendingAsync(scopes, unapproved, ct);
+            }
             if (turn.Waits is not { } fill)
             {
                 return result;
@@ -1000,6 +1009,20 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 }
                 observed.ReadCache(hit: false);
             }
+            // In its unit, so the approval is spent with its write alone.
+            if (descriptor.Destructive)
+            {
+                var (spend, asked) = await Approvals.ConsumedAsync(services.ServiceProvider, descriptor, operation, principal, scope, ct);
+                if (spend == ApprovalSpend.CallerEnded)
+                {
+                    return Approvals.Ended(descriptor.Name);
+                }
+                if (spend == ApprovalSpend.Unapproved)
+                {
+                    turn.Unapproved = asked;
+                    return Error.Forbidden(LeveeErrors.ApprovalRequired, $"{descriptor.Name} needs a person's approval of this very call.");
+                }
+            }
             var seal = step?.Step.Run.Seal ?? child?.Seal;
             // A step's write is answered again to its rerun, so a secret it answers is kept only as its steps' results are: sealed.
             if (step is not null && seal is null && LeveeJson.FindSecret(descriptor.ResultType, LeveeJson.Options) is { } secret)
@@ -1008,7 +1031,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             }
             // After the admissions, so a refused caller learns nothing of what a key did; before the handler, so a repeat never runs it.
             // A step's key, the caller's own part of it, is kept until the process's job has completed, however long its reruns take.
-            var claimed = step is not null
+            // A destructive call keeps no answer under a key: each is approved as itself, and runs again harmlessly, as it declares.
+            var claimed = descriptor.Destructive ? null
+                : step is not null
                 ? new IdempotencyKey(principal.Subject, descriptor.Name, step.Key, step.Input, Lifetime: null, Replayable: true)
                 : child is not null ? child.Claim
                 : observed.Once is { } once && !scope.ReadOnly
@@ -1095,6 +1120,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             {
                 throw new InvalidOperationException($"{descriptor.Name}'s handler returned default(Result<T>): neither a value nor an error.");
             }
+            if (context.Refused is { } callersRefusal)
+            {
+                result = callersRefusal;
+            }
             if (!result.IsSuccess)
             {
                 return HeldToContract(descriptor, result.Error);
@@ -1134,7 +1163,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                     SubjectKind = KindOf(principal),
                     Entry = observed.Entry,
                     Credential = observed.Credential,
-                    Client = (principal as IDelegatePrincipal)?.Client,
+                    Client = StaffDelegation.ClientOf(principal),
                     Http = observed.Http,
                     TraceId = observed.TraceId,
                     AppVersion = options.AppVersion,
@@ -1166,12 +1195,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             }
             return result;
         }
-        catch (Exception e) when (factory.Classify(e) is { } error)
+        catch (Exception e) when (factory.Classify(e, descriptor.Level) is { } error)
         {
             LogRefusedByStore(log, descriptor.Name, error.Code);
-            return error.Code == LeveeErrors.UndeclaredWrite
-                ? Error.Forbidden(error.Code, $"{descriptor.Name} tried to write, but its contract declares only reads.")
-                : error;
+            return error.Code == LeveeErrors.UndeclaredWrite ? Error.Forbidden(error.Code, $"{descriptor.Name} tried to write, but its contract declares only reads.") : error;
         }
     }
 
@@ -1420,12 +1447,31 @@ internal sealed class KeyedSend(IdempotencyKey claimed, WorkScope scope, ResultS
 }
 
 /// <summary>A stream a projection opened: its items, and who it was opened for, where, for its rechecks.</summary>
-internal sealed record OpenedSubscription(IAsyncEnumerable<JsonElement> Items, OperationDescriptor Descriptor, IOperation Subscription, string Subject,
+internal sealed record OpenedSubscription(IAsyncEnumerable<StreamEvent> Items, OperationDescriptor Descriptor, IOperation Subscription, string Subject,
     WorkScope Scope)
 {
     /// <summary>Where its opener held its holder (its scope's key, the holder); null where it held none.</summary>
     public (string? Scope, string Holder)? Held { get; init; }
 
-    /// <summary>Whether one of <see cref="Items"/> is where the handler starts following what changes, not an item.</summary>
-    public static bool IsFollowing(JsonElement item) => item.ValueKind == JsonValueKind.Undefined;
+    /// <summary>What it was authorized as, whose position to resume past a projection sets before it's read (<see cref="ResumeAfter"/>).</summary>
+    public required SubscriptionContext Context { get; init; }
+
+    /// <summary>Whether its handler resumes (<see cref="IResumableSubscriptionHandler{TSubscription, TItem}"/>).</summary>
+    public bool Resumes { get; init; }
+
+    /// <summary>The canonical digest of its input as the wire carried it, which a resumable stream's positions are bound to.</summary>
+    public string Input { get; init; } = "";
+
+    /// <summary>The caller's roles where it reads as it opened, which a resumable stream's recheck holds it to.</summary>
+    public (string? Role, string? ParentRole) View { get; init; }
+
+    /// <summary>Resumes past <paramref name="position"/>, the handler's own, its binding already checked: before it's read.</summary>
+    public void ResumeAfter(string position) => Context.ResumeAfter = position;
+}
+
+/// <summary>One of a projected stream's events: an item as JSON, where it starts following (neither), or what a resumable one says.</summary>
+internal readonly record struct StreamEvent(JsonElement Item, StreamMark? Mark)
+{
+    /// <summary>Where the handler starts following what changes, not an item.</summary>
+    public bool IsFollowing => Mark is null && Item.ValueKind == JsonValueKind.Undefined;
 }

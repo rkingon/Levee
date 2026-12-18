@@ -6,7 +6,7 @@ namespace Levee.Identity;
 /// The sign-in pages the app renders itself, each its own component in its own layout: Levee gives it what to say
 /// (<see cref="LeveePage{TState}.State"/>) and each form's action, its antiforgery token and the fields its handler reads
 /// back (<c>&lt;PostForm To="@State.Password"&gt;</c>), and keeps every handler. Each is named where the Host composes sign-in
-/// (<c>AddLeveeIdentity(configuration, environment, o =&gt; o.Pages.Login&lt;SignIn&gt;())</c>); a page not named is Levee's
+/// (<c>builder.AddLeveeHost(host =&gt; host.Identity(o =&gt; o.Pages.Login&lt;SignIn&gt;()))</c>); a page not named is Levee's
 /// plain one, restyled by the area's layout.
 /// </summary>
 public sealed class LeveeIdentityPageComponents
@@ -55,6 +55,12 @@ public sealed class LeveeIdentityPageComponents
 
     /// <summary>The signed-in member's consents to third-party clients.</summary>
     public void Consents<TPage>() where TPage : LeveePage<ConsentsState> => Name<TPage>(nameof(Consents));
+
+    /// <summary>The app's own page where staff approve a destructive call their caller asked for.</summary>
+    public void Approvals<TPage>() where TPage : LeveePage<ApprovalsState> => Name<TPage>(nameof(Approvals));
+
+    /// <summary>The app's own page where staff take a credential a client of theirs asked for.</summary>
+    public void Credentials<TPage>() where TPage : LeveePage<CredentialsState> => Name<TPage>(nameof(Credentials));
 
     /// <summary>A device's approval, OpenIddict's end-user verification endpoint.</summary>
     public void Device<TPage>() where TPage : LeveePage<DeviceState> => Name<TPage>(nameof(Device));

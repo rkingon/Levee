@@ -122,7 +122,7 @@ a source takes, each the app's for its reason:
    it sees Contracts alone, never the app's data or adapters ([Roles](shape.md#roles)); an app with no Projection yet adds
    one, as for [a public API](clients.md#a-public-api).
 2. **Its registration, in the Composition** (`AddLeveeInbound`, below), which references that Projection, and its route
-   in each Host that maps it (`MapLeveeWebhook<TSource>`): which processes accept and process deliveries is the app's.
+   in each Host that maps it (`o.Webhook<TSource>(pattern)` in its `AddLeveeHost`, mapped by `MapLeveeHost`): which processes accept and process deliveries is the app's.
 3. **Oxbow's args protector, `.AddArgsEncryption(...)` on `AddLeveeOxbow(...).AddLeveeJobs()`**, over the key ring every node
    shares ([Deploying](deploying.md#every-replica)): what a source accepts is kept sealed ([Sealed](#sealed)), and only
    the app knows where its key ring lives and how it's protected ([Operations](operations.md#you-write) shows it whole).
@@ -151,7 +151,7 @@ Its route, in the Host:
 
 <!-- snippet: inbound-map -->
 ```csharp
-app.MapLeveeWebhook<TextsInbound>("/webhooks/texts/{connection}"); // kept, answered, then processed as the connection
+.Webhook<TextsInbound>("/webhooks/texts/{connection}") // kept, answered, then processed as the connection
 ```
 <!-- end-snippet -->
 
@@ -624,11 +624,9 @@ its plain route.
 <!-- snippet: inbound-roots-map -->
 ```csharp
 // A route per root of a source over two tables: the lines' route kept as it was, the tenants' a route of its own.
-public static void MapPartnerTexts(this WebApplication app)
-{
-    app.MapLeveeWebhook<PartnerTextsInbound>("/webhooks/partner/{connection}", "lines");
-    app.MapLeveeWebhook<PartnerTextsInbound>("/webhooks/partner/tenants/{connection}", "tenants");
-}
+public static LeveeHostOptions PartnerTexts(this LeveeHostOptions host) => host
+    .Webhook<PartnerTextsInbound>("/webhooks/partner/{connection}", "lines")
+    .Webhook<PartnerTextsInbound>("/webhooks/partner/tenants/{connection}", "tenants");
 ```
 <!-- end-snippet -->
 
@@ -1010,7 +1008,9 @@ received and how each ended, never a payload; `ReplayAsync`, from a write's hand
 refused or was rejected again, with a new budget of attempts and what its writes committed and what it decided kept, so
 it resumes where it was. A tenant's operation reaches its own, and any scope of a partition reaches the partition's,
 as its connection is every subscope's; a delivery bound under a parent is replayed by a platform operation, since a
-parent's own level writes nothing.
+parent's own level writes nothing. Staff reach every source's from Levee's admin operations (`levee.inbound.list`,
+`levee.inbound.replay`): each delivery's binding, never its payload, its vendor's key or what a hook said of it, and a
+replay by its source within the source's `ReplayFor`, even before the sweep clears it.
 
 <!-- snippet: inbound-replay-contract -->
 ```csharp
@@ -1140,7 +1140,7 @@ another test queued; a test polls a connection when it means to, `await wire.Pol
 the poll's page queued on the wire its read goes through, then waits for what processing commits
 ([Testing](testing.md#polls-and-a-faked-wire)).
 
-**Held:** a delivery posted through `MapLeveeWebhook` is verified, kept and processed as production's is, on the Host's
+**Held:** a delivery posted through its route is verified, kept and processed as production's is, on the Host's
 own worker, as its connection; each operation the hook sends is held by the build to a test that sends it, a route test
 crediting none ([why](decisions/a-route-test-credits-a-hooks-operations.md)); nothing refuses a `Verify` held only to a
 vector the code under test signed, so the test says where its vector came from. **You decide:** the vendor's vector

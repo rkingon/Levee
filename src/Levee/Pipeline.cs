@@ -147,6 +147,27 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     /// <summary>The operation whose handler sent this one; null for a call from outside a handler.</summary>
     internal OperationContext? SentBy { get; init; }
 
+    private Error? _refused;
+
+    /// <summary>
+    /// A refusal of its caller's that no handler answers away (a client staff connected enqueuing): the call answers it, its
+    /// write rolled back, whatever its handler, or a handler that sent it, returns. The first one given stands.
+    /// </summary>
+    internal Error? Refused => Volatile.Read(ref _refused);
+
+    /// <summary>
+    /// Holds <paramref name="refusal"/> as <see cref="Refused"/> for this call and every handler's call that sent it: a send's
+    /// write commits with what sent it, or the handler that swallowed the refusal answered for it.
+    /// </summary>
+    internal Error Refuse(Error refusal)
+    {
+        for (var context = this; context is not null; context = context.SentBy)
+        {
+            Interlocked.CompareExchange(ref context._refused, refusal, null);
+        }
+        return refusal;
+    }
+
     /// <summary>
     /// What a read Levee sent for one tenant alone is held to (<see cref="Dispatcher.SendScopedAsync"/>), and so is every read
     /// its handler sends: none of them reads another partition's rows, or every one's.
@@ -312,6 +333,9 @@ public sealed class SubscriptionContext(Principal principal, OperationDescriptor
 
     /// <summary>The operation whose handler is reading it, as of its latest pull; null when it's read from outside one.</summary>
     internal OperationContext? Reader { get; set; }
+
+    /// <summary>The position a resumable handler's reader resumes past, its binding checked; null for one opened anew.</summary>
+    internal string? ResumeAfter { get; set; }
 }
 
 /// <summary>
@@ -375,6 +399,25 @@ internal sealed class SubscriptionFollowing
 internal static class SubscriptionCompleted
 {
     public const string Event = "completed";
+}
+
+/// <summary>
+/// What a resumable subscription's stream says over HTTP beside its items, each a server-sent event of its own with a data
+/// line (a reader that doesn't know them skips them, as it does a keepalive), and the header that says it will.
+/// </summary>
+internal static class SubscriptionResuming
+{
+    /// <summary>On the response: the stream resumes, so one opened with a position says first whether it was resumed past it.</summary>
+    public const string Header = "Levee-Resumes";
+
+    /// <summary>A position: its id is what the reader sends back (<c>Last-Event-ID</c>), and an empty one, none to send.</summary>
+    public const string Position = "position";
+
+    /// <summary>First, for a position resumed past: what follows changed since.</summary>
+    public const string Resumed = "resumed";
+
+    /// <summary>First, or in a replay, for a position not resumed past: what follows is what is, the reader to discard what it holds.</summary>
+    public const string Reset = "reset";
 }
 
 internal sealed class CurrentOperation
@@ -985,9 +1028,10 @@ internal interface IUnitOfWorkFactory
 
     /// <summary>
     /// What a failure from the store, beginning or inside a unit of work, means for the caller: an undeclared write, a
-    /// conflict, a scope violation, contention or an unreachable store (<see cref="LeveeErrors"/>). Null for a bug.
+    /// conflict, a scope violation, contention or an unreachable store (<see cref="LeveeErrors"/>). Null for a bug. A write
+    /// refused by a row's policy is told for the <paramref name="level"/> it wrote at, the store's to know why.
     /// </summary>
-    Error? Classify(Exception exception);
+    Error? Classify(Exception exception, ScopeLevel level = ScopeLevel.Partition);
 }
 
 /// <summary>

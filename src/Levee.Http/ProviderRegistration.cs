@@ -297,7 +297,7 @@ internal static class ProviderChecks
 
     public static readonly RunTimeCheck ConnectionClientUnregistered = new("Vendor calls",
         "{0} {1} was sent with a connection's own client (ProviderCredential.ClientCredentials), but {0} has no token endpoint for one. "
-        + "Fix: register it where the provider is, .AddLeveeConnectionClientCredentials<<YourSettings>, <YourClient>>(s => s.TokenUrl, c => c.ClientId, c => c.Secret).");
+        + "Fix: register it where the provider is, .AddLeveeConnectionClientCredentials<YourSettings, YourClient>(s => s.TokenUrl, c => c.ClientId, c => c.Secret).");
 
     public static readonly RunTimeCheck ConnectionClientOfAnotherKind = new("Vendor calls",
         "{0} {1} was sent with a connection's client sealed as a {2}, but {0}'s registration reads its id and secret from a {3}. "
@@ -368,7 +368,7 @@ internal static class ProviderChecks
 
     public static readonly RunTimeCheck TakenKeyOther = new("Vendor calls",
         "{0} {1} is held to its key, and the request its vendor's SDK built carries another in {2} than the key it's sent under: a key the SDK made per call is a new act on every run, and the send id itself isn't the key the vendor is sent. "
-        + "Fix: hand the SDK the key its call is handed, <yourClient>.SendAsync<<YourSdkResult>>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct), the send id taken from what the operation was asked.");
+        + "Fix: hand the SDK the key its call is handed, <yourClient>.SendAsync<YourSdkResult>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct), the send id taken from what the operation was asked.");
 
     public static readonly RunTimeCheck KeyUnexpected = new("Vendor calls",
         "{0} {1} acts {2}, and was sent with an idempotency key, which it has no place for. "

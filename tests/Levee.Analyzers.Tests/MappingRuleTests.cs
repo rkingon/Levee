@@ -12,7 +12,8 @@ public sealed class MappingRuleTests
         {
             public sealed record GuestPromotion(string Partition, string Member);
             public sealed class SignInMethods { public SignInMethods Guests<T>(System.Func<GuestPromotion, T> promote) => this; }
-            public sealed class LeveeIdentityOptions { public LeveeIdentityOptions ThirdPartyClients(System.Action<object>? configure = null, bool localhost = false) => this; }
+            public sealed class LeveeIdentityOptions { public LeveeIdentityOptions ThirdPartyClients(System.Action<LeveeThirdPartyClients>? configure = null, bool localhost = false) => this; }
+            public sealed class LeveeThirdPartyClients { public LeveeThirdPartyClients Staff(System.Action<object>? configure = null) => this; }
         }
         """;
 
@@ -27,7 +28,7 @@ public sealed class MappingRuleTests
         }
         """;
 
-    private const string Connected =
+    internal const string Connected =
         "[SignedIn(Caller.Delegate)] internal sealed record ConnectedApp(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;";
 
     internal const string UnmarkedConnected =
@@ -65,6 +66,11 @@ public sealed class MappingRuleTests
     private const string DeclaresGuests = "public static class Declares { public static void Compose(Levee.Identity.SignInMethods m) => m.Guests(p => p.Member); }";
 
     internal const string TakesClients = "public static class Takes { public static void Compose(Levee.Identity.LeveeIdentityOptions o) => o.ThirdPartyClients(); }";
+
+    internal const string TakesStaff = "public static class Takes { public static void Compose(Levee.Identity.LeveeIdentityOptions o) => o.ThirdPartyClients(t => t.Staff()); }";
+
+    private const string StaffConnection =
+        "[SignedIn(Caller.StaffDelegate)] internal sealed record StaffConnection(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal { public override SubjectKind Kind => SubjectKind.Operator; }";
 
     // A fixture's, in TestSupport: a guest's record unmarked and a mapper making it, and what else a fixture holds.
     private const string Fixture = "public sealed record Visitor(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;\n"
@@ -278,11 +284,29 @@ public sealed class MappingRuleTests
         var output = await ConsumerAsync("Host", GuestRecordTests.Maps + "\n" + TakesClients, composition);
 
         var error = Assert.Single(output.Errors, e => e.Id == "LEVEE180");
-        Assert.Equal("AddLeveeIdentity takes third-party clients (o.ThirdPartyClients), and none of the app's [SignedIn] records is a delegate's, so the mapping makes the token "
+        Assert.Equal("The Host's sign-in takes third-party clients (o.ThirdPartyClients), and none of the app's [SignedIn] records is a delegate's, so the mapping makes the token "
             + "a member consents to no caller: a client is listed tools and refused every call. Fix: mark the delegate's record in App.Composition, beside the app's other [SignedIn] "
             + "records, [SignedIn(Caller.Delegate)] internal sealed record <YourConnectedApp>(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) "
             + ": Principal(Subject), IDelegatePrincipal; (dotnet levee explain LEVEE180)", error.GetMessage(CultureInfo.InvariantCulture));
         Assert.Equal("ThirdPartyClients", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+    }
+
+    internal const string StaffLater = "The Host's sign-in takes clients the platform's staff connect (t.Staff()), and staff connections through third-party clients "
+        + "arrive in 0.18.1: 0.18.0 issues no staff delegate, and the Host refuses to start. Fix: take t.Staff() out of the Host's third-party clients, "
+        + "and keep staff on their own sign-in at the Host, where Levee's administration is theirs (dotnet levee explain LEVEE180)";
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Staff_connections_taken_are_refused_until_they_arrive_whatever_records_the_app_marks(bool marked)
+    {
+        var composition = await PartAsync("Composition", GuestRecordTests.Person + "\n" + Connected + (marked ? "\n" + StaffConnection : ""), "App.Composition");
+
+        var output = await ConsumerAsync("Host", GuestRecordTests.Maps + "\n" + TakesStaff, composition);
+
+        var error = Assert.Single(output.Errors, e => e.Id == "LEVEE180");
+        Assert.Equal(StaffLater, error.GetMessage(CultureInfo.InvariantCulture));
+        Assert.Equal("Staff", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
     }
 
     [Fact]

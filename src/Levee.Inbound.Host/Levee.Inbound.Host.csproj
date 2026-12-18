@@ -3,7 +3,7 @@
     <IsPackable>true</IsPackable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
-    <Description>$(LeveeTagline) A vendor's deliveries' Host side: the webhook route each source's deliveries are posted to, mapped by a Host with MapLeveeWebhook&lt;TSource&gt;(pattern), beside the Levee.Inbound module the app composes.</Description>
+    <Description>$(LeveeTagline) A vendor's deliveries' Host side: the webhook route each source's deliveries are posted to, mapped by a Host's generated MapLeveeHost, each source's route in its AddLeveeHost (o.Webhook&lt;TSource&gt;(pattern)), beside the Levee.Inbound module the app composes.</Description>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />

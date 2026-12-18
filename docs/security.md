@@ -74,14 +74,15 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("member", WebhookConnection c) when request.Input is CreateNote && request.Scope.Key == c.Tenant => null, // a webhook, its one write
             ("member", NoteLink link) when request.Input is GetNote shared && shared.Id == link.Note && request.Scope.Key == link.Tenant => null, // a share link, its one note
             ("platform-admin", Operator or Staff) when request.Scope.Platform => null, // the platform's staff, however they signed in
+            // Levee's own administration, to the platform's staff: a read's word apart from a write's, and nothing but staff passes its gate.
+            ("levee.directory.read" or "levee.credentials.read" or "levee.jobs.read" or "levee.deliveries.read" or "levee.audit.read" or "levee.events.read", Staff) => null,
+            ("levee.directory.write" or "levee.credentials.write" or "levee.jobs.write" or "levee.deliveries.write" or "levee.events.write", Staff) => null,
             ("webhook", ConnectionUnderParent { Source: "texts" }) => null, // the database holds an organization's line to its own projects
             ("acme-events", ConnectionInScope { Source: "acme-events" or "acme-statements" or "acme-chat" or "acme-mail" or "acme-statuses" } c) when request.Scope.Key == c.Scope => null, // a tenant's connection, in its own scope
             ("acme-payments", ConnectionInScope { Source: "acme-payments" } c) when request.Scope.Partition == c.Scope => null, // a tenant's connection, in any of its modes
             ("system", SystemPrincipal) => null, // the platform's own work, sent only by code where the app composes
             ("sign-in", SystemPrincipal { Subject: "levee.identity" }) => null, // the codes sign-in sends, and a guest's work it keeps
             ("sign-in", ParentClientAdmitter) => null, // whether an organization's client gets a token, asked at that organization alone
-            ("invitations", { Subject: InvitationSender.Subject, Kind: SubjectKind.System }) => null, // an invitation's email, enqueued and run as the platform
-            ("webhooks", { Subject: WebhookSender.Subject, Kind: SubjectKind.System }) => null, // each webhook delivery, sent by Levee's job as the platform
             ("member", Guest) => null, // a guest: the dispatcher holds it to its own partition
             ("member", ConnectedApp) => null, // a member's consented app: the dispatcher holds it to its tenant and its words, and the member's role
             // The estimate backfill's runs, as the platform that started it: its pages, then each campaign's read and publish in that
@@ -89,7 +90,7 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("system", JobPrincipal { System: true }) when request.Input is QueueStaleEstimates => null,
             ("member", JobPrincipal { System: true }) when request.Input is ReadCampaign or PublishEstimate => null,
             ("anyone", _) when request.Scope is { Unscoped: true, Key: null } => null,
-            _ when request.ModuleGranted => null, // a module's own words, as its grant decided them: an arm above refuses what it grants
+            _ when request.ModuleGranted => null, // what a module grants: its own words, its sender's deliveries; an arm above refuses what it grants
             var (access, _) => Error.Forbidden("access.denied", $"Nothing grants '{access}' here."),
         });
 
@@ -155,7 +156,7 @@ public Task<Result<IReadOnlyList<TenantView>>> EveryTenantAsync(CancellationToke
 | A member (`IMemberPrincipal`) | Which partitions it may work in, and with which role: its memberships, never its token | The database pins each partition's transaction to the member's row in `levee_membership` as its unit of work opens, or refuses it; the role grants the operation's access as `LeveeOptions.Membership` declares ([below](#a-subject-in-many-scopes)) |
 | A caller held to a parent | Which parent's partitions it may hand work to, and the parent its parent-level reads are at (`IParentScopedPrincipal.ParentKey`) | Made where the Host authenticates (a webhook's signature), never from the input; the database compares it with the partition's parent as each unit of work opens ([below](#work-handed-from-a-parent-to-one-of-its-partitions)) |
 | The scope | Which rows the operation reaches, and who the jobs it enqueues run as | Set by the unit of work as transaction settings (`levee.scope`, `levee.platform`, the parent its partition is under, `levee.parent`, and its caller's `levee.subject`, `levee.system`, `levee.caller_scope`); row-level security holds every table, and every job inserted, to it |
-| The runtime role | Nothing beyond its grants | No superuser, owns nothing, doesn't bypass row-level security; granted Levee's tables a policy holds and, with jobs, enqueuing alone: it sees only what its own transaction enqueued ([Postgres & RLS](postgres.md#the-runtime-role)) |
+| The runtime role | Nothing beyond its grants | No superuser, owns nothing, doesn't bypass row-level security; granted Levee's tables a policy holds and, with jobs, enqueuing alone: it sees only what its own transaction enqueued ([Postgres & RLS](postgres.md#the-runtime-role)). Beside them, staff's admin functions (0.18.0): every tenant's jobs, deliveries and drains read, and a job retried or cancelled, a delivery or a rejected event replayed, each refused to a transaction that isn't the platform's marked `levee.admin`, a mark only Levee's admin operations set (LEVEE004 refuses it to the app's SQL). A stolen runtime login could set it, as it could `levee.platform`: what it reaches includes them |
 | The jobs role | Working Oxbow's queue: claiming, running and finishing jobs, a process's steps | A login of its own, no superuser, owning nothing, granted Oxbow's tables alone; start refuses one that reaches an app's table, or the runtime role in its place. A job's operation runs through the pipeline as the runtime role ([Jobs](jobs.md#the-jobs-role)) |
 | The audit | Who ran which write operation, when, with what input, and the aggregates its saves wrote | Appended only through `levee_audit_write`, at the database's time; never changed or removed by the runtime role |
 | The owner | Everything | Runs migrations and grants from a Tool; never the app's connection |
@@ -163,6 +164,33 @@ public Task<Result<IReadOnlyList<TenantView>>> EveryTenantAsync(CancellationToke
 
 A job runs as a `JobPrincipal` for whoever enqueued it, and the access policy decides again when it runs; an
 `IJobPrincipals` turns that back into the app's own principal, as it is now ([Jobs](jobs.md)).
+
+## What Levee defends against
+
+The Host's own authentication pipeline is trusted, as the table's first row says: its `IClaimsTransformation`s, an
+`IAuthenticationService` it decorates or replaces, and the authentication results it copies or replaces are the app's own
+code, which could already make any principal it likes
+([the decision](decisions/the-hosts-authentication-pipeline-is-trusted.md)).
+
+Whatever that pipeline does, Levee holds:
+
+- **A delegate's words:** a third-party client's token is held to the words it was validated with; a transformation
+  adding a word grants nothing.
+- **Redemption:** a code or a refresh token is redeemed for the words its stored consent keeps at most, read from the
+  token as the provider validated it.
+- **The provider's own actions:** authorizing a client, approving a device, Connected apps and the staff pages act for
+  the account the provider's cookie presented, read before any transformation.
+- **Staff:** claims alone never make staff, nor a staff delegate.
+
+It doesn't defend against a transformation or a decorator of the Host's that substitutes another account, or misreports
+a scheme's result, on:
+
+- the session a consent's route reads (`MapLeveeConsent`'s Host side);
+- the provider key an external sign-in's callback reads;
+- the `id_token_hint` a sign-out reads;
+- a cookie's account paired with another ticket's freshness.
+
+0.18.1 reads each of these from evidence taken before the transformation.
 
 ## Footholds
 
@@ -437,7 +465,10 @@ one as unknown would protect nothing, and would make the listing a second policy
 - **A failure fails the listing.** Where the policy or an admission answers `ListsAsync`, a lookup, a policy or an
   admission that throws answers an error (`caller.unconfirmed`, `internal`), never every operation.
 - **In the app's process.** An MCP server with no dispatcher (`Send`) has no policy to ask, so it lists what `Include`
-  leaves.
+  leaves, less a module of Levee's own's operations, the staff's, which it can't judge who's shown.
+- **The platform's staff's, to staff.** A module's operation ([A module's operations](modules.md#a-modules-operations)) is
+  shown only to staff, and to whom the app opened it, whatever the policy and admissions answer of listing: a catalog
+  holding one lists by caller, and a policy answering nothing of listing still hides it from everyone else.
 
 **Held:** every call, listed or hidden, is still `AuthorizeAsync`'s and its admissions'; a listing is the caller's own
 (`cacheScope: private`, `Cache-Control: private`), and a lookup, policy or admission that throws fails it rather than
@@ -624,15 +655,15 @@ internal sealed class RouteTextHandler(IPartitionClaims claims, IKeywordRoutes k
 - **What it never asks for:** a job or a process (they'd run later, as whoever enqueued them, where nothing holds them to
   the parent), and a stream (it opens no transaction). Each is refused as it's asked.
 - **The parent's level reads.** `Level = ScopeLevel.Parent` is an operation's one scope declaration
-  ([LEVEE106](rules.md#levee106-every-operation-declares-its-scope)), on a read only
-  ([LEVEE124](rules.md#levee124-a-parents-level-reads-and-writes-only-its-memberships)), run by a caller held to a parent (or a
-  member of the parent its input names, [below](#membership-at-a-parents-level)). Its transaction is
+  ([LEVEE106](rules.md#levee106-every-operation-declares-its-scope)), a read for a caller held to a parent
+  ([LEVEE124](rules.md#levee124-a-parents-level-reads-or-writes-the-parent-its-input-names)); a member of the parent its input
+  names writes there too ([below](#an-organizations-own-rows)). Its transaction is
   read-only, at repeatable read, with no partition and its parent pinned: it sees the parent's own tables and every
   scope's shared ones, no partition's, and no billed send. It sends no billed vendor call, raises no signal and enqueues nothing.
 
 **Held:** the database compares the partition's parent with the principal's `ParentKey` as each unit of work opens
-(`scope.parent`), a move waiting for a write's commit; a parent's level reads, and writes only its memberships
-([LEVEE124](rules.md#levee124-a-parents-level-reads-and-writes-only-its-memberships)), and the operation declares it as
+(`scope.parent`), a move waiting for a write's commit; such a caller reads at a parent's level and writes nothing there
+([LEVEE124](rules.md#levee124-a-parents-level-reads-or-writes-the-parent-its-input-names)), and the operation declares it as
 its one scope ([LEVEE106](rules.md#levee106-every-operation-declares-its-scope)); the principal is made only where the
 app composes ([LEVEE021](rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes)); a job, a
 process and a stream are refused as they're asked. **You decide:** the principal and where its `ParentKey` comes from
@@ -1035,9 +1066,10 @@ internal sealed class AcceptInvitationHandler : IOperationHandler<AcceptInvitati
   can't run, `Idempotency.None` or a stream, refuses the start, from either option)
   and each refresh, so it's sent only if the invitation commits, through the app's port to its vendor. It's enqueued and
   runs as the platform, `InvitationSender.Subject` (`levee.invitations`), so it's sent whatever becomes of whoever invited
-  (`invite.InvitedBy` names them), and the policy grants it to that sender alone:
-  `("<your-access>", { Subject: InvitationSender.Subject, Kind: SubjectKind.System }) => null`, which matches it both as it's
-  enqueued and as its job runs. A sender the policy refuses refuses the invitation. Its link is the app's invitations page, plain: no token, since the
+  (`invite.InvitedBy` names them). The module grants that sender its delivery operations alone, by their types, as it's
+  enqueued and as its job runs, and refuses it anything else whatever the policy grants by kind; the policy accepts the grant
+  with its `_ when request.ModuleGranted => null` arm, and refuses it in an arm above. A sender the policy refuses refuses
+  the invitation. Its link is the app's invitations page, plain: no token, since the
   address is what's proved. Without it, invitations still work, and the invitee finds theirs once signed in.
 - **Kept a while.** An invitation that has ended or expired is removed 30 days on, in batches, as invitations are made or
   the jobs' sweep runs; the delivery job's input keeps the address as long as Oxbow keeps the job.
@@ -1081,7 +1113,7 @@ invitation carries, the email operation and its send id, and the policy's arm fo
 ### Verified addresses
 
 What an invitation is matched against is the provider's word, never an address given and not proved. Levee.Identity
-registers its own (`AddLeveeIdentity`): each person's confirmed email and phone, and an email a provider the app trusts
+registers its own (Levee.Identity's Host side): each person's confirmed email and phone, and an email a provider the app trusts
 vouches for ([Sign-in](sign-in.md#an-invitations-first-sign-in)). An app whose people sign in with another provider reads
 them from the caller its Host makes from that provider's token, never the request: the record carries the email only
 where the token says the provider verified it (`email_verified`), and Levee reads it from the caller as it holds it, so a
@@ -1189,7 +1221,7 @@ finds the account a code signs into; null where none does, where it's only vouch
 account holds an email spelled otherwise that Identity normalizes alike (`ς` and `σ`), which no code to this one signs
 into. The lookup holds its own caller whatever the access policy grants: an operation declared `Platform = true, Internal = true`,
 sent by the system, staff (`[SignedIn(Caller.Staff)]`) or the platform's client (`[SignedIn(Caller.Platform)]`); any
-other caller, or an operation declared otherwise, throws. It's Levee.Identity's (`AddLeveeIdentity` registers it): an app
+other caller, or an operation declared otherwise, throws. It's Levee.Identity's (its Host side registers it): an app
 on another provider asks that provider's directory instead.
 
 **Held:** a `[Cached]` read is refused it ([LEVEE162](rules.md#levee162-a-cached-read-reads-no-verified-address)); it
@@ -1293,11 +1325,11 @@ internal sealed class CreateOrganizationHandler(IMemberships memberships) : IOpe
   null`) refuses every member's work there. The scaffold's grants an owner's work where either is set,
   `(request.Scope.Key ?? request.Scope.Parent) is not null`, never across every scope, and the database holds them to
   their role there.
-- **A write that changes its memberships, and nothing else.** `IMemberships` and `IInvitations`, at the organization's
-  level, are the organization's: `GrantAsync`, `RevokeAsync`, `ListAsync`, `InviteAsync`, one change at a time per
-  organization, none leaving it without a holder of the top role (`scope.last_owner`). Such a write saves, signals, sends,
-  enqueues and starts nothing (refused as a bug, with the fix), so no record of it is kept under the organization: its audit
-  is no one's scope, naming the organization in its own column, from the pin.
+- **Its memberships, and its own rows.** `IMemberships` and `IInvitations`, at the organization's level, are the
+  organization's: `GrantAsync`, `RevokeAsync`, `ListAsync`, `InviteAsync`, one change at a time per organization, none
+  leaving it without a holder of the top role (`scope.last_owner`). A member's write there writes the organization's own rows
+  too ([below](#an-organizations-own-rows)); it signals, sends, enqueues and starts nothing (refused as a bug, with the fix),
+  and its audit is no one's scope, naming the organization in its own column, from the pin.
 - **Reaching every project.** In a project, a member is held to what their own role there and their organization's grant
   together; `context.Role` is their own role there, else the organization's, and `context.ParentRole` the organization's.
   A project's `ListAsync` lists its own members; a project whose owners are all the organization's needs none of its own.
@@ -1309,7 +1341,9 @@ internal sealed class CreateOrganizationHandler(IMemberships memberships) : IOpe
   accepting write that grants or invites fails, at a tenant's level too). `MineAsync` lists invitations to both, each with
   its `Level`. Its email is the app's, declared apart, `o.Invitations(i => i.DeliverToParents(invite => new
   <YourSendOrganizationInvitation>(...)))`, so a tenant's email is never sent for an organization. It's the one job a write
-  at the organization's level may enqueue, and only as the invitations' own sender.
+  at the organization's level may enqueue, and only as the invitations' own sender. With `Deliver` declared and not this,
+  an organization's invitation is refused rather than made unsent, and a Host serving the staff's `levee.invitations.invite`
+  doesn't start.
 - **Its own, apart from a tenant's.** `MineAsync` lists the caller's organizations beside their tenants, each with its
   `Level` (`ScopeLevel.Parent`), so an organization and a tenant with the same key are told apart; a project reached
   through an organization is listed once, as the organization.
@@ -1321,8 +1355,8 @@ internal sealed class CreateOrganizationHandler(IMemberships memberships) : IOpe
   pins a project's own members alone, so it refuses (and a worker cancels) what an organization's role admits.
 
 **Held:** an operation that names its parent runs at its level
-([LEVEE131](rules.md#levee131-an-operation-that-names-its-parent-runs-at-its-level)), and changes only its memberships
-there ([LEVEE124](rules.md#levee124-a-parents-level-reads-and-writes-only-its-memberships)); the database pins its
+([LEVEE131](rules.md#levee131-an-operation-that-names-its-parent-runs-at-its-level)), and writes there only as a member
+([LEVEE124](rules.md#levee124-a-parents-level-reads-or-writes-the-parent-its-input-names)); the database pins its
 caller to their membership of the organization (`scope.member`, `scope.role`), and no change leaves it without its top
 role (`scope.last_owner`). **You decide:** the roles, who may grant and invite there, the policy's grant at a parent's
 level, and the organization's invitation email (`DeliverToParents`).
@@ -1379,7 +1413,11 @@ internal sealed class AdminInviteToOrganizationHandler(IInvitations invitations)
   system carry no such limit, and are held by the policy alone.
 - **A first owner with no account.** An organization with no member yet is invited its owner by address; the invitee signs in
   with it and accepts at the organization's level (`Joins = Join.Invited`), as any invitee does. `FoundParentAsync` stays the
-  founding of one whose owner has a subject already.
+  founding of one whose owner has a subject already, held to the same ceiling as a grant of the top role
+  (`access.beyond_issuer`, failing its operation).
+- **The directory.** `IMemberships.ParentsAsync(after, limit)`, from a platform operation, lists every organization with a
+  member, a project under it or a pending invitation, a page at a time by key. Levee ships these as staff-only operations of
+  its own too ([The platform's administration](admin.md)).
 - **The platform's alone.** Naming an organization from any other operation, or changing one from an operation declaring no write, is refused as a bug,
   with the fix. A change sent from inside another operation's handler is refused too: that handler's transaction may hold the
   organization's turn until it commits, so the change would wait on it forever; make it in the handler itself, which shares
@@ -1396,6 +1434,80 @@ refused as it runs ([run-time checks](reference/run-time-checks.md#security)); a
 and invites only a role whose every word it holds (`access.beyond_issuer`); no change takes the last owner
 (`scope.last_owner`). **You decide:** who the policy lets send the platform's operation, the words a back office's
 client is registered for, and the email `DeliverToParents` delivers.
+
+### An organization's own rows
+
+Its profile, its settings, the name its projects go by: rows the organization's members change, at its level, as their role
+there grants. A table opens to them in its migration, `EnableScopeParentWrites` in `EnableScopeParentIsolation`'s place
+(`dotnet levee db isolate <table> <column> --parent --members-write` prints its SQL):
+
+<!-- snippet: parent-writes-migration -->
+```csharp
+// The organization's own profile, which its members change at its level, each the rows of the organization their
+// membership pins; its members' list beside it stays the platform's to write.
+migrationBuilder.EnableScopeParentWrites("organization_profiles", "OrganizationId");
+```
+<!-- end-snippet -->
+
+The write names its organization at its level, its access a word the member's role there grants:
+
+<!-- snippet: organization-rename-contract -->
+```csharp
+// The organization's own row, written by its member at its level: their role there grants the access, and the database writes
+// only the rows of the organization their membership pins.
+[Operation("organizations.rename", "owner", Summary = "Renames the organization.", Level = ScopeLevel.Parent, Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent)]
+public sealed record RenameOrganization(string Organization, string Name) : IOperation<int>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: organization-rename-handler -->
+```csharp
+/// <summary>An organization's own profile, a table its members write at its level (EnableScopeParentWrites).</summary>
+[Port]
+public interface IOrganizationProfiles
+{
+    /// <summary>How many of the organization's profiles it renamed: none of another organization's, whatever it names.</summary>
+    Task<int> RenameAsync(string organization, string name, CancellationToken ct);
+}
+
+internal sealed class RenameOrganizationHandler(IOrganizationProfiles profiles) : IOperationHandler<RenameOrganization, int>
+{
+    public async Task<Result<int>> HandleAsync(RenameOrganization operation, OperationContext context, CancellationToken ct) =>
+        await profiles.RenameAsync(operation.Organization, operation.Name, ct);
+}
+```
+<!-- end-snippet -->
+
+- **Held to the organization their membership pins.** The database admits a member's write of such a table only for the
+  organization the unit of work pinned their membership of, the rows it reads and the rows it leaves alike: a row of another
+  organization is never reached, whatever the handler names, and none is moved to one. The organization's turn and their
+  membership row are held until the write commits, so a demotion or a revoke waits for it and the role it ran under is the
+  one it commits under. No project's write, no caller held to the organization by its credentials, no invitee's acceptance
+  (it joins, and writes nothing else) and no Host from before 0.18.0 writes these rows; the platform still writes every
+  organization's.
+- **Its own tables alone.** A table under `EnableScopeParentIsolation` (an organization's vendor credentials, its members'
+  list) stays the platform's to write: a member's write to one fails at the database as any write outside its scope does.
+  An app's own policy that admits a transaction by `levee_parent()` admits a member's write at the organization's level too.
+- **The projects' table.** Where the table naming each project's organization (`EnableScopeParents`) is opened to its
+  members, on its parent column, a member changes a project's other columns (its name) and makes, moves or removes no project:
+  the table's own trigger refuses it to anything but the platform's write, `scope.violation` with the fix, so no project
+  under an organization ever adopts a key something else was kept under. A table that's partitioned or inherits isn't opened.
+- **Kept under the organization, apart.** The write's audit, its aggregates' history and its committed events name the
+  organization in a column of their own, from the pin, their scope no one's: the organization's members read its history at
+  its level (`IAggregateHistory`), and no project does. An idempotency key's answer is replayed only at the organization it
+  was kept at (`idempotency.mismatch` at another), and every partition's kept read moves on.
+- **Upgrading.** Every Host, worker and image the app could roll back to runs 0.18.0 or later before a table is opened to
+  its members: an earlier Host's write at the organization's level writes none of its rows, and an earlier Host proving the
+  table refuses it.
+
+**Held:** the database writes a member's rows of the organization their membership pins, on a table opened to them
+(`EnableScopeParentWrites`), and a partition is made, moved or removed by the platform alone; the dispatcher holds them to
+their role there (`scope.role`). **You decide:** which tables the organization's members write, which role's words grant
+which write, and what a write there changes.
 
 ## What holds it
 

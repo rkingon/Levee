@@ -39,16 +39,17 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("member", NoteLink link) when request.Input is GetNote shared && shared.Id == link.Note && request.Scope.Key == link.Tenant => null, // a share link, its one note
             // end-snippet
             ("platform-admin", Operator or Staff) when request.Scope.Platform => null, // the platform's staff, however they signed in
+            // begin-snippet: admin-policy
+            // Levee's own administration, to the platform's staff: a read's word apart from a write's, and nothing but staff passes its gate.
+            ("levee.directory.read" or "levee.credentials.read" or "levee.jobs.read" or "levee.deliveries.read" or "levee.audit.read" or "levee.events.read", Staff) => null,
+            ("levee.directory.write" or "levee.credentials.write" or "levee.jobs.write" or "levee.deliveries.write" or "levee.events.write", Staff) => null,
+            // end-snippet
             ("webhook", ConnectionUnderParent { Source: "texts" }) => null, // the database holds an organization's line to its own projects
             ("acme-events", ConnectionInScope { Source: "acme-events" or "acme-statements" or "acme-chat" or "acme-mail" or "acme-statuses" } c) when request.Scope.Key == c.Scope => null, // a tenant's connection, in its own scope
             ("acme-payments", ConnectionInScope { Source: "acme-payments" } c) when request.Scope.Partition == c.Scope => null, // a tenant's connection, in any of its modes
             ("system", SystemPrincipal) => null, // the platform's own work, sent only by code where the app composes
             ("sign-in", SystemPrincipal { Subject: "levee.identity" }) => null, // the codes sign-in sends, and a guest's work it keeps
             ("sign-in", ParentClientAdmitter) => null, // whether an organization's client gets a token, asked at that organization alone
-            ("invitations", { Subject: InvitationSender.Subject, Kind: SubjectKind.System }) => null, // an invitation's email, enqueued and run as the platform
-            // begin-snippet: webhooks-grant
-            ("webhooks", { Subject: WebhookSender.Subject, Kind: SubjectKind.System }) => null, // each webhook delivery, sent by Levee's job as the platform
-            // end-snippet
             ("member", Guest) => null, // a guest: the dispatcher holds it to its own partition
             ("member", ConnectedApp) => null, // a member's consented app: the dispatcher holds it to its tenant and its words, and the member's role
             // The estimate backfill's runs, as the platform that started it: its pages, then each campaign's read and publish in that
@@ -56,7 +57,9 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("system", JobPrincipal { System: true }) when request.Input is QueueStaleEstimates => null,
             ("member", JobPrincipal { System: true }) when request.Input is ReadCampaign or PublishEstimate => null,
             ("anyone", _) when request.Scope is { Unscoped: true, Key: null } => null,
-            _ when request.ModuleGranted => null, // a module's own words, as its grant decided them: an arm above refuses what it grants
+            // begin-snippet: webhooks-grant
+            _ when request.ModuleGranted => null, // what a module grants: its own words, its sender's deliveries; an arm above refuses what it grants
+            // end-snippet
             var (access, _) => Error.Forbidden("access.denied", $"Nothing grants '{access}' here."),
         });
 

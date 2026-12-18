@@ -270,20 +270,20 @@ public sealed partial class OAuthGrantTests(OwnPostgresFixture postgres) : IClas
     }
 
     /// <summary>
-    /// A table whose policy reads Levee's calls once a statement, as a later Tool may write it, keeps its grants where it does
-    /// today: a scope's in that scope, a partition's in the partition every subscope shares. Read once but loosened, none.
+    /// A table whose policy reads Levee's calls once a row, as 0.17.2 wrote it, keeps its grants where it does read once a
+    /// statement: a scope's in that scope, a partition's in the partition every subscope shares. Read once but loosened, none.
     /// </summary>
     [Fact]
-    public async Task A_table_read_once_a_statement_keeps_its_grant_where_its_isolation_says()
+    public async Task A_table_as_0_17_2_wrote_it_keeps_its_grant_where_its_isolation_says()
     {
         await TablesAsync();
         await postgres.ExecuteAsync($"""
             create table oauth_once_scope (id uuid primary key, tenant text not null);
             {LeveeSchema.Isolation("oauth_once_scope", "tenant")}
-            {ReadOnce.Alter("levee_scope", "oauth_once_scope", ReadOnce.Owns("tenant", ReadOnce.Scope))}
+            {Bare.Alter("levee_scope", "oauth_once_scope", Bare.Owns("tenant", Bare.Scope))}
             create table oauth_once_partition (id uuid primary key, tenant uuid not null);
             {LeveeSchema.PartitionIsolation("oauth_once_partition", "tenant")}
-            {ReadOnce.Alter("levee_scope", "oauth_once_partition", ReadOnce.Owns("tenant", ReadOnce.Partition))}
+            {Bare.Alter("levee_scope", "oauth_once_partition", Bare.Owns("tenant", Bare.Partition))}
             create table oauth_once_lookalike (id uuid primary key, tenant text not null);
             {LeveeSchema.Isolation("oauth_once_lookalike", "tenant")}
             {ReadOnce.Alter("levee_scope", "oauth_once_lookalike", $"{ReadOnce.Platform} or tenant = (select levee_scope())")}
@@ -312,12 +312,12 @@ public sealed partial class OAuthGrantTests(OwnPostgresFixture postgres) : IClas
         foreach (var partition in new[] { false, true })
         {
             data.Add("today's", partition, true);
-            data.Add("read once", partition, true);
-            data.Add("its scope's read once", partition, true);
-            data.Add("its holder's read once", partition, true);
+            data.Add("as 0.17.2 wrote it", partition, true);
+            data.Add("its scope's as 0.17.2 wrote it", partition, true);
+            data.Add("its holder's as 0.17.2 wrote it", partition, true);
         }
         data.Add("a uuid's", false, true);
-        data.Add("a uuid's, read once", false, true);
+        data.Add("a uuid's, as 0.17.2 wrote it", false, true);
         // Each reading Levee's two holder functions and the holder's column alone, as the one Levee writes does.
         data.Add("case-blind", false, false);
         data.Add("without the project's rows", false, false);
@@ -329,7 +329,7 @@ public sealed partial class OAuthGrantTests(OwnPostgresFixture postgres) : IClas
 
     /// <summary>
     /// A table held by holder inside its scope or its partition keeps its grants where that isolation says, its holder's policy
-    /// proven whole as Levee's installer writes it, each policy as it is or read once a statement: one that only reads what Levee's
+    /// proven whole as Levee's installer writes it, each policy read once a statement or as 0.17.2 wrote it: one that only reads what Levee's
     /// does keeps none.
     /// </summary>
     [Theory]
@@ -338,15 +338,15 @@ public sealed partial class OAuthGrantTests(OwnPostgresFixture postgres) : IClas
     {
         await TablesAsync();
         var (column, type) = holder.StartsWith("a uuid's", StringComparison.Ordinal) ? ("\"Holder\"", "uuid") : ("holder", "text");
-        var scope = partition ? ReadOnce.Partition : ReadOnce.Scope;
-        var (scopeOnce, holderOnce) = (ReadOnce.Alter("levee_scope", "oauth_held", ReadOnce.Owns("tenant", scope)),
-            ReadOnce.Alter("levee_holder", "oauth_held", ReadOnce.Holder(column)));
+        var scope = partition ? Bare.Partition : Bare.Scope;
+        var (scopeBefore, holderBefore) = (Bare.Alter("levee_scope", "oauth_held", Bare.Owns("tenant", scope)),
+            Bare.Alter("levee_holder", "oauth_held", Bare.Holder(column)));
         const string CaseBlind = "public.levee_holders_any() or holder is null or lower(holder) = lower(public.levee_holder())";
         var policies = holder switch
         {
-            "read once" or "a uuid's, read once" => scopeOnce + holderOnce,
-            "its scope's read once" => scopeOnce,
-            "its holder's read once" => holderOnce,
+            "as 0.17.2 wrote it" or "a uuid's, as 0.17.2 wrote it" => scopeBefore + holderBefore,
+            "its scope's as 0.17.2 wrote it" => scopeBefore,
+            "its holder's as 0.17.2 wrote it" => holderBefore,
             "case-blind" => ReadOnce.Alter("levee_holder", "oauth_held", CaseBlind),
             "without the project's rows" => ReadOnce.Alter("levee_holder", "oauth_held", ReadOnce.Holder("holder").Replace(" or holder is null", "", StringComparison.Ordinal)),
             "half read once" => ReadOnce.Alter("levee_holder", "oauth_held", ReadOnce.Holder("holder").Replace("(select nullif(public.levee_holder(), ''))", "nullif(public.levee_holder(), '')", StringComparison.Ordinal)),
@@ -594,7 +594,7 @@ public sealed partial class OAuthGrantTests(OwnPostgresFixture postgres) : IClas
 
         Assert.Empty(await ProblemsAsync(held, OAuthGrantStoreAtStart.Instance));
         Assert.Equal(["acme_files authenticates by each connection's OAuth grant, kept here in a store that a restart loses (one in memory, a test's), and a rotated "
-            + "refresh token lost is a grant lost. Fix: compose the app's database with AddLeveePostgres<<YourDbContext>>(); keep the in-memory store to tests."],
+            + "refresh token lost is a grant lost. Fix: compose the app's database with AddLeveePostgres<YourDbContext>(); keep the in-memory store to tests."],
             await ProblemsAsync(memory, OAuthGrantStoreAtStart.Instance));
         Assert.StartsWith("acme_files authenticates by each connection's OAuth grant, and no store of Levee's keeps grants between nodes here.",
             Assert.Single(await OAuthGrantStoreAtStart.Instance.ProblemsAsync(nowhere, Ct)), StringComparison.Ordinal);

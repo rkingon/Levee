@@ -1093,7 +1093,9 @@ and reaches none of the app's tables: the operation a job runs goes through the 
 as any operation does. The app's role only enqueues and cancels, in its operation's transaction: it inserts one of Levee's jobs,
 which names the caller that operation runs as (subject, whether it's the system, and its scope), through the columns
 Oxbow's insert names, waiting to run in no batch, sequence or partition, and sees only the jobs its own transaction
-inserted. So an operation's SQL reads no other tenant's queued work, and queues none that runs as someone else; a sealed
+inserted, but through staff's admin functions, which Levee's admin operations alone reach (`levee.jobs.*`: every job
+read by what it runs and who enqueued it, never its arguments; a retry of the execution staff saw, run as whoever enqueued
+it; a cancel committed with staff's write). So an operation's SQL reads no other tenant's queued work, and queues none that runs as someone else; a sealed
 job, whose envelope Postgres can't read, is held to the same by the worker, which cancels one naming anyone but who its
 row says enqueued it. It changes no queued job but through `levee_oxbow_cancel_job`, which cancels one
 of its transaction's scope and nothing else.

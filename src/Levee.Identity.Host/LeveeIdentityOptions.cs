@@ -2,7 +2,7 @@ using Microsoft.AspNetCore.Identity;
 
 namespace Levee.Identity;
 
-/// <summary>What of sign-in is the app's to choose; the rest is composed the same way in every app (<c>AddLeveeIdentity</c>).</summary>
+/// <summary>What of sign-in is the app's to choose; the rest is composed the same way in every app (<c>builder.AddLeveeHost(host =&gt; host.Identity(o =&gt; ...))</c>).</summary>
 public sealed class LeveeIdentityOptions
 {
     /// <summary>How long an access token is honored: a web refreshes it before then with its refresh token.</summary>
@@ -12,10 +12,13 @@ public sealed class LeveeIdentityOptions
     public TimeSpan RefreshTokenLifetime { get; set; } = TimeSpan.FromDays(14);
 
     /// <summary>
-    /// The issuer tokens name, the provider's address under its mount (<c>https://example.com/auth/</c>); null takes the
-    /// Host's own address, as each request reaches it.
+    /// The issuer tokens name, the provider's address under its mount (<c>https://example.com/auth/</c>). Left unset, it's the
+    /// <c>Identity:Issuer</c> setting; with neither, the Host's own address, as each request reaches it.
     /// </summary>
     public Uri? Issuer { get; set; }
+
+    /// <summary>The setting read for <see cref="Issuer"/> where the app sets none.</summary>
+    internal const string IssuerSetting = "Identity:Issuer";
 
     /// <summary>Where each of the provider's endpoints and pages is.</summary>
     public LeveeIdentityPaths Paths { get; } = new();

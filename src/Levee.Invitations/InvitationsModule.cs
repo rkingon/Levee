@@ -29,10 +29,19 @@ public sealed class InvitationsModule : LeveeModule, ISchemaModule
         services.Replace(ServiceDescriptor.Scoped<IInvitations, PostgresInvitations>());
         services.TryAddSingleton<IInvitationAcceptance, PostgresInvitationAcceptance>();
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IModuleCheck, InvitationDeliveryCheck>());
+        services.AddScoped<IOperationHandler<Levee.Admin.ListInvitations, IReadOnlyList<Levee.Admin.InvitationListed>>, ListInvitationsHandler>();
+        services.AddScoped<IOperationHandler<Levee.Admin.InviteMember, Guid>, InviteMemberHandler>();
+        services.AddScoped<IOperationHandler<Levee.Admin.RevokeInvitation, bool>, RevokeInvitationHandler>();
         // Its email carries the invitation, a secret for one person: captured under dev, shown only to the /codes lookup.
         foreach (var delivery in new[] { invitations.Delivery, invitations.ParentDelivery }.OfType<InvitationDeliverer>())
         {
             services.AddSingleton(new CodeBearingOperation(delivery.Operation));
+        }
+        // The sender runs its deliveries alone, granted them by type, the app's policy still deciding; none, with none configured.
+        options.ModuleSenders.Add(InvitationSender.Subject);
+        foreach (var delivery in new[] { invitations.Delivery, invitations.ParentDelivery }.OfType<InvitationDeliverer>())
+        {
+            options.ModuleSends.Add(new ModuleSend(InvitationSender.Subject, delivery.Operation));
         }
         // A parent's invitation is enqueued from the write at its level that invites, as the platform's sender alone.
         if (invitations.ParentDelivery is { } parents)

@@ -181,7 +181,7 @@ internal sealed partial class DevSignIn : IDisposable
     public bool StandsIn(string scheme) => !_real.Contains(scheme);
 
     /// <summary>The external schemes added at start (Identity's mark: a display name), as the composition declared them.</summary>
-    public IEnumerable<AuthenticationSchemeBuilder> External => _authentication.Value.Schemes.Where(s => !string.IsNullOrEmpty(s.DisplayName));
+    public IEnumerable<AuthenticationSchemeBuilder> External => _authentication.Value.Schemes.Where(s => OfferedSchemes.Offers(s.DisplayName));
 
     private bool StandsInAtStart(string name) => StandsIn(name) && External.Any(s => s.Name == name);
 
@@ -999,9 +999,9 @@ internal sealed partial class DevSignInAtStart : ILeveeStartCheck
     public static readonly StartupCheck NotStoodIn = new("Security",
         "Under dotnet levee dev, Levee's dev provider stands in for {0}, and the {1} its handler is handed don't reach it alone, as it answers: "
         + "{2}. An options factory or monitor of the app's own builds them without each "
-        + "IPostConfigureOptions<{1}>, or a post-configuration of {0} the app registered after AddLeveeIdentity changes them again. "
+        + "IPostConfigureOptions<{1}>, or a post-configuration of {0} the app registered after AddLeveeHost changes them again. "
         + "Fix: let the app's IOptionsFactory<{1}> run every IPostConfigureOptions<{1}> it's given (OptionsFactory<{1}> does), and register a "
-        + "post-configuration of {0} that sets its endpoints, backchannel, discovery, client, audience or flow before AddLeveeIdentity; or sign in with the real provider under dev, its name "
+        + "post-configuration of {0} that sets its endpoints, backchannel, discovery, client, audience or flow before AddLeveeHost; or sign in with the real provider under dev, its name "
         + "in the Host's appsettings.Development.json, \"Identity\": {{ \"Dev\": {{ \"Real\": [ \"{0}\" ] }} }}.");
 
     public Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct)

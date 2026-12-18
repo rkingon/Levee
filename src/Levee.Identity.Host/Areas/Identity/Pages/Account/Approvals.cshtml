@@ -1,0 +1,31 @@
+@page
+@model ApprovalsModel
+@{
+    ViewData["Title"] = "Approve a call";
+}
+@if (Model.Answered is { } answered)
+{
+    <p role="status">@answered</p>
+}
+@if (Model.Approvals.Count == 0)
+{
+    <p>Nothing is waiting for your approval.</p>
+}
+else
+{
+    <p>A client acting for you, or a session of yours, asked to do each of these. Approve one only if you asked for it: it runs once, when it's sent again.</p>
+    <ul>
+        @foreach (var approval in Model.Approvals)
+        {
+            <li>
+                <strong>@approval.Operation</strong>@(approval.Summary.Length > 0 ? ": " + approval.Summary : ""), in @approval.Where, asked by @approval.Client
+                at @approval.AskedAt.ToString("u", System.Globalization.CultureInfo.InvariantCulture) (receipt <code>@approval.Receipt</code>).
+                <pre>@approval.Input</pre>
+                <form method="post" asp-page-handler="Approve">
+                    <input type="hidden" name="Id" value="@System.Guid.ParseExact(approval.Receipt, "N")" />
+                    <button type="submit" aria-label="Approve @approval.Operation">Approve</button>
+                </form>
+            </li>
+        }
+    </ul>
+}

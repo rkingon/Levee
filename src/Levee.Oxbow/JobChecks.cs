@@ -75,6 +75,10 @@ internal static class JobChecks
         "{0} cancels job {1}, and the app's role can't call {2}: the installation's grants don't include it. Fix: as the owner, "
         + "run what dotnet levee db grants <app_role> --jobs-role <jobs_role> prints.");
 
+    public static readonly RunTimeCheck AdminUngranted = new(Area,
+        "{0} administers Oxbow's queue, and the installation has no staff functions for it yet: its grants are from before 0.18.0. Fix: as the owner, "
+        + "run what dotnet levee db grants <app_role> --jobs-role <jobs_role> prints.");
+
     public static readonly RunTimeCheck StartedByHandedDelivery = new(Area,
         "{0} starts a process for a vendor's delivery its hook handed to a partition: its steps would run later, where nothing holds them to that partition. "
         + "Fix: do the partition's work in the writes the delivery sends there; work that follows it is started by an operation the partition's own caller, or the platform, sends.");

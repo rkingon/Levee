@@ -8,6 +8,8 @@
     <ProjectReference Include="../../../src/Levee/Levee.csproj" />
     <ProjectReference Include="../../../src/Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj" />
     <ProjectReference Include="../../../src/Levee.Oxbow/Levee.Oxbow.csproj" />
+    <!-- Its operations' contracts, which a client or a web references alone. -->
+    <ProjectReference Include="../Levee.Fixtures.Tally.Contracts/Levee.Fixtures.Tally.Contracts.csproj" />
     <InternalsVisibleTo Include="Levee.Modules.Tests" />
   </ItemGroup>
 </Project>

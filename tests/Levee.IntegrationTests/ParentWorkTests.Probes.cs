@@ -88,6 +88,8 @@ internal sealed class ParentWorkAccess(IParentWorkHooks hooks) : IAccessPolicy
         {
             // The database holds a connection's work to its organization's projects, so the policy grants it by its kind alone.
             ("webhook", Connection) => null,
+            // A staff member's own write, and one through a client they connected: what each may queue is Levee's to hold.
+            ("webhook", StaffMember or StaffConnection) => null,
             ("system", SystemPrincipal) => null,
             _ => Error.Forbidden("access.denied", "No."),
         };
@@ -235,7 +237,7 @@ public sealed record ProbeProjectTries(string Project, string What) : IOperation
     string IScopedOperation.ScopeKey => Project;
 }
 
-internal sealed class ProbeProjectTriesHandler(IJobs jobs, IPartitionClaims claims) : IOperationHandler<ProbeProjectTries, Unit>
+internal sealed class ProbeProjectTriesHandler(IJobs jobs, IPartitionClaims claims, IParentWorkStore store) : IOperationHandler<ProbeProjectTries, Unit>
 {
     public async Task<Result<Unit>> HandleAsync(ProbeProjectTries operation, OperationContext context, CancellationToken ct)
     {
@@ -248,6 +250,43 @@ internal sealed class ProbeProjectTriesHandler(IJobs jobs, IPartitionClaims clai
                     return queued.IsSuccess ? Unit.Value : queued.Error;
                 case "start":
                     await jobs.StartAsync(new NoteProcessInput(operation.Project, "started"), null, ct);
+                    return Unit.Value;
+                // A handler that writes, then makes nothing of its enqueue's refusal: its write is the caller's all the same.
+                case "write, enqueue, swallow":
+                    await store.WriteTextAsync(context.NewId(), operation.Project, null, "swallowed enqueue", ct);
+                    _ = await jobs.EnqueueAsync(new WriteProbeProjectNote(operation.Project, "queued"), null, ct);
+                    return Unit.Value;
+                case "write, start, swallow":
+                    await store.WriteTextAsync(context.NewId(), operation.Project, null, "swallowed start", ct);
+                    try
+                    {
+                        await jobs.StartAsync(new NoteProcessInput(operation.Project, "started"), null, ct);
+                    }
+                    catch (OperationFailedException)
+                    {
+                    }
+                    return Unit.Value;
+                // A handler that writes, then catches the mistake its enqueue or start was refused for: one staff's own session would
+                // make (a destructive operation queued, a process given a deadline) as well as a connection.
+                case "write, enqueue destructive, catch":
+                    await store.WriteTextAsync(context.NewId(), operation.Project, null, "caught enqueue", ct);
+                    try
+                    {
+                        await jobs.EnqueueAsync(new OpsForget("queued"), null, ct);
+                    }
+                    catch (InvalidOperationException)
+                    {
+                    }
+                    return Unit.Value;
+                case "write, start late, catch":
+                    await store.WriteTextAsync(context.NewId(), operation.Project, null, "caught start", ct);
+                    try
+                    {
+                        await jobs.StartAsync(new NoteProcessInput(operation.Project, "started"), new JobOptions { Deadline = DateTimeOffset.UtcNow.AddHours(1) }, ct);
+                    }
+                    catch (InvalidOperationException)
+                    {
+                    }
                     return Unit.Value;
                 default:
                     await claims.FindAsync("conversation:any", ct);

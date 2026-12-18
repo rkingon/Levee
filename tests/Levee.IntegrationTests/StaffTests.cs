@@ -240,6 +240,95 @@ public sealed class StaffTests(PostgresFixture postgres) : IClassFixture<Postgre
         Assert.Contains("of Levee's module identity", (await Assert.ThrowsAsync<InvalidOperationException>(() => dropped.StartAsync(Ct))).Message, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// An approval's spend holds its staff member's grant to the approved call's commit: a revocation sent while the call runs
+    /// commits after its write, and one in flight as the call spends commits first, leaving no grant to spend under.
+    /// </summary>
+    [Fact]
+    public async Task A_revocation_commits_before_an_approvals_spend_or_after_the_call_it_approved_never_between()
+    {
+        var (app, owner) = await DatabaseAsync();
+        using var host = Build(app);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var staff = new StaffUnit(dispatcher);
+        var (ada, bo) = (Unique("ada"), Unique("bo"));
+        var adas = await GrantAsync(dispatcher, address: "ada@corp.test");
+        var bos = await GrantAsync(dispatcher, address: "bo@corp.test");
+        await staff.MatchAsync(ada, ["ADA@CORP.TEST"], Ct);
+        await staff.MatchAsync(bo, ["BO@CORP.TEST"], Ct);
+        await OwnerAsync(owner, $$"""
+            insert into levee_staff_approval (id, subject, operation, scope, hash, input, approved_at)
+              values ('{{Guid.CreateVersion7()}}', '{{ada}}', 'ops.forget', 'platform', 'h', '{}', now()),
+                     ('{{Guid.CreateVersion7()}}', '{{bo}}', 'ops.forget', 'platform', 'h', '{}', now())
+            """);
+        await using var call = new NpgsqlConnection(app);
+        await call.OpenAsync(Ct);
+
+        // Spent first: the revocation waits for the call's commit.
+        bool spentFirst;
+        Task<Result<bool>> revokingAfter;
+        await using (var spending = await call.BeginTransactionAsync(Ct))
+        {
+            spentFirst = await SpendAsync(call, spending, ada);
+            revokingAfter = dispatcher.SendAsync(new RevokeStaff(adas.Id), Admin, Ct);
+            await WaitingAsync(owner, "levee_staff_revoke");
+            await spending.CommitAsync(Ct);
+        }
+        var revokedAfter = await revokingAfter;
+
+        // Revoked first, not yet committed: the spend waits for it, then finds no grant.
+        await using var platform = new NpgsqlConnection(app);
+        await platform.OpenAsync(Ct);
+        await using var revoking = await platform.BeginTransactionAsync(Ct);
+        await using (var revoke = new NpgsqlCommand(
+            $"select set_config('levee.platform', 'on', true), set_config('levee.subject', 'platform-admin', true), levee_staff_revoke('{bos.Id}')", platform, revoking))
+        {
+            await revoke.ExecuteNonQueryAsync(Ct);
+        }
+        bool spentAfterRevoke;
+        await using (var spending = await call.BeginTransactionAsync(Ct))
+        {
+            var spend = SpendAsync(call, spending, bo);
+            await WaitingAsync(owner, "levee_staff_approval_spend");
+            await revoking.CommitAsync(Ct);
+            spentAfterRevoke = await spend;
+            await spending.CommitAsync(Ct);
+        }
+
+        Assert.True(spentFirst);
+        Assert.True(revokedAfter.Value);
+        Assert.False(spentAfterRevoke);
+    }
+
+    private static async Task<bool> SpendAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string subject)
+    {
+        await using var spend = new NpgsqlCommand(
+            "select set_config('levee.subject', $1, true), levee_staff_approval_spend($1, null::text, null::text, null::uuid, 'ops.forget', 'platform', 'h', '{}'::jsonb)",
+            connection, transaction) { Parameters = { new() { Value = subject } } };
+        await using var read = await spend.ExecuteReaderAsync(Ct);
+        await read.ReadAsync(Ct);
+        return read.GetBoolean(1);
+    }
+
+    /// <summary>Until a statement calling <paramref name="function"/> waits on a lock another transaction holds.</summary>
+    private static async Task WaitingAsync(string owner, string function)
+    {
+        await using var connection = new NpgsqlConnection(owner);
+        await connection.OpenAsync(Ct);
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+        while (true)
+        {
+            await using var waiting = new NpgsqlCommand(
+                $"select exists (select from pg_stat_activity where wait_event_type = 'Lock' and query like '%{function}%' and pid <> pg_backend_pid())", connection);
+            if ((bool)(await waiting.ExecuteScalarAsync(Ct))!)
+            {
+                return;
+            }
+            Assert.True(DateTime.UtcNow < deadline, $"No call of {function} waited on the other transaction's lock.");
+            await Task.Delay(50, Ct);
+        }
+    }
+
     private static string Unique(string name) => $"{name}-{Guid.NewGuid():N}";
 }
 

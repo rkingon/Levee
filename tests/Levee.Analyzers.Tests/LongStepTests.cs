@@ -309,7 +309,7 @@ public sealed class LongStepTests
         { "[Port(RunsLong = true)] public interface IStarts { event EventHandler Started; }", "LEVEE142",
             "IStarts.Started is an event, whose accessors take no CancellationToken" },
         { "public interface IRuns { event EventHandler Started; }\n[Port(RunsLong = true)] public interface IStarts : IRuns;", "LEVEE142",
-            "Fix: declare a method that takes the step's token, last, and answers what the step waits for: Task<Result<<YourResult>>> StartedAsync(<YourArguments>, CancellationToken ct);" },
+            "Fix: declare a method that takes the step's token, last, and answers what the step waits for: Task<Result<YourResult>> StartedAsync(<YourArguments>, CancellationToken ct);" },
         { "[Port(RunsLong = true)] public interface IStarts { Task<Result<string>> StartAsync(CancellationToken ct); event EventHandler Started; }\npublic sealed record Due(string Repository);\n"
             + Process("""await context.LongStepAsync<IStarts, string>("start", (starts, t) => { starts.Started += (_, _) => { }; return starts.StartAsync(t); }, ct);"""),
             "LEVEE142", "IStarts.Started is an event" },

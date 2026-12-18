@@ -190,8 +190,13 @@ internal static class CatalogDiff
         }
         if (was.Access != now.Access)
         {
+            // LEVEE261 refuses an app's own word beginning levee., so the old one can't be kept: the rename is the fix, granted as the old was.
+            var reserved = now.Module is null && (was.Access == "levee" || was.Access.StartsWith("levee.", StringComparison.Ordinal));
             Change(true, $"access is '{now.Access}', was '{was.Access}'. The access policy decides by it, so a caller it allowed may be refused, and so may a job one queued, "
-                + $"authorized again as it runs. Fix: keep '{was.Access}' while its callers keep their access; other access is an operation of its own.");
+                + "authorized again as it runs. " + (reserved
+                    ? $"'{was.Access}' is a word of Levee's own modules, which LEVEE261 refuses the app, so it isn't kept. Fix: keep the app's own '{now.Access}', "
+                        + $"granted in the access policy wherever '{was.Access}' was, in the same deploy, and give '{now.Access}' to each key, client and consent that held '{was.Access}'."
+                    : $"Fix: keep '{was.Access}' while its callers keep their access; other access is an operation of its own."));
         }
         if (was.Scope != now.Scope)
         {
@@ -218,7 +223,7 @@ internal static class CatalogDiff
         {
             Change(was.Versioned, was.Versioned
                 ? "no longer held to the version its caller saw (IVersionedOperation). A client built on it sends the version its reader saw so a stale edit is refused "
-                    + $"store.stale; now a stale edit is applied over the one it never saw. Fix: keep {now.Type} an IVersionedOperation<<YourRootId>>, its ExpectedVersion "
+                    + $"store.stale; now a stale edit is applied over the one it never saw. Fix: keep {now.Type} an IVersionedOperation<YourRootId>, its ExpectedVersion "
                     + "the version the caller saw; an edit not held to one is an operation of its own, beside this one."
                 : "now held to the version its caller saw (IVersionedOperation): a stale edit is refused store.stale, which a client reads by its kind.");
         }
@@ -226,6 +231,20 @@ internal static class CatalogDiff
         {
             Change(true, $"joins its caller to its partition as {CatalogNames.Of(now.Joins)}, was {CatalogNames.Of(was.Joins)}: who may run it, and what it makes of the partition's "
                 + "members, move with it, so a caller is refused, or made a member it wasn't. Fix: an operation of its own for the new join, beside this one.");
+        }
+        if (was.Module != now.Module)
+        {
+            Change(now.Module is not null, now.Module is not null
+                ? $"now Levee's module {now.Module}'s, the platform's staff's alone, and was {(was.Module is null ? "the app's" : $"Levee's module {was.Module}'s")}: "
+                    + "every caller but staff is refused it. Fix: keep it where it was; a module's is beside it, named levee.<module>.<verb>."
+                : $"no longer Levee's module {was.Module}'s: the app's policy alone decides it, for every caller.");
+        }
+        if (was.Destructive != now.Destructive)
+        {
+            Change(now.Destructive, now.Destructive
+                ? "now destructive: each call runs only once a person approved it, so a client that sent it alone is refused approval.required. "
+                    + "Fix: keep it as it was; what a person approves is an operation of its own, beside this one."
+                : "no longer destructive: a call runs without a person's approval.");
         }
         if (was.Summary != now.Summary)
         {

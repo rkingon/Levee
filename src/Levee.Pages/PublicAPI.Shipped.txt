@@ -23,3 +23,7 @@ Levee.Web.ConsentRefusedState.Back.get -> string!
 Levee.Web.ConsentRefusedState.Refusal.get -> Levee.Web.ConsentRefusal
 Levee.Web.ConsentRefusedState.Retryable.get -> bool
 Levee.Web.ConsentRefusedState.TraceId.get -> string!
+Levee.Web.ConsentFormState
+Levee.Web.ConsentFormState.Connect.get -> Levee.Web.PostTarget?
+Levee.Web.ConsentFormState.Continue.get -> string?
+Levee.Web.ConsentRefusedState.Reason.get -> string?

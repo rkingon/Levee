@@ -186,3 +186,7 @@ Levee.Testing.LeveePostgresOptions.CredentialLeads.get -> Levee.CredentialLeads?
 Levee.Testing.LeveePostgresOptions.CredentialLeads.init -> void
 static Levee.Testing.InboundCallers.InScope(string! source, string! table, System.Guid connection, string! scope, string! holder) -> Levee.ConnectionInScope!
 Levee.Testing.VendorSend.Bytes.get -> System.ReadOnlyMemory<byte>
+Levee.Testing.LeveeHostPlan
+Levee.Testing.LeveePostgresOptions.Plan.get -> Levee.LeveeOwnerPlan?
+Levee.Testing.LeveePostgresOptions.Plan.init -> void
+static Levee.Testing.LeveeHostPlan.Of<TEntry>(System.Action<Microsoft.Extensions.DependencyInjection.IServiceCollection!, Microsoft.Extensions.Configuration.IConfiguration!, Microsoft.Extensions.Hosting.IHostEnvironment!>! register) -> Levee.LeveeOwnerPlan!

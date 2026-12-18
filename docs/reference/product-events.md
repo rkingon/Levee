@@ -17,7 +17,8 @@ One fact about the platform, as a drain receives it: an operation that committed
 | `event` | `string` | What it's called downstream: the operation's catalog name, or the name its `ProductEventAttribute` gives it; a declared event's name. |
 | `at` | `DateTimeOffset` | When: the time of a committed write's transaction, or an observed call's start. |
 | `operation` | `string?` | The operation that ran (its catalog name), or that a declared event was tracked in. |
-| `scope` | `string?` | The scope it ran in; null at platform scope, in no scope, or before it had one. |
+| `scope` | `string?` | The scope it ran in; null at platform scope, in no scope, at a parent's level, or before it had one. |
+| `parent` | `string?` | The parent (an organization) a member's write at its level committed under, as the database pinned it and spells it; null for every other event, an observed call's included: an input's spelling of a parent isn't one its caller was held to. |
 | `holder` | `string?` | The holder it ran as inside its scope (`IHeldPrincipal`), opaque as the scope is: the app's own key (`agent:42`). Null where it held none, had no scope yet, reached every holder's rows, or was written before 0.17.0. |
 | `subject` | `string?` | The principal's subject: a surrogate id, never a person's name or address. |
 | `subject_kind` | `string?` | `user`, `anonymous`, `system` or `operator`, as the principal declares (`Kind`). |

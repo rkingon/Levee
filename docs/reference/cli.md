@@ -80,7 +80,7 @@ dotnet levee generate operation <name> <Type> --access A --summary S (--scoped-b
                                 [--writes --idempotency idempotent|conflicts|none] [--result TYPE] [--errors CODE,...] [--subscription]
 ```
 
-The contract, its handler and a catalog test, in the app's Contracts, Application and PipelineTest projects. --result names what it answers: a type (NoteView), a scalar's keyword (int, string?) or a generic of them (IReadOnlyList&lt;NoteView>), each the app hasn't declared written as a record, and one Levee has (Unit, SignInAs) never. --parent-by writes an operation at the parent's level (Level = ScopeLevel.Parent), its input naming the parent (IParentScopedOperation, an organization above its projects); a write there changes the parent's memberships and invitations alone (LEVEE124). --subscription writes a subscription instead (ISubscription&lt;TYPE>, --result its item), its handler watching, reading, then following, as the subscriptions guide shows.
+The contract, its handler and a catalog test, in the app's Contracts, Application and PipelineTest projects. --result names what it answers: a type (NoteView), a scalar's keyword (int, string?) or a generic of them (IReadOnlyList&lt;NoteView>), each the app hasn't declared written as a record, and one Levee has (Unit, SignInAs) never. --parent-by writes an operation at the parent's level (Level = ScopeLevel.Parent), its input naming the parent (IParentScopedOperation, an organization above its projects); a write there is a member's, of the parent's own rows (tables under EnableScopeParentWrites) and its memberships (LEVEE124). --subscription writes a subscription instead (ISubscription&lt;TYPE>, --result its item), its handler watching, reading, then following, as the subscriptions guide shows.
 
 ## generate adapter
 
@@ -138,7 +138,7 @@ The project's build (by default, the app's one Host) against the catalog.json be
 dotnet levee dev [NAME...] [--port NAME=PORT]... [--no-build] [--no-database | --reset-database] [--named-origins] [--real|--off|--record PROVIDER]... [--scenario PROVIDER=NAME]...
 ```
 
-Every Host and web of the app (each a project its solution lists; or those named, as Site or Acme.Billing.Site) under dotnet watch, after one build of the solution less its tests (each project whose own file sets a test's LeveeRole, unconditioned, and that MSBuild evaluates as one still, after what it imports, through .levee/dev-build.slnf, so a PipelineTest project so marked that LEVEE127 still holds to an outcome no test asserts keeps nothing from starting; one whose role is imported or conditioned, that an import after its file makes another role, or that MSBuild can't evaluate is built, and still does), a line per project as it's built, each watch started once the one before it has built (each builds what its project references first, so two started at once would build what they share together): each line prefixed with its project, each web's host running its own Vite on a port it picks, Ctrl+C stopping them all with everything they started.
+Every Host and web of the app (each a project its solution lists; or those named, as Site or Acme.Billing.Site) under dotnet watch, after one build of the solution less its tests (each project whose own file sets a test's LeveeRole, unconditioned, and that MSBuild evaluates as one still, after what it imports, under the configuration and platform the solution's build gives it (the solution's configuration being the one the environment's Configuration and Platform name, else MSBuild's default, mapped to the project's own by a .sln, read from a .slnx only where it maps nothing), through .levee/dev-build.slnf, so a PipelineTest project so marked that LEVEE127 still holds to an outcome no test asserts keeps nothing from starting; one whose role is imported or conditioned, that an import after its file makes another role, whose configuration can't be read (a .slnx project with a mapping of its own, or a platform but Any CPU), or that MSBuild can't evaluate is built, and still does), a line per project as it's built, each watch started once the one before it has built (each builds what its project references first, so two started at once would build what they share together): each line prefixed with its project, each web's host running its own Vite on a port it picks, Ctrl+C stopping them all with everything they started.
 
 Ports: each that listens (a web, or a Host on Microsoft.NET.Sdk.Web whose LeveeDevListens isn't false) does on its own port: --port's, else the URLs its launchSettings.json's applicationUrl names, https as given beside its http (`http://127.0.0.1:0`, as the scaffold writes it, names none), else the one it had last time (remembered in the app's .levee/dev-ports.json) while it's free, else a free one from 5100 up, said as it's chosen; a port named on purpose that's taken refuses the run, saying what holds it, and a remembered one moves, saying so; a Host that doesn't listen gets no port.
 
@@ -292,10 +292,10 @@ The app's login roles, made or held to what Levee's grants accept, and PUBLIC's 
 ## db isolate
 
 ```sh
-dotnet levee db isolate <table> <column> [--partition [--read-only] | --parent] [--schema S]
+dotnet levee db isolate <table> <column> [--partition [--read-only] | --parent [--members-write]] [--schema S]
 ```
 
-A table's row-level security policy: one scope's rows, with --partition every scope of one partition's (the key's part before its first ':'), with --read-only as well read by the partition and written by the platform alone, or with --parent a parent's rows, read by every partition under it and written by the platform alone.
+A table's row-level security policy: one scope's rows, with --partition every scope of one partition's (the key's part before its first ':'), with --read-only as well read by the partition and written by the platform alone, or with --parent a parent's rows, read by every partition under it and written by the platform alone, with --members-write as well by a member's write at the parent's level.
 
 ## db parents
 

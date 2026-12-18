@@ -716,6 +716,42 @@ public sealed class DevTests : IDisposable
         Assert.Equal(built ? ["P/P.csproj"] : [], json.RootElement.GetProperty("solution").GetProperty("projects").EnumerateArray().Select(p => p.GetString()!));
     }
 
+    [Fact]
+    public async Task A_solutions_test_projects_are_evaluated_a_bounded_number_at_a_time()
+    {
+        var tests = Enumerable.Range(1, 6).Select(i => $"T{i}/T{i}.csproj").ToList();
+        foreach (var project in tests)
+        {
+            Directory.CreateDirectory(Path.Combine(_dir, Path.GetDirectoryName(project)!));
+            File.WriteAllText(Path.Combine(_dir, project), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><LeveeRole>UnitTest</LeveeRole></PropertyGroup></Project>");
+        }
+        File.WriteAllText(Path.Combine(_dir, "Acme.slnx"), $"<Solution>{string.Concat(tests.Select(t => $"<Project Path=\"{t}\" />"))}</Solution>");
+        var entered = 0;
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<bool> Evaluate(string project, string solution, Dev.ProjectConfiguration configuration, CancellationToken ct)
+        {
+            Interlocked.Increment(ref entered);
+            await held.Task.WaitAsync(ct);
+            return true;
+        }
+
+        var filtering = Dev.BuildFilterAsync(_dir, Path.Combine(_dir, "Acme.slnx"), _ => null, Evaluate, 2, TestContext.Current.CancellationToken);
+
+        try
+        {
+            // Every evaluation is started before the filter's first await: those past the bound wait for a slot.
+            Assert.Equal(2, Volatile.Read(ref entered));
+        }
+        finally
+        {
+            held.SetResult();
+        }
+        var filter = await filtering;
+        Assert.Equal(tests.Count, entered);
+        using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(filter));
+        Assert.Empty(json.RootElement.GetProperty("solution").GetProperty("projects").EnumerateArray());
+    }
+
     [Theory]
     // The solution's build gives the project Release, where an import makes it the Tool: by the solution's own mapping, or by
     // the configuration the environment names. A .sln's lines are split at ";".

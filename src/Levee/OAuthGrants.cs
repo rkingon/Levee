@@ -760,11 +760,11 @@ internal static class OAuthGrantChecks
 
     public static readonly StartupCheck NoStore = new(Area,
         "{0} by each connection's OAuth grant, and no store of Levee's keeps grants between nodes here. Fix: compose the app's database "
-        + "with AddLeveePostgres<<YourDbContext>>() in every Host that sends to {1}.");
+        + "with AddLeveePostgres<YourDbContext>() in every Host that sends to {1}.");
 
     public static readonly StartupCheck NotDurable = new(Area,
         "{0} by each connection's OAuth grant, kept here in a store that a restart loses (one in memory, a test's), and a rotated refresh "
-        + "token lost is a grant lost. Fix: compose the app's database with AddLeveePostgres<<YourDbContext>>(); keep the in-memory store to tests.");
+        + "token lost is a grant lost. Fix: compose the app's database with AddLeveePostgres<YourDbContext>(); keep the in-memory store to tests.");
 }
 
 /// <summary>A Host whose providers authenticate by connections' grants has a ledger that keeps them between nodes, and across restarts.</summary>

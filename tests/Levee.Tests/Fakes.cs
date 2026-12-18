@@ -58,6 +58,9 @@ internal sealed class StoreRefusal(string code) : Exception(code)
 
 internal sealed class Store
 {
+    /// <summary>A member's role wherever a unit of work opens for one; none by default.</summary>
+    public string? Role { get; set; }
+
     public List<WorkScope> Begun { get; } = [];
     public List<AuditEntry> Audited { get; } = [];
     public List<uint> Expected { get; } = [];
@@ -104,10 +107,10 @@ internal sealed class Store
 
 internal sealed class FakeUnitOfWorkFactory(Store store) : IUnitOfWorkFactory
 {
-    public Error? Classify(Exception exception) => exception switch
+    public Error? Classify(Exception exception, ScopeLevel level = ScopeLevel.Partition) => exception switch
     {
         StoreRefusal r => Error.Forbidden(r.Code, "refused"),
-        CommitUnconfirmedException { InnerException: { } cause } => Classify(cause),
+        CommitUnconfirmedException { InnerException: { } cause } => Classify(cause, level),
         _ => null,
     };
 
@@ -124,6 +127,8 @@ internal sealed class FakeUnitOfWorkFactory(Store store) : IUnitOfWorkFactory
 
 internal sealed class FakeUnitOfWork(Store store, WorkScope scope, ITransactionWitness witness) : IUnitOfWork
 {
+    public string? MemberRole => store.Role;
+
     private readonly List<AuditEntry> _pending = [];
 
     public WorkScope Scope => scope;

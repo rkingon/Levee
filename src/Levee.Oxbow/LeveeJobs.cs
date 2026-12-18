@@ -150,6 +150,7 @@ public static partial class LeveeOxbowServiceCollectionExtensions
         oxbow.Services.AddScoped<OxbowJobs>();
         oxbow.Services.AddScoped<IJobs>(provider => provider.GetRequiredService<OxbowJobs>());
         oxbow.Services.AddScoped<IPlatformJobs>(provider => provider.GetRequiredService<OxbowJobs>());
+        oxbow.Services.AddScoped<JobsAdmin>();
         return oxbow;
     }
 }
@@ -300,6 +301,12 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
     {
         ArgumentNullException.ThrowIfNull(input);
         var context = Running(current, "A process is started");
+        // Refused as the caller's before what it starts is looked at: the call answers it, its write rolled back, whatever its
+        // handler makes of this or of any later mistake it catches. The same write starts it from the staff's own session.
+        if (Dispatcher.StaffConnected(context.Descriptor.Name, $"starts the process {typeof(TInput).Name}", context.Principal, context) is { } connected)
+        {
+            throw new OperationFailedException(connected);
+        }
         if (options?.Deadline is not null)
         {
             throw new InvalidOperationException(JobChecks.ProcessDeadline.Format(typeof(TInput).Name));
@@ -366,7 +373,7 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
             // A crash ends an attempt Levee didn't decide: the margin lets the next run decide the end, past the app's attempts.
             MaxAttempts = ending is null ? options?.MaxAttempts : ending.Attempts + JobEndings.Margin,
             Unique = options is { Unique: true } ? new UniqueOptions { ByArgs = true, ByState = LiveStates } : null,
-            Metadata = Traced(JobTarget.Of(context.Scope), out var traced),
+            Metadata = Traced(Named(JobTarget.Of(context.Scope), name, ending), out var traced),
         };
         // Sealed whenever jobs seal: its steps' results are sealed with its input, and any step may answer a secret.
         var trace = EnqueuedBy.Current();
@@ -380,6 +387,17 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
                 ending, DeliveryBound.Of(context.Principal), context.Scope.Holder), insert, ct);
         Enqueued(traced, inserting, "process", type: typeof(TInput).Name, result.UniqueSkippedAsDuplicate);
         return new Enqueued(result.Job.Id, result.UniqueSkippedAsDuplicate);
+    }
+
+    /// <summary>What staff are shown of a job its envelope may hide (sealed): what it runs, and the attempts its discard is decided after.</summary>
+    private static System.Text.Json.Nodes.JsonObject Named(System.Text.Json.Nodes.JsonObject metadata, string name, JobEnding? ending)
+    {
+        metadata[OxbowSql.JobName] = name;
+        if (ending is not null)
+        {
+            metadata[OxbowSql.EndingAttempts] = ending.Attempts;
+        }
+        return metadata;
     }
 
     /// <summary>
@@ -440,7 +458,14 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
 
     public Task<Result<Enqueued>> EnqueueAsync(IOperation operation, JobOptions? options, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(operation);
         var context = Running(current, "A job is enqueued");
+        // Refused as the caller's before what it enqueues is looked at, as a process's start is. A job of the platform's, sent as
+        // its declared sender (EnqueueAsAsync), isn't the connection's to hold.
+        if (Dispatcher.StaffConnected(dispatcher.Catalog.Find(operation.GetType())?.Name ?? operation.GetType().Name, "is enqueued", context.Principal, context) is { } connected)
+        {
+            return Task.FromResult<Result<Enqueued>>(connected);
+        }
         return EnqueueAsync(context, context.Principal, operation, options, ct);
     }
 
@@ -522,7 +547,7 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
             Unique = options is { Unique: true } ? new UniqueOptions { ByArgs = true, ByState = LiveStates } : null,
             // Where it was authorized, which for an operation scoped by its input (or the platform's, enqueued from a tenant's
             // write) isn't the scope of whoever enqueued it.
-            Metadata = Traced(JobTarget.Of(authorized.Value), out var traced),
+            Metadata = Traced(Named(JobTarget.Of(authorized.Value), descriptor.Name, ending), out var traced),
         };
         var trace = EnqueuedBy.Current();
         var inserting = traced is null ? 0 : DevCapture.Mark();

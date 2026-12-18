@@ -8,6 +8,8 @@
   <ItemGroup>
     <ProjectReference Include="../Levee/Levee.csproj" />
     <ProjectReference Include="../Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj" />
+    <!-- The contracts of the administration's operations it contributes, which a client or a web references alone. -->
+    <ProjectReference Include="../Levee.Admin.Contracts/Levee.Admin.Contracts.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />

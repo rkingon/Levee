@@ -67,7 +67,7 @@ internal static class DevWebhookReplay
         if (context.GetEndpoint()?.Metadata.GetMetadata<WebhookRoute>() is null)
         {
             await Answer(context, StatusCodes.Status404NotFound,
-                $"{request.Path} isn't a webhook route on this Host: nothing ran. Fix: name the route MapLeveeWebhook maps, its connection in it: /webhooks/<your-vendor>/<your-connection>.");
+                $"{request.Path} isn't a webhook route on this Host: nothing ran. Fix: name the route the Host maps for it (o.Webhook<TSource> in AddLeveeHost), its connection in it: /webhooks/<your-vendor>/<your-connection>.");
             return;
         }
         context.Items[typeof(DevReplayed)] = new DevReplayed(DevReplay.Parse(marked.ToString())!.Value.Fixture);

@@ -2,6 +2,8 @@
 [assembly: Levee.AccessWord("integration", "Read and touch the tenant's integration probes.")]
 [assembly: Levee.AccessWord("keys", "Issue the tenant's keys and hand its clients over.")]
 [assembly: Levee.AccessWord("member.read", "Read the tenant's members.")]
+[assembly: Levee.AccessWord("ops.read", "Look at the platform's operations probe.")]
+[assembly: Levee.AccessWord("ops.write", "Change the platform's operations probe.")]
 
 namespace Levee.IntegrationTests;
 
@@ -48,6 +50,8 @@ internal sealed class IdentityAccess : IAccessPolicy
             ("integration" or "signed-in" or "anywhere", OrgIntegration) => null,
             ("partition-names", SystemPrincipal { Subject: "levee.identity" }) => null,
             ("staff-admin", SystemPrincipal { Subject: "platform-admin" } or Backoffice) when request.Scope.Platform => null,
+            ("platform-credentials", StaffMember or StaffSignedIn or Backoffice) when request.Scope.Platform => null,
+            ("levee.credentials.read" or "levee.credentials.write", StaffMember or Backoffice or StaffConnection) when request.Scope.Platform => null,
             // As broad as a policy gets: the dispatcher still holds a guest to its own partition.
             ("guest", Visitor or JobPrincipal) => null,
             // A guest's notes, in its own partition alone, as the dispatcher holds it.
@@ -59,6 +63,10 @@ internal sealed class IdentityAccess : IAccessPolicy
             (_, Person) => null,
             // A member's own reach, which the dispatcher narrows to the partition and the words they consented to.
             (_, Connector or MappedConnector) => null,
+            // Staff's own work, whether they send it or a client they connected does, which Levee narrows to the words they selected.
+            ("ops.read" or "ops.write", StaffMember or StaffConnection) when request.Scope.Platform => null,
+            // Levee's own staff operations, as its staff gate granted them.
+            _ when request.ModuleGranted => null,
             _ => Error.Forbidden("access.denied", "No."),
         });
 
@@ -450,6 +458,8 @@ internal sealed class DecideSignInHandler : IOperationHandler<DecideSignIn, Sign
             ("members", _) => operation.Standing is { Count: > 0 } ? SignInAs.Person : SignInAs.Refused,
             ("web", _) => staff ? SignInAs.Refused : SignInAs.Person,
             ({ } client, _) when client.StartsWith("staff-cli", StringComparison.Ordinal) => staff ? SignInAs.Staff : SignInAs.Refused,
+            // A client someone connects: staff under the platform's grant connect as staff, everyone else as a member.
+            _ when operation.ThirdParty && operation.Granted => SignInAs.Staff,
             _ => staff ? SignInAs.Staff : SignInAs.Person,
         };
     }
@@ -498,6 +508,74 @@ public sealed record Connector(string Subject, string ScopeKey, string Client, I
 
 /// <summary>A delegate a Host's own mapping makes, unmarked: the start doesn't refuse a Host whose mapping it can't see.</summary>
 public sealed record MappedConnector(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;
+
+/// <summary>What staff look at, and who's looking: the client a connection acts through among it.</summary>
+[Operation("identity.ops_look", "ops.read", Platform = true)]
+public sealed record OpsLook : IOperation<OpsSeen>;
+
+public sealed record OpsSeen(string Kind, string Subject, SubjectKind Recorded, bool Staff);
+
+internal sealed class OpsLookHandler : IOperationHandler<OpsLook, OpsSeen>
+{
+    // Staff as a module's staff-only operation's gate judges them.
+    public Task<Result<OpsSeen>> HandleAsync(OpsLook operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<OpsSeen>>(new OpsSeen(context.Principal.GetType().Name, context.Principal.Subject, context.Principal.Kind, StaffCallers.Are(context.Principal)));
+}
+
+/// <summary>What staff watch: one thing said, then open until its credential ends it.</summary>
+[Operation("identity.ops_watch", "ops.read", Platform = true)]
+public sealed record OpsWatch : ISubscription<int>;
+
+internal sealed class OpsWatchHandler : ISubscriptionHandler<OpsWatch, int>
+{
+    public async IAsyncEnumerable<int> SubscribeAsync(OpsWatch subscription, SubscriptionContext context,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        yield return 1;
+        await Task.Delay(Timeout.Infinite, ct);
+    }
+}
+
+/// <summary>Staff's consents, asked from a client they connected: a connection manages none.</summary>
+[Operation("identity.ops_consents", "ops.read", Platform = true)]
+public sealed record OpsConsents : IOperation<int>;
+
+internal sealed class OpsConsentsHandler(IConsents consents) : IOperationHandler<OpsConsents, int>
+{
+    public async Task<Result<int>> HandleAsync(OpsConsents operation, OperationContext context, CancellationToken ct) => (await consents.MineAsync(ct)).Count;
+}
+
+/// <summary>What staff change, audited as whoever sent it.</summary>
+[Operation("identity.ops_change", "ops.write", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record OpsChange(string Note) : IOperation<Unit>;
+
+internal sealed class OpsChangeHandler : IOperationHandler<OpsChange, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(OpsChange operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+}
+
+/// <summary>What staff undo for good: each call approved by a person before it runs; one that fails leaves its approval for its retry.</summary>
+[Operation("identity.ops_forget", "ops.write", Summary = "Forgets a probe's line for good.", Platform = true, Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent, Destructive = true, Errors = ["probe.failed"])]
+public sealed record OpsForget(string Note, double Weight = 0) : IOperation<Unit>;
+
+internal sealed class OpsForgetHandler : IOperationHandler<OpsForget, Unit>
+{
+    /// <summary>Notes whose next call fails once, after its approval was spent.</summary>
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> FailingOnce = new();
+
+    public static readonly System.Collections.Concurrent.ConcurrentQueue<string> Ran = new();
+
+    public Task<Result<Unit>> HandleAsync(OpsForget operation, OperationContext context, CancellationToken ct)
+    {
+        if (FailingOnce.TryRemove(operation.Note, out _))
+        {
+            return Task.FromResult<Result<Unit>>(Error.Unavailable("probe.failed", "It failed this once."));
+        }
+        Ran.Enqueue(operation.Note);
+        return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
+}
 
 /// <summary>A tenant's write, audited as whoever sent it.</summary>
 [Operation("identity.touch", "integration", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]

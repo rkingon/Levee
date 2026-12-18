@@ -43,11 +43,6 @@ internal abstract class ModuleSchema
     /// policy can't be made where it is, and the same transaction makes them again.
     /// </summary>
     protected static string Isolated(string table, string isolation) => LeveeSchema.Reisolated(table) + "\n" + isolation;
-
-    /// <summary>Whether any of <paramref name="modules"/> declares a table or function for a drain's role: what its drains connect as.</summary>
-    internal static bool DrainsRead(IEnumerable<LeveeModule> modules, string schema) =>
-        modules.OfType<ISchemaModule>().Any(m => m.Schema.GrantedTables(schema).Any(t => t.Role == ModuleRole.Drain)
-            || m.Schema.Functions(schema).Any(f => f.Role == ModuleRole.Drain));
 }
 
 /// <summary>A function of a module's that <paramref name="Role"/> executes.</summary>

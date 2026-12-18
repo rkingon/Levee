@@ -11,6 +11,7 @@ internal sealed class AppConsentRefused : LeveePage<ConsentRefusedState>
         builder.AddMarkupContent(0, $"""
             <!DOCTYPE html><html lang="en"><head><title>Not connected</title></head><body><h1>Not connected</h1>
             <p id="refusal">{State.Refusal}</p><p id="retryable">{State.Retryable}</p>
-            <p><a id="back" href="{WebUtility.HtmlEncode(State.Back)}">Back</a></p><p><code id="trace">{WebUtility.HtmlEncode(State.TraceId)}</code></p></body></html>
+            <p><a id="back" href="{WebUtility.HtmlEncode(State.Back)}">Back</a></p><p><code id="trace">{WebUtility.HtmlEncode(State.TraceId)}</code></p>
+            <p><code id="reason">{WebUtility.HtmlEncode(State.Reason ?? "")}</code></p></body></html>
             """);
 }

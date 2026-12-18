@@ -10,8 +10,11 @@ namespace Levee.Invitations;
 /// </summary>
 internal sealed class InvitationsSchema : ModuleSchema
 {
-    /// <summary>The schema's version: 2 reads what's pending to a person through one function of a fixed shape.</summary>
-    public const int Version = 2;
+    /// <summary>
+    /// The schema's version: 2 reads what's pending to a person through one function of a fixed shape; 3 lists the parents with a
+    /// pending invitation to the platform's directory.
+    /// </summary>
+    public const int Version = 3;
 
     /// <summary>Invitations to each partition, by address.</summary>
     public const string Table = "levee_invitation";
@@ -46,7 +49,11 @@ internal sealed class InvitationsSchema : ModuleSchema
         $"{schema}.levee_parent_invitation_decline(uuid, text[])",
         $"{schema}.levee_invitation_standing(text[])",
         .. NamedParent(schema),
+        .. Directory(schema),
     ];
+
+    /// <summary>The functions the platform's directory lists the parents with a pending invitation through (version 3).</summary>
+    internal static string[] Directory(string schema) => LeveeSchema.InvitationDirectoryFunctions(schema);
 
     /// <summary>The functions the runtime role reaches a parent's invitations through, named by the platform (0.12.0).</summary>
     internal static string[] NamedParent(string schema) =>
@@ -472,6 +479,34 @@ internal sealed class InvitationsSchema : ModuleSchema
             revoke all on function {{schema}}.levee_parent_invitation_admin_invite(text, uuid, text, text, text, timestamptz) from public;
             revoke all on function {{schema}}.levee_parent_invitation_admin_revoke(text, uuid) from public;
             revoke all on function {{schema}}.levee_parent_invitation_admin_list(text) from public;
+            -- The parents a pending, unexpired invitation names, past p_after in key order, p_limit of them; and each named parent's
+            -- count of them: the platform's directory, beside core's (an organization invited its first owner has no member yet).
+            create or replace function {{schema}}.levee_parent_invitation_directory_keys(p_after text, p_limit integer) returns table (parent text)
+              language plpgsql stable security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                if not {{schema}}.levee_platform() then
+                  raise exception 'The parents are listed by the platform''s operation' using errcode = '42501';
+                end if;
+                return query select distinct i.parent from {{schema}}.{{ParentTable}} i
+                  where i.state = 'pending' and i.expires_at > now() and (p_after is null or i.parent > p_after)
+                  order by i.parent limit p_limit;
+              end $$;
+            create or replace function {{schema}}.levee_parent_invitation_directory(p_parents text[]) returns table (parent text, pending integer)
+              language plpgsql stable security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                if not {{schema}}.levee_platform() then
+                  raise exception 'The parents are listed by the platform''s operation' using errcode = '42501';
+                end if;
+                return query select k.parent, (select count(*)::integer from {{schema}}.{{ParentTable}} i
+                    where i.parent = k.parent and i.state = 'pending' and i.expires_at > now())
+                  from unnest(p_parents) k(parent);
+              end $$;
+            revoke all on function {{schema}}.levee_parent_invitation_directory_keys(text, integer) from public;
+            revoke all on function {{schema}}.levee_parent_invitation_directory(text[]) from public;
             """;
 
     /// <summary>

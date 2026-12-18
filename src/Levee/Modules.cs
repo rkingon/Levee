@@ -37,6 +37,9 @@ public abstract class LeveeModule
     /// <summary>Modules it can't work without: a composition without one is refused, and it follows each.</summary>
     internal virtual IReadOnlyList<string> Requires => [];
 
+    /// <summary>The logins its configuration names for a drain's role, which the owner grants as one (<see cref="LeveeOwnerPlan"/>).</summary>
+    internal virtual IEnumerable<string> DrainLogins(LeveeOptions options) => [];
+
     /// <summary>Its services, as the composition registers it once, after the app's options are configured.</summary>
     internal virtual void Register(IServiceCollection services, IConfiguration? configuration, LeveeOptions options)
     {
@@ -231,7 +234,94 @@ internal static class ModuleChecks
     public static readonly StartupCheck Cycle = new(Area,
         "Levee's modules {0} each follow another of them, so none can be installed first. Fix: reference every Levee package at the same release.");
 
+    public static readonly StartupCheck NoPlan = new(Area,
+        "The services hold no composition of the app's, so there's no owner's plan to read: the drains its Hosts declare are unknown. "
+        + "Fix: call the app's registration first, as a Host does, new ServiceCollection().Add<YourApp>(configuration, environment), then LeveeOwnerPlan.Of(services).");
+
     public static readonly StartupCheck OptionsUncomposed = new(Area,
         "{0} configures Levee's module {1}, which the app doesn't compose, so nothing would read it. "
         + "Fix: reference {2} from the project that declares the app's context, or take the call that configures it out of AddLeveeOperations.");
+}
+
+/// <summary>
+/// What a module's operation in the catalog is held to as the dispatcher is first resolved: its module composed (a test's own
+/// catalog parts included), and the handler the container resolves for it the module's own, registered as its package declares
+/// it handles it, whatever the Host registered after composing.
+/// </summary>
+internal static class ModuleOperations
+{
+    /// <summary>The registration the container resolves <paramref name="service"/> from: its last closed one, else its last open generic one.</summary>
+    private static ServiceDescriptor? Resolved(ComposedRegistrations? registrations, Type service) =>
+        registrations?.Services.LastOrDefault(d => d.ServiceType == service && !d.IsKeyedService)
+        ?? registrations?.Services.LastOrDefault(d => service.IsGenericType && d.ServiceType == service.GetGenericTypeDefinition() && !d.IsKeyedService);
+
+    public static IEnumerable<string> Problems(OperationCatalog catalog, ComposedModules? composed, ComposedRegistrations? registrations)
+    {
+        foreach (var operation in catalog.All.Where(o => o.Module is not null))
+        {
+            if (composed?.All.FirstOrDefault(m => m.Name == operation.Module) is not { } module)
+            {
+                yield return ModuleOperationChecks.Uncomposed.Format(operation.Name, operation.Module);
+                continue;
+            }
+            var assembly = module.GetType().Assembly;
+            var handler = (operation.Streams ? typeof(ISubscriptionHandler<,>) : typeof(IOperationHandler<,>)).MakeGenericType(operation.InputType, operation.ResultType);
+            // The one the dispatcher resolves: the last unkeyed registration, as GetRequiredService<T>() takes it; for a
+            // subscription, a resumable handler first, as the dispatcher prefers it.
+            var registered = (operation.ResumableHandler is { } resumable ? Resolved(registrations, resumable) : null) ?? Resolved(registrations, handler);
+            if (registered?.ImplementationType?.Assembly != assembly
+                || !assembly.GetCustomAttributes<LeveeHandlesAttribute>().Any(h => h.Operation == operation.InputType))
+            {
+                yield return ModuleOperationChecks.Unhandled.Format(operation.Name, assembly.GetName().Name);
+            }
+        }
+    }
+}
+
+/// <summary>The services the composition registered into, read once the container is built: every registration, the Host's after it included.</summary>
+internal sealed class ComposedRegistrations(IServiceCollection services)
+{
+    public IServiceCollection Services { get; } = services;
+}
+
+internal static class ModuleOperationChecks
+{
+    private const string Area = "Modules";
+
+    public static readonly StartupCheck Uncomposed = new(Area,
+        "{0} is an operation of Levee's module {1}, which the app doesn't compose, so nothing of the module's handles it. "
+        + "Fix: reference {1}'s package from the project that declares the app's context, every Levee package at the same release.");
+
+    public static readonly StartupCheck Unhandled = new(Area,
+        "{0} is an operation {1} contributes, and the handler the container resolves for it isn't that module's own (none, or one registered after it), "
+        + "so a call would run what the module never declared. Fix: take out the app's registration of a handler for {0}, and reference every Levee package at the same release.");
+}
+
+/// <summary>
+/// What the owner's deploy step grants for the modules an app composes, read from the very registration its Hosts compose with:
+/// each drain's role, by the login its declaration names (<c>d.Login</c>). A login merely present in the settings grants nothing.
+/// </summary>
+public sealed class LeveeOwnerPlan
+{
+    private LeveeOwnerPlan(IReadOnlyList<string> drainLogins) => DrainLogins = drainLogins;
+
+    internal static LeveeOwnerPlan None { get; } = new([]);
+
+    /// <summary>Each login a composed module's options name for a drain's role, once, in order.</summary>
+    public IReadOnlyList<string> DrainLogins { get; }
+
+    /// <summary>
+    /// The plan of the app's registration in <paramref name="services"/>: the Tool calls the Composition's registration on a
+    /// collection of its own (<c>new ServiceCollection().Add&lt;YourApp&gt;(configuration, environment)</c>), as a Host does, and
+    /// reads it here; nothing is built or started.
+    /// </summary>
+    public static LeveeOwnerPlan Of(IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        return services.Select(d => d.ImplementationInstance).OfType<LeveeOwnerPlan>().SingleOrDefault()
+            ?? throw new InvalidOperationException(ModuleChecks.NoPlan.Format());
+    }
+
+    internal static LeveeOwnerPlan Of(ComposedModules composed, LeveeOptions options) =>
+        new([.. composed.All.SelectMany(m => m.DrainLogins(options)).Where(l => !string.IsNullOrWhiteSpace(l)).Distinct(StringComparer.Ordinal)]);
 }

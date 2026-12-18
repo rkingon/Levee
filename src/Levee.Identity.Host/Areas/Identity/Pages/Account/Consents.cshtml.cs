@@ -19,18 +19,18 @@ internal sealed class ConsentsModel(UserManager<IdentityUser> users, ConsentList
     public async Task<IActionResult> OnGetAsync()
     {
         Response.Headers.XFrameOptions = "DENY";
-        if (await users.GetUserAsync(User) is not { } user)
+        if (await PresentedCookie.AccountAsync(HttpContext, users) is not { } user)
         {
             return Challenge();
         }
         Consents = await consents.OfAsync(user.Id, HttpContext.RequestAborted);
-        Names = await names.OfAsync(user.Id, Consents.Select(c => c.Scope), HttpContext.RequestAborted);
+        Names = await names.OfAsync(user.Id, Consents.Where(c => !c.Staff).Select(c => c.Scope), HttpContext.RequestAborted);
         return Page();
     }
 
     public async Task<IActionResult> OnPostRevokeAsync()
     {
-        if (await users.GetUserAsync(User) is not { } user)
+        if (await PresentedCookie.AccountAsync(HttpContext, users) is not { } user)
         {
             return Challenge();
         }
@@ -39,5 +39,5 @@ internal sealed class ConsentsModel(UserManager<IdentityUser> users, ConsentList
     }
 
     public object State() => new ConsentsState(
-        [.. Consents.Select(c => new ConsentForm(c, Names.GetValueOrDefault(c.Scope, c.Scope), AppPages.Form(HttpContext, Url.Page("Consents", "Revoke"), ("Id", c.Id.ToString()))))]);
+        [.. Consents.Select(c => new ConsentForm(c, c.Staff ? "as staff" : Names.GetValueOrDefault(c.Scope, c.Scope), AppPages.Form(HttpContext, Url.Page("Consents", "Revoke"), ("Id", c.Id.ToString()))))]);
 }

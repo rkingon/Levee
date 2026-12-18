@@ -17,9 +17,9 @@ namespace Levee.Identity;
 /// A third-party client acting for a member who consented to it: asked on the consent page, the member's choice of partition
 /// and the words they hold there, kept as a permanent authorization, and issued as a delegate's token for one resource.
 /// </summary>
-internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resources, Dispatcher dispatcher, IOpenIddictApplicationManager applications,
+internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResources resources, Dispatcher dispatcher, IOpenIddictApplicationManager applications,
     IOpenIddictAuthorizationManager authorizations, IOpenIddictTokenManager tokens, UserManager<IdentityUser> users, IAntiforgery antiforgery,
-    Microsoft.Extensions.Options.IOptions<IdentityOptions> identity)
+    Microsoft.Extensions.Options.IOptions<IdentityOptions> identity, LeveeIdentityOptions options, OperationCatalog catalog, TimeProvider time)
 {
     /// <summary>
     /// An authorization request of a third-party client, from a member signed in here (<paramref name="user"/>, by
@@ -32,7 +32,13 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
         {
             return IdentityEndpoints.Refused(Errors.InvalidTarget, "Name the one resource the token is for (resource), as its metadata gives it.");
         }
-        var asked = Words(request.GetScopes());
+        // What the resource offers staff alone is no member's to ask: a client asking every word its metadata lists asks the rest.
+        var listed = Words(request.GetScopes());
+        ImmutableArray<string> asked = [.. listed.Where(w => resource.Mark.Access.Contains(w, StringComparer.Ordinal) || !resource.Staff.Contains(w, StringComparer.Ordinal))];
+        if (asked.IsEmpty && !listed.IsEmpty)
+        {
+            return IdentityEndpoints.Refused(Errors.InvalidScope, $"Every word asked is one {resource.Mark.Name} offers staff alone.");
+        }
         var words = asked.IsEmpty ? [.. resource.Mark.Access] : asked;
         if (words.FirstOrDefault(w => !resource.Mark.Access.Contains(w, StringComparer.Ordinal)) is { } unknown)
         {
@@ -195,7 +201,16 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
             }
             return IdentityEndpoints.Refused(Errors.InvalidGrant, "The member who consented is no longer a member there.");
         }
-        var words = issued.GetClaims(LeveeClaims.Access);
+        // Never more than the member consented to, as the consent keeps it, whatever the token being redeemed carries.
+        if (await authorizations.FindByIdAsync(id, ct) is not { } consented)
+        {
+            return IdentityEndpoints.Refused(Errors.InvalidGrant, "The consent this token carries no longer holds.");
+        }
+        var words = Consented(issued.GetClaims(LeveeClaims.Access), await authorizations.GetScopesAsync(consented, ct));
+        if (words.IsEmpty)
+        {
+            return IdentityEndpoints.Refused(Errors.InvalidGrant, "The consent this token carries no longer holds.");
+        }
         var protocol = Asked(issued.GetScopes());
         // A refresh that names its scope is issued only what it names, as OpenIddict narrows the access token's scope to it; naming
         // none of the words leaves nothing to issue.
@@ -213,6 +228,10 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
         return Results.SignIn(await PrincipalAsync(user.Id, partition, clientId, resource, words, protocol, id, Proof.Of(issued, guest: false), authenticated),
             authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
+
+    /// <summary>The words a token being redeemed carries that its consent, as stored, granted: a word no consent named is never issued.</summary>
+    internal static ImmutableArray<string> Consented(ImmutableArray<string> carried, ImmutableArray<string> stored) =>
+        [.. carried.Where(word => stored.Contains(word, StringComparer.Ordinal))];
 
     /// <summary>
     /// A delegate's token's claims: the member, the partition, the client, the words; for the one resource. How the member's
@@ -261,8 +280,7 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
 
     // The authorization request as the client sent it, without the consent's own fields or a prompt the sign-in answered.
     private static Dictionary<string, string> Original(HttpContext http) =>
-        (http.Request.HasFormContentType ? http.Request.Form.AsEnumerable() : http.Request.Query.AsEnumerable())
-            .Where(p => !ThirdParty.Answers(http, p.Key) && p.Key != Parameters.Prompt)
+        ThirdParty.ClientParameters(http, proof: true).Where(p => p.Key != Parameters.Prompt)
             .ToDictionary(p => p.Key, p => p.Value.ToString(), StringComparer.Ordinal);
 
     // The access words a request names, the protocol's scopes beside them taken out.
@@ -271,8 +289,12 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
     // The OpenID Connect scopes a request names, which the client is granted as it asked; offline_access is every delegate's.
     private static ImmutableArray<string> Asked(ImmutableArray<string> scopes) => [.. scopes.Where(s => s is Scopes.OpenId or Scopes.Profile).Distinct(StringComparer.Ordinal)];
 
-    private static bool Same(IReadOnlyDictionary<string, string> kept, IReadOnlyDictionary<string, string> posted) =>
-        kept.Count == posted.Count && kept.All(p => posted.TryGetValue(p.Key, out var value) && value == p.Value);
+    // The client's request as it was kept, against the one posted back: what the provider added to it is read from the row alone.
+    private static bool Same(IReadOnlyDictionary<string, string> kept, IReadOnlyDictionary<string, string> posted)
+    {
+        var client = kept.Where(p => !ThirdParty.Added(p.Key)).ToList();
+        return client.Count == posted.Count && client.All(p => posted.TryGetValue(p.Key, out var value) && value == p.Value);
+    }
 
     private static string? Text(ImmutableDictionary<string, JsonElement> properties, string name) =>
         properties.TryGetValue(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;

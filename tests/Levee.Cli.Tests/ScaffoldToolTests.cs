@@ -73,7 +73,7 @@ public sealed class ScaffoldToolTests : IDisposable
         var (packages, version) = await LeveePackages.PackedAsync(_steps.Next("pack"), Ct);
         using (var said = new StringWriter())
         {
-            Assert.True(await global::Levee.Cli.Cli.RunAsync(["new", "Acme.Billing", "--api-access", "--package-source", packages, "--no-build"], said, said, _dir, ct: Ct) == 0,
+            Assert.True(await global::Levee.Cli.Cli.RunAsync(["new", "Acme.Billing", "--api-access", "--composition", "--package-source", packages, "--no-build"], said, said, _dir, ct: Ct) == 0,
                 said.ToString());
         }
         var app = Path.Combine(_dir, "Acme.Billing");
@@ -93,17 +93,13 @@ public sealed class ScaffoldToolTests : IDisposable
         // Product events drained to JSON Lines, as the drains' own role.
         await Edit(Path.Combine(src, "Acme.Billing.Adapters", "Acme.Billing.Adapters.csproj"), "<PackageReference Include=\"Levee.ApiAccess\" />",
             "<PackageReference Include=\"Levee.ApiAccess\" />\n    <PackageReference Include=\"Levee.Events\" />");
-        await Edit(Path.Combine(src, "Acme.Billing.Host", "Program.cs"), ".CredentialLeads(AcmeBillingCredentials.Leads));", """
+        // Declared where the app composes, its login named: the Tool calls the same registration and makes and grants the drain's role, unedited.
+        var composition = Path.Combine(src, "Acme.Billing.Composition", "AcmeBillingComposition.cs");
+        await Edit(composition, ".CredentialLeads(AcmeBillingCredentials.Leads));", """
             .CredentialLeads(AcmeBillingCredentials.Leads)
-                .Events(e => e.Drain("lines", EventsFrom.Now, _ => new JsonLinesEventDrain(Path.Combine(AppContext.BaseDirectory, "events")),
-                    d => d.DataSource = _ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "drain"))));
+                    .Events(e => e.Drain("lines", EventsFrom.Now, _ => new JsonLinesEventDrain(Path.Combine(AppContext.BaseDirectory, "events")), d => d.Login = "drain")));
             """);
-        // And its role made and granted by the Tool, as the app adds them where it composes a drain (the Host's start names them).
-        var toolProgram = Path.Combine(src, "Acme.Billing.Tool", "Program.cs");
-        Assert.DoesNotContain("DrainGrants", await File.ReadAllTextAsync(toolProgram, Ct), StringComparison.Ordinal);
-        await Edit(toolProgram, "(string Login, string Role)[] logins = [(\"app\", app), (\"jobs\", jobs)];",
-            "(string Login, string Role)[] logins = [(\"app\", app), (\"jobs\", jobs), (\"drain\", builder.Configuration[\"Postgres:Logins:drain:Username\"] ?? \"drain\")];");
-        await Edit(toolProgram, "{LeveeJobsSchema.Grants(app, jobs)}", "{LeveeJobsSchema.Grants(app, jobs)}\n        {LeveeSchema.DrainGrants(logins[2].Role)}");
+        await Edit(composition, "using Levee;\n", "using Levee;\nusing Levee.Events;\n");
 
         // A table of the app's, its migration written by the dotnet ef the scaffold pins, from its design-time factory and snapshot.
         Directory.CreateDirectory(Path.Combine(src, "Acme.Billing.Domain", "Notes"));
@@ -165,7 +161,7 @@ public sealed class ScaffoldToolTests : IDisposable
         var rebuild = await Processes.DotnetAsync(app, ["build", "Acme.Billing.slnx", "-c", Configuration, "-nologo", "-v:q", .. Child.NoBuildServers], _steps.Next("rebuild"), Ct, restored);
         Assert.True(rebuild.Code == 0, rebuild.Output);
         // The generated fixture, as it is, on the database its migrations make: the drains' role made and given to the Host
-        // with the module that reads it.
+        // as the Composition's registration declares the drain, read as the Tool reads it.
         var pipeline = await Processes.DotnetAsync(app, [Path.Combine(_dir, "Acme.Billing", "tests", "Acme.Billing.PipelineTests", "bin", Configuration, "net10.0", "Acme.Billing.PipelineTests.dll"),
             "-class", "Acme.Billing.PipelineTests.Health.PingTests"], _steps.Next("pipeline test"), Ct);
         Assert.True(pipeline.Code == 0, pipeline.Output);
@@ -203,6 +199,65 @@ public sealed class ScaffoldToolTests : IDisposable
         Assert.Contains("the app's runtime role", refused.Output, StringComparison.Ordinal);
         Assert.Equal(false, await ScalarAsync(owner, "select exists (select from pg_roles where rolname = 'jobs_next')"));
         await LogsInAsync(port, "app", AppPassword);
+    }
+
+    internal const int PlainTimeout = 30 * 60_000;
+
+    internal static Steps PlainPlan() => new(PlainTimeout, ("pack", TimeSpan.FromMinutes(4)), ("build", TimeSpan.FromMinutes(10)),
+        ("postgres", TimeSpan.FromMinutes(2)), ("tool", TimeSpan.FromMinutes(2)), ("tool in production", TimeSpan.FromMinutes(2)));
+
+    /// <summary>
+    /// The scaffold as <c>new --composition --tool</c> writes it, composing no module of Levee's: its Tool reads the owner's plan
+    /// of the registration (granting no drain), as <c>dotnet levee dev</c> runs it, in Development to an empty database
+    /// migrated, and in Production on to the connection, which verified TLS refuses on a server that offers none.
+    /// </summary>
+    [Fact(Timeout = PlainTimeout)]
+    public async Task A_scaffold_that_composes_no_module_runs_its_Tool_in_Development_and_Production()
+    {
+        if (ScaffoldDevTests.Docker() is { } why)
+        {
+            Assert.Skip($"The database is Postgres in Docker: {why}.");
+        }
+        var steps = PlainPlan();
+        var (packages, version) = await LeveePackages.PackedAsync(steps.Next("pack"), Ct);
+        using (var said = new StringWriter())
+        {
+            Assert.True(await global::Levee.Cli.Cli.RunAsync(["new", "Acme.Plain", "--composition", "--tool", "--package-source", packages, "--no-build"], said, said, _dir, ct: Ct) == 0,
+                said.ToString());
+        }
+        var app = Path.Combine(_dir, "Acme.Plain");
+        var scaffolded = global::Levee.Cli.Cli.Version;
+        await Edit(Path.Combine(app, "Directory.Packages.props"), $"Version=\"{scaffolded}\"", $"Version=\"{version}\"");
+        var machine = Environment.GetEnvironmentVariable("NUGET_PACKAGES") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
+        await Edit(Path.Combine(app, "nuget.config"), "<packageSources>", $"""
+            <fallbackPackageFolders><add key="machine" value="{machine}" /></fallbackPackageFolders>
+              <packageSources>
+            """);
+        var toolProject = Path.Combine(app, "src", "Acme.Plain.Tool");
+        var build = await Processes.DotnetAsync(app, ["build", "Acme.Plain.slnx", "-c", Configuration, "-nologo", "-v:q", .. Child.NoBuildServers],
+            steps.Next("build"), Ct, new Dictionary<string, string> { ["NUGET_PACKAGES"] = Path.Combine(_dir, "restored") });
+        Assert.True(build.Code == 0, build.Output);
+
+        var started = await Processes.RunAsync(new ProcessStartInfo("docker", ["run", "--detach", "--name", _container, "--env", $"POSTGRES_PASSWORD={Owner}",
+            "--publish", "127.0.0.1::5432", "postgres:17-alpine"]), steps.Next("postgres"), Ct);
+        Assert.True(started.Code == 0, started.Output);
+        var port = await PortAsync();
+        var owner = new NpgsqlConnectionStringBuilder { Host = "127.0.0.1", Port = port, Database = "postgres", Username = "postgres", Password = Owner, Pooling = false }.ConnectionString;
+        await ReadyAsync(owner);
+
+        var tool = Path.Combine(toolProject, "bin", Configuration, "net10.0", "Acme.Plain.Tool.dll");
+        var development = await RunAsync(tool, Logins(port, owner: true, AppPassword), steps.Next("tool"));
+        Assert.True(development.Code == 0, development.Output);
+        Assert.Contains("Migrated.", development.Output, StringComparison.Ordinal);
+
+        var settings = Logins(port, owner: true, AppPassword);
+        settings["DOTNET_ENVIRONMENT"] = "Production";
+        settings["ASPNETCORE_ENVIRONMENT"] = "Production";
+        settings.Remove("Postgres__SslMode");
+        var production = await RunAsync(tool, settings, steps.Next("tool in production"));
+        Assert.NotEqual(0, production.Code);
+        Assert.DoesNotContain("no owner's plan", production.Output, StringComparison.Ordinal);
+        Assert.Contains("SSL", production.Output, StringComparison.Ordinal);
     }
 
     /// <summary>The settings a deployment gives the Tool (with the owner's login) or the Host (without), each login's password its own.</summary>

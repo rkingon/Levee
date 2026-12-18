@@ -105,6 +105,7 @@ public sealed class StepsTests
         _ = ScaffoldDevTests.Plan();
         _ = ScaffoldDevTests.MigrationPlan();
         _ = ScaffoldToolTests.Plan();
+        _ = ScaffoldToolTests.PlainPlan();
     }
 
     [Fact]

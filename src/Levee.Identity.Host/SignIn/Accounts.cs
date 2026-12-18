@@ -346,7 +346,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// </summary>
     private async Task<string?> CurrentAsync(HttpContext http, IdentityUser user, CancellationToken ct)
     {
-        if (PresentedCookie.Of(http) is not { } cookie || users.GetUserId(cookie) != user.Id
+        if (await PresentedCookie.ReadAsync(http) is not { Principal: var cookie } || users.GetUserId(cookie) != user.Id
             || cookie.FindFirst(signIn.Options.ClaimsIdentity.SecurityStampClaimType)?.Value is not { Length: > 0 } carried)
         {
             return null;
@@ -368,8 +368,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// </summary>
     private async Task KeepSignInAsync(HttpContext http, IdentityUser user, string carried, CancellationToken ct)
     {
-        if (user.SecurityStamp == carried || PresentedCookie.Of(http) is not { } presented
-            || (await http.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Properties is not { } properties
+        if (user.SecurityStamp == carried || await PresentedCookie.ReadAsync(http) is not { Principal: var presented, Properties: var properties }
             || !properties.Items.TryGetValue(SignInId, out var session) || session is not { Length: > 0 } || await ends.EndedAsync(session, ct))
         {
             return;
@@ -484,13 +483,16 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
 }
 
 /// <summary>
-/// A person's cookie as the request presented it, kept before its stamp check replaces its principal: the stamp a change of
-/// the account made by this request is held to, and the claims its cookie written again keeps.
+/// The browser's sign-in as its protected cookie presented it: the principal the cookie handler read, kept before Identity's stamp
+/// check or the app's claims transformation can replace it, with that same ticket's properties. Every provider action that
+/// issues authority, answers a consent, or reads or changes an account takes the account from here, never from the request's
+/// user, which the app's transformation may have made anyone's.
 /// </summary>
-internal static class PresentedCookie
+internal sealed record PresentedCookie(ClaimsPrincipal Principal, AuthenticationProperties Properties, AuthenticateResult Result)
 {
     private static readonly object Key = new();
 
+    /// <summary>Kept by the cookie's own validation, first, before anything of Identity's or the app's runs on it.</summary>
     public static void Keep(HttpContext http, ClaimsPrincipal? principal)
     {
         if (principal is not null)
@@ -500,5 +502,16 @@ internal static class PresentedCookie
         }
     }
 
-    public static ClaimsPrincipal? Of(HttpContext http) => http.Items.TryGetValue(Key, out var kept) ? kept as ClaimsPrincipal : null;
+    /// <summary>The request's cookie sign-in, as it was presented; null where none succeeded.</summary>
+    public static async Task<PresentedCookie?> ReadAsync(HttpContext http)
+    {
+        var cookie = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
+        return cookie is { Succeeded: true, Properties: { } properties } && Of(http) is { } presented ? new(presented, properties, cookie) : null;
+    }
+
+    /// <summary>The account the request's cookie names, as it presented it; null where none is signed in.</summary>
+    public static async Task<IdentityUser?> AccountAsync(HttpContext http, UserManager<IdentityUser> users) =>
+        await ReadAsync(http) is { } cookie ? await users.GetUserAsync(cookie.Principal) : null;
+
+    private static ClaimsPrincipal? Of(HttpContext http) => http.Items.TryGetValue(Key, out var kept) ? kept as ClaimsPrincipal : null;
 }

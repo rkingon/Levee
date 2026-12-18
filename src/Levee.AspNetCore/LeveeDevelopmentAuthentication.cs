@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -9,7 +10,7 @@ using Microsoft.Extensions.Options;
 namespace Levee.AspNetCore;
 
 [Brief("Signing in while developing (a web, curl, an MCP client, a test over HTTP)",
-    Shape = "Each web: AddAuthentication().AddLeveeDevelopmentSignIn(new DevelopmentSignInField(\"sub\", \"Subject\")), app.MapLeveeDevelopmentSignIn() at /sign-in and /sign-out (o.Paths moves them), its page o.Pages.DevelopmentSignIn<<YourDevelopmentSignInPage>>() (@inherits LeveePage<DevelopmentSignInState>); the Host: AddAuthentication().AddLeveeDevelopment(), one MapLeveeOperations delegate for Development and production. Development only. Never beside Levee.Identity, which takes its own tokens alone: there a command line signs a person in as a device does (LeveeDeviceSignIn).",
+    Shape = "Each web: AddAuthentication().AddLeveeDevelopmentSignIn(new DevelopmentSignInField(\"sub\", \"Subject\")), app.MapLeveeDevelopmentSignIn() at /sign-in and /sign-out (o.Paths moves them), its page o.Pages.DevelopmentSignIn<YourDevelopmentSignInPage>() (@inherits LeveePage<DevelopmentSignInState>); the Host: AddAuthentication().AddLeveeDevelopment(), one MapLeveeOperations delegate for Development and production. Development only. Never beside Levee.Identity, which takes its own tokens alone: there a command line signs a person in as a device does (LeveeDeviceSignIn).",
     Index = "`AddLeveeDevelopment()` on the Host, `AddLeveeDevelopmentSignIn(fields)` on a web, Development only",
     Doc = "docs/web.md#Signing in")]
 public static class LeveeDevelopmentAuthentication
@@ -30,6 +31,9 @@ public static class LeveeDevelopmentAuthentication
     {
         ArgumentNullException.ThrowIfNull(authentication);
         authentication.Services.AddHostedService<OnlyInDevelopment>();
+        // MCP, which has no HTTP of its own, maps the request's caller as /ops does.
+        authentication.Services.AddHttpContextAccessor();
+        authentication.Services.TryAddScoped<IRequestCredential, HttpRequestCredential>();
         authentication.Services.PostConfigure<AuthenticationOptions>(o => o.DefaultScheme ??= Scheme);
         return authentication.AddScheme<AuthenticationSchemeOptions, DevelopmentHandler>(Scheme, null);
     }
@@ -50,7 +54,17 @@ public static class LeveeDevelopmentAuthentication
             }
             // The first value is who signed in, as the sign-in's form asks it first.
             var user = new ClaimsPrincipal(new ClaimsIdentity(values.Select(v => new Claim(v.Key, v.Value)), Scheme.Name, values[0].Key, "role"));
-            return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(user, Scheme.Name)));
+            var token = authorization["Bearer ".Length..];
+            var properties = new AuthenticationProperties();
+            properties.StoreTokens([new AuthenticationToken { Name = "access_token", Value = token }]);
+            // Development's staff, as 0.17's mapping read staff of these claims and the identity provider's validation keeps a
+            // staff token's: the mapping makes staff of this alone, kept by the token the result carries.
+            if (StaffClaims.Of(user) is { } staff)
+            {
+                CredentialMappings.Add(Context, token, new(Scheme.Name, Caller.Staff, staff.Subject, staff.Session, null,
+                    System.Collections.Frozen.FrozenSet<string>.Empty, null));
+            }
+            return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(user, properties, Scheme.Name)));
         }
     }
 

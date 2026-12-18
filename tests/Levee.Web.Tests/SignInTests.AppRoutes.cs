@@ -286,7 +286,7 @@ public sealed partial class SignInTests
 
         Assert.StartsWith($"MapLeveeSignIn answers with the {page} page, which the web doesn't name", refused.Message, StringComparison.Ordinal);
         Assert.Contains($"@inherits LeveePage<{state}>", refused.Message, StringComparison.Ordinal);
-        Assert.Contains($"builder.Services.AddLeveeWeb(o => o.Pages.{page}<<Your{page}Page>>())", refused.Message, StringComparison.Ordinal);
+        Assert.Contains($"builder.Services.AddLeveeWeb(o => o.Pages.{page}<Your{page}Page>())", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]

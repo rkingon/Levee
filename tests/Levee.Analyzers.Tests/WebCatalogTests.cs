@@ -285,7 +285,7 @@ public sealed class WebCatalogTests
 
         var refused = Assert.Single(web.Errors);
         Assert.Equal("LEVEE103", refused.Id);
-        Assert.Contains("App.Sso.Contracts.ListOthers (App.Sso.Contracts)", refused.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Contains("App.Sso.Contracts.ListOthers in App.Sso.Contracts", refused.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     /// <summary>The referenced Contracts as the build left them, beside the web; Levee's own from the test's.</summary>

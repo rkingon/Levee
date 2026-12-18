@@ -25,9 +25,10 @@ by hand, and a project created later had none of them. The roles, the roles and 
 address were already Levee's, held by the database; the organization was the one scope they didn't reach.
 
 How it keeps [a scope at the parent level](a-scope-at-the-parent-level.md)'s reasons:
-- **The records a scope keys.** A write at an organization's level changes its memberships and invitations and nothing
-  else: it saves, signals, sends, enqueues (Levee's own invitation delivery aside) and starts nothing, and the database lets
-  it write no row of the app's. Its audit is no one's scope, the organization named in a column of its own from the pin;
+- **The records a scope keys.** A write at an organization's level changed its memberships and invitations and nothing
+  else; since 0.18.0 a member's writes the organization's own rows too, on a table opened to them
+  ([a scope at the parent level](a-scope-at-the-parent-level.md)), and still signals, sends, enqueues (Levee's own
+  invitation delivery aside) and starts nothing. Its audit is no one's scope, the organization named in a column of its own from the pin;
   its idempotency key's request hash carries the organization. No key a partition's records are kept under is reserved for
   an organization, so none inherits another's.
 - **Authority.** The organization is the input's, held by the database to the caller's own membership there, never a

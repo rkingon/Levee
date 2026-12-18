@@ -1,0 +1,18 @@
+@* begin-snippet: web-consent-form-page *@
+@* The page whose form begins a member's Drive consent, in the web's layout. A browser that came from another site without
+   its antiforgery cookie is offered one same-site step first: links alone, so the layout is Plain, its forms left out. *@
+@inherits LeveePage<ConsentFormState>
+<Shell Plain="@(State.Connect is null)">
+    <main class="mx-auto flex max-w-md flex-col gap-4 p-4">
+        <h1 class="font-heading text-2xl font-semibold">Connect Acme Drive</h1>
+        @if (State.Connect is { } connect)
+        {
+            <PostForm To="connect"><button class="rounded-control border border-input px-3 py-1">Connect</button></PostForm>
+        }
+        else
+        {
+            <p><a href="@State.Continue" data-no-prefetch class="underline">Continue</a></p>
+        }
+    </main>
+</Shell>
+@* end-snippet *@

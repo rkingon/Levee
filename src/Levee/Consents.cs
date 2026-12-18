@@ -6,7 +6,7 @@ namespace Levee;
 /// consent's tokens are refused at once, its refresh tokens with them.
 /// </summary>
 [Brief("Third-party apps (an MCP connector) acting for a member, with their consent",
-    Shape = "o.ThirdPartyClients() on AddLeveeIdentity; MapMcp(...).LeveeResource(\"<YourName>\", \"<your.access>\"); [SignedIn(Caller.Delegate)] record (string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal; IConsents.MineAsync(), RevokeAsync(id).",
+    Shape = HostComposition.Head + "o.ThirdPartyClients())); MapMcp(...).LeveeResource(\"<YourName>\", \"<your.access>\"); [SignedIn(Caller.Delegate)] record (string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal; IConsents.MineAsync(), RevokeAsync(id).",
     Index = "`o.ThirdPartyClients()`, `.LeveeResource(...)`, `IConsents`",
     Doc = "docs/sign-in.md#Third-party clients")]
 public interface IConsents
@@ -25,16 +25,28 @@ public interface IConsents
 /// <param name="Id">The consent's id, which revokes it.</param>
 /// <param name="Client">The client's id: its metadata document's URL, or the one registration issued it.</param>
 /// <param name="ClientName">The name the client gave itself.</param>
-/// <param name="Scope">The partition it acts in.</param>
+/// <param name="Scope">The partition it acts in; empty for a staff connection.</param>
 /// <param name="Resource">The resource its tokens are for.</param>
 /// <param name="Access">The access words consented to.</param>
 /// <param name="GrantedAt">When the person consented.</param>
-public sealed record Consent(Guid Id, string Client, string ClientName, string Scope, string Resource, IReadOnlyList<string> Access, DateTimeOffset GrantedAt);
+public sealed record Consent(Guid Id, string Client, string ClientName, string Scope, string Resource, IReadOnlyList<string> Access, DateTimeOffset GrantedAt)
+{
+    /// <summary>A connection the person made as the platform's staff, in no partition (<see cref="Scope"/> is empty), under their staff grant.</summary>
+    public bool Staff { get; init; }
+}
 
 /// <summary>Consents where the process doesn't serve sign-in's third-party clients: every call refused with where they're served.</summary>
 internal sealed class UnservedConsents(CurrentOperation current) : IConsents
 {
-    private InvalidOperationException Refused(string what) => new(ConsentChecks.Unserved.Format(current.Context?.Descriptor.Name ?? "An operation", what));
+    // A credential's call is refused as where consents are served, before the process is told it serves none.
+    private InvalidOperationException Refused(string what)
+    {
+        if (current.Context is { } context)
+        {
+            ConsentChecks.Person(context, what);
+        }
+        return new(ConsentChecks.Unserved.Format(current.Context?.Descriptor.Name ?? "An operation", what));
+    }
 
     public Task<IReadOnlyList<Consent>> MineAsync(CancellationToken ct) => throw Refused("list its consents");
 
@@ -48,7 +60,7 @@ internal static class ConsentChecks
     public static readonly RunTimeCheck Unserved = new(Area,
         "{0} asked IConsents to {1} in a process that doesn't serve third-party clients: a person's consents are the identity provider's, "
         + "read where the Host activates Levee.Identity's Host side. Fix: serve the operation from the Host that calls "
-        + "AddLeveeIdentity(configuration, environment, o => o.ThirdPartyClients(...)), referencing Levee.Identity.Host, never from a worker.");
+        + HostComposition.SignInWith("o.ThirdPartyClients()") + ", referencing Levee.Identity.Host, never from a worker.");
 
     public static readonly RunTimeCheck OutsideHandler = new(Area,
         "IConsents was asked to {0} outside an operation's handler, where no caller is known. "
@@ -72,12 +84,8 @@ internal static class ConsentChecks
     /// <summary>The handler's caller, a person's own, in no scope; refused otherwise.</summary>
     public static OperationContext Caller(OperationContext? running, string what, bool write)
     {
-        var context = running ?? throw new InvalidOperationException(ConsentChecks.OutsideHandler.Format(what));
+        var context = Person(running ?? throw new InvalidOperationException(ConsentChecks.OutsideHandler.Format(what)), what);
         var name = context.Descriptor.Name;
-        if (context.Principal is not IMemberPrincipal || CredentialLimits.Of(context.Principal) is not null)
-        {
-            throw new InvalidOperationException(ConsentChecks.NotAPerson.Format(name, what, context.Principal.GetType().Name));
-        }
         if (!context.Scope.Unscoped || context.Scope.Key is not null)
         {
             throw new InvalidOperationException(ConsentChecks.Scoped.Format(name, what));
@@ -89,6 +97,19 @@ internal static class ConsentChecks
         if (write && !context.DeclaresWrite)
         {
             throw new InvalidOperationException(ConsentChecks.FromRead.Format(name));
+        }
+        return context;
+    }
+
+    /// <summary>The handler's caller, a person signed in; a delegate's, a key's or a client's call refused whole.</summary>
+    public static OperationContext Person(OperationContext context, string what)
+    {
+        // The caller's, not the app's mistake: the same operation lists a person's own. Refused for the whole call, whatever its
+        // handler makes of the exception.
+        if (context.Principal is not IMemberPrincipal || CredentialLimits.Of(context.Principal) is not null)
+        {
+            throw new OperationFailedException(context.Refuse(Error.Forbidden(LeveeErrors.AccessNotGranted,
+                ConsentChecks.NotAPerson.Format(context.Descriptor.Name, what, context.Principal.GetType().Name))));
         }
         return context;
     }

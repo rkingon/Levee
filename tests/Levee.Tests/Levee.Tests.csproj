@@ -15,6 +15,8 @@
     <ProjectReference Include="../../src/Levee.Web/Levee.Web.csproj" />
     <!-- What only Levee.Plans holds, declared where no root composes it (PlanCompositionTests). -->
     <ProjectReference Include="../Fixtures/Levee.Fixtures.Plans/Levee.Fixtures.Plans.csproj" />
+    <!-- A module's contracts referenced without its module (ModuleOperationsTests): a root that serves none of it. -->
+    <ProjectReference Include="../Fixtures/Levee.Fixtures.Tally.Contracts/Levee.Fixtures.Tally.Contracts.csproj" />
     <Compile Include="../../src/Shared/OAuthGrantLedgers.cs" Link="OAuthGrantLedgers.cs" />
     <!-- The load tests' measuring, which needs no database: its arguments, percentiles and tables (LoadMeasureTests). -->
     <Compile Include="../../benchmarks/Levee.LoadTests/Measure/*.cs" LinkBase="LoadTests" />
@@ -35,6 +37,7 @@
     <None Include="../Fixtures/Dev/*.json" LinkBase="Dev" CopyToOutputDirectory="PreserveNewest" />
     <!-- A test web's sign-in paths and pages, as an app names them. -->
     <Compile Include="../Fixtures/AppSignIn.cs" Link="AppSignIn.cs" />
+    <Compile Include="../Fixtures/AppConsentForm.cs" Link="AppConsentForm.cs" />
     <Using Include="Levee.Fixtures" />
   </ItemGroup>
 </Project>

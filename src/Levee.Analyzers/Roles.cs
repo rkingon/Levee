@@ -210,6 +210,9 @@ internal static class Known
 
     public const string Operation = "Levee.IOperation";
     public const string OperationAttribute = "Levee.OperationAttribute";
+
+    /// <summary>On a first-party contract: the module of Levee's own contributing it. Internal to Levee, so an app can't write it.</summary>
+    public const string ModuleOperationAttribute = "Levee.LeveeModuleOperationAttribute";
     public const string RoleAttribute = "Levee.LeveeRoleAttribute";
     public const string RegistrationAttribute = "Levee.LeveeRegistrationAttribute";
     public const string AdaptsAttribute = "Levee.LeveeAdaptsAttribute";

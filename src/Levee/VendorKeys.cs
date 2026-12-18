@@ -22,5 +22,5 @@ internal static class VendorKeyChecks
 {
     public static readonly RunTimeCheck NoKeyring = new("Vendor calls",
         "{0} {1} is keyed, and its key is made under the installation's secret, which nothing registered here reads, so it isn't sent. "
-        + "Fix: compose the app with its store, AddLeveePostgres<<YourDbContext>>(...); in a test of an adapter alone, register its wire, services.AddLeveeVendorWire(\"{0}\").");
+        + "Fix: compose the app with its store, AddLeveePostgres<YourDbContext>(...); in a test of an adapter alone, register its wire, services.AddLeveeVendorWire(\"{0}\").");
 }

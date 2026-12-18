@@ -117,6 +117,10 @@ internal sealed class AcmeMailApi(ProviderClient<AcmeMailApi> acme)
 
 internal sealed record AcmeMessage(string Account, string Subject, string Text, string? To);
 
+// Acme Mail's key, its alone: Development captures every message, so a Host there starts without it.
+[Settings("AcmeMail", KeyOf = typeof(AcmeMailApi), Adapter = typeof(AcmeMailer))]
+internal sealed partial record AcmeMailKey([property: Secret] string Key);
+
 [Adapter("acme")]
 internal sealed class AcmeMailer(AcmeMailApi acme) : IMailer
 {
@@ -161,17 +165,34 @@ refused before anything is claimed, recorded or sent, never passed to the vendor
 call's trace: `captured` (answered in Development without the vendor: a stand-in's answer, a drop, a delivery, which
 lands in the inbox), `replayed` (answered from a recording, below), `passedThrough` to the vendor, or `refused`.
 
-A provider's settings are checked as the Host starts whatever answers its sends, so one whose every action is captured
-still needs its key: without the vendor's account, set a value of your own in user secrets
-(`dotnet user-secrets set AcmeMail:Key <your-dev-value> --project <YourHost>`), never in a committed file. Levee can't yet prove a key is
-used by that provider's sends alone ([its decision](decisions/a-captured-providers-key-in-development.md)).
+Its key is the provider's alone (`KeyOf`, in the record above), sent by its registration on each send that reaches the
+vendor:
+
+<!-- snippet: mail-key -->
+```csharp
+// Its key on each send that reaches Acme Mail, none in Development, which captures every one.
+services.AddLeveeProvider<AcmeMailApi>(http => http.BaseAddress = new Uri(configuration["AcmeMail:Url"] ?? "https://mail.acme.example/"),
+        options => configuration.GetSection("AcmeMail:Calls").Bind(options))
+    .AddLeveeKey(ProviderKey.Bearer<AcmeMailKey>(key => key.Key));
+```
+<!-- end-snippet -->
+
+So a Host whose every send of the provider Development captures starts without the key: nothing asks for it, nothing reads
+it, and the provider's transport refuses every send, so nothing of it leaves. A developer without the vendor's account sets
+nothing. Where a send may reach the vendor (`--real`, `--record`, any environment but Development) the key is asked for as
+the Host starts. A key kept in a record of the app's other settings, or read by a handler, is still asked for: Levee can't
+say it goes to that provider alone, and the start's message shows the record to move it into
+([its decision](decisions/a-captured-providers-key-in-development.md)). A webhook's signing secret is never the
+provider's key, and is always asked for: a value Levee stood in would verify a forged delivery.
 
 **Held:** `[Delivers]` on a method that isn't one of its provider's actions doesn't build
 ([LEVEE209](rules.md#levee209-a-delivery-is-a-provider-action)), nor a capture naming an action not marked `[Delivers]`
 ([LEVEE208](rules.md#levee208-a-deliverys-capture-names-a-delivery)), which a Host also refuses as it registers; in
 Development a delivery with no capture, sent through an SDK, or whose capture can't read its body is refused before
-anything is claimed, recorded or sent. **You decide:** which actions deliver and on which channel, what the inbox shows
-of each and the answer it's given, and `CodeBearing` on a code the app sends outside Levee's own operations.
+anything is claimed, recorded or sent; a provider's key taken by anything but its registration doesn't build
+([LEVEE270](rules.md#levee270-a-providers-key-is-read-by-its-registration-alone)). **You decide:** which actions deliver
+and on which channel, what the inbox shows of each and the answer it's given, and `CodeBearing` on a code the app sends
+outside Levee's own operations.
 
 ## A vendor's webhook, replayed
 
@@ -187,7 +208,7 @@ first it accepts; the connection's keys never leave the Host. A vendor that sign
 of its own, says so: replay a delivery the vendor signed, with `--header` for each header it signed. `--host` names the
 Host where dev runs more than one that listens. The collector reaches only a Host dev listed, on this machine, after it
 proves it holds the credential dev handed it, and the route takes a replay only from it; the webhook must be mapped on the app
-(`app.MapLeveeWebhook<...>`), not only in a route group.
+(`o.Webhook<TSource>(pattern)` in its `AddLeveeHost`), not only in a route group.
 
 ## Diagram
 
@@ -237,10 +258,10 @@ answer never comes may have been taken, and isn't sent again.
 
 ## Sign in
 
-Under `dotnet levee dev`, a Host that signs people in (`AddLeveeIdentity`, its external logins declared) stands Levee's
+Under `dotnet levee dev`, a Host that signs people in (`o.Identity(...)` in its `AddLeveeHost`, its external logins declared) stands Levee's
 dev provider in for every external scheme: those added at start (`.AddGoogle()`, `.AddMicrosoftAccount()`,
 `.AddOpenIdConnect(...)`, any OAuth 2.0 handler) and every one the app supplies (a tenant's single sign-on). "Sign in with
-Google" goes to a page of the Host's own, `/dev/sign-in` unless `AddLeveeIdentity`'s `o.Paths.DevSignIn` moves it (mapped
+Google" goes to a page of the Host's own, `/dev/sign-in` unless the Identity options' `Paths.DevSignIn` moves it (mapped
 under dev alone, and refused as it maps where a route of the provider's answers one segment beneath it, as the page does), where you type who signs in (an email, a subject, a name,
 claims such as `hd=acme.com`) or pick one you used lately, and comes back through Google's own handler and its real
 callback, so everything after runs as it would: provisioning, `EmailVouchedBy`, `RoutesAddresses`, a tenant's routing and
@@ -409,7 +430,7 @@ origin, in the browser the challenge began in. A scheme it can't stand in for (n
 refuses the start, rather than being guessed at. A scheme is stood in by a post-configuration of its options, so
 whatever options factory the app registers builds them as it would; one whose options a scheme's handler is handed
 don't reach the dev provider alone (a factory or monitor that skips the post-configuration, or a post-configuration of
-the app's after `AddLeveeIdentity` that points them back) refuses the start.
+the app's after `AddLeveeHost` that points them back) refuses the start.
 
 ## Your choice
 

@@ -46,6 +46,36 @@ public sealed class LeveeThirdPartyClients
 
     internal sealed record PartitionNamer(Type Operation, Func<string, IOperation<string>> Make);
 
+    /// <summary>The platform's staff connecting clients of their own, where the app takes them; null where it doesn't.</summary>
+    internal LeveeStaffConnections? StaffConnections { get; private set; }
+
+    /// <summary>
+    /// The platform's staff connecting a client of their own, which arrives in 0.18.1: in 0.18.0 it refuses the
+    /// Host's start, and staff work through their own sign-in at the Host.
+    /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822", Justification = "Said of the clients the Host takes: t.Staff(), refused until it arrives.")]
+    public LeveeThirdPartyClients Staff(Action<LeveeStaffConnections>? configure = null) =>
+        throw new InvalidOperationException(ThirdPartyChecks.StaffConnectionsLater.Format());
+
+    /// <summary>
+    /// Lets the platform's staff connect a client too (any client a member could), for the access words a resource offers
+    /// staff: each connection begun by a fresh sign-in, under a platform staff grant (<c>o.Staff()</c>), held to the words the
+    /// staff selected, to that grant and to the connection as each token is used. Its lifetime and whether it refreshes are
+    /// <paramref name="configure"/>'s: an hour, with no refresh, by default. Held back from apps until 0.18.1, whose
+    /// work it is; Levee's own tests keep it composed meanwhile.
+    /// </summary>
+    internal LeveeThirdPartyClients StaffAhead(Action<LeveeStaffConnections>? configure = null)
+    {
+        StaffConnections = new();
+        configure?.Invoke(StaffConnections);
+        // Set in either order, the two are held together once both are.
+        if (StaffConnections.Lasting is { } lasting && lasting < StaffConnections.Duration)
+        {
+            StaffConnections.Refreshes(lasting);
+        }
+        return this;
+    }
+
     /// <summary>
     /// Lets any client register itself at <c>connect/register</c> (RFC 7591): off by default, since anyone may then make a client
     /// that names itself whatever it likes; the MCP authorization specification keeps it for clients that have no metadata
@@ -56,6 +86,52 @@ public sealed class LeveeThirdPartyClients
         Registers = true;
         return this;
     }
+}
+
+/// <summary>
+/// How long a connection the platform's staff make lasts, and whether it refreshes. A connection begins with a fresh sign-in
+/// and ends at a deadline counted from it, whatever refreshes it: with no refresh, <see cref="Duration"/> from the sign-in;
+/// refreshing, <see cref="Refreshes"/>' lasting. Each access token lasts <see cref="Duration"/> at most, and never past it.
+/// </summary>
+public sealed class LeveeStaffConnections
+{
+    /// <summary>The longest a connection is ever kept going by its refresh tokens.</summary>
+    internal static readonly TimeSpan LongestLasting = TimeSpan.FromDays(90);
+
+    /// <summary>The longest one access token of a connection lasts.</summary>
+    internal static readonly TimeSpan LongestDuration = TimeSpan.FromHours(24);
+
+    /// <summary>How long a connection's access token lasts, and with no refresh the connection itself, from its fresh sign-in: an hour by default.</summary>
+    public TimeSpan Duration
+    {
+        get;
+        set => field = value >= TimeSpan.FromMinutes(1) && value <= LongestDuration ? value
+            : throw new ArgumentOutOfRangeException(nameof(Duration), value,
+                $"A staff connection's Duration is a minute to {LongestDuration.TotalHours:0} hours: how long one access token lasts. "
+                + "Fix: t.Staff(s => s.Duration = TimeSpan.FromHours(1)), and s.Refreshes(<how long the connection lasts>) to keep it going past that.");
+    } = TimeSpan.FromHours(1);
+
+    /// <summary>How long a refreshing connection lasts from its fresh sign-in; null when it doesn't refresh, the default.</summary>
+    internal TimeSpan? Lasting { get; set; }
+
+    /// <summary>
+    /// Issues the connection refresh tokens, keeping it going for <paramref name="lasting"/> from its fresh sign-in (a deadline
+    /// no refresh moves), then the staff sign in afresh. At least <see cref="Duration"/>, at most <see cref="LongestLasting"/>.
+    /// </summary>
+    public LeveeStaffConnections Refreshes(TimeSpan lasting)
+    {
+        if (lasting < Duration || lasting > LongestLasting)
+        {
+            throw new ArgumentOutOfRangeException(nameof(lasting), lasting,
+                $"A refreshing staff connection lasts at least its Duration ({Duration}) and at most {LongestLasting.TotalDays:0} days from its fresh sign-in. "
+                + "Fix: t.Staff(s => s.Refreshes(TimeSpan.FromDays(7))), longer than s.Duration.");
+        }
+        Lasting = lasting;
+        return this;
+    }
+
+    /// <summary>The deadline a connection signed in at <paramref name="signedIn"/> ends at, under this configuration.</summary>
+    internal DateTimeOffset Deadline(DateTimeOffset signedIn) => signedIn + (Lasting ?? Duration);
 }
 
 /// <summary>Third-party clients' names, as the provider keeps and routes them.</summary>
@@ -85,13 +161,38 @@ internal static class ThirdParty
     /// <summary>The access words a consent asked for, as they were resolved when it was asked: what the page shows and the answer grants.</summary>
     public const string WordsField = "levee_words";
 
+    /// <summary>A staff connection's consent asked for: the platform's staff grant it's asked under, kept with the request as the words are.</summary>
+    public const string StaffField = "levee_staff";
+
+    /// <summary>The words a staff member selected on the consent page, one field each: what their answer grants.</summary>
+    public const string WordField = "levee_word";
+
+    /// <summary>An authorization's properties for a staff connection: the grant, the deadline (unix seconds), each token's duration and whether it refreshes.</summary>
+    public const string GrantProperty = "levee_staff";
+
+    public const string DeadlineProperty = "levee_deadline";
+
+    public const string SignedInProperty = "levee_signed_in";
+
+    public const string RefreshProperty = "levee_refresh";
+
+    /// <summary>How long each of the connection's access tokens lasts (seconds), bound as it's granted.</summary>
+    public const string DurationProperty = "levee_duration";
+
+    /// <summary>Fields the provider adds to a request it keeps, never a client's: a request naming one is refused.</summary>
+    public static readonly string[] ServerAdded = [WordsField, StaffField];
+
     /// <summary>
     /// Whether <paramref name="field"/> is one the consent page adds to the request it posts back, never the client's: its own,
     /// or the antiforgery token under the name the Host configured.
     /// </summary>
     public static bool Answers(HttpContext http, string field) =>
-        field is ConsentField or DecisionField or PartitionField
-        || field == http.RequestServices.GetRequiredService<IOptions<AntiforgeryOptions>>().Value.FormFieldName;
+        // As a form reads a field, its name in any case: a client's own field can't be read back as the consent's answer.
+        new[] { ConsentField, DecisionField, PartitionField, WordField, http.RequestServices.GetRequiredService<IOptions<AntiforgeryOptions>>().Value.FormFieldName }
+            .Contains(field, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Whether <paramref name="field"/> is one the provider adds to a request it keeps, its name in any case.</summary>
+    public static bool Added(string field) => ServerAdded.Contains(field, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// The protocol's scopes a connector asks beside the words it wants, or instead of them: never access words, so a request
@@ -105,6 +206,25 @@ internal static class ThirdParty
     /// <summary>Whether <paramref name="word"/> is an access word a client can ask for as an OAuth scope (RFC 6749 §3.3).</summary>
     public static bool ScopeToken(string word) =>
         word.Length > 0 && word.All(c => c is '!' or >= '#' and <= '[' or >= ']' and <= '~') && !Reserved.Contains(word, StringComparer.Ordinal);
+
+    /// <summary>Whether the request is a consent's answer, posted back from its page.</summary>
+    public static bool Answering(HttpContext http) => http.Request.HasFormContentType && http.Request.Form.ContainsKey(ConsentField);
+
+    /// <summary>
+    /// The client's own parameters of an authorization request: what a fresh sign-in's proof is bound to, and what a consent's
+    /// answer must repeat. Never the consent's answer, the fields the provider adds to a request it keeps, or a proof, but where
+    /// <paramref name="proof"/> asks for it, as <see cref="LoginProofs.Holds"/> reads it.
+    /// </summary>
+    public static IEnumerable<KeyValuePair<string, Microsoft.Extensions.Primitives.StringValues>> ClientParameters(HttpContext http, bool proof) =>
+        (http.Request.HasFormContentType ? http.Request.Form.AsEnumerable() : http.Request.Query.AsEnumerable())
+            .Where(p => !Answers(http, p.Key) && !Added(p.Key) && (proof || p.Key != LoginProofs.Parameter));
+
+    /// <summary>Whether a token's caller is a third-party client's: a member's delegate, or a staff delegate.</summary>
+    public static bool Delegated(System.Security.Claims.ClaimsPrincipal token) =>
+        token.FindFirst(LeveeClaims.Caller)?.Value is { } caller && (caller == LeveeClaims.Of(Caller.Delegate) || caller == LeveeClaims.Of(Caller.StaffDelegate));
+
+    /// <summary>Whether a token's caller is a staff delegate.</summary>
+    public static bool Staff(System.Security.Claims.ClaimsPrincipal token) => token.FindFirst(LeveeClaims.Caller)?.Value == LeveeClaims.Of(Caller.StaffDelegate);
 
     /// <summary>How a third-party client became known, from its application's properties; null for the Tool's own clients.</summary>
     public static string? Kind(System.Collections.Immutable.ImmutableDictionary<string, System.Text.Json.JsonElement> properties) =>

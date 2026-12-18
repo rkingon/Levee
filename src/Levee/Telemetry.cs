@@ -101,6 +101,11 @@ internal sealed class Observation : ITransactionWitness, IDisposable
         var activity = Telemetry.Start(call == Call.Recheck ? $"{operation.Name} recheck" : operation.Name, Telemetry.Links(enqueuedBy), before, log);
         activity?.SetTag(Telemetry.Tag.Operation, operation.Name);
         activity?.SetTag(Telemetry.Tag.Call, Telemetry.Name(call));
+        // Which third-party client acted, on a read as on a write: the audit keeps it for a write alone.
+        if (activity is not null && principal is not null && StaffDelegation.ClientOf(principal) is { } client)
+        {
+            activity.SetTag(Telemetry.Tag.Client, client);
+        }
         return new Observation(call, operation, principal, sentFrom, entry, credential, http, catalog, time, log, events, outside, before, activity, dev, attempt);
     }
 
@@ -351,6 +356,7 @@ internal static partial class Telemetry
     {
         internal const string Operation = "levee.operation";
         internal const string Call = "levee.call";
+        internal const string Client = "levee.client";
         internal const string Entry = "levee.entry";
         internal const string ScopeKind = "levee.scope.kind";
         internal const string RefusedBy = "levee.refused_by";

@@ -163,6 +163,48 @@ public sealed class MembersTests(PipelineFixture pipeline)
     }
 
     [Fact]
+    public async Task An_organizations_invitation_is_emailed_by_its_own_operation()
+    {
+        var organization = $"org-{Guid.NewGuid():N}";
+        var (invitation, expires) = (Guid.NewGuid(), DateTimeOffset.UtcNow.AddDays(7));
+        var sendId = $"organization-invitation:{invitation}:{expires.ToUnixTimeMilliseconds()}";
+        pipeline.Mail.Answers(HttpStatusCode.Accepted);
+
+        var sent = await Dispatcher.SendAsync(new SendOrganizationInvitationEmail(invitation, "eve@example.test", organization, "owner", expires, "kim", sendId),
+            new SystemPrincipal(InvitationSender.Subject), Ct);
+
+        Assert.True(sent.IsSuccess, sent.Error?.Message);
+        Assert.Contains("\"to\":\"eve@example.test\"", pipeline.Mail.Sent.Single(s => s.SendId == sendId).Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_organizations_invitation_staff_make_is_emailed_to_whom_it_invites_from_the_organization()
+    {
+        var organization = $"org-{Guid.NewGuid():N}";
+        var staff = new Operator($"ops-{Guid.NewGuid():N}");
+        await Owner.RunAsync(pipeline, $"""
+            select set_config('levee.platform', 'on', true);
+            insert into operators ("Id", "Subject", "AddedAt") values (gen_random_uuid(), '{staff.Subject}', now());
+            """, Ct);
+        var email = $"hal-{Guid.NewGuid():N}@example.test";
+        pipeline.Mail.Answers(HttpStatusCode.Accepted);
+
+        var invited = await Dispatcher.SendAsync(new AdminInviteToOrganization(organization, email, MemberRole.Owner), staff, Ct);
+
+        Assert.True(invited.IsSuccess, invited.Error?.Message);
+        // Delivered by the job its invitation enqueued, through the organization's own delivery.
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (!pipeline.Mail.Sent.Any(s => s.SendId?.StartsWith($"organization-invitation:{invited.Value}:", StringComparison.Ordinal) == true))
+        {
+            Assert.True(DateTime.UtcNow < deadline, "Waited 30s for the organization invitation's email.");
+            await Task.Delay(100, Ct);
+        }
+        var sent = pipeline.Mail.Sent.Single(s => s.SendId?.StartsWith($"organization-invitation:{invited.Value}:", StringComparison.Ordinal) == true).Body;
+        Assert.Contains($"\"to\":\"{email}\"", sent, StringComparison.Ordinal);
+        Assert.Contains($"\"account\":\"{organization}\"", sent, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task An_organizations_owner_registers_its_client_and_its_admission_reads_the_organization()
     {
         var organization = $"org-{Guid.NewGuid():N}";
@@ -207,6 +249,31 @@ public sealed class MembersTests(PipelineFixture pipeline)
         Outcomes.Failed(inProject, ErrorKind.Forbidden, LeveeErrors.RoleRefused);
         Outcomes.Failed(stranger, ErrorKind.Forbidden, LeveeErrors.NotAMember);
         Outcomes.Failed(uninvited, ErrorKind.Forbidden, LeveeErrors.Uninvited);
+    }
+
+    [Fact]
+    public async Task An_organizations_owner_renames_it_at_its_level_and_a_member_whose_role_grants_no_rename_doesnt()
+    {
+        var (acme, globex) = ($"org-{Guid.NewGuid():N}", $"org-{Guid.NewGuid():N}");
+        var (ada, bo) = (new Person($"ada-{Guid.NewGuid():N}"), new Person($"bo-{Guid.NewGuid():N}"));
+        await Owner.RunAsync(pipeline, $"""
+            create table if not exists organization_profiles ("OrganizationId" text primary key, name text not null);
+            {LeveeSchema.ParentWrites("organization_profiles", "OrganizationId")}
+            insert into organization_profiles values ('{acme}', 'Acme'), ('{globex}', 'Globex');
+            """, Ct);
+        await Dispatcher.SendAsync(new CreateOrganization(acme, ada.Subject), new SystemPrincipal("signup"), Ct);
+        await Dispatcher.SendAsync(new CreateOrganization(globex, $"dee-{Guid.NewGuid():N}"), new SystemPrincipal("signup"), Ct);
+        await Dispatcher.SendAsync(new GrantOrganizationMember(acme, bo.Subject, MemberRole.Member), ada, Ct);
+
+        var renamed = await Dispatcher.SendAsync(new RenameOrganization(acme, "Acme Inc"), ada, Ct);
+        var byMember = await Dispatcher.SendAsync(new RenameOrganization(acme, "Bo's"), bo, Ct);
+        var elsewhere = await Dispatcher.SendAsync(new RenameOrganization(globex, "Ada's"), ada, Ct);
+
+        Assert.Equal(1, renamed.Value);
+        Outcomes.Failed(byMember, ErrorKind.Forbidden, LeveeErrors.RoleRefused);
+        Outcomes.Failed(elsewhere, ErrorKind.Forbidden, LeveeErrors.NotAMember);
+        Assert.Equal("Acme Inc|Globex", await Owner.RunAsync(pipeline,
+            $"""select string_agg(name, '|' order by name) from organization_profiles where "OrganizationId" in ('{acme}', '{globex}')""", Ct));
     }
 
     [Fact]

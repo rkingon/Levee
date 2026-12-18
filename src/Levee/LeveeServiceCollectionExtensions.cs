@@ -17,7 +17,14 @@ public static class LeveeServiceCollectionExtensions
         configure?.Invoke(options);
         // A composition of no module: options configured for one are for a module nothing composes.
         Uncomposed(options, []);
-        return Add(services, catalog, options);
+        Add(services, catalog, options);
+        // No module, so no drain: a Tool or a fixture reading the plan of an app that composes none grants nothing. Never in
+        // place of a composition's, whichever was registered first: that would take back the drains it declares.
+        if (!services.Any(d => d.ServiceType == typeof(LeveeOwnerPlan)))
+        {
+            services.AddSingleton(LeveeOwnerPlan.None);
+        }
+        return services;
     }
 
     /// <summary>
@@ -46,6 +53,12 @@ public static class LeveeServiceCollectionExtensions
         {
             module.Register(services, configuration, options);
         }
+        // The collection itself, read once the provider is built: what the Host registers after composing is the container's too.
+        services.AddSingleton(new ComposedRegistrations(services));
+        // What the owner grants for it, for a Tool that calls the same registration to read.
+        // In place of an earlier AddLevee's plan of no drain; a second composition is refused above, so it's the only declaration.
+        services.RemoveAll<LeveeOwnerPlan>();
+        services.AddSingleton(LeveeOwnerPlan.Of(composed, options));
         ModuleRendezvous.Composed(services, composed);
         return services;
     }
@@ -79,6 +92,9 @@ public static class LeveeServiceCollectionExtensions
         // And what a module would hold that the app doesn't compose: an operation behind a flag would run for every tenant.
         services.AddSingleton(provider => Configured.Problems(provider, System.Reflection.Assembly.GetEntryAssembly())
                 .Concat(PlanChecks.Problems(provider.GetRequiredService<OperationCatalog>(), provider.GetService<ComposedModules>()?.Provides<IPlans>() == true))
+                .Concat(StaffCallers.Problems(provider.GetRequiredService<OperationCatalog>(), options))
+                .Concat(ModuleOperations.Problems(provider.GetRequiredService<OperationCatalog>(), provider.GetService<ComposedModules>(),
+                    provider.GetService<ComposedRegistrations>()))
                 .ToList() is { Count: > 0 } problems
             ? throw new InvalidOperationException(string.Join(" ", problems))
             : Observing(ActivatorUtilities.CreateInstance<Dispatcher>(provider), ObservedEvents.In(provider),

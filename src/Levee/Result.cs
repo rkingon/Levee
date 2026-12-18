@@ -207,9 +207,18 @@ public static class LeveeErrors
     /// <summary>
     /// The caller's credential (an API key, a registered client) lacks the operation's access word: nothing was read. Asked
     /// once the access policy grants the call, so it holds whatever the policy grants; a call the policy refuses is its refusal.
+    /// A credential's call asking for what only a person's own session reaches (their consents, <c>IConsents</c>) is refused
+    /// it too, its write rolled back.
     /// </summary>
     [LeveeCode(ErrorKind.Forbidden)]
     public const string AccessNotGranted = "access.not_granted";
+
+    /// <summary>
+    /// A client staff connected asked for work that runs later (a job): nothing was queued. A staff connection is held to its
+    /// consent and its grant as each call is made, and queued work would run where neither is read.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string StaffConnectionQueued = "staff.connection_queued";
 
     /// <summary>A key would get an access word its issuer lacks (a member's role, a key's own access): nothing was issued.</summary>
     [LeveeCode(ErrorKind.Forbidden)]
@@ -218,6 +227,20 @@ public static class LeveeErrors
     /// <summary>A key would get an access word no operation declares, or none: nothing was issued.</summary>
     [LeveeCode(ErrorKind.Validation)]
     public const string AccessUnknown = "access.unknown";
+
+    /// <summary>
+    /// A key or a client would get an access word of Levee's own operations' (under <c>levee.</c>), which no credential is issued,
+    /// whoever asks: nothing was issued.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string AccessReserved = "access.reserved";
+
+    /// <summary>
+    /// No receipt here that the caller may redeem: unknown, another's, redeemed, cancelled, lapsed, or its delegate's consent
+    /// withdrawn, alike. Nothing was made.
+    /// </summary>
+    [LeveeCode(ErrorKind.NotFound)]
+    public const string ReceiptUnavailable = "credential.receipt_unavailable";
 
     /// <summary>A write in a read-only unit of work: the contract or the handler is wrong.</summary>
     [LeveeCode(ErrorKind.Forbidden)]
@@ -246,6 +269,13 @@ public static class LeveeErrors
     /// <summary>A stream's caller couldn't be rechecked (an identity lookup failed or timed out): open it again.</summary>
     [LeveeCode(ErrorKind.Unavailable)]
     public const string CallerUnconfirmed = "caller.unconfirmed";
+
+    /// <summary>
+    /// A resumable stream's caller now sees another view of it than it opened with (another role where it reads): open it
+    /// again, which reads what is whole, the reader told to discard what it holds.
+    /// </summary>
+    [LeveeCode(ErrorKind.Unavailable)]
+    public const string ViewChanged = "stream.view_changed";
 
     /// <summary>
     /// An update or delete found no row: changed first (a concurrency token), or hidden from the scope by row-level
@@ -471,13 +501,27 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Forbidden)]
     public const string FlagOff = "flag.off";
 
+    /// <summary>
+    /// A module of Levee's own declares the operation the platform's staff's alone, and the caller isn't staff, nor did the
+    /// app open the operation to it (<c>o.BeyondStaff&lt;TOperation&gt;()</c>): nothing was read.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string StaffOnly = "access.staff_only";
+
+    /// <summary>
+    /// The operation is destructive, and no person approved this very call (its operation, its whole input, its caller): nothing
+    /// was done. The message carries the receipt a person approves it by, where the app composes an approval.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string ApprovalRequired = "approval.required";
+
     public static IReadOnlySet<string> All { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
-        Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, HolderElsewhere, RoleRefused, LastOwner, Taken, Uninvited, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, Cancelled, NotImplemented,
-        UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed,
+        Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, HolderElsewhere, RoleRefused, LastOwner, Taken, Uninvited, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, AccessReserved, ReceiptUnavailable, StaffConnectionQueued, Cancelled, NotImplemented,
+        UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed, ViewChanged,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
         ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderConsentRequired, ProviderConsentSuperseded, ProviderConsentUnknown, ProviderEndpointRefused, ProviderDestinationRefused, WebhookEventUnknown, JobDeadlinePassed, EffectInFlight, EffectMayHaveActed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundHandedElsewhere, InboundAttemptsSpent,
-        QuotaExceeded, FlagOff,
+        QuotaExceeded, FlagOff, StaffOnly, ApprovalRequired,
     };
 }
 

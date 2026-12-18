@@ -186,9 +186,9 @@ internal sealed class DeviceCodeTries : IOpenIddictServerHandler<OpenIddictServe
         {
             return;
         }
-        var signedIn = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
+        var signedIn = await PresentedCookie.ReadAsync(http);
         var userId = http.RequestServices.GetRequiredService<IOptions<IdentityOptions>>().Value.ClaimsIdentity.UserIdClaimType;
-        var who = signedIn.Principal?.FindFirst(userId)?.Value is { } person
+        var who = signedIn?.Principal.FindFirst(userId)?.Value is { } person
             ? "person:" + person : "address:" + http.Connection.RemoteIpAddress;
         using var lease = Tries.AttemptAcquire(who);
         if (!lease.IsAcquired)

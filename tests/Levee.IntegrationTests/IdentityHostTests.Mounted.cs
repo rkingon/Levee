@@ -372,7 +372,7 @@ public sealed partial class IdentityHostTests
             identity: o => (o.Paths.Keys, o.Paths.Account) = identity.EndsWith("keys", StringComparison.Ordinal) ? (identity, o.Paths.Account) : (o.Paths.Keys, identity),
             levee: o => (o.Paths.Operations, o.Paths.Ready) = operations == "/api" ? ("/api", o.Paths.Ready) : (o.Paths.Operations, operations)));
 
-        Assert.Contains("meets AddLeveeIdentity's", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("meets sign-in's", refused.Message, StringComparison.Ordinal);
     }
 
     [Theory]

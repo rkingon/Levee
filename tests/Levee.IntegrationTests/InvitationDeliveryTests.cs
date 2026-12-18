@@ -42,17 +42,17 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
             ValueTask.FromResult<Principal>(job.Member ? new Person(job.Subject) : job);
     }
 
-    /// <summary>Every person; the platform's sender its delivery alone, unless it's withheld.</summary>
+    /// <summary>Every person; what the module grants (its sender's delivery), unless the policy vetoes it.</summary>
     [Refuses("access.denied")]
     private sealed class DeliveryAccess(bool sender) : IAccessPolicy
     {
         public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) =>
             ValueTask.FromResult(request.Operation.Access == "member.deliver"
-                ? sender && request.Principal is { Subject: InvitationSender.Subject, Kind: SubjectKind.System } ? null : Error.Forbidden("access.denied", "No.")
-                : request.Principal is Person || (request.Operation.Access == "org.platform" && request.Principal is OrgStaff) ? null : Error.Forbidden("access.denied", "No."));
+                ? sender && request.ModuleGranted ? null : Error.Forbidden("access.denied", "No.")
+                : request.Principal is Person || (request.Operation.Access == "org.platform" && request.Principal is OrgStaff or StaffConnection) ? null : Error.Forbidden("access.denied", "No."));
     }
 
-    private static IHost Build(Database db, bool jobs = true, bool sender = true, bool partitions = true)
+    private static IHost Build(Database db, bool jobs = true, bool sender = true, bool partitions = true, bool parents = true)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = "none";
@@ -67,7 +67,10 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
                 {
                     i.Deliver(invite => new SendInvitation(invite.Id, invite.Address, invite.Partition, invite.Role, invite.InvitedBy));
                 }
-                i.DeliverToParents(invite => new SendOrgInvitation(invite.Id, invite.Address, invite.Partition, invite.Role, invite.InvitedBy));
+                if (parents)
+                {
+                    i.DeliverToParents(invite => new SendOrgInvitation(invite.Id, invite.Address, invite.Partition, invite.Role, invite.InvitedBy));
+                }
             }));
         builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
         builder.Services.AddLeveePostgres<SampleDbContext>();
@@ -145,6 +148,35 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
     }
 
     [Fact]
+    public async Task An_invitation_sent_through_a_client_staff_connected_is_delivered_as_the_platform_whatever_becomes_of_the_connection()
+    {
+        var (db, _) = await DatabaseAsync();
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (organization, address) = ($"org-{Guid.NewGuid():N}", $"{Guid.NewGuid():N}@example.test");
+        // Its words cover the role it invites to: a credential grants no more than it holds.
+        var connected = new StaffConnection("sam", "https://client.example/oauth/client.json", new HashSet<string> { "org.platform", "member.read" });
+        StaffDelegation.Keep(connected, new StaffConsent("consent", Guid.NewGuid(), "https://app.test/mcp", connected.Client));
+
+        // Sent before the queue's workers start, as a connection that's gone by the time they do: its delivery is the platform's.
+        var invited = await dispatcher.SendAsync(new PlatformInvite(organization, address, "reader"), connected, Ct);
+        Assert.True(invited.IsSuccess, invited.Error?.Message);
+        await host.StartAsync(Ct);
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (!SendOrgInvitationHandler.Sent.Any(s => s.Sent.To == address))
+        {
+            Assert.True(DateTime.UtcNow < deadline, "Waited 30s for the delivery.");
+            await Task.Delay(100, Ct);
+        }
+        await host.StopAsync(Ct);
+
+        Assert.True(invited.IsSuccess, invited.Error?.Message);
+        var sent = Assert.Single(SendOrgInvitationHandler.Sent, s => s.Sent.To == address);
+        Assert.Equal(("sam", "reader", InvitationSender.Subject, SubjectKind.System), (sent.Sent.InvitedBy, sent.Sent.Role, sent.By, sent.Kind));
+        Assert.Equal(1L, await CountAsync(db, $"select count(*) from levee_audit where client = '{connected.Client}' and subject = 'sam'"));
+    }
+
+    [Fact]
     public async Task An_invitations_email_goes_whatever_becomes_of_its_inviter()
     {
         var (db, acme) = await DatabaseAsync();
@@ -207,6 +239,41 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
         Assert.Contains("declares SendOrgInvitation to deliver each invitation, and no jobs are registered", refused.Message, StringComparison.Ordinal);
         Assert.Contains("or take DeliverToParents(...) out", refused.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("SendInvitation to deliver", refused.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A partition's delivery declared and no parent's, beside the staff's invite to an organization: the start is refused,
+    /// and an organization's invitation made anyway (the start unchecked) is refused, never written undelivered.
+    /// </summary>
+    [Fact]
+    public async Task A_partitions_delivery_alone_beside_an_organizations_invite_refuses_the_start_and_the_invitation()
+    {
+        var (db, _) = await DatabaseAsync();
+        using var host = Build(db, parents: false);
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync(Ct));
+
+        Assert.Contains("levee.invitations.invite invites to an organization, and LeveeOptions.Invitations declares Deliver (SendInvitation) for a partition's invitations alone",
+            refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: declare its email apart, an operation of its own declared as SendInvitation is, beside the partition's: o.Invitations(i => i.Deliver(", refused.Message, StringComparison.Ordinal);
+        Assert.Contains(".DeliverToParents(invite => new <YourSendOrganizationInvitation>(", refused.Message, StringComparison.Ordinal);
+
+        var (organization, address) = ($"org-{Guid.NewGuid():N}", $"{Guid.NewGuid():N}@example.test");
+        var made = await host.Services.GetRequiredService<Dispatcher>().SendAsync(new PlatformInvite(organization, address, "owner"), new OrgStaff("sam"), Ct);
+        Assert.False(made.IsSuccess);
+        Assert.Contains(Logged.Entries, e => e.Exception is InvalidOperationException { Message: var m }
+            && m.StartsWith("org_admin.invite invites to an organization, and LeveeOptions.Invitations declares Deliver (SendInvitation)", StringComparison.Ordinal));
+        Assert.Equal(0L, await CountAsync(db, $"select count(*) from levee_parent_invitation where address = '{address}'"));
+    }
+
+    [Fact]
+    public async Task Neither_delivery_declared_starts_and_an_invitee_finds_theirs()
+    {
+        var (db, _) = await DatabaseAsync();
+        using var host = Build(db, partitions: false, parents: false);
+
+        await host.StartAsync(Ct);
+        await host.StopAsync(Ct);
     }
 
     /// <summary>

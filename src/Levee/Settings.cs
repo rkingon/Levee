@@ -28,6 +28,14 @@ public sealed class SettingsAttribute(string section) : Attribute
     /// so a deployment that doesn't use the vendor needn't set its key.
     /// </summary>
     public Type? Adapter { get; set; }
+
+    /// <summary>
+    /// The provider (its typed client, marked <c>[Provider]</c>) whose key this record is: read only by that provider's
+    /// registration (<c>AddLeveeKey</c>, <c>AddLeveeClientCredentials</c>) and put on its sends that reach the vendor, never
+    /// taken by constructor (LEVEE270). Where Development answers every send of the provider itself, it's neither bound nor
+    /// asked for. It may share its section with the provider's other settings, its keys its own.
+    /// </summary>
+    public Type? KeyOf { get; set; }
 }
 
 /// <summary>Generated: one per settings record in the assembly, with the keys of its secrets, which no committed file may set (LEVEE037).</summary>
@@ -73,6 +81,9 @@ public sealed class SettingsRecord(Type type, string section, IReadOnlyList<Sett
     internal IReadOnlyList<Setting> Members { get; } = members;
 
     internal Func<object?[], object> Make { get; } = make;
+
+    /// <summary>The provider whose key it is (<see cref="SettingsAttribute.KeyOf"/>): bound only where that provider's sends may reach its vendor.</summary>
+    public Type? KeyOf { internal get; init; }
 }
 
 /// <summary>Called by the generated registration of every assembly that declares a <see cref="SettingsAttribute"/> record.</summary>
@@ -102,8 +113,11 @@ public static class SettingsBinding
             }
             var bound = new BoundSettings(record, configuration);
             services.AddSingleton(bound);
-            services.AddSingleton(record.Type, provider => bound.Value(provider));
-            if (record.Chosen)
+            // A provider's key is read by its registration alone, so no code of the app's holds it where Development needs none.
+            services.AddSingleton(record.Type, record.KeyOf is { } provider
+                ? _ => throw new InvalidOperationException(SettingsChecks.KeyTaken.Format(record.Type.Name, provider.Name))
+                : bound.Value);
+            if (record.Chosen && record.KeyOf is null)
             {
                 added.Add(bound);
             }
@@ -119,17 +133,30 @@ public static class SettingsBinding
 /// <summary>A record as this process binds it: once, as it's first resolved or checked.</summary>
 internal sealed class BoundSettings(SettingsRecord record, IConfiguration? configuration)
 {
-    private readonly Lazy<(object? Value, IReadOnlyList<(string Key, string Line)> Problems)> _bound = new(() => Bind(record, configuration));
+    private readonly Lazy<(object? Value, IReadOnlyDictionary<string, object?>? Key, IReadOnlyList<(string Key, string Line, bool Secret)> Problems)> _bound = new(() => Bind(record, configuration));
 
     public SettingsRecord Record { get; } = record;
 
     public bool HasConfiguration { get; } = configuration is not null;
 
     /// <summary>Each key that's unset or doesn't convert, with the line that says so.</summary>
-    public IReadOnlyList<(string Key, string Line)> Problems => _bound.Value.Problems;
+    public IReadOnlyList<(string Key, string Line, bool Secret)> Problems => _bound.Value.Problems;
 
     /// <summary>The record as bound, or null where it doesn't hold.</summary>
     public object? Bound => _bound.Value.Value;
+
+    /// <summary>
+    /// A provider's key as bound, its values by member, or the refusal naming what it lacks: never the record, which nothing
+    /// makes, so no code of the app's (an initializer, a getter) runs with the key.
+    /// </summary>
+    public IReadOnlyDictionary<string, object?> Key()
+    {
+        if (Record.KeyOf is null)
+        {
+            throw new InvalidOperationException($"{Record.Type.Name} isn't a provider's key (KeyOf).");
+        }
+        return _bound.Value.Key ?? throw new InvalidOperationException(Problem([this], Resolved.Instance));
+    }
 
     /// <summary>
     /// The record, or the refusal: a Host's names every setting the process lacks, since a hosted service that takes a record
@@ -148,7 +175,7 @@ internal sealed class BoundSettings(SettingsRecord record, IConfiguration? confi
         }
         var entry = Assembly.GetEntryAssembly();
         throw new InvalidOperationException(LeveeRoleAttribute.IsTool(entry)
-            ? Problem([this])
+            ? Problem([this], Resolved.Instance)
             : string.Join(" ", Configured.Problems(provider, entry, overrides: false)));
     }
 
@@ -156,30 +183,59 @@ internal sealed class BoundSettings(SettingsRecord record, IConfiguration? confi
     /// Every problem of every record, as one message: a Host's start names them all at once, never one key at a time. None in a
     /// Tool, which checks its own as it composes and the rest only as it resolves them.
     /// </summary>
-    public static string? Problem(IEnumerable<BoundSettings> settings, Assembly? entry) => LeveeRoleAttribute.IsTool(entry) ? null : Problem(settings);
+    public static string? Problem(IEnumerable<BoundSettings> settings, Assembly? entry, IProviderKeys? keys = null) =>
+        LeveeRoleAttribute.IsTool(entry) ? null : Problem(settings, keys);
 
-    public static string? Problem(IEnumerable<BoundSettings> settings)
+    /// <param name="settings">Every record the process binds.</param>
+    /// <param name="keys">What says whether a provider's key is needed here; with none, nothing reads a key record, so none is checked.</param>
+    public static string? Problem(IEnumerable<BoundSettings> settings, IProviderKeys? keys = null)
     {
-        // An unchosen adapter's record is registered, so whatever takes it resolves, but nothing here needs it set.
-        var all = settings.Where(s => s.Record.Chosen).ToList();
+        // An unchosen adapter's record is registered, so whatever takes it resolves, but nothing here needs it set; nor a
+        // provider's key where every send of the provider is answered without its vendor.
+        var all = settings.Where(s => s.Record.Chosen && (s.Record.KeyOf is null || keys?.Needs(s.Record.Type) == true)).ToList();
         // Without a configuration a record still binds what it can do without; one that needs a setting needs the configuration.
         var unconfigured = all.Where(s => !s.HasConfiguration && s.Problems.Count > 0).Select(s => s.Record.Type.Name).ToList();
         var problems = all.Where(s => s.HasConfiguration).SelectMany(s => s.Problems).ToList();
-        return (unconfigured.Count, problems.Count) switch
+        if ((unconfigured.Count, problems.Count) is (0, 0))
         {
-            (0, 0) => null,
-            (> 0, _) => SettingsChecks.NoConfiguration.Format(string.Join(", ", unconfigured)),
-            // The fix names a key the app lacks, in both its forms.
-            _ => SettingsChecks.Unset.Format(string.Concat(problems.Select(p => "\n  " + p.Line)), problems[0].Key, Variable(problems[0].Key)),
-        };
+            return null;
+        }
+        if (unconfigured.Count > 0)
+        {
+            return SettingsChecks.NoConfiguration.Format(string.Join(", ", unconfigured));
+        }
+        // The fix names a key the app lacks, in both its forms.
+        var unset = SettingsChecks.Unset.Format(string.Concat(problems.Select(p => "\n  " + p.Line)), problems[0].Key, Variable(problems[0].Key));
+        // Said where it may be so, never as the fix: an unset secret may be an inbound signing secret, which no capture excuses.
+        return all.Where(s => s.HasConfiguration && s.Record.KeyOf is null).SelectMany(s => s.Problems).FirstOrDefault(p => p.Secret) is { Key: { } secret }
+            && keys?.AnsweredUnkeyed is { Count: > 0 } answered
+            ? unset + "\n" + SettingsChecks.KeyShared.Format(secret, string.Join(", ", answered), secret[..secret.LastIndexOf(':')], secret[(secret.LastIndexOf(':') + 1)..])
+            : unset;
     }
+
+    /// <summary>A record resolved for what reads it: needed, a provider's key included, since it's being read.</summary>
+    private sealed class Resolved : IProviderKeys
+    {
+        public static readonly Resolved Instance = new();
+
+        public bool? Needs(Type record) => true;
+
+        public bool Registers(Type client) => false;
+
+        public IReadOnlyList<string> AnsweredUnkeyed => [];
+    }
+
+    /// <summary>A provider's key record this process chooses, its provider registered here, that no registration of the provider reads.</summary>
+    public static IEnumerable<string> Unread(IEnumerable<BoundSettings> settings, IProviderKeys? keys) =>
+        settings.Where(s => s.Record is { Chosen: true, KeyOf: { } provider } && keys is not null && keys.Registers(provider) && keys.Needs(s.Record.Type) is null)
+            .Select(s => SettingsChecks.KeyUnread.Format(s.Record.Type.Name, s.Record.KeyOf!.Name));
 
     private static string Variable(string key) => key.Replace(":", "__", StringComparison.Ordinal);
 
-    private static (object? Value, IReadOnlyList<(string Key, string Line)> Problems) Bind(SettingsRecord record, IConfiguration? configuration)
+    private static (object? Value, IReadOnlyDictionary<string, object?>? Key, IReadOnlyList<(string Key, string Line, bool Secret)> Problems) Bind(SettingsRecord record, IConfiguration? configuration)
     {
         var values = new object?[record.Members.Count];
-        var problems = new List<(string Key, string Line)>();
+        var problems = new List<(string Key, string Line, bool Secret)>();
         for (var i = 0; i < record.Members.Count; i++)
         {
             var member = record.Members[i];
@@ -190,7 +246,7 @@ internal sealed class BoundSettings(SettingsRecord record, IConfiguration? confi
             {
                 if (member.Required)
                 {
-                    problems.Add((key, $"{where}: unset"));
+                    problems.Add((key, $"{where}: unset", member.Secret));
                 }
                 values[i] = member.Fallback;
                 continue;
@@ -204,9 +260,11 @@ internal sealed class BoundSettings(SettingsRecord record, IConfiguration? confi
             // A secret's value is never written into a message: it would be logged wherever the start's failure is.
             problems.Add((key, member.Secret
                 ? $"{where}: isn't {Expected(member.Type)} (it's a secret, so its value isn't shown)"
-                : $"{where}: '{text}' isn't {Expected(member.Type)}"));
+                : $"{where}: '{text}' isn't {Expected(member.Type)}", member.Secret));
         }
-        return problems.Count > 0 ? (null, problems) : (record.Make(values), problems);
+        return problems.Count > 0 ? (null, null, problems)
+            : record.KeyOf is null ? (record.Make(values), null, problems)
+            : (null, record.Members.Select((m, i) => (m.Name, Value: values[i])).ToDictionary(m => m.Name, m => m.Value, StringComparer.Ordinal), problems);
     }
 
     private static object? Convert(string text, Type type)
@@ -254,9 +312,11 @@ internal static class Configured
     public static IReadOnlyList<string> Problems(IServiceProvider provider, Assembly? entry, bool overrides)
     {
         var settings = provider.GetServices<BoundSettings>().ToList();
+        var keys = provider.GetService<IProviderKeys>();
         return [.. PortChoice.Problems(provider.GetServices<PortChoice>(), entry),
             .. LeveeRoleAttribute.IsTool(entry) ? [] : provider.GetServices<PortOffer>().Select(o => o.Problem()).OfType<string>(),
-            .. BoundSettings.Problem(settings, entry) is { } problem ? [problem] : Array.Empty<string>(),
+            .. BoundSettings.Problem(settings, entry, keys) is { } problem ? [problem] : Array.Empty<string>(),
+            .. LeveeRoleAttribute.IsTool(entry) ? [] : BoundSettings.Unread(settings, keys),
             .. overrides && !LeveeRoleAttribute.IsTool(entry) ? Overridden(provider, settings) : []];
     }
 
@@ -283,6 +343,25 @@ internal static class Configured
     }
 }
 
+/// <summary>
+/// What Levee.Http says of the providers' keys (<see cref="SettingsAttribute.KeyOf"/>): which a send of this process may
+/// carry to a vendor, so the start asks for those alone.
+/// </summary>
+internal interface IProviderKeys
+{
+    /// <summary>
+    /// Whether <paramref name="record"/> is needed: true where a registration reads it for a provider whose sends may reach its
+    /// vendor here; false where every one that reads it is answered without its vendor; null where none reads it.
+    /// </summary>
+    bool? Needs(Type record);
+
+    /// <summary>Whether <paramref name="client"/>, a typed provider client, is registered here.</summary>
+    bool Registers(Type client);
+
+    /// <summary>The providers Development answers itself here whose registration reads no key record: a key of theirs is the app's own to say.</summary>
+    IReadOnlyList<string> AnsweredUnkeyed { get; }
+}
+
 internal static class SettingsChecks
 {
     private const string Area = "Settings";
@@ -297,6 +376,24 @@ internal static class SettingsChecks
         "{0} is a settings record, bound from {1} by its project's generated registration, but it's registered by hand too, so "
         + "what's taken would be that one, never checked. Fix: remove the registration; set its keys in the configuration, and in a "
         + "test, set them in the configuration it composes with.");
+
+    public static readonly StartupCheck KeyShared = new(Area,
+        "{0} is a secret, and Development answers {1} here without the vendor: if it's only the key of one of those, it's asked for "
+        + "because its record is one Levee can't prove only that provider reads (a handler's, or the address's beside it). "
+        + "Fix: where it is, move it to a record of its own under the same section, its key unchanged, [Settings(\"{2}\", KeyOf = typeof(<YourProviderApi>))] "
+        + "internal sealed partial record <YourProviderKey>([property: Secret] string {3}), sent by the provider's registration, "
+        + ".AddLeveeKey(ProviderKey.Bearer<YourProviderKey>(key => key.{3})) in place of the handler that sends it: Development then doesn't ask for it.");
+
+    public static readonly StartupCheck KeyUnread = new(Area,
+        "{0} is {1}'s key (KeyOf = typeof({1})), and no registration of {1} reads it, so no send carries it. "
+        + "Fix: send it where {1} is registered, services.AddLeveeProvider<{1}>(http => http.BaseAddress = <YourVendorUri>).AddLeveeKey(ProviderKey.Bearer<{0}>(key => key.<YourKey>)) "
+        + "(Header, Headers, Basic or Query where the vendor reads it there); or take KeyOf off if it isn't a key.");
+
+    public static readonly RunTimeCheck KeyTaken = new(Area,
+        "{0} is {1}'s key (KeyOf = typeof({1})), and something took it from the container: a provider's key is read by its registration alone, "
+        + "and put only on the sends that reach the vendor, so Development, which answers {1} itself, never needs it. "
+        + "Fix: send it with the provider, services.AddLeveeProvider<{1}>(http => http.BaseAddress = <YourVendorUri>).AddLeveeKey(ProviderKey.Bearer<{0}>(key => key.<YourKey>)), "
+        + "and take what else the code needs (an address, a limit) from a settings record of its own.");
 
     public static readonly StartupCheck NoConfiguration = new(Area,
         "{0} read their settings from the configuration, but AddLeveeOperations was passed none. Fix: pass it, "

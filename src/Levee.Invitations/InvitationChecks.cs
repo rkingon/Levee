@@ -14,8 +14,8 @@ internal static class InvitationChecks
 
     public static readonly StartupCheck DeliveryMisdeclared = new(Area,
         "{0}, named by LeveeOptions.Invitations' {1}, isn't declared as an invitation's delivery is sent. "
-        + "Fix: declare it Internal = true, Unscoped = true, and grant its access in the access policy to the platform's sender, "
-        + "(\"<your-access>\", {{ Subject: InvitationSender.Subject, Kind: SubjectKind.System }}) => null.");
+        + "Fix: declare it Internal = true, Unscoped = true; the module grants it to its sender alone, which the access policy accepts with its "
+        + "_ when request.ModuleGranted => null arm.");
 
     public static readonly StartupCheck DeliveryUnqueued = new(Area,
         "{0}, named by LeveeOptions.Invitations' {1}, is enqueued as a job with each invitation, and Levee's jobs refuse it: {2} "
@@ -28,6 +28,12 @@ internal static class InvitationChecks
     public static readonly StartupCheck DeliveryWithoutJobs = new(Area,
         "{0} declares {1} to deliver each invitation, and no jobs are registered to enqueue it with the invitation. "
         + "Fix: add Levee's jobs, builder.Services.AddLeveeOxbow(<YourJobsDataSource>).AddLeveeJobs(), or take {2}(...) out and let invitees find theirs (IInvitations.MineAsync).");
+
+    public static readonly StartupCheck ParentUndelivered = new(Area,
+        "{0} invites to an organization, and LeveeOptions.Invitations declares Deliver ({1}) for a partition's invitations alone, so an "
+        + "organization's is made and never sent. Fix: declare its email apart, an operation of its own declared as {1} is, beside the partition's: "
+        + "o.Invitations(i => i.Deliver(invite => new <YourSendInvitation>(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))"
+        + ".DeliverToParents(invite => new <YourSendOrganizationInvitation>(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))).");
 
     public static readonly RunTimeCheck InvitationOutsideHandler = new(Area,
         "IInvitations was asked to {0} outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. "

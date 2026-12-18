@@ -11,6 +11,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Levee/Levee.csproj" />
+    <ProjectReference Include="../Levee.Admin.Contracts/Levee.Admin.Contracts.csproj" />
     <ProjectReference Include="../Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj" />
     <ProjectReference Include="../Levee.Oxbow/Levee.Oxbow.csproj" />
   </ItemGroup>

@@ -565,10 +565,90 @@ describe("a live page's stream", () => {
       globalThis.EventSource = EventSource;
     }
     assert.deepEqual(opened, [
-      ['/acme/notes/live', true],
-      ['/acme/notes/live?since=1', true],
-      ['/acme/notes/live?levee-reopened=1', true],
+      ['/acme/notes/live?levee-resumes=1', true],
+      ['/acme/notes/live?since=1&levee-resumes=1', true],
+      ['/acme/notes/live?levee-resumes=1&levee-reopened=1', true],
     ]);
+  });
+
+  it("unpacks a resumable stream's run in order, and opens it anew from the run's position, or from none once it's forgotten", () => {
+    const opened = [];
+    const EventSource = globalThis.EventSource;
+    globalThis.EventSource = class extends EventTarget {
+      constructor(url) {
+        super();
+        opened.push(url);
+      }
+    };
+    try {
+      configureHtmx();
+      const source = htmx.createEventSource('/acme/feed/live');
+      render('<div id="live"></div>');
+      document.getElementById('live').dispatchEvent(new CustomEvent('htmx:sseOpen', { bubbles: true, detail: { source } }));
+      const heard = [];
+      source.addEventListener('notes', (m) => heard.push(['notes', m.data, m.lastEventId]));
+      source.addEventListener('count', (m) => heard.push(['count', m.data, m.lastEventId]));
+
+      source.dispatchEvent(new MessageEvent('levee/run', {
+        data: JSON.stringify([{ event: 'notes', data: '<p>1</p>' }, { event: 'count', data: '1' }, { event: 'notes', data: '<p>2</p>' }]),
+        lastEventId: 'p1',
+      }));
+      htmx.createEventSource('/acme/feed/live');
+      source.dispatchEvent(new MessageEvent('levee/run', { data: '[]', lastEventId: 'levee' }));
+      htmx.createEventSource('/acme/feed/live');
+
+      assert.deepEqual(heard.map((h) => h.join(' ')), ['notes <p>1</p> p1', 'count 1 p1', 'notes <p>2</p> p1']);
+      assert.deepEqual(opened, [
+        '/acme/feed/live?levee-resumes=1',
+        '/acme/feed/live?levee-resumes=1&levee-reopened=1&levee-after=p1',
+        '/acme/feed/live?levee-resumes=1&levee-reopened=1',
+      ]);
+    } finally {
+      globalThis.EventSource = EventSource;
+    }
+  });
+
+  it('opens a stream anew, from no position, once the element that followed it went', () => {
+    const opened = [];
+    const EventSource = globalThis.EventSource;
+    globalThis.EventSource = class extends EventTarget {
+      constructor(url) {
+        super();
+        opened.push(url);
+      }
+    };
+    try {
+      configureHtmx();
+      render('<div id="live" sse-connect="/acme/gone/live"></div>');
+      const source = htmx.createEventSource('/acme/gone/live');
+      document.getElementById('live').dispatchEvent(new CustomEvent('htmx:sseOpen', { bubbles: true, detail: { source } }));
+      source.dispatchEvent(new MessageEvent('levee/run', { data: '[]', lastEventId: 'p1' }));
+      document.getElementById('live').dispatchEvent(new CustomEvent('htmx:beforeCleanupElement', { bubbles: true }));
+      htmx.createEventSource('/acme/gone/live');
+
+      assert.deepEqual(opened, ['/acme/gone/live?levee-resumes=1', '/acme/gone/live?levee-resumes=1']);
+    } finally {
+      globalThis.EventSource = EventSource;
+    }
+  });
+
+  it("loads the page again on a resumable feed's reset, closing its stream", () => {
+    configureHtmx();
+    render('<div id="live"></div>');
+    const source = new EventTarget();
+    source.close = () => { source.closed = true; };
+    document.getElementById('live').dispatchEvent(new CustomEvent('htmx:sseOpen', { bubbles: true, detail: { source } }));
+    const reload = location.reload;
+    let reloaded = 0;
+    location.reload = () => { reloaded++; };
+    try {
+      source.dispatchEvent(new MessageEvent('levee:reset', { data: 'x' }));
+      assert.deepEqual([reloaded, source.closed], [0, undefined]);
+      source.dispatchEvent(new MessageEvent('levee/reset', { data: 'levee', lastEventId: 'levee' }));
+      assert.deepEqual([reloaded > 0, source.closed], [true, true]);
+    } finally {
+      location.reload = reload;
+    }
   });
 
   it("answers a recheck with the browser's cookies, and loads the page again once its caller changed", async () => {

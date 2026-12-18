@@ -662,7 +662,7 @@ internal static partial class NewApp
                 using Microsoft.Extensions.DependencyInjection;
                 using Microsoft.Extensions.Logging;
                 using Npgsql;
-                using {{name}}.Adapters;
+                using {{name}}.Adapters;{{(shape.Composition ? $"\nusing {name}.Composition;" : "")}}
                 using {{name}}.Contracts;
                 using {{name}}.Host;
                 using {{name}}.PipelineTests;
@@ -717,7 +717,7 @@ internal static partial class NewApp
                                 await db.Database.MigrateAsync(ct);
                             },
                             // The modules of Levee's own the app composes, as the owner's deploy step installs them.
-                            Modules = LeveeComposition.Modules,{{(shape.ApiAccess ? $"\n            // The app's credential leads, as its Tool writes them after the modules: the declaration the Host composes with.\n            CredentialLeads = {Credentials(name)}.Leads," : "")}}{{(shape.Jobs ? "\n            // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.\n            Jobs = true," : "")}}
+                            Modules = LeveeComposition.Modules,{{(shape.Composition ? $"\n            // The drains the app declares, read from its registration over the settings the test's Host reads (its\n            // appsettings, user secrets and environment, in Development): each made a role and granted, its login in the settings\n            // the Host is given. None until the app declares one.\n            Plan = LeveeHostPlan.Of<Entry>((services, configuration, environment) => services.{Register(name)}(configuration, environment))," : "")}}{{(shape.ApiAccess ? $"\n            // The app's credential leads, as its Tool writes them after the modules: the declaration the Host composes with.\n            CredentialLeads = {Credentials(name)}.Leads," : "")}}{{(shape.Jobs ? "\n            // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.\n            Jobs = true," : "")}}
                         }, TestContext.Current.CancellationToken);
                         // The database's settings, as a deployment's environment sets them: verified TLS, against the container's own CA.
                         Host = _app.WithWebHostBuilder(host =>

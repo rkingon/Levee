@@ -9,10 +9,14 @@ jobs and `LeveeClient` try it again.
 | Code | Kind | HTTP | Transient | What it means |
 |---|---|---|---|---|
 | `access.beyond_issuer` | Forbidden | 403 | no | A key would get an access word its issuer lacks (a member's role, a key's own access): nothing was issued. |
-| `access.not_granted` | Forbidden | 403 | no | The caller's credential (an API key, a registered client) lacks the operation's access word: nothing was read. Asked once the access policy grants the call, so it holds whatever the policy grants; a call the policy refuses is its refusal. |
+| `access.not_granted` | Forbidden | 403 | no | The caller's credential (an API key, a registered client) lacks the operation's access word: nothing was read. Asked once the access policy grants the call, so it holds whatever the policy grants; a call the policy refuses is its refusal. A credential's call asking for what only a person's own session reaches (their consents, `IConsents`) is refused it too, its write rolled back. |
+| `access.reserved` | Forbidden | 403 | no | A key or a client would get an access word of Levee's own operations' (under `levee.`), which no credential is issued, whoever asks: nothing was issued. |
+| `access.staff_only` | Forbidden | 403 | no | A module of Levee's own declares the operation the platform's staff's alone, and the caller isn't staff, nor did the app open the operation to it (`o.BeyondStaff<TOperation>()`): nothing was read. |
 | `access.unknown` | Validation | 400 | no | A key would get an access word no operation declares, or none: nothing was issued. |
+| `approval.required` | Forbidden | 403 | no | The operation is destructive, and no person approved this very call (its operation, its whole input, its caller): nothing was done. The message carries the receipt a person approves it by, where the app composes an approval. |
 | `caller.unconfirmed` | Unavailable | 503 | yes | A stream's caller couldn't be rechecked (an identity lookup failed or timed out): open it again. |
 | `conflict` | Conflict | 409 | no | A duplicate the store refused: what a repeated `Conflicts` write gets. |
+| `credential.receipt_unavailable` | NotFound | 404 | no | No receipt here that the caller may redeem: unknown, another's, redeemed, cancelled, lapsed, or its delegate's consent withdrawn, alike. Nothing was made. |
 | `effect.in_flight` | Unavailable | 503 | yes | Another run holds the effect's key: try again. |
 | `effect.may_have_acted` | Conflict | 409 | no | May have acted, unseen: a discard or an operator settles it. |
 | `effects.undeclared` | Forbidden | 403 | no | A write in a read-only unit of work: the contract or the handler is wrong. |
@@ -58,11 +62,13 @@ jobs and `LeveeClient` try it again.
 | `scope.undeclared` | Forbidden | 403 | no | No scope declared, or several: the contract is wrong (LEVEE106). |
 | `scope.uninvited` | Forbidden | 403 | no | An acceptance (`Joins = Join.Invited`) no pending invitation to the person's verified addresses matches (none, expired, revoked, declined, accepted): nothing was read. |
 | `scope.violation` | Forbidden | 403 | no | A write outside the unit of work's scope. |
+| `staff.connection_queued` | Forbidden | 403 | no | A client staff connected asked for work that runs later (a job): nothing was queued. A staff connection is held to its consent and its grant as each call is made, and queued work would run where neither is read. |
 | `store.constraint` | Conflict | 409 | no | A check, foreign key or trigger refused the change: repeating it can't help. |
 | `store.contention` | Unavailable | 503 | yes | Transactions collided (a serialization failure, a deadlock, a lock waited on past its bound): try again. |
 | `store.invalid_value` | Validation | 400 | no | A value its column's type refuses (not of the type, as a scope key not the policy's uuid; out of range; too long). SQL's other data exceptions are the query's bug. |
 | `store.stale` | Conflict | 409 | no | An update or delete found no row: changed first (a concurrency token), or hidden from the scope by row-level security. Nothing was written; repeating it as is can't help. |
 | `store.unavailable` | Unavailable | 503 | yes | The store unreachable, or timed out: try again. |
+| `stream.view_changed` | Unavailable | 503 | yes | A resumable stream's caller now sees another view of it than it opened with (another role where it reads): open it again, which reads what is whole, the reader told to discard what it holds. |
 | `unauthenticated` | Unauthenticated | 401 | no | No credentials, or ones the platform doesn't accept. |
 | `webhooks.event_unknown` | Validation | 400 | no | An endpoint subscribed to an event name the catalog doesn't publish to a tenant: no write operation's event, nor an event the app declares (`[ProductEvent]`). Nothing was subscribed. |
 

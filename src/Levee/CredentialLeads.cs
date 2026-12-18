@@ -38,7 +38,7 @@ public sealed class CredentialLead
 /// </summary>
 [Brief("A credential the app hands out (an API key, a client's id and secret), written with the app's own prefix",
     Shape = "Declared once, in Contracts as levee new writes it: public static class <YourApp>Credentials { public static CredentialLeads Leads { get; } = new CredentialLeads { RegisteredClients = new(\"<yourapp>_\"), ThirdPartyClients = new(\"<yourapp>c_\"), ApiKeys = new(\"<yourapp>k_\") }; }. The app composes with it, o.CredentialLeads(<YourApp>Credentials.Leads); the Tool writes it after migrating, every run, LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads), and the pipeline fixture the same (an app whose migrations write the leads instead writes them as literals in a migration per change). Moving off a lead is an edit there: new(\"<new>_\", \"<old>_\"), the old one retired.",
-    Index = "`<YourApp>Credentials.Leads`, declared once: `o.CredentialLeads(...)`, and the Tool's `LeveeSchema.CredentialLeads(...)`",
+    Index = "`<YourApp>Credentials.Leads`, declared once: `o.CredentialLeads(...)`, and the Tool's `LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads)`",
     Doc = "docs/sign-in.md#Your credentials' prefix")]
 public sealed partial class CredentialLeads
 {
@@ -186,10 +186,11 @@ internal static class CredentialLeadChecks
         "The credential leads '{0}' ({1}) and '{2}' ({3}) are one, or one starts the other, so a credential under one could be read as the "
         + "other's. Fix: a lead of its own for each kind, current and retired alike, none the start of another: new(\"<your-lead>_\").");
 
-    /// <summary>Who writes the leads into the database, as each Fix that names them says it.</summary>
+    /// <summary>Who writes the leads into the database, as each Fix that names them says it; its <c>{2}</c> the kind undeclared.</summary>
     internal const string OwnerWrites = "the owner writes the same after migrating: its Tool, every run, from that one declaration, "
         + "LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads), or, where the app's migrations write the leads instead, a migration of their own, "
-        + "migrationBuilder.Sql(LeveeSchema.CredentialLeads(...)), each lead written there as it is";
+        + "migrationBuilder.Sql(LeveeSchema.CredentialLeads(new CredentialLeads {{ {2} = new(\"<your-lead>_\") }})), each lead written there as a literal, "
+        + "never the declaration, which a migration replayed later would read as it is then";
 
     public static readonly StartupCheck UndeclaredAtStart = new(Area,
         "The Host {0}, and the app declares no lead for those credentials ({1}), so none it hands out or reads carries the app's prefix. "

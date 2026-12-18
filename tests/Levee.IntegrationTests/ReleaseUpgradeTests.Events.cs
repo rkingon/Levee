@@ -129,7 +129,7 @@ public sealed partial class ReleaseUpgradeTests
         await drains.RunAsync(name, Ct);
 
         Assert.Single(sink.Events, e => e.Scope == "late");
-        Assert.Equal(1L, await ScalarAsync(owner, "select version::bigint from levee_module where name = 'events'"));
+        Assert.Equal((long)LeveeSchema.EventsVersion, await ScalarAsync(owner, "select version::bigint from levee_module where name = 'events'"));
     }
 
     [Fact]

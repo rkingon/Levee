@@ -4,6 +4,10 @@ internal static class WebhookChecks
 {
     private const string Area = "Webhooks";
 
+    public static readonly RunTimeCheck AdminUninstalled = new(Area,
+        "{0} administers tenants' webhooks, and the installed webhooks module is from before 0.18.0, which has no staff functions. Fix: as the owner, run "
+        + "LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs, then the grants, before the Hosts start.");
+
     public static readonly RunTimeCheck WebhooksOutsideHandler = new(Area,
         "IWebhooks was asked to {0} outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to the scope. "
         + "Fix: ask it in the handler of the scope's operation, awaited before it returns.");
@@ -37,8 +41,8 @@ internal static class WebhookChecks
 
     public static readonly StartupCheck WebhookDeliveryMisdeclared = new(Area,
         "{0}, named by LeveeOptions.Webhooks' Deliver, {1}. Fix: declare it [Operation(..., Internal = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)] with no Holders = Holders.Any, "
-        + "an IOperation<Unit> and IScopedOperation whose ScopeKey is the delivery's scope, and grant its access in the access policy to the platform's sender, "
-        + "(\"<your-access>\", {{ Subject: WebhookSender.Subject, Kind: SubjectKind.System }}) => null.");
+        + "an IOperation<Unit> and IScopedOperation whose ScopeKey is the delivery's scope; the module grants it to its sender alone, which the access policy "
+        + "accepts with its _ when request.ModuleGranted => null arm.");
 
     public static readonly StartupCheck WebhookDeliveryUnmade = new(Area,
         "{0}, named by LeveeOptions.Webhooks' Deliver, {1}. Fix: make it from the delivery alone, w.Deliver(d => new {0}(d.Delivery, d.Scope)), naming no holder.");

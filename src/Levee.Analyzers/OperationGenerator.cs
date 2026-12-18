@@ -85,7 +85,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         var referencedRoles = compilation.SourceModule.ReferencedAssemblySymbols.Select(Roles.Of).ToList();
         var composed = referencedRoles.Contains(Role.Composition);
         // A process that sees no application (it only calls one, through an SDK) has nothing to compose.
-        var application = referencedRoles.Contains(Role.Application) || handlers.Count > 0 || operations.Count > 0;
+        var application = referencedRoles.Contains(Role.Application) || handlers.Count > 0 || operations.Count > 0 || LeveeModules.Contribute(compilation);
         var settings = SettingsOf(own, role, composed, application, adapters, context);
         var credentials = CredentialsOf(own, context);
         var registration = "LeveeRegistration_" + Identifier(compilation.AssemblyName ?? "App");
@@ -188,7 +188,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             }
             foreach (var h in handlers)
             {
-                var contract = h.Streams ? "ISubscriptionHandler" : "IOperationHandler";
+                var contract = h.Resumes ? "IResumableSubscriptionHandler" : h.Streams ? "ISubscriptionHandler" : "IOperationHandler";
                 source.AppendLine("            global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddScoped<"
                     + $"global::Levee.{contract}<{h.Operation.ToDisplayString(Global)}, {h.Result.ToDisplayString(Argument)}>, {h.Handler.ToDisplayString(Global)}>(services);");
             }
@@ -302,9 +302,11 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         SignIn(context, compilation, role, own);
         if (role == Role.Contracts && operations.Any(o => !o.Internal))
         {
+            DuplicateNames(context, operations);
             CatalogContracts(context, compilation, operations, words);
         }
         CatalogWeb(context, compilation, role);
+        HostActivation(context, compilation, role);
     }
 
     /// <summary>The codes this assembly's access policies and admissions declare they refuse with, each checked for shape.</summary>
@@ -525,6 +527,9 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         var parentLevel = named.TryGetValue("Level", out var lv) && lv is int level && level == 1;
         var joins = named.TryGetValue("Joins", out var jn) && jn is int join ? join : 0;
         var everyHolder = named.TryGetValue("Holders", out var hd) && hd is 1;
+        var destructive = named.TryGetValue("Destructive", out var de) && de is true;
+        var module = type.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == Known.ModuleOperationAttribute)
+            ?.ConstructorArguments.FirstOrDefault().Value as string;
         var metadata = type.GetAttributes()
             .Where(a => a.AttributeClass?.GetAttributes().Any(m => m.AttributeClass?.ToDisplayString() == Known.MetadataAttribute) == true)
             .Select(Construct)
@@ -619,8 +624,22 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             context?.ReportDiagnostic(Diagnostic.Create(Descriptors.JoinUnfit, location, name, joins == 1 ? "Found" : "Invited", unfit.Why, unfit.Fix));
         }
 
+        if (destructive && (streams ? ("is a subscription, which no approval holds as it streams", "take Destructive off")
+                : (effects & ~1) == 0 ? ("only reads, so nothing it does needs taking back", "take Destructive off")
+                : idempotency is not (1 or 2) ? ($"declares Idempotency.{IdempotencyText(idempotency)}, and a call whose answer was lost is approved again and runs again",
+                    "declare Idempotency.Idempotent or Idempotency.Conflicts, so running it again does it once")
+                : SecretIn(type, Walked(), "") is { } carried ? ($"its input's {carried} is a [Secret], which the approval a person reads would show",
+                    "take the secret out of its input (a reference to it, read by the handler); a person approves what they can read")
+                : ((string, string)?)null) is { } unapproved)
+        {
+            context?.ReportDiagnostic(Diagnostic.Create(Descriptors.DestructiveUnfit, location, name, unapproved.Item1, unapproved.Item2));
+        }
+        if (compilation is not null)
+        {
+            Reserved(type, name, access, module, location, context);
+        }
         return new OperationModel(type, contract.TypeArguments[0], name, access, summary, effects, idempotency, platform, @internal, streams, metadata,
-            errors, callerScoped, unscoped, parentLevel, location) { Joins = joins, EveryHolder = everyHolder };
+            errors, callerScoped, unscoped, parentLevel, location) { Joins = joins, EveryHolder = everyHolder, Destructive = destructive, Module = module };
     }
 
     /// <summary>
@@ -738,6 +757,44 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
 
         /// <summary>It declares <c>Holders = Holders.Any</c>.</summary>
         public bool EveryHolder { get; init; }
+
+        /// <summary>It declares <c>Destructive = true</c>.</summary>
+        public bool Destructive { get; init; }
+
+        /// <summary>The module of Levee's own contributing it (<c>[LeveeModuleOperation]</c>), or null for the app's own.</summary>
+        public string? Module { get; init; }
+
+        /// <summary>Its MCP tool's name: each dot an underscore.</summary>
+        public string Tool => Name.Replace('.', '_');
+
+        /// <summary>Where it's declared, as a refusal names it.</summary>
+        public string Origin => $"{Type.ToDisplayString()} in {Type.ContainingAssembly?.Name}" + (Module is null ? "" : $" (Levee's module {Module})");
+    }
+
+    /// <summary>
+    /// LEVEE261: an operation or word beginning <c>levee.</c> (an operation's <c>levee_</c>, its MCP tool's) is a module of Levee's
+    /// own's, and a module's is named so, its tool name in MCP's 64 characters.
+    /// </summary>
+    private static void Reserved(INamedTypeSymbol type, string name, string access, string? module, Location location, SourceProductionContext? context)
+    {
+        static bool Levees(string text, bool tool) => text.StartsWith("levee.", StringComparison.Ordinal) || text == "levee" || (tool && text.StartsWith("levee_", StringComparison.Ordinal));
+        if (module is null)
+        {
+            var what = Levees(name, tool: true) ? $"named {name}" : Levees(access, tool: false) ? $"declared with the access word '{access}'" : null;
+            if (what is not null)
+            {
+                context?.ReportDiagnostic(Diagnostic.Create(Descriptors.ReservedName, location, type.ToDisplayString(), what));
+            }
+            return;
+        }
+        var unnamed = !name.StartsWith("levee.", StringComparison.Ordinal) ? $"named {name}, outside levee."
+            : !access.StartsWith("levee.", StringComparison.Ordinal) ? $"declared with the access word '{access}', outside levee."
+            : name.Length > 64 ? $"its MCP tool {name.Replace('.', '_')} longer than 64 characters"
+            : null;
+        if (unnamed is not null)
+        {
+            context?.ReportDiagnostic(Diagnostic.Create(Descriptors.ModuleOperationUnnamed, location, type.ToDisplayString(), module, unnamed));
+        }
     }
 
     /// <summary>An attribute as the expression that makes it again: its constructor arguments, then its named ones.</summary>
@@ -757,7 +814,11 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         _ => constant.ToCSharpString(),
     };
 
-    private sealed record HandlerModel(INamedTypeSymbol Handler, INamedTypeSymbol Operation, ITypeSymbol Result, bool Streams);
+    private sealed record HandlerModel(INamedTypeSymbol Handler, INamedTypeSymbol Operation, ITypeSymbol Result, bool Streams)
+    {
+        /// <summary>It's an <c>IResumableSubscriptionHandler</c>, registered as one.</summary>
+        public bool Resumes { get; init; }
+    }
 
     private sealed record AdapterModel(INamedTypeSymbol Adapter, INamedTypeSymbol Port, string? Name, int Lifetime);
 }

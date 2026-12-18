@@ -331,6 +331,69 @@ public sealed class ParentWorkTests(PostgresFixture postgres) : IClassFixture<Po
     }
 
     [Fact]
+    public async Task A_client_staff_connected_queues_nothing_and_the_same_write_from_their_own_session_does()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var connected = new StaffConnection("kim", "https://client.example/oauth/client.json", new HashSet<string> { "webhook" });
+        async Task<Error?> Tries(Principal caller, string what) => (await dispatcher.SendAsync(new ProbeProjectTries(Rocket, what), caller, Ct)).Error;
+
+        var enqueue = await Tries(connected, "enqueue");
+        var start = await Tries(connected, "start");
+        var queuedBefore = await OwnerScalarAsync(db.Owner, "select count(*) from oxbow_job");
+        var own = await Tries(new StaffMember("kim", "session"), "enqueue");
+
+        Assert.Equal((LeveeErrors.StaffConnectionQueued, ErrorKind.Forbidden), (enqueue?.Code, enqueue?.Kind));
+        Assert.Equal(LeveeErrors.StaffConnectionQueued, start?.Code);
+        Assert.Contains("starts the process NoteProcessInput by a client staff connected", start?.Message ?? "", StringComparison.Ordinal);
+        Assert.Equal(0L, queuedBefore);
+        Assert.Null(own);
+        Assert.Equal(1L, await OwnerScalarAsync(db.Owner, "select count(*) from oxbow_job"));
+    }
+
+    [Fact]
+    public async Task A_client_staff_connected_whose_handler_makes_nothing_of_its_refused_enqueue_writes_nothing_and_is_refused()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var connected = new StaffConnection("kim", "https://client.example/oauth/client.json", new HashSet<string> { "webhook" });
+
+        var enqueued = await dispatcher.SendAsync(new ProbeProjectTries(Rocket, "write, enqueue, swallow"), connected, Ct);
+        var started = await dispatcher.SendAsync(new ProbeProjectTries(Rocket, "write, start, swallow"), connected, Ct);
+        var own = await dispatcher.SendAsync(new ProbeProjectTries(Rocket, "write, enqueue, swallow"), new StaffMember("kim", "session"), Ct);
+
+        Assert.Equal((LeveeErrors.StaffConnectionQueued, ErrorKind.Forbidden), (enqueued.Error?.Code, enqueued.Error?.Kind));
+        Assert.Equal(LeveeErrors.StaffConnectionQueued, started.Error?.Code);
+        Assert.True(own.IsSuccess);
+        Assert.Equal(1L, await AcrossScalarAsync(db.Owner, "select count(*) from texts where body like 'swallowed %'"));
+        Assert.Equal(1L, await OwnerScalarAsync(db.Owner, "select count(*) from oxbow_job"));
+    }
+
+    /// <summary>
+    /// A client staff connected is refused its enqueue or its start before what it asks is looked at: a handler that writes, then
+    /// catches the mistake the same ask would be refused for from staff's own session, commits nothing of its connection's call.
+    /// </summary>
+    [Fact]
+    public async Task A_client_staff_connected_is_refused_its_enqueue_before_its_ask_is_judged_whatever_its_handler_catches()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var connected = new StaffConnection("kim", "https://client.example/oauth/client.json", new HashSet<string> { "webhook" });
+
+        var destructive = await dispatcher.SendAsync(new ProbeProjectTries(Rocket, "write, enqueue destructive, catch"), connected, Ct);
+        var late = await dispatcher.SendAsync(new ProbeProjectTries(Rocket, "write, start late, catch"), connected, Ct);
+        var own = await dispatcher.SendAsync(new ProbeProjectTries(Rocket, "write, enqueue destructive, catch"), new StaffMember("kim", "session"), Ct);
+
+        Assert.Equal(LeveeErrors.StaffConnectionQueued, destructive.Error?.Code);
+        Assert.Equal(LeveeErrors.StaffConnectionQueued, late.Error?.Code);
+        Assert.True(own.IsSuccess);
+        Assert.Equal(1L, await AcrossScalarAsync(db.Owner, "select count(*) from texts where body like 'caught %'"));
+    }
+
+    [Fact]
     public async Task A_projects_operation_declaring_only_a_vendors_effect_claims_and_signals_nothing()
     {
         var db = await DatabaseAsync();

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -37,11 +38,20 @@ public sealed partial class Dispatcher
         {
             return Error.NotFound(LeveeErrors.UnknownOperation, $"{operation.GetType().Name} isn't in the catalog.");
         }
-        if ((HeldToParent(descriptor, principal, "is enqueued") ?? HandedOff(descriptor.Name, principal)) is { } held)
+        // A job runs with no one to approve it: what a person must approve is sent as a call they approve.
+        if (descriptor.Destructive)
         {
-            return held;
+            throw new InvalidOperationException(ApprovalChecks.Enqueued.Format(descriptor.Name));
         }
-        // Nothing keeps a parent with a job, and a parent's write changes its memberships alone: a module's declared platform job
+        if (HeldToParent(descriptor, principal, "is enqueued") is { } parent)
+        {
+            return parent;
+        }
+        if (HandedOff(descriptor.Name, principal) is { } handed)
+        {
+            return handed;
+        }
+        // Nothing keeps a parent with a job, and a parent's write enqueues none: a module's declared platform job
         // aside, sent by the very principal it was declared with.
         if (descriptor.Level == ScopeLevel.Parent)
         {
@@ -120,8 +130,9 @@ public sealed partial class Dispatcher
     /// The admissions alone, in a read-only unit of work of their own: what a subscription, which holds no transaction while it
     /// streams, is admitted by as it opens and each time a projection checks it again.
     /// </summary>
+    // view: told the caller's roles where it reads (its own, its parent's), as the unit of work found them; none where none opened.
     private async Task<Error?> AdmitAsync(OperationDescriptor descriptor, IOperation operation, Principal principal, WorkScope scope, Observation? observed,
-        CancellationToken ct)
+        CancellationToken ct, StrongBox<(string? Role, string? ParentRole)>? view = null)
     {
         // A join is written by the write alone, so asking ahead is the policy's: its admissions run once it has joined.
         if (descriptor.Joins != Join.None)
@@ -140,6 +151,10 @@ public sealed partial class Dispatcher
         {
             var reading = scope with { ReadOnly = true };
             await using var unit = await factory.BeginAsync(reading, principal, (ITransactionWitness?)observed ?? Unwitnessed.Instance, ct);
+            if (view is not null)
+            {
+                view.Value = (unit.MemberRole, unit.MemberParentRole);
+            }
             if (RoleRefuses(descriptor, principal, reading, unit) is { } unentitled)
             {
                 return unentitled;
@@ -270,6 +285,23 @@ public sealed partial class Dispatcher
             ? Error.Forbidden(LeveeErrors.ParentElsewhere, $"{descriptor.Name} {what} by a caller held to a parent, which nothing holds to that parent as it runs.")
             : null;
 
+    /// <summary>
+    /// What a client staff connected may not ask for: queued work (a job, a process), which runs later, in a worker, where neither
+    /// the consent the staff gave it nor the grant it was issued under is read. Refused for the call that asked too
+    /// (<see cref="OperationContext.Refuse"/>), so its write rolls back whatever its handler makes of the refusal.
+    /// </summary>
+    internal static Error? StaffConnected(string operation, string what, Principal principal, OperationContext? asking) =>
+        principal is IStaffDelegatePrincipal || StaffDelegation.Of(principal) is not null
+            ? Queued(operation, what, asking)
+            : null;
+
+    private static Error Queued(string operation, string what, OperationContext? asking)
+    {
+        var refusal = Error.Forbidden(LeveeErrors.StaffConnectionQueued, $"{operation} {what} by a client staff connected, whose work runs as it's asked: "
+            + "nothing holds queued work to the connection. Send it from the staff's own session.");
+        return asking?.Refuse(refusal) ?? refusal;
+    }
+
     private async Task<Error?> AuthorizeAsync(OperationDescriptor descriptor, IOperation operation, Principal principal, WorkScope scope,
         Observation? observed, CancellationToken ct)
     {
@@ -284,7 +316,7 @@ public sealed partial class Dispatcher
         {
             var (denied, limited) = await DecideAccessAsync(descriptor, operation, principal, scope, observed, ct);
             // Told apart from the policy's refusal: a credential's limits refuse whatever the policy granted.
-            var by = denied is null ? null : limited ? "credential limits" : $"access policy {policy}";
+            var by = denied is null ? null : limited ? "credential limits" : denied.Code == LeveeErrors.StaffOnly ? "staff-only" : $"access policy {policy}";
             detail = by is null ? policy : $"refused by {by}: {Telemetry.Bounded(denied!.Code, descriptor, catalog)}";
             if (by is not null)
             {
@@ -305,9 +337,37 @@ public sealed partial class Dispatcher
         Error? denied;
         var byLimits = false;
         var request = new AccessRequest(principal, descriptor, operation, scope);
+        // Before any grant or policy: one that grants by word or by kind never hands a module's staff operation to anyone else.
+        if (!StaffCallers.Pass(descriptor, principal, options))
+        {
+            denied = StaffCallers.Refusal(descriptor);
+            LogDenied(log, descriptor.Name, denied.Code);
+            observed?.Refused(Refuser.AccessPolicy, access.GetType(), denied);
+            return (denied, false);
+        }
+        // A module's sender runs what its module declared, and nothing else, whatever word it shares or the policy grants by kind.
+        var sender = ModuleSenders.Of(principal, options);
+        if (sender is not null && !ModuleSenders.Runs(sender, descriptor, options))
+        {
+            denied = ModuleSenders.Refusal(sender, descriptor);
+            LogDenied(log, descriptor.Name, denied.Code);
+            observed?.Refused(Refuser.AccessPolicy, access.GetType(), denied);
+            return (denied, false);
+        }
         // A call sent from inside another is part of it, and so is what its policy sends: the answer decides what that one keeps.
         AmbientOperation.CheckedFor = observed?.PartOf;
-        if (Grants.Of(descriptor.Access) is { } grant)
+        // Staff are granted a module's staff operations by the module, as its grants would, and no one else is: whom the app
+        // opened one to, its policy decides as its own. The app's policy still decides staff.
+        if (descriptor.StaffOnly)
+        {
+            request = request with { ModuleGranted = StaffCallers.Are(principal) };
+        }
+        // Granted by the module that declared it, as its grants would: the app's policy still decides it.
+        else if (sender is not null)
+        {
+            request = request with { ModuleGranted = true };
+        }
+        else if (Grants.Of(descriptor.Access) is { } grant)
         {
             // Its own holder, ended as it answers: what it left running acts for no call while the policy decides.
             using (AmbientOperation.Check())

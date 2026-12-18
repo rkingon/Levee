@@ -13,12 +13,94 @@ internal sealed class InboundSchema : ModuleSchema
     public const string Name = "inbound";
 
     /// <summary>The module's schema's version, as its package declares it: raised whenever its install makes something new.</summary>
-    public const int Version = 2;
+    public const int Version = 3;
 
-    public override string Install(string schema) => Inbox(schema);
+    public override string Install(string schema) => Inbox(schema) + "\n" + Admin(schema);
 
     public override IReadOnlyList<ModuleFunction> Functions(string schema) =>
-        [.. InboundFunctions(schema).Concat(InboundPollFunctions(schema)).Concat(InboundSocketFunctions(schema)).Select(f => new ModuleFunction(ModuleRole.Runtime, f))];
+        [.. InboundFunctions(schema).Concat(InboundPollFunctions(schema)).Concat(InboundSocketFunctions(schema)).Concat(AdminFunctions(schema))
+            .Select(f => new ModuleFunction(ModuleRole.Runtime, f))];
+
+    /// <summary>What staff's admin operations call (0.18.0), each refusing a transaction Levee's own hasn't marked.</summary>
+    internal static string[] AdminFunctions(string schema) =>
+    [
+        $"{schema}.levee_inbound_admin_list(text, text, text, timestamptz, uuid, integer, jsonb)",
+        $"{schema}.levee_inbound_admin_replay(uuid, text, jsonb, regclass, jsonb)",
+    ];
+
+    /// <summary>
+    /// Staff's reach into every delivery, from Levee's admin operations alone: what a person may see of each (never its
+    /// payload, its key or what a hook said of it), and a replay of one by its source within that source's window.
+    /// </summary>
+    private static string Admin(string schema) => $$"""
+        create or replace function {{schema}}.levee_inbound_admin_guard() returns void
+          language plpgsql stable set search_path = {{schema}}, pg_temp
+          as $$
+          begin
+            if coalesce(current_setting('{{StaffAdmin.Setting}}', true), '') <> '{{StaffAdmin.Mark}}' or not coalesce({{schema}}.levee_platform(), false) then
+              raise exception 'Every delivery is administered by Levee''s staff operations alone' using errcode = '42501';
+            end if;
+          end $$;
+        -- Replayable: settled other than processed, its payload kept, its source still configured and within its window
+        -- (p_windows, each source's in seconds), whether or not the sweep has come by yet.
+        create or replace function {{schema}}.levee_inbound_admin_replayable(r {{schema}}.{{InboundTable}}, p_windows jsonb) returns boolean
+          language sql stable set search_path = {{schema}}, pg_temp
+          as $$ select r.state not in ('pending', 'processed') and r.payload is not null and coalesce(p_windows ? r.source, false)
+                   and (r.settled_at is null
+                     or r.settled_at + make_interval(secs => (p_windows ->> r.source)::double precision) > clock_timestamp()) $$;
+        -- Newest first, a page at a time below (p_before_at, p_before_id); every scope's, parent's, partition's and holder's.
+        create or replace function {{schema}}.levee_inbound_admin_list(p_source text, p_scope text, p_state text, p_before_at timestamptz,
+          p_before_id uuid, p_take integer, p_windows jsonb) returns setof jsonb
+          language plpgsql stable security definer set search_path = {{schema}}, pg_temp
+          as $$
+          begin
+            perform {{schema}}.levee_inbound_admin_guard();
+            return query select jsonb_build_object('id', r.id, 'source', r.source, 'connection', r.connection, 'key_kind', r.key_kind,
+                'state', r.state, 'code', r.code, 'attempts', r.attempts, 'max_attempts', r.max_attempts, 'via', r.via,
+                'received_at', r.received_at, 'last_received_at', r.last_received_at, 'settled_at', r.settled_at,
+                'reopened', r.{{InboundReopenedColumn}}, 'scope', r.bound_scope, 'parent', r.bound_parent,
+                'partition', r.{{InboundPartitionColumn}}, 'holder', r.{{InboundHolderColumn}}, 'handed_to', r.{{InboundHandedColumn}},
+                'replayable', {{schema}}.levee_inbound_admin_replayable(r, p_windows))
+              from {{schema}}.{{InboundTable}} r
+              where (p_source is null or r.source = p_source) and (p_scope is null or r.bound_scope = p_scope)
+                and (p_state is null or r.state = p_state)
+                and (p_before_at is null or (r.received_at, r.id) < (p_before_at, p_before_id))
+              order by r.received_at desc, r.id desc
+              limit least(greatest(p_take, 0), 100);
+          end $$;
+        -- One delivery, named with its source, processed again under the binding it was accepted with, whoever's it is.
+        create or replace function {{schema}}.levee_inbound_admin_replay(p_receipt uuid, p_source text, p_windows jsonb, p_jobs regclass, p_queues jsonb)
+          returns text
+          language plpgsql security definer set search_path = {{schema}}, pg_temp
+          as $$
+          declare r {{schema}}.{{InboundTable}};
+          begin
+            perform {{schema}}.levee_inbound_admin_guard();
+            select * into r from {{schema}}.{{InboundTable}} i where i.id = p_receipt and i.source = p_source for update;
+            if not found then
+              return 'not_found';
+            end if;
+            if r.state = 'pending' then
+              return 'unfinished';
+            end if;
+            if r.state = 'processed' then
+              return 'processed';
+            end if;
+            if not coalesce(p_windows ? r.source, false) or not coalesce(p_queues ? r.source, false) then
+              return 'unknown_source';
+            end if;
+            if not {{schema}}.levee_inbound_admin_replayable(r, p_windows) then
+              return 'expired';
+            end if;
+            if p_jobs is null then
+              return 'no_queue';
+            end if;
+            perform {{schema}}.levee_inbound_replay_of(r.id, p_jobs, p_queues ->> r.source, r.max_attempts);
+            return 'replayed';
+          end $$;
+        revoke all on function {{schema}}.levee_inbound_admin_guard() from public;
+        revoke all on function {{schema}}.levee_inbound_admin_replayable({{schema}}.{{InboundTable}}, jsonb) from public;
+        """;
 
     /// <summary>Each delivery a vendor's source accepted: its key, the binding it was accepted under, its payload until it settles.</summary>
     internal const string InboundTable = "levee_inbound";
@@ -895,6 +977,16 @@ internal sealed class InboundSchema : ModuleSchema
                     where r.source = p_source and r.last_received_at >= p_since and {{schema}}.levee_inbound_visible(r)
                     order by r.received_at, r.id
                     limit greatest(p_take, 0) $$;
+            -- A delivery processed again, once its caller has found it theirs to replay: a new budget of attempts, its binding,
+            -- what it decided and where it was handed kept, so it resumes where it was. The owner's alone, behind each entry point.
+            create or replace function {{schema}}.levee_inbound_replay_of(p_receipt uuid, p_jobs regclass, p_queue text, p_max_attempts integer) returns void
+              language plpgsql security definer set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                update {{schema}}.{{InboundTable}} i set state = 'pending', attempts = 0, code = null, reason = null, settled_at = null, last_attempted_at = null
+                  where i.id = p_receipt;
+                perform {{schema}}.levee_inbound_enqueue(p_jobs, p_receipt, p_queue, p_max_attempts);
+              end $$;
             -- A delivery that didn't process, processed again: a new budget of attempts, what its writes committed and what it
             -- decided kept, so it resumes where it was. Only in its own scope or a scope of its partition, or by the platform (a
             -- parent's delivery, since a parent's level writes nothing), and a held one by its holder; its queue the source's, from p_queues.
@@ -922,12 +1014,11 @@ internal sealed class InboundSchema : ModuleSchema
                 if r.payload is null then
                   return 'expired';
                 end if;
-                update {{schema}}.{{InboundTable}} i set state = 'pending', attempts = 0, code = null, reason = null, settled_at = null, last_attempted_at = null
-                  where i.id = r.id;
-                perform {{schema}}.levee_inbound_enqueue(p_jobs, r.id, coalesce(p_queues ->> r.source, 'default'), r.max_attempts);
+                perform {{schema}}.levee_inbound_replay_of(r.id, p_jobs, coalesce(p_queues ->> r.source, 'default'), r.max_attempts);
                 return 'replayed';
               end $$;
             revoke all on function {{schema}}.levee_inbound_guard() from public;
+            revoke all on function {{schema}}.levee_inbound_replay_of(uuid, regclass, text, integer) from public;
             revoke all on function {{schema}}.levee_inbound_enqueue(regclass, uuid, text, integer) from public;
             revoke all on function {{schema}}.levee_inbound_attempt({{schema}}.{{InboundTable}}, regclass, bigint, timestamptz) from public;
             revoke all on function {{schema}}.levee_inbound_visible({{schema}}.{{InboundTable}}) from public;

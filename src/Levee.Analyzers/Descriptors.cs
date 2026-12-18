@@ -94,7 +94,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor ScopeSetting = Rule(
         "LEVEE004", "Only the dispatcher saves and commits",
-        "This SQL sets what row-level security trusts (levee.scope, levee.platform, levee.parent, the holder: levee.holder, levee.holders, and the caller a job names: levee.subject, levee.system, levee.caller_scope, levee.caller_holder), pins or holds a parent, claims across a parent's partitions, or writes the audit, an idempotency key, a job's end (levee_job_end_*, levee.job_end), a vendor's delivery (levee_inbound_*, levee.inbound), a billed send's record, a once marker or an OAuth grant's ledger (levee_billed_send_*, levee_once_*, levee_oauth_*), a membership or an invitation, a partition's or a parent's (levee_membership_*, levee_invitation_*, levee_parent_membership_*, levee_parent_invitation_*, levee.joining), a tenant's webhooks (levee_webhook_*), or an API key or a registered client (levee_api_key_*, levee_registered_client_*), all the unit of work's alone. Fix: declare the operation's scope (IScopedOperation, CallerScoped, Level = ScopeLevel.Parent or Platform) and its holder (IHeldPrincipal, Holders = Holders.Any) for the dispatcher to set, read with current_setting; claim through IPartitionClaims; the dispatcher audits every write and keys its retries; Levee records a job's end (IDiscardedAs<TDiscard>), keeps a vendor's delivery (AddLeveeInbound) and records a provider's sends and grants (ProviderClient, AuthorizationCode); a person joins by their own write (Joins = Join.Found or Join.Invited); memberships and invitations change through IMemberships and IInvitations; a tenant's webhooks are managed through IWebhooks and sent by Levee's job; keys and clients are issued through IApiKeys and IRegisteredClients");
+        "This SQL sets what row-level security trusts (levee.scope, levee.platform, levee.parent, the holder: levee.holder, levee.holders, and the caller a job names: levee.subject, levee.system, levee.caller_scope, levee.caller_holder), pins or holds a parent, claims across a parent's partitions, or writes the audit, an idempotency key, a job's end (levee_job_end_*, levee.job_end), a vendor's delivery (levee_inbound_*, levee.inbound), a billed send's record, a once marker or an OAuth grant's ledger (levee_billed_send_*, levee_once_*, levee_oauth_*), a membership or an invitation, a partition's or a parent's (levee_membership_*, levee_invitation_*, levee_parent_membership_*, levee_parent_invitation_*, levee.joining), a tenant's webhooks (levee_webhook_*), an API key or a registered client (levee_api_key_*, levee_registered_client_*), a staff member's approval (levee_staff_approval_*), or staff's administration of what runs (levee.admin, levee_*admin_*), all the unit of work's alone. Fix: declare the operation's scope (IScopedOperation, CallerScoped, Level = ScopeLevel.Parent or Platform) and its holder (IHeldPrincipal, Holders = Holders.Any) for the dispatcher to set, read with current_setting; claim through IPartitionClaims; the dispatcher audits every write and keys its retries; Levee records a job's end (IDiscardedAs<TDiscard>), keeps a vendor's delivery (AddLeveeInbound) and records a provider's sends and grants (ProviderClient, AuthorizationCode); a person joins by their own write (Joins = Join.Found or Join.Invited); memberships and invitations change through IMemberships and IInvitations; a tenant's webhooks are managed through IWebhooks and sent by Levee's job; keys and clients are issued through IApiKeys and IRegisteredClients; an approval is spent by the destructive call it approves; staff administer jobs, deliveries, the audit and the drains through Levee's admin operations");
 
     public static readonly DiagnosticDescriptor SignalByHand = Rule(
         "LEVEE022", "Change signals go only through IChangeSignals",
@@ -255,7 +255,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor RawHttp = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} in an {1} project sends HTTP around a typed provider client: its calls have no total timeout, retry whatever they send whatever it does at the vendor, aren't told per attempt, and fail as exceptions instead of Levee's errors. Fix: declare a typed provider client, a class marked [Provider(\"<your-vendor>\")] taking ProviderClient<itself>, each vendor action a method marked [ProviderAction(\"<your-action>\", Acts.Reads)], Acts.Idempotently or Acts.ByKey sending through it; register it in the adapter's registration, services.AddLeveeProvider<<YourVendorClient>>(http => http.BaseAddress = <YourVendorUri>), authentication a DelegatingHandler added to what that returns; the adapter takes the typed client");
+        "{0} in an {1} project sends HTTP around a typed provider client: its calls have no total timeout, retry whatever they send whatever it does at the vendor, aren't told per attempt, and fail as exceptions instead of Levee's errors. Fix: declare a typed provider client, a class marked [Provider(\"<your-vendor>\")] taking ProviderClient<itself>, each vendor action a method marked [ProviderAction(\"<your-action>\", Acts.Reads)], Acts.Idempotently or Acts.ByKey sending through it; register it in the adapter's registration, services.AddLeveeProvider<YourVendorClient>(http => http.BaseAddress = <YourVendorUri>), authentication a DelegatingHandler added to what that returns; the adapter takes the typed client");
 
     public static readonly DiagnosticDescriptor UndeclaredAction = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
@@ -327,11 +327,11 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor SdkKeyMissing = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} is held to its key, and makes its SDK call with none: every run of it (Levee's retry, a job's, a run after a crash) would be a new act at the vendor, or one keyed by a key the SDK made. Fix: hand Levee the send id, a [SendId] parameter, and the SDK the key its call is handed: {1}.SendAsync<<YourSdkResult>>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct); if it changes nothing at the vendor, declare it Acts.Reads");
+        "{0} is held to its key, and makes its SDK call with none: every run of it (Levee's retry, a job's, a run after a crash) would be a new act at the vendor, or one keyed by a key the SDK made. Fix: hand Levee the send id, a [SendId] parameter, and the SDK the key its call is handed: {1}.SendAsync<YourSdkResult>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct); if it changes nothing at the vendor, declare it Acts.Reads");
 
     public static readonly DiagnosticDescriptor SdkOnce = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} acts once (Acts.Once), and makes its call through its vendor's SDK, which has no read of the vendor's Levee can run before it sends: a run after a lost answer would send it again blind, and the call is thrown. Fix: if the SDK sends the vendor's key, declare it Acts.ByKey, hand Levee the send id and the SDK the key its call is handed, {1}.SendAsync<<YourSdkResult>>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct); otherwise send it as a typed request with its landed read");
+        "{0} acts once (Acts.Once), and makes its call through its vendor's SDK, which has no read of the vendor's Levee can run before it sends: a run after a lost answer would send it again blind, and the call is thrown. Fix: if the SDK sends the vendor's key, declare it Acts.ByKey, hand Levee the send id and the SDK the key its call is handed, {1}.SendAsync<YourSdkResult>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct); otherwise send it as a typed request with its landed read");
 
     public static readonly DiagnosticDescriptor SdkReadTransient = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
@@ -415,7 +415,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor VersionedNamesRoot = Rule(
         "LEVEE114", "A versioned operation writes",
-        "{0} is held to the version its caller saw (IVersionedOperation) but doesn't name the root it edits, so a stale edit can't be refused before its handler acts on it. Fix: implement IVersionedOperation<TId> over the root's id, as it implements ExpectedVersion: <YourRootId> IVersionedOperation<<YourRootId>>.RootId => <YourIdMember>; where <YourRootId> is the type the root is keyed by (a typed id in Kernel when two roots share a key type)");
+        "{0} is held to the version its caller saw (IVersionedOperation) but doesn't name the root it edits, so a stale edit can't be refused before its handler acts on it. Fix: implement IVersionedOperation<TId> over the root's id, as it implements ExpectedVersion: <YourRootId> IVersionedOperation<YourRootId>.RootId => <YourIdMember>; where <YourRootId> is the type the root is keyed by (a typed id in Kernel when two roots share a key type)");
 
     public static readonly DiagnosticDescriptor ReadVersionedWrites = Rule(
         "LEVEE114", "A versioned operation writes",
@@ -457,7 +457,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor WebStreamRendering = Rule(
         "LEVEE025", "A web renders on the server, statically",
-        "{0} streams its render ([StreamRendering]): what it renders after its first await reaches the browser only as an update Blazor's script applies, and a Levee web loads none, so the page shows what it rendered before its data for good, a boosted navigation too. Fix: render {1} at once, its stream rendering gone, what it waits on the platform for a region that fetches itself once shown, around what shows meanwhile: <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\"><p>Loading</p></HxRegion>, <YourFragment> a fragment loading it (@attribute [Fragment(\"/<your-route>\")], @inherits Fragment<<YourData>> and its LoadAsync, the markup reading Data)");
+        "{0} streams its render ([StreamRendering]): what it renders after its first await reaches the browser only as an update Blazor's script applies, and a Levee web loads none, so the page shows what it rendered before its data for good, a boosted navigation too. Fix: render {1} at once, its stream rendering gone, what it waits on the platform for a region that fetches itself once shown, around what shows meanwhile: <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\"><p>Loading</p></HxRegion>, <YourFragment> a fragment loading it (@attribute [Fragment(\"/<your-route>\")], @inherits Fragment<YourData> and its LoadAsync, the markup reading Data)");
 
     public static readonly DiagnosticDescriptor WebViews = Rule(
         "LEVEE025", "A web renders on the server, statically",
@@ -669,7 +669,7 @@ internal static class Descriptors
         "{0}'s discard {1} {2}: a discard is sent at least once, as the job's caller, in the scope the job was authorized in, and recorded delivered as it commits. Fix: declare {1} [Operation(\"<your-area>.<your-verb>\", \"<your-access>\", Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent{3})]{4}, as {0} is, its handler recording the end through its ports and sending nothing else");
 
     public static readonly DiagnosticDescriptor ParentLevelActs = Rule(
-        "LEVEE124", "A parent's level reads, and writes only its memberships",
+        "LEVEE124", "A parent's level reads, or writes the parent its input names",
         "{0} runs at a parent's level (Level = ScopeLevel.Parent) and {1}. Fix: {2}");
 
     public static readonly DiagnosticDescriptor JoinUnfit = Rule(
@@ -683,12 +683,12 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor RefreshByHand = Rule(
         "LEVEE150", "A user's refresh token is exchanged by Levee",
         "{0} sends OAuth's refresh-token grant by hand (grant_type refresh_token): a retry, a job's next run or another node sends the same refresh token again, a reuse the vendor may answer by revoking the user's grant, and the token is kept wherever the app keeps it. "
-        + "Fix: register the provider's users' grants, .AddLeveeAuthorizationCode<<YourSettings>>(s => new AuthorizationCodeClient(s.<YourTokenUrl>, s.<YourClientId>, s.<YourClientSecret>, s.<YourRedirectUrl>)), and send the action WithCredential(ProviderCredential.Granted(<yourConnection>.Grant)): Levee refreshes the token, once across nodes");
+        + "Fix: register the provider's users' grants, .AddLeveeAuthorizationCode<YourSettings>(s => new AuthorizationCodeClient(s.<YourTokenUrl>, s.<YourClientId>, s.<YourClientSecret>, s.<YourRedirectUrl>)), and send the action WithCredential(ProviderCredential.Granted(<yourConnection>.Grant)): Levee refreshes the token, once across nodes");
 
     public static readonly DiagnosticDescriptor CodeByHand = Rule(
         "LEVEE151", "A user's authorization code is exchanged by Levee",
         "{0} sends OAuth's authorization-code grant by hand (grant_type authorization_code): a callback delivered twice exchanges the code twice, and what it's exchanged for is kept wherever the app keeps it. "
-        + "Fix: take AuthorizationCode<<YourApi>> in the adapter and finish the consent its attempt began, await <yourAuthorizationCode>.FinishAsync(<yourCallback>, <yourCancellationToken>), the consent begun with BeginAsync and the provider registered .AddLeveeAuthorizationCode<<YourSettings>>(s => new AuthorizationCodeClient(s.<YourAuthorizeUrl>, s.<YourTokenUrl>, s.<YourClientId>, s.<YourClientSecret>, s.<YourRedirectUrl>))");
+        + "Fix: take AuthorizationCode<YourApi> in the adapter and finish the consent its attempt began, await <yourAuthorizationCode>.FinishAsync(<yourCallback>, <yourCancellationToken>), the consent begun with BeginAsync and the provider registered .AddLeveeAuthorizationCode<YourSettings>(s => new AuthorizationCodeClient(s.<YourAuthorizeUrl>, s.<YourTokenUrl>, s.<YourClientId>, s.<YourClientSecret>, s.<YourRedirectUrl>))");
 
     public static readonly DiagnosticDescriptor MalformedCredential = Rule(
         "LEVEE125", "A sealed credential is a record of secrets",
@@ -701,8 +701,8 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor ConnectOpensByHand = Rule(
         "LEVEE126", "A webhook key the connection keeps is opened by Levee",
         "{0}'s Connect reaches the key ring itself ({1}): a webhook key the app opens by hand is a second way to its secrets, beside the sealed one Levee opens and holds to its row. "
-        + "Fix: keep the key on the connection's root as a [Credential] record of its own, Sealed<<YourWebhookKey>>, and connect from the root, "
-        + "o.ConnectFrom<<YourRoot>, <YourWebhookKey>>([r => r.<YourKeySlot>], k => k.<YourSecret>), with no Connect; a key the app's settings hold is read from its [Settings] record, never decrypted in Connect");
+        + "Fix: keep the key on the connection's root as a [Credential] record of its own, Sealed<YourWebhookKey>, and connect from the root, "
+        + "o.ConnectFrom<YourRoot, YourWebhookKey>([r => r.<YourKeySlot>], k => k.<YourSecret>), with no Connect; a key the app's settings hold is read from its [Settings] record, never decrypted in Connect");
 
     public static readonly DiagnosticDescriptor OutcomeUnsent = Rule(
         "LEVEE127", "What the catalog declares, a test asserts",
@@ -737,7 +737,7 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor IdentityHeld = Rule(
         "LEVEE043", "Sign-in is the Host's",
         "{0} holds {1}, sign-in's own, where an operation runs: a handler or an adapter that reads a user's password, tokens or roles decides who someone is past the token the Host verified, and keeps a second answer to who belongs where beside the scope's. "
-        + "Fix: read the caller from the operation, context.PrincipalAs<<YourMember>>(); add someone to a scope in the partition's write, memberships.GrantAsync(<yourSubject>, \"<YourRole>\", ct), the handler taking IMemberships; users, passwords and tokens stay the Host's, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment)");
+        + "Fix: read the caller from the operation, context.PrincipalAs<YourMember>(); add someone to a scope in the partition's write, memberships.GrantAsync(<yourSubject>, \"<YourRole>\", ct), the handler taking IMemberships; users, passwords and tokens stay the Host's, builder.AddLeveeHost(host => host.Identity(o => <YourSignIn>))");
 
     public static readonly DiagnosticDescriptor SignedInShape = Rule(
         "LEVEE044", "A signed-in caller is one record of each kind, where the app composes",
@@ -787,22 +787,22 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor LongPortUntimed = Rule(
         "LEVEE142", "A port that runs long is called only from a long step",
         "{0}.{1} takes no CancellationToken, and {0} runs for minutes outside the platform: nothing stops it when its run times out, its node shuts down, or the run is cancelled. "
-        + "Fix: take the step's token, last, and stop on it: Task<Result<<YourResult>>> {1}(<YourArguments>, CancellationToken ct);");
+        + "Fix: take the step's token, last, and stop on it: Task<Result<YourResult>> {1}(<YourArguments>, CancellationToken ct);");
 
     public static readonly DiagnosticDescriptor LongPortNotTask = Rule(
         "LEVEE142", "A port that runs long is called only from a long step",
         "{0}.{1} returns {2}, and {0} runs for minutes outside the platform: the long step waits only for a task, so an adapter's {1} that answers anything else, an async void above all, may still run when the step ends and disposes it. "
-        + "Fix: return a task the step awaits, and take the step's token, last: Task<Result<<YourResult>>> {1}(<YourArguments>, CancellationToken ct);");
+        + "Fix: return a task the step awaits, and take the step's token, last: Task<Result<YourResult>> {1}(<YourArguments>, CancellationToken ct);");
 
     public static readonly DiagnosticDescriptor LongPortIndexerUntimed = Rule(
         "LEVEE142", "A port that runs long is called only from a long step",
         "{0}'s indexer takes no CancellationToken, and {0} runs for minutes outside the platform: nothing stops it when its run times out, its node shuts down, or the run is cancelled. "
-        + "Fix: take the step's token, last, and stop on it: Task<Result<<YourResult>>> this[<YourArguments>, CancellationToken ct] {{ get; }}");
+        + "Fix: take the step's token, last, and stop on it: Task<Result<YourResult>> this[<YourArguments>, CancellationToken ct] {{ get; }}");
 
     public static readonly DiagnosticDescriptor LongPortNotMethod = Rule(
         "LEVEE142", "A port that runs long is called only from a long step",
         "{0}.{1} is {2}, whose accessors take no CancellationToken, and {0} runs for minutes outside the platform: a port that runs long declares only methods and indexers, each taking the step's token, so nothing on it runs past its run's timeout, its node's shutdown or the run's cancellation. "
-        + "Fix: declare a method that takes the step's token, last, and answers what the step waits for: Task<Result<<YourResult>>> {1}Async(<YourArguments>, CancellationToken ct);");
+        + "Fix: declare a method that takes the step's token, last, and answers what the step waits for: Task<Result<YourResult>> {1}Async(<YourArguments>, CancellationToken ct);");
 
     public static readonly DiagnosticDescriptor LongPortUncancelled = Rule(
         "LEVEE142", "A port that runs long is called only from a long step",
@@ -822,7 +822,7 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor LongPortUnwaitable = Rule(
         "LEVEE142", "A port that runs long is called only from a long step",
         "{0} {2}, and it's handed {1}, so the long step that calls it can't wait for it: the step ends, and its adapter is disposed, while {1} still runs. "
-        + "Fix: return a Task the step awaits: async Task<Result<<YourResult>>> {0}({1} port, <YourArguments>, CancellationToken ct)");
+        + "Fix: return a Task the step awaits: async Task<Result<YourResult>> {0}({1} port, <YourArguments>, CancellationToken ct)");
 
     public static readonly DiagnosticDescriptor LongRepositoryMarked = Rule(
         "LEVEE143", "A long step calls a port marked to run long, through an adapter of its own",
@@ -842,7 +842,7 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor LongStepOpen = Rule(
         "LEVEE143", "A long step calls a port marked to run long, through an adapter of its own",
         "Long step {0} calls {1}, a type parameter, and the port a long step runs is the one it names, read for [Port(RunsLong = true)] as it's closed, which nothing here can see. "
-        + "Fix: name the marked port: context.LongStepAsync<<YourPort>, <YourResult>>(\"{0}\", (port, ct) => port.<YourCall>(<YourArguments>, ct), ct);");
+        + "Fix: name the marked port: context.LongStepAsync<YourPort, YourResult>(\"{0}\", (port, ct) => port.<YourCall>(<YourArguments>, ct), ct);");
 
     public static readonly DiagnosticDescriptor LongStepUnmarked = Rule(
         "LEVEE143", "A long step calls a port marked to run long, through an adapter of its own",
@@ -931,37 +931,62 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor GuestsWithoutRecord = Rule(
         "LEVEE178", "Guests sign in as a record the app marks",
-        "AddLeveeIdentity declares guests (o.SignIn.Guests), and none of the app's [SignedIn] records is a guest's, so the mapping makes a guest's token no caller: every call a guest makes is answered 401. "
+        "The Host's sign-in declares guests (o.SignIn.Guests), and none of the app's [SignedIn] records is a guest's, so the mapping makes a guest's token no caller: every call a guest makes is answered 401. "
         + "Fix: mark the guest's record in {0}, beside the app's other [SignedIn] records, [SignedIn(Caller.Guest)] {1} sealed record <YourGuest>(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor GuestRecordUnmarked = Rule(
         "LEVEE178", "Guests sign in as a record the app marks",
-        "AddLeveeIdentity declares guests (o.SignIn.Guests), and {0}, the app's IGuestPrincipal in {1}, isn't marked [SignedIn(Caller.Guest)], so the mapping makes a guest's token no caller: every call a guest makes is answered 401. "
+        "The Host's sign-in declares guests (o.SignIn.Guests), and {0}, the app's IGuestPrincipal in {1}, isn't marked [SignedIn(Caller.Guest)], so the mapping makes a guest's token no caller: every call a guest makes is answered 401. "
         + "Fix: {2}",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor GuestRecordElsewhere = Rule(
         "LEVEE178", "Guests sign in as a record the app marks",
-        "AddLeveeIdentity declares guests (o.SignIn.Guests), and {0}, the app's IGuestPrincipal in {1}, isn't marked [SignedIn(Caller.Guest)], so the mapping makes a guest's token no caller: every call a guest makes is answered 401. "
+        "The Host's sign-in declares guests (o.SignIn.Guests), and {0}, the app's IGuestPrincipal in {1}, isn't marked [SignedIn(Caller.Guest)], so the mapping makes a guest's token no caller: every call a guest makes is answered 401. "
         + "Fix: move it into {2}, beside the app's other [SignedIn] records (one assembly marks them all), {3}",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor DelegatesWithoutRecord = Rule(
         "LEVEE180", "Third-party clients act as a record the app marks",
-        "AddLeveeIdentity takes third-party clients (o.ThirdPartyClients), and none of the app's [SignedIn] records is a delegate's, so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. "
+        "The Host's sign-in takes third-party clients (o.ThirdPartyClients), and none of the app's [SignedIn] records is a delegate's, so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. "
         + "Fix: mark the delegate's record in {0}, beside the app's other [SignedIn] records, [SignedIn(Caller.Delegate)] {1} sealed record <YourConnectedApp>(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor DelegateRecordUnmarked = Rule(
         "LEVEE180", "Third-party clients act as a record the app marks",
-        "AddLeveeIdentity takes third-party clients (o.ThirdPartyClients), and {0}, the app's IDelegatePrincipal in {1}, isn't marked [SignedIn(Caller.Delegate)], so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. "
+        "The Host's sign-in takes third-party clients (o.ThirdPartyClients), and {0}, the app's IDelegatePrincipal in {1}, isn't marked [SignedIn(Caller.Delegate)], so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. "
         + "Fix: {2}",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor DelegateRecordElsewhere = Rule(
         "LEVEE180", "Third-party clients act as a record the app marks",
-        "AddLeveeIdentity takes third-party clients (o.ThirdPartyClients), and {0}, the app's IDelegatePrincipal in {1}, isn't marked [SignedIn(Caller.Delegate)], so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. "
+        "The Host's sign-in takes third-party clients (o.ThirdPartyClients), and {0}, the app's IDelegatePrincipal in {1}, isn't marked [SignedIn(Caller.Delegate)], so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. "
+        + "Fix: move it into {2}, beside the app's other [SignedIn] records (one assembly marks them all), {3}",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor StaffDelegatesLater = Rule(
+        "LEVEE180", "Third-party clients act as a record the app marks",
+        "The Host's sign-in takes clients the platform's staff connect (t.Staff()), and staff connections through third-party clients arrive in 0.18.1: "
+        + "0.18.0 issues no staff delegate, and the Host refuses to start. Fix: take t.Staff() out of the Host's third-party clients, and keep staff on their own "
+        + "sign-in at the Host, where Levee's administration is theirs",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor StaffDelegatesWithoutRecord = Rule(
+        "LEVEE180", "Third-party clients act as a record the app marks",
+        "The Host's sign-in takes clients staff connect (t.Staff()), and none of the app's [SignedIn] records is a staff delegate's, so the mapping makes the token staff consent to no caller: a client is listed tools and refused every call. "
+        + "Fix: mark the staff delegate's record in {0}, beside the app's other [SignedIn] records, [SignedIn(Caller.StaffDelegate)] {1} sealed record <YourStaffConnection>(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal {{ public override SubjectKind Kind => SubjectKind.Operator; }}",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor StaffDelegateRecordUnmarked = Rule(
+        "LEVEE180", "Third-party clients act as a record the app marks",
+        "The Host's sign-in takes clients staff connect (t.Staff()), and {0}, the app's IStaffDelegatePrincipal in {1}, isn't marked [SignedIn(Caller.StaffDelegate)], so the mapping makes the token staff consent to no caller: a client is listed tools and refused every call. "
+        + "Fix: {2}",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor StaffDelegateRecordElsewhere = Rule(
+        "LEVEE180", "Third-party clients act as a record the app marks",
+        "The Host's sign-in takes clients staff connect (t.Staff()), and {0}, the app's IStaffDelegatePrincipal in {1}, isn't marked [SignedIn(Caller.StaffDelegate)], so the mapping makes the token staff consent to no caller: a client is listed tools and refused every call. "
         + "Fix: move it into {2}, beside the app's other [SignedIn] records (one assembly marks them all), {3}",
         WellKnownDiagnosticTags.CompilationEnd);
 
@@ -1026,6 +1051,12 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor ModuleHostInactive = Rule(
         "LEVEE196", "A Host maps each Host part it references",
         "{0} references {1}, the Host side of Levee's module {2}, and doesn't activate it: what it maps would run without the services it serves with. Fix: {3}",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor ModuleHostByHand = Rule(
+        "LEVEE196", "A Host maps each Host part it references",
+        "{0} calls {1} itself, which its generated activation calls for the Host side of Levee's module {2}: the side would be activated or mapped twice, each time with other choices. "
+        + "Fix: {3}",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor ModuleHostUncomposed = Rule(
@@ -1122,6 +1153,21 @@ internal static class Descriptors
         "AddLeveePostgres<{0}> makes {0} the unit of work, and Levee's module {1}, which keeps tables in the app's database, is composed here and not referenced by {2}, the project that declares {0}: "
         + "the Tool, which composes through {2}, would install nothing of it, and the Host would refuse to start. Fix: reference {3} from {2} (<PackageReference Include=\"{3}\" />)");
 
+    public static readonly DiagnosticDescriptor FixtureDrainsUnsaid = Rule(
+        "LEVEE211", "A test's database that installs the app's modules says which drains it grants",
+        "This LeveePostgresOptions installs the app's modules (Modules) where Levee.Events, the module a drain reads, is referenced, and says neither "
+        + "which drains it grants (Plan) nor a drain's role (DrainRole): it grants no drain, as the Tool grants only the drains the app declares, so a Host "
+        + "under test that composes a drain would be refused as it starts. Before 0.18 it made a drain role from the modules alone. "
+        + "Fix: Plan = LeveeOwnerPlan.Of(<YourRegisteredServices>), the app's registration as its Tool reads it, to grant the drains it declares; "
+        + "DrainRole = \"<yourDrainRole>\" for a drain kept on a connection string of its own; or DrainRole = null where no Host under test runs a drain");
+
+    public static readonly DiagnosticDescriptor ParentDeliveryUndeclared = Rule(
+        "LEVEE212", "A composition that delivers a partition's invitations delivers an organization's",
+        "The app composes Levee.Invitations, whose staff's levee.invitations.invite invites to an organization, and declares Deliver ({0}) for a "
+        + "partition's invitations alone: an organization's invitation would be made and never sent, so the Host refuses to start. "
+        + "Fix: declare its email apart, an operation of its own declared as {0} is, beside the partition's: .DeliverToParents(invite => "
+        + "new <YourSendOrganizationInvitation>(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))");
+
     public static readonly DiagnosticDescriptor HolderFromInput = Rule(
         "LEVEE215", "A holder named by the input is the platform's own operation's",
         "{0} takes its holder from its input ({1} is an IHeldOperation) and a client can call it: Levee refuses an input's holder to every caller but the platform, "
@@ -1180,8 +1226,8 @@ internal static class Descriptors
         "LEVEE250", "A user's authorization request is begun by Levee",
         "{0} builds OAuth's authorization request by hand ({1}): its state and PKCE verifier are then the app's to make, keep and check, where a lost check lets another browser's or another member's callback finish the consent. "
         + "Fix: begin it on the platform and send the browser on from the web: in the connect operation's handler, return await <yourPort>.BeginConsentAsync(<yourConnection>.Grant, ct) "
-        + "(the adapter's AuthorizationCode<<YourApi>>.BeginAsync, the vendor's authorization endpoint, scope and parameters registered with AddLeveeAuthorizationCode), "
-        + "and in the web, a form's POST answered LeveeConsent.Begin(new <YourConnect>(<yourConnection>), <yourReturnUrl>)");
+        + "(the adapter's AuthorizationCode<YourApi>.BeginAsync, the vendor's authorization endpoint, scope and parameters registered with AddLeveeAuthorizationCode), "
+        + "and map the browser's side by one call, app.MapLeveeConsent<YourFormPage>(\"<your-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>), \"<your-callback>\", callback => new <YourFinish>(callback))");
 
     public static readonly DiagnosticDescriptor VerifierByHand = Rule(
         "LEVEE251", "A user's PKCE verifier is made and kept by Levee",
@@ -1192,7 +1238,52 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor CallbackByHand = Rule(
         "LEVEE252", "A consent's callback is mapped by Levee",
         "{0} makes an OAuthConsentCallback by hand: one that didn't come through MapLeveeConsent skipped the check that this browser began the attempt it finishes. "
-        + "Fix: map the callback, app.MapLeveeConsent(\"<your-callback>\", callback => new <YourFinish>(callback)), and take the callback the operation carries");
+        + "Fix: map the consent by one call, app.MapLeveeConsent<YourFormPage>(\"<your-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>), \"<your-callback>\", callback => new <YourFinish>(callback)), "
+        + "and take the callback the operation carries");
+
+    private const string ConsentOneCall = "A consent's form, begin and callback are mapped by one call";
+
+    public static readonly DiagnosticDescriptor ConsentMappedApart = Rule(
+        "LEVEE253", ConsentOneCall,
+        "{0} maps a consent's callback alone, as before 0.18, and the call no longer binds: its form's page, its begin and its callback are mapped by one call, "
+        + "which marks the begin, checks its token for the session and holds the vendor's redirect URI to the callback. "
+        + "Fix: map all three at once, the form's page at your form's path, its POST the begin, {1}; then delete the begin's route and the form page's route");
+
+    public static readonly DiagnosticDescriptor ConsentBegunApart = Rule(
+        "LEVEE253", ConsentOneCall,
+        "{0} answers a form's POST with LeveeConsent.Begin, as before 0.18, which no longer exists: its form's page, its begin and its callback are mapped by one call, "
+        + "which marks the begin, checks its token for the session and holds the vendor's redirect URI to the callback. "
+        + "Fix: map all three at once, the form's page at your form's path, its POST the begin, {1}; then delete this route, the form page's route and the callback's MapLeveeConsent");
+
+    public static readonly DiagnosticDescriptor ProviderKeyTaken = Rule(
+        "LEVEE270", "A provider's key is read by its registration alone",
+        "{0} takes {1}, {2}'s key (KeyOf = typeof({2})), from the container: a provider's key is read by Levee for its registration alone and put only on the sends that reach the vendor, "
+        + "so Development, which answers {2} itself, never asks for it; the container refuses it to anything else. "
+        + "Fix: send it with the provider, services.AddLeveeProvider<{2}>(http => http.BaseAddress = <YourVendorUri>).AddLeveeKey(ProviderKey.Bearer<{1}>(key => key.<YourKey>)) (Header, Headers, Basic or Query where the vendor reads it there), "
+        + "in place of a handler that reads it; take what else the code needs (an address, a limit) from the provider's settings record");
+
+    public static readonly DiagnosticDescriptor ToolNameClash = Rule(
+        "LEVEE103", "Operation names are unique",
+        "{0} and {1} would both be the MCP tool {2}, each dot an underscore: {3} and {4}. Fix: rename the app's own so the two differ apart from where a dot and an underscore stand; a name is the wire contract, so keep the one clients already call");
+
+    public static readonly DiagnosticDescriptor DestructiveUnfit = Rule(
+        "LEVEE260", "A destructive operation is a write a person approves",
+        "{0} declares Destructive and {1}. Fix: {2}");
+
+    public static readonly DiagnosticDescriptor ReservedName = Rule(
+        "LEVEE261", "Levee's own operations are named for Levee",
+        "{0} is {1}, and an operation or access word beginning levee. (or an operation's beginning levee_, its MCP tool name) is a module of Levee's own's, so it would share a name or a consent with one. Fix: name it for the app's own area, [Operation(\"<your-area>.<your-verb>\", \"<your-access>\")]");
+
+    public static readonly DiagnosticDescriptor ModuleOperationUnnamed = Rule(
+        "LEVEE261", "Levee's own operations are named for Levee",
+        "{0} is an operation of Levee's module {1}, {2}. Fix: name it levee.<module>.<verb>, its access word levee.<set>.read or levee.<set>.write, its MCP tool name (each dot an underscore) at most 64 characters");
+
+    public static readonly DiagnosticDescriptor ExternalSchemeUndeclared = Rule(
+        "LEVEE280", "A Host that adds an external sign-in scheme declares external logins",
+        "{0} adds an external sign-in scheme, and the Host's sign-in declares no external logins, so no page offers it and a request it's asked for "
+        + "would fail on its options (a client id never set): the Host refuses to start. "
+        + "Fix: declare them where the Host composes sign-in, builder.AddLeveeHost(host => host.Identity(o => o.SignIn.ExternalLogins(), auth => auth.{1})), "
+        + "or take the scheme out");
 
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
@@ -1220,10 +1311,13 @@ internal static class Descriptors
         "LEVEE193", "LEVEE194",
         "LEVEE196", "LEVEE197", "LEVEE198",
         "LEVEE205", "LEVEE206", "LEVEE207",
-        "LEVEE208", "LEVEE209", "LEVEE210",
+        "LEVEE208", "LEVEE209", "LEVEE210", "LEVEE211", "LEVEE212",
         "LEVEE215", "LEVEE216",
         "LEVEE235",
         "LEVEE240",
-        "LEVEE250", "LEVEE251", "LEVEE252",
+        "LEVEE250", "LEVEE251", "LEVEE252", "LEVEE253",
+        "LEVEE260", "LEVEE261",
+        "LEVEE270",
+        "LEVEE280",
     ];
 }

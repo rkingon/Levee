@@ -20,6 +20,7 @@ public sealed partial class OperationGenerator
     private const string HeldContract = "Levee.IHeldPrincipal";
     private const string AccessLimited = "Levee.IAccessLimitedPrincipal";
     private const string Delegated = "Levee.IDelegatePrincipal";
+    private const string StaffDelegated = "Levee.IStaffDelegatePrincipal";
 
     private const string SessionClaim = "sid";
 
@@ -47,6 +48,10 @@ public sealed partial class OperationGenerator
         (6, "ParentClient", "parent_client", ["Subject", "ParentKey", "Access"], ["Levee.IParentScopedPrincipal", AccessLimited],
             ["Levee.IScopedPrincipal", "Levee.IMemberPrincipal", Delegated], false,
             "{1} sealed record {0}(string Subject, string ParentKey, IReadOnlySet<string> Access) : Principal(Subject), IParentScopedPrincipal, IAccessLimitedPrincipal;"),
+        // Staff's, through a client they connected: no membership and no scope, held to the words they selected and to its connection.
+        (7, "StaffDelegate", "staff_delegate", ["Subject", "Client", "Access"], [StaffDelegated],
+            ["Levee.IMemberPrincipal", "Levee.IScopedPrincipal", "Levee.IParentScopedPrincipal", Delegated], false,
+            "{1} sealed record {0}(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal {{ public override SubjectKind Kind => SubjectKind.Operator; }}"),
     ];
 
     /// <summary>A client's record taking the holder its key was issued for: an <c>IHeldPrincipal</c> too, as the dispatcher reads it.</summary>
@@ -141,7 +146,19 @@ public sealed partial class OperationGenerator
             .AppendLine("        /// each present once, is that record; anything else is null, answered 401.")
             .AppendLine("        /// </summary>")
             .AppendLine("        public static global::Levee.Principal? Principal(global::System.Security.Claims.ClaimsPrincipal user)")
-            .AppendLine("        {")
+            .AppendLine("        {");
+        // Staff and a staff delegate are made of the credential Levee's own authentication validated for the very result mapped,
+        // or are no one: never of claims, whatever the Host's claims transformation made of them.
+        var staffed = mapped.FirstOrDefault(m => Callers.First(c => c.Kind == m.Kind).Name == "Staff");
+        var delegated = mapped.FirstOrDefault(m => Callers.First(c => c.Kind == m.Kind).Name == "StaffDelegate").Type;
+        var staff = staffed.Type is not { } staffType ? "null"
+            : staffed.Session ? $"static (s, sid) => sid is null ? null : new {staffType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}(Subject: s, SessionId: sid)"
+            : $"static (s, sid) => new {staffType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}(Subject: s)";
+        source
+            .AppendLine($"            if (global::Levee.LeveeStaffCredential.Validated(user, {staff}, {(delegated is null ? "null" : $"static (s, c, a) => new {delegated.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}(Subject: s, Client: c, Access: a)")}, out var validated))")
+            .AppendLine("            {")
+            .AppendLine("                return validated;")
+            .AppendLine("            }")
             .AppendLine("            if (user.Identity?.IsAuthenticated != true)")
             .AppendLine("            {")
             .AppendLine("                return new global::Levee.AnonymousPrincipal();")
@@ -156,6 +173,11 @@ public sealed partial class OperationGenerator
         foreach (var (type, kind, session, holds) in mapped.OrderBy(m => m.Kind))
         {
             var caller = Callers.First(c => c.Kind == kind);
+            // Made above, of what was validated: never of claims.
+            if (caller.Name is "Staff" or "StaffDelegate")
+            {
+                continue;
+            }
             var name = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
             var made = string.Join(", ", caller.Parameters.Concat(session ? ["SessionId"] : []).Concat(holds ? ["Holder"] : []).Select(p => p switch
             {
@@ -169,10 +191,8 @@ public sealed partial class OperationGenerator
                 : $"!user.HasClaim(c => c.Type == \"{ScopeClaim}\")";
             // Only a parent's client's token names a parent, and it names one alone.
             held += caller.Parameters.Contains("ParentKey") ? $" && Single(user, \"{ParentClaim}\") is {{ }} parent" : $" && !user.HasClaim(c => c.Type == \"{ParentClaim}\")";
-            if (caller.Parameters.Contains("Client"))
-            {
-                held += $" && Single(user, \"{ClientClaim}\") is {{ }} client";
-            }
+            // Only a delegate's token names a client: any other kind's naming one is no one's.
+            held += caller.Parameters.Contains("Client") ? $" && Single(user, \"{ClientClaim}\") is {{ }} client" : $" && !user.HasClaim(c => c.Type == \"{ClientClaim}\")";
             held += caller.Parameters.Contains("Access") ? " && Access(user) is { } access" : $" && !user.HasClaim(c => c.Type == \"{AccessClaim}\")";
             // Only a key issued for a holder names one, and only a client's record that takes it is made from one: any other is no one's,
             // never a caller its key's holder no longer holds.
@@ -241,6 +261,8 @@ public sealed partial class OperationGenerator
         {
             return caller.Name == "Staff"
                 ? $"it's an {never.Substring("Levee.".Length)}, and staff hold no membership and no credential's scope: the access policy grants them what they reach"
+                : caller.Name == "StaffDelegate"
+                ? $"it's an {never.Substring("Levee.".Length)}, and a client staff connected holds no membership and no scope: the access policy grants staff what they reach, within the words they selected"
                 : $"it's an {never.Substring("Levee.".Length)}, and a parent's client is held to its parent's partitions, never one scope key, a membership or a member's consent";
         }
         var heldForm = Holds(caller) && Constructor(type, [.. caller.Parameters, "Holder"]);
@@ -257,7 +279,7 @@ public sealed partial class OperationGenerator
                 : isHeld ? "it's an IHeldPrincipal with no constructor taking the holder, so its holder isn't the one its key was issued for"
                 : "it takes a Holder and isn't an IHeldPrincipal, so the dispatcher wouldn't hold its caller to the holder its key was issued for";
         }
-        if (caller.Name == "Staff" && !Operator(type, compilation))
+        if (caller.Name is "Staff" or "StaffDelegate" && !Operator(type, compilation))
         {
             return "its Kind isn't SubjectKind.Operator, so what staff do would be recorded as a customer's, and kept in a drain of what customers did";
         }
@@ -323,12 +345,15 @@ public sealed partial class OperationGenerator
         foreach (var (name, contract, what) in new[]
         {
             ("Access", AccessLimited, "other words"), ("ScopeKey", "Levee.IScopedPrincipal", "another scope"), ("Client", Delegated, "another client"),
+            ("Client", StaffDelegated, "another client"),
             ("ParentKey", "Levee.IParentScopedPrincipal", "another parent"), ("Holder", HeldContract, "another holder"),
         })
         {
             // The database holds a parent's client to the parent its interface answers, so that's the token's, always; a held client's
             // scope is where its holder is, so that's the key's too.
-            if (!parameters.Contains(name) || (name is not ("Access" or "ParentKey" or "Holder") && !parameters.Contains("Client") && !parameters.Contains("Holder")))
+            if (!parameters.Contains(name) || (name is not ("Access" or "ParentKey" or "Holder") && !parameters.Contains("Client") && !parameters.Contains("Holder"))
+                // A client is a member's delegate's or a staff delegate's, whichever the record's kind is (LEVEE044 holds it to that).
+                || (name == "Client" && !type.AllInterfaces.Any(i => i.ToDisplayString() == contract)))
             {
                 continue;
             }

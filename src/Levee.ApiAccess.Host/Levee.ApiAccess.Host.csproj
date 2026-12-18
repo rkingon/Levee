@@ -3,7 +3,7 @@
     <IsPackable>true</IsPackable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
-    <Description>$(LeveeTagline) API access's Host side: the scheme that reads an API key presented as a bearer token, activated by a Host with AddLeveeApiKeys() on its authentication, beside the Levee.ApiAccess module the app composes.</Description>
+    <Description>$(LeveeTagline) API access's Host side: the scheme that reads an API key presented as a bearer token, activated by a Host's generated AddLeveeHost (o.ApiKeys()), beside the Levee.ApiAccess module the app composes.</Description>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />

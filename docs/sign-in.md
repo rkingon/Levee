@@ -4,7 +4,7 @@
 
 Sign-in is composed, not assembled: ASP.NET Core Identity keeps the users and verifies them by the methods the app
 declares, none privileged (passkeys, a code by email or text, passwords, external logins), OpenIddict issues and
-validates the tokens, and `AddLeveeIdentity` puts both into the Host the same way in every app, their tables a store of
+validates the tokens, and the Host's generated `AddLeveeHost` (`o.Identity(...)`) puts both into the Host the same way in every app, their tables a store of
 their own on a role of their own, so no connection of the app's reads a password's hash, and an app that declares no
 password asks for none on any page and stores no hash: the store's `PasswordHash` column, the same in every app, is
 null for each account it makes. The token says who signed in and nothing of where they belong, the mapping from its claims to the app's
@@ -40,7 +40,7 @@ The Host registers sign-in, on the identity role (`Postgres:Logins:identity`):
 // methods are the app's to declare, none assumed: here a passkey or an emailed code, no password at all, guests who keep what
 // they made once they verify; who signs into which web, as what, and which tenant's clients are issued a token, the app's to
 // decide, an organization's too; and the third-party clients a member lets act for them (Connectors.cs).
-builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.TakeNamedConnectors(builder).SignIn
+builder.AddLeveeHost(host => host.Identity(o => o.TakeNamedConnectors(builder).SignIn
         .Passkeys()
         // The vendor's key is made here, where a code is sent: its address and expiry, never the code.
         .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
@@ -50,7 +50,11 @@ builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o 
         .SignsOut(ended => new SignedOut(ended.Subject, ended.Session))
         .AdmitsClients(attempt => new AdmitClient(attempt.ScopeKey))
         .AdmitsParentClients(attempt => new AdmitOrganizationClient(attempt.Parent)))
-    .AddLeveeApiKeys();
+    .ApiKeys()
+    .Webhook<TextsInbound>("/webhooks/texts/{connection}") // kept, answered, then processed as the connection
+    .Webhook<AcmeEventsInbound>("/webhooks/acme/{connection}")
+    .Webhook<CmsInbound>("/webhooks/cms/{connection}")
+    .Webhook<SchedulerInbound>("/webhooks/scheduler/{connection}")); // each route names its account's id
 ```
 <!-- end-snippet -->
 
@@ -64,12 +68,12 @@ builder.Services.AddExamples(builder.Configuration, builder.Environment); // Com
 var app = builder.Build();
 app.UseAuthentication();                                    // who the request is, before the pipeline asks
 app.UseAuthorization();                                     // after it, so Identity's own pages read their cookie first
-app.MapLeveeIdentity();                                     // Identity's pages and the token endpoints
+app.MapLeveeHost();                                         // what it serves of Levee's modules: Identity's pages, the token endpoints, the webhooks
 app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)); // the caller, made from the token by generated code
 ```
 <!-- end-snippet -->
 
-`AddLeveeIdentity`, its options and its methods are Levee.Identity.Host's (namespace `Levee.Identity`), and `LeveeSignIn` there is generated, in the
+Sign-in's options and its methods are Levee.Identity.Host's (namespace `Levee.Identity`), and `AddLeveeHost`, `MapLeveeHost` and `LeveeSignIn` are generated, in the
 namespace `Levee.Generated`, so the Host's `Program.cs` opens with `using Levee.Identity;` and `using Levee.Generated;`.
 That `LeveeSignIn` is the Host's, and a type apart from `Levee.Web.LeveeSignIn`, the web's (`AddLeveeSignIn`,
 `MapLeveeSignIn`), which has no `Principal`.
@@ -120,7 +124,7 @@ internal sealed record OrganizationClient(string Subject, string ParentKey, IRea
 
 Where each goes in the scaffold's shape (`dotnet levee new --composition`): the `[SignedIn]` records, `internal`, in
 Composition, beside `AddLeveeOperations` (with its `Membership`) and the access policy, so `LeveeSignIn` is generated
-there; `AddLeveeIdentity`, `UseAuthentication`, `UseAuthorization`, `MapLeveeIdentity` and
+there; `AddLeveeHost(host => host.Identity(...))`, `UseAuthentication`, `UseAuthorization`, `MapLeveeHost` and
 `app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User))` in the Host, which sees Composition's internals
 (`InternalsVisibleTo`), as above. An app with no Composition keeps all of it in the Host, the records public for its tests.
 
@@ -257,12 +261,12 @@ and a tenant's providers and what their first sign-in makes ([below](#a-first-si
 - **Identity's users:** `IdentityUser`, the same in every app (users are global; what the app keeps about a person is its
   own table, keyed by their subject), with only the methods the app declares (below). Lockout on, and every wrong password
   or code counts towards it; passkeys' storage (Identity's schema version 3); external logins, each a scheme the app adds to
-  the builder `AddLeveeIdentity` answers (`.AddGoogle(...)`). An address (an email, a phone number) is kept only once a
+  its authentication in `host.Identity(o => ..., auth => auth.AddGoogle(...))`. An address (an email, a phone number) is kept only once a
   code confirmed it, and one account holds a confirmed address. No Identity roles: membership's roles are the roles.
 - **OpenIddict's server:** the authorization code flow with PKCE and refresh tokens for a web or a native app, client
   credentials for a server, the device authorization grant for a CLI or a TV, a guest grant for a native app's guest, ending a session, revoking a token and introspecting one.
   `connect/authorize`, `connect/token`, `connect/endsession`, `connect/revoke`, `connect/device` and `connect/introspect`
-  are mapped by `MapLeveeIdentity`, with the sign-in pages and the device's approval page. Its certificates are the deployment's
+  are mapped by `MapLeveeHost`, with the sign-in pages and the device's approval page. Its certificates are the deployment's
   (`Identity:Signing:Path` and `Identity:Encryption:Path`, each with its `Password`, and more beside them while one replaces
   another, [below](#certificates)); in Development, with none set, a
   pair is made once for the app and kept in the user's own application data, so a restart signs no one out.
@@ -270,7 +274,11 @@ and a tenant's providers and what their first sign-in makes ([below](#a-first-si
   is its own pages' alone (`/Identity/...` and the authorization endpoint), so no operation can be sent by a page another
   site posts. It's never renewed, and its check against the account's security stamp on each of those pages writes nothing:
   a stale one signs no one in and is left as it is, since a deletion or a renewal answered after another tab's sign-in
-  would delete, or write itself back over, that sign-in's cookie. A provider sign-in lasts its cookie's lifetime.
+  would delete, or write itself back over, that sign-in's cookie. A provider sign-in lasts its cookie's lifetime. Whom
+  the cookie signs in is read as the browser presented it, before the Host's claims transformation: authorizing a client,
+  approving a device, answering a consent, the connected apps, staff's pages, the account's own pages, signing out and
+  `MapLeveeConsent`'s session all act for that account, never for the principal a transformation returns, which may name
+  anyone.
 - **The token's claims:** Levee's vocabulary, set by its endpoints alone (`LeveeClaims`): `sub`, who it was issued to,
   and `levee_caller`, which kind: `person`, `staff`, `client` (with `levee_scope`, the scope key it was registered for, mode
   and all), `platform` or `guest` (with `levee_scope`, its own subject); a client's and the platform's carry a
@@ -296,7 +304,8 @@ Each method is declared where the Host composes sign-in, on `o.SignIn`, and noth
 - **`Passwords()`:** hashed by Identity, every wrong one counted towards lockout. `Passwords(secondFactor: true)` follows a
   correct password with a code to the account's own confirmed address, so a password is never the only factor. A
   forgotten password is a code's sign-in and a new password set within ten minutes of it: there's no reset link.
-- **`ExternalLogins()`:** each scheme the Host adds, offered on the sign-in page; with a read of the app's,
+- **`ExternalLogins()`:** each scheme the Host adds, offered on the sign-in page (a scheme added without it fails the
+  build, [LEVEE280](rules.md#levee280-a-host-that-adds-an-external-sign-in-scheme-declares-external-logins)); with a read of the app's,
   `ExternalLogins(name => ..., answer => ...)`, also those it supplies as it runs ([below](#external-logins-the-app-supplies)). A login signs into the account it was
   linked to. One no account holds asks the person: new here (an account of its own), or an account they have, which they
   sign into as they always do and then confirm adding the login to. An address a provider names is never matched to an
@@ -430,7 +439,7 @@ internal sealed class ReadSignOnProviderHandler(ITenantSignOns providers) : IOpe
 // Each tenant's provider a scheme of its own, resolved by name through the app's read on any replica, after any
 // restart; listed on no page, so a person reaches theirs by an address at a domain their tenant verified, or by its
 // name. Its provider sends them back to /signin-external/<name>, the redirect URI the tenant registers there.
-builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+builder.AddLeveeHost(host => host.Identity(o => o.SignIn
     .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
     .ExternalLogins(name => new ReadSignOnProvider(name),
         (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)
@@ -438,7 +447,7 @@ builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o 
             Confidential = provider.Confidential,
         })
     .ReachesLocalhost(builder.Environment.IsDevelopment())
-    .RoutesAddresses(address => new RouteSignInAddress(address)));
+    .RoutesAddresses(address => new RouteSignInAddress(address))));
 ```
 <!-- end-snippet -->
 
@@ -519,13 +528,13 @@ Its people keep their accounts in three steps:
 // gave), called back outside /signin-external/ as its provider has it registered. Its people sign in as before while
 // each links the tenant's provider supplied under a new name, and it's kept until each has signed in by that.
 var issuer = builder.Configuration["RetiringSignOn:Acme:Issuer"];
-builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+builder.AddLeveeHost(host => host.Identity(o => o.SignIn
         .ExternalLogins(name => new ReadSignOnProvider(name),
             (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)
             {
                 Confidential = provider.Confidential,
-            }))
-    .AddOpenIdConnect("acme-sso", "Acme's sign-on", oidc =>
+            }),
+    auth => auth.AddOpenIdConnect("acme-sso", "Acme's sign-on", oidc =>
     {
         oidc.Authority = issuer;
         // Its logins bind no issuer, so a token is held to this one byte for byte: ValidIssuer alone also takes
@@ -537,7 +546,7 @@ builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o 
         oidc.ClientSecret = builder.Configuration["RetiringSignOn:Acme:ClientSecret"];
         oidc.CallbackPath = "/signin-acme-sso";
         oidc.ResponseType = "code";
-    });
+    })));
 // Its discovery document held to that issuer too, before any endpoint or key it names is used: the token endpoint the
 // code and the client secret are sent to among them. After ASP.NET's own, which makes the backchannel it's read by.
 builder.Services.PostConfigure<OpenIdConnectOptions>("acme-sso", oidc => oidc.ConfigurationManager = new ConfigurationManager<OpenIdConnectConfiguration>(
@@ -1003,7 +1012,7 @@ internal sealed class ProvisionSignOnMemberHandler(IMemberships memberships) : I
 // Each tenant's provider provisioned in the tenant's own partition: a login's first sign-in makes the account, never
 // asking "new here, or add to an account?", and the app's write makes it the tenant's member before the cookie, once
 // the tenant vouches for the address its provider answered (at a domain it verified).
-builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+builder.AddLeveeHost(host => host.Identity(o => o.SignIn
     .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
     .ExternalLogins(name => new ReadSignOnProvider(name),
         (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)
@@ -1012,7 +1021,7 @@ builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o 
         }.ProvisionedIn(provider.Organization, newWithoutAsking: true))
     .EmailVouchedBy((scheme, login) => login.Identities.FirstOrDefault(i => i.FindFirst("email_verified")?.Value == "true")?.FindFirst(ClaimTypes.Email)?.Value,
         (scheme, address) => new SignOnVouches(scheme, address[(address.LastIndexOf('@') + 1)..]))
-    .Provisions(first => new ProvisionSignOnMember(first.Partition, first.Subject)));
+    .Provisions(first => new ProvisionSignOnMember(first.Partition, first.Subject))));
 ```
 <!-- end-snippet -->
 
@@ -1123,7 +1132,9 @@ handler not run again), so that cookie is read; a browser that still has none is
 sends meanwhile is the guest the sign-in's try carries. A guest's start whose browser holds a guest already is that guest,
 nothing asked of the provider. A continuation is its own browser's only (the nonce its step's cookie holds): any other is the
 step taken again, what the app asked kept; a browser that keeps no cookie through two steps is the page to try again, never a
-session no browser can be told apart by.
+session no browser can be told apart by. A challenge answered by the web itself (its step, that page, a guest given back) sets
+none of OpenID Connect's correlation and nonce cookies, which only the callback of a challenge sent to the provider deletes:
+a sign-in leaves none behind, and another tab's sign-in still at the provider keeps its own.
 
 **What it takes.** The Host runs this release before the web makes guests: the web keeps only a guest whose identity token
 names it as the web that made it, so against an earlier Host it answers `guest.unavailable` and holds nothing no merge could
@@ -1206,8 +1217,9 @@ public sealed record DecideSignIn(string Subject, string Client, bool Guest, boo
 internal sealed class DecideSignInHandler(IOperatorAccounts operators) : IOperationHandler<DecideSignIn, SignInAs>
 {
     // Admin is the platform's staff's alone (its grant, or the operators table), the portal its people's and guests', the
-    // partners' console only someone who belongs to a tenant or is invited to one, and a connector a member consents to acts
-    // for them as a member. What it reads is read at every token, so standing taken away ends a session at its next refresh.
+    // partners' console only someone who belongs to a tenant or is invited to one, and a connector acts for whoever connects it
+    // as a member, staff included (a client staff connect as staff arrives in 0.18.1). What it reads is read at every token, so
+    // standing taken away ends a session at its next refresh.
     public async Task<Result<SignInAs>> HandleAsync(DecideSignIn operation, OperationContext context, CancellationToken ct) =>
         (operation.Client, operation.Guest, operation.Granted || await operators.HoldsAsync(operation.Subject, ct)) switch
         {
@@ -1253,10 +1265,12 @@ decision needs into its operation, `Belongs: attempt.Memberships.Count > 0 || at
   and past that token's expiry keeps the session still, refusing the request (`session.unavailable`) until it's answered.
 
 A person is admitted as `SignInAs.Person` or `SignInAs.Staff`, a guest only as `SignInAs.Guest`, and anything else is a
-refusal, the default (`Refused`) included. A member consenting to a third-party client (`attempt.ThirdParty`, its client
-id a metadata document's or a registration's, never one the app lists ahead) is admitted only as `SignInAs.Person`: the
-delegate holds no more than their memberships, so staff consent to nothing, and a refusal at a refresh revokes the consent. Undeclared, every account signs in as a person, every guest as a guest, and no
-one as staff. The operation is never `[Cached]`: an answer kept would outlive the standing it read. The provider keeps
+refusal, the default (`Refused`) included. Someone connecting a third-party client (`attempt.ThirdParty`, its client id a
+metadata document's or a registration's, never one the app lists ahead) is admitted as `SignInAs.Person`, a member's
+delegate holding no more than their memberships (staff connecting one of their own arrive in 0.18.1:
+[Staff through any MCP client](#staff-through-any-mcp-client)); any other answer refuses it, and at a refresh revokes
+the consent. Undeclared, every account signs in as a person, every guest as a
+guest, and no one as staff. The operation is never `[Cached]`: an answer kept would outlive the standing it read. The provider keeps
 what the decision is asked with (how the sign-in was proved, the login's claims) in its cookie and in the code and the
 refresh token, never in a token a client or a resource server reads; a provider's claims past 2 KB refuse that sign-in,
 with the fix in the log (keep fewer, on the provider's `ClaimActions`).
@@ -1264,7 +1278,14 @@ with the fix in the log (keep fewer, on the provider's `ClaimActions`).
 Staff are their own kind, `[SignedIn(Caller.Staff)]`, never a member: no `IMemberPrincipal`, holding no membership (their
 `IMemberships.MineAsync` is refused), granted what they reach by the access policy, and recorded as operators
 (`Kind => SubjectKind.Operator`), so what they do is left out of a drain of what customers did
-([LEVEE044](rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)).
+([LEVEE044](rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)). The generated mapping
+makes staff's record of a staff token the Host's own validation took (or Development's token, `AddLeveeDevelopment()`,
+which is staff as 0.17's mapping read staff: `levee_caller=staff` and `sub` once in any case, and no scope, parent,
+client, words or holder), for the result a Levee entry point maps (`/ops`, an API's routes, MCP), never of claims. A scheme
+of the app's own naming `levee_caller=staff` makes no one; and `LeveeSignIn.Principal` called in a route of the app's own,
+outside those entry points, returns null for staff, so that route answers as it answers no one: Levee answers nothing
+for it. A web whose staff sign in by its cookie calls the Host's operations with the access token its sign-in saved
+([forwarded](#you-write)), where an entry point maps it.
 
 `sid` is the provider's sign-in: a new one each time anyone signs in (a guest started, a person signing in,
 with a guest or not), the same across a session's refreshes, and shared by the webs one sign-in reaches, as OpenID Connect means it.
@@ -1361,7 +1382,7 @@ client that sends the first grant, and which web admits staff (`Decides`).
 ## An invitation's first sign-in
 
 An owner invites an address to their tenant ([Security](security.md#an-invitation-by-address)), and the person who
-proved that address accepts it. What's proved is the provider's: `AddLeveeIdentity` registers `IVerifiedAddresses`, each
+proved that address accepts it. What's proved is the provider's: Levee.Identity's Host side registers `IVerifiedAddresses`, each
 person's email and phone number as Identity keeps them confirmed, and an email an external login's provider vouches for
 where the app trusts it to, never one given and not proved (a password's registration that never confirmed its email
 matches nothing). The invitation's email links to the app's own invitations
@@ -1388,14 +1409,14 @@ platform grants staff that domain.
 ```csharp
 // Google's word on an email, as Google says to take it: verified, and its own mailbox or its Workspace domain's. It
 // matches an invitation and a staff grant, nothing else: never an account's address, which only a code confirms.
-builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+builder.AddLeveeHost(host => host.Identity(o => o.SignIn
         .ExternalLogins()
         .EmailVouchedBy("Google", google => google.FindFirstValue("email_verified") == "true"
             && google.FindFirstValue(ClaimTypes.Email) is { } email
             && (email.EndsWith("@gmail.com", StringComparison.OrdinalIgnoreCase)
                 || google.FindFirstValue("hd") is { Length: > 0 } domain && email.EndsWith("@" + domain, StringComparison.OrdinalIgnoreCase))
-            ? email : null))
-    .AddGoogle(google =>
+            ? email : null),
+    auth => auth.AddGoogle(google =>
     {
         google.ClientId = builder.Configuration["Google:ClientId"]!;
         google.ClientSecret = builder.Configuration["Google:ClientSecret"]!;
@@ -1403,7 +1424,7 @@ builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o 
         google.ClaimActions.MapCustomJson("email_verified",
             user => user.TryGetProperty("email_verified", out var verified) && verified.ValueKind == JsonValueKind.True ? "true" : null);
         google.ClaimActions.MapJsonKey("hd", "hd");
-    });
+    })));
 ```
 <!-- end-snippet -->
 
@@ -1449,7 +1470,7 @@ internal sealed class SignOnVouchesHandler(ISignOnProviders providers) : IOperat
 // One trust for every tenant's provider: the address its answer says is verified (the flag and the email of one
 // identity), at a domain its own tenant has verified, judged each time an invitation or a staff grant is matched.
 // It never finds or confirms an account.
-builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+builder.AddLeveeHost(host => host.Identity(o => o.SignIn
     .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
     .ExternalLogins(name => new ReadSignOnProvider(name),
         (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)
@@ -1457,7 +1478,7 @@ builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o 
             Confidential = provider.Confidential,
         })
     .EmailVouchedBy((scheme, login) => login.Identities.FirstOrDefault(i => i.FindFirst("email_verified")?.Value == "true")?.FindFirst(ClaimTypes.Email)?.Value,
-        (scheme, address) => new SignOnVouches(scheme, address[(address.LastIndexOf('@') + 1)..])));
+        (scheme, address) => new SignOnVouches(scheme, address[(address.LastIndexOf('@') + 1)..]))));
 ```
 <!-- end-snippet -->
 
@@ -1529,11 +1550,11 @@ and `<PasskeyScript />` anywhere on the page runs the ceremony.
 <!-- snippet: identity-pages -->
 ```csharp
 // The pages the app renders itself, each its own component; the rest are Levee's plain ones.
-builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o =>
+builder.AddLeveeHost(host => host.Identity(o =>
 {
     o.SignIn.EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}")).Passkeys();
     o.Pages.Login<Components.SignIn>();
-});
+}));
 ```
 <!-- end-snippet -->
 
@@ -1729,10 +1750,10 @@ internal sealed class ListKeysHandler(IApiKeys keys) : IOperationHandler<ListKey
 ```
 <!-- end-snippet -->
 
-The Host takes keys with `.AddLeveeApiKeys()` on the builder `AddLeveeIdentity` answers ([You write](#you-write)): a bearer
+The Host takes keys with `o.ApiKeys()` beside `o.Identity(...)` in its `AddLeveeHost` ([You write](#you-write)): a bearer
 token shaped as a key (the app's lead for keys, its public id, its secret: [its prefix](#your-credentials-prefix)) goes to the key scheme, any other to OpenIddict, and a key becomes
 the same `[SignedIn(Caller.Client)]` record a registered client's token does, its subject the key's public id. A Host that
-signs no one in with Levee.Identity takes keys alone: `builder.Services.AddAuthentication(LeveeApiKeys.Scheme).AddLeveeApiKeys()`,
+signs no one in with Levee.Identity takes keys alone: `builder.AddLeveeHost(o => o.ApiKeys(asDefault: true))`,
 the same record marked `[SignedIn(Caller.Client)]`, and the same `LeveeSignIn.Principal(http.User)`.
 
 - **Resolved by Levee:** the key's public id is read in a read-only unit of Levee's own, as the system subject
@@ -2228,8 +2249,8 @@ authorization specification](https://modelcontextprotocol.io/specification/2026-
 opt-in, and an app that takes none has no consent page, no metadata route and no client but the Tool's. Taking them is
 four pieces, each where the app already composes that part:
 
-- **The Host's options:** `o.Issuer`, the Host's public origin, and `o.ThirdPartyClients()` on `AddLeveeIdentity`. With no
-  https issuer the Host doesn't start.
+- **The Host's options:** `o.ThirdPartyClients()` in its `o.Identity(...)`, and the Host's public origin as its issuer: the
+  `Identity:Issuer` setting, read where `o.Issuer` isn't set. With no https issuer the Host doesn't start.
 - **The resource:** a mark on each endpoint a client may be issued a token for, `.LeveeResource(name, words)`, in the Host.
   A word it's marked for that no operation declares, or no line describes, doesn't start; a Host that marks none starts,
   and issues no third-party client a token.
@@ -2245,12 +2266,8 @@ no client's metadata document is fetched from this machine. Where the Host compo
 <!-- snippet: third-party-clients -->
 ```csharp
 // Third-party clients (an MCP connector) a member lets act for them: every URL they're told is the Host's public https
-// origin (Identity:Issuer; in Development, its https launch URL).
-public static LeveeIdentityOptions TakeConnectors(this LeveeIdentityOptions o, WebApplicationBuilder builder)
-{
-    o.Issuer = builder.Configuration["Identity:Issuer"] is { Length: > 0 } issuer ? new Uri(issuer) : null;
-    return o.ThirdPartyClients();
-}
+// origin, Identity:Issuer (in Development, its https launch URL).
+public static LeveeIdentityOptions TakeConnectors(this LeveeIdentityOptions o) => o.ThirdPartyClients();
 ```
 <!-- end-snippet -->
 
@@ -2268,7 +2285,8 @@ builder.Services.AddMcpServer().WithHttpTransport()
 
 <!-- snippet: mcp-http-resource -->
 ```csharp
-// A resource third-party clients may be consented to, for what a member may do: its metadata served, a token for it taken here alone.
+// A resource third-party clients may be consented to, for what a member may do: its metadata served, a token for it taken
+// here alone.
 app.MapMcp("/mcp").LeveeResource("Examples", "member");
 ```
 <!-- end-snippet -->
@@ -2348,7 +2366,9 @@ internal sealed class RevokeConnectedAppHandler(IConsents consents) : IOperation
 - **Consents:** kept and revoked at once, on the Connected apps page (`/Identity/Account/Consents`) or by the person's own
   unscoped operations through `IConsents` (`MineAsync()` from a read, `RevokeAsync(id)` from a write, `Effects.Write`): its tokens are
   refused from then on, its refresh tokens with them. The revocation is the identity store's, so it holds whether or not
-  the write commits, and a second one answers false: the write is idempotent. A member removed from the partition is
+  the write commits, and a second one answers false: the write is idempotent. Asked from a delegate's, a staff
+  connection's, a key's or a client's call, `IConsents` refuses the whole call (`access.not_granted`, 403), whatever its
+  handler makes of it: a credential manages no consents. A member removed from the partition is
   refused there at once, and their consent goes as its refresh token is next presented.
 
 **In development**, a connector needs the https issuer it's told: the Host's launch profile names an https URL
@@ -2378,11 +2398,8 @@ the system (`levee.identity`), for each partition the member belongs to as the p
 ```csharp
 // As above, each tenant named by the app's own read where a member picks one, and in Development a connector's
 // metadata document served from this machine.
-public static LeveeIdentityOptions TakeNamedConnectors(this LeveeIdentityOptions o, WebApplicationBuilder builder)
-{
-    o.Issuer = builder.Configuration["Identity:Issuer"] is { Length: > 0 } issuer ? new Uri(issuer) : null;
-    return o.ThirdPartyClients(t => t.PartitionNames(tenant => new NameTenant(tenant)), localhost: builder.Environment.IsDevelopment());
-}
+public static LeveeIdentityOptions TakeNamedConnectors(this LeveeIdentityOptions o, WebApplicationBuilder builder) =>
+    o.ThirdPartyClients(t => t.PartitionNames(tenant => new NameTenant(tenant)), localhost: builder.Environment.IsDevelopment());
 ```
 <!-- end-snippet -->
 
@@ -2404,6 +2421,64 @@ for a partition the member has left, which is never asked; whatever is shown, th
 **Held:** a naming read that isn't an internal read in the partition it names doesn't start
 ([startup checks](reference/startup-checks.md#security)), and one made for another partition is never sent. **You decide:**
 whether to name partitions, and what a partition is called.
+
+### Staff through any MCP client
+
+The platform's own staff connecting a client of their own (Claude's or ChatGPT's connector, a CLI), as a member does,
+arrives in 0.18.1 ([the decision](decisions/staff-through-any-mcp-client.md)). In 0.18.0 a Host composing
+`t.Staff()` where it takes third-party clients, or `.LeveeStaffAccess(...)` on a resource, doesn't start, told to take it
+out: staff work through their own sign-in at the Host ([Staff granted by the platform](#staff-granted-by-the-platform)),
+where Levee's administration ([The platform's administration](admin.md)), the Approvals page and the Credentials page
+below are theirs. A member's clients are unchanged.
+
+**Held:** a Host composing either doesn't start ([startup checks](reference/startup-checks.md#security)). **You decide:**
+nothing here until 0.18.1.
+
+### A destructive call staff approve
+
+An operation declared `Destructive = true` runs only once a person approved that very call
+([LEVEE260](rules.md#levee260-a-destructive-operation-is-a-write-a-person-approves)). Where the Host composes sign-in and
+declares the platform's staff (`o.Staff()`), Levee.Identity is that approval: a staff member approves what they asked for
+from a session of their own, on the provider's Approvals page
+(`/Identity/Account/Approvals`, moved by `o.Paths.Pages.Approvals`, the app's own page by `o.Pages.Approvals<T>()`).
+
+- **Refused, then kept for them.** The first call is refused `approval.required`, nothing done, its message carrying the
+  receipt (a caller the page couldn't serve, one who isn't staff where the app opened the operation beyond staff, or staff
+  the app recognizes itself whom no live grant of the platform's holds, is refused with no receipt, nothing kept: no one
+  approves it); the call is kept in the app's database for the staff member who asked (their subject), its operation,
+  where it runs and its whole input. The same call again answers the
+  same receipt while it waits.
+- **Shown and approved by them alone, freshly signed in.** The page lists what's waiting for whoever is signed in, each by
+  its operation and summary, where it runs and its whole input, read from what was kept, never from the caller; it shows
+  nothing to anyone else, and shows or approves anything only for someone signed in on the provider's
+  pages within the last minutes, their account still able to sign in, who is staff under a live grant (otherwise it asks
+  them to sign in again), as the Credentials page holds its person. The person is the provider's cookie's own, as the
+  browser presented it, its account and stamp with its freshness: never the principal the Host's claims transformation
+  returns for it. The grant is matched as any sign-in matches it, by the addresses the Host verifies for them.
+- **Spent once, by that very call.** Sent again unchanged (its input to the exact value of every number) by the same
+  staff member, from any session of their own, the call spends the approval in its own transaction and runs: a call that
+  fails rolls the approval back for its retry, two at once spend it once, and a call with any other input asks for an
+  approval of its own. Their live grant is held to the call's commit: a revocation sent as it runs commits after its
+  write. An approval lasts a quarter of an hour from its asking.
+
+**Held:** a destructive call runs only through an approval of that call, spent in its transaction; an approval is given only
+by the staff member it was asked of, signed in afresh, under a live grant. **You decide:** which operations are
+destructive, and the Approvals page's look and path.
+
+### A credential staff take
+
+A credential staff ask for (`levee.keys.issue`, `levee.clients.issue`) is a receipt, never a secret: the
+staff member who asked takes it on the provider's Credentials page (`/Identity/Account/Credentials`, moved by
+`o.Paths.Pages.Credentials`, the app's own page by `o.Pages.Credentials<T>()`), and its secret is shown on that answer
+alone, kept nowhere, never to the client ([Credentials: asked by the model, taken by the person](admin.md#credentials-asked-by-the-model-taken-by-the-person)).
+The page lists only what's waiting for whoever is signed in (what it is, where it's bound, its words, the client that
+asked), and takes or declines one only for someone signed in on the provider's pages within the last minutes, their account
+still able to sign in, who is staff under a live grant, that grant held to the credential's write, so a revocation sent
+meanwhile commits after it. Levee's receipts answer that page alone: app code sending `levee.credentials.redeem` in-process, as any staff
+principal of its own, takes nothing.
+
+**Held:** a credential's secret reaches only the staff member who asked, freshly signed in, once. **You decide:** the
+Credentials page's look and path.
 
 ### An access word's line
 
@@ -2463,7 +2538,8 @@ used (below):
   expires (`AccessTokenLifetime`, 15 minutes by default): the lever for a faster cut-off is a shorter lifetime, or ending
   its sign-in. Client credentials
   issue no refresh token, so a server's access is its access token's lifetime at most once it's removed.
-- **A delegate's token** is read against its consent as it's used, so a consent revoked ends it at once.
+- **A delegate's token** is read against its consent as it's used, so a consent revoked ends it at once; a staff
+  delegate's against its connection and its staff grant alike.
 - **A guest's token** is read against its guest as it's used: once the guest is merged away, a token still
   claiming it's a guest is refused at once, so the partition it handed over takes no more of its writes.
 - **A sign-in ended** (its web revoked it, or its person signed out) is read as each token carrying its `sid` is used, so
@@ -2668,8 +2744,8 @@ steps, in this order, each building and its tests passing:
 4. **The tests' store:** the fixture makes the identity role, migrates sign-in's store and grants it, as the Tool will,
    and gives the Host the role's login (`Postgres:Logins:identity:Username` and `Password`)
    ([Testing](testing.md#you-write)). Nothing reads them yet; the next step's Host does, from its first test.
-5. **The Host:** `AddLeveeIdentity` with the methods it declares, naming step 3's operations, then `UseAuthentication`,
-   `UseAuthorization`, `MapLeveeIdentity` and `MapLeveeOperations(http => LeveeSignIn.Principal(http.User))`,
+5. **The Host:** `AddLeveeHost(host => host.Identity(...))` with the methods it declares, naming step 3's operations, then `UseAuthentication`,
+   `UseAuthorization`, `MapLeveeHost` and `MapLeveeOperations(http => LeveeSignIn.Principal(http.User))`,
    `LeveeSignIn` the generated one (`using Levee.Generated;`, [You write](#you-write)). Its MCP takes
    `request.User is { } user ? LeveeSignIn.Principal(user) : null` where it took `Authentication.Principal(request.User)`,
    since a request's user may be null. `AddLeveeDevelopment` and `Authentication.cs` go. A Host that takes third-party
@@ -2878,7 +2954,7 @@ acme_[A-Za-z0-9_-]{43}                          a registered client's secret
 ```
 
 **Held:** a lead that isn't one, or one another's or starting another's, is refused as the Host composes; a Host whose
-leads aren't the database's doesn't start, nor one that reads keys (`AddLeveeApiKeys`) or registers clients at
+leads aren't the database's doesn't start, nor one that reads keys (`o.ApiKeys()`) or registers clients at
 `connect/register` with no lead for them ([startup checks](reference/startup-checks.md#security)); a key or a client issued
 with none for its kind throws ([run-time checks](reference/run-time-checks.md#security)); the database registers a client
 under the issued lead alone, and the owner's write of the leads is refused where it would strand a client or misread an

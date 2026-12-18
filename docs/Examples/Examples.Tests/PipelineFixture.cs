@@ -11,7 +11,9 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting.Internal;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using Oxbow;
@@ -83,7 +85,17 @@ public sealed class PipelineFixture : IAsyncLifetime
         },
         // The modules of Levee's own it composes, installed after the migrations as its Tool installs them.
         Modules = LeveeComposition.Modules,
+        // The drains the app declares, read from its registration as its Tool reads them, its drain's login named as a
+        // deployment's settings name it: each made a role and granted, its login in the settings the Host is given.
+        Plan = Declared(new() { ["Postgres:Logins:drain:Username"] = "drain" }),
     };
+
+    private static LeveeOwnerPlan Declared(Dictionary<string, string?> settings)
+    {
+        var registered = new ServiceCollection();
+        registered.AddExamples(new ConfigurationBuilder().AddInMemoryCollection(settings).Build(), new HostingEnvironment { EnvironmentName = "Development" });
+        return LeveeOwnerPlan.Of(registered);
+    }
 
     public async ValueTask InitializeAsync()
     {
@@ -108,7 +120,7 @@ public sealed class PipelineFixture : IAsyncLifetime
             }
             // The Tool's whole deploy, its web's client registered, before the Host starts: run once a test is writing, its
             // locks would be taken under that test's writes.
-            await Examples.Tool.OwnerWork.RunAsync(owner, "app", "jobs", "identity", "drain",
+            await Examples.Tool.OwnerWork.RunAsync(owner, "app", "jobs", "identity", ["drain"],
                 new Examples.Tool.WebClient("portal", PortalSecret, new Uri("https://web.test/signin-oidc"), new Uri("https://web.test/signout-callback-oidc")),
                 null, [], TestContext.Current.CancellationToken);
         }
@@ -127,7 +139,7 @@ public sealed class PipelineFixture : IAsyncLifetime
             }
             host.UseSetting("Events:Directory", _events.FullName);
             // A secret no committed file holds: the test sets it as a deployment's environment does.
-            host.UseSetting("AcmePay:Key", "test-key").UseSetting("AcmeLedger:ClientSecret", "test-secret").UseSetting("AcmeDrive:ClientSecret", "test-secret");
+            host.UseSetting("AcmePay:Key", "test-key").UseSetting("AcmeMail:Key", "test-mail-key").UseSetting("AcmeLedger:ClientSecret", "test-secret").UseSetting("AcmeDrive:ClientSecret", "test-secret");
             // A test sees a failure as a client does, internal and a trace to quote: what threw is in the Host's logs,
             // written here to the output of the test whose call logged it.
             host.ConfigureLogging(logs => logs.AddProvider(new TestOutputLogs(line => TestContext.Current.TestOutputHelper?.WriteLine(line))));

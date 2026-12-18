@@ -9,6 +9,8 @@ using Oxbow;
 
 [assembly: Levee.LeveeModule(typeof(Levee.Inbound.InboundModule), Levee.Inbound.InboundSchema.Name, Levee.Inbound.InboundSchema.Version,
     Provides = [typeof(Levee.IInboundDeliveries)])]
+[assembly: Levee.LeveeHandles(typeof(Levee.Admin.ListInboundDeliveries))]
+[assembly: Levee.LeveeHandles(typeof(Levee.Admin.ReplayInboundDelivery))]
 
 namespace Levee.Inbound;
 
@@ -35,6 +37,9 @@ public sealed class InboundModule : LeveeModule, ISchemaModule, IJobsModule
         services.TryAddSingleton<InboundRootProofs>();
         // In place of core's stand-in, whichever is registered first.
         services.Replace(ServiceDescriptor.Scoped<IInboundDeliveries, PostgresInboundDeliveries>());
+        services.TryAddScoped<InboundAdmin>();
+        services.AddScoped<IOperationHandler<Levee.Admin.ListInboundDeliveries, Levee.Admin.AdminInboundDeliveriesPage>, ListInboundDeliveriesHandler>();
+        services.AddScoped<IOperationHandler<Levee.Admin.ReplayInboundDelivery, Levee.Admin.InboundReplayOutcome>, ReplayInboundDeliveryHandler>();
         services.TryAddSingleton<InboundAcceptor>();
         services.TryAddSingleton<IWebhookAcceptor>(sp => sp.GetRequiredService<InboundAcceptor>());
         services.TryAddSingleton<InboundPoller>();

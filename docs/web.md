@@ -1143,9 +1143,20 @@ does: its first paint is the list, rendered with the page, and the stream pushes
   `<HxFeed Html="@event">`. Every item is sent, those it opens with too: the feed shows only what the stream sends.
 - **One stream per page,** which every live element on it shares; a page that opens more is said in the console in
   development.
+- **Opening as the web stops,** it's answered `503`, as the platform answers a stream opening as it stops, and the
+  browser opens it again.
 - **Ended for a reason that may pass** (the platform out of reach), the browser opens it again after
   `LeveeWebOptions.LiveRetry`, and the page is brought up to date once it follows, since what changed meanwhile isn't
   known: a push, or a signal.
+- **A resumable subscription resumes** ([Resuming a stream](subscriptions.md#resuming-a-stream)): the runtime says it reads
+  runs (`levee-resumes` on the stream's URL), and the stream sends what it sends up to each position as one `levee/run`
+  event carrying the position, which the runtime unpacks into the events it holds, so the browser has all of a run or
+  none. Opened again (the browser's own reconnect, or htmx's with the position on its URL as `levee-after`), it goes on
+  from there: a feed adds only what came since, and a pushed region isn't rendered again for it; a region that fetches
+  itself is signalled once. A position that doesn't hold is a reset: pushed regions are rendered as they are now, and a
+  feed's page loads again (`levee/reset`), since what it added can't be told apart. A run held for its position past
+  256 KB of HTML is sent with none, and a reconnect then reads whole. Every Web replica runs 0.18 before a page resumes:
+  one from before sends the whole feed again, as it always has.
 - **Ended for good** (the caller signed out or lost access, at a recheck), its last event is `levee:closed` with the
   problem: the browser closes it rather than open it again, and `<levee-failure>` shows why. A push whose fragment is
   refused ends it the same way, but for `store.stale` (a write committed under its render), which is rendered again while
@@ -1360,7 +1371,10 @@ else
 - **A failure, to htmx,** is the problem (`application/problem+json`) at its kind's status, which `<levee-failure>`
   shows with its trace. Signed out (a visitor posting a form whose operation needs a caller), the browser goes to the
   web's sign-in and back to the page, Development's or the identity provider's alike; a web with neither (a public
-  site) reloads the page. **To a whole page** it's the status alone, for the app's status pages
+  site) reloads the page. Signed in and refused as no one (the session's token no longer holds), the page reloads, so
+  the session's own sign-in refreshes or ends it; refused again within seconds of that reload, the platform refuses
+  whatever the web forwards (it trusts another issuer, or another audience), so the failure is shown instead and logged
+  with its `Fix:`, never reloaded without end. **To a whole page** it's the status alone, for the app's status pages
   (`UseStatusCodePagesWithReExecute`).
 - **Focus follows the refusal:** `<levee-focus>` moves to the first field marked `aria-invalid="true"` in the form the
   answer brought, whose description is its error: the element htmx settled, never the form the swap took away. Focus

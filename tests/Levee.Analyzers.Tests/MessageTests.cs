@@ -286,8 +286,8 @@ public sealed class MessageTests
 
         Assert.Contains("new <YourSdkClient>(<yourClient>.Transport())", kept, StringComparison.Ordinal);
         Assert.Contains("=> <yourClient>.Transport() from the SDK's HTTP client factory", kept, StringComparison.Ordinal);
-        Assert.Contains("{1}.SendAsync<<YourSdkResult>>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct)", keyless, StringComparison.Ordinal);
-        Assert.Contains("declare it Acts.ByKey, hand Levee the send id and the SDK the key its call is handed, {1}.SendAsync<<YourSdkResult>>(", once, StringComparison.Ordinal);
+        Assert.Contains("{1}.SendAsync<YourSdkResult>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct)", keyless, StringComparison.Ordinal);
+        Assert.Contains("declare it Acts.ByKey, hand Levee the send id and the SDK the key its call is handed, {1}.SendAsync<YourSdkResult>(", once, StringComparison.Ordinal);
         Assert.Contains("Error.Unavailable(\"<your-area>.<your-reason>\", \"<your-message>\", <yourRetryAfter>)", transient, StringComparison.Ordinal);
         // The SDK's call is handed no reply: a refusal it reads is answered by what it is.
         Assert.DoesNotContain("reply.", transient, StringComparison.Ordinal);
@@ -418,7 +418,7 @@ public sealed class MessageTests
         Assert.Contains("app.MapLeveeWeb<App>()", Fix("LEVEE025", "Razor Pages or MVC view"), StringComparison.Ordinal);
         Assert.StartsWith("Fix: render {1} at once, its stream rendering gone", Fix("LEVEE025", "streams its render"), StringComparison.Ordinal);
         Assert.Contains("<HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\"><p>Loading</p></HxRegion>", Fix("LEVEE025", "streams its render"), StringComparison.Ordinal);
-        Assert.Contains("@inherits Fragment<<YourData>> and its LoadAsync", Fix("LEVEE025", "streams its render"), StringComparison.Ordinal);
+        Assert.Contains("@inherits Fragment<YourData> and its LoadAsync", Fix("LEVEE025", "streams its render"), StringComparison.Ordinal);
         Assert.Contains("ui/src/main.css, under @layer components", Fix("LEVEE026", "is scoped CSS"), StringComparison.Ordinal);
         Assert.Contains("@import \"{2}\";", Fix("LEVEE026", "a stylesheet, from a script"), StringComparison.Ordinal);
         Assert.StartsWith("Fix: add ui/src/elements/{0}.ts (in the shared Web project when several webs show it), export default class {2} extends LeveeElement", Fix("LEVEE027", "nothing ever defines it"), StringComparison.Ordinal);
@@ -824,6 +824,20 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public async Task Staff_connections_taken_before_they_arrive_are_told_to_take_them_out_which_makes_their_Host_build_clean()
+    {
+        const string Records = GuestRecordTests.Person + "\n" + MappingRuleTests.Connected;
+        var composition = await MappingRuleTests.PartAsync("Composition", Records, "App.Composition");
+        var refused = await MappingRuleTests.ConsumerAsync("Host", GuestRecordTests.Maps + "\n" + MappingRuleTests.TakesStaff, composition);
+
+        Assert.Equal(MappingRuleTests.StaffLater, Assert.Single(refused.Errors, d => d.Id == "LEVEE180").GetMessage(CultureInfo.InvariantCulture));
+        var output = await MappingRuleTests.ConsumerAsync("Host", GuestRecordTests.Maps + "\n" + MappingRuleTests.TakesStaff.Replace("t => t.Staff()", "t => { }", StringComparison.Ordinal),
+            composition);
+
+        Assert.Empty(output.Errors);
+    }
+
+    [Fact]
     public async Task An_unmarked_delegates_record_is_told_the_mark_that_makes_its_Host_build_clean()
     {
         const string Host = GuestRecordTests.Maps + "\n" + MappingRuleTests.TakesClients;
@@ -1188,14 +1202,14 @@ public sealed class MessageTests
             .Single(m => m.Contains("whose accessors take no CancellationToken", StringComparison.Ordinal));
 
         Assert.Contains("a port that runs long declares only methods and indexers, each taking the step's token", message, StringComparison.Ordinal);
-        Assert.Contains("Fix: declare a method that takes the step's token, last, and answers what the step waits for: Task<Result<<YourResult>>> {1}Async(<YourArguments>, CancellationToken ct);",
+        Assert.Contains("Fix: declare a method that takes the step's token, last, and answers what the step waits for: Task<Result<YourResult>> {1}Async(<YourArguments>, CancellationToken ct);",
             message, StringComparison.Ordinal);
     }
 
     [Fact]
     public void A_long_ports_method_that_answers_no_task_is_told_to_answer_one()
     {
-        Assert.StartsWith("Fix: return a task the step awaits, and take the step's token, last: Task<Result<<YourResult>>> {1}(<YourArguments>, CancellationToken ct);",
+        Assert.StartsWith("Fix: return a task the step awaits, and take the step's token, last: Task<Result<YourResult>> {1}(<YourArguments>, CancellationToken ct);",
             Fix("LEVEE142", "the long step waits only for a task"), StringComparison.Ordinal);
     }
 
@@ -1204,6 +1218,21 @@ public sealed class MessageTests
         var message = Rules.Where(r => r.Id == id).Select(r => r.MessageFormat.ToString(CultureInfo.InvariantCulture))
             .Single(m => saying is null || m.Contains(saying, StringComparison.Ordinal));
         return message[message.IndexOf("Fix: ", StringComparison.Ordinal)..];
+    }
+
+    [Fact]
+    public void A_consent_mapped_apart_is_told_the_one_call_and_what_of_its_own_to_delete()
+    {
+        var callback = Fix("LEVEE253", "maps a consent's callback alone");
+        var begin = Fix("LEVEE253", "LeveeConsent.Begin");
+
+        Assert.StartsWith("Fix: map all three at once, the form's page at your form's path, its POST the begin, {1}; ", callback, StringComparison.Ordinal);
+        Assert.Contains("then delete the begin's route and the form page's route", callback, StringComparison.Ordinal);
+        Assert.Contains("then delete this route, the form page's route and the callback's MapLeveeConsent", begin, StringComparison.Ordinal);
+        // What made the consent's request by hand, or its callback, is sent to the same one call.
+        Assert.All([Fix("LEVEE250"), Fix("LEVEE252")], fix =>
+            Assert.Contains("app.MapLeveeConsent<YourFormPage>(\"<your-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>), \"<your-callback>\", "
+                + "callback => new <YourFinish>(callback))", fix, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -1314,6 +1343,57 @@ public sealed class MessageTests
         Assert.Contains("[ProviderAction(\"<your-action>\", Acts.ByKey)] where the vendor holds a send to the idempotency key it carries", Fix("LEVEE209"), StringComparison.Ordinal);
         Assert.Contains("[ProviderAction(\"<your-action>\", Acts.Once)] with its landed read where the vendor holds it to none", Fix("LEVEE209"), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void A_test_database_that_says_no_drains_is_told_each_setting_that_does()
+    {
+        var fix = Fix("LEVEE211");
+
+        Assert.Contains("Plan = LeveeOwnerPlan.Of(<YourRegisteredServices>)", fix, StringComparison.Ordinal);
+        Assert.Contains("DrainRole = \"<yourDrainRole>\" for a drain kept on a connection string of its own", fix, StringComparison.Ordinal);
+        Assert.Contains("DrainRole = null where no Host under test runs a drain", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_partitions_delivery_alone_is_told_the_organizations_beside_it()
+    {
+        var fix = Fix("LEVEE212");
+
+        Assert.Contains("an operation of its own declared as {0} is, beside the partition's: .DeliverToParents(invite => new <YourSendOrganizationInvitation>(", fix,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_external_scheme_without_external_logins_is_told_where_sign_in_composes_them()
+    {
+        var fix = Fix("LEVEE280");
+
+        Assert.Contains("builder.AddLeveeHost(host => host.Identity(o => o.SignIn.ExternalLogins(), auth => auth.{1}))", fix, StringComparison.Ordinal);
+        Assert.Contains("or take the scheme out", fix, StringComparison.Ordinal);
+        Assert.Contains("users, passwords and tokens stay the Host's, builder.AddLeveeHost(host => host.Identity(o => <YourSignIn>))", Fix("LEVEE043"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_providers_key_taken_from_the_container_is_told_the_registration_that_sends_it()
+    {
+        var fix = Fix("LEVEE270");
+
+        Assert.Contains("services.AddLeveeProvider<{2}>(http => http.BaseAddress = <YourVendorUri>).AddLeveeKey(ProviderKey.Bearer<{1}>(key => key.<YourKey>))", fix, StringComparison.Ordinal);
+        Assert.Contains("(Header, Headers, Basic or Query where the vendor reads it there)", fix, StringComparison.Ordinal);
+        Assert.Contains("from the provider's settings record", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_name_taken_from_Levees_own_and_a_modules_unnamed_operation_are_told_their_shapes()
+    {
+        Assert.Contains("[Operation(\"<your-area>.<your-verb>\", \"<your-access>\")]", Fix("LEVEE261", "beginning levee."), StringComparison.Ordinal);
+        Assert.Contains("name it levee.<module>.<verb>, its access word levee.<set>.read or levee.<set>.write", Fix("LEVEE261", "is an operation of Levee's module"),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Two_operations_sharing_an_MCP_tool_name_are_told_to_keep_the_one_clients_call() =>
+        Assert.Contains("keep the one clients already call", Fix("LEVEE103", "would both be the MCP tool"), StringComparison.Ordinal);
 
     [Fact]
     public void An_invitations_acceptance_without_the_module_is_told_the_reference_that_composes_it()

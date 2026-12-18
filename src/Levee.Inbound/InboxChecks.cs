@@ -4,13 +4,17 @@ internal static class InboxChecks
 {
     private const string Area = "Inbound";
 
+    public static readonly RunTimeCheck AdminUninstalled = new(Area,
+        "{0} administers vendors' deliveries, and the installed inbound module is from before 0.18.0, which has no staff functions. Fix: as the owner, run "
+        + "LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs, then the grants, before the Hosts start.");
+
     public static readonly RunTimeCheck HeldUnderParent = new(Area,
         "The inbound source {0} holds its connections open from {1}, whose table is isolated under a parent: its holder's credential is read as the connection, "
         + "and a parent's level reads only in a transaction that can't hold the holder's claim. Fix: hold it from a scope's, a partition's or the platform's root, "
-        + "o.HoldFrom<<YourRoot>>(where: r => r.<YourEnabled>), its table isolated by EnableScopeIsolation, EnableScopePartitionIsolation or ShareAcrossScopes.");
+        + "o.HoldFrom<YourRoot>(where: r => r.<YourEnabled>), its table isolated by EnableScopeIsolation, EnableScopePartitionIsolation or ShareAcrossScopes.");
 
     public static readonly RunTimeCheck RootUnstored = new(Area,
-        "The inbound source {0} connects from {1}, but no store of Levee's reads it here. Fix: AddLeveePostgres<<YourDbContext>>() in every Host "
+        "The inbound source {0} connects from {1}, but no store of Levee's reads it here. Fix: AddLeveePostgres<YourDbContext>() in every Host "
         + "that accepts or processes its deliveries, its context mapping {1}.");
 
     public static readonly RunTimeCheck KeptUnrooted = new(Area,
@@ -25,7 +29,7 @@ internal static class InboxChecks
 
     public static readonly StartupCheck RootUnstoredAtStart = new(Area,
         "The inbound sources {0} connect from an aggregate root, but no store of Levee's reads it here, so none of their deliveries would be "
-        + "accepted. Fix: AddLeveePostgres<<YourDbContext>>() in every Host that accepts or processes their deliveries, its context mapping each root.");
+        + "accepted. Fix: AddLeveePostgres<YourDbContext>() in every Host that accepts or processes their deliveries, its context mapping each root.");
 
     public static readonly StartupCheck HeldPortUnbound = new(Area,
         "The inbound source {0} is held open by {1}, but no adapter of it is bound here, so no holder could run. Fix: reference the Adapter project whose "
@@ -54,7 +58,7 @@ internal static class InboxChecks
 
     public static readonly RunTimeCheck HolderUnbound = new(Area,
         "The inbound source {0}'s connection makes its caller a {1} holding {2}, and binds its deliveries to {3}: a delivery runs as the holder its root's row is held by, "
-        + "and as none where there's none. Fix: connect a holder's deliveries from its own row, o.ConnectFrom<<YourRoot>, <YourKey>>([r => r.<YourKeyA>, r => r.<YourKeyB>], k => k.<YourSecret>) on a table held by "
+        + "and as none where there's none. Fix: connect a holder's deliveries from its own row, o.ConnectFrom<YourRoot, YourKey>([r => r.<YourKeyA>, r => r.<YourKeyB>], k => k.<YourSecret>) on a table held by "
         + "migrationBuilder.EnableScopeHolderIsolation, whose rows Levee binds to their holder; a Connect from settings makes a caller that holds none.");
 
     public static readonly RunTimeCheck OutsideHandler = new(Area,

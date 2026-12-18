@@ -241,6 +241,12 @@ An aggregate's tables aren't held by Levee's triggers as the model maps them (�
 ….… defaults to a value the wire can't write and read back (…). Fix: a default the wire writes as itself, or none (LEVEE104).
 ```
 
+### Destructive unfit
+
+```text wrap
+… declares Destructive and …. Fix: a destructive operation is a write a person approves call by call: Idempotency.Idempotent or Conflicts, no [Secret] in its input; or take Destructive off a read (LEVEE260).
+```
+
 ### Dictionary key
 
 ```text wrap
@@ -269,6 +275,12 @@ An aggregate's tables aren't held by Levee's triggers as the model maps them (�
 
 ```text wrap
 … is a many-dimensional array. Fix: an array of arrays (LEVEE104).
+```
+
+### Named twice
+
+```text wrap
+Two operations are named …: … and …, and a name is one operation's on every surface. Fix: rename the app's own, its name what its clients already call kept by the other's; a module of Levee's own composed twice is referenced at one release (LEVEE103).
 ```
 
 ### Not a choice
@@ -311,6 +323,18 @@ An aggregate's tables aren't held by Levee's triggers as the model maps them (�
 
 ```text wrap
 … derives from …: a record's only base is the choice of shapes that names it. Fix: values, lists and dictionaries of them, plain positional records whose members are their parameters, and an abstract record with no members whose [JsonDerivedType] subtypes are such records (LEVEE104).
+```
+
+### Tool name too long
+
+```text wrap
+… (…) is the MCP tool …, longer than the 64 characters a tool's name may be. Fix: a shorter name, at most 64 characters with each dot an underscore (LEVEE103).
+```
+
+### Tool named twice
+
+```text wrap
+… and … would both be the MCP tool … (each dot an underscore): … and …. Fix: rename the app's own so the two differ apart from where a dot and an underscore stand (LEVEE103).
 ```
 
 ### Value object enum
@@ -379,6 +403,38 @@ The access word '…' is described by an [assembly: AccessWord] that can't be sh
 
 ```text wrap
 … keeps a sealed credential, …, but isn't keyed by one UUID, which its ciphertext is bound to. Fix: a Sealed<TCredential> property directly on an entity of its own table, keyed by one Guid the app assigns (Guid Id, from context.NewId(), or a typed id over one).
+```
+
+## Consents
+
+### Begin not a consent
+
+```text wrap
+The consent's begin at … returns …, and a begin answers the operation that begins the consent, which Levee sends as the browser's session. Fix: return the connect operation from what the route binds, your page's type in place of YourFormPage: app.MapLeveeConsent<YourFormPage>("…", (string <yourKey>) => new <YourConnect>(<yourKey>), "<your-callback>", callback => new <YourFinish>(callback), LeveeIdentitySession.Scheme, LeveeSignIn.Principal), its operation answering OAuthConsentRequest.
+```
+
+### Callback not literal
+
+```text wrap
+A consent's callback is mapped at …, which isn't a literal path, and the begin holds the vendor's redirect URI to the very path its callback answers. Fix: one literal path for each provider's callback, under a literal prefix, the path its redirect URI names, your page's type in place of YourFormPage: app.MapLeveeConsent<YourFormPage>("<your-form-path>", (string <yourKey>) => new <YourConnect>(<yourKey>), "/<your-provider>/callback", callback => new <YourFinish>(callback), LeveeIdentitySession.Scheme, LeveeSignIn.Principal).
+```
+
+### Callback twice
+
+```text wrap
+Two consents map their callback at …, so the vendor's return would reach one of them, or neither. Fix: one MapLeveeConsent for each callback, every other form that begins it added to it, your page's type in place of YourFormPage and the other's in place of YourOtherFormPage: app.MapLeveeConsent<YourFormPage>("<your-form-path>", (string <yourKey>) => new <YourConnect>(<yourKey>), "…", callback => new <YourFinish>(callback), LeveeIdentitySession.Scheme, LeveeSignIn.Principal).Form<YourOtherFormPage>("<your-other-form-path>", (string <yourKey>) => new <YourConnect>(<yourKey>)).
+```
+
+### No antiforgery
+
+```text wrap
+A consent's callback is mapped at …, and its begin is a form's POST checked by antiforgery, which isn't registered here. Fix: register it where the Host composes, services.AddAntiforgery(), or name its pages, your page's type in place of YourConsentRefusedPage: services.AddLeveeHostPages(o => o.ConsentRefused<YourConsentRefusedPage>()), which composes it.
+```
+
+### No components
+
+```text wrap
+The consent's form at … is the app's page, …, a component, and this Host renders no Razor components. Fix: name its pages where the Host composes, your page's type in place of YourConsentRefusedPage: services.AddLeveeHostPages(o => o.ConsentRefused<YourConsentRefusedPage>()), which composes them.
 ```
 
 ## Inbound
@@ -458,7 +514,7 @@ The inbound source … connects from …, which … doesn't map. Fix: map … in
 ### Root unstored at start
 
 ```text wrap
-The inbound sources … connect from an aggregate root, but no store of Levee's reads it here, so none of their deliveries would be accepted. Fix: AddLeveePostgres<<YourDbContext>>() in every Host that accepts or processes their deliveries, its context mapping each root.
+The inbound sources … connect from an aggregate root, but no store of Levee's reads it here, so none of their deliveries would be accepted. Fix: AddLeveePostgres<YourDbContext>() in every Host that accepts or processes their deliveries, its context mapping each root.
 ```
 
 ### Roots one table
@@ -615,6 +671,12 @@ AddLeveeOperations ran twice on one Host's services, so Levee's modules would be
 Levee's modules … each follow another of them, so none can be installed first. Fix: reference every Levee package at the same release.
 ```
 
+### No plan
+
+```text wrap
+The services hold no composition of the app's, so there's no owner's plan to read: the drains its Hosts declare are unknown. Fix: call the app's registration first, as a Host does, new ServiceCollection().Add<YourApp>(configuration, environment), then LeveeOwnerPlan.Of(services).
+```
+
 ### Options uncomposed
 
 ```text wrap
@@ -625,6 +687,18 @@ Levee's modules … each follow another of them, so none can be installed first.
 
 ```text wrap
 … each declare Levee's module …, and a module is composed once. Fix: reference one of them, every Levee package at the same release.
+```
+
+### Uncomposed
+
+```text wrap
+… is an operation of Levee's module …, which the app doesn't compose, so nothing of the module's handles it. Fix: reference …'s package from the project that declares the app's context, every Levee package at the same release.
+```
+
+### Unhandled
+
+```text wrap
+… is an operation … contributes, and the handler the container resolves for it isn't that module's own (none, or one registered after it), so a call would run what the module never declared. Fix: take out the app's registration of a handler for …, and reference every Levee package at the same release.
 ```
 
 ### Unrequired
@@ -745,6 +819,12 @@ The plan … limits the quota …, but …. Fix: [PlanLimit("<your.quota>", <You
 
 ```text wrap
 …, where …'s … are kept, isn't held by the policies … is, so a … that loads could load only some of its …. Fix: give … its own copy of …'s scope column, isolated as … is (EnableScopeIsolation("…", "…")), and a key to the root over its id and scope (HoldChildToRoot("…", "…", "…", "…", "…"), LeveeSchema.ChildOf), with … setting a …'s scope as it adds one; where …'s scope is its own key, isolate … on its key to it instead (EnableScopeIsolation("…", "…")), which the key EF writes holds, with no copy of the scope; where … declares its scope (HasScopeIsolation), … declares its own too, e.HasScopeIsolation(x => x.<YourScopeProperty>), and migrationBuilder.EnableDeclaredIsolation(TargetModel) installs both.
+```
+
+### Child policies typed
+
+```text wrap
+…, where …'s … are kept, has the policies … has, but … reads columns of other types (…): what each type's operator or cast reads (a comparison with a number, pg_typeof) answers differently on each, however alike the two print, so a … that loads could load only some of its …. Fix: in a migration, drop …'s policies (Postgres alters no column a policy reads), alter table … …, and make them again (EnableScopeIsolation("…", "<YourScopeColumn>") and the app's own); or write … on both so it reads each column's text alone, as Levee's own do.
 ```
 
 ### Child scope compared
@@ -1052,43 +1132,43 @@ The drain … connects as …, and a restrictive policy applies to it on the aud
 ### No connection
 
 ```text wrap
-The drain … has no connection to the database, so it can't read the audit. Fix: set o.DataSource = sp => LeveeDataSource.Create(<YourConfiguration>, <YourEnvironment>, "drain"), the drain role's (Postgres:Logins:drain), a role of its own granted LeveeSchema.DrainGrants(role) (dotnet levee db drain <role>).
+The drain … has no connection to the database, so it can't read the audit. Fix: name its login, d.Login = "drain" (Postgres:Logins:drain), a role of its own the Tool grants as the drain's, LeveeSchema.Drains(<YourDrainRoles>), the roles of LeveeOwnerPlan.Of(<YourRegisteredServices>).DrainLogins; in a pipeline test, LeveePostgresOptions.Plan = LeveeOwnerPlan.Of(<YourRegisteredServices>) makes and grants each drain's role the app declares, as the Tool does (LeveePostgresOptions.DrainRole for a drain kept on a connection string), its login (Postgres:Logins:drain) in the LeveePostgres.Settings the fixture copies into the Host.
 ```
 
 ### Not its own
 
 ```text wrap
-The drain … connects as …, …, and a drain reads every scope's audit, which no other connection of the app's may: DrainGrants refuses that role. Fix: set the drain's login (Postgres:Logins:drain) to a role of its own, made with the app's roles and granted LeveeSchema.DrainGrants("<yourDrainRole>") after Levee's grants; in a pipeline test, LeveePostgresOptions.Modules = LeveeComposition.Modules makes the drains' role and grants it, its login (Postgres:Logins:drain) in the LeveePostgres.Settings the fixture copies into the Host.
+The drain … connects as …, …, and a drain reads every scope's audit, which no other connection of the app's may: the drains' grants refuse that role. Fix: set the drain's login (Postgres:Logins:drain) to a role of its own, made with the app's roles and granted after Levee's grants, LeveeSchema.Drains(<YourDrainRoles>), the roles of LeveeOwnerPlan.Of(<YourRegisteredServices>).DrainLogins; in a pipeline test, LeveePostgresOptions.Plan = LeveeOwnerPlan.Of(<YourRegisteredServices>) makes and grants each drain's role the app declares, as the Tool does (LeveePostgresOptions.DrainRole for a drain kept on a connection string), its login (Postgres:Logins:drain) in the LeveePostgres.Settings the fixture copies into the Host.
 ```
 
 ### Source unmade
 
 ```text wrap
-The drain …'s data source can't be made, so it couldn't place its cursor or read the audit: … Fix: set the drain's login (Postgres:Logins:drain, read by LeveeDataSource.Create(<YourConfiguration>, <YourEnvironment>, "drain")) as that says; in a pipeline test, LeveePostgresOptions.Modules = LeveeComposition.Modules makes the drains' role and grants it, its login (Postgres:Logins:drain) in the LeveePostgres.Settings the fixture copies into the Host.
+The drain …'s data source can't be made, so it couldn't place its cursor or read the audit: … Fix: set the drain's login (Postgres:Logins:drain, read by LeveeDataSource.Create(<YourConfiguration>, <YourEnvironment>, "drain")) as that says; in a pipeline test, LeveePostgresOptions.Plan = LeveeOwnerPlan.Of(<YourRegisteredServices>) makes and grants each drain's role the app declares, as the Tool does (LeveePostgresOptions.DrainRole for a drain kept on a connection string), its login (Postgres:Logins:drain) in the LeveePostgres.Settings the fixture copies into the Host.
 ```
 
 ### Two connections
 
 ```text wrap
-The drain … is given both o.ConnectionString and o.DataSource, so which it reads the audit on is unclear. Fix: keep o.DataSource (LeveeDataSource.Create(<YourConfiguration>, <YourEnvironment>, "drain")) and remove o.ConnectionString.
+The drain … is given more than one of d.Login, d.ConnectionString and d.DataSource, so which it reads the audit on is unclear. Fix: keep d.Login = "drain" and remove the others.
 ```
 
 ### Ungranted
 
 ```text wrap
-The drain … connects as …, which lacks what the drains' grants give it (…), so it couldn't place its cursor or read every scope's audit. Its role's name is the app's, so its grants are the owner's deploy step, after Levee's grants: no module's install makes them. Fix: in the Tool, make the role with the app's, LeveeSchema.Roles(<yourAppRole>, ..., "…"), and run LeveeSchema.DrainGrants("…", "…") after LeveeSchema.Grants(<yourAppRole>) on every deploy (dotnet levee db drain … prints it), on the database the drain connects to; the role is one of its own, never the app's runtime role or the jobs role, which DrainGrants refuses; in a pipeline test, LeveePostgresOptions.Modules = LeveeComposition.Modules makes the drains' role and grants it, its login (Postgres:Logins:drain) in the LeveePostgres.Settings the fixture copies into the Host.
+The drain … connects as …, which lacks what the drains' grants give it (…), so it couldn't place its cursor or read every scope's audit. Its role's name is the app's, so its grants are the owner's deploy step, after Levee's grants: no module's install makes them. Fix: in the Tool, make the role with the app's, LeveeSchema.Roles(<yourAppRole>, <yourJobsRole>, "…"), and grant the drains the app declares, LeveeSchema.Drains(<YourDrainRoles>), the roles of LeveeOwnerPlan.Of(<YourRegisteredServices>).DrainLogins, after LeveeSchema.Grants(<yourAppRole>) on every deploy, on the database the drain connects to, in schema … (a drain kept on a connection string: LeveeSchema.DrainGrants("…", "…"), which dotnet levee db drain … prints); the role is one of its own, never the app's runtime role or the jobs role, which the drains' grants refuse; in a pipeline test, LeveePostgresOptions.Plan = LeveeOwnerPlan.Of(<YourRegisteredServices>) makes and grants each drain's role the app declares, as the Tool does (LeveePostgresOptions.DrainRole for a drain kept on a connection string), its login (Postgres:Logins:drain) in the LeveePostgres.Settings the fixture copies into the Host.
 ```
 
 ### Uninstalled
 
 ```text wrap
-The drain … reads Levee's schema …, where … isn't there, so it couldn't place its cursor or read the audit; no grant makes it. Fix: point the drain at the schema Levee's modules are installed in (o.Schema on its DrainOptions, "public" unless set), or, as the owner, run LeveeSchema.Modules(LeveeComposition.Modules) there after the app's migrations, then LeveeSchema.DrainGrants for the drain's role.
+The drain … reads Levee's schema …, where … isn't there, so it couldn't place its cursor or read the audit; no grant makes it. Fix: point the drain at the schema Levee's modules are installed in (o.Schema on its DrainOptions, "public" unless set), or, as the owner, run LeveeSchema.Modules(LeveeComposition.Modules) there after the app's migrations, then the drains' grants, LeveeSchema.Drains(<YourDrainRoles>), the roles of LeveeOwnerPlan.Of(<YourRegisteredServices>).DrainLogins.
 ```
 
 ### Unreached
 
 ```text wrap
-The drain … couldn't connect to the database as its role: … Fix: set the drain's login (Postgres:Logins:drain) to the drains' role, made by the owner's deploy with the app's roles; in a pipeline test, LeveePostgresOptions.Modules = LeveeComposition.Modules makes the drains' role and grants it, its login (Postgres:Logins:drain) in the LeveePostgres.Settings the fixture copies into the Host.
+The drain … couldn't connect to the database as its role: … Fix: set the drain's login (Postgres:Logins:drain) to the drains' role, made by the owner's deploy with the app's roles; in a pipeline test, LeveePostgresOptions.Plan = LeveeOwnerPlan.Of(<YourRegisteredServices>) makes and grants each drain's role the app declares, as the Tool does (LeveePostgresOptions.DrainRole for a drain kept on a connection string), its login (Postgres:Logins:drain) in the LeveePostgres.Settings the fixture copies into the Host.
 ```
 
 ## Security
@@ -1102,25 +1182,25 @@ Under dotnet levee dev, Levee's dev provider stands in for every external scheme
 ### Certificate outlived
 
 ```text wrap
-AddLeveeIdentity's … certificate … expires no sooner than …, the one valid from last, so … would be the one in use. Fix: replace … with one that expires after every other, or take … out of Identity:… once nothing it issued is still honored.
+Sign-in's … certificate … expires no sooner than …, the one valid from last, so … would be the one in use. Fix: replace … with one that expires after every other, or take … out of Identity:… once nothing it issued is still honored.
 ```
 
 ### Certificate staged
 
 ```text wrap
-AddLeveeIdentity's … certificate … isn't valid until …, and OpenIddict chooses the certificate it uses once, as the Host starts, so a Host started before then would never move to it. Fix: add … to Identity:… once it's valid, and restart or deploy the Host; the ones beside it keep validating what they issued.
+Sign-in's … certificate … isn't valid until …, and OpenIddict chooses the certificate it uses once, as the Host starts, so a Host started before then would never move to it. Fix: add … to Identity:… once it's valid, and restart or deploy the Host; the ones beside it keep validating what they issued.
 ```
 
 ### Certificate unreadable
 
 ```text wrap
-AddLeveeIdentity couldn't read the certificate … that …:Path names: … Fix: a PKCS#12 file the Host can read at …:Path, its password at …:Password.
+Sign-in couldn't read the certificate … that …:Path names: … Fix: a PKCS#12 file the Host can read at …:Path, its password at …:Password.
 ```
 
 ### Certificate unset
 
 ```text wrap
-AddLeveeIdentity has no … certificate (Identity:…:Path) in …, so it can't issue or read a token. Fix: a PKCS#12 file the Host can read, Identity:…:Path and Identity:…:Password among its settings, its password a secret of the deployment's (several, Identity:…:0:Path and on, while one replaces another); in Development, leave both certificates unset and a development pair is made and kept for the app.
+Sign-in has no … certificate (Identity:…:Path) in …, so it can't issue or read a token. Fix: a PKCS#12 file the Host can read, Identity:…:Path and Identity:…:Password among its settings, its password a secret of the deployment's (several, Identity:…:0:Path and on, while one replaces another); in Development, leave both certificates unset and a development pair is made and kept for the app.
 ```
 
 ### Code unsealed
@@ -1132,7 +1212,7 @@ AddLeveeIdentity has no … certificate (Identity:…:Path) in …, so it can't 
 ### Delivery misdeclared
 
 ```text wrap
-…, named by LeveeOptions.Invitations' …, isn't declared as an invitation's delivery is sent. Fix: declare it Internal = true, Unscoped = true, and grant its access in the access policy to the platform's sender, ("<your-access>", { Subject: InvitationSender.Subject, Kind: SubjectKind.System }) => null.
+…, named by LeveeOptions.Invitations' …, isn't declared as an invitation's delivery is sent. Fix: declare it Internal = true, Unscoped = true; the module grants it to its sender alone, which the access policy accepts with its _ when request.ModuleGranted => null arm.
 ```
 
 ### Delivery unknown
@@ -1162,7 +1242,7 @@ AddLeveeIdentity has no … certificate (Identity:…:Path) in …, so it can't 
 ### External without scheme
 
 ```text wrap
-AddLeveeIdentity declares external logins and the Host adds none, so the sign-in page would offer nothing. Fix: add each on what AddLeveeIdentity answers, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(<YourGoogleOptions>); or supply them as the app runs, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)); or take ExternalLogins() out.
+The Host's sign-in declares external logins and the Host adds none with a display name, the name the sign-in page offers a scheme by, so it would offer nothing. Fix: add each where the Host composes sign-in, builder.AddLeveeHost(host => host.Identity(o => o.SignIn.ExternalLogins(), auth => auth.AddGoogle(<YourGoogleOptions>))); or supply them as the app runs, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)); or take ExternalLogins() out.
 ```
 
 ### Granted elsewhere
@@ -1186,13 +1266,13 @@ The access word '…' is answered by … and by …, and an operation's word is 
 ### Guests unverifiable
 
 ```text wrap
-AddLeveeIdentity declares guests and no way for one to verify who it is, so none could become a member. Fix: declare passkeys or a code alongside them, o.SignIn.Passkeys().Guests(promotion => new <YourKeepGuestWork>(promotion.Partition, promotion.Member)).
+The Host's sign-in declares guests and no way for one to verify who it is, so none could become a member. Fix: declare passkeys or a code alongside them, o.SignIn.Passkeys().Guests(promotion => new <YourKeepGuestWork>(promotion.Partition, promotion.Member)).
 ```
 
 ### Issuer unset
 
 ```text wrap
-AddLeveeIdentity takes third-party clients and its issuer isn't an https address with no query, so the URLs it tells them (its discovery, a resource's metadata, the resource a token is for) would be whatever host a request names. Fix: set the issuer to the Host's public address, under the path a proxy mounts it at if it does, AddLeveeIdentity(configuration, environment, o => { o.Issuer = new Uri("https://<your-host>/<your-mount>/"); o.ThirdPartyClients(); }).
+The Host's sign-in takes third-party clients and its issuer isn't an https address with no query, so the URLs it tells them (its discovery, a resource's metadata, the resource a token is for) would be whatever host a request names. Fix: set Identity:Issuer to the Host's public https address, under the path a proxy mounts it at if it does ("Identity": { "Issuer": "https://<your-host>/<your-mount>/" }), or where the Host composes sign-in, builder.AddLeveeHost(host => host.Identity(o => o.Issuer = new Uri("https://<your-host>/<your-mount>/"))).
 ```
 
 ### Lifetime too short
@@ -1204,25 +1284,25 @@ IdempotencyKeyLifetime is …, and … sends the app's operation under a key tha
 ### Localhost outside development
 
 ```text wrap
-AddLeveeIdentity's supplied external logins reach a provider on this machine (ReachesLocalhost(true)), and the environment is …: a tenant's provider reaches no address of the platform's own outside Development. Fix: o.SignIn.ExternalLogins(...).ReachesLocalhost(builder.Environment.IsDevelopment()).
+Sign-in's supplied external logins reach a provider on this machine (ReachesLocalhost(true)), and the environment is …: a tenant's provider reaches no address of the platform's own outside Development. Fix: o.SignIn.ExternalLogins(...).ReachesLocalhost(builder.Environment.IsDevelopment()).
 ```
 
 ### Localhost outside development
 
 ```text wrap
-AddLeveeIdentity fetches third-party clients' metadata documents from this machine (ThirdPartyClients(localhost: true)), and the environment is …, its issuer and what it listens on …: a client's document reaches no address of the platform's own except in Development, with the provider on loopback alone. Fix: take it in Development alone, o.ThirdPartyClients(localhost: builder.Environment.IsDevelopment()), the issuer https://localhost:<your-port>/ there.
+The Host's sign-in fetches third-party clients' metadata documents from this machine (ThirdPartyClients(localhost: true)), and the environment is …, its issuer and what it listens on …: a client's document reaches no address of the platform's own except in Development, with the provider on loopback alone. Fix: take it in Development alone, o.ThirdPartyClients(localhost: builder.Environment.IsDevelopment()), the issuer https://localhost:<your-port>/ there.
 ```
 
 ### No source
 
 ```text wrap
-AddLeveeSchemeSecrets says where the secrets of …'s providers are sealed, and AddLeveeIdentity supplies no scheme as it runs, so none is ever sent. Fix: o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>) { Confidential = <YourHasSecret> }); or take AddLeveeSchemeSecrets out.
+AddLeveeSchemeSecrets says where the secrets of …'s providers are sealed, and the Host's sign-in supplies no scheme as it runs, so none is ever sent. Fix: o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>) { Confidential = <YourHasSecret> }); or take AddLeveeSchemeSecrets out.
 ```
 
 ### No store
 
 ```text wrap
-AddLeveeSchemeSecrets says the secrets are sealed on …, and the Host has no store of Levee's that reads a sealed column. Fix: builder.Services.AddLeveePostgres<<YourDbContext>>(), the context mapping ….
+AddLeveeSchemeSecrets says the secrets are sealed on …, and the Host has no store of Levee's that reads a sealed column. Fix: builder.Services.AddLeveePostgres<YourDbContext>(), the context mapping ….
 ```
 
 ### Normalizer replaced
@@ -1234,7 +1314,13 @@ The Host replaces Identity's ILookupNormalizer with …, and an address's accoun
 ### Not stood in
 
 ```text wrap
-Under dotnet levee dev, Levee's dev provider stands in for …, and the … its handler is handed don't reach it alone, as it answers: …. An options factory or monitor of the app's own builds them without each IPostConfigureOptions<…>, or a post-configuration of … the app registered after AddLeveeIdentity changes them again. Fix: let the app's IOptionsFactory<…> run every IPostConfigureOptions<…> it's given (OptionsFactory<…> does), and register a post-configuration of … that sets its endpoints, backchannel, discovery, client, audience or flow before AddLeveeIdentity; or sign in with the real provider under dev, its name in the Host's appsettings.Development.json, "Identity": { "Dev": { "Real": [ "…" ] } }.
+Under dotnet levee dev, Levee's dev provider stands in for …, and the … its handler is handed don't reach it alone, as it answers: …. An options factory or monitor of the app's own builds them without each IPostConfigureOptions<…>, or a post-configuration of … the app registered after AddLeveeHost changes them again. Fix: let the app's IOptionsFactory<…> run every IPostConfigureOptions<…> it's given (OptionsFactory<…> does), and register a post-configuration of … that sets its endpoints, backchannel, discovery, client, audience or flow before AddLeveeHost; or sign in with the real provider under dev, its name in the Host's appsettings.Development.json, "Identity": { "Dev": { "Real": [ "…" ] } }.
+```
+
+### Opened unknown
+
+```text wrap
+o.BeyondStaff<…>() opens … to callers who aren't staff, and the app composes no module of Levee's own contributing it, so it opens nothing: an operation of the app's own is its access policy's already. Fix: name an operation a module the app composes contributes, or take the call out.
 ```
 
 ### Operation misdeclared
@@ -1267,28 +1353,70 @@ The Host is handed dotnet levee dev's collector (…) in …, outside Developmen
 The credential leads '…' (…) and '…' (…) are one, or one starts the other, so a credential under one could be read as the other's. Fix: a lead of its own for each kind, current and retired alike, none the start of another: new("<your-lead>_").
 ```
 
+### Parent undelivered
+
+```text wrap
+… invites to an organization, and LeveeOptions.Invitations declares Deliver (…) for a partition's invitations alone, so an organization's is made and never sent. Fix: declare its email apart, an operation of its own declared as … is, beside the partition's: o.Invitations(i => i.Deliver(invite => new <YourSendInvitation>(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy)).DeliverToParents(invite => new <YourSendOrganizationInvitation>(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))).
+```
+
 ### Provisions unsupplied
 
 ```text wrap
-AddLeveeIdentity declares o.SignIn.Provisions and no external logins the app supplies, so no scheme is provisioned in a partition. Fix: supply them, and answer each provisioned in its partition, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>).ProvisionedIn(<YourPartition>)).Provisions(first => new <YourProvision>(first.Partition, first.Subject)); or take Provisions out.
+The Host's sign-in declares o.SignIn.Provisions and no external logins the app supplies, so no scheme is provisioned in a partition. Fix: supply them, and answer each provisioned in its partition, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>).ProvisionedIn(<YourPartition>)).Provisions(first => new <YourProvision>(first.Partition, first.Subject)); or take Provisions out.
 ```
 
 ### Route without way
 
 ```text wrap
-AddLeveeIdentity's o.SignIn.RoutesAddresses(...) routes an address by …, and the Host declares no code to send it or no external login to route it to, so it would route nothing. Fix: declare both beside it, o.SignIn.EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)).RoutesAddresses(address => new …(address)); or take RoutesAddresses out.
+Sign-in's o.SignIn.RoutesAddresses(...) routes an address by …, and the Host declares no code to send it or no external login to route it to, so it would route nothing. Fix: declare both beside it, o.SignIn.EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)).RoutesAddresses(address => new …(address)); or take RoutesAddresses out.
+```
+
+### Scheme undeclared
+
+```text wrap
+The Host adds the external sign-in scheme … and the Host's sign-in declares no external logins, so no page offers it, and a request it's asked for fails on its options (a client id never set). Fix: declare them where the Host composes sign-in, builder.AddLeveeHost(host => host.Identity(o => o.SignIn.ExternalLogins(), auth => auth.Add<YourScheme>(<YourOptions>))), or take the scheme out.
 ```
 
 ### Second factor without code
 
 ```text wrap
-AddLeveeIdentity declares a password's second factor and no code to send for it. Fix: declare the code it sends, o.SignIn.Passwords(secondFactor: true).EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).
+The Host's sign-in declares a password's second factor and no code to send for it. Fix: declare the code it sends, o.SignIn.Passwords(secondFactor: true).EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).
+```
+
+### Staff access later
+
+```text wrap
+A resource offers staff access words (.LeveeStaffAccess), and staff connections through third-party clients arrive in 0.18.1: 0.18.0 issues no staff delegate. Fix: take .LeveeStaffAccess off the resource, and keep staff on their own sign-in at the Host, where Levee's administration is theirs.
+```
+
+### Staff access unmarked
+
+```text wrap
+… offers staff access words (.LeveeStaffAccess) and isn't a resource, so no client could be issued a token for it. Fix: mark it a resource first, .LeveeResource("<YourName>", "<your.access>").LeveeStaffAccess("<your.staff.access>").
+```
+
+### Staff connections later
+
+```text wrap
+The Host's sign-in takes clients the platform's staff connect (t.Staff()), and staff connections through third-party clients arrive in 0.18.1: 0.18.0 issues no staff delegate. Fix: take t.Staff() out of the Host's third-party clients, and keep staff on their own sign-in at the Host, where Levee's administration is theirs.
+```
+
+### Staff ungranted
+
+```text wrap
+The Host's sign-in takes connections of staff's (t.Staff()), and the app doesn't declare that Levee keeps the platform's staff, so no grant could hold a connection as it's used. Fix: declare staff where the app composes, services.AddLeveeOperations(configuration, o => o.Staff()), and grant them in the platform's write (IStaff.GrantAsync).
+```
+
+### Staff untaken
+
+```text wrap
+The resource … offers staff access words (.LeveeStaffAccess), and the Host's sign-in takes no connections of staff's, so no staff member could connect a client to it. Fix: take them where sign-in composes, o.ThirdPartyClients(t => t.Staff()), or take .LeveeStaffAccess off.
 ```
 
 ### Undeclared at start
 
 ```text wrap
-The Host …, and the app declares no lead for those credentials (…), so none it hands out or reads carries the app's prefix. Fix: declare the app's leads once, in a property the app composes with, o.CredentialLeads(<YourApp>Credentials.Leads), public static CredentialLeads Leads { get; } = new CredentialLeads { … = new("<your-lead>_") }; and the owner writes the same after migrating: its Tool, every run, from that one declaration, LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads), or, where the app's migrations write the leads instead, a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(...)), each lead written there as it is.
+The Host …, and the app declares no lead for those credentials (…), so none it hands out or reads carries the app's prefix. Fix: declare the app's leads once, in a property the app composes with, o.CredentialLeads(<YourApp>Credentials.Leads), public static CredentialLeads Leads { get; } = new CredentialLeads { … = new("<your-lead>_") }; and the owner writes the same after migrating: its Tool, every run, from that one declaration, LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads), or, where the app's migrations write the leads instead, a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(new CredentialLeads { … = new("<your-lead>_") })), each lead written there as a literal, never the declaration, which a migration replayed later would read as it is then.
 ```
 
 ### Undescribed word
@@ -1306,7 +1434,7 @@ The resource … is marked for '…', which no operation declares, so a client c
 ### Unmapped
 
 ```text wrap
-AddLeveeSchemeSecrets says the secrets are sealed in ….…, and … doesn't map … to one table of its own with … a sealed column of it, so none is ever read. Fix: map … in …, a table of its own keyed by one Guid (the id the scheme's name carries), … its Sealed<<YourClientCredential>>? column.
+AddLeveeSchemeSecrets says the secrets are sealed in ….…, and … doesn't map … to one table of its own with … a sealed column of it, so none is ever read. Fix: map … in …, a table of its own keyed by one Guid (the id the scheme's name carries), … its Sealed<YourClientCredential>? column.
 ```
 
 ### Unshaped
@@ -1318,7 +1446,7 @@ The credential lead '…' (…) isn't one: a lead is 3 to 16 of a-z, 0-9 and '_'
 ### Untaken
 
 ```text wrap
-The resource … is marked (.LeveeResource), and AddLeveeIdentity takes no third-party clients, so no client could be issued a token for it. Fix: take them where sign-in composes, AddLeveeIdentity(configuration, environment, o => o.ThirdPartyClients()), or take the mark off.
+The resource … is marked (.LeveeResource), and the Host's sign-in takes no third-party clients, so no client could be issued a token for it. Fix: take them where the Host composes sign-in, builder.AddLeveeHost(host => host.Identity(o => o.ThirdPartyClients())), or take the mark off.
 ```
 
 ### Unusable
@@ -1330,16 +1458,28 @@ The Host is handed dotnet levee dev's collector as …, …. Fix: run the Host w
 ### Vouch unoffered
 
 ```text wrap
-AddLeveeIdentity's o.SignIn.EmailVouchedBy("…", ...) names no external login the sign-in page offers, so none would ever vouch for an address. Fix: declare external logins and add the scheme it names, o.SignIn.ExternalLogins().EmailVouchedBy("…", <YourVouchedEmail>) with builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle("…", <YourGoogleOptions>) or its provider's own, or take EmailVouchedBy out.
+Sign-in's o.SignIn.EmailVouchedBy("…", ...) names no external login the sign-in page offers, so none would ever vouch for an address. Fix: declare external logins and add the scheme it names, builder.AddLeveeHost(host => host.Identity(o => o.SignIn.ExternalLogins().EmailVouchedBy("…", <YourVouchedEmail>), auth => auth.AddGoogle("…", <YourGoogleOptions>))) or its provider's own; or take EmailVouchedBy out.
 ```
 
 ### Vouch unsupplied
 
 ```text wrap
-AddLeveeIdentity's o.SignIn.EmailVouchedBy(email, (scheme, address) => ...) trusts the schemes the app supplies, and it supplies none, so none would ever vouch for an address. Fix: supply them, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)); or, for a scheme added at start, o.SignIn.ExternalLogins().EmailVouchedBy("<YourScheme>", <YourVouchedEmail>).
+Sign-in's o.SignIn.EmailVouchedBy(email, (scheme, address) => ...) trusts the schemes the app supplies, and it supplies none, so none would ever vouch for an address. Fix: supply them, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)); or, for a scheme added at start, o.SignIn.ExternalLogins().EmailVouchedBy("<YourScheme>", <YourVouchedEmail>).
 ```
 
 ## Settings
+
+### Key shared
+
+```text wrap
+… is a secret, and Development answers … here without the vendor: if it's only the key of one of those, it's asked for because its record is one Levee can't prove only that provider reads (a handler's, or the address's beside it). Fix: where it is, move it to a record of its own under the same section, its key unchanged, [Settings("…", KeyOf = typeof(<YourProviderApi>))] internal sealed partial record <YourProviderKey>([property: Secret] string …), sent by the provider's registration, .AddLeveeKey(ProviderKey.Bearer<YourProviderKey>(key => key.…)) in place of the handler that sends it: Development then doesn't ask for it.
+```
+
+### Key unread
+
+```text wrap
+… is …'s key (KeyOf = typeof(…)), and no registration of … reads it, so no send carries it. Fix: send it where … is registered, services.AddLeveeProvider<…>(http => http.BaseAddress = <YourVendorUri>).AddLeveeKey(ProviderKey.Bearer<…>(key => key.<YourKey>)) (Header, Headers, Basic or Query where the vendor reads it there); or take KeyOf off if it isn't a key.
+```
 
 ### No configuration
 
@@ -1371,13 +1511,13 @@ Each is read by its key, or by the environment variable after it (… for …). 
 ### Not a path
 
 ```text wrap
-AddLeveeIdentity's o.Paths.… is …, and …: each of the provider's paths is its own route, written from the root of wherever the Host is mounted (a proxy's X-Forwarded-Prefix, UsePathBase), so it's under that mount however it's reached. Fix: AddLeveeIdentity(configuration, environment, o => o.Paths.… = "/<your-path>"), or leave it as it was, ….
+Sign-in's o.Paths.… is …, and …: each of the provider's paths is its own route, written from the root of wherever the Host is mounted (a proxy's X-Forwarded-Prefix, UsePathBase), so it's under that mount however it's reached. Fix: builder.AddLeveeHost(host => host.Identity(o => o.Paths.… = "/<your-path>")), or leave it as it was, ….
 ```
 
 ### Overlapping
 
 ```text wrap
-AddLeveeIdentity's … (…) meets … (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give the one the app set a path of its own, AddLeveeIdentity(configuration, environment, o => … = "/<your-path>").
+Sign-in's … (…) meets … (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give the one the app set a path of its own, builder.AddLeveeHost(host => host.Identity(o => … = "/<your-path>")).
 ```
 
 ### Pooled
@@ -1389,25 +1529,25 @@ Sign-in's data source is the … login's, which Postgres:Logins:…:PoolMode dec
 ### Shared
 
 ```text wrap
-AddLeveeOperations' o.Paths.… (…) meets AddLeveeIdentity's … (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give the one the app set a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>").
+AddLeveeOperations' o.Paths.… (…) meets sign-in's … (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give the one the app set a path of its own, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Paths.… = "/<your-path>").
 ```
 
 ### Shared moved
 
 ```text wrap
-AddLeveeIdentity's … (…) meets AddLeveeOperations' o.Paths.… (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give the one the app set a path of its own, AddLeveeIdentity(configuration, environment, o => … = "/<your-path>").
+Sign-in's … (…) meets AddLeveeOperations' o.Paths.… (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give the one the app set a path of its own, builder.AddLeveeHost(host => host.Identity(o => … = "/<your-path>")).
 ```
 
 ### Taken
 
 ```text wrap
-AddLeveeIdentity's o.… answers …, and … is mapped there too, on a method both take, so a request there reaches only one of them, or neither (an ambiguous match). Fix: give it a path of its own, AddLeveeIdentity(configuration, environment, o => o.… = "/<your-path>"), or move the app's.
+Sign-in's o.… answers …, and … is mapped there too, on a method both take, so a request there reaches only one of them, or neither (an ambiguous match). Fix: give it a path of its own, builder.AddLeveeHost(host => host.Identity(o => o.… = "/<your-path>")), or move the app's.
 ```
 
 ### Uncomposed
 
 ```text wrap
-AddLeveeIdentity activates Levee.Identity's Host side, and the app doesn't compose Levee.Identity, the module it serves, so the platform's staff a sign-in is matched to aren't kept, nor a supplied scheme's secret declared. Fix: reference the Levee.Identity package from the project that declares the app's context, <PackageReference Include="Levee.Identity" />, and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.
+The Host serves Levee.Identity's Host side (o.Identity in AddLeveeHost), and the app doesn't compose Levee.Identity, the module it serves, so the platform's staff a sign-in is matched to aren't kept, nor a supplied scheme's secret declared. Fix: reference the Levee.Identity package from the project that declares the app's context, <PackageReference Include="Levee.Identity" />, and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.
 ```
 
 ## Subscriptions
@@ -1462,6 +1602,12 @@ Signals are listened for on …, the … login's, which Postgres:Logins:…:Pool
 …'s token endpoint is …, and the client's secret is sent to it: it's an absolute https address, to the machine itself too, since the address is configuration every environment is deployed with. Fix: set the setting the ClientCredentials' token endpoint is read from to the vendor's https address, https://<your-vendor>/<your-token-path>.
 ```
 
+### Endpoint keyed
+
+```text wrap
+… sends to tenants' endpoints, where nothing of the platform's goes: a provider's key would reach a host a tenant chose. Fix: authenticate each send by its endpoint's own credential, ProviderCredential.Signed([<yourEndpoint>.<YourSecret>], c => c.<YourSecret>), or a credential sealed on the endpoint's row.
+```
+
 ### Endpoint tokened
 
 ```text wrap
@@ -1486,6 +1632,30 @@ Signals are listened for on …, the … login's, which Postgres:Logins:…:Pool
 … is registered with both its users' grants (AddLeveeAuthorizationCode) and client credentials, so a send couldn't be told which token it carries. Fix: one per provider; a second typed client, a provider of its own, for the vendor's calls made as the app.
 ```
 
+### Header twice
+
+```text wrap
+…'s key names the header … twice: each header carries one part. Fix: name each header once, ProviderKey.Headers<…>(("<Your-Account-Header>", key => key.<YourAccount>), ("<Your-Key-Header>", key => key.<YourKey>)).
+```
+
+### Header unsendable
+
+```text wrap
+…'s key names the header …, which no key goes in: the last handler before the wire takes a trace header off every request, and Host names another site on the vendor's address. Fix: the header the vendor reads its key from, ProviderKey.Header<…>("<Your-Key-Header>", key => key.<YourKey>).
+```
+
+### Key as address
+
+```text wrap
+… is …'s key (KeyOf = typeof(…)), and … reads … from it: what every send needs (an address) is read wherever the provider is, so a key record holds the key alone. Fix: keep … in the provider's settings record, [Settings("<YourSection>")] internal sealed record <YourProviderSettings>(Uri Url), the key in its own under the same section.
+```
+
+### Key beside tokens
+
+```text wrap
+…'s own sends are authenticated by AddLeveeKey and by …, and they carry one credential. Fix: keep the one the vendor documents, AddLeveeKey for a key it issues, … for a token it exchanges or a user's grant.
+```
+
 ### Key header propagated
 
 ```text wrap
@@ -1498,10 +1668,34 @@ Signals are listened for on …, the … login's, which Postgres:Logins:…:Pool
 ….… acts … and names where a key goes, …: a key is what an Acts.ByKey action is held by. Fix: declare it Acts.ByKey and send its key, or take … off.
 ```
 
+### Key of a callback
+
+```text wrap
+… is …'s key (KeyOf = typeof(…)), and AddLeveeClientCredentials hands it to a function of the app's, which could keep the secret. Fix: name its members, AddLeveeClientCredentials<YourProviderSettings, …>(s => s.<YourTokenUrl>, key => key.<YourClientId>, key => key.<YourClientSecret>).
+```
+
+### Key of a grant
+
+```text wrap
+… is …'s key (KeyOf = typeof(…)), and AddLeveeAuthorizationCode reads it: a grant's client is read wherever a user consents or a grant is refreshed, and its provider is never answered in Development. Fix: keep the client in the provider's settings record, AddLeveeAuthorizationCode<YourProviderSettings>(s => new AuthorizationCodeClient(s.<YourTokenUrl>, s.<YourClientId>, s.<YourClientSecret>, s.<YourRedirectUrl>)).
+```
+
+### Key of another
+
+```text wrap
+… is …'s key (KeyOf = typeof(…)), and it's registered for …: a key is one provider's, so another's sends never carry it. Fix: give … a key record of its own, [Settings("<YourSection>", KeyOf = typeof(…))], or register this one where … is.
+```
+
 ### Key placed twice
 
 ```text wrap
 ….… names its key in more than one place, …: a key goes where the vendor reads it, once. Fix: keep the one the vendor's reference documents for this endpoint, [ProviderAction(..., Acts.ByKey, KeyHeader = "<Your-Key-Header>")], KeyQuery = "<your_key_parameter>" or KeyMember = "<your_key_member>"; with none, the key goes in Idempotency-Key.
+```
+
+### Keyed twice
+
+```text wrap
+…'s key is registered twice: a provider's own sends carry one key. Fix: call AddLeveeKey once, where its typed client is registered.
 ```
 
 ### Localhost outside development
@@ -1525,13 +1719,25 @@ Signals are listened for on …, the … login's, which Postgres:Logins:…:Pool
 ### No store
 
 ```text wrap
-… by each connection's OAuth grant, and no store of Levee's keeps grants between nodes here. Fix: compose the app's database with AddLeveePostgres<<YourDbContext>>() in every Host that sends to ….
+… by each connection's OAuth grant, and no store of Levee's keeps grants between nodes here. Fix: compose the app's database with AddLeveePostgres<YourDbContext>() in every Host that sends to ….
+```
+
+### Not a key
+
+```text wrap
+… is read as a provider's key, and it isn't one: a key's record says whose it is, so nothing but that provider's sends reads it. Fix: mark it [Settings("<YourSection>", KeyOf = typeof(<YourProviderApi>))], the section its keys are under (the provider's other settings' may be the same).
+```
+
+### Not a member
+
+```text wrap
+… doesn't select one of …'s settings as itself: Levee reads the member it names from the record's bound values, never running code of the app's with the key. Fix: select the member alone, key => key.<YourKey>.
 ```
 
 ### Not durable
 
 ```text wrap
-… by each connection's OAuth grant, kept here in a store that a restart loses (one in memory, a test's), and a rotated refresh token lost is a grant lost. Fix: compose the app's database with AddLeveePostgres<<YourDbContext>>(); keep the in-memory store to tests.
+… by each connection's OAuth grant, kept here in a store that a restart loses (one in memory, a test's), and a rotated refresh token lost is a grant lost. Fix: compose the app's database with AddLeveePostgres<YourDbContext>(); keep the in-memory store to tests.
 ```
 
 ### Not installed
@@ -1591,19 +1797,19 @@ The Host is handed … in …, outside Development: a provider would be answered
 ### Resource unregistered
 
 ```text wrap
-… authenticates by its users' grants, and its registration makes no https base address: their tokens go only to the vendor it was registered for. Fix: set the provider's address where it's registered, AddLeveeProvider<<YourApi>, <YourSettings>>(settings => settings.Url), its setting https.
+… authenticates by its users' grants, and its registration makes no https base address: their tokens go only to the vendor it was registered for. Fix: set the provider's address where it's registered, AddLeveeProvider<YourApi, YourSettings>(settings => settings.Url), its setting https.
 ```
 
 ### Resource unregistered
 
 ```text wrap
-… authenticates by client credentials, and its registration makes no https base address: its token goes only to the vendor it was registered for, which a configuration after it can't name. Fix: set the provider's address where it's registered, AddLeveeProvider<<YourApi>, <YourSettings>>(settings => settings.Url), its setting https.
+… authenticates by client credentials, and its registration makes no https base address: its token goes only to the vendor it was registered for, which a configuration after it can't name. Fix: set the provider's address where it's registered, AddLeveeProvider<YourApi, YourSettings>(settings => settings.Url), its setting https.
 ```
 
 ### Ring per node
 
 ```text wrap
-… by each connection's OAuth grant, sealed under the app's Data Protection key ring, and no repository keeps the ring, so each node keeps its own (a directory of its own, or memory): a grant one node keeps is unreadable to the next. Fix: keep the ring where every node reads it, on services.AddDataProtection(): .PersistKeysToDbContext<<YourKeysContext>>(), .PersistKeysToStackExchangeRedis(<yourRedis>), .PersistKeysToAzureBlobStorage(<yourBlobUri>, <yourCredential>).
+… by each connection's OAuth grant, sealed under the app's Data Protection key ring, and no repository keeps the ring, so each node keeps its own (a directory of its own, or memory): a grant one node keeps is unreadable to the next. Fix: keep the ring where every node reads it, on services.AddDataProtection(): .PersistKeysToDbContext<YourKeysContext>(), .PersistKeysToStackExchangeRedis(<yourRedis>), .PersistKeysToAzureBlobStorage(<yourBlobUri>, <yourCredential>).
 ```
 
 ### Ring that doesnt seal
@@ -1630,6 +1836,18 @@ The Host is handed … in …, outside Development: a provider would be answered
 … is answered by a stand-in in Development (Dev = DevUses.StandIn), and … has none. Fix: declare one beside it, [StandIn(typeof(…))] internal sealed class …StandIn : I…StandIn, a member per action; or choose another way, Dev = DevUses.Sandbox (Local, Off, Drop, or Real with Because).
 ```
 
+### Token handled
+
+```text wrap
+…'s token endpoint takes a handler of the app's, …, and its client is read from a key record: the handler would see the client's secret. Fix: remove the handler from …'s token client; Levee sends the exchange itself.
+```
+
+### Unbound
+
+```text wrap
+… is read as a provider's key, and no registration of the app's binds it: its project's generated registration binds each settings record. Fix: compose the project that declares it, services.AddLeveeOperations(configuration), as every root that composes the app does.
+```
+
 ### Unknown scenario
 
 ```text wrap
@@ -1648,10 +1866,22 @@ The run chooses the scenario '…' for …, and … declares …. Fix: dotnet le
 …'s client credentials couldn't be made from its settings: …. Fix: set the token endpoint, client id and secret in the settings AddLeveeClientCredentials reads them from, new ClientCredentials(<yourSettings>.TokenUrl, <yourSettings>.ClientId, <yourSettings>.ClientSecret).
 ```
 
+### Unmade
+
+```text wrap
+…'s … can't be sent as the provider's key: …. Fix: set it, in the environment or the secret store the configuration reads (in Development with dotnet user-secrets), as the vendor issued it.
+```
+
 ### Unreadable
 
 ```text wrap
 The Host is handed LEVEE_DEV_PROVIDERS as '…': …. Fix: unset it, and choose per run with dotnet levee dev --real|--off|--record <provider> and --scenario <provider>=<name>, which write it.
+```
+
+### Unsecret
+
+```text wrap
+….… is what a provider's key sends, and it isn't a [Secret], so it would print and could be committed. Fix: mark it, [property: Secret] string …, in …'s parameters.
 ```
 
 ## Webhooks
@@ -1659,7 +1889,7 @@ The Host is handed LEVEE_DEV_PROVIDERS as '…': …. Fix: unset it, and choose 
 ### Webhook delivery misdeclared
 
 ```text wrap
-…, named by LeveeOptions.Webhooks' Deliver, …. Fix: declare it [Operation(..., Internal = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)] with no Holders = Holders.Any, an IOperation<Unit> and IScopedOperation whose ScopeKey is the delivery's scope, and grant its access in the access policy to the platform's sender, ("<your-access>", { Subject: WebhookSender.Subject, Kind: SubjectKind.System }) => null.
+…, named by LeveeOptions.Webhooks' Deliver, …. Fix: declare it [Operation(..., Internal = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)] with no Holders = Holders.Any, an IOperation<Unit> and IScopedOperation whose ScopeKey is the delivery's scope; the module grants it to its sender alone, which the access policy accepts with its _ when request.ModuleGranted => null arm.
 ```
 
 ### Webhook delivery undeclared
@@ -1724,6 +1954,30 @@ The web's Vite manifest (…) links …, which isn't in …: a page would ask fo
 OpenID Connect's … is …, which the sign-in's handler answers before any endpoint, so … never runs. Fix: map the app's at a path of its own; the callback is where the provider sends the browser back, the address the web's client is registered with.
 ```
 
+### Consent begin not a consent
+
+```text wrap
+The consent's begin at … returns …, and a begin answers the operation that begins the consent, which the web sends as the signed-in caller. Fix: return the connect operation from what the route binds, your page's type in place of YourFormPage: app.MapLeveeConsent<YourFormPage>("…", (string <yourKey>) => new <YourConnect>(<yourKey>), "<your-callback>", callback => new <YourFinish>(callback)), its operation answering OAuthConsentRequest.
+```
+
+### Consent callback not literal
+
+```text wrap
+A consent's callback is mapped at …, which isn't a literal path, and the begin holds the vendor's redirect URI to the very path its callback answers. Fix: one literal path for each provider's callback, under a literal prefix, the path its redirect URI names, your page's type in place of YourFormPage: app.MapLeveeConsent<YourFormPage>("<your-form-path>", (string <yourKey>) => new <YourConnect>(<yourKey>), "/<your-provider>/callback", callback => new <YourFinish>(callback)).
+```
+
+### Consent callback twice
+
+```text wrap
+Two consents map their callback at …, so the vendor's return would reach one of them, or neither. Fix: one MapLeveeConsent for each callback, every other form that begins it added to it, your page's type in place of YourFormPage and the other's in place of YourOtherFormPage: app.MapLeveeConsent<YourFormPage>("<your-form-path>", (string <yourKey>) => new <YourConnect>(<yourKey>), "…", callback => new <YourFinish>(callback)).Form<YourOtherFormPage>("<your-other-form-path>", (string <yourKey>) => new <YourConnect>(<yourKey>)).
+```
+
+### Consent no antiforgery
+
+```text wrap
+A consent's callback is mapped at …, and its begin is a form's POST checked by antiforgery, which isn't registered here. Fix: compose the web before it maps, your page's type in place of YourConsentRefusedPage: builder.Services.AddLeveeWeb(o => o.Pages.ConsentRefused<YourConsentRefusedPage>()), which registers it.
+```
+
 ### Entry missing
 
 ```text wrap
@@ -1739,7 +1993,7 @@ The web's Vite manifest (…) has no …, an entry <ViteAssets> links on every p
 ### Fragment route refused
 
 ```text wrap
-… is a fragment ([Fragment("…")]) whose route ASP.NET's routing refuses, so MapLeveeWeb can't map it: … Fix: write it as routing reads it, literal segments and {name} or {name:constraint} ones, each constraint one routing knows (int, guid, alpha, min(1), length(1,64), regex(...) of a pattern .NET's Regex parses) given the arguments it takes, or your own registered before builder.Build(), its type in place of <YourConstraint>: builder.Services.Configure<RouteOptions>(o => o.SetParameterPolicy<<YourConstraint>>("<your-name>")).
+… is a fragment ([Fragment("…")]) whose route ASP.NET's routing refuses, so MapLeveeWeb can't map it: … Fix: write it as routing reads it, literal segments and {name} or {name:constraint} ones, each constraint one routing knows (int, guid, alpha, min(1), length(1,64), regex(...) of a pattern .NET's Regex parses) given the arguments it takes, or your own registered before builder.Build(), its type in place of YourConstraint: builder.Services.Configure<RouteOptions>(o => o.SetParameterPolicy<YourConstraint>("<your-name>")).
 ```
 
 ### Fragment unbound
@@ -1781,7 +2035,7 @@ This web runs its Vite with Node.js …, older than Vite supports. Fix: install 
 ### Page missing
 
 ```text wrap
-… answers with the … page, which the web doesn't name: a page a person reads is the app's, rendered in its own layout. Fix: write it as a component of the web's, @inherits LeveePage<…>, saying what its State holds in the app's layout, and name it where the web composes, your page's type in place of <Your…Page>: builder.Services.AddLeveeWeb(o => o.Pages.…<<Your…Page>>()).
+… answers with the … page, which the web doesn't name: a page a person reads is the app's, rendered in its own layout. Fix: write it as a component of the web's, @inherits LeveePage<…>, saying what its State holds in the app's layout, and name it where the web composes, your page's type in place of Your…Page: builder.Services.AddLeveeWeb(o => o.Pages.…<Your…Page>()).
 ```
 
 ### Path not local

@@ -10,12 +10,12 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Levee.AspNetCore;
 
 [Brief("A vendor's webhook (a signed callback: an inbound text, a payment's event)",
-    Shape = "app.MapLeveeWebhook<TSource>(\"/webhooks/<vendor>/{connection}\") in the Host: the body read once under its cap, verified with the connection's material, kept with its processing, then 2xx. Never 4xx for the payload's shape.",
-    Index = "`MapLeveeWebhook<TSource>(\"/webhooks/<vendor>/{connection}\")` in the Host",
+    Shape = "builder.AddLeveeHost(o => o.Webhook<YourSource>(\"/webhooks/<vendor>/{connection}\")) and app.MapLeveeHost() in the Host: the body read once under its cap, verified with the connection's material, kept with its processing, then 2xx. Never 4xx for the payload's shape.",
+    Index = "`o.Webhook<YourSource>(\"/webhooks/<vendor>/{connection}\")` in the Host's `AddLeveeHost`",
     Doc = "docs/inbound.md#You write")]
 [Brief("One vendor source over connections kept in several tables (an organization's lines, a tenant's accounts)",
-    Shape = "Each root named where the app composes, o.ConnectFrom<TRoot, TKey>(\"<your-root>\", ...) or o.PollFrom<TRoot>(\"<your-root>\", where); app.MapLeveeWebhook<TSource>(pattern, \"<your-root>\") per root; InboundDelivery.Root says which. Never a source per table.",
-    Index = "`o.ConnectFrom<TRoot, TKey>(\"<root>\", ...)` per root, `MapLeveeWebhook<TSource>(pattern, \"<root>\")`",
+    Shape = "Each root named where the app composes, o.ConnectFrom<TRoot, TKey>(\"<your-root>\", ...) or o.PollFrom<TRoot>(\"<your-root>\", where); o.Webhook<TSource>(pattern, \"<your-root>\") per root in the Host's AddLeveeHost; InboundDelivery.Root says which. Never a source per table.",
+    Index = "`o.ConnectFrom<TRoot, TKey>(\"<root>\", ...)` per root, `o.Webhook<TSource>(pattern, \"<root>\")`",
     Doc = "docs/inbound.md#Several roots")]
 public static class LeveeWebhookEndpointRouteBuilderExtensions
 {
@@ -115,15 +115,15 @@ internal static class WebhookChecks
 
     public static readonly RunTimeCheck RootUnnamed = new("Inbound",
         "The webhook {0} for {1} names no root, and its source takes webhooks for several ({2}): a connection's Guid may be a row of more than one. "
-        + "Fix: map one route per root, app.MapLeveeWebhook<{1}>(\"/webhooks/<vendor>/<your-root>/{{connection}}\", \"<your-root>\"), keeping an existing route as it was for the root it served.");
+        + "Fix: map one route per root, builder.AddLeveeHost(o => o.Webhook<{1}>(\"/webhooks/<vendor>/<your-root>/{{connection}}\", \"<your-root>\")), keeping an existing route as it was for the root it served.");
 
     public static readonly RunTimeCheck RootUnknown = new("Inbound",
         "The webhook {0} for {1} names the root {2}, which isn't one its source takes webhooks for ({3}). "
-        + "Fix: name a root the source connects from with a key, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>(\"{2}\", [r => r.<YourKeySlot>], k => k.<YourSecret>), or map the route to one of {3}.");
+        + "Fix: name a root the source connects from with a key, o.ConnectFrom<YourRoot, YourWebhookKey>(\"{2}\", [r => r.<YourKeySlot>], k => k.<YourSecret>), or map the route to one of {3}.");
 
     public static readonly RunTimeCheck NotAWebhook = new("Inbound",
         "{0} is mapped as a webhook, but its source takes none: it polls a vendor with no webhook (PollFrom), or verifies nothing. "
-        + "Fix: drop MapLeveeWebhook<{0}>, since its connections are polled; or connect it from its root's webhook key, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>(...).");
+        + "Fix: drop o.Webhook<{0}>(\"<your-path>\") from AddLeveeHost, since its connections are polled; or connect it from its root's webhook key, o.ConnectFrom<YourRoot, YourWebhookKey>(...).");
 
     public static readonly RunTimeCheck WebhookUncomposed = new("Inbound",
         "{0} is mapped as a webhook, and the app doesn't compose Levee's inbound module, so nothing would keep its deliveries. "

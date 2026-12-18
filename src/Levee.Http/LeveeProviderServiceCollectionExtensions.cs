@@ -1,3 +1,4 @@
+using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Http;
@@ -87,6 +88,8 @@ public static class LeveeProviderServiceCollectionExtensions
         }
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<ProviderDev>();
+        services.TryAddSingleton<ProviderKeys>();
+        services.TryAddSingleton<IProviderKeys>(s => s.GetRequiredService<ProviderKeys>());
         StartChecks.Add(services, ProviderDevAtStart.Instance);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHttpMessageHandlerBuilderFilter, ProviderPipeline>());
         services.AddTransient(s =>
@@ -95,7 +98,15 @@ public static class LeveeProviderServiceCollectionExtensions
             // The pipeline's total timeout is the call's one deadline; the client's own (100 seconds unless set) would cut a
             // longer one short, on a clock the pipeline doesn't keep.
             http.Timeout = Timeout.InfiniteTimeSpan;
-            var tokens = s.GetKeyedService<ProviderClientCredentials>(provider.ClientName);
+            // Made with the client, so a client that can't be made is refused as it's resolved; but never where Development
+            // answers the provider itself, which has no token and never reads its client.
+            var tokens = s.GetService<IServiceProviderIsKeyedService>()?.IsKeyedService(typeof(ProviderClientCredentials), provider.ClientName) == true
+                ? new Lazy<ProviderClientCredentials>(() => s.GetRequiredKeyedService<ProviderClientCredentials>(provider.ClientName))
+                : null;
+            if (tokens is not null && !s.GetRequiredService<ProviderDev>().InProcess(provider))
+            {
+                _ = tokens.Value;
+            }
             return new ProviderClient<TClient>(http, provider, s.GetRequiredService<ILoggerFactory>().CreateLogger("Levee.Http"), s.GetRequiredService<TimeProvider>(),
                 s.GetService<IBilledSendLedger>(), tokens, s.GetService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(),
                 s.GetKeyedService<ConnectionClients>(provider.ClientName), () => provider.Address?.Invoke(s), s.GetService<CredentialOpeningsTold>(),
@@ -120,6 +131,10 @@ public static class LeveeProviderServiceCollectionExtensions
         where TSettings : class
     {
         ArgumentNullException.ThrowIfNull(address);
+        if (KeyOf<TSettings>() is { } owner)
+        {
+            throw new InvalidOperationException(ProviderKeyChecks.KeyAsAddress.Format(typeof(TSettings).Name, owner.Name, $"AddLeveeProvider<{typeof(TClient).Name}, {typeof(TSettings).Name}>", "its address"));
+        }
         var builder = services.AddLeveeProvider<TClient>(_ => { }, options)
             .ConfigureHttpClient((provider, http) => http.BaseAddress = address(provider.GetRequiredService<TSettings>()));
         services.Select(d => d.ImplementationInstance).OfType<ProviderRegistration>().Single(p => p.Client == typeof(TClient)).Address =
@@ -145,30 +160,156 @@ public static class LeveeProviderServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(client);
+        var provider = ClientCredentialsOf(builder);
+        if (KeyOf<TSettings>() is { } owner)
+        {
+            throw new InvalidOperationException(ProviderKeyChecks.KeyOfACallback.Format(typeof(TSettings).Name, owner.Name));
+        }
+        var (endpoint, options) = ClientCredentialsEndpointOf(builder, provider, configure);
+        ClientCredentials Client(IServiceProvider services) => client(services.GetRequiredService<TSettings>());
+        builder.Services.AddKeyedSingleton(provider.ClientName, (s, _) => new ProviderClientCredentials(provider, options, endpoint, Client(s), s));
+        builder.Services.AddHttpClient(endpoint.ClientName)
+            .ConfigureHttpClient((services, http) => http.BaseAddress = ProviderClientCredentials.OriginOf(Client(services).TokenEndpoint))
+            .RemoveAllLoggers();
+        return builder;
+    }
+
+    /// <summary>
+    /// As <see cref="AddLeveeClientCredentials{TSettings}"/>, the client's id and secret two members of the provider's key
+    /// record (<c>[Settings("Section", KeyOf = typeof(TheProvider))]</c>), the secret a <c>[Secret]</c>, and its token
+    /// endpoint read from the provider's own settings: <c>AddLeveeClientCredentials&lt;AcmeSettings, AcmeClient&gt;(s =&gt;
+    /// s.TokenUrl, c =&gt; c.ClientId, c =&gt; c.Secret)</c>. Levee reads the members itself, from the record's bound values, only as
+    /// an exchange starts: no code of the app's runs with the secret, and where Development answers the provider itself, no
+    /// token is had and the record isn't asked for.
+    /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0026", Justification = "Told apart by their type arguments, which every call names: no call binds to both.")]
+    public static IHttpClientBuilder AddLeveeClientCredentials<TSettings, TKey>(this IHttpClientBuilder builder, Func<TSettings, Uri> tokenEndpoint,
+        System.Linq.Expressions.Expression<Func<TKey, string?>> clientId, System.Linq.Expressions.Expression<Func<TKey, string?>> secret,
+        Action<ClientCredentialsOptions>? configure = null)
+        where TSettings : class
+        where TKey : class
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(tokenEndpoint);
+        var provider = ClientCredentialsOf(builder);
+        if (KeyOf<TSettings>() is { } owner)
+        {
+            throw new InvalidOperationException(ProviderKeyChecks.KeyAsAddress.Format(typeof(TSettings).Name, owner.Name, "AddLeveeClientCredentials", "the token endpoint"));
+        }
+        Keyed<TKey>(provider);
+        var (id, key) = (ProviderKey.Member(clientId, secret: false), ProviderKey.Member(secret, secret: true));
+        var (endpoint, options) = ClientCredentialsEndpointOf(builder, provider, configure);
+        Uri Endpoint(IServiceProvider services) => tokenEndpoint(services.GetRequiredService<TSettings>());
+        builder.Services.AddSingleton(new KeyRegistration(provider, typeof(TKey), null, [id, key]));
+        StartChecks.Add(builder.Services, ProviderKeysAtStart.Instance);
+        builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, ProviderStartChecks>());
+        builder.Services.AddKeyedSingleton(provider.ClientName, (s, _) => new ProviderClientCredentials(provider, options, endpoint, Endpoint(s), null, s)
+        {
+            Keyed = () =>
+            {
+                var values = s.GetRequiredService<ProviderKeys>().Values(typeof(TKey));
+                return new ClientCredentials(Endpoint(s), values.GetValueOrDefault(id) as string ?? "", values.GetValueOrDefault(key) as string ?? "");
+            },
+        });
+        builder.Services.AddHttpClient(endpoint.ClientName)
+            .ConfigureHttpClient((services, http) => http.BaseAddress = ProviderClientCredentials.OriginOf(Endpoint(services)))
+            .RemoveAllLoggers();
+        return builder;
+    }
+
+    /// <summary>
+    /// The provider's own key, put on each of its sends that reaches the vendor: read from the provider's key record
+    /// (<c>[Settings("Section", KeyOf = typeof(TheProvider))]</c>) by the members <paramref name="key"/> names, by Levee alone,
+    /// as the send is handed to the wire, and to the address the registration made alone. A send Development answers
+    /// itself (a delivery captured, a stand-in, <c>Off</c>, <c>Drop</c>) never has it, so a Host there starts without it:
+    /// <c>AddLeveeProvider&lt;AcmeMailApi, AcmeMailSettings&gt;(s =&gt; s.Url).AddLeveeKey(ProviderKey.Bearer&lt;AcmeMailKey&gt;(key =&gt;
+    /// key.Key))</c>. A send with a credential of its own (<c>WithCredential</c>) carries that one instead. Call it on what
+    /// <c>AddLeveeProvider</c> returns, in place of an authentication handler.
+    /// </summary>
+    public static IHttpClientBuilder AddLeveeKey(this IHttpClientBuilder builder, ProviderKey key)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(key);
         var provider = builder.Services.Select(d => d.ImplementationInstance).OfType<ProviderRegistration>().FirstOrDefault(p => p.ClientName == builder.Name)
             ?? throw new InvalidOperationException(
-                $"AddLeveeClientCredentials is called on {builder.Name}, which isn't a typed provider client's. Fix: call it on what AddLeveeProvider returns, services.AddLeveeProvider<<YourApi>, <YourSettings>>(...).AddLeveeClientCredentials<<YourSettings>>(...).");
+                $"AddLeveeKey is called on {builder.Name}, which isn't a typed provider client's. Fix: call it on what AddLeveeProvider returns, services.AddLeveeProvider<YourApi, YourSettings>(...).AddLeveeKey(ProviderKey.Bearer<YourKey>(key => key.<YourKey>)).");
+        if (provider.Endpoint)
+        {
+            throw new InvalidOperationException(ProviderKeyChecks.EndpointKeyed.Format(provider.Client.Name));
+        }
+        Keyed(provider, key.Record);
+        var tokened = builder.Services.Select(d => d.ImplementationInstance).Select(i => i switch
+        {
+            ClientCredentialsRegistration { ClientName: var named } when named == provider.ClientName => "AddLeveeClientCredentials",
+            ConnectionClientsRegistration { ClientName: var named } when named == provider.ClientName => "AddLeveeConnectionClientCredentials",
+            AuthorizationCodeRegistration { ClientName: var named } when named == provider.ClientName => "AddLeveeAuthorizationCode",
+            _ => null,
+        }).FirstOrDefault(n => n is not null);
+        if (tokened is not null)
+        {
+            throw new InvalidOperationException(ProviderKeyChecks.KeyBesideTokens.Format(provider.Name, tokened));
+        }
+        builder.Services.AddSingleton(new KeyRegistration(provider, key.Record, key));
+        StartChecks.Add(builder.Services, ProviderKeysAtStart.Instance);
+        builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, ProviderStartChecks>());
+        return builder;
+
+        void Keyed(ProviderRegistration registered, Type record)
+        {
+            if (builder.Services.Any(d => d.ImplementationInstance is KeyRegistration { Key: not null } r && r.Provider == registered))
+            {
+                throw new InvalidOperationException(ProviderKeyChecks.KeyedTwice.Format(registered.Name));
+            }
+            if (record.GetCustomAttribute<SettingsAttribute>()?.KeyOf is { } owner && owner != registered.Client)
+            {
+                throw new InvalidOperationException(ProviderKeyChecks.KeyOfAnother.Format(record.Name, owner.Name, registered.Client.Name));
+            }
+        }
+    }
+
+    private static void Keyed<TKey>(ProviderRegistration provider)
+    {
+        if (typeof(TKey).GetCustomAttribute<SettingsAttribute>() is not { KeyOf: { } owner })
+        {
+            throw new InvalidOperationException(ProviderKeyChecks.NotAKey.Format(typeof(TKey).Name));
+        }
+        if (owner != provider.Client)
+        {
+            throw new InvalidOperationException(ProviderKeyChecks.KeyOfAnother.Format(typeof(TKey).Name, owner.Name, provider.Client.Name));
+        }
+    }
+
+    /// <summary>The provider a client-credentials registration is called on: once, and alone of its kind.</summary>
+    private static ProviderRegistration ClientCredentialsOf(IHttpClientBuilder builder)
+    {
+        var provider = builder.Services.Select(d => d.ImplementationInstance).OfType<ProviderRegistration>().FirstOrDefault(p => p.ClientName == builder.Name)
+            ?? throw new InvalidOperationException(
+                $"AddLeveeClientCredentials is called on {builder.Name}, which isn't a typed provider client's. Fix: call it on what AddLeveeProvider returns, services.AddLeveeProvider<YourApi, YourSettings>(...).AddLeveeClientCredentials<YourSettings>(...).");
         if (builder.Services.Any(d => d.ImplementationInstance is ClientCredentialsRegistration { ClientName: var named } && named == provider.ClientName))
         {
             throw new InvalidOperationException($"{provider.Name}'s client credentials are registered twice. Fix: call AddLeveeClientCredentials once, where its typed client is registered.");
         }
-        Unconnected(builder.Services, provider);
+        Unconnected(builder.Services, provider, "AddLeveeClientCredentials");
+        return provider;
+    }
+
+    private static (ProviderRegistration Endpoint, ClientCredentialsOptions Options) ClientCredentialsEndpointOf(IHttpClientBuilder builder, ProviderRegistration provider,
+        Action<ClientCredentialsOptions>? configure)
+    {
         var options = new ClientCredentialsOptions();
         configure?.Invoke(options);
         options.Checked(provider.Name);
         var endpoint = new ProviderRegistration(typeof(ClientCredentialsEndpoint), $"{provider.Name}_client_credentials", $"{provider.ClientName}:client_credentials",
             provider.Options, ClientCredentialsEndpoint.Wire()) { Owner = provider.Name };
         NamedOnce(builder.Services, endpoint.Name, $"{provider.Name}'s token endpoint");
-        ClientCredentials Client(IServiceProvider services) => client(services.GetRequiredService<TSettings>());
         builder.Services.AddSingleton(endpoint);
         builder.Services.AddSingleton(new ClientCredentialsRegistration(provider.ClientName, provider.Name));
-        builder.Services.AddKeyedSingleton(provider.ClientName, (s, _) => new ProviderClientCredentials(provider, options, endpoint, Client(s), s));
         StartChecks.Add(builder.Services, ClientCredentialsAtStart.Instance);
-        builder.Services.AddHttpClient(endpoint.ClientName)
-            .ConfigureHttpClient((services, http) => http.BaseAddress = ProviderClientCredentials.OriginOf(Client(services).TokenEndpoint))
-            .RemoveAllLoggers();
-        return builder;
+        return (endpoint, options);
     }
+
+    /// <summary>The provider <typeparamref name="TSettings"/> is the key of, or null for a record of settings.</summary>
+    private static Type? KeyOf<TSettings>() => typeof(TSettings).GetCustomAttribute<SettingsAttribute>()?.KeyOf;
 
     /// <summary>
     /// The provider's calls authenticated by OAuth 2.0 client credentials (RFC 6749 §4.4) where each connection is a client
@@ -190,14 +331,18 @@ public static class LeveeProviderServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(tokenEndpoint);
+        if (KeyOf<TSettings>() is { } owner)
+        {
+            throw new InvalidOperationException(ProviderKeyChecks.KeyAsAddress.Format(typeof(TSettings).Name, owner.Name, "AddLeveeConnectionClientCredentials", "the token endpoint"));
+        }
         var provider = builder.Services.Select(d => d.ImplementationInstance).OfType<ProviderRegistration>().FirstOrDefault(p => p.ClientName == builder.Name)
             ?? throw new InvalidOperationException(
-                $"AddLeveeConnectionClientCredentials is called on {builder.Name}, which isn't a typed provider client's. Fix: call it on what AddLeveeProvider returns, services.AddLeveeProvider<<YourApi>, <YourSettings>>(...).AddLeveeConnectionClientCredentials<<YourSettings>, <YourClient>>(...).");
+                $"AddLeveeConnectionClientCredentials is called on {builder.Name}, which isn't a typed provider client's. Fix: call it on what AddLeveeProvider returns, services.AddLeveeProvider<YourApi, YourSettings>(...).AddLeveeConnectionClientCredentials<YourSettings, YourClient>(...).");
         if (builder.Services.Any(d => d.ImplementationInstance is ClientCredentialsRegistration { ClientName: var named } && named == provider.ClientName))
         {
             throw new InvalidOperationException(ProviderChecks.ClientsOfBothKinds.Format(provider.Name));
         }
-        Unconnected(builder.Services, provider);
+        Unconnected(builder.Services, provider, "AddLeveeConnectionClientCredentials");
         var (id, key) = (ProviderCredential.Member(clientId), ProviderCredential.Member(secret));
         var options = new ClientCredentialsOptions();
         configure?.Invoke(options);
@@ -232,9 +377,13 @@ public static class LeveeProviderServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(client);
+        if (KeyOf<TSettings>() is { } owner)
+        {
+            throw new InvalidOperationException(ProviderKeyChecks.KeyOfAGrant.Format(typeof(TSettings).Name, owner.Name));
+        }
         var provider = builder.Services.Select(d => d.ImplementationInstance).OfType<ProviderRegistration>().FirstOrDefault(p => p.ClientName == builder.Name)
             ?? throw new InvalidOperationException(
-                $"AddLeveeAuthorizationCode is called on {builder.Name}, which isn't a typed provider client's. Fix: call it on what AddLeveeProvider returns, services.AddLeveeProvider<<YourApi>, <YourSettings>>(...).AddLeveeAuthorizationCode<<YourSettings>>(...).");
+                $"AddLeveeAuthorizationCode is called on {builder.Name}, which isn't a typed provider client's. Fix: call it on what AddLeveeProvider returns, services.AddLeveeProvider<YourApi, YourSettings>(...).AddLeveeAuthorizationCode<YourSettings>(...).");
         if (builder.Services.Any(d => d.ImplementationInstance is AuthorizationCodeRegistration { ClientName: var named } && named == provider.ClientName))
         {
             throw new InvalidOperationException($"{provider.Name}'s authorization code is registered twice. Fix: call AddLeveeAuthorizationCode once, where its typed client is registered.");
@@ -247,6 +396,10 @@ public static class LeveeProviderServiceCollectionExtensions
             || builder.Services.Any(d => d.ImplementationInstance is ConnectionClientsRegistration { ClientName: var connected } && connected == provider.ClientName))
         {
             throw new InvalidOperationException(AuthorizationCodeChecks.GrantsBeside.Format(provider.Name));
+        }
+        if (builder.Services.Any(d => d.ImplementationInstance is KeyRegistration { Key: not null } r && r.Provider == provider))
+        {
+            throw new InvalidOperationException(ProviderKeyChecks.KeyBesideTokens.Format(provider.Name, "AddLeveeAuthorizationCode"));
         }
         var options = new AuthorizationCodeOptions();
         configure?.Invoke(options);
@@ -267,8 +420,12 @@ public static class LeveeProviderServiceCollectionExtensions
         return builder;
     }
 
-    private static void Unconnected(IServiceCollection services, ProviderRegistration provider)
+    private static void Unconnected(IServiceCollection services, ProviderRegistration provider, string registering)
     {
+        if (services.Any(d => d.ImplementationInstance is KeyRegistration { Key: not null } r && r.Provider == provider))
+        {
+            throw new InvalidOperationException(ProviderKeyChecks.KeyBesideTokens.Format(provider.Name, registering));
+        }
         if (provider.Endpoint)
         {
             throw new InvalidOperationException(ProviderChecks.EndpointTokened.Format(provider.Client.Name));

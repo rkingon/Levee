@@ -427,6 +427,48 @@ public sealed class BrowserTests(BuiltSample built, Browsers browsers)
         Assert.Empty(sample.Thrown);
     }
 
+    /// <summary>
+    /// A page's resumable stream broken off, as a platform going away breaks it, opens again from the position the page last
+    /// read: the platform is handed it and sends only what changed since, which the page shows as it stands, never loaded
+    /// again. Where the platform can't bring that position forward, the pushed region is rendered as it is now.
+    /// </summary>
+    [Theory, MemberData(nameof(Browsers.Engines), MemberType = typeof(Browsers))]
+    public async Task A_resumable_pages_stream_broken_off_resumes_from_its_position_and_one_not_brought_forward_renders_its_region_anew(string engine)
+    {
+        var platform = new BrowserPlatform { Resumable = true };
+        await using var sample = await OpenAsync(engine, platform, o => o.LiveRetry = TimeSpan.FromMilliseconds(100));
+        var page = sample.Page;
+        var pin = page.Locator($"#note-{platform.First}-pin");
+        await page.GotoAsync("/");
+        await Expect(pin).ToHaveTextAsync("Pin");
+        await platform.Opened;
+        await platform.ChangeElsewhereAsync(notes => notes[0] = notes[0] with { Pinned = true });
+        await Expect(pin).ToHaveTextAsync("Unpin");
+        await page.EvaluateAsync("() => { window.kept = true; }");
+
+        // Changed while no stream is open: only its resumption brings it.
+        platform.HoldStreams();
+        platform.Close();
+        await Until(() => platform.OpenedFrom.Count == 2);
+        await platform.ChangeElsewhereAsync(notes => notes[0] = notes[0] with { Pinned = false });
+        platform.ReleaseStreams();
+        await Expect(pin).ToHaveTextAsync("Pin");
+        Assert.Equal(["", "P1"], platform.OpenedFrom);
+        Assert.True(await page.EvaluateAsync<bool>("() => window.kept === true"));
+
+        // A position it can't bring forward, changed meanwhile: the pushed region is rendered as it is now.
+        platform.ForgetsPositions = true;
+        platform.HoldStreams();
+        platform.Close();
+        await Until(() => platform.OpenedFrom.Count == 3);
+        await platform.ChangeElsewhereAsync(notes => notes[0] = notes[0] with { Pinned = true });
+        platform.ReleaseStreams();
+        await Expect(pin).ToHaveTextAsync("Unpin");
+        Assert.Equal(["", "P1", "P2"], platform.OpenedFrom);
+        Assert.True(await page.EvaluateAsync<bool>("() => window.kept === true"));
+        Assert.Empty(sample.Thrown);
+    }
+
     public static TheoryData<string, bool> EnginesWithTransitions { get; } = new()
     {
         { "chromium", true }, { "chromium", false }, { "firefox", true }, { "firefox", false }, { "webkit", true }, { "webkit", false },

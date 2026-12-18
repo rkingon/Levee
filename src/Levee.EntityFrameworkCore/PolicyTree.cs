@@ -71,6 +71,25 @@ internal static partial class PolicyTree
         return Location().Replace(text.ToString(), "");
     }
 
+    /// <summary>
+    /// <paramref name="tree"/>, renumbered already, with no column's type or collation in it and each operator by its name in
+    /// <paramref name="operators"/> (<c>&gt;</c> whether it compares integers or bigints): what two policies that differ only in
+    /// the types they read read alike. Only to say why two differ, never to hold them the same.
+    /// </summary>
+    public static string? TypeBlind(string? tree, IReadOnlyDictionary<long, string> operators) => tree is null ? null
+        : Typed().Replace(Operator().Replace(tree, m => $":opno {(operators.TryGetValue(long.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture), out var name) ? name : m.Groups[1].Value)}"),
+            ":$1 _");
+
+    /// <summary>Each operator a tree compares with, by its oid.</summary>
+    public static IEnumerable<long> Operators(string? tree) =>
+        tree is null ? [] : Operator().Matches(tree).Select(m => long.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture));
+
+    [GeneratedRegex(@":opno (\d+)")]
+    private static partial Regex Operator();
+
+    [GeneratedRegex(@":(vartype|vartypmod|varcollid|opfuncid|opcollid|inputcollid) -?\d+")]
+    private static partial Regex Typed();
+
     /// <summary>A column read alone where its text or its nullness is all that's read of it.</summary>
     private static Match? Read(string tree, int at) =>
         TextCast().Match(tree, at) is { Success: true } cast ? cast : NullTest().Match(tree, at) is { Success: true } test ? test : null;

@@ -56,13 +56,50 @@ public sealed partial class Dispatcher
         }
         var subject = principal.Subject;
         var scoped = Confine(ScopeOf(descriptor, subscription.Value, principal), descriptor, principal);
-        var opened = await OpenAsync(descriptor, subscription.Value, principal, scoped, observed, ct);
-        return opened.IsSuccess
-            ? new OpenedSubscription(Json(Marked(opened.Value), descriptor, CancellationToken.None), descriptor, subscription.Value, subject, scoped.Value)
-            {
-                Held = HeldPlace(principal),
-            }
-            : opened.Error;
+        var view = new System.Runtime.CompilerServices.StrongBox<(string? Role, string? ParentRole)>();
+        var opened = await OpenAsync(descriptor, subscription.Value, principal, scoped, observed, ct, view);
+        if (!opened.IsSuccess)
+        {
+            return opened.Error;
+        }
+        var end = Ends.TryGetValue(opened.Value, out var streamed) ? streamed : throw new InvalidOperationException("Only a stream the dispatcher opened is projected.");
+        return new OpenedSubscription(Wire(Marked(opened.Value), descriptor, CancellationToken.None), descriptor, subscription.Value, subject, scoped.Value)
+        {
+            Held = HeldPlace(principal),
+            Context = end.Context!,
+            Resumes = Resumes(descriptor),
+            View = view.Value,
+            // As it was received, never read and written again: a converter that writes something new each time can't make
+            // the same stream another.
+            Input = Convert.ToHexString(Hash(scoped.Value, input)),
+        };
+    }
+
+    /// <summary>
+    /// What a position a resumable stream hands its reader is bound to, as a digest: the stream's name, who opened it (its subject,
+    /// the client acting for it, its credential's access words, the holder it held and where), the scope it reads in, the caller's roles
+    /// there, and its input as the wire carried it. A reader resuming as anyone else, elsewhere or with another input, reads whole.
+    /// </summary>
+    internal static string ResumeBinding(OpenedSubscription opened, Principal caller)
+    {
+        var facts = JsonSerializer.Serialize(new object?[]
+        {
+            opened.Descriptor.Name, opened.Subject, StaffDelegation.ClientOf(caller),
+            CredentialLimits.Of(caller)?.Order(StringComparer.Ordinal).ToArray(), opened.Held?.Scope, opened.Held?.Holder,
+            opened.Scope.Key, opened.Scope.Parent, opened.Scope.Platform, opened.View.Role, opened.View.ParentRole, opened.Input,
+        });
+        return Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(facts)));
+    }
+
+    /// <summary>Whether a subscription is handled by a handler that resumes (<see cref="IResumableSubscriptionHandler{TSubscription, TItem}"/>).</summary>
+    internal bool Resumes(OperationDescriptor descriptor)
+    {
+        if (descriptor.ResumableHandler is not { } handler)
+        {
+            return false;
+        }
+        using var services = scopes.CreateScope();
+        return services.ServiceProvider.GetService<Microsoft.Extensions.DependencyInjection.IServiceProviderIsService>()?.IsService(handler) == true;
     }
 
     /// <summary>
@@ -115,8 +152,14 @@ public sealed partial class Dispatcher
         observed.Scoped(opened.Scope);
         try
         {
-            return await AuthorizeAsync(opened.Descriptor, opened.Subscription, now, opened.Scope, observed, ct)
-                ?? await AdmitAsync(opened.Descriptor, opened.Subscription, now, opened.Scope, observed, ct);
+            var view = new System.Runtime.CompilerServices.StrongBox<(string? Role, string? ParentRole)>();
+            var refused = await AuthorizeAsync(opened.Descriptor, opened.Subscription, now, opened.Scope, observed, ct)
+                ?? await AdmitAsync(opened.Descriptor, opened.Subscription, now, opened.Scope, observed, ct, view);
+            // What a resumable stream sent was read as the role it opened with, and a position it hands out is bound to it: a
+            // caller who now reads as another opens it again, and is told to discard what it holds.
+            return refused ?? (opened.Resumes && view.Value != opened.View
+                ? Error.Unavailable(LeveeErrors.ViewChanged, "The stream's caller now reads it as another role: open it again.")
+                : null);
         }
         catch (Exception e) when (!(e is OperationCanceledException && ct.IsCancellationRequested))
         {
@@ -215,12 +258,30 @@ public sealed partial class Dispatcher
     private async IAsyncEnumerable<JsonElement> Json(IAsyncEnumerable<object?> items, OperationDescriptor descriptor,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
     {
+        await foreach (var each in Wire(items, descriptor, ct))
+        {
+            if (each.Mark is null)
+            {
+                yield return each.Item;
+            }
+        }
+    }
+
+    /// <summary>A stream's items as JSON, beside where it follows (a JSON element of no value) and what a resumable one says (<see cref="StreamMark"/>).</summary>
+    private async IAsyncEnumerable<StreamEvent> Wire(IAsyncEnumerable<object?> items, OperationDescriptor descriptor,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+    {
         await foreach (var item in items.WithCancellation(ct))
         {
             // As a JSON element of no value (OpenedSubscription.IsFollowing), which no item is.
             if (item == Following)
             {
                 yield return default;
+                continue;
+            }
+            if (item is StreamMark mark)
+            {
+                yield return new StreamEvent(default, mark);
                 continue;
             }
             JsonElement json;
@@ -241,7 +302,7 @@ public sealed partial class Dispatcher
                 }
                 throw new OperationFailedException(failed, e);
             }
-            yield return json;
+            yield return new StreamEvent(json, null);
         }
     }
 
@@ -250,7 +311,10 @@ public sealed partial class Dispatcher
     {
         await foreach (var item in items.WithCancellation(ct))
         {
-            yield return (TItem)item!;
+            if (item is not StreamMark)
+            {
+                yield return (TItem)item!;
+            }
         }
     }
 
@@ -260,7 +324,7 @@ public sealed partial class Dispatcher
         OpenAsync(descriptor, subscription, principal, Confine(ScopeOf(descriptor, subscription, principal), descriptor, principal), observed, ct);
 
     private async Task<Result<IAsyncEnumerable<object?>>> OpenAsync(OperationDescriptor descriptor, IOperation subscription, Principal principal,
-        Result<WorkScope> scoped, Observation observed, CancellationToken ct)
+        Result<WorkScope> scoped, Observation observed, CancellationToken ct, System.Runtime.CompilerServices.StrongBox<(string? Role, string? ParentRole)>? view = null)
     {
         observed.Input = SafeRedact(subscription);
         if (scoped.IsSuccess)
@@ -280,7 +344,7 @@ public sealed partial class Dispatcher
                 ?? await AuthorizeAsync(descriptor, subscription, principal, scoped.Value, observed, ct);
             if (denied is null && scoped.IsSuccess)
             {
-                denied = await AdmitAsync(descriptor, subscription, principal, scoped.Value, observed, ct);
+                denied = await AdmitAsync(descriptor, subscription, principal, scoped.Value, observed, ct, view);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -310,7 +374,7 @@ public sealed partial class Dispatcher
     /// </summary>
     private IAsyncEnumerable<object?> Streaming(OperationDescriptor descriptor, IOperation subscription, SubscriptionContext context, Observation opened)
     {
-        var end = new StreamEnd();
+        var end = new StreamEnd { Context = context };
         var items = Stream(descriptor, subscription, context, new StreamFacts(opened.Entry, opened.TraceId, opened.Credential, opened.Http), end, CancellationToken.None);
         Ends.AddOrUpdate(items, end);
         return items;
@@ -323,6 +387,9 @@ public sealed partial class Dispatcher
     private sealed class StreamEnd
     {
         public SubscriptionFollowing Follow { get; } = new();
+
+        /// <summary>What the stream was authorized as, which each of its enumerations reads as it begins.</summary>
+        public SubscriptionContext? Context { get; init; }
 
         public Error? Error { get; set; }
 
@@ -338,7 +405,7 @@ public sealed partial class Dispatcher
         StreamEnd end, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
     {
         // Each enumeration's own: whose read it's part of is its reader's alone, however many read one opened stream.
-        var context = new SubscriptionContext(authorized.Principal, authorized.Descriptor, authorized.Scope);
+        var context = new SubscriptionContext(authorized.Principal, authorized.Descriptor, authorized.Scope) { ResumeAfter = authorized.ResumeAfter };
         var opened = time.GetTimestamp();
         // This enumeration's own end once a pull of it was refused, which another of the same stream doesn't end with.
         Error? ended = null;
@@ -424,7 +491,10 @@ public sealed partial class Dispatcher
                 var item = items.Current;
                 try
                 {
-                    ContractWire.Check(descriptor, item);
+                    if (item is not StreamMark)
+                    {
+                        ContractWire.Check(descriptor, item);
+                    }
                 }
                 catch (InvalidOperationException e)
                 {

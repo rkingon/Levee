@@ -19,7 +19,7 @@ public static class LeveeResourceExtensions
     /// Marks the endpoints <paramref name="builder"/> maps as the resource <paramref name="name"/>, which a third-party client
     /// may be consented to for <paramref name="access"/> (operations' access words; its <c>scopes_supported</c>, and what a client
     /// that asks for none is asked for). Its URL is the issuer's origin and the endpoint's path. Needs
-    /// <c>o.ThirdPartyClients()</c> on <c>AddLeveeIdentity</c>.
+    /// <c>o.ThirdPartyClients()</c> in <c>builder.AddLeveeHost(host =&gt; host.Identity(o =&gt; ...))</c>.
     /// </summary>
     public static TBuilder LeveeResource<TBuilder>(this TBuilder builder, string name, params string[] access) where TBuilder : IEndpointConventionBuilder
     {
@@ -45,12 +45,52 @@ public static class LeveeResourceExtensions
     }
 }
 
+/// <summary>The access words the platform's staff may consent a client to, on a resource the Host marks.</summary>
+public static class LeveeStaffAccessExtensions
+{
+    /// <summary>
+    /// The access words a resource offers the platform's staff for a client they connect, which arrives in 0.18.1:
+    /// in 0.18.0 it refuses the Host's start.
+    /// </summary>
+    public static TBuilder LeveeStaffAccess<TBuilder>(this TBuilder builder, params string[] access) where TBuilder : IEndpointConventionBuilder =>
+        throw new InvalidOperationException(ThirdPartyChecks.StaffAccessLater.Format());
+
+    /// <summary>
+    /// Offers the platform's staff <paramref name="access"/> on the resource <paramref name="builder"/> marks
+    /// (<c>.LeveeResource(...)</c>): a client a staff member connects there is issued only the words they select of these,
+    /// a word any write declares never selected for them. Held back from apps until 0.18.1, as
+    /// <see cref="LeveeThirdPartyClients.StaffAhead"/> is.
+    /// </summary>
+    internal static TBuilder LeveeStaffAccessAhead<TBuilder>(this TBuilder builder, params string[] access) where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(access);
+        if (access.Length == 0 || access.Any(a => a is null) || access.FirstOrDefault(a => !ThirdParty.ScopeToken(a)) is not null)
+        {
+            throw new ArgumentException("A resource offers staff one access word or more, each an OAuth scope (no spaces, quotes or backslashes) "
+                + $"and none of {string.Join(", ", ThirdParty.Reserved)}.", nameof(access));
+        }
+        var mark = new StaffAccessMark([.. access.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)]);
+        builder.Add(endpoint => endpoint.Metadata.Add(mark));
+        return builder;
+    }
+}
+
 /// <summary>A resource as it was marked: its name and the access words a client may be consented to for it.</summary>
 internal sealed record ResourceMark(string Name, string[] Access);
 
-/// <summary>A marked resource, where it is: its path on the Host and its URL, that path under the issuer's.</summary>
-internal sealed record Resource(ResourceMark Mark, string Path, Uri Uri)
+/// <summary>The access words the platform's staff may consent a client to on a resource, marked beside it.</summary>
+internal sealed record StaffAccessMark(string[] Access);
+
+/// <summary>
+/// A marked resource, where it is: its path on the Host and its URL, that path under the issuer's; and the words staff may
+/// consent a client to there, none where it offers staff nothing.
+/// </summary>
+internal sealed record Resource(ResourceMark Mark, string Path, Uri Uri, string[] Staff)
 {
+    /// <summary>Every word a client may be issued for it, a member's or staff's: what it says it supports and what a client may ask.</summary>
+    public IEnumerable<string> Offered => Mark.Access.Concat(Staff).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
+
     /// <summary>Its URL as OAuth compares it (RFC 8707's resource, a token's audience).</summary>
     public string Id => Uri.AbsoluteUri;
 
@@ -83,18 +123,19 @@ internal sealed class ThirdPartyResources(EndpointDataSource endpoints, LeveeIde
     public Resource? AtPath(string path, bool atOrigin) =>
         All.FirstOrDefault(r => string.Equals(atOrigin ? Uri.UnescapeDataString(r.Uri.AbsolutePath) : r.Path, path, StringComparison.OrdinalIgnoreCase));
 
-    public IEnumerable<string> Words => All.SelectMany(r => r.Mark.Access).Distinct(StringComparer.Ordinal);
+    public IEnumerable<string> Words => All.SelectMany(r => r.Offered).Distinct(StringComparer.Ordinal);
 
     // One mark covers every endpoint its builder maps (an MCP server's POST, GET and DELETE, a legacy stream): the resource is
     // the shortest of their paths.
     private List<Resource> Find()
     {
         return [.. endpoints.Endpoints.OfType<RouteEndpoint>()
-            .Select(e => (Mark: e.Metadata.GetMetadata<ResourceMark>(), Path: "/" + (e.RoutePattern.RawText ?? "").Trim('/')))
+            .Select(e => (Mark: e.Metadata.GetMetadata<ResourceMark>(), Staff: e.Metadata.GetMetadata<StaffAccessMark>(), Path: "/" + (e.RoutePattern.RawText ?? "").Trim('/')))
             .Where(e => e.Mark is not null)
             .GroupBy(e => e.Mark!)
-            .Select(g => (Mark: g.Key, Path: g.Select(e => e.Path).OrderBy(p => p.Length).First()))
-            .Select(r => new Resource(r.Mark, r.Path, new Uri(IssuerUri.Directory(Issuer), r.Path.TrimStart('/'))))];
+            .Select(g => (Mark: g.Key, Path: g.Select(e => e.Path).OrderBy(p => p.Length).First(),
+                Staff: g.SelectMany(e => e.Staff?.Access ?? []).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray()))
+            .Select(r => new Resource(r.Mark, r.Path, new Uri(IssuerUri.Directory(Issuer), r.Path.TrimStart('/')), r.Staff))];
     }
 }
 
@@ -118,20 +159,33 @@ internal static class ResourceGate
         // A token goes in the Authorization header alone: one in the address is in every log it passes through.
         if (http.Request.Query.ContainsKey("access_token") || http.Request.HasFormContentType && (await http.Request.ReadFormAsync(http.RequestAborted)).ContainsKey("access_token"))
         {
-            Challenge(http, resources, resource, StatusCodes.Status401Unauthorized, "invalid_request", resource.Mark.Access);
+            Challenge(http, resources, resource, StatusCodes.Status401Unauthorized, "invalid_request", resource.Offered);
             return;
         }
         var authenticated = await http.AuthenticateAsync();
         if (!authenticated.Succeeded || authenticated.Principal is not { } user)
         {
             Challenge(http, resources, resource, status: StatusCodes.Status401Unauthorized,
-                error: authenticated.Failure is not null || http.Request.Headers.Authorization.Count > 0 ? "invalid_token" : null, scope: resource.Mark.Access);
+                error: authenticated.Failure is not null || http.Request.Headers.Authorization.Count > 0 ? "invalid_token" : null, scope: resource.Offered);
             return;
         }
-        if (user.FindFirstValue(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Delegate) && await NeededAsync(http, user) is { } needed)
+        // A staff delegate's words are those its credential was validated with, as dispatch holds it to; a member's delegate's, its token's.
+        var words = (await CredentialMappings.OfAsync(http, authenticated)) switch
         {
-            Challenge(http, resources, resource, StatusCodes.Status403Forbidden, "insufficient_scope", [needed]);
-            return;
+            { Credentials: [{ Kind: Caller.StaffDelegate } staff], Succeeded: 1 } => staff.Access,
+            { Credentials: [] } when ThirdParty.Delegated(user) && !ThirdParty.Staff(user) =>
+                System.Collections.Frozen.FrozenSet.ToFrozenSet(user.FindAll(LeveeClaims.Access).Select(c => c.Value), StringComparer.Ordinal),
+            _ => null,
+        };
+        switch (words is null ? default : await NeededAsync(http, words))
+        {
+            case { Larger: true }:
+                // Read whole or not at all: a call the gate can't read for its tool is never sent on unread to MCP.
+                http.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+                return;
+            case { Word: { } needed }:
+                Challenge(http, resources, resource, StatusCodes.Status403Forbidden, "insufficient_scope", [needed]);
+                return;
         }
         await next(http);
     }
@@ -149,14 +203,20 @@ internal static class ResourceGate
         http.Response.Headers.WWWAuthenticate = "Bearer " + string.Join(", ", parts);
     }
 
-    // The access word of the tool a JSON-RPC tools/call names, when it's one of the Host's MCP tools and the token wasn't
-    // consented to it; null for anything else, which goes on to MCP as it came.
-    private static async Task<string?> NeededAsync(HttpContext http, ClaimsPrincipal user)
+    /// <summary>
+    /// The access word of the tool a JSON-RPC tools/call names, when it's one of the Host's MCP tools and the token wasn't
+    /// consented to it; or that the request is larger than the gate reads (<see cref="Largest"/>), said or found as it's read.
+    /// Anything else goes on to MCP as it came.
+    /// </summary>
+    private static async Task<(string? Word, bool Larger)> NeededAsync(HttpContext http, IReadOnlySet<string> words)
     {
-        if (!HttpMethods.IsPost(http.Request.Method) || http.Request.ContentLength > Largest
-            || http.RequestServices.GetServices<IProjectedTools>().ToList() is not { Count: > 0 } projections)
+        if (!HttpMethods.IsPost(http.Request.Method) || http.RequestServices.GetServices<IProjectedTools>().ToList() is not { Count: > 0 } projections)
         {
-            return null;
+            return default;
+        }
+        if (http.Request.ContentLength > Largest)
+        {
+            return (null, true);
         }
         http.Request.EnableBuffering(bufferThreshold: 64 * 1024, bufferLimit: Largest);
         string? tool = null;
@@ -174,12 +234,20 @@ internal static class ResourceGate
         catch (JsonException)
         {
         }
+        // A body of no stated length past the buffer's limit: the buffer refuses it as it's read.
+        catch (IOException) when (!http.RequestAborted.IsCancellationRequested)
+        {
+            return (null, true);
+        }
         finally
         {
-            http.Request.Body.Position = 0;
+            if (http.Request.Body.CanSeek)
+            {
+                http.Request.Body.Position = 0;
+            }
         }
         var operation = tool is null ? null : projections.Select(p => p.Find(tool)).FirstOrDefault(o => o is not null);
-        return operation is not null && !user.HasClaim(LeveeClaims.Access, operation.Access) ? operation.Access : null;
+        return (operation is not null && !words.Contains(operation.Access) ? operation.Access : null, false);
     }
 }
 
@@ -210,7 +278,7 @@ internal static class ResourceMetadata
     {
         ["resource"] = resource.Id,
         ["authorization_servers"] = new[] { resources.Issuer.AbsoluteUri },
-        ["scopes_supported"] = resource.Mark.Access,
+        ["scopes_supported"] = resource.Offered.ToArray(),
         ["bearer_methods_supported"] = Header,
         ["resource_name"] = resource.Mark.Name,
     });

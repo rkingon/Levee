@@ -222,7 +222,7 @@ public sealed class ProviderSdkTests
             """);
 
         Assert.Contains(refused, m => m.StartsWith("AcmeApi.KeylessAsync is held to its key, and makes its SDK call with none", StringComparison.Ordinal)
-            && m.Contains("Fix: hand Levee the send id, a [SendId] parameter, and the SDK the key its call is handed: acme.SendAsync<<YourSdkResult>>(", StringComparison.Ordinal));
+            && m.Contains("Fix: hand Levee the send id, a [SendId] parameter, and the SDK the key its call is handed: acme.SendAsync<YourSdkResult>(", StringComparison.Ordinal));
         Assert.Contains(refused, m => m.StartsWith("AcmeApi.FreshAsync sends an idempotency key made of Guid.NewGuid()", StringComparison.Ordinal)
             && m.Contains("or SendAsync(<yourSdkCall>, sendId, ct) for an SDK's call)", StringComparison.Ordinal));
         Assert.Contains(refused, m => m.StartsWith("AcmeApi.OnceAsync acts once (Acts.Once), and makes its call through its vendor's SDK", StringComparison.Ordinal));

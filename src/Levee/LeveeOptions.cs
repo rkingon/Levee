@@ -22,6 +22,13 @@ public sealed class LeveeOptions
     public TimeSpan SubscriptionRecheck { get; set; } = TimeSpan.FromSeconds(30);
 
     /// <summary>
+    /// How long a position a resumable subscription's stream hands its reader holds
+    /// (<see cref="IResumableSubscriptionHandler{TSubscription, TItem}"/>): one older opens the stream anew, the reader told to
+    /// discard what it holds. A source that keeps its changes for less says so itself, as its replay can't reach a position.
+    /// </summary>
+    public TimeSpan SubscriptionResume { get; set; } = TimeSpan.FromHours(1);
+
+    /// <summary>
     /// How long the <see cref="IOperationOutcome"/> recorders, together, have to record how an operation ended: built,
     /// recording and disposed. The caller waits for them, after the commit too, so past it they're cancelled, logged, and left
     /// running, unawaited.
@@ -70,6 +77,19 @@ public sealed class LeveeOptions
     /// </summary>
     internal List<ParentWriteJob> ParentWriteJobs { get; } = [];
 
+    /// <summary>
+    /// The operations a module's own sender runs, each declared by the module as it registers from what the app configured for it
+    /// (an invitation's delivery, a webhook's): the sender is granted those alone, by their types, never by a word they share,
+    /// and refused anything else; the app's policy still decides the ones it's granted.
+    /// </summary>
+    internal List<ModuleSend> ModuleSends { get; } = [];
+
+    /// <summary>
+    /// The system principals' subjects each composed module sends as, whatever it's configured to send: one with no operation
+    /// declared (its delivery taken out) runs none, a job it queued before included.
+    /// </summary>
+    internal HashSet<string> ModuleSenders { get; } = new(StringComparer.Ordinal);
+
     /// <summary>The roles a partition's members hold (<see cref="Membership"/>); empty until declared.</summary>
     internal MembershipRoles Roles { get; } = new();
 
@@ -106,9 +126,28 @@ public sealed class LeveeOptions
 
     internal CredentialLeads Leads { get; private set; } = new();
 
+    /// <summary>
+    /// Opens <typeparamref name="TOperation"/>, an operation a module of Levee's own contributes and the platform's staff's
+    /// alone by default, to callers who aren't staff: they reach the app's access policy, which decides them as it decides
+    /// its own operations (no module grants them). Staff are decided as before. One that isn't a module's operation the app
+    /// composes refuses the start.
+    /// </summary>
+    public LeveeOptions BeyondStaff<TOperation>()
+        where TOperation : IOperation
+    {
+        BeyondStaffOperations.Add(typeof(TOperation));
+        return this;
+    }
+
+    /// <summary>The staff-only operations the app opened to callers who aren't staff (<see cref="BeyondStaff{TOperation}"/>).</summary>
+    internal HashSet<Type> BeyondStaffOperations { get; } = [];
+
     /// <summary>Where the Host maps what Levee serves over HTTP: its operations and its health.</summary>
     public LeveePaths Paths { get; } = new();
 }
+
+/// <summary>An operation a module's sender runs: <paramref name="Operation"/>, sent as the system principal named <paramref name="Sender"/>.</summary>
+internal sealed record ModuleSend(string Sender, Type Operation);
 
 /// <summary>A platform job a write at a parent's level may enqueue: <paramref name="Operation"/>, sent as <paramref name="Sender"/> alone.</summary>
 internal sealed record ParentWriteJob(SystemPrincipal Sender, Type Operation);

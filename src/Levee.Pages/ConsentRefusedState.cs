@@ -25,8 +25,8 @@ public enum ConsentRefusal
 /// <summary>A consent that refused the browser, and the way back from it: a page of links alone.</summary>
 public sealed class ConsentRefusedState
 {
-    internal ConsentRefusedState(ConsentRefusal refusal, string back, bool retryable, string traceId) =>
-        (Refusal, Back, Retryable, TraceId) = (refusal, back, retryable, traceId);
+    internal ConsentRefusedState(ConsentRefusal refusal, string back, bool retryable, string traceId, string? reason = null) =>
+        (Refusal, Back, Retryable, TraceId, Reason) = (refusal, back, retryable, traceId, reason);
 
     /// <summary>Why it refused.</summary>
     public ConsentRefusal Refusal { get; }
@@ -46,4 +46,10 @@ public sealed class ConsentRefusedState
 
     /// <summary>The request's trace id, as the log has it.</summary>
     public string TraceId { get; }
+
+    /// <summary>
+    /// In Development alone, the code and message of the operation's refusal (<c>scope.member: …</c>), so the person building
+    /// the app sees why without the log; null in any other environment, and where no operation refused.
+    /// </summary>
+    public string? Reason { get; }
 }

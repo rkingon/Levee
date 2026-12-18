@@ -6,14 +6,85 @@ namespace Levee.Events;
 /// The events module's part of the database: each drain's cursor in the audit, what it rejected for good, and the owner's
 /// replay of those, as Levee's core made them up to 0.16.0, so its install takes over an installation's objects with every row.
 /// Reached by a drain's role alone: its cursor and rejections by the grants declared here, the replay through two functions
-/// run as the owner; the runtime role reaches none of it.
+/// run as the owner. The runtime role reaches none of it but through staff's functions (0.18.0), from Levee's admin operations
+/// alone: each drain's progress, what it rejected (never the event as kept, nor why its receiver said no), and a replay asked.
 /// </summary>
 internal sealed class EventsSchema : ModuleSchema
 {
-    public override string Install(string schema) => Places(schema) + "\n" + Replays(schema);
+    public override string Install(string schema) => Places(schema) + "\n" + Replays(schema) + "\n" + Staff(schema);
 
     public override IReadOnlyList<ModuleFunction> Functions(string schema) =>
-        [.. Replay(schema).Select(f => new ModuleFunction(ModuleRole.Drain, f))];
+        [.. Replay(schema).Select(f => new ModuleFunction(ModuleRole.Drain, f)), .. Admin(schema).Select(f => new ModuleFunction(ModuleRole.Runtime, f))];
+
+    /// <summary>What staff's admin operations call, as a grant names them.</summary>
+    internal static string[] Admin(string schema) =>
+    [
+        $"{schema}.levee_event_admin_drains()", $"{schema}.levee_event_admin_rejected(text, timestamptz, text, text, integer)",
+        $"{schema}.levee_event_admin_replay(text, text)",
+    ];
+
+    private static string Staff(string schema) => $$"""
+            create or replace function {{schema}}.levee_event_admin_guard() returns void
+              language plpgsql stable set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                if coalesce(current_setting('{{StaffAdmin.Setting}}', true), '') <> '{{StaffAdmin.Mark}}' or not coalesce({{schema}}.levee_platform(), false) then
+                  raise exception 'The drains are administered by Levee''s staff operations alone' using errcode = '42501';
+                end if;
+              end $$;
+            revoke all on function {{schema}}.levee_event_admin_guard() from public;
+            -- Each drain's place as its cursor keeps it, with the time of the record it names where that's a record (never a
+            -- pass's end, nor a cursor not yet past any), and what it rejected and was asked to deliver again.
+            create or replace function {{schema}}.levee_event_admin_drains() returns setof jsonb
+              language plpgsql stable security definer set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                perform {{schema}}.levee_event_admin_guard();
+                return query select jsonb_build_object('drain', c.drain, 'phase', case when c.pass is not null then 'pass' else c.phase end,
+                    'txid', c.txid::text, 'id', c.id, 'before_at', case when c.before_at = '-infinity' then null else c.before_at end,
+                    'pass_txid', c.pass_txid::text, 'pass_id', c.pass_id,
+                    'in_flight', c.pending_txid is not null or c.pending_at is not null or c.pass_pending_txid is not null,
+                    'at', (select a.at from {{schema}}.{{LeveeSchema.AuditTable}} a
+                      where a.id = case when c.pass is not null then c.pass_id else c.id end),
+                    'rejected', (select count(*) from {{schema}}.{{LeveeSchema.EventRejectedTable}} r where r.drain = c.drain),
+                    'asked', (select count(*) from {{schema}}.{{LeveeSchema.EventReplayTable}} q where q.drain = c.drain))
+                  from {{schema}}.{{LeveeSchema.EventCursorTable}} c
+                  order by c.drain;
+              end $$;
+            -- What drains rejected, newest first, a page at a time below (p_before_at, p_before_drain, p_before_event), a rejection's
+            -- whole key: which event, never why.
+            drop function if exists {{schema}}.levee_event_admin_rejected(text, timestamptz, text, integer);
+            create or replace function {{schema}}.levee_event_admin_rejected(p_drain text, p_before_at timestamptz, p_before_drain text, p_before_event text,
+              p_take integer)
+              returns setof jsonb
+              language plpgsql stable security definer set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                perform {{schema}}.levee_event_admin_guard();
+                return query select jsonb_build_object('drain', r.drain, 'event_id', r.event_id, 'source', r.source, 'at', r.at,
+                    'event', r.event ->> 'event', 'kind', r.event ->> 'kind', 'operation', r.event ->> 'operation', 'scope', r.event ->> 'scope',
+                    'occurred_at', r.event ->> 'at',
+                    'asked', exists (select 1 from {{schema}}.{{LeveeSchema.EventReplayTable}} q where q.drain = r.drain and q.event_id = r.event_id))
+                  from {{schema}}.{{LeveeSchema.EventRejectedTable}} r
+                  where (p_drain is null or r.drain = p_drain)
+                    and (p_before_at is null or (r.at, r.drain, r.event_id) < (p_before_at, p_before_drain, p_before_event))
+                  order by r.at desc, r.drain desc, r.event_id desc
+                  limit least(greatest(p_take, 0), 100);
+              end $$;
+            -- A rejected event asked of its drain again, as the owner's LeveeSchema.ReplayRejected asks: requested, asked already, or none such.
+            create or replace function {{schema}}.levee_event_admin_replay(p_drain text, p_event_id text) returns text
+              language plpgsql volatile security definer set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                perform {{schema}}.levee_event_admin_guard();
+                perform 1 from {{schema}}.{{LeveeSchema.EventRejectedTable}} r where r.drain = p_drain and r.event_id = p_event_id for key share;
+                if not found then
+                  return 'not_found';
+                end if;
+                insert into {{schema}}.{{LeveeSchema.EventReplayTable}} (drain, event_id) values (p_drain, p_event_id) on conflict do nothing;
+                return case when found then 'requested' else 'asked' end;
+              end $$;
+            """;
 
     // The cursor moves; a rejection is added, and settled only through the replay's function, as the owner.
     public override IReadOnlyList<ModuleTable> GrantedTables(string schema) =>

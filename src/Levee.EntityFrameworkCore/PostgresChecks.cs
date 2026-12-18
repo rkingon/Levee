@@ -170,6 +170,16 @@ internal static class PostgresChecks
         + "dotnet levee db grants).");
 
     // A run-time check, not a start check: nothing an app declares says a handler names a parent, so the Host can't ask at start.
+    public static readonly RunTimeCheck ClientAdoptedReserved = new(Area,
+        "The client {0} would be adopted for '{1}', the access of Levee's own administration (its words under 'levee.'), which no key or client is issued. "
+        + "Fix: adopt it for the app's own operations' access words alone; staff reach Levee's administration signed in, or through a connector they consent to.");
+
+    public static readonly RunTimeCheck DirectoryNotInstalled = new(Area,
+        "{0} asked IMemberships for the membership directory, and {1}'s Levee schema can't list it (an installation from before 0.18.0, or Levee.Invitations' "
+        + "from before its version 3), or the runtime role isn't granted what does (an earlier release's grants rerun since). Fix: as the schema's owner, run "
+        + "LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration) and LeveeSchema.Modules(LeveeComposition.Modules), then the runtime "
+        + "role's grants (LeveeSchema.Grants, dotnet levee db grants).");
+
     public static readonly RunTimeCheck ParentAdminNotInstalled = new(Area,
         "{0} asked {1} to {2} the parent {3}, and {4}'s Levee schema can't do it for the platform (an installation from before 0.12.0), or the "
         + "runtime role isn't granted what does (an earlier release's grants rerun since), so nothing is changed. Fix: as the schema's owner, run "
@@ -259,6 +269,13 @@ internal static class PostgresChecks
 
     public static readonly StartupCheck ChildPolicies = new(Area,
         "{0}, where {1}'s {2} are kept, isn't held by the policies {3} is, so a {1} that loads could load only some of its {2}. " + HoldChild);
+
+    public static readonly StartupCheck ChildPoliciesTyped = new(Area,
+        "{0}, where {1}'s {2} are kept, has the policies {3} has, but {4} reads columns of other types ({5}): what each type's operator "
+        + "or cast reads (a comparison with a number, pg_typeof) answers differently on each, however alike the two print, so a {1} that "
+        + "loads could load only some of its {2}. Fix: in a migration, drop {0}'s policies (Postgres alters no column a policy reads), "
+        + "alter table {0} {6}, and make them again (EnableScopeIsolation(\"{0}\", \"<YourScopeColumn>\") and the app's own); or write {4} "
+        + "on both so it reads each column's text alone, as Levee's own do.");
 
     public static readonly StartupCheck ChildNotShared = new(Area,
         "{0}, where {1}'s {2} are kept, isn't held by the policies {3} is, so a {1} that loads could load only some of its {2}. "

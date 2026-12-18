@@ -41,6 +41,7 @@ When and where a job runs. `Unique` skips the insert while an equal job is still
 | `RefuseUndeclaredErrors` | `bool` |  | A handler failing with a code its operation doesn't declare is a bug, answered `internal`, rather than only logged. For tests, where every path an assertion takes is checked against the contract; production keeps the code. |
 | `SubscriptionKeepAlive` | `TimeSpan` | `TimeSpan.FromSeconds(15)` | How often a projection streaming a subscription writes something, so an idle proxy doesn't close it. |
 | `SubscriptionRecheck` | `TimeSpan` | `TimeSpan.FromSeconds(30)` | How often a projection checks again that a subscription's caller may still read it (a revoked key, a lost membership), ending the stream when not: a subscription is authorized as it opens, and may outlive that. |
+| `SubscriptionResume` | `TimeSpan` | `TimeSpan.FromHours(1)` | How long a position a resumable subscription's stream hands its reader holds (`IResumableSubscriptionHandler{TSubscription, TItem}`): one older opens the stream anew, the reader told to discard what it holds. A source that keeps its changes for less says so itself, as its replay can't reach a position. |
 | `OutcomeTimeout` | `TimeSpan` | `TimeSpan.FromSeconds(5)` | How long the `IOperationOutcome` recorders, together, have to record how an operation ended: built, recording and disposed. The caller waits for them, after the commit too, so past it they're cancelled, logged, and left running, unawaited. |
 | `CredentialOpeningTimeout` | `TimeSpan` | `TimeSpan.FromSeconds(5)` | How long the `ICredentialOpenings`, together, have to be told of an opening. Nothing that opened it waits: past it, they're cancelled, logged, and left running. |
 | `IdempotencyKeyLifetime` | `TimeSpan` | `TimeSpan.FromHours(24)` | How long a write's idempotency key holds, counted from just before its commit (what runs at COMMIT, a deferred constraint, runs inside it): a retry within it gets the first result back; one after it runs as a new request. A process's step's key isn't held to it: it's kept while the process's job's row is in Oxbow's table, in any state. |
@@ -66,6 +67,7 @@ How one drain reads the audit and its share of what's observed.
 
 | Setting | Type | Default | What it does |
 |---|---|---|---|
+| `Login` | `string?` |  | The drain role's login, its key under `Postgres:Logins` (`drain`): the conventional shape, its data source made as every login's is (`LeveeDataSource.Create`), and what the Tool grants as the drain's role, read from the same declaration (`LeveeOwnerPlan`). Set this, `DataSource` or `ConnectionString`, one alone; with either of the others, the owner grants the role by hand. |
 | `ConnectionString` | `string?` |  | The drain role's connection string, verified TLS outside Development as every data source is; `DataSource` is the shape, from the app's settings. A role of its own, granted `LeveeSchema.DrainGrants(role)`, which reads every scope's audit, its cursor and its rejections; it revokes nothing, so the role is a fresh one. Never the app's runtime role, which reads one scope at a time. |
 | `DataSource` | `Func<IServiceProvider, NpgsqlDataSource>?` |  | The drain role's data source, where it's built rather than given as a string (`LeveeDataSource.Create(configuration, environment, "drain")`, or with callbacks a connection string can't carry): made once per process, and disposed with it. Set this or `ConnectionString`, never both. |
 | `Schema` | `string` | `"public"` | The schema Levee's objects are in. |
@@ -111,13 +113,13 @@ How Levee's webhooks are sent, configured where the app composes its operations 
 
 ### LeveeIdentityOptions
 
-What of sign-in is the app's to choose; the rest is composed the same way in every app (`AddLeveeIdentity`).
+What of sign-in is the app's to choose; the rest is composed the same way in every app (`builder.AddLeveeHost(host => host.Identity(o => ...))`).
 
 | Setting | Type | Default | What it does |
 |---|---|---|---|
 | `AccessTokenLifetime` | `TimeSpan` | `TimeSpan.FromMinutes(15)` | How long an access token is honored: a web refreshes it before then with its refresh token. |
 | `RefreshTokenLifetime` | `TimeSpan` | `TimeSpan.FromDays(14)` | How long a refresh token lasts unused: how long a session outlives its last request. |
-| `Issuer` | `Uri?` |  | The issuer tokens name, the provider's address under its mount (`https://example.com/auth/`); null takes the Host's own address, as each request reaches it. |
+| `Issuer` | `Uri?` |  | The issuer tokens name, the provider's address under its mount (`https://example.com/auth/`). Left unset, it's the `Identity:Issuer` setting; with neither, the Host's own address, as each request reaches it. |
 | `Paths` | `LeveeIdentityPaths` | `new()` | Where each of the provider's endpoints and pages is. |
 | `Pages` | `LeveeIdentityPageComponents` | `new()` | The sign-in pages the app renders itself, each its own component (`o.Pages.Login<SignIn>()`); a page it doesn't name is Levee's plain one. |
 | `Identity` | `Action<IdentityOptions>?` |  | Identity's own options: password rules, lockout's thresholds, what an account must confirm before signing in. |
@@ -188,7 +190,7 @@ How the catalog is projected as MCP tools.
 | `BoundInputs` | `IReadOnlyCollection<string>` | `[]` | Inputs the server supplies rather than the model (a turn's id), by their name on the wire: taken out of every tool's schema, and filled from `Bind` on each call, over anything the model sent. |
 | `Bind` | `Func<RequestContext<CallToolRequestParams>, OperationDescriptor, ValueTask<IReadOnlyDictionary<string, JsonElement>>>?` |  | The values of `BoundInputs` for a call: asynchronous, so it can look them up itself rather than rely on `Principal` having run first. |
 | `Render` | `Func<OperationDescriptor, JsonElement, IList<ContentBlock>?>?` |  | A result as content other than its JSON (an image the model should see), or null for the JSON. |
-| `Send` | `Func<RequestContext<CallToolRequestParams>, string, JsonElement, CancellationToken, Task<Result<JsonElement>>>?` |  | How a call is sent when this process has no dispatcher: to the app over the wire (its `/ops`), for an MCP server that runs beside the client. The default sends in-process through the `Dispatcher`'s client path. |
+| `Send` | `Func<RequestContext<CallToolRequestParams>, string, JsonElement, CancellationToken, Task<Result<JsonElement>>>?` |  | How a call is sent when this process has no dispatcher: to the app over the wire (its `/ops`), for an MCP server that runs beside the client. The default sends in-process through the `Dispatcher`'s client path. Such a server projects no operation a module of Levee's own contributes for staff alone: it can't judge who lists it, so those are the Host's own MCP server's, in-process. |
 | `Catalog` | `OperationCatalog?` |  | The catalog to project, when the process has none of its own (a remote server: a Contracts project's `LeveeCatalog`). |
 
 ## Levee.Testing
@@ -213,7 +215,8 @@ What `StartAsync` sets up, beyond Levee's own schema and grants.
 | `Modules` | `IReadOnlyList<LeveeModule>` | `[]` | The modules of Levee's own the app composes (`LeveeComposition.Modules`), installed after `Sql` and before the grants, as the owner's deploy step installs them (`LeveeSchema.Modules`). |
 | `CredentialLeads` | `CredentialLeads?` |  | The app's credential leads, the declaration its Host composes with (`o.CredentialLeads(...)`), written after `Modules` installs API access (`Levee.ApiAccess`) and before the grants, as the owner's Tool writes them. Null writes none: a Host that declares none composes no API access. |
 | `Grants` | `string?` |  | SQL the owner runs after Levee's grants: another package's (Oxbow's), or the app's own narrowing. |
-| `DrainRole` | `string?` |  | The drains' role, a role of its own granted `LeveeSchema.DrainGrants`, whose connection string is `Drain` and whose login (`Postgres:Logins:drain`) is in `Settings`. Unset, it's `drain` where `Modules` holds one a drain reads (Levee.Events), as the owner's deploy makes and grants it, and none otherwise. Made with the other roles before `Migrate`, so a migration may name it; granted after Levee's grants. |
+| `DrainRole` | `string?` |  | A drain's role granted by hand (`LeveeSchema.DrainGrants`), for a drain kept on a connection string of its own: its connection string is `Drain` and its login (`Postgres:Logins:drain`) is in `Settings`. Made with the other roles before `Migrate`, so a migration may name it; granted after Levee's grants. Unset, there is none: a drain the app declares is made and granted from `Plan`, never from the modules it composes. Ignored with `Plan`. |
+| `Plan` | `LeveeOwnerPlan?` |  | What the app's owner grants, read from the registration its Hosts compose with (`LeveeOwnerPlan.Of(services)` after the Composition's `services.Add<YourApp>(configuration, environment)`): each drain's login made a role of that name and granted as the Tool grants it (`LeveeSchema.Drains`), in place of `DrainRole`'s, its login in `Settings`; none where the app declares no drain. |
 
 ## Levee.Web
 

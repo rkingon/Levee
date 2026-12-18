@@ -450,6 +450,12 @@ internal sealed partial class Aggregates : SaveChangesInterceptor, IMaterializat
                     "A flush ran inside the unit of work's own save (a save or change-detection callback's), so what the outer save wrote can't be told. Fix: flush in the "
                     + "handler; what follows a save is a job the operation enqueues.");
             }
+            // The database admits no parent's row to an acceptance either; refused here so an app's own policy can't admit one.
+            if (unit.Sealing?.Work is PostgresUnitOfWork { JoinsAtParent: true } && db.ChangeTracker.HasChanges())
+            {
+                throw new InvalidOperationException(MembershipChecks.ChangedByJoin.Format(AmbientOperation.Current?.Descriptor.Name ?? "The operation",
+                    $"save {string.Join(", ", db.ChangeTracker.Entries().Where(e => e.State is not (EntityState.Unchanged or EntityState.Detached)).Select(e => e.Metadata.ClrType.Name).Distinct().Order(StringComparer.Ordinal))}"));
+            }
             unit.InSave = true;
             try
             {

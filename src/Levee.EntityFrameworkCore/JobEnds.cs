@@ -40,10 +40,14 @@ internal sealed class PostgresJobEnds<TContext>(TContext db) : IJobEnds
 
     public async Task<JobEndRow> DecideAsync(JobLink job, DateTimeOffset? attempted, JobDiscarded discarded, string discard, string input, bool @sealed,
         JobEndCaller caller, CancellationToken ct) =>
-        Row(job.Table, await Held(() => db.Database.SqlQuery<string>(FormattableStringFactory.Create(
-            $"select {Schema}.levee_job_end_decide({{0}}::regclass, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}, {{8}}, {{9}}, {{10}}, {{11}}, {{12}})::text as \"Value\"",
-            job.Table, job.Id, Nullable(attempted?.ToUniversalTime()), Ends[discarded.End], discarded.ErrorCode, discarded.ErrorKind.ToString(), discarded.Attempts,
-            discarded.MayHaveReached, discard, input, @sealed, Text(caller.Scope), Text(caller.Credential?.ToString()))).SingleAsync(ct)));
+        Row(job.Table, await Held(async () =>
+        {
+            await EndedAsync(job, attempted, ct);
+            return await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
+                $"select {Schema}.levee_job_end_decide({{0}}::regclass, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}, {{8}}, {{9}}, {{10}}, {{11}}, {{12}})::text as \"Value\"",
+                job.Table, job.Id, Nullable(attempted?.ToUniversalTime()), Ends[discarded.End], discarded.ErrorCode, discarded.ErrorKind.ToString(), discarded.Attempts,
+                discarded.MayHaveReached, discard, input, @sealed, Text(caller.Scope), Text(caller.Credential?.ToString()))).SingleAsync(ct);
+        }));
 
     public async Task<bool> TakeAsync(JobLink job, CancellationToken ct)
     {
@@ -58,15 +62,29 @@ internal sealed class PostgresJobEnds<TContext>(TContext db) : IJobEnds
 
     public Task RefusedAsync(JobLink job, DateTimeOffset? attempted, string code, JobDiscarded discarded, JobEndCaller caller, WorkScope target,
         CancellationToken ct) =>
-        Held(() => PerformAsync("levee_job_end_refuse({0}::regclass, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8}, {9}, {10}, {11}, {12}, {13})",
-            [job.Table, job.Id, Nullable(attempted?.ToUniversalTime()), code, target.Key ?? "", target.Platform, caller.Subject, caller.System, Text(caller.Scope),
-                Text(caller.Credential?.ToString()), Ends[discarded.End], discarded.ErrorCode, discarded.ErrorKind.ToString(), discarded.Attempts], ct));
+        Held(async () =>
+        {
+            await EndedAsync(job, attempted, ct);
+            return await PerformAsync("levee_job_end_refuse({0}::regclass, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8}, {9}, {10}, {11}, {12}, {13})",
+                [job.Table, job.Id, Nullable(attempted?.ToUniversalTime()), code, target.Key ?? "", target.Platform, caller.Subject, caller.System, Text(caller.Scope),
+                    Text(caller.Credential?.ToString()), Ends[discarded.End], discarded.ErrorCode, discarded.ErrorKind.ToString(), discarded.Attempts], ct);
+        });
 
     public async Task<IReadOnlyList<JobEndRow>> StrandedAsync(string jobs, CancellationToken ct) =>
         [.. (await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
             $"select s::text as \"Value\" from {Schema}.levee_job_end_stranded({{0}}::regclass) s", jobs)).ToListAsync(ct)).Select(r => Row(jobs, r))];
 
     public Task SweepAsync(string jobs, CancellationToken ct) => PerformAsync("levee_job_end_sweep({0}::regclass)", [jobs], ct);
+
+    /// <summary>The execution an end Oxbow decided is for, where it names one, for its functions to hold it to.</summary>
+    private async Task EndedAsync(JobLink job, DateTimeOffset? attempted, CancellationToken ct)
+    {
+        if (attempted is null && job.Ended is { } ended)
+        {
+            await db.Database.SqlQuery<string>(FormattableStringFactory.Create("select set_config('levee.job_end_ended', {0}, true) as \"Value\"",
+                ended.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture))).SingleAsync(ct);
+        }
+    }
 
     private Task<string> MarkAsync(string mark, CancellationToken ct) =>
         db.Database.SqlQuery<string>(FormattableStringFactory.Create("select set_config('levee.job_end', {0}, true) as \"Value\"", mark)).SingleAsync(ct);

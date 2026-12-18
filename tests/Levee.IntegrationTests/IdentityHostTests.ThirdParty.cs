@@ -12,6 +12,7 @@ using Levee.Mcp;
 using Levee.Oxbow;
 using Levee.Testing;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -88,7 +89,7 @@ public sealed partial class IdentityHostTests
         Action<LeveeThirdPartyClients>? clients = null, bool localhost = false, string issuer = Origin, string environment = "Production", string? application = null,
         IReadOnlyDictionary<string, string?>? settings = null, Action<IServiceCollection>? services = null,
         Func<System.Security.Claims.ClaimsPrincipal, Principal?>? mapping = null, Action<WebApplication>? front = null, Action<WebApplication>? map = null,
-        Action<LeveeIdentityOptions>? identity = null) =>
+        Action<LeveeIdentityOptions>? identity = null, bool staff = false, string[]? staffAccess = null, Action<RouteGroupBuilder>? ops = null) =>
         HostAsync(db, methods, identity: o =>
             {
                 o.Issuer = new Uri(issuer);
@@ -117,14 +118,18 @@ public sealed partial class IdentityHostTests
             {
                 if (thirdParty)
                 {
-                    app.MapMcp("/mcp").LeveeResource("Example tenant", "integration", "keys");
+                    var mcp = app.MapMcp("/mcp").LeveeResource("Example tenant", "integration", "keys");
+                    if (staffAccess is not null)
+                    {
+                        mcp.LeveeStaffAccessAhead(staffAccess);
+                    }
                     app.MapPost("/other", () => "other").LeveeResource("Elsewhere", "integration");
                     app.MapPost("/guarded", () => "guarded").RequireAuthorization().LeveeResource("Guarded", "integration");
                 }
                 map?.Invoke(app);
             },
             roles: m => m.Role("owner", "member.read", "keys", "integration", "anywhere", "signed-in", "anyone").Role("viewer", "integration", "signed-in"),
-            environment: environment, application: application, settings: settings, front: front);
+            environment: environment, application: application, settings: settings, front: front, staff: staff, ops: ops);
 
     private HttpClient Connector(WebApplication app)
     {
@@ -427,6 +432,9 @@ public sealed partial class IdentityHostTests
         using var scope = app.Services.CreateScope();
         var applications = scope.ServiceProvider.GetRequiredService<OpenIddict.Abstractions.IOpenIddictApplicationManager>();
         Assert.Null(await applications.FindByClientIdAsync("https://inside.example/client.json", Ct));
+        // An id that reads other than it's written (a direction override) is no client's: refused before anything is fetched.
+        using var reversed = await http.GetAsync(Start("https://client.example/oauth/\u202Enosj.tneilc").Authorize, Ct);
+        Assert.Contains("format", await reversed.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         // A host that answers its headers and stalls its body holds the fetch no longer than its deadline.
         using var stalled = await http.GetAsync(Start("https://client.example/oauth/stalls.json").Authorize, Ct);
         Assert.Equal(HttpStatusCode.Unauthorized, stalled.StatusCode);
@@ -690,7 +698,7 @@ public sealed partial class IdentityHostTests
     {
         var db = await DatabaseAsync();
         var unset = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, identity: o => o.ThirdPartyClients()));
-        Assert.StartsWith("AddLeveeIdentity takes third-party clients and its issuer isn't an https address with no query", unset.Message, StringComparison.Ordinal);
+        Assert.StartsWith("The Host's sign-in takes third-party clients and its issuer isn't an https address with no query", unset.Message, StringComparison.Ordinal);
         var unknown = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, identity: o => (o.Issuer, _) = (new Uri(Origin), o.ThirdPartyClients()),
             map: app => app.MapPost("/other", () => "other").LeveeResource("Elsewhere", "nothing.declares")));
         Assert.StartsWith("The resource Elsewhere is marked for 'nothing.declares'", unknown.Message, StringComparison.Ordinal);
@@ -701,7 +709,22 @@ public sealed partial class IdentityHostTests
             + "word and nothing a person reads. Fix: describe it once, in the project whose own operations declare it, [assembly: AccessWord(\"signed-in\", "
             + "\"<YourLine>\")], a line saying what they let an app do (LEVEE154).", undescribed.Message);
         var untaken = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, map: app => app.MapPost("/other", () => "other").LeveeResource("Elsewhere", "integration")));
-        Assert.StartsWith("The resource Elsewhere is marked (.LeveeResource), and AddLeveeIdentity takes no third-party clients", untaken.Message, StringComparison.Ordinal);
+        Assert.StartsWith("The resource Elsewhere is marked (.LeveeResource), and the Host's sign-in takes no third-party clients", untaken.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_issuer_is_the_Identity_Issuer_setting_where_the_app_sets_none_and_the_apps_own_where_it_does()
+    {
+        var db = await DatabaseAsync();
+        var setting = new Dictionary<string, string?> { ["Identity:Issuer"] = Origin };
+        await using var configured = await HostAsync(db, identity: o => o.ThirdPartyClients(), settings: setting);
+        await using var own = await HostAsync(db, identity: o => (o.Issuer, _) = (new Uri("https://own.test/"), o.ThirdPartyClients()), settings: setting);
+        var malformed = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, identity: o => o.ThirdPartyClients(),
+            settings: new Dictionary<string, string?> { ["Identity:Issuer"] = "app.test" }));
+
+        Assert.Equal(Origin, (await Client(configured).GetFromJsonAsync<JsonElement>(".well-known/oauth-authorization-server", Ct)).GetProperty("issuer").GetString());
+        Assert.Equal("https://own.test/", (await Client(own).GetFromJsonAsync<JsonElement>(".well-known/oauth-authorization-server", Ct)).GetProperty("issuer").GetString());
+        Assert.Contains("Fix: set Identity:Issuer to the Host's public https address", malformed.Message, StringComparison.Ordinal);
     }
 
     [Fact]
