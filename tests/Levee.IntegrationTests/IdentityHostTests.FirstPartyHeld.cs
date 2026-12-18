@@ -204,17 +204,18 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task A_hosts_guest_end_is_not_found_unread_where_it_declares_neither_guests_nor_codes()
+    public async Task A_code_typed_with_spaces_or_dashes_is_the_code()
     {
         var db = await DatabaseAsync();
-        await using var passwords = await HostAsync(db);
-        using var ended = await Client(passwords).PostAsync("connect/guest/end", new FormUrlEncodedContent(new Dictionary<string, string> { ["client_id"] = "first" }), Ct);
-        await passwords.StopAsync(Ct);
-        await using var codes = await HostAsync(db, Codes);
-        using var asked = await Client(codes).PostAsync("connect/guest/end", new FormUrlEncodedContent(new Dictionary<string, string> { ["client_id"] = "first" }), Ct);
+        await using var app = await HostAsync(db, Codes);
+        using var api = Client(app);
+        var address = Address();
+        var (_, challenge) = await FirstSendAsync(api, address);
+        var code = Outbox.Last(address);
 
-        Assert.Equal(HttpStatusCode.NotFound, ended.StatusCode);
-        Assert.NotEqual(HttpStatusCode.NotFound, asked.StatusCode);
+        var (typed, _) = await FirstVerifyAsync(api, challenge.GetProperty("auth_session").GetString()!, $"{code[..3]} - {code[3..]}");
+
+        Assert.Equal(HttpStatusCode.OK, typed);
     }
 
     [Fact]

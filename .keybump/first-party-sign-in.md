@@ -7,9 +7,10 @@ bump: minor
   deploy does, before rolling 0.19 Hosts; an 0.18 Host runs beside it. To sign people in from the app's own pages, the Tool
   registers the web `firstParty: true` and the Host and the web are both on 0.19
   ([From 0.18 to 0.19](docs/deploying.md#from-018-to-019)).
-- **`connect/guest/end` answers a Host that declares codes:** 0.18 answered it 404, unread, wherever guests weren't
-  declared; 0.19 authenticates a web there wherever guests or codes are, since it ends a first-party session too. A
-  proxy or WAF rule that expected 404 there lets it through to the Host; one that declares neither still answers 404.
+- **`connect/guest/end` answers every Host:** 0.18 answered it 404, unread, wherever guests weren't declared; 0.19
+  authenticates a web there on every Host, since it ends a first-party session too, and a session made before the Host
+  stopped declaring guests or codes still ends (a web over its own session store asks it as it signs out). A proxy or WAF
+  rule that expected 404 there lets it through to the Host.
 - **The Host maps `/connect/challenge`** (`LeveeIdentityPaths.Challenge`), for every app: one whose own endpoint has that
   path moves either, `o.Paths.Challenge` for the Host's.
 
