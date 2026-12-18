@@ -974,7 +974,7 @@ The table that names each partition's parent isn't held as Levee holds it, so a 
 ### Read once not installed
 
 ```text wrap
-….levee_policies_read_once() isn't there, which 0.18.0's upgrade of Levee's schema installs, so nothing shows that upgrade ran: where it didn't (a migration recorded without UpgradeLeveeSchema()), Levee's policies may still read its calls again for every row and what 0.18.0 adds may be missing, so the app doesn't start. Fix: as the schema's owner, add a new migration (dotnet ef migrations add LeveeUpgrade) whose Up is migrationBuilder.UpgradeLeveeSchema(…), then run the Tool as every deploy does. A migration already applied isn't run again, so the call goes in a new one, not in an applied one left empty.
+….levee_policies_read_once() isn't there, which 0.18.0's upgrade of Levee's schema installs, so nothing shows that upgrade ran: where it didn't (a migration recorded without UpgradeLeveeSchema()), Levee's policies may still read its calls again for every row and what 0.18.0 adds may be missing, so it's refused: the Tool's deploy stops here and the Host doesn't start. Fix: as the schema's owner, add a new migration (dotnet ef migrations add LeveeUpgrade) whose Up is migrationBuilder.UpgradeLeveeSchema(…), then run the Tool as every deploy does. A migration already applied isn't run again, so the call goes in a new one, not in an applied one left empty.
 ```
 
 ### Registered twice

@@ -494,6 +494,41 @@ public sealed partial class ConsentTests : IAsyncDisposable
         Assert.Equal(HttpStatusCode.Redirect, begun.StatusCode);
     }
 
+    /// <summary>
+    /// A web whose own middleware mints an antiforgery token on every GET, before the consent's route runs: a browser from another
+    /// site, without its Strict cookie, is still answered a step that replaces no cookie of antiforgery's, and the form it already
+    /// holds still begins.
+    /// </summary>
+    [Fact]
+    public async Task A_step_answered_where_the_webs_middleware_minted_early_replaces_no_antiforgery_cookie()
+    {
+        var web = await WebAsync(map: app =>
+        {
+            app.Use(async (http, next) =>
+            {
+                if (HttpMethods.IsGet(http.Request.Method))
+                {
+                    http.RequestServices.GetRequiredService<Microsoft.AspNetCore.Antiforgery.IAntiforgery>().GetAndStoreTokens(http);
+                }
+                await next(http);
+            });
+            Things(app);
+        });
+        var (_, token, antiforgery) = await FormAsync(web);
+
+        using var arrived = await GetAsync(web, "/acme/things", []);
+        using var forged = await GetAsync(web, $"/acme/things?{ConsentRoutes.StepMarker}=x", []);
+        var (begun, _) = await BeginAsync(web);
+
+        Assert.Contains("http-equiv=\"refresh\"", await arrived.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Null(SetCookie(arrived, "Antiforgery"));
+        Assert.Contains("id=\"continue\"", await forged.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Null(SetCookie(forged, "Antiforgery"));
+        Assert.NotEmpty(token);
+        Assert.NotEmpty(antiforgery);
+        Assert.Equal(HttpStatusCode.Redirect, begun.StatusCode);
+    }
+
     [Fact]
     public async Task The_apps_own_query_and_an_escaped_segment_go_through_the_form_the_begin_and_the_way_back()
     {

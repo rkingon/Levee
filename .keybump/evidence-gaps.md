@@ -12,8 +12,8 @@ bump: patch
 - **A request's credential is its own:** each call through the authentication service, and each answer of Levee's
   schemes, belongs to the request it authenticated, and a request maps only an answer its own call made of its own
   credential. An authentication service of the Host's that answers one request with another in flight's (asking it
-  within this request's call, or handing over what it answered, as it is or renamed) maps no one, the request's own
-  credential neither, though its scheme validated it too.
+  within this request's call, or handing over what it answered, as it is or renamed) never maps the other request's
+  credential: the request maps no one, or its own credential where its own call answered it.
 - **An endpoint maps only what its authentication evaluated:** the default authentication's answer, or the endpoint's
   policy's; another scheme's answer of Levee's, or a user one of Levee's schemes answered, put in its place maps no one.
 

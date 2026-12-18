@@ -85,6 +85,7 @@ internal static partial class ConsentRoutes
                 }
                 http.Response.ContentType = "text/html; charset=utf-8";
                 http.Response.Headers.CacheControl = "no-store";
+                LeveePages.KeepAntiforgeryCookie(http);
                 await http.Response.WriteAsync($"""
                     <!DOCTYPE html>
                     <html lang="en"><head><meta charset="utf-8" /><meta http-equiv="refresh" content="0;url={WebUtility.HtmlEncode(again)}" /><title></title></head><body></body></html>
@@ -97,14 +98,16 @@ internal static partial class ConsentRoutes
     }
 
     /// <summary>
-    /// Forgets the antiforgery tokens minted for this request so far, so the next is minted for the request's user as it is now.
-    /// ASP.NET Core keeps them in a feature of its own, which it names nowhere public.
+    /// Forgets the request token minted for this request so far, so the next is minted for the request's user as it is now; the
+    /// cookie token it was paired with, read or newly issued, is kept, so no second cookie is issued. ASP.NET Core keeps both in
+    /// a feature of its own, which it names nowhere public.
     /// </summary>
     private static void Unminted(HttpContext http)
     {
-        if (typeof(IAntiforgery).Assembly.GetType("Microsoft.AspNetCore.Antiforgery.IAntiforgeryFeature") is { } minted)
+        if (typeof(IAntiforgery).Assembly.GetType("Microsoft.AspNetCore.Antiforgery.IAntiforgeryFeature") is { } minted && http.Features[minted] is { } feature)
         {
-            http.Features[minted] = null;
+            minted.GetProperty("NewRequestToken")?.SetValue(feature, null);
+            minted.GetProperty("NewRequestTokenString")?.SetValue(feature, null);
         }
     }
 

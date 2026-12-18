@@ -95,6 +95,23 @@ public sealed class PostForm : ComponentBase
 internal static class LeveePages
 {
     /// <summary>
+    /// The browser's antiforgery cookie kept as it was where this request didn't carry it: a response with no form of its own
+    /// (a navigation from another site, which never carries the Strict cookie) never replaces it, whatever minted one before.
+    /// </summary>
+    public static void KeepAntiforgeryCookie(HttpContext http)
+    {
+        if (http.RequestServices.GetService<IOptions<AntiforgeryOptions>>()?.Value.Cookie.Name is { } name && !http.Request.Cookies.ContainsKey(name))
+        {
+            http.Response.OnStarting(() =>
+            {
+                var kept = http.Response.Headers.SetCookie.Where(c => c is null || !c.StartsWith(name + "=", StringComparison.Ordinal)).ToArray();
+                http.Response.Headers.SetCookie = kept;
+                return Task.CompletedTask;
+            });
+        }
+    }
+
+    /// <summary>
     /// <paramref name="page"/> rendered with <paramref name="state"/>, the whole response, never kept by a cache. A page of links
     /// alone keeps the browser's antiforgery cookie as it was: one this request didn't carry (a callback from another site never
     /// carries the Strict cookie) is never replaced by a token the app's layout asks for, since it's who the browser is to its guest.
@@ -104,14 +121,9 @@ internal static class LeveePages
         // Named as each mapping starts; a web that never mapped one has no page of it to render.
         ArgumentNullException.ThrowIfNull(page);
         http.Response.Headers.CacheControl = "no-store";
-        if (linksAlone && http.RequestServices.GetService<IOptions<AntiforgeryOptions>>()?.Value.Cookie.Name is { } name && !http.Request.Cookies.ContainsKey(name))
+        if (linksAlone)
         {
-            http.Response.OnStarting(() =>
-            {
-                var kept = http.Response.Headers.SetCookie.Where(c => c is null || !c.StartsWith(name + "=", StringComparison.Ordinal)).ToArray();
-                http.Response.Headers.SetCookie = kept;
-                return Task.CompletedTask;
-            });
+            KeepAntiforgeryCookie(http);
         }
         return new RazorComponentResult(page, new Dictionary<string, object?>(StringComparer.Ordinal) { [nameof(LeveePage<object>.State)] = state })
         {

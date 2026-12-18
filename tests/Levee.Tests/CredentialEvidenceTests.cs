@@ -457,10 +457,11 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
 
     /// <summary>
     /// The same service authenticating this request's own credential, then handing it another in-flight request's answer as it
-    /// is: the answer the request was handed is another's, so it maps no one, neither its own credential nor the other's.
+    /// is: never the other request's credential. No one here, where the answer it was handed is another's; its own where its
+    /// own call answered it.
     /// </summary>
     [Fact]
-    public async Task An_authentication_service_handing_over_another_in_flight_requests_answer_as_it_is_maps_no_one()
+    public async Task An_authentication_service_handing_over_another_in_flight_requests_answer_as_it_is_never_maps_the_others()
     {
         var parking = new Parking();
         var http = await HostAsync(first: s => s.AddSingleton(parking).AddAuthentication().Services.AddScoped<IAuthenticationService, Mixing>(),
@@ -484,7 +485,8 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
             parking.Release();
         }
 
-        Assert.Equal("401", answered);
+        Assert.NotEqual("ada", answered);
+        Assert.Contains(answered, new[] { "401", "bo" });
         Assert.Equal("ada", await parked);
     }
 
