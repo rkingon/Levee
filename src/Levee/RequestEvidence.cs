@@ -28,12 +28,16 @@ internal enum EvidenceKind
 /// </summary>
 internal sealed class EvidenceCapture
 {
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, object> Bindings = new();
+    private static readonly object Captured = new();
+
     private readonly ClaimsPrincipal _claims;
     private readonly Dictionary<string, string?> _items;
 
-    public EvidenceCapture(string scheme, EvidenceKind kind, ClaimsPrincipal claims, IDictionary<string, string?> items, object binding, string? token,
+    public EvidenceCapture(object owner, string scheme, EvidenceKind kind, ClaimsPrincipal claims, IDictionary<string, string?> items, object binding, string? token,
         ValidatedCredential? credential, object? endpoint)
     {
+        Owner = owner;
         Scheme = scheme;
         Kind = kind;
         _claims = Copy(claims);
@@ -42,7 +46,17 @@ internal sealed class EvidenceCapture
         Token = token;
         Credential = credential;
         Endpoint = endpoint;
+        Bindings.AddOrUpdate(binding, Captured);
     }
+
+    /// <summary>
+    /// Whether <paramref name="properties"/> is the binding of a capture, whichever request's: an answer carrying it is Levee's,
+    /// never the app's own. Only that it was is kept, so nothing of the request outlives it here.
+    /// </summary>
+    public static bool IsBinding(object? properties) => properties is not null && Bindings.TryGetValue(properties, out _);
+
+    /// <summary>The request whose own scheme answered it: no other request's selection is made of it.</summary>
+    public object Owner { get; }
 
     public string Scheme { get; }
 
@@ -82,7 +96,7 @@ internal enum AttemptState
 /// One call made through the request's authentication service, as Levee's observer of it saw it answered, with every answer
 /// of Levee's schemes and every further call made while it ran (a forwarding scheme's): what proves where its answer came from.
 /// </summary>
-internal sealed class EvidenceAttempt(string? requested, EvidenceAttempt? parent)
+internal sealed class EvidenceAttempt(string? requested, EvidenceAttempt? parent, object owner)
 {
     private readonly Lock _gate = new();
     private readonly List<EvidenceCapture> _answered = [];
@@ -92,6 +106,18 @@ internal sealed class EvidenceAttempt(string? requested, EvidenceAttempt? parent
     public string? Requested { get; } = requested;
 
     public EvidenceAttempt? Parent { get; } = parent;
+
+    /// <summary>The request the call authenticated: what it answered is that request's alone, whichever call it ran within.</summary>
+    public object Owner { get; } = owner;
+
+    /// <summary>Whether it asked for the request's default scheme as that scheme was when it ran: the default authentication.</summary>
+    public bool Default { get; set; }
+
+    /// <summary>
+    /// Which run of the request's pipeline it ran in, by the features a status page or an error handler sets as it runs the
+    /// pipeline again: each run authenticates for its own endpoint.
+    /// </summary>
+    public (object? ReExecuted, object? Handled) Execution { get; set; }
 
     public AttemptState State { get; private set; }
 
@@ -137,6 +163,15 @@ internal sealed class EvidenceAttempt(string? requested, EvidenceAttempt? parent
         lock (_gate)
         {
             return [.. _answered, .. _inner.SelectMany(i => i.AnsweredWithin())];
+        }
+    }
+
+    /// <summary>This attempt and every call made within it, however deep.</summary>
+    public IReadOnlyList<EvidenceAttempt> Within()
+    {
+        lock (_gate)
+        {
+            return [this, .. _inner.SelectMany(i => i.Within())];
         }
     }
 
@@ -490,25 +525,24 @@ internal enum EvidenceComposed
 /// <summary>One of Levee's schemes and what its answers are evidence of: null for one that answers nothing itself (a forwarder).</summary>
 internal sealed record EvidenceScheme(string Scheme, EvidenceKind? Kind);
 
-/// <summary>A sign-in cookie as the browser presented it, its principal and properties copied together by its validation's first step.</summary>
-internal sealed record PresentedSignIn(ClaimsPrincipal Principal, IDictionary<string, string?> Items);
-
 /// <summary>
 /// One endpoint's invocation, by the very objects that identify it (the endpoint, its policy's evaluation, the result its
-/// request holds): one key whichever package asks, so the gate and dispatch read one selection.
+/// request holds, the run of its pipeline): one key whichever package asks, so the gate and dispatch read one selection.
 /// </summary>
-internal sealed class EvidenceInvocation(object? endpoint, object? evaluation, object? result) : IEquatable<EvidenceInvocation>
+internal sealed class EvidenceInvocation(object? endpoint, object? evaluation, object? result, (object? ReExecuted, object? Handled) run) : IEquatable<EvidenceInvocation>
 {
     private readonly object? _endpoint = endpoint;
     private readonly object? _evaluation = evaluation;
     private readonly object? _result = result;
+    private readonly (object? ReExecuted, object? Handled) _run = run;
 
     public bool Equals(EvidenceInvocation? other) =>
-        other is not null && ReferenceEquals(_endpoint, other._endpoint) && ReferenceEquals(_evaluation, other._evaluation) && ReferenceEquals(_result, other._result);
+        other is not null && ReferenceEquals(_endpoint, other._endpoint) && ReferenceEquals(_evaluation, other._evaluation) && ReferenceEquals(_result, other._result)
+        && ReferenceEquals(_run.ReExecuted, other._run.ReExecuted) && ReferenceEquals(_run.Handled, other._run.Handled);
 
     public override bool Equals(object? obj) => Equals(obj as EvidenceInvocation);
 
-    public override int GetHashCode() => HashCode.Combine(Hash(_endpoint), Hash(_evaluation), Hash(_result));
+    public override int GetHashCode() => HashCode.Combine(Hash(_endpoint), Hash(_evaluation), Hash(_result), Hash(_run.ReExecuted), Hash(_run.Handled));
 
     private static int Hash(object? o) => o is null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o);
 }
@@ -516,8 +550,11 @@ internal sealed class EvidenceInvocation(object? endpoint, object? evaluation, o
 /// <summary>A route's session, read by the one scheme it names: one key whichever package asks.</summary>
 internal sealed record EvidenceNamed(string Scheme);
 
-/// <summary>A sign-in cookie whose sign-in had ended: who it was, kept by its validation for the sign-out that ends in it.</summary>
-internal sealed record EndedSignIn(ClaimsPrincipal Principal, IDictionary<string, string?> Items)
+/// <summary>
+/// That the sign-in a cookie names had ended, as its validation found it: who it was is the cookie's as its handler read it,
+/// for the sign-out that ends in it.
+/// </summary>
+internal sealed record EndedSignIn
 {
     public const string Key = "ended";
 }
@@ -542,10 +579,10 @@ internal static class EvidenceAttempts
 
     public static EvidenceAttempt? Current => Running.Value?.Attempt;
 
-    public static (EvidenceAttempt Attempt, object Token) Begin(string? scheme)
+    public static (EvidenceAttempt Attempt, object Token) Begin(string? scheme, object owner)
     {
         var before = Running.Value;
-        var holder = new Holder(new EvidenceAttempt(scheme, before?.Attempt), before);
+        var holder = new Holder(new EvidenceAttempt(scheme, before?.Attempt, owner), before);
         Running.Value = holder;
         return (holder.Attempt!, holder);
     }

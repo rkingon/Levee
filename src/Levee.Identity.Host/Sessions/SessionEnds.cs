@@ -1,5 +1,3 @@
-using System.Security.Claims;
-using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -126,14 +124,11 @@ internal sealed partial class SessionEnds(LeveeUsersDb db, SignInMethods methods
 /// </summary>
 internal static class EndedCookie
 {
-    /// <summary>Kept by the cookie's validation just before it refuses the ended sign-in, adopted as that refusal is answered.</summary>
-    public static void Keep(HttpContext http, ClaimsPrincipal? principal, AuthenticationProperties properties)
-    {
-        if (principal is not null)
-        {
-            LeveeEvidence.Of(http).Pend(EndedSignIn.Key, new EndedSignIn(EvidenceCapture.Copy(principal), new Dictionary<string, string?>(properties.Items)));
-        }
-    }
+    /// <summary>
+    /// Kept by the cookie's validation just before it refuses the ended sign-in; as that refusal is answered, the cookie as its
+    /// handler read it says who it was.
+    /// </summary>
+    public static void Keep(HttpContext http) => LeveeEvidence.Of(http).Pend(EndedSignIn.Key, new EndedSignIn());
 
     /// <summary>Who the ended sign-in the request's cookie refused was, for the sign-out that ends in it; null where none.</summary>
     public static (string Subject, string? Session)? Of(HttpContext http)

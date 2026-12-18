@@ -21,12 +21,11 @@ internal static class CredentialMappings
     public static async Task<EvidenceSelection> SelectAsync(HttpContext http)
     {
         var evidence = LeveeEvidence.Of(http);
-        var scheme = http.RequestServices.GetService<IAuthenticationSchemeProvider>() is { } schemes ? (await schemes.GetDefaultAuthenticateSchemeAsync())?.Name : null;
         var endpoint = http.GetEndpoint();
         var evaluation = evidence.Evaluations().LastOrDefault(e => ReferenceEquals(e.Endpoint, endpoint));
         var feature = http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult;
         var result = feature is not null && ReferenceEquals(feature.Principal, http.User) ? feature : null;
-        return evidence.Select(new EvidenceInvocation(endpoint, evaluation, result), () => new Selecting(http, evidence, scheme).Make(evaluation, result));
+        return evidence.Select(new EvidenceInvocation(endpoint, evaluation, result, LeveeEvidence.Execution(http)), () => new Selecting(http, evidence).Make(evaluation, result));
     }
 
     /// <summary>
@@ -47,7 +46,7 @@ internal static class CredentialMappings
             {
                 return EvidenceSelection.NoOne(NotSeen);
             }
-            return new Selecting(http, evidence, null).Provenance(attempt) switch
+            return new Selecting(http, evidence).Provenance(attempt) switch
             {
                 (Kind.Refused or Kind.AppRefused, _) => EvidenceSelection.Refused(RefusedText),
                 (Kind.Levee, { Kind: EvidenceKind.Session } session) => EvidenceSelection.Proven(session),
@@ -113,8 +112,8 @@ internal static class CredentialMappings
         Lost,
     }
 
-    /// <summary>One selection being made: the request, what Levee observed of it, and its default authenticate scheme.</summary>
-    private sealed class Selecting(HttpContext http, RequestEvidence evidence, string? defaultScheme)
+    /// <summary>One selection being made: the request and what Levee observed of it.</summary>
+    private sealed class Selecting(HttpContext http, RequestEvidence evidence)
     {
         public EvidenceSelection Make(EvidenceEvaluation? evaluation, AuthenticateResult? result)
         {
@@ -125,7 +124,7 @@ internal static class CredentialMappings
                 if (!evaluation.Observed || !evaluation.Known)
                 {
                     return participants.Any(p => Provenance(p).Kind is not (Kind.App or Kind.None or Kind.AppRefused)) || DefaultInvolvesLevee()
-                        || returned is { Succeeded: true } && Levees(returned)
+                        || returned is { Succeeded: true } && Markers(returned)
                         ? EvidenceSelection.NoOne(NotSeen)
                         : returned is { Succeeded: true, Principal: { } merged } && ReferenceEquals(returned, result) ? EvidenceSelection.App(merged, returned)
                         : EvidenceSelection.None;
@@ -133,8 +132,8 @@ internal static class CredentialMappings
                 // The evaluation's result is the request's only while the request still holds it.
                 if (returned is { Succeeded: true } && !ReferenceEquals(returned, result))
                 {
-                    return participants.Any(p => Provenance(p).Kind is not (Kind.App or Kind.None or Kind.AppRefused)) ? EvidenceSelection.NoOne(NotItsOwn)
-                        : http.User.Identity?.IsAuthenticated == true ? EvidenceSelection.App(http.User) : EvidenceSelection.None;
+                    return participants.Any(p => Provenance(p).Kind is not (Kind.App or Kind.None or Kind.AppRefused)) || result is not null && Markers(result)
+                        ? EvidenceSelection.NoOne(NotItsOwn) : UserSet();
                 }
                 return Decide(participants, returned, named: true);
             }
@@ -149,16 +148,21 @@ internal static class CredentialMappings
 
         private EvidenceSelection Default(AuthenticateResult? result)
         {
+            var defaults = DefaultAttempts();
             if (result is not null)
             {
-                if (evidence.Attempts().LastOrDefault(a => ReferenceEquals(a.Answer, result)) is { } answered)
+                // Only what the default authentication answered is the endpoint's: another scheme's answer the Host called for and
+                // put in the request's place is no more its own than a result the app built.
+                if (defaults.LastOrDefault(a => ReferenceEquals(a.Answer, result)) is { } answered)
                 {
-                    return Decide([answered], result, named: false);
+                    // Levee's refusal by the same run's default stands beside the success it then answered.
+                    return defaults.Any(a => Provenance(a).Kind == Kind.Refused) ? EvidenceSelection.Refused(RefusedText) : Decide([answered], result, named: false);
                 }
-                // A result no authentication answered: the app made it. Its own, unless it bears anything of Levee's.
-                return Levees(result) || DefaultInvolvesLevee() ? EvidenceSelection.NoOne(NotSeen) : EvidenceSelection.App(result.Principal!, result);
+                // A result the default didn't answer: the app's own, unless it bears anything of Levee's.
+                return Markers(result) || AnsweredByLevee(result.Principal) || DefaultInvolvesLevee()
+                    ? EvidenceSelection.NoOne(NotSeen) : EvidenceSelection.App(result.Principal!, result);
             }
-            var kinds = DefaultAttempts().Select(a => Provenance(a).Kind).ToList();
+            var kinds = defaults.Select(a => Provenance(a).Kind).ToList();
             if (kinds.Contains(Kind.Refused))
             {
                 return EvidenceSelection.Refused(RefusedText);
@@ -168,12 +172,27 @@ internal static class CredentialMappings
             {
                 return EvidenceSelection.NoOne(NotItsOwn);
             }
-            if (http.User.Identity?.IsAuthenticated == true)
+            // An app scheme's refusal as the request's default stands where no one was set in its place.
+            if (kinds.Contains(Kind.AppRefused) && http.User.Identity?.IsAuthenticated != true && !AnsweredByLevee(http.User))
             {
-                return EvidenceSelection.App(http.User);
+                return EvidenceSelection.Refused(RefusedText);
             }
-            return kinds.Contains(Kind.AppRefused) ? EvidenceSelection.Refused(RefusedText) : EvidenceSelection.None;
+            return UserSet();
         }
+
+        /// <summary>
+        /// A user the app set in the request's place: its own, unless it's the very principal one of Levee's schemes answered,
+        /// signed in or not.
+        /// </summary>
+        private EvidenceSelection UserSet() =>
+            AnsweredByLevee(http.User) ? EvidenceSelection.NoOne(NotItsOwn)
+            : http.User.Identity?.IsAuthenticated == true ? EvidenceSelection.App(http.User)
+            : EvidenceSelection.None;
+
+        /// <summary>Whether <paramref name="principal"/> is the one some call in this request answered, other than the app's own scheme alone.</summary>
+        private bool AnsweredByLevee(ClaimsPrincipal? principal) =>
+            principal is not null && evidence.Attempts().SelectMany(a => a.Within())
+                .Any(a => a.Answer is AuthenticateResult { Principal: { } answered } && ReferenceEquals(answered, principal) && Provenance(a).Kind is not (Kind.App or Kind.None or Kind.AppRefused));
 
         private EvidenceSelection Decide(IReadOnlyList<EvidenceAttempt> participants, AuthenticateResult? merged, bool named)
         {
@@ -213,9 +232,17 @@ internal static class CredentialMappings
             return capture.Credential is null ? EvidenceSelection.AppOf(capture) : EvidenceSelection.Proven(capture);
         }
 
-        /// <summary>Where one call's answer came from, read from what was answered within it alone.</summary>
+        /// <summary>
+        /// Where one call's answer came from, read from what was answered within it alone: this request's own call, answered by
+        /// this request's own scheme. A call for another request, or another request's answer within this one's, is never
+        /// this request's credential, whichever call of this request's it ran within.
+        /// </summary>
         public (Kind Kind, EvidenceCapture? Capture) Provenance(EvidenceAttempt attempt)
         {
+            if (!ReferenceEquals(attempt.Owner, http))
+            {
+                return (Kind.Unprovable, null);
+            }
             if (attempt.FailedWithin().Count > 0)
             {
                 return (Kind.Refused, null);
@@ -229,7 +256,7 @@ internal static class CredentialMappings
                     return within.Count > 0 ? (Kind.Lost, null) : (Kind.None, null);
             }
             var answer = (AuthenticateResult)attempt.Answer!;
-            if (within.LastOrDefault(c => ReferenceEquals(c.Binding, answer.Properties)) is { } capture
+            if (within.LastOrDefault(c => ReferenceEquals(c.Binding, answer.Properties)) is { } capture && ReferenceEquals(capture.Owner, http)
                 && answer.Ticket?.AuthenticationScheme == capture.Scheme && attempt.Token == capture.Token)
             {
                 return (Kind.Levee, capture);
@@ -239,16 +266,14 @@ internal static class CredentialMappings
                 : (Kind.App, null);
         }
 
-        /// <summary>Whether a result handed to the app's own mapping as it is bears anything of Levee's, its answer's properties included.</summary>
-        private bool Levees(AuthenticateResult result) => Markers(result) || evidence.CaptureOf(result.Properties) is not null;
-
         /// <summary>
-        /// Whether a result bears anything of Levee's: a scheme's name, or a token one of its schemes validated here. A token
-        /// Levee's scheme refused and the app's own accepted is the app's own (its JWT beside Levee's default), whether or not
-        /// the app's handler saves it.
+        /// Whether a result bears anything of Levee's: a scheme's name, the properties of an answer of Levee's (any request's), or
+        /// a token one of its schemes validated here. A token Levee's scheme refused and the app's own accepted is the app's own
+        /// (its JWT beside Levee's default), whether or not the app's handler saves it.
         /// </summary>
         private bool Markers(AuthenticateResult result) =>
             Levees(result.Ticket?.AuthenticationScheme)
+            || EvidenceCapture.IsBinding(result.Properties)
             || result.Properties?.GetTokenValue(LeveeEvidence.Token) is { } token && evidence.Captures().Any(c => c.Token == token);
 
         private bool Levees(string? scheme) =>
@@ -256,8 +281,20 @@ internal static class CredentialMappings
 
         private bool DefaultInvolvesLevee() => DefaultAttempts().Any(a => Provenance(a).Kind is not (Kind.App or Kind.None or Kind.AppRefused));
 
-        private IReadOnlyList<EvidenceAttempt> DefaultAttempts() =>
-            [.. evidence.Attempts().Where(a => a.Requested is null || a.Requested == defaultScheme)];
+        /// <summary>
+        /// The default authentication of the pipeline's run the endpoint is in: a run for another endpoint (the one a status
+        /// page or an error handler ran again from) isn't this one's. Where this run authenticated nothing itself, the last run
+        /// that did is the one it carries.
+        /// </summary>
+        private IReadOnlyList<EvidenceAttempt> DefaultAttempts()
+        {
+            var defaults = evidence.Attempts().Where(a => a.Default).ToList();
+            var run = defaults.Count == 0 || defaults.Any(a => Same(a.Execution, LeveeEvidence.Execution(http))) ? LeveeEvidence.Execution(http) : defaults[^1].Execution;
+            return [.. defaults.Where(a => Same(a.Execution, run))];
+        }
+
+        private static bool Same((object? ReExecuted, object? Handled) a, (object? ReExecuted, object? Handled) b) =>
+            ReferenceEquals(a.ReExecuted, b.ReExecuted) && ReferenceEquals(a.Handled, b.Handled);
     }
 
     /// <summary>
