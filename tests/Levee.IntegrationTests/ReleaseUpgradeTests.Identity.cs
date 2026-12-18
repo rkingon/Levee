@@ -70,4 +70,32 @@ public sealed partial class ReleaseUpgradeTests
         Assert.Equal(false, await AppStepsAsync(app, "select 1",
             $"select bool_or(has_function_privilege(to_regprocedure(f), 'execute')) from unnest(array['{string.Join("', '", IdentityModuleSchema.StaffFunctions("public"))}']) f"));
     }
+
+    /// <summary>
+    /// A 0.18.0 Host's calls of the approvals it knows, on a schema 0.18.1 installed: its entry points are there, the runtime
+    /// role's, and answer as they did (0.18.1's own are new ones beside them).
+    /// </summary>
+    [Fact]
+    public async Task A_0_18_0_Hosts_approval_calls_answer_as_before_on_the_schema_0_18_1_installs()
+    {
+        var (owner, app, address, _) = await StaffedAsync("0.14.0");
+        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
+        const string Call = "'ada', null::text, null::text, null::uuid, 'ops.forget', 'platform', 'h', '{}'::jsonb";
+        const string Ada = "select set_config('levee.subject', 'ada', true)";
+
+        var asked = await AppStepsAsync(app, StaffUnit, $"select levee_staff_approval_ask(gen_random_uuid(), {Call})");
+        var again = await AppStepsAsync(app, StaffUnit, $"select levee_staff_approval_ask(gen_random_uuid(), {Call})");
+        var approved = await AppStepsAsync(app, StaffUnit, $"select levee_staff_approval_approve('{asked}', 'ada')");
+        var held = await AppStepsAsync(app, Ada, $"select levee_staff_hold('{address}', 'ada')");
+        var spent = await AppStepsAsync(app, Ada, $"select levee_staff_approval_spend({Call})");
+        var spentAgain = await AppStepsAsync(app, Ada, $"select levee_staff_approval_spend({Call})");
+
+        Assert.IsType<Guid>(asked);
+        Assert.Equal(asked, again);
+        Assert.Equal(true, approved);
+        Assert.Equal(true, held);
+        Assert.Equal(true, spent);
+        Assert.Equal(false, spentAgain);
+    }
 }
