@@ -11,8 +11,15 @@ bump: patch
   `[SignedIn(Caller.StaffDelegate)]` record LEVEE180 asks for, and answer `SignInAs.Staff` for a third-party client in the
   sign-in decision ([Staff through any MCP client](docs/sign-in.md#staff-through-any-mcp-client)). An earlier Host neither
   holds a staff delegate's token to its connection nor ends a connection's standing as it revokes its consent, and a
-  replica not taking them refuses a connection's code or refresh token for good. An app that doesn't take staff
-  connections changes nothing.
+  replica not taking them refuses a connection's code or refresh token for good. A staff member's client connected as a
+  member before the app answers `SignInAs.Staff` is refused at its next code exchange or refresh, its consent revoked: they
+  connect it again, selecting staff words; grant the `[SignedIn(Caller.StaffDelegate)]` record its words in the access
+  policy as staff's are. An app that doesn't take staff connections changes nothing.
+
+## Levee
+- **A staff connection's write holds it:** every write through a client staff connected holds the connection's standing
+  and grant from before its admissions to its commit, its deadline read again as its handler starts: a revocation commits
+  before (`unauthenticated`, nothing written) or after.
 
 ## Levee.Identity.Host
 - **Staff through any MCP client is on:** `t.Staff()` and `.LeveeStaffAccess(...)` compose as written

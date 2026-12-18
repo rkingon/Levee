@@ -647,4 +647,47 @@ public sealed partial class IdentityHostTests
         Assert.Equal(1L, await OwnerScalarAsync(db, $"select count(*) from levee_staff_connection where consent = '{connection.Consent}' and revoked_at is not null"));
         Assert.False(await HeldInCallAsync(app, kim, connection, Ct));
     }
+
+    /// <summary>
+    /// An ordinary write through a connection holds its standing to its commit: a revocation of its consent or grant sent as it
+    /// runs commits after its write, and one committed first refuses it, nothing written.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_ordinary_write_through_a_connection_commits_before_its_revocation_or_is_refused_by_it(bool consent)
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StaffConnectorsHostAsync(db);
+        using var http = Connector(app);
+        var (kim, grant, connection) = await StaffConnectedAsync(app, http, "kim.ops@example.test", "Correct-horse-323");
+        var dispatcher = app.Services.GetRequiredService<Dispatcher>();
+        var note = Guid.NewGuid().ToString("N");
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        OpsChangeHandler.Held[note] = (entered, released.Task);
+
+        // Running first: the revocation waits for its commit.
+        var writing = dispatcher.SendAsync(new OpsChange(note), Connected(kim, connection), Ct);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        Task revoking = consent ? RevokingConsentAsync(app, kim, connection) : dispatcher.SendAsync(new RevokeStaff(grant), PlatformAdmin, Ct);
+        if (consent)
+        {
+            await ConnectionEndWaitedAsync(db.Owner, revoking);
+        }
+        else
+        {
+            await LockWaitedAsync(db.Owner, "levee_staff_revoke", revoking);
+        }
+        var waited = !revoking.IsCompleted;
+        released.SetResult();
+        var written = await writing;
+        await revoking;
+        // Revoked first: the next write is refused.
+        var after = await dispatcher.SendAsync(new OpsChange(Guid.NewGuid().ToString("N")), Connected(kim, connection), Ct);
+
+        Assert.True(waited);
+        Assert.True(written.IsSuccess, written.Error?.Message);
+        Assert.Equal(LeveeErrors.Unauthenticated, after.Error?.Code);
+    }
 }

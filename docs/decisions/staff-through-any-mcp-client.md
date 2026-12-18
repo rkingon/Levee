@@ -40,6 +40,9 @@ the app's `[SignedIn(Caller.StaffDelegate)] (string Subject, string Client, IRea
   row and its grant for share in their own transaction, reading the connection's deadline after their last wait, and every
   revocation Levee makes of the consent ends the row first: a revocation commits before such a write reads it or after
   it, and every wait between them is one Postgres sees ([a destructive call staff approve](../sign-in.md#a-destructive-call-staff-approve)).
+- **Its writes hold it:** every write through a connection holds its standing row and grant from before its admissions to
+  its commit, its deadline read again as its handler starts, so a revocation commits before the write reads them (refused,
+  nothing written) or after it.
 - **Attribution:** the audit names the staff member, as an operator, and the client; a read is observed with the client,
   the operation span's `levee.client`, where the audit keeps writes alone.
 - **Queued work:** none. A staff delegate's enqueue or process start is refused (`staff.connection_queued`), and so is
@@ -65,4 +68,5 @@ members, use the clients they use; the consent page says who runs it hasn't been
 
 **Rolling it out:** every Host that validates, introspects or revokes tokens or consents, and every queue worker, runs
 0.18.1 before any Host takes staff's connections: an earlier Host neither holds a staff delegate's token to its connection
-nor ends a connection's standing as it revokes its consent.
+nor ends a connection's standing as it revokes its consent (0.18.0 refuses a staff delegate's token where it takes no
+staff connections, and revokes a consent's authorization alone).

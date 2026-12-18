@@ -36,10 +36,11 @@ access policy grants the words to them:
 <!-- end-snippet -->
 
 Through a client staff connect ([Staff through any MCP client](sign-in.md#staff-through-any-mcp-client)), the resource
-offers staff these words and every word the app's top role grants: a connection makes a role only holding every word of it.
-`levee.orgs.found` makes the organization's owner, of the top role, so it needs every word the top role grants;
-`levee.invitations.invite` needs every word of the role it invites (a member's words to invite a member, the top role's to
-invite an owner). Without them, each is refused `access.beyond_issuer`:
+offers staff these words (a read-only resource its reads alone): a connection makes a role only holding every word of it.
+So where its connections found organizations it offers every word the top role grants too (`levee.orgs.found` makes the
+organization's owner, of the top role), and where they invite, every word of the roles they invite to
+(`levee.invitations.invite`: a member's words to invite a member, the top role's to invite an owner). Without them, each is
+refused `access.beyond_issuer`:
 
 <!-- snippet: mcp-http-resource -->
 ```csharp

@@ -306,8 +306,8 @@ public sealed partial class IdentityHostTests
         Assert.Equal(LeveeErrors.ReceiptUnavailable, withdrawn.Error?.Code);
         Assert.True(held.IsSuccess, held.Error?.Message);
         Assert.All(standing.Asked, a => Assert.Equal(("sam", consent), a));
-        // Each issue and each redemption through the connection held it.
-        Assert.Equal(4, standing.Asked.Count);
+        // Each write through the connection held it, and each redemption of what it asked.
+        Assert.Equal(7, standing.Asked.Count);
     }
 
     /// <summary>

@@ -551,7 +551,18 @@ public sealed record OpsChange(string Note) : IOperation<Unit>;
 
 internal sealed class OpsChangeHandler : IOperationHandler<OpsChange, Unit>
 {
-    public Task<Result<Unit>> HandleAsync(OpsChange operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+    /// <summary>Notes whose call waits here, its standing held, until the test lets it go: entered, then released.</summary>
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (TaskCompletionSource Entered, Task Released)> Held = new();
+
+    public async Task<Result<Unit>> HandleAsync(OpsChange operation, OperationContext context, CancellationToken ct)
+    {
+        if (Held.TryGetValue(operation.Note, out var gate))
+        {
+            gate.Entered.TrySetResult();
+            await gate.Released;
+        }
+        return Unit.Value;
+    }
 }
 
 /// <summary>What staff undo for good: each call approved by a person before it runs; one that fails leaves its approval for its retry.</summary>

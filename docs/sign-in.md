@@ -2463,10 +2463,10 @@ public static LeveeThirdPartyClients TakeStaffConnections(this LeveeThirdPartyCl
 <!-- end-snippet -->
 
 The resource offers staff its words beside its mark, as the MCP server's mark above does (`.LeveeStaffAccess(...)`): the app's
-own, Levee's administration's ([The platform's administration](admin.md)), and every word the top role grants. A connection
-makes a role only holding every word of it, or it's refused `access.beyond_issuer`: founding an organization makes its owner,
-so it needs every word the top role grants; an invitation needs every word of the role it invites (a member's to invite a
-member, the top role's to invite an owner).
+own and Levee's administration's ([The platform's administration](admin.md)), a read-only one its reads alone. A connection
+makes a role only holding every word of it, or it's refused `access.beyond_issuer`, so a resource whose connections found
+organizations offers every word the top role grants too (founding makes its owner), and one whose connections invite offers
+every word of the roles they invite to (a member's to invite a member, the top role's to invite an owner).
 
 - **The connection begins with a sign-in of its own.** Whatever the client asks (no `prompt=login`, no `max_age`), staff
   are signed in on the provider's pages for that very request, as their account signs in (its second factor included),
@@ -2506,6 +2506,10 @@ member, the top role's to invite an owner).
   passed on unread. No other server is told of it at introspection. The audit names
   the staff member, as an operator, and the client; a read through it is observed with the client too, the operation's
   span's `levee.client` ([telemetry](telemetry.md#operation-spans)).
+- **Its writes hold the connection.** A write through it holds the connection's standing (its row in the app's database,
+  and its grant) from before its admissions to its commit, its deadline read again as its handler starts: a revocation of
+  its consent or grant commits before the write reads them, and it's answered `unauthenticated`, nothing written, or after
+  its write. A read is held to the connection as its token is used.
 - **Its work runs as it's asked.** A staff delegate queues nothing of its own: a job enqueued, or a process started, as
   it is refused (`staff.connection_queued`), and so is the call, its write rolled back whatever its handler makes of the
   refusal, since queued work would run later, in a worker, where neither its consent nor its grant is read. The same write sent from the staff's own session queues as before, and what
