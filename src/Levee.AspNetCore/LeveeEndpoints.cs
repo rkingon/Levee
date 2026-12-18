@@ -113,10 +113,10 @@ public static class LeveeEndpointRouteBuilderExtensions
                 http.RequestServices.GetService<IHostApplicationLifetime>()?.ApplicationStopping ?? CancellationToken.None);
             http.Response.RegisterForDispose(ending);
             http.RequestAborted = ending.Token;
-            (Principal? Caller, Error? Failure) identified;
+            (Principal? Caller, Error? Failure, EvidenceSelection? Selection) identified;
             try
             {
-                identified = await Identify(http);
+                identified = await IdentifySelectedAsync(http, principal);
             }
             catch (OperationCanceledException) when (ending.IsCancellationRequested && !aborted.IsCancellationRequested)
             {
@@ -126,10 +126,14 @@ public static class LeveeEndpointRouteBuilderExtensions
             {
                 return Fail(identified.Failure!, http, options);
             }
-            // What the stream opens with is what it asks again, taken as it opens: a staff delegate's, the credential its record
-            // was made of, without which it doesn't open; anyone else's, what the request's scheme left (a key, a held token).
-            var delegated = caller is IStaffDelegatePrincipal || StaffDelegation.Of(caller) is not null;
-            var held = delegated ? StaffDelegation.RecheckOf(caller) : http.Features.Get<IRecheckedCredential>();
+            // What the stream opens with is what it asks again, taken as it opens: the credential its caller was made of (a key, a
+            // held token), which a delegate's stream, member's or staff's, doesn't open without.
+            var selection = identified.Selection;
+            var credential = selection?.Capture?.Credential;
+            // A Host with none of Levee's schemes: a staff delegate's record carries what it asks again, as its mapping bound it.
+            var staffBound = caller is IStaffDelegatePrincipal || StaffDelegation.Of(caller) is not null;
+            var held = selection is null ? staffBound ? StaffDelegation.RecheckOf(caller) : http.Features.Get<IRecheckedCredential>() : credential?.Recheck;
+            var delegated = selection is null ? staffBound : credential?.Kind is Caller.Delegate or Caller.StaffDelegate || caller is IDelegatePrincipal or IStaffDelegatePrincipal;
             if (delegated && held is null)
             {
                 return Fail(Error.Unauthenticated("The credential the stream would open with can't be asked again."), http, options);
@@ -171,7 +175,7 @@ public static class LeveeEndpointRouteBuilderExtensions
                     {
                         return Error.Unauthenticated("The credential the stream opened with no longer holds.");
                     }
-                    now = await MapAsync(http, principal);
+                    now = await MapAsync(http, selection, principal);
                 }
                 catch (BlankSubjectException e)
                 {
@@ -294,30 +298,51 @@ public static class LeveeEndpointRouteBuilderExtensions
     /// <summary>Who the request runs as: the host's lookup failing (an identity store timing out) is answered as a problem, like every failure.</summary>
     internal static async Task<(Principal? Caller, Error? Failure)> IdentifyAsync(HttpContext http, Func<HttpContext, ValueTask<Principal?>> principal)
     {
+        var (caller, failure, _) = await IdentifySelectedAsync(http, principal);
+        return (caller, failure);
+    }
+
+    /// <summary>
+    /// As <see cref="IdentifyAsync"/>, with the selection the caller was made of, which a stream maps again as it rechecks; none
+    /// on a Host that registered none of Levee's schemes, whose mapping reads the request as it always has.
+    /// </summary>
+    internal static async Task<(Principal? Caller, Error? Failure, EvidenceSelection? Selection)> IdentifySelectedAsync(HttpContext http,
+        Func<HttpContext, ValueTask<Principal?>> principal)
+    {
         try
         {
-            if (await CredentialRefusedAsync(http))
+            if (!CredentialMappings.Observed(http))
             {
-                return (null, Error.Unauthenticated("The credential presented isn't one the platform accepts."));
+                if (await CredentialRefusedAsync(http))
+                {
+                    return (null, Error.Unauthenticated("The credential presented isn't one the platform accepts."), null);
+                }
+                return await principal(http) is { } own ? (own, null, null)
+                    : (null, Error.Unauthenticated(LeveeStaffCredential.Refused(http.User) ?? "Sign in first."), null);
             }
-            return await MapAsync(http, principal) is { } caller ? (caller, null)
-                : (null, Error.Unauthenticated(LeveeStaffCredential.Refused(http.User) ?? "Sign in first."));
+            var selection = await CredentialMappings.SelectAsync(http);
+            if (selection.Stops)
+            {
+                return (null, Error.Unauthenticated(selection.Why!), selection);
+            }
+            return await MapAsync(http, selection, principal) is { } caller ? (caller, null, selection)
+                : (null, Error.Unauthenticated(LeveeStaffCredential.Refused(selection.User()) ?? "Sign in first."), selection);
         }
         catch (BlankSubjectException e)
         {
-            return (null, Refused(http, e));
+            return (null, Refused(http, e), null);
         }
         // A body over its cap, or one the server couldn't read, is the request's fault, not the identity store's: the route answers it.
         catch (Exception e) when (e is not BadHttpRequestException && !http.RequestAborted.IsCancellationRequested)
         {
             RecheckFailed(http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("Levee.AspNetCore"), e, http.Request.Path);
-            return (null, Error.Unavailable(LeveeErrors.CallerUnconfirmed, "The caller couldn't be confirmed: try again."));
+            return (null, Error.Unavailable(LeveeErrors.CallerUnconfirmed, "The caller couldn't be confirmed: try again."), null);
         }
     }
 
-    /// <summary>The app's delegate run on the request, its staff and staff delegates made of what Levee's own authentication validated.</summary>
-    internal static async ValueTask<Principal?> MapAsync(HttpContext http, Func<HttpContext, ValueTask<Principal?>> principal) =>
-        await (await CredentialMappings.DefaultAsync(http)).RunAsync(() => principal(http));
+    /// <summary>The app's delegate run on a view of the request holding <paramref name="selection"/>'s user alone; on the request itself where there's none.</summary>
+    internal static ValueTask<Principal?> MapAsync(HttpContext http, EvidenceSelection? selection, Func<HttpContext, ValueTask<Principal?>> principal) =>
+        selection is null ? principal(http) : selection.Stops ? ValueTask.FromResult<Principal?>(null) : CredentialMappings.MapAsync(http, selection, principal);
 
     /// <summary>
     /// Whether the request presented a credential its default scheme refused (a key revoked or unknown, a token that doesn't

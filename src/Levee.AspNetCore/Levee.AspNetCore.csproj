@@ -17,6 +17,7 @@
     <Compile Include="../Shared/ConsentMapping.cs" Link="Consent/ConsentMapping.cs" />
     <Compile Include="../Shared/MountedAddress.cs" Link="MountedAddress.cs" />
     <Compile Include="../Shared/CredentialMappings.cs" Link="CredentialMappings.cs" />
+    <Compile Include="../Shared/Evidence.cs" Link="Evidence.cs" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Levee.ApiAccess.Host" />

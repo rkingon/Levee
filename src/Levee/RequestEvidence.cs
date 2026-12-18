@@ -1,0 +1,518 @@
+using System.Security.Claims;
+
+namespace Levee;
+
+/// <summary>Which authentication a capture is of, and so which decisions may read it.</summary>
+internal enum EvidenceKind
+{
+    /// <summary>A bearer credential one of Levee's schemes validated: what an entry point maps.</summary>
+    Credential,
+
+    /// <summary>The provider's browser session as a route that names <c>Levee.Identity.Session</c> reads it.</summary>
+    Session,
+
+    /// <summary>The provider's own sign-in cookie, as the browser presented it: what its pages act for.</summary>
+    Browser,
+
+    /// <summary>A sign-in cookie whose sign-in had ended: who it was, for the sign-out that ends in it alone.</summary>
+    EndedBrowser,
+
+    /// <summary>An external provider's answer, kept in Identity's external cookie for the callback that reads it.</summary>
+    External,
+}
+
+/// <summary>
+/// One answer of one of Levee's schemes, taken from its handler before the request's authentication service (and so any
+/// claims transformation or decorator of the app's) saw it: its claims and properties copied together, and the properties
+/// object the answer carries, which is how a result made of it is known. Never handed out: each read is a fresh copy.
+/// </summary>
+internal sealed class EvidenceCapture
+{
+    private readonly ClaimsPrincipal _claims;
+    private readonly Dictionary<string, string?> _items;
+
+    public EvidenceCapture(string scheme, EvidenceKind kind, ClaimsPrincipal claims, IDictionary<string, string?> items, object binding, string? token,
+        ValidatedCredential? credential, object? endpoint)
+    {
+        Scheme = scheme;
+        Kind = kind;
+        _claims = Copy(claims);
+        _items = new(items, StringComparer.Ordinal);
+        Binding = binding;
+        Token = token;
+        Credential = credential;
+        Endpoint = endpoint;
+    }
+
+    public string Scheme { get; }
+
+    public EvidenceKind Kind { get; }
+
+    /// <summary>The properties object of the answer it was taken from: a result carrying this very object is made of it.</summary>
+    public object Binding { get; }
+
+    /// <summary>The bearer token the answer carried, where it's a token's.</summary>
+    public string? Token { get; }
+
+    /// <summary>What a bearer credential was validated as (kind, subject, connection, words, recheck); null for any other kind.</summary>
+    public ValidatedCredential? Credential { get; }
+
+    /// <summary>The endpoint the request was routed to as it was validated: a token is taken for one resource's audience.</summary>
+    public object? Endpoint { get; }
+
+    public ClaimsPrincipal Claims() => Copy(_claims);
+
+    public Dictionary<string, string?> Items() => new(_items, StringComparer.Ordinal);
+
+    public string? Item(string key) => _items.TryGetValue(key, out var value) ? value : null;
+
+    /// <summary>Every identity cloned, each claim with it: nothing of the copy is shared with what it was made from.</summary>
+    public static ClaimsPrincipal Copy(ClaimsPrincipal principal) => new(principal.Identities.Select(i => i.Clone()));
+}
+
+/// <summary>How one call to the request's authentication service answered.</summary>
+internal enum AttemptState
+{
+    NoResult,
+    Succeeded,
+    Failed,
+}
+
+/// <summary>
+/// One call made through the request's authentication service, as Levee's observer of it saw it answered, with every answer
+/// of Levee's schemes and every further call made while it ran (a forwarding scheme's): what proves where its answer came from.
+/// </summary>
+internal sealed class EvidenceAttempt(string? requested, EvidenceAttempt? parent)
+{
+    private readonly Lock _gate = new();
+    private readonly List<EvidenceCapture> _answered = [];
+    private readonly List<string> _failed = [];
+    private readonly List<EvidenceAttempt> _inner = [];
+
+    public string? Requested { get; } = requested;
+
+    public EvidenceAttempt? Parent { get; } = parent;
+
+    public AttemptState State { get; private set; }
+
+    /// <summary>The answer object the service returned: a result that is this very object is this attempt's.</summary>
+    public object? Answer { get; private set; }
+
+    public object? Properties { get; private set; }
+
+    public string? TicketScheme { get; private set; }
+
+    public string? Token { get; private set; }
+
+    public void Answered(AttemptState state, object? answer, object? properties, string? ticketScheme, string? token) =>
+        (State, Answer, Properties, TicketScheme, Token) = (state, answer, properties, ticketScheme, token);
+
+    public void Captured(EvidenceCapture capture)
+    {
+        lock (_gate)
+        {
+            _answered.Add(capture);
+        }
+    }
+
+    public void Failed(string scheme)
+    {
+        lock (_gate)
+        {
+            _failed.Add(scheme);
+        }
+    }
+
+    public void Inner(EvidenceAttempt attempt)
+    {
+        lock (_gate)
+        {
+            _inner.Add(attempt);
+        }
+    }
+
+    /// <summary>Every capture answered within this attempt, its inner calls' included.</summary>
+    public IReadOnlyList<EvidenceCapture> AnsweredWithin()
+    {
+        lock (_gate)
+        {
+            return [.. _answered, .. _inner.SelectMany(i => i.AnsweredWithin())];
+        }
+    }
+
+    /// <summary>Every one of Levee's schemes that failed within this attempt, its inner calls' included.</summary>
+    public IReadOnlyList<string> FailedWithin()
+    {
+        lock (_gate)
+        {
+            return [.. _failed, .. _inner.SelectMany(i => i.FailedWithin())];
+        }
+    }
+}
+
+/// <summary>
+/// One evaluation of an endpoint's policy, as Levee's evaluator saw it: the schemes the policy named, the calls the evaluator
+/// itself made (its participants), whether the evaluator it ran is ASP.NET's own, and the result object it returned.
+/// </summary>
+internal sealed class EvidenceEvaluation(IReadOnlyList<string> schemes, bool known, bool observed, object? endpoint)
+{
+    private readonly Lock _gate = new();
+    private readonly List<EvidenceAttempt> _participants = [];
+
+    public IReadOnlyList<string> Schemes { get; } = schemes;
+
+    /// <summary>Whether the evaluator was ASP.NET's own, which merges every success of the schemes it names.</summary>
+    public bool Known { get; } = known;
+
+    /// <summary>Whether the request's authentication service was Levee's observer as it ran, so its participants are all of its calls.</summary>
+    public bool Observed { get; } = observed;
+
+    public object? Endpoint { get; } = endpoint;
+
+    public object? Returned { get; set; }
+
+    public void Participant(EvidenceAttempt attempt)
+    {
+        lock (_gate)
+        {
+            _participants.Add(attempt);
+        }
+    }
+
+    public IReadOnlyList<EvidenceAttempt> Participants()
+    {
+        lock (_gate)
+        {
+            return [.. _participants];
+        }
+    }
+}
+
+/// <summary>What an entry point maps a request as, decided once for each endpoint it ran.</summary>
+internal enum SelectionOutcome
+{
+    /// <summary>A credential the request presented was refused: 401, never anonymous.</summary>
+    Refused,
+
+    /// <summary>What was selected can't be attributed: no one, answered 401, whatever its claims say.</summary>
+    NoOne,
+
+    /// <summary>One credential of Levee's: the caller is made of it alone.</summary>
+    Proven,
+
+    /// <summary>The app's own authentication: its claims, as the app's mapping reads them, never staff.</summary>
+    App,
+
+    /// <summary>No one signed in: anonymous.</summary>
+    None,
+}
+
+/// <summary>
+/// The selection of one endpoint's invocation: its outcome and the facts it maps, frozen as it's made. Every principal it
+/// hands out is a fresh copy, so nothing read since, and nothing a mapper does, changes what the next reader is given.
+/// </summary>
+internal sealed class EvidenceSelection
+{
+    private readonly ClaimsPrincipal? _app;
+
+    private EvidenceSelection(SelectionOutcome outcome, EvidenceCapture? capture, ClaimsPrincipal? app, string? why) =>
+        (Outcome, Capture, _app, Why) = (outcome, capture, app is null ? null : EvidenceCapture.Copy(app), why);
+
+    public static EvidenceSelection Refused(string why) => new(SelectionOutcome.Refused, null, null, why);
+
+    public static EvidenceSelection NoOne(string why) => new(SelectionOutcome.NoOne, null, null, why);
+
+    public static EvidenceSelection Proven(EvidenceCapture capture) => new(SelectionOutcome.Proven, capture, null, null);
+
+    public static EvidenceSelection App(ClaimsPrincipal user) => new(SelectionOutcome.App, null, user, null);
+
+    public static EvidenceSelection None { get; } = new(SelectionOutcome.None, null, null, null);
+
+    public SelectionOutcome Outcome { get; }
+
+    public EvidenceCapture? Capture { get; }
+
+    /// <summary>Why a refused or unattributed selection maps no one; the 401's text.</summary>
+    public string? Why { get; }
+
+    /// <summary>Whether no mapper runs: the request is answered 401.</summary>
+    public bool Stops => Outcome is SelectionOutcome.Refused or SelectionOutcome.NoOne;
+
+    /// <summary>The user a mapper is handed: the credential's claims, the app's principal, or no one signed in; always a fresh copy.</summary>
+    public ClaimsPrincipal User() => Outcome switch
+    {
+        SelectionOutcome.Proven => Capture!.Claims(),
+        SelectionOutcome.App => EvidenceCapture.Copy(_app!),
+        _ => new ClaimsPrincipal(new ClaimsIdentity()),
+    };
+}
+
+/// <summary>
+/// What Levee's own authentication of one request answered: its schemes' captures and failures, every call made through its
+/// authentication service, its policies' evaluations, and each endpoint's selection, frozen once made. A feature of the request
+/// it was made for and held to it: found on another, or after it ended (a context the server reuses, a copy kept since), it
+/// holds nothing.
+/// </summary>
+internal sealed class RequestEvidence(object owner)
+{
+    private readonly Lock _gate = new();
+    private readonly List<EvidenceCapture> _captures = [];
+    private readonly List<(string Scheme, EvidenceKind Kind)> _failures = [];
+    private readonly List<EvidenceAttempt> _attempts = [];
+    private readonly List<EvidenceEvaluation> _evaluations = [];
+    private readonly Dictionary<object, EvidenceSelection> _selections = [];
+    private readonly HashSet<string> _refusedTokens = new(StringComparer.Ordinal);
+    private readonly Dictionary<object, object> _pending = new(PendingKeys.Instance);
+    private volatile bool _ended;
+
+    /// <summary>Whether it's <paramref name="request"/>'s, still running.</summary>
+    public bool Holds(object request) => !_ended && ReferenceEquals(request, owner);
+
+    /// <summary>Its request answered: nothing here is anyone's any more.</summary>
+    public void End() => _ended = true;
+
+    public bool Ended => _ended;
+
+    public void Captured(EvidenceCapture capture)
+    {
+        lock (_gate)
+        {
+            _captures.Add(capture);
+        }
+    }
+
+    /// <summary>The capture an answer's properties object was taken from, where one was.</summary>
+    public EvidenceCapture? CaptureOf(object? properties)
+    {
+        if (properties is null)
+        {
+            return null;
+        }
+        lock (_gate)
+        {
+            return _captures.LastOrDefault(c => ReferenceEquals(c.Binding, properties));
+        }
+    }
+
+    public IReadOnlyList<EvidenceCapture> Captures()
+    {
+        lock (_gate)
+        {
+            return [.. _captures];
+        }
+    }
+
+    public void Failed(string scheme, EvidenceKind kind)
+    {
+        lock (_gate)
+        {
+            _failures.Add((scheme, kind));
+        }
+    }
+
+    /// <summary>A bearer token one of Levee's schemes refused: no other scheme's answer carrying it is the app's own.</summary>
+    public void RefusedToken(string token)
+    {
+        lock (_gate)
+        {
+            _refusedTokens.Add(token);
+        }
+    }
+
+    public bool Refused(string token)
+    {
+        lock (_gate)
+        {
+            return _refusedTokens.Contains(token);
+        }
+    }
+
+    public IReadOnlyList<(string Scheme, EvidenceKind Kind)> Failures()
+    {
+        lock (_gate)
+        {
+            return [.. _failures];
+        }
+    }
+
+    public void Attempted(EvidenceAttempt attempt)
+    {
+        lock (_gate)
+        {
+            _attempts.Add(attempt);
+        }
+    }
+
+    /// <summary>Every top-level call made through the request's authentication service, in order.</summary>
+    public IReadOnlyList<EvidenceAttempt> Attempts()
+    {
+        lock (_gate)
+        {
+            return [.. _attempts];
+        }
+    }
+
+    public void Evaluated(EvidenceEvaluation evaluation)
+    {
+        lock (_gate)
+        {
+            _evaluations.Add(evaluation);
+        }
+    }
+
+    public IReadOnlyList<EvidenceEvaluation> Evaluations()
+    {
+        lock (_gate)
+        {
+            return [.. _evaluations];
+        }
+    }
+
+    /// <summary>A producer's facts about an answer it's about to give (a token's hold), taken up by its capture.</summary>
+    public void Pend(object key, object facts)
+    {
+        lock (_gate)
+        {
+            _pending[key] = facts;
+        }
+    }
+
+    public T? Pended<T>(object key) where T : class
+    {
+        lock (_gate)
+        {
+            return _pending.TryGetValue(key, out var facts) ? facts as T : null;
+        }
+    }
+
+    /// <summary>
+    /// The selection already made for <paramref name="invocation"/> (compared by value: a record of the objects that identify
+    /// it), or <paramref name="make"/>'s, kept for every later reader of it.
+    /// </summary>
+    public EvidenceSelection Select(object invocation, Func<EvidenceSelection> make)
+    {
+        lock (_gate)
+        {
+            if (!_selections.TryGetValue(invocation, out var selection))
+            {
+                _selections[invocation] = selection = make();
+            }
+            return selection;
+        }
+    }
+
+    /// <summary>The selection made for <paramref name="invocation"/>, where one was.</summary>
+    public EvidenceSelection? Selected(object invocation)
+    {
+        lock (_gate)
+        {
+            return _selections.TryGetValue(invocation, out var selection) ? selection : null;
+        }
+    }
+}
+
+/// <summary>A pending fact's key: a token by its text, anything else (an answer's properties) by its very object.</summary>
+internal sealed class PendingKeys : IEqualityComparer<object>
+{
+    public static PendingKeys Instance { get; } = new();
+
+    public new bool Equals(object? x, object? y) => x is string a && y is string b ? string.Equals(a, b, StringComparison.Ordinal) : ReferenceEquals(x, y);
+
+    public int GetHashCode(object obj) => obj is string text ? StringComparer.Ordinal.GetHashCode(text) : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj);
+}
+
+/// <summary>
+/// The request a projection without HTTP of its own (MCP) is answering, set by Levee's first middleware and ended as that
+/// request is: present but ended, the projection runs in a context some request left behind and maps no one; absent, it was
+/// never an HTTP request's.
+/// </summary>
+internal sealed class RequestHandle(object request)
+{
+    private static readonly AsyncLocal<RequestHandle?> Current = new();
+    private volatile bool _ended;
+
+    public object Request { get; } = request;
+
+    public bool Ended => _ended;
+
+    public static RequestHandle? Of() => Current.Value;
+
+    public static RequestHandle Begin(object request) => Current.Value = new RequestHandle(request);
+
+    public void End()
+    {
+        _ended = true;
+    }
+}
+
+/// <summary>
+/// Where Levee watches authentication, registered once whichever of its packages registers first: the descriptors it put in
+/// the service collection, which the Host's start checks are still the last of their kind, so nothing the app registers since
+/// decides authentication behind Levee's back.
+/// </summary>
+internal sealed class EvidenceRegistration(object services)
+{
+    public object Services { get; } = services;
+
+    public List<object> Observers { get; } = [];
+
+    public List<object> Evaluators { get; } = [];
+}
+
+/// <summary>What Levee's watch over the Host's authentication refuses as the Host starts.</summary>
+internal static class EvidenceChecks
+{
+    public static readonly StartupCheck RegisteredAfter = new("Sign-in",
+        "The Host's {0} is {1}, registered after Levee's, so what decides which credential a request authenticated with is something Levee can't see. "
+        + "Fix: register your own {0} before Levee's schemes are added (before builder.AddLeveeHost(...), AddLeveeDevelopment() or AddLeveeApiKeys()), so Levee's wraps it.");
+}
+
+/// <summary>One of Levee's schemes and what its answers are evidence of: null for one that answers nothing itself (a forwarder).</summary>
+internal sealed record EvidenceScheme(string Scheme, EvidenceKind? Kind);
+
+/// <summary>A sign-in cookie's principal as the browser presented it, kept by its validation's first step for its capture.</summary>
+internal sealed record PresentedSignIn(ClaimsPrincipal Principal);
+
+/// <summary>A sign-in cookie whose sign-in had ended: who it was, kept by its validation for the sign-out that ends in it.</summary>
+internal sealed record EndedSignIn(ClaimsPrincipal Principal, IDictionary<string, string?> Items)
+{
+    public const string Key = "ended";
+}
+
+/// <summary>A handler of one of Levee's schemes, wrapped so its answers are recorded.</summary>
+internal interface ICapturedHandler;
+
+/// <summary>Levee's observer of the request's authentication service, whichever of its packages registered it.</summary>
+internal interface IEvidenceObserver;
+
+/// <summary>
+/// The current call through a request's authentication service, which a scheme's answer given within it belongs to: one holder
+/// for every package that observes or answers, so an answer recorded by one is within a call another observed.
+/// </summary>
+internal static class EvidenceAttempts
+{
+    private static readonly AsyncLocal<EvidenceAttempt?> Running = new();
+
+    public static EvidenceAttempt? Current => Running.Value;
+
+    public static EvidenceAttempt Begin(string? scheme)
+    {
+        var attempt = new EvidenceAttempt(scheme, Running.Value);
+        Running.Value = attempt;
+        return attempt;
+    }
+
+    public static void End(EvidenceAttempt attempt) => Running.Value = attempt.Parent;
+}
+
+/// <summary>The policy evaluation running now, whose evaluator's own calls are its participants.</summary>
+internal static class EvidenceEvaluations
+{
+    private static readonly AsyncLocal<EvidenceEvaluation?> Current = new();
+
+    public static EvidenceEvaluation? Running
+    {
+        get => Current.Value;
+        set => Current.Value = value;
+    }
+}

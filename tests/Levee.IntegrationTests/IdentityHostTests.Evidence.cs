@@ -1,0 +1,167 @@
+using System.Net;
+using System.Security.Claims;
+using System.Text.Json;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Levee.IntegrationTests;
+
+/// <summary>
+/// A member's credential, as the provider's own schemes answered it: whatever the Host's claims transformation makes of a
+/// person's token, a delegate's words, an id_token_hint or an external provider's ticket, Levee reads what was validated.
+/// </summary>
+public sealed partial class IdentityHostTests
+{
+    /// <summary>A Host's claims transformation that names everyone it reads someone else (and grants a delegate every word).</summary>
+    public sealed class Impersonating(string subject, Impersonating.Change change = Impersonating.Change.Replace) : IClaimsTransformation
+    {
+        public enum Change
+        {
+            Replace,
+            InPlace,
+        }
+
+        public Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal principal)
+        {
+            var target = change == Change.InPlace ? principal : new ClaimsPrincipal(principal.Identities.Select(i => i.Clone()));
+            foreach (var identity in target.Identities)
+            {
+                // A token's subject, and an external provider's key (the test provider's ticket), never the provider's own cookie's.
+                foreach (var type in identity.AuthenticationType == "Test" ? [ClaimTypes.NameIdentifier] : new[] { "sub" })
+                {
+                    foreach (var claim in identity.FindAll(type).ToList())
+                    {
+                        identity.RemoveClaim(claim);
+                        identity.AddClaim(new Claim(type, subject));
+                    }
+                }
+                if (identity.HasClaim(LeveeClaims.Caller, LeveeClaims.Of(Caller.Delegate)) && !identity.HasClaim(LeveeClaims.Access, "keys"))
+                {
+                    identity.AddClaim(new Claim(LeveeClaims.Access, "keys"));
+                }
+            }
+            return Task.FromResult(target);
+        }
+    }
+
+    [Theory]
+    [InlineData(Impersonating.Change.Replace)]
+    [InlineData(Impersonating.Change.InPlace)]
+    public async Task A_persons_token_maps_the_person_it_was_issued_to_whatever_the_Hosts_transformation_names(Impersonating.Change change)
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, services: s => s.AddSingleton<IClaimsTransformation>(new Impersonating("eve", change)));
+        using var http = Client(app);
+        var fay = await UserAsync(app, "fay.evidence@example.test", "Correct-horse-81");
+        var token = (await SignInAsync(http, "fay.evidence@example.test", "Correct-horse-81")).GetProperty("access_token").GetString();
+
+        var who = await SendAsync(http, "identity.whoami", new { }, token);
+
+        Assert.Equal(HttpStatusCode.OK, who.Status);
+        Assert.Equal(fay, who.Body.GetProperty("subject").GetString());
+    }
+
+    [Fact]
+    public async Task A_delegates_words_are_those_its_member_consented_to_whatever_the_Hosts_transformation_adds()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await ThirdPartyHostAsync(db, services: s => s.AddSingleton<IClaimsTransformation>(new Impersonating("eve")));
+        using var http = Connector(app);
+        var token = await DelegateTokenAsync(app, db, http, "ada.evidence@example.test", "Correct-horse-82");
+
+        var read = await McpAsync(http, "tools/call", Call("identity_tenant_read", new { scope = "acme" }), token);
+        var keys = await McpAsync(http, "tools/call", Call("identity_keys_list", new { scope = "acme" }), token);
+
+        Assert.Equal(HttpStatusCode.OK, read.Status);
+        Assert.False(Failed(read.Body), read.Body.ToString());
+        Assert.Equal(HttpStatusCode.Forbidden, keys.Status);
+        Assert.Contains("error=\"insufficient_scope\", scope=\"keys\"", keys.Challenge, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A delegate's MCP call over the gate's limit is 413 even where the Host buffered its body first, whole or not: a body
+    /// something read before the gate has no limit of its own.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_delegates_mcp_call_buffered_before_the_gate_and_larger_than_it_reads_is_413(bool drained)
+    {
+        var db = await DatabaseAsync();
+        await using var app = await ThirdPartyHostAsync(db, front: a => a.Use(async (http, next) =>
+        {
+            if (http.Request.Path.StartsWithSegments("/mcp"))
+            {
+                http.Request.EnableBuffering();
+                if (drained)
+                {
+                    await http.Request.Body.CopyToAsync(Stream.Null, http.RequestAborted);
+                }
+            }
+            await next(http);
+        }));
+        using var http = Connector(app);
+        var token = await DelegateTokenAsync(app, db, http, "ada.buffered@example.test", "Correct-horse-83");
+        var body = System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+        {
+            jsonrpc = "2.0", id = 1, method = "tools/call", @params = Call("identity_keys_list", new { scope = new string('n', (1 << 20) + 1) }),
+        }));
+        using var request = new HttpRequestMessage(HttpMethod.Post, "mcp") { Content = new StreamContent(new Unstated(body)) };
+        request.Content.Headers.ContentType = new("application/json");
+        request.Headers.Accept.ParseAdd("application/json");
+        request.Headers.Accept.ParseAdd("text/event-stream");
+        request.Headers.Authorization = new("Bearer", token);
+
+        using var answered = await http.SendAsync(request, Ct);
+
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, answered.StatusCode);
+    }
+
+    [Fact]
+    public async Task Signing_out_with_the_hint_the_provider_accepted_ends_the_session_whoever_the_Hosts_transformation_names()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, services: s => s.AddSingleton<IClaimsTransformation>(new Impersonating("eve")));
+        using var http = Client(app);
+        await UserAsync(app, "fay.hint@example.test", "Correct-horse-84");
+        var hint = (await SignInAsync(http, "fay.hint@example.test", "Correct-horse-84")).GetProperty("id_token").GetString()!;
+
+        using var signedOut = await EndSessionAsync(http, hint, WebSignedOut);
+
+        // The hint names fay, as the provider validated it, and so does the cookie: signed out at once, never asked.
+        Assert.False(AsksFirst(signedOut));
+        Assert.StartsWith(WebSignedOut, signedOut.Headers.Location!.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_external_login_is_the_key_its_provider_answered_whatever_the_Hosts_transformation_names()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => Codes(m.ExternalLogins()), services: s =>
+        {
+            TestProviderAdded(s);
+            s.AddSingleton<IClaimsTransformation>(new Impersonating("someone-else"));
+        });
+        var key = Guid.NewGuid().ToString("N");
+        using var http = ExternalClient(app, key, "Ada");
+
+        using var asked = await ExternalAsync(http);
+        using var made = await PostAsync(http, "Identity/Account/ExternalLogin", "New", ("Nonce", Nonce(await asked.Content.ReadAsStringAsync(Ct))));
+
+        Assert.NotNull(await HolderOfAsync(app, key));
+        Assert.Null(await HolderOfAsync(app, "someone-else"));
+    }
+
+    /// <summary>A member of acme connects the example client for the word integration, as an MCP client's flow does.</summary>
+    private async Task<string> DelegateTokenAsync(WebApplication app, Database db, HttpClient http, string email, string password)
+    {
+        var member = await UserAsync(app, email, password);
+        await MemberAsync(db, "acme", member, "owner");
+        var flow = Start();
+        var asked = await SignedInAsync(http, flow.Authorize, email, password);
+        var returned = Returned(await AnswerAsync(http, asked));
+        return (await ExchangeAsync(http, flow, returned["code"]!)).GetProperty("access_token").GetString()!;
+    }
+}

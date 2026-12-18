@@ -76,9 +76,8 @@ internal sealed record Grant(string Operation);
 /// <summary>A credential the request presented, which its scheme refused or took.</summary>
 internal sealed record PresentedCredential(bool Refused) : IRequestCredential
 {
-    public Task<bool> RefusedAsync() => Task.FromResult(Refused);
-
-    public Task<CredentialMapping> MappingAsync() => Task.FromResult(CredentialMapping.None);
+    public Task<EvidenceSelection?> SelectAsync(IServiceProvider services, bool carriesUser) =>
+        Task.FromResult(Refused ? EvidenceSelection.Refused("The credential presented isn't one the platform accepts.") : null);
 }
 
 /// <summary>tools/list over a real MCP session: what the caller's grants list, and nothing a listing could leak to another.</summary>

@@ -373,7 +373,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         {
             return;
         }
-        var principal = presented.Clone();
+        var principal = EvidenceCapture.Copy(presented);
         var type = signIn.Options.ClaimsIdentity.SecurityStampClaimType;
         foreach (var identity in principal.Identities)
         {
@@ -445,7 +445,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     public static bool IsGuest(AuthenticationProperties properties) => properties.Items.TryGetValue(Method, out var method) && method == GuestMethod;
 
     /// <summary>Whether the cookie's sign-in was proved within <see cref="FreshFor"/>, by a person, not a guest.</summary>
-    public bool Fresh(AuthenticateResult cookie) =>
+    public bool Fresh(AuthenticationProperties cookie) =>
         Proved(cookie) is { At: var at, Method: not GuestMethod } && time.GetUtcNow() - at <= FreshFor;
 
     /// <summary>
@@ -475,8 +475,8 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     public static string Proof(CodeChannel channel, string address) => (channel == CodeChannel.Email ? "email:" : "sms:") + address;
 
     /// <summary>When and how the cookie's sign-in was proved, as its ticket keeps it.</summary>
-    public static (DateTimeOffset At, string Method)? Proved(AuthenticateResult cookie) =>
-        cookie.Properties?.Items is { } items && items.TryGetValue(AuthTime, out var at) && long.TryParse(at, out var seconds)
+    public static (DateTimeOffset At, string Method)? Proved(AuthenticationProperties? cookie) =>
+        cookie?.Items is { } items && items.TryGetValue(AuthTime, out var at) && long.TryParse(at, out var seconds)
             && items.TryGetValue(Method, out var method) && method is not null
             ? (DateTimeOffset.FromUnixTimeSeconds(seconds), method)
             : null;
@@ -484,21 +484,19 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
 
 /// <summary>
 /// The browser's sign-in as its protected cookie presented it: the principal the cookie handler read, kept before Identity's stamp
-/// check or the app's claims transformation can replace it, with that same ticket's properties. Every provider action that
-/// issues authority, answers a consent, or reads or changes an account takes the account from here, never from the request's
-/// user, which the app's transformation may have made anyone's.
+/// check or the app's claims transformation can replace it, and that same ticket's properties, taken together and adopted only
+/// once the cookie's handler answered success for that very ticket. Every provider action that issues authority, answers a
+/// consent, or reads or changes an account takes the account from here, never from the request's user, which the app's
+/// transformation may have made anyone's. Each read is a copy of its own.
 /// </summary>
-internal sealed record PresentedCookie(ClaimsPrincipal Principal, AuthenticationProperties Properties, AuthenticateResult Result)
+internal sealed record PresentedCookie(ClaimsPrincipal Principal, AuthenticationProperties Properties)
 {
-    private static readonly object Key = new();
-
     /// <summary>Kept by the cookie's own validation, first, before anything of Identity's or the app's runs on it.</summary>
-    public static void Keep(HttpContext http, ClaimsPrincipal? principal)
+    public static void Keep(HttpContext http, ClaimsPrincipal? principal, AuthenticationProperties properties)
     {
         if (principal is not null)
         {
-            // Each identity copied too: the app's refreshing hook is handed the request's own, and may change it.
-            http.Items[Key] = new ClaimsPrincipal(principal.Identities.Select(i => i.Clone()));
+            LeveeEvidence.Of(http).Pend(properties, new PresentedSignIn(EvidenceCapture.Copy(principal)));
         }
     }
 
@@ -506,12 +504,13 @@ internal sealed record PresentedCookie(ClaimsPrincipal Principal, Authentication
     public static async Task<PresentedCookie?> ReadAsync(HttpContext http)
     {
         var cookie = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
-        return cookie is { Succeeded: true, Properties: { } properties } && Of(http) is { } presented ? new(presented, properties, cookie) : null;
+        return cookie is { Succeeded: true, Ticket.AuthenticationScheme: var scheme } && scheme == IdentityConstants.ApplicationScheme
+            && LeveeEvidence.Existing(http)?.CaptureOf(cookie.Properties) is { Kind: EvidenceKind.Browser } presented
+            ? new(presented.Claims(), new AuthenticationProperties(presented.Items()))
+            : null;
     }
 
     /// <summary>The account the request's cookie names, as it presented it; null where none is signed in.</summary>
     public static async Task<IdentityUser?> AccountAsync(HttpContext http, UserManager<IdentityUser> users) =>
         await ReadAsync(http) is { } cookie ? await users.GetUserAsync(cookie.Principal) : null;
-
-    private static ClaimsPrincipal? Of(HttpContext http) => http.Items.TryGetValue(Key, out var kept) ? kept as ClaimsPrincipal : null;
 }

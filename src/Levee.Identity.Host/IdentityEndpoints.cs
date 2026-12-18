@@ -121,7 +121,7 @@ public static class IdentityEndpoints
         var wantsGuest = methods.Guest is not null && asked == "1"
             && await applications.FindByClientIdAsync(request.ClientId!, ct) is { } client && await applications.HasClientTypeAsync(client, ClientTypes.Confidential, ct);
         var cookie = await PresentedCookie.ReadAsync(http);
-        var proved = cookie is null ? null : Accounts.Proved(cookie.Result);
+        var proved = Accounts.Proved(cookie?.Properties);
         // The stamp as it is now: a cookie an account change ended (a guest promoted elsewhere, a password reset) is no one's; and a
         // web's server-made guest, which no browser holds here, is no one's either: neither a guest's token nor a person's.
         var user = cookie is null ? null : await signIn.ValidateSecurityStampAsync(cookie.Principal);
@@ -139,7 +139,7 @@ public static class IdentityEndpoints
             var guest = row is { Live: true };
             if (guest && wantsGuest || !guest && recent && await signIn.CanSignInAsync(user))
             {
-                var proof = Proof.Of(cookie!.Result, guest) with { Here = here && !guest };
+                var proof = Proof.Of(cookie!.Properties, guest) with { Here = here && !guest };
                 var decided = await decisions.DecideAsync(proof.Attempt(user.Id, request.ClientId ?? ""), ct);
                 return Refusal(decided) ?? await CallerAsync(users, identity.Value, options, user, decided.Kind!.Value, proof, request.GetScopes(), decided.StaffGrant);
             }
@@ -186,7 +186,7 @@ public static class IdentityEndpoints
             return Refused(Errors.InvalidRequest, $"The request names {string.Join(" or ", ThirdParty.ServerAdded)}, which are the provider's own.");
         }
         var cookie = await PresentedCookie.ReadAsync(http);
-        var proved = cookie is null ? null : Accounts.Proved(cookie.Result);
+        var proved = Accounts.Proved(cookie?.Properties);
         // Signed in on these pages for this very request, as staff connect.
         var session = cookie?.Properties.Items.TryGetValue(Accounts.SignInId, out var id) == true ? id : null;
         var attempt = cookie is not null && signIn.UserManager.GetUserId(cookie.Principal) is { } who && session is { Length: > 0 }
@@ -199,7 +199,7 @@ public static class IdentityEndpoints
         if (recent && cookie is { Principal: var signedIn } && await signIn.ValidateSecurityStampAsync(signedIn) is { } user
             && await guests.FindAsync(user.Id, http.RequestAborted) is not { Live: true } && await signIn.CanSignInAsync(user))
         {
-            var proof = Proof.Of(cookie.Result, guest: false);
+            var proof = Proof.Of(cookie.Properties, guest: false);
             var decided = await decisions.DecideAsync(proof.Attempt(user.Id, request.ClientId!) with { ThirdParty = true, Session = null }, http.RequestAborted);
             if (decided is { Kind: Caller.Staff, StaffGrant: { } grant } && delegates.TakesStaff)
             {
@@ -648,9 +648,9 @@ public static class IdentityEndpoints
             : EndedCookie.Of(http);
         if (signedIn is var (who, session))
         {
-            var hint = (await http.AuthenticateAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme)).Principal;
-            // A hint OpenIddict refused only for its entry (the web revoked the session first) still names its subject, held to its client.
-            var named = hint?.GetClaim(Claims.Subject) is { } subject ? (subject, hint.GetClaim(LeveeClaims.SessionId)) : await EndSessionHint.BoundAsync(http, applications);
+            // The hint as OpenIddict's server accepted it; else one it refused only for its entry (the web revoked the session
+            // first), which still names its subject, held to its client.
+            var named = AcceptedHint.Of(http) ?? await EndSessionHint.BoundAsync(http, applications);
             // A hint naming another sign-in of the same account (an earlier one, ended) signs this one out only once asked.
             var matched = named is var (hinted, hintedSession) && hinted == who && (hintedSession is null || hintedSession == session);
             if (!matched && cookie is not null)
@@ -745,9 +745,9 @@ internal sealed record Proof(string Session, string Method, string? Login, DateT
     public SignInAttempt Attempt(string subject, string client) => new(subject, client, Method, SignInEvidence.Read(Login)) { Session = Session };
 
     /// <summary>The cookie's sign-in, as authorizing or approving a device reads it.</summary>
-    public static Proof Of(AuthenticateResult cookie, bool guest)
+    public static Proof Of(AuthenticationProperties cookie, bool guest)
     {
-        var items = cookie.Properties?.Items;
+        var items = cookie.Items;
         return new(items?.TryGetValue(Accounts.SignInId, out var id) == true && !string.IsNullOrEmpty(id) ? id : Guid.NewGuid().ToString("N"),
             guest ? Accounts.GuestMethod : Accounts.Proved(cookie)?.Method ?? "",
             items?.TryGetValue(SignInEvidence.Login, out var login) == true ? login : null,

@@ -93,7 +93,7 @@ internal sealed class DeviceModel(UserManager<IdentityUser> users, SignInManager
             return Forbid(Answered(false), OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
         }
         // The device is a session of its own, outliving the browser that approved it; how the person proved who they are is this browser's.
-        var proof = Proof.Of(cookie.Result, guest: false) with { Session = Guid.NewGuid().ToString("N") };
+        var proof = Proof.Of(cookie.Properties, guest: false) with { Session = Guid.NewGuid().ToString("N") };
         var decided = await decisions.DecideAsync(proof.Attempt(user.Id, pending.Id), HttpContext.RequestAborted);
         if (decided.Unanswered)
         {

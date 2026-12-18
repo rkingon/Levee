@@ -53,7 +53,7 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
     {
         ReturnUrl = Addresses.Local(HttpContext, ReturnUrl);
         var ct = HttpContext.RequestAborted;
-        if (await signIn.GetExternalLoginInfoAsync() is not { } info)
+        if (await ExternalTickets.InfoAsync(HttpContext, signIn) is not { } info)
         {
             Error = "The sign-in with that provider didn't finish. Try again.";
             return Page();
@@ -280,7 +280,7 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
         var cookie = await PresentedCookie.ReadAsync(HttpContext);
         return PendingLogin.Read(HttpContext) is { Subject: { } subject, SignIn: { } signedIn } pending
             && cookie is not null && await signIn.ValidateSecurityStampAsync(cookie.Principal) is { } user && user.Id == subject
-            && cookie.Properties.Items.TryGetValue(Accounts.SignInId, out var id) && id == signedIn && accounts.Fresh(cookie.Result)
+            && cookie.Properties.Items.TryGetValue(Accounts.SignInId, out var id) && id == signedIn && accounts.Fresh(cookie.Properties)
             ? (pending, user)
             : null;
     }
