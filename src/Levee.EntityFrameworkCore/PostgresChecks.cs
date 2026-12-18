@@ -314,6 +314,14 @@ internal static class PostgresChecks
         + "still read a key through its column's type, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade "
         + "(migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).");
 
+    /// <summary>{0} is Levee's schema; {1} that schema as UpgradeLeveeSchema takes it, none for public.</summary>
+    public static readonly StartupCheck ReadOnceNotInstalled = new(Area,
+        "{0}.levee_policies_read_once() isn't there, which 0.18.0's upgrade of Levee's schema installs, so nothing shows that upgrade ran: "
+        + "where it didn't (a migration recorded without UpgradeLeveeSchema()), Levee's policies may still read its calls again for every row "
+        + "and what 0.18.0 adds may be missing, so the app doesn't start. Fix: as the schema's owner, add a new migration (dotnet ef "
+        + "migrations add LeveeUpgrade) whose Up is migrationBuilder.UpgradeLeveeSchema({1}), then run the Tool as every deploy does. A "
+        + "migration already applied isn't run again, so the call goes in a new one, not in an applied one left empty.");
+
     public static readonly RunTimeCheck OutsideAnOperation = new(Area,
         "The app's DbContext ran a command outside an operation's unit of work ({0}), so it's not authorized, scoped or audited. "
         + "Fix: send an operation through the Dispatcher; a Tool's owner work runs inside LeveeOwner.Run().");

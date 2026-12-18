@@ -39,6 +39,7 @@ public sealed partial class ReleaseUpgradeTests(OwnPostgresFixture postgres) : I
     [InlineData("0.17.0")]
     [InlineData("0.17.1")]
     [InlineData("0.17.2")]
+    [InlineData("0.18.0")]
     public async Task An_installation_of_the_release_before_upgraded_twice_and_granted_is_what_this_release_installs(string release)
     {
         // Composing Levee's invitations and API access, as every release before had them, so their tables and functions are on both
