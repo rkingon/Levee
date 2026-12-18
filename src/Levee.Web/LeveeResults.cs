@@ -79,6 +79,11 @@ public static partial class LeveeResults
         public async Task ExecuteAsync(HttpContext httpContext)
         {
             var response = httpContext.Response;
+            if (ReferenceEquals(httpContext.Items[LeveeSignIn.SendAgainItem], error))
+            {
+                SendAgain(httpContext);
+                return;
+            }
             var problem = ProblemView.From(error, System.Diagnostics.Activity.Current?.TraceId.ToHexString() ?? httpContext.TraceIdentifier);
             response.StatusCode = problem.Status;
             if (error.RetryAfter is { } after)
@@ -110,6 +115,20 @@ public static partial class LeveeResults
             }
             response.ContentType = "application/problem+json";
             await JsonSerializer.SerializeAsync(response.Body, problem, LeveeJson.Options, httpContext.RequestAborted);
+        }
+
+        /// <summary>
+        /// A guest start that just reserved its guest's credential, sent again by the browser itself: a 307, which keeps the post's
+        /// method and body (its antiforgery token, its key), to the address the browser sent it to, marked so it's sent round
+        /// once at most, and nothing else. The address is the query alone, which the browser resolves against the one it posted
+        /// to, under whatever mount it's at.
+        /// </summary>
+        private static void SendAgain(HttpContext http)
+        {
+            var query = LeveeSignIn.SentQuery(http);
+            http.Response.StatusCode = StatusCodes.Status307TemporaryRedirect;
+            http.Response.Headers.Location = $"?{(query.Length > 0 ? query + "&" : "")}{LeveeSignIn.SentAgain}=1";
+            http.Response.Headers.CacheControl = "no-store";
         }
 
         /// <summary>

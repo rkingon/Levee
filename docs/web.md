@@ -1602,8 +1602,8 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
 
 - **A guest is made on the web's server.** The first time a visitor does something that needs a caller (the funnel's first
   answer), the endpoint calls `await HttpContext.SignInAsGuestAsync(ct)`: the web asks the provider for a guest with its own
-  client credentials, no redirect and no page, signs the browser in with its cookie, and this same request's platform calls
-  already carry the guest's token, the page's next post the antiforgery token of who it is now. Browsing makes no guest.
+  client credentials, the browser sent to no page of the provider's, signs the browser in with its cookie, and this same
+  request's platform calls already carry the guest's token, the page's next post the antiforgery token of who it is now. Browsing makes no guest.
   Someone signed in already stays who they are. Too many guests from the visitor's address is `guest.too_many` (429, its
   wait), a refusal `guest.refused`, the provider out of reach `guest.unavailable`: an answer the app shows, never an
   exception. The form that starts it carries a key, fresh as its page renders: `<GuestKey />` inside a plain form, beside
@@ -1615,10 +1615,21 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   cookie begins a new one. The key is the first write's: the endpoint sends it under the same key (`GuestKey.Field`), so
   that write is made once too. A start with no key, one that isn't a form's own, or no antiforgery cookie to tie it to, is
   refused 400 `guest.key_missing`, logged at Error with the fix. A browser holding a session that isn't live (it signed out,
-  its session ended, a sign-in's answer is still on its way) is answered `guest.unavailable` once, with a credential
-  reserved for its guest, one per browser so every form it sends goes on into the same one; the form sent again makes the
-  guest in it, so its first write is under a credential the browser held before it, and no answer lost or late on the way
-  can take it. A person's sign-in begun with no session takes the browser's guest claim before its callback writes, so a
+  its session ended, a sign-in's answer is still on its way) is answered with a credential reserved for its guest, one
+  per browser so every form it sends goes on into the same one, and the form sent again makes the guest in it, so its
+  first write is under a credential the browser held before it, and no answer lost or late on the way can take it. The
+  browser sends it again itself: answered through `LeveeResults.Failure` or a fragment's failure, that answer is a `307`
+  to the address it posted to (`levee_reserved=1` added to its query), which a plain form, `fetch` and htmx follow with the
+  same method and body, its token and key, so one action makes the guest. That try is never sent round again: one that
+  still presents no reservation (a client that kept no reservation's cookie) is answered `guest.unavailable`, as are one
+  sent before a sign-out that retired the reservation it carried, and the first where the app answers the failure itself.
+  Sent again once someone signed in meanwhile (another tab), its form's token names its visitor, never them, and it's
+  refused (`antiforgery.invalid`). A proxy in front of the web passes `levee_reserved` through, as any query. The whole post runs twice, so an endpoint does nothing before the start it wouldn't do
+  again. A fragment's failure keeps the cookies its response already carried, as an endpoint's does, but an antiforgery
+  cookie minted for the form it was rendering, and isn't stored. A sign-out that
+  presents the session but not the reservation (sent before the browser held it), landing between the guest's move into
+  the reservation and its first write there, leaves that guest signed in: the browser's next request is that guest, and
+  signing out again ends it. A person's sign-in begun with no session takes the browser's guest claim before its callback writes, so a
   first guest made meanwhile keeps the browser; one a first form made and never got the answer of is given back as the
   sign-in begins, and carried. A sign-in begun by a link from another site, which never carries the browser's Strict
   antiforgery cookie, takes one step of the web's own first (`/sign-in/continue`, its challenge protected in the
