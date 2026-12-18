@@ -708,6 +708,162 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
         Assert.Equal("ada", await HelloAsync(transient, development: "ada"));
     }
 
+    /// <summary>
+    /// An endpoint whose policy names one of Levee's schemes maps what that scheme's own handler answered: a service of the
+    /// Host's that answers it with another of Levee's schemes' answers, a valid one of the same request's, maps no one.
+    /// </summary>
+    [Fact]
+    public async Task A_policy_naming_one_of_Levees_schemes_answered_by_another_of_them_is_no_one()
+    {
+        var http = await HostAsync(first: s => s.AddAuthentication().Services.AddScoped<IAuthenticationService, Redirecting>(), services: Second.Add,
+            before: app => app.MapPost("/one", (Func<HttpContext, Task<string>>)Mapped)
+                .RequireAuthorization(new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme).RequireAuthenticatedUser().Build()));
+
+        Assert.Equal("ada", await PostAsync(http, "one", development: "ada"));
+        Assert.Equal("no one", await PostAsync(http, "one", development: "ada", own: "redirect"));
+    }
+
+    /// <summary>
+    /// Under a policy evaluator of the app's, an endpoint whose policy names no scheme maps no one where the default authentication
+    /// is Levee's, though the evaluator handed back the default's own result: the start's refusal says so.
+    /// </summary>
+    [Fact]
+    public async Task An_evaluator_of_the_apps_passing_the_default_through_maps_no_one_of_Levees_default()
+    {
+        var http = await HostAsync(first: s => s.AddTransient<IPolicyEvaluator, PassingThrough>(),
+            before: app => app.MapPost("/plain", (Func<HttpContext, Task<string>>)Mapped).RequireAuthorization());
+
+        Assert.Equal("no one", await PostAsync(http, "plain", development: "ada"));
+    }
+
+    /// <summary>
+    /// Where the endpoint's policy authenticated no one and the Host then sets a user one of Levee's schemes answered in its
+    /// place, the request is no one: never the anonymous caller an anonymous-permitted endpoint would otherwise run as.
+    /// </summary>
+    [Fact]
+    public async Task A_Levee_user_set_where_the_endpoints_policy_authenticated_no_one_is_no_one_never_anonymous()
+    {
+        var http = await HostAsync(before: app => app.MapPost("/anyone", async (HttpContext http) =>
+        {
+            if ((await http.AuthenticateAsync(LeveeDevelopmentAuthentication.Scheme)).Principal is { } levee)
+            {
+                http.User = levee;
+            }
+            return await Mapped(http);
+        }).RequireAuthorization(new AuthorizationPolicyBuilder(AppScheme.Name).RequireAssertion(_ => true).Build()));
+
+        Assert.Equal("no one", await PostAsync(http, "anyone", development: "ada"));
+    }
+
+    /// <summary>
+    /// A credential Levee's scheme refused in the endpoint's policy stays refused, whatever policy the Host evaluates for the
+    /// same endpoint afterwards.
+    /// </summary>
+    [Fact]
+    public async Task A_refusal_in_the_endpoints_policy_stands_whatever_a_later_evaluation_for_it_answers()
+    {
+        var anyone = new AuthorizationPolicyBuilder(AppScheme.Name).RequireAssertion(_ => true).Build();
+        var http = await HostAsync(before: app => app.MapPost("/anyone", async (HttpContext http) =>
+        {
+            await http.RequestServices.GetRequiredService<IPolicyEvaluator>().AuthenticateAsync(anyone, http);
+            return await Mapped(http);
+        }).RequireAuthorization(new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme).RequireAssertion(_ => true).Build()));
+        using var request = new HttpRequestMessage(HttpMethod.Post, "anyone");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "levee-dev.not-a-token");
+
+        using var response = await http.SendAsync(request, Ct);
+
+        Assert.Equal("no one", (await response.Content.ReadAsStringAsync(Ct)).Trim('"'));
+    }
+
+    /// <summary>A mapping reads the credential's properties as its scheme answered them, as it did before Levee selected for it.</summary>
+    [Fact]
+    public async Task A_mapping_reads_its_credentials_properties_as_its_scheme_answered_them()
+    {
+        var http = await HostAsync(services: Second.Add, before: app => app.MapPost("/second", async (HttpContext http) =>
+        {
+            var selection = await CredentialMappings.SelectAsync(http);
+            return selection.Stops ? "no one" : await CredentialMappings.MapAsync(http, selection, view => ValueTask.FromResult<Principal?>(
+                view.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult?.Properties?.Items.TryGetValue("locale", out var locale) == true && locale == "fr"
+                    ? new Member(view.User.FindFirstValue(LeveeClaims.Subject)!, null) : null)) is { } made ? made.Subject : "no one";
+        }).RequireAuthorization(new AuthorizationPolicyBuilder(Second.Name).RequireAuthenticatedUser().Build()));
+        using var request = new HttpRequestMessage(HttpMethod.Post, "second");
+        request.Headers.Add(Second.Name, "1");
+
+        using var response = await http.SendAsync(request, Ct);
+
+        Assert.Equal("mallory", (await response.Content.ReadAsStringAsync(Ct)).Trim('"'));
+    }
+
+    [Fact]
+    public void A_record_naming_a_sign_in_its_credential_names_none_of_or_another_is_beyond_it()
+    {
+        static EvidenceCapture Of(string? session)
+        {
+            var claims = new ClaimsPrincipal(new ClaimsIdentity([new Claim(LeveeClaims.Subject, "ada"), new Claim(LeveeClaims.Caller, LeveeClaims.Of(Levee.Caller.Person)),
+                .. session is null ? Array.Empty<Claim>() : [new Claim(LeveeClaims.SessionId, session)]], "Test"));
+            return new EvidenceCapture(new object(), "Test", EvidenceKind.Session, claims, new Dictionary<string, string?>(), new AuthenticationProperties(), null,
+                ValidatedCredential.Of("Test", claims), null);
+        }
+
+        Assert.True(CredentialCeiling.Holds(new SignedInto("ada", null), Of(null)));
+        Assert.False(CredentialCeiling.Holds(new SignedInto("ada", "fallback"), Of(null)));
+        Assert.True(CredentialCeiling.Holds(new SignedInto("ada", "s1"), Of("s1")));
+        Assert.False(CredentialCeiling.Holds(new SignedInto("ada", "s2"), Of("s1")));
+    }
+
+    /// <summary>A person's record taking the sign-in it was made of.</summary>
+    private sealed record SignedInto(string Subject, string? SessionId) : Principal(Subject);
+
+    /// <summary>
+    /// The Host's authentication service, registered before Levee's: asked for Development's scheme where the app's header says
+    /// so, it answers with <see cref="Second"/>'s instead.
+    /// </summary>
+    private sealed class Redirecting : IAuthenticationService
+    {
+        private static AuthenticationService Of(HttpContext context) => ActivatorUtilities.CreateInstance<AuthenticationService>(context.RequestServices);
+
+        public Task<AuthenticateResult> AuthenticateAsync(HttpContext context, string? scheme) =>
+            Of(context).AuthenticateAsync(context, scheme == LeveeDevelopmentAuthentication.Scheme && context.Request.Headers[AppScheme.Header] == "redirect" ? Second.Name : scheme);
+
+        public Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) => Of(context).ChallengeAsync(context, scheme, properties);
+
+        public Task ForbidAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) => Of(context).ForbidAsync(context, scheme, properties);
+
+        public Task SignInAsync(HttpContext context, string? scheme, ClaimsPrincipal principal, AuthenticationProperties? properties) =>
+            Of(context).SignInAsync(context, scheme, principal, properties);
+
+        public Task SignOutAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) => Of(context).SignOutAsync(context, scheme, properties);
+    }
+
+    /// <summary>A policy evaluator of the app's around ASP.NET Core's, changing nothing.</summary>
+    private sealed class PassingThrough(IServiceProvider services) : IPolicyEvaluator
+    {
+        private readonly PolicyEvaluator _inner = ActivatorUtilities.CreateInstance<PolicyEvaluator>(services);
+
+        public Task<AuthenticateResult> AuthenticateAsync(AuthorizationPolicy policy, HttpContext context) => _inner.AuthenticateAsync(policy, context);
+
+        public Task<PolicyAuthorizationResult> AuthorizeAsync(AuthorizationPolicy policy, AuthenticateResult authenticationResult, HttpContext context, object? resource) =>
+            _inner.AuthorizeAsync(policy, authenticationResult, context, resource);
+    }
+
+    /// <summary>Another scheme of Levee's: mallory's person credential, its properties naming a locale, whenever it's asked.</summary>
+    private sealed class Second(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
+        : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        public const string Name = "LeveeSecond";
+
+        public static void Add(IServiceCollection services)
+        {
+            services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, Second>(Name, null);
+            LeveeEvidence.Produce(services, Name, EvidenceKind.Credential);
+        }
+
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync() => Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(
+            new ClaimsPrincipal(new ClaimsIdentity([new Claim(LeveeClaims.Subject, "mallory"), new Claim(LeveeClaims.Caller, LeveeClaims.Of(Levee.Caller.Person))], Name)),
+            new AuthenticationProperties(new Dictionary<string, string?> { ["locale"] = "fr" }), Name)));
+    }
+
     /// <summary>An authentication service of the app's own, made once: ASP.NET Core's asked anew on each request's services.</summary>
     private sealed class PerRequest : IAuthenticationService
     {

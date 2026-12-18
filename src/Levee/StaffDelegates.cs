@@ -253,7 +253,8 @@ internal static class CredentialCeiling
             && (kind != Caller.Client || made is not IHeldPrincipal held || Same(held.Holder, claims, LeveeClaims.Holder))
             && (kind != Caller.Client || made is IHeldPrincipal || !claims.HasClaim(c => c.Type == LeveeClaims.Holder))
             && (!limits.Words || ((IAccessLimitedPrincipal)made).Access is { Count: > 0 } words && words.All(granted.Contains))
-            && (type.GetProperty("SessionId") is not { } session || session.PropertyType != typeof(string) || credential.Session is null
+            // A sign-in the credential names none of is no record's either: a mapping supplies no session of its own.
+            && (type.GetProperty("SessionId") is not { } session || session.PropertyType != typeof(string)
                 || string.Equals((string?)session.GetValue(made), credential.Session, StringComparison.Ordinal));
     }
 

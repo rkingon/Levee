@@ -118,6 +118,7 @@ Levee.EndpointGuard
 Levee.EvidenceAttempt
 Levee.EvidenceAttempt.Answer
 Levee.EvidenceAttempt.Answered(Levee.AttemptState, object, object, string, string)
+Levee.EvidenceAttempt.AnsweredByItsScheme(System.Func<string, bool>)
 Levee.EvidenceAttempt.AnsweredWithin()
 Levee.EvidenceAttempt.Captured(Levee.EvidenceCapture)
 Levee.EvidenceAttempt.Default
@@ -128,6 +129,7 @@ Levee.EvidenceAttempt.Inner(Levee.EvidenceAttempt)
 Levee.EvidenceAttempt.Owner
 Levee.EvidenceAttempt.Parent
 Levee.EvidenceAttempt.Requested
+Levee.EvidenceAttempt.Resolved
 Levee.EvidenceAttempt.State
 Levee.EvidenceAttempt.TicketScheme
 Levee.EvidenceAttempt.Token
@@ -154,6 +156,7 @@ Levee.EvidenceChecks
 Levee.EvidenceChecks.Above(System.Collections.Generic.IReadOnlyCollection<Levee.EvidenceComposed>)
 Levee.EvidenceChecks.AuthenticationRegisteredAfter
 Levee.EvidenceChecks.EvaluatorRegisteredAfter
+Levee.EvidenceChecks.FormsRegisteredAfter
 Levee.EvidenceComposed
 Levee.EvidenceComposed.Identity
 Levee.EvidenceEvaluation
@@ -185,6 +188,7 @@ Levee.EvidenceRegistration
 Levee.EvidenceRegistration.Composed
 Levee.EvidenceRegistration.Evaluators
 Levee.EvidenceRegistration.EvidenceRegistration(object)
+Levee.EvidenceRegistration.Forms
 Levee.EvidenceRegistration.Made
 Levee.EvidenceRegistration.Observers
 Levee.EvidenceRegistration.Services
@@ -291,6 +295,7 @@ Levee.RequestEvidence.Evaluated(Levee.EvidenceEvaluation)
 Levee.RequestEvidence.Evaluations()
 Levee.RequestEvidence.Failed(string, Levee.EvidenceKind)
 Levee.RequestEvidence.Holds(object)
+Levee.RequestEvidence.NamedSession()
 Levee.RequestEvidence.Pend(object, object)
 Levee.RequestEvidence.Pended<T>(object)
 Levee.RequestEvidence.RequestEvidence(object)
@@ -323,7 +328,9 @@ Levee.SealedSlot.Schema
 Levee.SealedSlot.Table
 Levee.SelectionOutcome
 Levee.SelectionOutcome.App
+Levee.SelectionOutcome.None
 Levee.SelectionOutcome.Proven
+Levee.SelectionOutcome.operator ==(Levee.SelectionOutcome, Levee.SelectionOutcome)
 Levee.SentOnceState
 Levee.SentOnceState.Absent
 Levee.SentOnceState.Burned

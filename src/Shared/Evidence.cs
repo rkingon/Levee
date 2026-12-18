@@ -188,15 +188,16 @@ internal sealed class EvidenceObserver(IAuthenticationService inner, bool outerm
             return await inner.AuthenticateAsync(context, scheme);
         }
         var (attempt, running) = EvidenceAttempts.Begin(scheme, context);
+        // Which scheme is the default is read as the call runs: a provider answering by the request can name another later.
+        var byDefault = scheme is null || attempt.Parent is null ? await DefaultSchemeAsync(context) : null;
+        attempt.Resolved = scheme ?? byDefault;
         if (attempt.Parent is { } parent)
         {
             parent.Inner(attempt);
         }
         else
         {
-            // Which scheme is the default is read as the call runs: a provider answering by the request can name another later.
-            attempt.Default = scheme is null
-                || context.RequestServices.GetService<IAuthenticationSchemeProvider>() is { } schemes && (await schemes.GetDefaultAuthenticateSchemeAsync())?.Name == scheme;
+            attempt.Default = scheme is null || byDefault == scheme;
             attempt.Execution = LeveeEvidence.Execution(context);
             LeveeEvidence.Of(context).Attempted(attempt);
             ObservedEvaluator.Participant(context, attempt);
@@ -213,6 +214,9 @@ internal sealed class EvidenceObserver(IAuthenticationService inner, bool outerm
             EvidenceAttempts.End(running);
         }
     }
+
+    private static async Task<string?> DefaultSchemeAsync(HttpContext context) =>
+        context.RequestServices.GetService<IAuthenticationSchemeProvider>() is { } schemes ? (await schemes.GetDefaultAuthenticateSchemeAsync())?.Name : null;
 
     public Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) => inner.ChallengeAsync(context, scheme, properties);
 
@@ -519,7 +523,8 @@ internal sealed class CapturedSignInHandler<THandler>(IServiceProvider services)
 
 /// <summary>
 /// The Host refuses to start where an authentication service or a policy evaluator was registered after Levee's: what decides a
-/// request's authentication would then be something Levee can't see.
+/// request's authentication would then be something Levee can't see. Where Identity composed, so too an antiforgery data
+/// provider, which would replace the provider's form binding.
 /// </summary>
 internal sealed class EvidenceAtStart(EvidenceRegistration registration) : IHostedService
 {
@@ -532,6 +537,10 @@ internal sealed class EvidenceAtStart(EvidenceRegistration registration) : IHost
         if (After(typeof(IPolicyEvaluator), registration.Evaluators) is { } evaluator)
         {
             throw new InvalidOperationException(EvidenceChecks.EvaluatorRegisteredAfter.Format(evaluator, EvidenceChecks.Above(registration.Composed)));
+        }
+        if (registration.Forms.Count > 0 && After(typeof(Microsoft.AspNetCore.Antiforgery.IAntiforgeryAdditionalDataProvider), registration.Forms) is { } forms)
+        {
+            throw new InvalidOperationException(EvidenceChecks.FormsRegisteredAfter.Format(forms, EvidenceChecks.Above([EvidenceComposed.Identity])));
         }
         return Task.CompletedTask;
 

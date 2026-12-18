@@ -105,6 +105,9 @@ internal sealed class EvidenceAttempt(string? requested, EvidenceAttempt? parent
 
     public string? Requested { get; } = requested;
 
+    /// <summary>The scheme the call asked for, the request's default as it ran where it named none.</summary>
+    public string? Resolved { get; set; }
+
     public EvidenceAttempt? Parent { get; } = parent;
 
     /// <summary>The request the call authenticated: what it answered is that request's alone, whichever call it ran within.</summary>
@@ -163,6 +166,20 @@ internal sealed class EvidenceAttempt(string? requested, EvidenceAttempt? parent
         lock (_gate)
         {
             return [.. _answered, .. _inner.SelectMany(i => i.AnsweredWithin())];
+        }
+    }
+
+    /// <summary>
+    /// Every capture its scheme's own handler answered: the one it asked for, or the one a forwarding scheme it asked for
+    /// called on. A handler of Levee's forwards nowhere, so a capture of another scheme made within a call for one of them is
+    /// no answer of the scheme asked for, whatever ran it (a service of the Host's that answers one scheme with another's).
+    /// </summary>
+    public IReadOnlyList<EvidenceCapture> AnsweredByItsScheme(Func<string?, bool> produces)
+    {
+        lock (_gate)
+        {
+            return [.. _answered.Where(c => string.Equals(c.Scheme, Resolved, StringComparison.Ordinal)),
+                .. produces(Resolved) ? [] : _inner.SelectMany(i => i.AnsweredByItsScheme(produces))];
         }
     }
 
@@ -425,6 +442,16 @@ internal sealed class RequestEvidence(object owner)
         }
     }
 
+    /// <summary>The provider's browser session a route naming its scheme selected for this request, where one of Levee's answered it.</summary>
+    public EvidenceCapture? NamedSession()
+    {
+        lock (_gate)
+        {
+            return _selections.Where(s => s.Key is EvidenceNamed).Select(s => s.Value)
+                .LastOrDefault(s => s is { Outcome: SelectionOutcome.Proven, Capture.Kind: EvidenceKind.Session })?.Capture;
+        }
+    }
+
     public EvidenceSelection? Selected(object invocation)
     {
         lock (_gate)
@@ -479,6 +506,9 @@ internal sealed class EvidenceRegistration(object services)
 
     public List<object> Evaluators { get; } = [];
 
+    /// <summary>The provider's form binding, where Identity's composed: an antiforgery data provider registered after it replaces it.</summary>
+    public List<object> Forms { get; } = [];
+
     /// <summary>What of Levee's the Host composed that observes its authentication, in order, as a start's refusal names it.</summary>
     public List<EvidenceComposed> Composed { get; } = [];
 
@@ -500,6 +530,12 @@ internal static class EvidenceChecks
         + "Registered where the Host composes, above {1}, Levee's wraps it and the Host starts "
         + "(builder.Services.AddTransient<IPolicyEvaluator, YourPolicyEvaluator>()), but a request one of Levee's schemes answers then maps no one "
         + "where it evaluates the endpoint's policy: which scheme answered is read of ASP.NET Core's own evaluator alone.");
+
+    public static readonly StartupCheck FormsRegisteredAfter = new("Sign-in",
+        "The Host's IAntiforgeryAdditionalDataProvider is {0}, registered after Levee's, so the provider's forms (its pages', its consent answers' and "
+        + "a consent's read by Levee.Identity.Session) are no longer bound to the sign-in they were rendered for: one rendered before the browser signed in "
+        + "again would still be accepted. Fix: register yours where the Host composes, above {1}, so Levee keeps your data beside its own: "
+        + "builder.Services.AddSingleton<IAntiforgeryAdditionalDataProvider, YourAdditionalDataProvider>().");
 
     /// <summary>As the Host writes it: Identity and API keys are parts of one AddLeveeHost call.</summary>
     public static string Above(IReadOnlyCollection<EvidenceComposed> composed)

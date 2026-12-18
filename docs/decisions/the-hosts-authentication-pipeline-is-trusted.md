@@ -13,13 +13,15 @@ the results it copies, builds or puts in the request's place are still the app's
 
 **Defended**, whatever that pipeline does:
 
-- **The caller an entry point maps** (`/ops`, `MapLeveeApi`, a stream, MCP and its resource gate, a Host's consent) is
-  the credential its endpoint's own authentication evaluated, the default authentication or ASP.NET Core's evaluation
-  of the endpoint's policy, as Levee's scheme answered it for that request, its mapping held to that credential's subject
-  and limits. Mapped as no one (refused, never the anonymous caller): another scheme's answer, or a user one of Levee's
+- **The caller an entry point maps** (`/ops`, `MapLeveeApi`, a stream, MCP and its resource gate) is the credential its
+  endpoint's own authentication evaluated, the default authentication or ASP.NET Core's evaluation of the endpoint's
+  policy, as Levee's scheme answered it for that request, its mapping held to that credential's subject and limits. Mapped as no one (refused, never the anonymous caller): another scheme's answer, or a user one of Levee's
   schemes answered, put in the place of what the endpoint evaluated; a result copied, renamed or built from Levee's; a
   policy merging Levee's credential with another success, or evaluated by an evaluator other than ASP.NET Core's; and
   another request's credential, where the Host's authentication service answers one request with another in flight's.
+  A Levee scheme's answer is its own handler's: one of Levee's schemes answered with another's maps no one. A Host's
+  consent reads the session the one scheme its route names answered, whatever a policy merges beside it, its form bound to
+  that sign-in.
 - **A delegate's words** are those it was validated with; a code or refresh token is redeemed for the words its stored
   consent keeps at most.
 - **The provider's own actions** (authorizing a client, approving a device, a consent, Connected apps, account changes,
@@ -28,8 +30,8 @@ the results it copies, builds or puts in the request's place are still the app's
   forms are bound to that sign-in. An external callback reads the provider's ticket the same way, and a sign-out the
   `id_token_hint` as the provider accepted it.
 - **Staff:** claims alone never make staff, nor a staff delegate.
-- **What Levee can't see:** an authentication service or policy evaluator registered after Levee's refuses the Host's
-  start.
+- **What Levee can't see:** an authentication service, policy evaluator or antiforgery data provider registered after
+  Levee's refuses the Host's start.
 
 **Assumed**, and the app's to hold:
 

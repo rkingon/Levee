@@ -289,6 +289,27 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task A_consent_form_rendered_before_the_same_person_signed_in_again_is_refused_as_expired()
+    {
+        await using var host = await ConsentHostAsync();
+        var email = Address();
+        await UserAsync(host.App, email, ConsentPassword);
+        var browser = Client(host.App);
+        await PasswordSignInAsync(browser, email);
+        var link = Guid.CreateVersion7();
+        var (action, before) = await ConsentFormAsync(browser, host, link);
+        await PasswordSignInAsync(browser, email);
+
+        using var stale = await PostConsentAsync(browser, action, before);
+        Assert.Equal(HttpStatusCode.BadRequest, stale.StatusCode);
+        Assert.Equal(0, await host.AttemptsAsync());
+
+        var (_, fresh) = await ConsentFormAsync(browser, host, link);
+        using var begun = await PostConsentAsync(browser, action, fresh);
+        Assert.Equal(HttpStatusCode.Redirect, begun.StatusCode);
+    }
+
+    [Fact]
     public async Task A_Hosts_consent_refused_to_a_browser_is_the_apps_page_beneath_the_mount()
     {
         await using var host = await ConsentHostAsync(page: true);

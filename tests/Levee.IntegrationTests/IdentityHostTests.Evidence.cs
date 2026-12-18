@@ -251,6 +251,19 @@ public sealed partial class IdentityHostTests
         Assert.Equal(1, TaggedForms.Disposed);
     }
 
+    [Fact]
+    public async Task An_antiforgery_data_provider_registered_after_Levees_refuses_the_Hosts_start()
+    {
+        var db = await DatabaseAsync();
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db,
+            services: s => s.AddSingleton<Microsoft.AspNetCore.Antiforgery.IAntiforgeryAdditionalDataProvider, TaggedForms>()));
+
+        Assert.StartsWith("The Host's IAntiforgeryAdditionalDataProvider is TaggedForms, registered after Levee's", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: register yours where the Host composes, above builder.AddLeveeHost(host => host.Identity(...)), so Levee keeps your data beside its own",
+            refused.Message, StringComparison.Ordinal);
+    }
+
     /// <summary>An app's own antiforgery data, registered by type before the provider's: the container makes and disposes it.</summary>
     private sealed class TaggedForms : Microsoft.AspNetCore.Antiforgery.IAntiforgeryAdditionalDataProvider, IDisposable
     {
