@@ -70,14 +70,23 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
     }
 
     /// <summary>
-    /// A consent's answer whose form doesn't verify. Its token is bound to the request's user as the page was shown; where that
-    /// user isn't the account the cookie presents, the Host's pipeline put another in its place (a default scheme of its own, a
-    /// middleware setting it), which no person can fix by trying again.
+    /// A consent's answer whose form doesn't verify. Its token is bound to the browser's sign-in as the page was shown; one this
+    /// account still has waiting (another tab signed in again since) is its page again, its token fresh, nothing answered, as
+    /// every provider page's form is (<see cref="ExpiredForms"/>). Where the request's user isn't the account the cookie
+    /// presents, the Host's pipeline put another in its place (a default scheme of its own, a middleware setting it), which no
+    /// person can fix by trying again.
     /// </summary>
-    private IResult Unverified(HttpContext http, string subject) =>
-        users.GetUserId(http.User) == subject
-            ? IdentityEndpoints.Refused(Errors.AccessDenied, "That consent isn't one waiting for your answer.")
-            : IdentityEndpoints.Refused(Errors.AccessDenied, UserReplaced);
+    private async Task<IResult> UnverifiedAsync(HttpContext http, string subject, string clientId, IReadOnlyDictionary<string, string> original, CancellationToken ct)
+    {
+        if (users.GetUserId(http.User) != subject)
+        {
+            return IdentityEndpoints.Refused(Errors.AccessDenied, UserReplaced);
+        }
+        return Guid.TryParse((string?)http.Request.Form[ThirdParty.ConsentField], out var id)
+            && await store.AskedAsync(id, subject, ct) is { } asked && asked.ClientId == clientId && Same(asked.Request, original)
+            ? ExpiredForms.Again(http.Request.PathBase + SignInPages.Of(http).Consent + QueryString.Create("id", id.ToString()).Add(ExpiredForms.Marker, "1"))
+            : IdentityEndpoints.Refused(Errors.AccessDenied, "That consent isn't one waiting for your answer.");
+    }
 
     internal const string UserReplaced = "That consent's answer can't be verified: this request's user (http.User) isn't the account its sign-in "
         + "cookie presented, and the consent's form is bound to the user its page was shown to. Fix: leave the provider's paths to Levee's "
@@ -89,7 +98,7 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
     {
         if (!await antiforgery.IsRequestValidAsync(http))
         {
-            return Unverified(http, subject);
+            return await UnverifiedAsync(http, subject, clientId, original, ct);
         }
         if (!Guid.TryParse(answered, out var id)
             || await store.AnswerAsync(id, subject, ct) is not { } consent

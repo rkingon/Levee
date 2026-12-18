@@ -122,116 +122,6 @@ An upgrade is a release like any other, its Tool first. Each step, in order:
 6. **Then the Hosts**, as [the release](#the-release) rolls them, or, where the release's section below says so, started once
    the Tool is done, the old release stopped before it ran.
 
-### From 0.11.0 to 0.12
-
-0.12.0 upgrades Levee's schema, and a 0.12 Host doesn't start on one that isn't, naming the fix. Its migration is one,
-whose model change may be none (`dotnet ef migrations add Levee012`): Levee's schema upgraded, then the aggregates held
-again: an app mapping an `OAuthGrant` needs it before its Host starts, and any other app may run it too:
-
-<!-- snippet: hold-aggregates -->
-```csharp
-// From the context's model: each root's table and each child table get Levee's triggers. Called again in the migration
-// that adds an aggregate, a child table or renames one of their columns, since the Host doesn't start until it is.
-migrationBuilder.UpgradeLeveeSchema();
-migrationBuilder.HoldAggregates<AppDbContext>();
-```
-<!-- end-snippet -->
-
-The Tool runs it as the owner, then the grants and sign-in's store (`identity.levee_ended_sessions`), before a Host
-starts on 0.12.
-
-### From 0.12.0 to 0.12.1
-
-0.12.1 changes no table: no migration of its own. Move the tool and the packages, run the Tool as every deploy does,
-then roll the Hosts; a 0.12.0 Host runs beside them.
-
-### From 0.12.1 to 0.12.2
-
-No migration of its own: the Tool's grants, run as every deploy does, keep Levee's scope functions from PUBLIC, and so
-does `UpgradeLeveeSchema()` wherever a migration runs it. The runtime role holds its own grant of them, so a 0.12.1
-Host runs beside the new ones. A login of the database's own that read an isolated table is refused once the grants run
-([why](decisions/a-login-not-levees-reads-no-isolated-row.md)).
-
-### From 0.14 to 0.15
-
-0.15.0 upgrades Levee's schema, and a 0.15 Host doesn't start on one that isn't, naming the fix. Its build first: each
-isolation installer in the app's migrations (`EnableScopeIsolation`, `EnableScopePartitionIsolation`,
-`EnableScopePartitionReadOnly`, `EnableScopeParentIsolation`) drops its column type (`"uuid"`), and a child whose scope
-column is under a nondeterministic collation moves to a deterministic one. Its migration is one, whose model change may be
-none (`dotnet ef migrations add Levee015`): `migrationBuilder.UpgradeLeveeSchema()`, which moves each policy an earlier
-installer wrote on the app's tables to the key compared exactly ([Postgres](postgres.md#setup-as-the-owner)). A policy
-under Levee's name written by hand, or changed since, is named at start, and the installer again in a migration takes its
-place; one keyed by a column of no key's type (a `numeric`) is named with the migration that moves the column first:
-Levee's policy dropped if it's there, the column moved to `bigint` where every owner is a whole number in its range (else
-`text`, one spelling per owner), then the installer; for a parent's rows, its mapping's column and every table that reads
-it move before any installer runs, and `EnableScopeParents` follows once. That installer, and a mapping's, come out of the migration that made the column (LEVEE189 names the call), so a
-new database replaying every migration (a pipeline test's, a new developer's) installs nothing on the old type before
-the later one moves it; the upgraded database ran them long ago and is unchanged by the edit. A key
-is compared as its column spells it, so a Guid sent upper case or in braces, or an integer as `01`, reaches none of its
-rows: `Guid.ToString()`, an integer's digits, text as stored.
-
-This release doesn't roll beside the one before it. A 0.14 process proves a table's isolation again as it works (a sealed
-row handed to a step, an inbound root, an OAuth grant), and its proof refuses the policy the upgrade writes, so it fails
-from the moment the Tool commits. In order:
-
-1. **Drain and stop every 0.14 process** on the database: each Host and each queue worker, its in-flight work finished
-   (the orchestrator scaled to zero, or the old deployment deleted). A guest's merge 0.14 decided and didn't finish is
-   finished there first, since 0.15 moves a guest's work only at the end of its web's sign-in and finishes nothing 0.14
-   decided (`select subject, member, decided_at from identity.levee_guests where member is not null and promoted_at is null
-   and deleted_at is null` returns none). Its sweep finishes each within the dispatcher's key lifetime; one it logged at
-   Error as too old to send is an operator's to settle under 0.14. The Tool checks it before anything is migrated, its
-   first step, so a refusal leaves every schema as 0.14 has it and 0.14 can be started again to finish them; sign-in's
-   migration refuses the same, naming each guest:
-
-<!-- snippet: tool-check-upgrade -->
-```csharp
-// Before anything is migrated: an upgrade this Levee release can't finish is refused while every schema is still the
-// running release's, so that release can go on running.
-await LeveeIdentitySetup.CheckUpgradeAsync(owner, ct);
-```
-<!-- end-snippet -->
-
-2. **The Tool, as the owner:** the migrations, `UpgradeLeveeSchema()` among them and, after it, the app's credential
-   leads, then the grants (and sign-in's store), as [Upgrading](#upgrading) runs it. If it fails past a commit, the 0.14
-   processes stay stopped: fix and run it again. 0.14 issued registered clients under `lvs_` and API keys under `lvk_`,
-   which the upgrade lists nowhere: the leads keep each retired behind the app's own,
-   `RegisteredClients = new("acme_", "lvs_")` and `ApiKeys = new("acmek_", "lvk_")`, in the app's one declaration,
-   `o.CredentialLeads(...)`, which the Tool writes after migrating (where the app's migrations write them instead, a migration of
-   their own, `migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))`) ([its prefix](sign-in.md#your-credentials-prefix)). Where the
-   Tool writes them, the pipeline fixture writes the same as the Tool does, which a 0.14 fixture doesn't: its
-   `LeveePostgres.StartAsync` gets `Sql = LeveeSchema.CredentialLeads(AcmeCredentials.Leads)` in its `LeveePostgresOptions`,
-   or every pipeline test fails at the Host's start ("The Host declares the credential leads …"). A client 0.14 made keeps working, and a key
-   it issued authenticates as it was presented. A 0.15 Host doesn't start on a database holding a client or a live key
-   under a lead it doesn't list, naming each and this write, and the owner's write that drops one is refused.
-3. **Then start 0.15:** its Hosts and workers, each checked as it starts, then every replica of each web: a 0.15 web keeps
-   its sessions in its provider's store (Levee.Identity's `identity.levee_web_sessions`, which the migrations add). A web's
-   0.14 sessions aren't carried: each is no one's (its cookie deleted at its first request), and the browser signs in again
-   through the provider; a code 0.14 sent, or a password registration it began, starts over. A web over another provider
-   registers its own store first (`IWebSessionStore`, [Webs](web.md#in-production)). Each web that signs in names
-   the pages its sign-in answers with, in `AddLeveeWeb(o => ...)` (`o.Pages.SignOut<...>()`, `SignInFailed`,
-   `SessionUnavailable`, and `DevelopmentSignIn` beside Development's sign-in), each rendered in the web's layout (below),
-   or it doesn't start; it answers at
-   `/sign-in`, `/sign-out`, `/sign-in/continue`, `/guest` and `/live/recheck` unless `o.Paths` moves one, and
-   `/_levee/...` answers nothing from 0.15, so a link or test naming it names the web's own path. A provider's client
-   registered with a web's redirect URIs keeps them (`/signin-oidc`, `/signout-callback-oidc` are
-   the OpenID Connect handler's, not Levee's) ([Webs](web.md#a-page-levees-sign-in-answers-with)). A guest's link and a native app's
-   handoff proof 0.14 issued end with the upgrade, which drops them: a guest is carried only by its web's sign-in now
-   ([Sign-in](sign-in.md#guests)).
-
-A 0.14 web's document is its `App.razor` (the `<html>`, its head and `<Routes />` in its body), and a page its sign-in
-answers with renders inside the web's layout component (`<Shell>`, as `levee new` and `generate web` write it), which a
-0.14 web doesn't have, so the pages don't compile (RZ10012, `Shell` not found). The document moves into
-`Components/Shell.razor`: `@ChildContent` where `<Routes />` was, a `[Parameter] public RenderFragment? ChildContent`,
-its `<base href>` the request's path base, and a parameter for whatever else its pages pass it (the docs' layout takes
-`Plain`, leaving its forms out of a page of links alone: [the layout](web.md#you-write)). `App.razor` then renders the
-routed pages inside it:
-
-<!-- snippet: web-app -->
-```razor
-<Shell><Routes /></Shell>
-```
-<!-- end-snippet -->
-
 ### From 0.18.0 to 0.18.1
 
 0.18.1 turns on staff through any MCP client, reads every decision Levee makes about who a request is from what its own
@@ -701,6 +591,116 @@ outbox) can choose the vendor's adapter instead, and the code read with `dotnet 
 its deliveries are captured where its provider is answered by its stand-in or dropped, and sent to the vendor under
 `DevUses.Sandbox`, `Local` or `Real`, `--real`, or a `--record` run with nothing recorded for the request
 ([In development](sign-in.md#in-development)).
+
+### From 0.14 to 0.15
+
+0.15.0 upgrades Levee's schema, and a 0.15 Host doesn't start on one that isn't, naming the fix. Its build first: each
+isolation installer in the app's migrations (`EnableScopeIsolation`, `EnableScopePartitionIsolation`,
+`EnableScopePartitionReadOnly`, `EnableScopeParentIsolation`) drops its column type (`"uuid"`), and a child whose scope
+column is under a nondeterministic collation moves to a deterministic one. Its migration is one, whose model change may be
+none (`dotnet ef migrations add Levee015`): `migrationBuilder.UpgradeLeveeSchema()`, which moves each policy an earlier
+installer wrote on the app's tables to the key compared exactly ([Postgres](postgres.md#setup-as-the-owner)). A policy
+under Levee's name written by hand, or changed since, is named at start, and the installer again in a migration takes its
+place; one keyed by a column of no key's type (a `numeric`) is named with the migration that moves the column first:
+Levee's policy dropped if it's there, the column moved to `bigint` where every owner is a whole number in its range (else
+`text`, one spelling per owner), then the installer; for a parent's rows, its mapping's column and every table that reads
+it move before any installer runs, and `EnableScopeParents` follows once. That installer, and a mapping's, come out of the migration that made the column (LEVEE189 names the call), so a
+new database replaying every migration (a pipeline test's, a new developer's) installs nothing on the old type before
+the later one moves it; the upgraded database ran them long ago and is unchanged by the edit. A key
+is compared as its column spells it, so a Guid sent upper case or in braces, or an integer as `01`, reaches none of its
+rows: `Guid.ToString()`, an integer's digits, text as stored.
+
+This release doesn't roll beside the one before it. A 0.14 process proves a table's isolation again as it works (a sealed
+row handed to a step, an inbound root, an OAuth grant), and its proof refuses the policy the upgrade writes, so it fails
+from the moment the Tool commits. In order:
+
+1. **Drain and stop every 0.14 process** on the database: each Host and each queue worker, its in-flight work finished
+   (the orchestrator scaled to zero, or the old deployment deleted). A guest's merge 0.14 decided and didn't finish is
+   finished there first, since 0.15 moves a guest's work only at the end of its web's sign-in and finishes nothing 0.14
+   decided (`select subject, member, decided_at from identity.levee_guests where member is not null and promoted_at is null
+   and deleted_at is null` returns none). Its sweep finishes each within the dispatcher's key lifetime; one it logged at
+   Error as too old to send is an operator's to settle under 0.14. The Tool checks it before anything is migrated, its
+   first step, so a refusal leaves every schema as 0.14 has it and 0.14 can be started again to finish them; sign-in's
+   migration refuses the same, naming each guest:
+
+<!-- snippet: tool-check-upgrade -->
+```csharp
+// Before anything is migrated: an upgrade this Levee release can't finish is refused while every schema is still the
+// running release's, so that release can go on running.
+await LeveeIdentitySetup.CheckUpgradeAsync(owner, ct);
+```
+<!-- end-snippet -->
+
+2. **The Tool, as the owner:** the migrations, `UpgradeLeveeSchema()` among them and, after it, the app's credential
+   leads, then the grants (and sign-in's store), as [Upgrading](#upgrading) runs it. If it fails past a commit, the 0.14
+   processes stay stopped: fix and run it again. 0.14 issued registered clients under `lvs_` and API keys under `lvk_`,
+   which the upgrade lists nowhere: the leads keep each retired behind the app's own,
+   `RegisteredClients = new("acme_", "lvs_")` and `ApiKeys = new("acmek_", "lvk_")`, in the app's one declaration,
+   `o.CredentialLeads(...)`, which the Tool writes after migrating (where the app's migrations write them instead, a migration of
+   their own, `migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))`) ([its prefix](sign-in.md#your-credentials-prefix)). Where the
+   Tool writes them, the pipeline fixture writes the same as the Tool does, which a 0.14 fixture doesn't: its
+   `LeveePostgres.StartAsync` gets `Sql = LeveeSchema.CredentialLeads(AcmeCredentials.Leads)` in its `LeveePostgresOptions`,
+   or every pipeline test fails at the Host's start ("The Host declares the credential leads …"). A client 0.14 made keeps working, and a key
+   it issued authenticates as it was presented. A 0.15 Host doesn't start on a database holding a client or a live key
+   under a lead it doesn't list, naming each and this write, and the owner's write that drops one is refused.
+3. **Then start 0.15:** its Hosts and workers, each checked as it starts, then every replica of each web: a 0.15 web keeps
+   its sessions in its provider's store (Levee.Identity's `identity.levee_web_sessions`, which the migrations add). A web's
+   0.14 sessions aren't carried: each is no one's (its cookie deleted at its first request), and the browser signs in again
+   through the provider; a code 0.14 sent, or a password registration it began, starts over. A web over another provider
+   registers its own store first (`IWebSessionStore`, [Webs](web.md#in-production)). Each web that signs in names
+   the pages its sign-in answers with, in `AddLeveeWeb(o => ...)` (`o.Pages.SignOut<...>()`, `SignInFailed`,
+   `SessionUnavailable`, and `DevelopmentSignIn` beside Development's sign-in), each rendered in the web's layout (below),
+   or it doesn't start; it answers at
+   `/sign-in`, `/sign-out`, `/sign-in/continue`, `/guest` and `/live/recheck` unless `o.Paths` moves one, and
+   `/_levee/...` answers nothing from 0.15, so a link or test naming it names the web's own path. A provider's client
+   registered with a web's redirect URIs keeps them (`/signin-oidc`, `/signout-callback-oidc` are
+   the OpenID Connect handler's, not Levee's) ([Webs](web.md#a-page-levees-sign-in-answers-with)). A guest's link and a native app's
+   handoff proof 0.14 issued end with the upgrade, which drops them: a guest is carried only by its web's sign-in now
+   ([Sign-in](sign-in.md#guests)).
+
+A 0.14 web's document is its `App.razor` (the `<html>`, its head and `<Routes />` in its body), and a page its sign-in
+answers with renders inside the web's layout component (`<Shell>`, as `levee new` and `generate web` write it), which a
+0.14 web doesn't have, so the pages don't compile (RZ10012, `Shell` not found). The document moves into
+`Components/Shell.razor`: `@ChildContent` where `<Routes />` was, a `[Parameter] public RenderFragment? ChildContent`,
+its `<base href>` the request's path base, and a parameter for whatever else its pages pass it (the docs' layout takes
+`Plain`, leaving its forms out of a page of links alone: [the layout](web.md#you-write)). `App.razor` then renders the
+routed pages inside it:
+
+<!-- snippet: web-app -->
+```razor
+<Shell><Routes /></Shell>
+```
+<!-- end-snippet -->
+
+### From 0.12.1 to 0.12.2
+
+No migration of its own: the Tool's grants, run as every deploy does, keep Levee's scope functions from PUBLIC, and so
+does `UpgradeLeveeSchema()` wherever a migration runs it. The runtime role holds its own grant of them, so a 0.12.1
+Host runs beside the new ones. A login of the database's own that read an isolated table is refused once the grants run
+([why](decisions/a-login-not-levees-reads-no-isolated-row.md)).
+
+### From 0.12.0 to 0.12.1
+
+0.12.1 changes no table: no migration of its own. Move the tool and the packages, run the Tool as every deploy does,
+then roll the Hosts; a 0.12.0 Host runs beside them.
+
+### From 0.11.0 to 0.12
+
+0.12.0 upgrades Levee's schema, and a 0.12 Host doesn't start on one that isn't, naming the fix. Its migration is one,
+whose model change may be none (`dotnet ef migrations add Levee012`): Levee's schema upgraded, then the aggregates held
+again: an app mapping an `OAuthGrant` needs it before its Host starts, and any other app may run it too:
+
+<!-- snippet: hold-aggregates -->
+```csharp
+// From the context's model: each root's table and each child table get Levee's triggers. Called again in the migration
+// that adds an aggregate, a child table or renames one of their columns, since the Host doesn't start until it is.
+migrationBuilder.UpgradeLeveeSchema();
+migrationBuilder.HoldAggregates<AppDbContext>();
+```
+<!-- end-snippet -->
+
+The Tool runs it as the owner, then the grants and sign-in's store (`identity.levee_ended_sessions`), before a Host
+starts on 0.12.
 
 ## Every replica
 

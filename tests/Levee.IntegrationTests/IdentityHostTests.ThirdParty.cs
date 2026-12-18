@@ -188,17 +188,24 @@ public sealed partial class IdentityHostTests
         return await http.GetAsync(back.TrimStart('/'), Ct);
     }
 
-    /// <summary>The consent page's form, answered: the request it holds posted back with the member's decision.</summary>
+    /// <summary>
+    /// The consent page's form, answered: the request it holds posted back with the member's decision, after what
+    /// <paramref name="meanwhile"/> does once the page is shown.
+    /// </summary>
     private static async Task<HttpResponseMessage> AnswerAsync(HttpClient http, HttpResponseMessage asked, string decision = "allow", string? partition = null,
-        Action<Dictionary<string, string>>? tamper = null)
+        Action<Dictionary<string, string>>? tamper = null, Func<Task>? meanwhile = null)
     {
-        Assert.True(asked.StatusCode == HttpStatusCode.Redirect, await asked.Content.ReadAsStringAsync(Ct));
+        Assert.True(asked.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.SeeOther, await asked.Content.ReadAsStringAsync(Ct));
         Assert.StartsWith("/Identity/Account/Consent", asked.Headers.Location!.ToString(), StringComparison.Ordinal);
         var page = await http.GetStringAsync(asked.Headers.Location!.ToString().TrimStart('/'), Ct);
         var form = Hidden().Matches(page).ToDictionary(m => WebUtility.HtmlDecode(m.Groups[1].Value), m => WebUtility.HtmlDecode(m.Groups[2].Value));
         form["levee_decision"] = decision;
         form["levee_partition"] = partition ?? Partition().Match(page).Groups[1].Value;
         tamper?.Invoke(form);
+        if (meanwhile is not null)
+        {
+            await meanwhile();
+        }
         return await http.PostAsync("connect/authorize", new FormUrlEncodedContent(form), Ct);
     }
 
