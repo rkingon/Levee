@@ -994,9 +994,11 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
                 await next(http);
             });
             app.MapPost("/plain", (Func<HttpContext, Task<string>>)Mapped).RequireAuthorization(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
+            app.MapPost("/free", (Func<HttpContext, Task<string>>)Mapped);
         });
 
         Assert.Equal("carol", await PostAsync(http, "plain", own: "carol"));
+        Assert.Equal("carol", await PostAsync(http, "free", own: "carol"));
     }
 
     /// <summary>
@@ -1188,11 +1190,13 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
     /// A provider answering the endpoint's policy once per request, none when asked again (its fallback, or a named policy it
     /// no longer has): the evaluation whose result the request holds is the endpoint's, its one credential mapped.
     /// </summary>
-    [Fact]
-    public async Task A_policy_its_provider_answers_once_maps_the_credential_its_evaluation_authenticated()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_policy_its_provider_answers_once_maps_the_credential_its_evaluation_authenticated(bool otherAfter)
     {
         var http = await HostAsync(services: s => s.PostConfigure<AuthenticationOptions>(o => o.DefaultAuthenticateScheme = AppScheme.Name)
-            .AddHttpContextAccessor().AddSingleton<IAuthorizationPolicyProvider, AnsweredOnce>(), before: app =>
+            .AddHttpContextAccessor().AddSingleton(new AnsweredOnce.After(otherAfter)).AddSingleton<IAuthorizationPolicyProvider, AnsweredOnce>(), before: app =>
         {
             app.MapPost("/fallback", (Func<HttpContext, Task<string>>)Mapped);
             app.MapPost("/named", (Func<HttpContext, Task<string>>)Mapped).RequireAuthorization(AnsweredOnce.Named);
@@ -1202,10 +1206,15 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
         Assert.Equal("ada", await PostAsync(http, "named", development: "ada"));
     }
 
-    /// <summary>A policy provider that answers its fallback and its one named policy, each Development's, once per request.</summary>
-    private sealed class AnsweredOnce(IOptions<AuthorizationOptions> options, IHttpContextAccessor accessor) : IAuthorizationPolicyProvider
+    /// <summary>
+    /// A policy provider that answers its fallback and its one named policy, each Development's, once per request; asked again,
+    /// none, or the app's scheme's where <see cref="After.Other"/>.
+    /// </summary>
+    private sealed class AnsweredOnce(IOptions<AuthorizationOptions> options, IHttpContextAccessor accessor, AnsweredOnce.After after) : IAuthorizationPolicyProvider
     {
         public const string Named = "once";
+
+        public sealed record After(bool Other);
 
         private readonly DefaultAuthorizationPolicyProvider _inner = new(options);
 
@@ -1221,7 +1230,7 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
         {
             if (accessor.HttpContext is not { } http || !http.Items.TryAdd(typeof(AnsweredOnce).FullName + which, true))
             {
-                return Task.FromResult<AuthorizationPolicy?>(null);
+                return Task.FromResult(after.Other ? new AuthorizationPolicyBuilder(AppScheme.Name).RequireAuthenticatedUser().Build() : null);
             }
             return Task.FromResult<AuthorizationPolicy?>(new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme).RequireAuthenticatedUser().Build());
         }
@@ -1274,6 +1283,42 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
         using var response = await http.SendAsync(request, Ct);
 
         Assert.Equal("carol", (await response.Content.ReadAsStringAsync(Ct)).Trim('"'));
+    }
+
+    /// <summary>
+    /// A merge of Levee's credential with the app's that an earlier run's policy made, which the error handler's run still holds,
+    /// is no app's own: the endpoint it runs has no policy and the Host no default, and still it maps no one.
+    /// </summary>
+    [Fact]
+    public async Task A_merge_an_earlier_run_made_still_held_by_a_run_again_is_no_one()
+    {
+        static async Task<string> Item(HttpContext http, string id)
+        {
+            var mapped = await Mapped(http);
+            return id == "boom" ? throw new InvalidOperationException(mapped) : mapped;
+        }
+        var host = new HostBuilder().UseEnvironment("Development").ConfigureWebHost(web => web.UseTestServer().ConfigureServices(s =>
+        {
+            s.AddRouting().AddAuthorization().AddAuthentication().AddLeveeDevelopment().AddScheme<AuthenticationSchemeOptions, AppScheme>(AppScheme.Name, null);
+            s.PostConfigure<AuthenticationOptions>(o => (o.DefaultScheme, o.DefaultAuthenticateScheme) = (null, null));
+            s.AddHttpContextAccessor().AddSingleton<IAuthorizationPolicyProvider, BothFirstRunOnly>();
+        }).Configure(app =>
+        {
+            app.UseExceptionHandler("/item/again");
+            app.UseRouting();
+            app.UseAuthentication();
+            app.UseAuthorization();
+            app.UseEndpoints(e => e.MapPost("/item/{id}", Item));
+        })).Build();
+        _hosts.Add(host);
+        await host.StartAsync(Ct);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "item/boom");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", DevelopmentToken.Make([new("sub", "ada")]));
+        request.Headers.Add(AppScheme.Header, "carol");
+
+        using var response = await host.GetTestClient().SendAsync(request, Ct);
+
+        Assert.Equal("no one", (await response.Content.ReadAsStringAsync(Ct)).Trim('"'));
     }
 
     /// <summary>A policy provider whose fallback merges Development's and the app's schemes on a request's first run alone.</summary>
