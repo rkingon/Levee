@@ -6,9 +6,10 @@ from: the maintainer
 
 # Staff through any MCP client
 
-Built in 0.18.1 (0.18.0 refused it at the Host's start while its reviews found the binding of a staff delegate's validated
-credential, and the holds its writes take, not yet sound; 0.18.1 binds every Levee decision to what its own schemes
-answered and holds a connection's standing where its calls run). The platform's staff connect any third-party client a
+Built in 0.18.1 (0.18.0 refused it, `t.Staff()` at the build (LEVEE180) and `.LeveeStaffAccess(...)` at the Host's
+start, while its reviews found the binding of a staff delegate's validated credential, and the holds its writes take, not
+yet sound; 0.18.1 binds every Levee decision to what its own schemes answered and holds a connection's standing where its
+calls run). The platform's staff connect any third-party client a
 member could (`o.ThirdPartyClients(t => t.Staff(...))`), for
 the words a resource offers staff (`.LeveeStaffAccess(words)` beside its mark), as a staff delegate: `Caller.StaffDelegate`,
 the app's `[SignedIn(Caller.StaffDelegate)] (string Subject, string Client, IReadOnlySet<string> Access)` record, an
