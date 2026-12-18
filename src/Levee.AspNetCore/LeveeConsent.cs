@@ -79,6 +79,8 @@ public static class LeveeConsentEndpointRouteBuilderExtensions
 
         public void RequireSession(IEndpointConventionBuilder form) => form.RequireAuthorization(new AuthorizeAttribute { AuthenticationSchemes = scheme });
 
+        public object[] Metadata { get; } = [new ConsentRouteMetadata(scheme)];
+
         public Task<Result<OAuthConsentRequest>> BeginAsync(HttpContext http, IOperation<OAuthConsentRequest> begin) => SendAsync<OAuthConsentRequest>(http, begin);
 
         public Task<Result<Unit>> FinishAsync(HttpContext http, IOperation<Unit> finish) => SendAsync<Unit>(http, finish);

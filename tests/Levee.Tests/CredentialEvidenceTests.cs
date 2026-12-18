@@ -754,6 +754,764 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
         Assert.Equal("ada", await HelloAsync(transient, development: "ada"));
     }
 
+    /// <summary>
+    /// An endpoint whose policy names one of Levee's schemes maps what that scheme's own handler answered: a service of the
+    /// Host's that answers it with another of Levee's schemes' answers, a valid one of the same request's, maps no one.
+    /// </summary>
+    [Fact]
+    public async Task A_policy_naming_one_of_Levees_schemes_answered_by_another_of_them_is_no_one()
+    {
+        var http = await HostAsync(first: s => s.AddAuthentication().Services.AddScoped<IAuthenticationService, Redirecting>(), services: Second.Add,
+            before: app => app.MapPost("/one", (Func<HttpContext, Task<string>>)Mapped)
+                .RequireAuthorization(new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme).RequireAuthenticatedUser().Build()));
+
+        Assert.Equal("ada", await PostAsync(http, "one", development: "ada"));
+        Assert.Equal("no one", await PostAsync(http, "one", development: "ada", own: "redirect"));
+    }
+
+    /// <summary>
+    /// Under a policy evaluator of the app's, an endpoint whose policy names no scheme maps no one where the default authentication
+    /// is Levee's, though the evaluator handed back the default's own result: the start's refusal says so.
+    /// </summary>
+    [Fact]
+    public async Task An_evaluator_of_the_apps_passing_the_default_through_maps_no_one_of_Levees_default()
+    {
+        var http = await HostAsync(first: s => s.AddTransient<IPolicyEvaluator, PassingThrough>(), before: app =>
+        {
+            app.MapPost("/plain", (Func<HttpContext, Task<string>>)Mapped).RequireAuthorization();
+            app.MapPost("/required", (Func<HttpContext, Task<string>>)Mapped).WithMetadata(new AnyoneRequired());
+        });
+
+        Assert.Equal("no one", await PostAsync(http, "plain", development: "ada"));
+        Assert.Equal("no one", await PostAsync(http, "required", development: "ada"));
+    }
+
+    /// <summary>
+    /// Where the endpoint's policy authenticated no one and the Host then sets a user one of Levee's schemes answered in its
+    /// place, the request is no one: never the anonymous caller an anonymous-permitted endpoint would otherwise run as.
+    /// </summary>
+    [Fact]
+    public async Task A_Levee_user_set_where_the_endpoints_policy_authenticated_no_one_is_no_one_never_anonymous()
+    {
+        var http = await HostAsync(before: app => app.MapPost("/anyone", async (HttpContext http) =>
+        {
+            if ((await http.AuthenticateAsync(LeveeDevelopmentAuthentication.Scheme)).Principal is { } levee)
+            {
+                http.User = levee;
+            }
+            return await Mapped(http);
+        }).RequireAuthorization(new AuthorizationPolicyBuilder(AppScheme.Name).RequireAssertion(_ => true).Build()));
+
+        Assert.Equal("no one", await PostAsync(http, "anyone", development: "ada"));
+    }
+
+    /// <summary>
+    /// A credential Levee's scheme refused in the endpoint's policy stays refused, whatever policy the Host evaluates for the
+    /// same endpoint afterwards.
+    /// </summary>
+    [Fact]
+    public async Task A_refusal_in_the_endpoints_policy_stands_whatever_a_later_evaluation_for_it_answers()
+    {
+        var anyone = new AuthorizationPolicyBuilder(AppScheme.Name).RequireAssertion(_ => true).Build();
+        var http = await HostAsync(before: app => app.MapPost("/anyone", async (HttpContext http) =>
+        {
+            await http.RequestServices.GetRequiredService<IPolicyEvaluator>().AuthenticateAsync(anyone, http);
+            return await Mapped(http);
+        }).RequireAuthorization(new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme).RequireAssertion(_ => true).Build()));
+        using var request = new HttpRequestMessage(HttpMethod.Post, "anyone");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "levee-dev.not-a-token");
+
+        using var response = await http.SendAsync(request, Ct);
+
+        Assert.Equal("no one", (await response.Content.ReadAsStringAsync(Ct)).Trim('"'));
+    }
+
+    /// <summary>
+    /// A call naming no scheme is a call for the default as it was: a Host's service answering a call for Levee's default with
+    /// the app's own scheme's answer, published as the request's, maps no one.
+    /// </summary>
+    [Fact]
+    public async Task A_default_call_answered_by_another_scheme_than_Levees_default_is_no_one()
+    {
+        var http = await HostAsync(first: s => s.AddAuthentication().Services.AddScoped<IAuthenticationService, Redirecting>(), before: app =>
+        {
+            app.Use(async (http, next) =>
+            {
+                if (http.Request.Headers[AppScheme.Header] == Redirecting.ByDefault)
+                {
+                    var feature = new Copied(await http.AuthenticateAsync());
+                    http.Features.Set<IAuthenticateResultFeature>(feature);
+                    http.Features.Set<IHttpAuthenticationFeature>(feature);
+                }
+                await next(http);
+            });
+            app.MapPost("/default", (Func<HttpContext, Task<string>>)Mapped);
+        });
+
+        Assert.Equal("no one", await PostAsync(http, "default", own: Redirecting.ByDefault));
+    }
+
+    /// <summary>
+    /// Under a policy evaluator of the app's, a policy naming no scheme maps no one where the evaluator itself consulted one of
+    /// Levee's schemes, though the request's default is the app's.
+    /// </summary>
+    [Fact]
+    public async Task An_evaluator_of_the_apps_consulting_a_Levee_scheme_maps_no_one_whatever_the_default()
+    {
+        var http = await HostAsync(first: s => s.AddTransient<IPolicyEvaluator, Consulting>(),
+            services: s => s.PostConfigure<AuthenticationOptions>(o => o.DefaultAuthenticateScheme = AppScheme.Name),
+            before: app => app.MapPost("/plain", (Func<HttpContext, Task<string>>)Mapped).RequireAuthorization());
+
+        Assert.Equal("no one", await PostAsync(http, "plain", development: "ada", own: "carol"));
+    }
+
+    /// <summary>
+    /// Where the endpoint's policy authenticated no one and the Host then publishes a result bearing Levee's scheme, with a user
+    /// of its own, the request is no one, never anonymous.
+    /// </summary>
+    [Fact]
+    public async Task A_result_bearing_Levees_scheme_published_where_the_endpoints_policy_authenticated_no_one_is_no_one()
+    {
+        var http = await HostAsync(before: app => app.MapPost("/anyone", async (HttpContext http) =>
+        {
+            var built = new Copied(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "eve")], "Host")),
+                LeveeDevelopmentAuthentication.Scheme)));
+            http.Features.Set<IAuthenticateResultFeature>(built);
+            http.Features.Set<IHttpAuthenticationFeature>(built);
+            return await Mapped(http);
+        }).RequireAuthorization(new AuthorizationPolicyBuilder(AppScheme.Name).RequireAssertion(_ => true).Build()));
+
+        Assert.Equal("no one", await PostAsync(http, "anyone"));
+    }
+
+    /// <summary>
+    /// A Levee refusal in any evaluation of the endpoint's run stands, whatever the Host evaluates around it: one the endpoint's
+    /// own policy made, then one naming no scheme under the app's default; one the Host made for its own ends before the
+    /// endpoint's policy authenticated the app's scheme; one on an endpoint allowing anyone, then the app's own policy; and
+    /// one an authorization result handler of the app's evaluates beside the endpoint's.
+    /// </summary>
+    [Fact]
+    public async Task A_Levee_refusal_in_any_evaluation_of_the_endpoints_run_stands_whatever_the_Host_evaluates_around_it()
+    {
+        var anyone = new AuthorizationPolicyBuilder().RequireAssertion(_ => true).Build();
+        var http = await HostAsync(services: s => s.PostConfigure<AuthenticationOptions>(o => o.DefaultAuthenticateScheme = AppScheme.Name), before: app =>
+        {
+            app.Use(async (http, next) =>
+            {
+                if (http.Request.Path == "/own")
+                {
+                    await http.RequestServices.GetRequiredService<IPolicyEvaluator>()
+                        .AuthenticateAsync(new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme).RequireAssertion(_ => true).Build(), http);
+                }
+                await next(http);
+            });
+            app.MapPost("/anyone", async (HttpContext http) =>
+            {
+                await http.RequestServices.GetRequiredService<IPolicyEvaluator>().AuthenticateAsync(anyone, http);
+                return await Mapped(http);
+            }).RequireAuthorization(new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme).RequireAssertion(_ => true).Build());
+            app.MapPost("/own", (Func<HttpContext, Task<string>>)Mapped).RequireAuthorization(new AuthorizationPolicyBuilder(AppScheme.Name).RequireAuthenticatedUser().Build());
+            app.MapPost("/allowed", async (HttpContext http) =>
+            {
+                var (user, result) = (http.User, http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult);
+                await http.RequestServices.GetRequiredService<IPolicyEvaluator>()
+                    .AuthenticateAsync(new AuthorizationPolicyBuilder(AppScheme.Name).RequireAssertion(_ => true).Build(), http);
+                http.User = user;
+                if (http.Features.Get<IAuthenticateResultFeature>() is { } feature)
+                {
+                    feature.AuthenticateResult = result;
+                }
+                return await Mapped(http);
+            }).RequireAuthorization(new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme).RequireAuthenticatedUser().Build()).AllowAnonymous();
+            app.MapPost("/handled", (Func<HttpContext, Task<string>>)Mapped)
+                .RequireAuthorization(new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme).RequireAssertion(_ => true).Build());
+            app.MapPost("/handled-same", (Func<HttpContext, Task<string>>)Mapped)
+                .RequireAuthorization(new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme).RequireAssertion(_ => true).Build());
+            app.MapPost("/allowed-same", async (HttpContext http) =>
+            {
+                var (user, result) = (http.User, http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult);
+                await http.RequestServices.GetRequiredService<IPolicyEvaluator>()
+                    .AuthenticateAsync(new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme).RequireAuthenticatedUser().Build(), http);
+                http.User = user;
+                if (http.Features.Get<IAuthenticateResultFeature>() is { } feature)
+                {
+                    feature.AuthenticateResult = result;
+                }
+                return await Mapped(http);
+            }).RequireAuthorization(new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme).RequireAuthenticatedUser().Build()).AllowAnonymous();
+            app.MapPost("/handled-both", (Func<HttpContext, Task<string>>)Mapped)
+                .RequireAuthorization(new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme, AppScheme.Name).RequireAuthenticatedUser().Build());
+            // Read once, then a policy the Host evaluates for its own ends refuses, and the Host puts back what the request held.
+            app.MapPost("/read-twice", async (HttpContext http) =>
+            {
+                var first = await Mapped(http);
+                var (user, result) = (http.User, http.Features.Get<IAuthenticateResultFeature>()!.AuthenticateResult);
+                await http.RequestServices.GetRequiredService<IPolicyEvaluator>()
+                    .AuthenticateAsync(new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme).RequireAssertion(_ => true).Build(), http);
+                http.User = user;
+                http.Features.Get<IAuthenticateResultFeature>()!.AuthenticateResult = result;
+                Assert.Same(user, http.User);
+                Assert.Same(result, http.Features.Get<IAuthenticateResultFeature>()!.AuthenticateResult);
+                return $"{first}|{await Mapped(http)}";
+            }).RequireAuthorization(new AuthorizationPolicyBuilder(AppScheme.Name).RequireAuthenticatedUser().Build());
+        }, first: s => s.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationMiddlewareResultHandler, Auxiliary>());
+
+        Assert.Equal("no one", await PostAsync(http, "anyone", bearer: "levee-dev.not-a-token"));
+        Assert.Equal("no one", await PostAsync(http, "own", own: "carol", bearer: "levee-dev.not-a-token"));
+        Assert.Equal("carol", await PostAsync(http, "own", own: "carol"));
+        Assert.Equal("no one", await PostAsync(http, "allowed", bearer: "levee-dev.not-a-token"));
+        Assert.Equal("no one", await PostAsync(http, "handled", bearer: "levee-dev.not-a-token"));
+        // The handler's evaluation naming no scheme hands on what the endpoint's own authenticated, decided by that alone.
+        Assert.Equal("ada", await PostAsync(http, "handled", development: "ada"));
+        Assert.Equal("no one", await PostAsync(http, "handled-both", development: "ada", own: "carol"));
+        Assert.Equal("carol|no one", await PostAsync(http, "read-twice", own: "carol", bearer: "levee-dev.not-a-token"));
+        // The endpoint's own evaluation decides, whatever the Host evaluates around it, of another policy or of one alike.
+        Assert.Equal("ada", await PostAsync(http, "allowed", development: "ada"));
+        Assert.Equal("ada", await PostAsync(http, "allowed-same", development: "ada"));
+        Assert.Equal("ada", await PostAsync(http, "handled-same", development: "ada"));
+    }
+
+    /// <summary>
+    /// An endpoint whose own policy names no scheme maps what the default answered, though the Host evaluated and authorized a
+    /// named policy of its own before it, which answered no one.
+    /// </summary>
+    [Fact]
+    public async Task An_endpoint_naming_no_scheme_maps_its_default_whatever_named_policy_the_Host_authorized_before_it()
+    {
+        var http = await HostAsync(services: s => s.PostConfigure<AuthenticationOptions>(o => o.DefaultAuthenticateScheme = AppScheme.Name), before: app =>
+        {
+            app.Use(async (http, next) =>
+            {
+                var (user, result) = (http.User, http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult);
+                var evaluator = http.RequestServices.GetRequiredService<IPolicyEvaluator>();
+                var named = new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme).RequireAssertion(_ => true).Build();
+                await evaluator.AuthorizeAsync(named, await evaluator.AuthenticateAsync(named, http), http, null);
+                http.User = user;
+                if (http.Features.Get<IAuthenticateResultFeature>() is { } feature)
+                {
+                    feature.AuthenticateResult = result;
+                }
+                await next(http);
+            });
+            app.MapPost("/plain", (Func<HttpContext, Task<string>>)Mapped).RequireAuthorization(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
+            app.MapPost("/free", (Func<HttpContext, Task<string>>)Mapped);
+        });
+
+        Assert.Equal("carol", await PostAsync(http, "plain", own: "carol"));
+        Assert.Equal("carol", await PostAsync(http, "free", own: "carol"));
+    }
+
+    /// <summary>
+    /// An endpoint whose policy names no scheme hands on the default's refusal: a policy the Host evaluates after it, answering
+    /// no one, makes it no anonymous caller.
+    /// </summary>
+    [Fact]
+    public async Task A_default_refusal_an_endpoint_naming_no_scheme_handed_on_stands_whatever_the_Host_evaluates_after()
+    {
+        var http = await HostAsync(before: app => app.MapPost("/anyone", async (HttpContext http) =>
+        {
+            await http.RequestServices.GetRequiredService<IPolicyEvaluator>()
+                .AuthenticateAsync(new AuthorizationPolicyBuilder(AppScheme.Name).RequireAssertion(_ => true).Build(), http);
+            return await Mapped(http);
+        }).RequireAuthorization(new AuthorizationPolicyBuilder().RequireAssertion(_ => true).Build()).AllowAnonymous());
+
+        Assert.Equal("no one", await PostAsync(http, "anyone", bearer: "levee-dev.not-a-token"));
+    }
+
+    /// <summary>
+    /// An authorization result handler of the app's that evaluates and authorizes a policy of its own first (naming no scheme,
+    /// the app's, or Development's as the endpoint's does), then puts back what the request held.
+    /// </summary>
+    private sealed class Auxiliary : Microsoft.AspNetCore.Authorization.IAuthorizationMiddlewareResultHandler
+    {
+        private readonly Microsoft.AspNetCore.Authorization.Policy.AuthorizationMiddlewareResultHandler _inner = new();
+
+        public async Task HandleAsync(RequestDelegate next, HttpContext context, AuthorizationPolicy policy, PolicyAuthorizationResult authorizeResult)
+        {
+            if (context.Request.Path.StartsWithSegments("/handled") || context.Request.Path.StartsWithSegments("/handled-both")
+                || context.Request.Path.StartsWithSegments("/handled-same"))
+            {
+                var evaluator = context.RequestServices.GetRequiredService<IPolicyEvaluator>();
+                var own = (context.Request.Path.StartsWithSegments("/handled-both") ? new AuthorizationPolicyBuilder(AppScheme.Name)
+                    : context.Request.Path.StartsWithSegments("/handled-same") ? new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme)
+                    : new AuthorizationPolicyBuilder()).RequireAssertion(_ => true).Build();
+                var (user, result) = (context.User, context.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult);
+                await evaluator.AuthorizeAsync(own, await evaluator.AuthenticateAsync(own, context), context, null);
+                context.User = user;
+                if (context.Features.Get<IAuthenticateResultFeature>() is { } feature)
+                {
+                    feature.AuthenticateResult = result;
+                }
+            }
+            await _inner.HandleAsync(next, context, policy, authorizeResult);
+        }
+    }
+
+    /// <summary>
+    /// An endpoint run again by an error handler is selected of that run's evaluations alone: the first run's, which its
+    /// policy authorized, isn't the second's, which its default refused.
+    /// </summary>
+    [Fact]
+    public async Task An_endpoint_run_again_is_selected_of_that_runs_evaluations_alone()
+    {
+        static async Task<string> Item(HttpContext http, string id)
+        {
+            var mapped = await Mapped(http);
+            return id == "boom" ? throw new InvalidOperationException(mapped) : mapped;
+        }
+        var host = new HostBuilder().UseEnvironment("Development").ConfigureWebHost(web => web.UseTestServer().ConfigureServices(s =>
+        {
+            s.AddRouting().AddAuthorization().AddAuthentication().AddLeveeDevelopment().AddScheme<AuthenticationSchemeOptions, AppScheme>(AppScheme.Name, null);
+            s.AddHttpContextAccessor().AddSingleton<IAuthenticationSchemeProvider, Handled>().AddSingleton<IAuthorizationPolicyProvider, FirstRunOnly>();
+        }).Configure(app =>
+        {
+            app.UseExceptionHandler("/item/again");
+            app.UseRouting();
+            app.UseAuthentication();
+            app.UseAuthorization();
+            app.UseEndpoints(e => e.MapPost("/item/{id}", Item));
+        })).Build();
+        _hosts.Add(host);
+        await host.StartAsync(Ct);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "item/boom");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", DevelopmentToken.Prefix + "unreadable");
+        request.Headers.Add(AppScheme.Header, "carol");
+
+        using var response = await host.GetTestClient().SendAsync(request, Ct);
+
+        Assert.Equal("no one", (await response.Content.ReadAsStringAsync(Ct)).Trim('"'));
+    }
+
+    /// <summary>A policy provider whose fallback names the app's scheme on a request's first run alone, asked anew each time.</summary>
+    private sealed class FirstRunOnly(IOptions<AuthorizationOptions> options, IHttpContextAccessor accessor) : IAuthorizationPolicyProvider
+    {
+        private readonly DefaultAuthorizationPolicyProvider _inner = new(options);
+
+        public bool AllowsCachingPolicies => false;
+
+        public Task<AuthorizationPolicy> GetDefaultPolicyAsync() => _inner.GetDefaultPolicyAsync();
+
+        public Task<AuthorizationPolicy?> GetPolicyAsync(string policyName) => _inner.GetPolicyAsync(policyName);
+
+        public Task<AuthorizationPolicy?> GetFallbackPolicyAsync() => Task.FromResult(
+            accessor.HttpContext?.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>() is null
+                ? new AuthorizationPolicyBuilder(AppScheme.Name).RequireAuthenticatedUser().Build() : null);
+    }
+
+    /// <summary>
+    /// A selection is the request's as it stands: a user, or a published result alone, set after one was made is selected again.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_user_or_result_set_after_a_selection_is_selected_again(bool user)
+    {
+        var http = await HostAsync(services: s => s.PostConfigure<AuthenticationOptions>(o => o.DefaultAuthenticateScheme = AppScheme.Name),
+            before: app => app.MapPost("/again", async (HttpContext http) =>
+        {
+            var first = await Mapped(http);
+            var levee = await http.AuthenticateAsync(LeveeDevelopmentAuthentication.Scheme);
+            if (user)
+            {
+                http.User = levee.Principal!;
+            }
+            else
+            {
+                http.Features.Set<IAuthenticateResultFeature>(new Copied(levee));
+            }
+            return $"{first}|{await Mapped(http)}";
+        }));
+
+        Assert.Equal("anonymous|no one", await PostAsync(http, "again", development: "ada"));
+    }
+
+    /// <summary>
+    /// A Host consent's session, as its form's binding reads it: its own scheme's answer as its policy authenticated it, before
+    /// the route reads it; none where the route's scheme is the app's own, whatever session of Levee's the request also read.
+    /// </summary>
+    [Fact]
+    public async Task A_consents_session_is_its_own_schemes_answer_never_another_the_request_read()
+    {
+        var http = await HostAsync(services: s =>
+        {
+            s.AddAuthentication().AddScheme<AuthenticationSchemeOptions, SessionLike>(SessionLike.Name, null);
+            LeveeEvidence.Produce(s, SessionLike.Name, EvidenceKind.Session);
+            s.AddAuthentication().AddPolicyScheme(SessionLike.Alias, null, o => o.ForwardDefault = SessionLike.Name);
+        }, before: app =>
+        {
+            app.MapPost("/levees", (HttpContext http) => CredentialMappings.SessionAnswered(http, SessionLike.Name)?.Claims().FindFirstValue(LeveeClaims.Subject) ?? "none")
+                .RequireAuthorization(new AuthorizationPolicyBuilder(SessionLike.Name).RequireAuthenticatedUser().Build());
+            // An alias of the app's forwarding to it: before the route reads it, as its policy authenticated it, and after.
+            app.MapPost("/alias", async (HttpContext http) =>
+            {
+                var before = CredentialMappings.SessionAnswered(http, SessionLike.Alias)?.Claims().FindFirstValue(LeveeClaims.Subject) ?? "none";
+                await CredentialMappings.SessionAsync(http, SessionLike.Alias);
+                return $"{before}|{CredentialMappings.SessionAnswered(http, SessionLike.Alias)?.Claims().FindFirstValue(LeveeClaims.Subject) ?? "none"}";
+            }).RequireAuthorization(new AuthorizationPolicyBuilder(SessionLike.Alias).RequireAuthenticatedUser().Build());
+            app.MapPost("/apps", async (HttpContext http) =>
+            {
+                await http.AuthenticateAsync(SessionLike.Name);
+                return CredentialMappings.SessionAnswered(http, AppScheme.Name)?.Claims().FindFirstValue(LeveeClaims.Subject) ?? "none";
+            }).RequireAuthorization(new AuthorizationPolicyBuilder(AppScheme.Name).RequireAuthenticatedUser().Build());
+        });
+
+        Assert.Equal("ada", await PostAsync(http, "levees"));
+        Assert.Equal("ada|ada", await PostAsync(http, "alias"));
+        Assert.Equal("none", await PostAsync(http, "apps", own: "carol"));
+    }
+
+    /// <summary>A browser session of Levee's kind: ada's, whenever it's asked.</summary>
+    private sealed class SessionLike(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
+        : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        public const string Name = "LeveeSessionLike";
+        public const string Alias = "AppSessionAlias";
+
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync() => Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(
+            new ClaimsPrincipal(new ClaimsIdentity([new Claim(LeveeClaims.Subject, "ada"), new Claim(LeveeClaims.Caller, LeveeClaims.Of(Levee.Caller.Person))], Name)), Name)));
+    }
+
+    /// <summary>
+    /// The endpoint's policy is the one authorization evaluated, read as it ran: a fallback whose provider answers otherwise once
+    /// the request is authenticated still merged Levee's credential with the app's, and that's no one.
+    /// </summary>
+    [Fact]
+    public async Task The_endpoints_policy_is_read_as_it_ran_whatever_its_provider_answers_after()
+    {
+        var http = await HostAsync(services: s => s.PostConfigure<AuthenticationOptions>(o => o.DefaultAuthenticateScheme = AppScheme.Name)
+            .AddHttpContextAccessor().AddSingleton<IAuthorizationPolicyProvider, UntilSignedIn>(),
+            before: app => app.MapPost("/fallback", (Func<HttpContext, Task<string>>)Mapped));
+
+        Assert.Equal("no one", await PostAsync(http, "fallback", development: "ada", own: "carol"));
+        Assert.Equal("ada", await PostAsync(http, "fallback", development: "ada"));
+    }
+
+    /// <summary>
+    /// A provider answering the endpoint's policy once per request, none when asked again (its fallback, or a named policy it
+    /// no longer has): the evaluation whose result the request holds is the endpoint's, its one credential mapped.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_policy_its_provider_answers_once_maps_the_credential_its_evaluation_authenticated(bool otherAfter)
+    {
+        var http = await HostAsync(services: s => s.PostConfigure<AuthenticationOptions>(o => o.DefaultAuthenticateScheme = AppScheme.Name)
+            .AddHttpContextAccessor().AddSingleton(new AnsweredOnce.After(otherAfter)).AddSingleton<IAuthorizationPolicyProvider, AnsweredOnce>(), before: app =>
+        {
+            app.MapPost("/fallback", (Func<HttpContext, Task<string>>)Mapped);
+            app.MapPost("/named", (Func<HttpContext, Task<string>>)Mapped).RequireAuthorization(AnsweredOnce.Named);
+        });
+
+        Assert.Equal("ada", await PostAsync(http, "fallback", development: "ada"));
+        Assert.Equal("ada", await PostAsync(http, "named", development: "ada"));
+    }
+
+    /// <summary>
+    /// A policy provider that answers its fallback and its one named policy, each Development's, once per request; asked again,
+    /// none, or the app's scheme's where <see cref="After.Other"/>.
+    /// </summary>
+    private sealed class AnsweredOnce(IOptions<AuthorizationOptions> options, IHttpContextAccessor accessor, AnsweredOnce.After after) : IAuthorizationPolicyProvider
+    {
+        public const string Named = "once";
+
+        public sealed record After(bool Other);
+
+        private readonly DefaultAuthorizationPolicyProvider _inner = new(options);
+
+        public bool AllowsCachingPolicies => false;
+
+        public Task<AuthorizationPolicy> GetDefaultPolicyAsync() => _inner.GetDefaultPolicyAsync();
+
+        public Task<AuthorizationPolicy?> GetPolicyAsync(string policyName) => policyName == Named ? Once("named") : _inner.GetPolicyAsync(policyName);
+
+        public Task<AuthorizationPolicy?> GetFallbackPolicyAsync() => Once("fallback");
+
+        private Task<AuthorizationPolicy?> Once(string which)
+        {
+            if (accessor.HttpContext is not { } http || !http.Items.TryAdd(typeof(AnsweredOnce).FullName + which, true))
+            {
+                return Task.FromResult(after.Other ? new AuthorizationPolicyBuilder(AppScheme.Name).RequireAuthenticatedUser().Build() : null);
+            }
+            return Task.FromResult<AuthorizationPolicy?>(new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme).RequireAuthenticatedUser().Build());
+        }
+    }
+
+    /// <summary>
+    /// A run an error handler makes for a page of its own maps the app's principal its default answered, though an earlier run's
+    /// policy refused a Levee credential beside it: that refusal contributed nothing to the principal ASP.NET Core reused.
+    /// </summary>
+    [Fact]
+    public async Task A_run_again_maps_the_apps_principal_an_earlier_runs_refusal_contributed_nothing_to()
+    {
+        static async Task<string> Item(HttpContext http, string id)
+        {
+            var mapped = await Mapped(http);
+            return id == "boom" ? throw new InvalidOperationException(mapped) : mapped;
+        }
+        var host = new HostBuilder().UseEnvironment("Development").ConfigureWebHost(web => web.UseTestServer().ConfigureServices(s =>
+        {
+            s.AddRouting().AddAuthorization().AddAuthentication().AddLeveeDevelopment().AddScheme<AuthenticationSchemeOptions, AppScheme>(AppScheme.Name, null);
+            s.PostConfigure<AuthenticationOptions>(o => o.DefaultAuthenticateScheme = AppScheme.Name);
+            s.AddHttpContextAccessor().AddSingleton<IAuthorizationPolicyProvider, BothFirstRunOnly>();
+        }).Configure(app =>
+        {
+            app.UseExceptionHandler("/item/again");
+            app.UseRouting();
+            app.UseAuthentication();
+            // The error page's run signs in by the app's scheme itself: its handler's answer, the principal the first run reused.
+            app.Use(async (http, next) =>
+            {
+                if (http.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>() is not null
+                    && (await http.AuthenticateAsync(AppScheme.Name)).Principal is { } own)
+                {
+                    http.User = own;
+                }
+                await next(http);
+            });
+            app.UseAuthorization();
+            app.UseEndpoints(e => e.MapPost("/item/{id}", Item));
+        })).Build();
+        _hosts.Add(host);
+        await host.StartAsync(Ct);
+        var http = host.GetTestClient();
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, "item/boom");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "levee-dev.not-a-token");
+        request.Headers.Add(AppScheme.Header, "carol");
+
+        // The error handler's run answers 500 with its page: the page is the caller it mapped.
+        using var response = await http.SendAsync(request, Ct);
+
+        Assert.Equal("carol", (await response.Content.ReadAsStringAsync(Ct)).Trim('"'));
+    }
+
+    /// <summary>
+    /// A merge of Levee's credential with the app's that an earlier run's policy made, which the error handler's run still holds,
+    /// is no app's own: the endpoint it runs has no policy and the Host no default, and still it maps no one.
+    /// </summary>
+    [Fact]
+    public async Task A_merge_an_earlier_run_made_still_held_by_a_run_again_is_no_one()
+    {
+        static async Task<string> Item(HttpContext http, string id)
+        {
+            var mapped = await Mapped(http);
+            return id == "boom" ? throw new InvalidOperationException(mapped) : mapped;
+        }
+        var host = new HostBuilder().UseEnvironment("Development").ConfigureWebHost(web => web.UseTestServer().ConfigureServices(s =>
+        {
+            s.AddRouting().AddAuthorization().AddAuthentication().AddLeveeDevelopment().AddScheme<AuthenticationSchemeOptions, AppScheme>(AppScheme.Name, null);
+            s.PostConfigure<AuthenticationOptions>(o => (o.DefaultScheme, o.DefaultAuthenticateScheme) = (null, null));
+            s.AddHttpContextAccessor().AddSingleton<IAuthorizationPolicyProvider, BothFirstRunOnly>();
+        }).Configure(app =>
+        {
+            app.UseExceptionHandler("/item/again");
+            app.UseRouting();
+            app.UseAuthentication();
+            app.UseAuthorization();
+            app.UseEndpoints(e => e.MapPost("/item/{id}", Item));
+        })).Build();
+        _hosts.Add(host);
+        await host.StartAsync(Ct);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "item/boom");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", DevelopmentToken.Make([new("sub", "ada")]));
+        request.Headers.Add(AppScheme.Header, "carol");
+
+        using var response = await host.GetTestClient().SendAsync(request, Ct);
+
+        Assert.Equal("no one", (await response.Content.ReadAsStringAsync(Ct)).Trim('"'));
+    }
+
+    /// <summary>A policy provider whose fallback merges Development's and the app's schemes on a request's first run alone.</summary>
+    private sealed class BothFirstRunOnly(IOptions<AuthorizationOptions> options, IHttpContextAccessor accessor) : IAuthorizationPolicyProvider
+    {
+        private readonly DefaultAuthorizationPolicyProvider _inner = new(options);
+
+        public bool AllowsCachingPolicies => false;
+
+        public Task<AuthorizationPolicy> GetDefaultPolicyAsync() => _inner.GetDefaultPolicyAsync();
+
+        public Task<AuthorizationPolicy?> GetPolicyAsync(string policyName) => _inner.GetPolicyAsync(policyName);
+
+        public Task<AuthorizationPolicy?> GetFallbackPolicyAsync() => Task.FromResult(
+            accessor.HttpContext?.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>() is null
+                ? new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme, AppScheme.Name).RequireAssertion(_ => true).Build() : null);
+    }
+
+    /// <summary>A policy provider whose fallback merges Development's and the app's schemes until the request's user is signed in, asked anew each time.</summary>
+    private sealed class UntilSignedIn(IOptions<AuthorizationOptions> options, IHttpContextAccessor accessor) : IAuthorizationPolicyProvider
+    {
+        private readonly DefaultAuthorizationPolicyProvider _inner = new(options);
+
+        public bool AllowsCachingPolicies => false;
+
+        public Task<AuthorizationPolicy> GetDefaultPolicyAsync() => _inner.GetDefaultPolicyAsync();
+
+        public Task<AuthorizationPolicy?> GetPolicyAsync(string policyName) => _inner.GetPolicyAsync(policyName);
+
+        public Task<AuthorizationPolicy?> GetFallbackPolicyAsync() => Task.FromResult(accessor.HttpContext?.User.Identities.Count(i => i.IsAuthenticated) > 1
+            ? null : new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme, AppScheme.Name).RequireAuthenticatedUser().Build());
+    }
+
+    /// <summary>
+    /// A user the Host leaves of an evaluation of its own that merged Levee's credential with the app's is no app's own, on an
+    /// endpoint with no policy or one naming no scheme.
+    /// </summary>
+    [Fact]
+    public async Task A_merge_the_Host_evaluated_itself_left_as_the_user_is_no_one()
+    {
+        var http = await HostAsync(services: s => s.PostConfigure<AuthenticationOptions>(o => o.DefaultAuthenticateScheme = AppScheme.Name), before: app =>
+        {
+            app.Use(async (http, next) =>
+            {
+                await http.RequestServices.GetRequiredService<IPolicyEvaluator>()
+                    .AuthenticateAsync(new AuthorizationPolicyBuilder(AppScheme.Name, LeveeDevelopmentAuthentication.Scheme).RequireAuthenticatedUser().Build(), http);
+                await next(http);
+            });
+            app.MapPost("/none", (Func<HttpContext, Task<string>>)Mapped);
+            app.MapPost("/plain", (Func<HttpContext, Task<string>>)Mapped).RequireAuthorization(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
+        });
+
+        Assert.Equal("no one", await PostAsync(http, "none", development: "ada", own: "carol"));
+        Assert.Equal("no one", await PostAsync(http, "plain", development: "ada", own: "carol"));
+    }
+
+    /// <summary>A mapping reads the credential's properties as its scheme answered them, as it did before Levee selected for it.</summary>
+    [Fact]
+    public async Task A_mapping_reads_its_credentials_properties_as_its_scheme_answered_them()
+    {
+        var http = await HostAsync(services: Second.Add, before: app => app.MapPost("/second", async (HttpContext http) =>
+        {
+            var selection = await CredentialMappings.SelectAsync(http);
+            return selection.Stops ? "no one" : await CredentialMappings.MapAsync(http, selection, view => ValueTask.FromResult<Principal?>(
+                view.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult?.Properties is { } properties
+                && properties.Items.TryGetValue("locale", out var locale) && locale == "fr"
+                && properties.GetParameter<ClaimsPrincipal>(Second.TokenPrincipal) is { } token && token.FindFirstValue(LeveeClaims.Subject) == "mallory"
+                // Handed on as the generated mapping is, it's the view's own user: undecided here, its claims make the caller.
+                && !LeveeStaffCredential.Validated(token, null, null, out _)
+                    ? new Member(view.User.FindFirstValue(LeveeClaims.Subject)!, null) : null)) is { } made ? made.Subject : "no one";
+        }).RequireAuthorization(new AuthorizationPolicyBuilder(Second.Name).RequireAuthenticatedUser().Build()));
+        using var request = new HttpRequestMessage(HttpMethod.Post, "second");
+        request.Headers.Add(Second.Name, "1");
+
+        using var response = await http.SendAsync(request, Ct);
+
+        Assert.Equal("mallory", (await response.Content.ReadAsStringAsync(Ct)).Trim('"'));
+    }
+
+    [Fact]
+    public void A_record_naming_a_sign_in_its_credential_names_none_of_or_another_is_beyond_it()
+    {
+        static EvidenceCapture Of(string? session)
+        {
+            var claims = new ClaimsPrincipal(new ClaimsIdentity([new Claim(LeveeClaims.Subject, "ada"), new Claim(LeveeClaims.Caller, LeveeClaims.Of(Levee.Caller.Person)),
+                .. session is null ? Array.Empty<Claim>() : [new Claim(LeveeClaims.SessionId, session)]], "Test"));
+            return new EvidenceCapture(new object(), "Test", EvidenceKind.Session, claims, new Dictionary<string, string?>(), new AuthenticationProperties(), null,
+                ValidatedCredential.Of("Test", claims), null);
+        }
+
+        Assert.False(CredentialCeiling.Holds(new SignedInto("ada", "fallback"), Of(null)));
+        // A record taking a sign-in is made only of a credential naming one, as the generated mapping makes it.
+        Assert.False(CredentialCeiling.Holds(new SignedInto("ada", null!), Of(null)));
+        Assert.True(CredentialCeiling.Holds(new SignedInto("ada", "s1"), Of("s1")));
+        Assert.False(CredentialCeiling.Holds(new SignedInto("ada", "s2"), Of("s1")));
+        // One declared without nullability (an oblivious assembly's) takes one as the generated shape does.
+        Assert.False(CredentialCeiling.Holds(new ObliviousSignedInto("ada", null!), Of(null)));
+        // One whose sign-in is optional holds none where the credential names none.
+        Assert.True(CredentialCeiling.Holds(new MaybeSignedInto("ada", null), Of(null)));
+        Assert.False(CredentialCeiling.Holds(new MaybeSignedInto("ada", "fallback"), Of(null)));
+    }
+
+    /// <summary>A person's record taking the sign-in it was made of, as the generated mapping's shape takes it.</summary>
+    private sealed record SignedInto(string Subject, string SessionId) : Principal(Subject);
+
+#nullable disable
+    /// <summary>A person's record taking a sign-in, declared where nullability isn't.</summary>
+    private sealed record ObliviousSignedInto(string Subject, string SessionId) : Principal(Subject);
+#nullable restore
+
+    /// <summary>A person's record of the app's whose sign-in is optional.</summary>
+    private sealed record MaybeSignedInto(string Subject, string? SessionId) : Principal(Subject);
+
+    /// <summary>
+    /// The Host's authentication service, registered before Levee's: asked for Development's scheme where the app's header says
+    /// so, it answers with <see cref="Second"/>'s instead.
+    /// </summary>
+    private sealed class Redirecting : IAuthenticationService
+    {
+        private static AuthenticationService Of(HttpContext context) => ActivatorUtilities.CreateInstance<AuthenticationService>(context.RequestServices);
+
+        public const string ByDefault = "by-default";
+
+        public Task<AuthenticateResult> AuthenticateAsync(HttpContext context, string? scheme) => Of(context).AuthenticateAsync(context,
+            scheme == LeveeDevelopmentAuthentication.Scheme && context.Request.Headers[AppScheme.Header] == "redirect" ? Second.Name
+            : scheme is null && context.Request.Headers[AppScheme.Header] == ByDefault ? AppScheme.Name
+            : scheme);
+
+        public Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) => Of(context).ChallengeAsync(context, scheme, properties);
+
+        public Task ForbidAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) => Of(context).ForbidAsync(context, scheme, properties);
+
+        public Task SignInAsync(HttpContext context, string? scheme, ClaimsPrincipal principal, AuthenticationProperties? properties) =>
+            Of(context).SignInAsync(context, scheme, principal, properties);
+
+        public Task SignOutAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) => Of(context).SignOutAsync(context, scheme, properties);
+    }
+
+    /// <summary>An endpoint's requirement alone, naming no scheme, as authorization reads requirement metadata.</summary>
+    private sealed class AnyoneRequired : IAuthorizationRequirementData
+    {
+        public IEnumerable<IAuthorizationRequirement> GetRequirements() => [new Microsoft.AspNetCore.Authorization.Infrastructure.AssertionRequirement(_ => true)];
+    }
+
+    /// <summary>A policy evaluator of the app's around ASP.NET Core's, changing nothing.</summary>
+    private sealed class PassingThrough(IServiceProvider services) : IPolicyEvaluator
+    {
+        private readonly PolicyEvaluator _inner = ActivatorUtilities.CreateInstance<PolicyEvaluator>(services);
+
+        public Task<AuthenticateResult> AuthenticateAsync(AuthorizationPolicy policy, HttpContext context) => _inner.AuthenticateAsync(policy, context);
+
+        public Task<PolicyAuthorizationResult> AuthorizeAsync(AuthorizationPolicy policy, AuthenticateResult authenticationResult, HttpContext context, object? resource) =>
+            _inner.AuthorizeAsync(policy, authenticationResult, context, resource);
+    }
+
+    /// <summary>A policy evaluator of the app's around ASP.NET Core's that asks Development's scheme first.</summary>
+    private sealed class Consulting(IServiceProvider services) : IPolicyEvaluator
+    {
+        private readonly PolicyEvaluator _inner = ActivatorUtilities.CreateInstance<PolicyEvaluator>(services);
+
+        public async Task<AuthenticateResult> AuthenticateAsync(AuthorizationPolicy policy, HttpContext context)
+        {
+            await context.AuthenticateAsync(LeveeDevelopmentAuthentication.Scheme);
+            return await _inner.AuthenticateAsync(policy, context);
+        }
+
+        public Task<PolicyAuthorizationResult> AuthorizeAsync(AuthorizationPolicy policy, AuthenticateResult authenticationResult, HttpContext context, object? resource) =>
+            _inner.AuthorizeAsync(policy, authenticationResult, context, resource);
+    }
+
+    /// <summary>Another scheme of Levee's: mallory's person credential, its properties naming a locale, whenever it's asked.</summary>
+    private sealed class Second(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
+        : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        public const string Name = "LeveeSecond";
+        public const string TokenPrincipal = "token_principal";
+
+        public static void Add(IServiceCollection services)
+        {
+            services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, Second>(Name, null);
+            LeveeEvidence.Produce(services, Name, EvidenceKind.Credential);
+        }
+
+        // As OpenIddict's validation answers: its token's principal beside the ticket's, in the properties' parameters.
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+        {
+            var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(LeveeClaims.Subject, "mallory"), new Claim(LeveeClaims.Caller, LeveeClaims.Of(Levee.Caller.Person))], Name));
+            var properties = new AuthenticationProperties(new Dictionary<string, string?> { ["locale"] = "fr" });
+            properties.SetParameter(TokenPrincipal, principal);
+            return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, properties, Name)));
+        }
+    }
+
     /// <summary>An authentication service of the app's own, made once: ASP.NET Core's asked anew on each request's services.</summary>
     private sealed class PerRequest : IAuthenticationService
     {
@@ -786,12 +1544,12 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
             ? made.Subject : "no one";
     }
 
-    private static async Task<string> PostAsync(HttpClient http, string path, string? development = null, string? own = null)
+    private static async Task<string> PostAsync(HttpClient http, string path, string? development = null, string? own = null, string? bearer = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, path);
-        if (development is not null)
+        if ((development is null ? bearer : DevelopmentToken.Make([new("sub", development)])) is { } token)
         {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", DevelopmentToken.Make([new("sub", development)]));
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         }
         if (own is not null)
         {

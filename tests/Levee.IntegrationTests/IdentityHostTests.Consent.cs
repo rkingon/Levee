@@ -48,8 +48,11 @@ public sealed partial class IdentityHostTests
     /// <summary>
     /// The Host, its consent's refusal answered with the app's page where <paramref name="page"/>, else Levee's plain text; its
     /// begin's form a component where <paramref name="component"/>, its antiforgery then only what naming the page composes.
+    /// Where <paramref name="earlyToken"/>, middleware after authorization mints each GET's antiforgery token before its route
+    /// runs; where <paramref name="merged"/>, the consent's routes are beneath a policy naming an app scheme that always succeeds.
     /// </summary>
-    private async Task<ConsentHost> ConsentHostAsync(bool page = false, bool component = false, Microsoft.AspNetCore.Authentication.IClaimsTransformation? transformation = null)
+    private async Task<ConsentHost> ConsentHostAsync(bool page = false, bool component = false, Microsoft.AspNetCore.Authentication.IClaimsTransformation? transformation = null,
+        bool earlyToken = false, bool merged = false)
     {
         var db = await DatabaseAsync();
         await OwnerScalarAsync(db, VendorLinksDb.Sql + PostgresFixture.Held<VendorLinksDb>());
@@ -84,6 +87,10 @@ public sealed partial class IdentityHostTests
                 {
                     s.AddSingleton(transformation);
                 }
+                if (merged)
+                {
+                    s.AddAuthentication().AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions, AlwaysApp>(AlwaysApp.Name, null);
+                }
                 s.AddSingleton<ILoggerProvider>(logs);
                 if (!component)
                 {
@@ -104,12 +111,27 @@ public sealed partial class IdentityHostTests
             {
                 // The operations' own antiforgery, as an app composes it: the begin is checked for the session by Levee alone.
                 app.UseAntiforgery();
-                (component
+                if (earlyToken)
+                {
+                    app.Use(async (http, next) =>
+                    {
+                        if (HttpMethods.IsGet(http.Request.Method))
+                        {
+                            http.RequestServices.GetRequiredService<Microsoft.AspNetCore.Antiforgery.IAntiforgery>().GetAndStoreTokens(http);
+                        }
+                        await next(http);
+                    });
+                }
+                var consent = (component
                     ? app.MapLeveeConsent<AppConsentForm>("/{tenant}/links/{id:guid}", (string tenant, Guid id) => new ConnectConsentLink(id, tenant), "/drive/callback",
                         callback => new FinishConsentLink(callback), LeveeIdentitySession.Scheme, Caller)
                     : app.MapLeveeConsent("/{tenant}/links/{id:guid}", (string tenant, Guid id) => new ConnectConsentLink(id, tenant), "/drive/callback",
                         callback => new FinishConsentLink(callback), LeveeIdentitySession.Scheme, Caller))
                     .Form("/form-bound/{tenant}", (string tenant, [FromForm] Guid id) => new ConnectConsentLink(id, tenant));
+                if (merged)
+                {
+                    consent.RequireAuthorization(new Microsoft.AspNetCore.Authorization.AuthorizeAttribute { AuthenticationSchemes = AlwaysApp.Name });
+                }
             });
         return new(app, db, tokens, logs, callers, tenant, ring);
     }
@@ -286,6 +308,68 @@ public sealed partial class IdentityHostTests
         var (_, fresh) = await ConsentFormAsync(browser, host, link);
         using var begun = await PostConsentAsync(browser, action, fresh);
         Assert.Equal(HttpStatusCode.Redirect, begun.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_consent_form_rendered_before_the_same_person_signed_in_again_is_refused_as_expired()
+    {
+        await using var host = await ConsentHostAsync();
+        var email = Address();
+        await UserAsync(host.App, email, ConsentPassword);
+        var browser = Client(host.App);
+        await PasswordSignInAsync(browser, email);
+        var link = Guid.CreateVersion7();
+        var (action, before) = await ConsentFormAsync(browser, host, link);
+        await PasswordSignInAsync(browser, email);
+
+        using var stale = await PostConsentAsync(browser, action, before);
+        Assert.Equal(HttpStatusCode.BadRequest, stale.StatusCode);
+        Assert.Equal(0, await host.AttemptsAsync());
+
+        var (_, fresh) = await ConsentFormAsync(browser, host, link);
+        using var begun = await PostConsentAsync(browser, action, fresh);
+        Assert.Equal(HttpStatusCode.Redirect, begun.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_consent_forms_token_minted_before_its_route_ran_begins_for_the_same_sign_in()
+    {
+        await using var host = await ConsentHostAsync(earlyToken: true);
+        var (browser, _) = await ConsentSignedInAsync(host);
+        var (action, token) = await ConsentFormAsync(browser, host, Guid.CreateVersion7());
+
+        using var begun = await PostConsentAsync(browser, action, token);
+
+        Assert.Equal(HttpStatusCode.Redirect, begun.StatusCode);
+    }
+
+    /// <summary>
+    /// A consent beneath a policy of the app's naming its own scheme, merged with the session's on its form: the form, its
+    /// admission and its begin are the session's person's, whatever the app's scheme answered beside it.
+    /// </summary>
+    [Fact]
+    public async Task A_consent_beneath_an_app_policy_merged_with_its_session_begins_for_the_sessions_person()
+    {
+        await using var host = await ConsentHostAsync(merged: true);
+        var (browser, subject) = await ConsentSignedInAsync(host);
+        var (action, token) = await ConsentFormAsync(browser, host, Guid.CreateVersion7());
+
+        using var begun = await PostConsentAsync(browser, action, token);
+
+        Assert.Equal(HttpStatusCode.Redirect, begun.StatusCode);
+        Assert.Equal(subject, Assert.Single(host.Callers).Subject);
+    }
+
+    /// <summary>The app's own scheme, signing in the same caller on every request.</summary>
+    private sealed class AlwaysApp(Microsoft.Extensions.Options.IOptionsMonitor<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions> options,
+        ILoggerFactory logger, System.Text.Encodings.Web.UrlEncoder encoder)
+        : Microsoft.AspNetCore.Authentication.AuthenticationHandler<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        public const string Name = "AlwaysApp";
+
+        protected override Task<Microsoft.AspNetCore.Authentication.AuthenticateResult> HandleAuthenticateAsync() =>
+            Task.FromResult(Microsoft.AspNetCore.Authentication.AuthenticateResult.Success(new Microsoft.AspNetCore.Authentication.AuthenticationTicket(
+                new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity([new System.Security.Claims.Claim("sub", "app-user")], Name)), Name)));
     }
 
     [Fact]

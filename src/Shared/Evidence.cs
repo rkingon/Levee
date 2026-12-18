@@ -38,6 +38,9 @@ internal static class LeveeEvidence
         return evidence;
     }
 
+    public static bool SameRun((object? ReExecuted, object? Handled) a, (object? ReExecuted, object? Handled) b) =>
+        ReferenceEquals(a.ReExecuted, b.ReExecuted) && ReferenceEquals(a.Handled, b.Handled);
+
     /// <summary>
     /// The run of the request's pipeline it's in now: a status page or an error handler runs it again with a feature of its
     /// own set, for another endpoint.
@@ -188,15 +191,16 @@ internal sealed class EvidenceObserver(IAuthenticationService inner, bool outerm
             return await inner.AuthenticateAsync(context, scheme);
         }
         var (attempt, running) = EvidenceAttempts.Begin(scheme, context);
+        // Which scheme is the default is read as the call runs: a provider answering by the request can name another later.
+        var byDefault = scheme is null || attempt.Parent is null ? await DefaultSchemeAsync(context) : null;
+        attempt.Resolved = scheme ?? byDefault;
         if (attempt.Parent is { } parent)
         {
             parent.Inner(attempt);
         }
         else
         {
-            // Which scheme is the default is read as the call runs: a provider answering by the request can name another later.
-            attempt.Default = scheme is null
-                || context.RequestServices.GetService<IAuthenticationSchemeProvider>() is { } schemes && (await schemes.GetDefaultAuthenticateSchemeAsync())?.Name == scheme;
+            attempt.Default = scheme is null || byDefault == scheme;
             attempt.Execution = LeveeEvidence.Execution(context);
             LeveeEvidence.Of(context).Attempted(attempt);
             ObservedEvaluator.Participant(context, attempt);
@@ -213,6 +217,9 @@ internal sealed class EvidenceObserver(IAuthenticationService inner, bool outerm
             EvidenceAttempts.End(running);
         }
     }
+
+    private static async Task<string?> DefaultSchemeAsync(HttpContext context) =>
+        context.RequestServices.GetService<IAuthenticationSchemeProvider>() is { } schemes ? (await schemes.GetDefaultAuthenticateSchemeAsync())?.Name : null;
 
     public Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) => inner.ChallengeAsync(context, scheme, properties);
 
@@ -243,7 +250,12 @@ internal sealed class ObservedEvaluator(IPolicyEvaluator inner) : IPolicyEvaluat
     public async Task<AuthenticateResult> AuthenticateAsync(AuthorizationPolicy policy, HttpContext context)
     {
         var observed = context.RequestServices.GetService<IAuthenticationService>() is IEvidenceObserver { Outermost: true };
-        var evaluation = new EvidenceEvaluation(policy.AuthenticationSchemes, inner.GetType() == typeof(PolicyEvaluator), observed, context.GetEndpoint());
+        var evaluation = new EvidenceEvaluation(policy.AuthenticationSchemes, inner.GetType() == typeof(PolicyEvaluator), observed, context.GetEndpoint())
+        {
+            Execution = LeveeEvidence.Execution(context),
+            // Read as authorization reads it, before this evaluation authenticates anything that could change its answer.
+            OfEndpointPolicy = await OfEndpointPolicyAsync(policy, context),
+        };
         var running = EvidenceEvaluations.Begin(evaluation);
         try
         {
@@ -258,8 +270,47 @@ internal sealed class ObservedEvaluator(IPolicyEvaluator inner) : IPolicyEvaluat
         }
     }
 
-    public Task<PolicyAuthorizationResult> AuthorizeAsync(AuthorizationPolicy policy, AuthenticateResult authenticationResult, HttpContext context, object? resource) =>
-        inner.AuthorizeAsync(policy, authenticationResult, context, resource);
+    /// <summary>
+    /// Whether <paramref name="policy"/> authenticates as the endpoint's own does, as authorization combines it from the endpoint's
+    /// metadata (its fallback where it names none; one of requirements alone naming no scheme): an evaluation of another
+    /// policy, the Host's for its own ends, is never the endpoint's. Unknown (null) where the endpoint's policy can't be read
+    /// again as authorization read it: none now, or a provider that no longer answers a name it named.
+    /// </summary>
+    private static async Task<bool?> OfEndpointPolicyAsync(AuthorizationPolicy policy, HttpContext context)
+    {
+        if (context.RequestServices.GetService<IAuthorizationPolicyProvider>() is not { } provider)
+        {
+            return null;
+        }
+        var endpoint = context.GetEndpoint();
+        AuthorizationPolicy? own;
+        try
+        {
+            own = await AuthorizationPolicy.CombineAsync(provider, endpoint?.Metadata.GetOrderedMetadata<IAuthorizeData>() ?? [],
+                endpoint?.Metadata.GetOrderedMetadata<AuthorizationPolicy>() ?? []);
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+        IReadOnlyList<string>? schemes = own?.AuthenticationSchemes
+            ?? (endpoint?.Metadata.GetOrderedMetadata<IAuthorizationRequirementData>() is { Count: > 0 } ? [] : null);
+        return schemes?.ToHashSet(StringComparer.Ordinal).SetEquals(policy.AuthenticationSchemes);
+    }
+
+    /// <summary>
+    /// The evaluation whose result authorization then decides on is the one the endpoint ran with: an evaluation middleware made
+    /// for its own ends, before or after, isn't.
+    /// </summary>
+    public Task<PolicyAuthorizationResult> AuthorizeAsync(AuthorizationPolicy policy, AuthenticateResult authenticationResult, HttpContext context, object? resource)
+    {
+        if (LeveeEvidence.Existing(context)?.Evaluations().LastOrDefault(e => ReferenceEquals(e.Returned, authenticationResult)
+            && ReferenceEquals(e.Endpoint, context.GetEndpoint()) && LeveeEvidence.SameRun(e.Execution, LeveeEvidence.Execution(context))) is { } evaluation)
+        {
+            evaluation.Authorized = true;
+        }
+        return inner.AuthorizeAsync(policy, authenticationResult, context, resource);
+    }
 }
 
 /// <summary>
@@ -379,7 +430,8 @@ internal class CapturedHandler<THandler>(IServiceProvider services) : IAuthentic
             : token is not null ? evidence.Pended<ValidatedCredential>(token)
             : null;
         return new EvidenceCapture(http, scheme, kind, principal, items, properties, token,
-            kind is EvidenceKind.Credential or EvidenceKind.Session ? validated ?? ValidatedCredential.Of(scheme, principal) : null, http.GetEndpoint());
+            kind is EvidenceKind.Credential or EvidenceKind.Session ? validated ?? ValidatedCredential.Of(scheme, principal) : null, http.GetEndpoint(),
+            properties.Parameters.Where(p => p.Key != LeveeEvidence.Validated).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal));
     }
 }
 
@@ -519,7 +571,8 @@ internal sealed class CapturedSignInHandler<THandler>(IServiceProvider services)
 
 /// <summary>
 /// The Host refuses to start where an authentication service or a policy evaluator was registered after Levee's: what decides a
-/// request's authentication would then be something Levee can't see.
+/// request's authentication would then be something Levee can't see. Where Identity composed, so too an antiforgery data
+/// provider, which would replace the provider's form binding.
 /// </summary>
 internal sealed class EvidenceAtStart(EvidenceRegistration registration, IOptions<AuthenticationOptions> options) : IHostedService
 {
@@ -533,6 +586,10 @@ internal sealed class EvidenceAtStart(EvidenceRegistration registration, IOption
         if (After(typeof(IPolicyEvaluator), registration.Evaluators) is { } evaluator)
         {
             throw new InvalidOperationException(EvidenceChecks.EvaluatorRegisteredAfter.Format(evaluator, EvidenceChecks.Above(registration.Composed, keysDefault)));
+        }
+        if (registration.Forms.Count > 0 && After(typeof(Microsoft.AspNetCore.Antiforgery.IAntiforgeryAdditionalDataProvider), registration.Forms) is { } forms)
+        {
+            throw new InvalidOperationException(EvidenceChecks.FormsRegisteredAfter.Format(forms, EvidenceChecks.Above([EvidenceComposed.Identity])));
         }
         return Task.CompletedTask;
 

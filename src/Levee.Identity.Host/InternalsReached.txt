@@ -64,6 +64,8 @@ Levee.ComposedModules.All
 Levee.ConsentChecks
 Levee.ConsentChecks.Caller(Levee.OperationContext, string, bool)
 Levee.ConsentChecks.ConsentHeld
+Levee.ConsentRouteMetadata
+Levee.ConsentRouteMetadata.Scheme
 Levee.CredentialKindUsed
 Levee.CredentialKindUsed.Add(Microsoft.Extensions.DependencyInjection.IServiceCollection, Levee.CredentialKindUsed)
 Levee.CredentialKindUsed.CredentialKindUsed(string, string, string)
@@ -119,6 +121,7 @@ Levee.EndpointGuard
 Levee.EvidenceAttempt
 Levee.EvidenceAttempt.Answer
 Levee.EvidenceAttempt.Answered(Levee.AttemptState, object, object, string, string)
+Levee.EvidenceAttempt.AnsweredByItsScheme(System.Func<string, bool>)
 Levee.EvidenceAttempt.AnsweredWithin()
 Levee.EvidenceAttempt.Captured(Levee.EvidenceCapture)
 Levee.EvidenceAttempt.Default
@@ -129,6 +132,7 @@ Levee.EvidenceAttempt.Inner(Levee.EvidenceAttempt)
 Levee.EvidenceAttempt.Owner
 Levee.EvidenceAttempt.Parent
 Levee.EvidenceAttempt.Requested
+Levee.EvidenceAttempt.Resolved
 Levee.EvidenceAttempt.State
 Levee.EvidenceAttempt.TicketScheme
 Levee.EvidenceAttempt.Token
@@ -143,25 +147,30 @@ Levee.EvidenceCapture.Claims()
 Levee.EvidenceCapture.Copy(System.Security.Claims.ClaimsPrincipal)
 Levee.EvidenceCapture.Credential
 Levee.EvidenceCapture.Endpoint
-Levee.EvidenceCapture.EvidenceCapture(object, string, Levee.EvidenceKind, System.Security.Claims.ClaimsPrincipal, System.Collections.Generic.IDictionary<string, string>, object, string, Levee.ValidatedCredential, object)
+Levee.EvidenceCapture.EvidenceCapture(object, string, Levee.EvidenceKind, System.Security.Claims.ClaimsPrincipal, System.Collections.Generic.IDictionary<string, string>, object, string, Levee.ValidatedCredential, object, System.Collections.Generic.IDictionary<string, object>)
 Levee.EvidenceCapture.IsBinding(object)
 Levee.EvidenceCapture.Item(string)
 Levee.EvidenceCapture.Items()
 Levee.EvidenceCapture.Kind
 Levee.EvidenceCapture.Owner
+Levee.EvidenceCapture.Parameters(System.Security.Claims.ClaimsPrincipal)
 Levee.EvidenceCapture.Scheme
 Levee.EvidenceCapture.Token
 Levee.EvidenceChecks
 Levee.EvidenceChecks.Above(System.Collections.Generic.IReadOnlyCollection<Levee.EvidenceComposed>, bool)
 Levee.EvidenceChecks.AuthenticationRegisteredAfter
 Levee.EvidenceChecks.EvaluatorRegisteredAfter
+Levee.EvidenceChecks.FormsRegisteredAfter
 Levee.EvidenceComposed
 Levee.EvidenceComposed.Identity
 Levee.EvidenceEvaluation
+Levee.EvidenceEvaluation.Authorized
 Levee.EvidenceEvaluation.Endpoint
 Levee.EvidenceEvaluation.EvidenceEvaluation(System.Collections.Generic.IReadOnlyList<string>, bool, bool, object)
+Levee.EvidenceEvaluation.Execution
 Levee.EvidenceEvaluation.Known
 Levee.EvidenceEvaluation.Observed
+Levee.EvidenceEvaluation.OfEndpointPolicy
 Levee.EvidenceEvaluation.Participant(Levee.EvidenceAttempt)
 Levee.EvidenceEvaluation.Participants()
 Levee.EvidenceEvaluation.Returned
@@ -171,7 +180,7 @@ Levee.EvidenceEvaluations.Begin(Levee.EvidenceEvaluation)
 Levee.EvidenceEvaluations.End(object)
 Levee.EvidenceEvaluations.Running
 Levee.EvidenceInvocation
-Levee.EvidenceInvocation.EvidenceInvocation(object, object, object, (object ReExecuted, object Handled))
+Levee.EvidenceInvocation.EvidenceInvocation(object, object, object, (object ReExecuted, object Handled), object, object, object)
 Levee.EvidenceKind
 Levee.EvidenceKind.Browser
 Levee.EvidenceKind.Credential
@@ -186,6 +195,7 @@ Levee.EvidenceRegistration
 Levee.EvidenceRegistration.Composed
 Levee.EvidenceRegistration.Evaluators
 Levee.EvidenceRegistration.EvidenceRegistration(object)
+Levee.EvidenceRegistration.Forms
 Levee.EvidenceRegistration.Made
 Levee.EvidenceRegistration.Observers
 Levee.EvidenceRegistration.Services
@@ -324,7 +334,9 @@ Levee.SealedSlot.Schema
 Levee.SealedSlot.Table
 Levee.SelectionOutcome
 Levee.SelectionOutcome.App
+Levee.SelectionOutcome.None
 Levee.SelectionOutcome.Proven
+Levee.SelectionOutcome.operator ==(Levee.SelectionOutcome, Levee.SelectionOutcome)
 Levee.SentOnceState
 Levee.SentOnceState.Absent
 Levee.SentOnceState.Burned

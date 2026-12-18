@@ -1514,6 +1514,12 @@ The Host's IAuthenticationService is …, registered after Levee's, so what deci
 The Host's IPolicyEvaluator is …, registered after Levee's, so which of an endpoint's schemes its policy authenticated with is something Levee can't see. Fix: leave policy evaluation to ASP.NET Core's, and put what yours adds in middleware or an authorization requirement. Registered where the Host composes, above …, Levee's wraps it and the Host starts (builder.Services.AddTransient<IPolicyEvaluator, YourPolicyEvaluator>()), but a request one of Levee's schemes answers then maps no one where it evaluates the endpoint's policy: which scheme answered is read of ASP.NET Core's own evaluator alone.
 ```
 
+### Forms registered after
+
+```text wrap
+The Host's IAntiforgeryAdditionalDataProvider is …, registered after Levee's, so the provider's forms (its pages', its consent answers' and a consent's read by Levee.Identity.Session) are no longer bound to the sign-in they were rendered for: one rendered before the browser signed in again would still be accepted. Fix: register yours where the Host composes, above …, so Levee keeps your data beside its own: builder.Services.AddSingleton<IAntiforgeryAdditionalDataProvider, YourAdditionalDataProvider>().
+```
+
 ### Not a path
 
 ```text wrap

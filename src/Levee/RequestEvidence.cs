@@ -30,13 +30,32 @@ internal sealed class EvidenceCapture
 {
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, object> Bindings = new();
     private static readonly object Captured = new();
+    private static readonly object TicketPrincipal = new();
 
     private readonly ClaimsPrincipal _claims;
     private readonly Dictionary<string, string?> _items;
+    private readonly Dictionary<string, object?> _parameters = new(StringComparer.Ordinal);
 
     public EvidenceCapture(object owner, string scheme, EvidenceKind kind, ClaimsPrincipal claims, IDictionary<string, string?> items, object binding, string? token,
-        ValidatedCredential? credential, object? endpoint)
+        ValidatedCredential? credential, object? endpoint, IDictionary<string, object?>? parameters = null)
     {
+        // What a handler keeps beside its items that a mapping read before (OpenIddict's token principal, the ticket's own): the
+        // ticket's principal kept as that, another copied, plain values as they are, anything else not kept.
+        foreach (var (key, value) in parameters ?? new Dictionary<string, object?>())
+        {
+            if (ReferenceEquals(value, claims))
+            {
+                _parameters[key] = TicketPrincipal;
+            }
+            else if (value is ClaimsPrincipal principal)
+            {
+                _parameters[key] = Copy(principal);
+            }
+            else if (value is null or string or bool or int or long or DateTimeOffset or DateTime or TimeSpan or Guid || value is Enum)
+            {
+                _parameters[key] = value;
+            }
+        }
         Owner = owner;
         Scheme = scheme;
         Kind = kind;
@@ -78,6 +97,10 @@ internal sealed class EvidenceCapture
 
     public Dictionary<string, string?> Items() => new(_items, StringComparer.Ordinal);
 
+    /// <summary>Its parameters, fresh copies, the ticket's own principal where it was one of them <paramref name="user"/>, the view's.</summary>
+    public Dictionary<string, object?> Parameters(ClaimsPrincipal user) => _parameters.ToDictionary(p => p.Key,
+        p => ReferenceEquals(p.Value, TicketPrincipal) ? user : p.Value is ClaimsPrincipal principal ? Copy(principal) : p.Value, StringComparer.Ordinal);
+
     public string? Item(string key) => _items.TryGetValue(key, out var value) ? value : null;
 
     /// <summary>Every identity cloned, each claim with it: nothing of the copy is shared with what it was made from.</summary>
@@ -104,6 +127,9 @@ internal sealed class EvidenceAttempt(string? requested, EvidenceAttempt? parent
     private readonly List<EvidenceAttempt> _inner = [];
 
     public string? Requested { get; } = requested;
+
+    /// <summary>The scheme the call asked for, the request's default as it ran where it named none.</summary>
+    public string? Resolved { get; set; }
 
     public EvidenceAttempt? Parent { get; } = parent;
 
@@ -166,6 +192,20 @@ internal sealed class EvidenceAttempt(string? requested, EvidenceAttempt? parent
         }
     }
 
+    /// <summary>
+    /// Every capture its scheme's own handler answered: the one it asked for, or the one a forwarding scheme it asked for
+    /// called on. A handler of Levee's forwards nowhere, so a capture of another scheme made within a call for one of them is
+    /// no answer of the scheme asked for, whatever ran it (a service of the Host's that answers one scheme with another's).
+    /// </summary>
+    public IReadOnlyList<EvidenceCapture> AnsweredByItsScheme(Func<string?, bool> produces)
+    {
+        lock (_gate)
+        {
+            return [.. _answered.Where(c => string.Equals(c.Scheme, Resolved, StringComparison.Ordinal)),
+                .. produces(Resolved) ? [] : _inner.SelectMany(i => i.AnsweredByItsScheme(produces))];
+        }
+    }
+
     /// <summary>This attempt and every call made within it, however deep.</summary>
     public IReadOnlyList<EvidenceAttempt> Within()
     {
@@ -205,6 +245,15 @@ internal sealed class EvidenceEvaluation(IReadOnlyList<string> schemes, bool kno
     public object? Endpoint { get; } = endpoint;
 
     public object? Returned { get; set; }
+
+    /// <summary>Whether authorization decided on what it returned: the endpoint's own evaluation.</summary>
+    public bool Authorized { get; set; }
+
+    /// <summary>Whether its policy authenticates as the endpoint's own does, as it was when it ran; null where that couldn't be read.</summary>
+    public bool? OfEndpointPolicy { get; init; }
+
+    /// <summary>The run of the request's pipeline it was made in: a status page's or an error handler's run is another.</summary>
+    public (object? ReExecuted, object? Handled) Execution { get; set; }
 
     public void Participant(EvidenceAttempt attempt)
     {
@@ -479,6 +528,9 @@ internal sealed class EvidenceRegistration(object services)
 
     public List<object> Evaluators { get; } = [];
 
+    /// <summary>The provider's form binding, where Identity's composed: an antiforgery data provider registered after it replaces it.</summary>
+    public List<object> Forms { get; } = [];
+
     /// <summary>What of Levee's the Host composed that observes its authentication, in order, as a start's refusal names it.</summary>
     public List<EvidenceComposed> Composed { get; } = [];
 
@@ -500,6 +552,12 @@ internal static class EvidenceChecks
         + "Registered where the Host composes, above {1}, Levee's wraps it and the Host starts "
         + "(builder.Services.AddTransient<IPolicyEvaluator, YourPolicyEvaluator>()), but a request one of Levee's schemes answers then maps no one "
         + "where it evaluates the endpoint's policy: which scheme answered is read of ASP.NET Core's own evaluator alone.");
+
+    public static readonly StartupCheck FormsRegisteredAfter = new("Sign-in",
+        "The Host's IAntiforgeryAdditionalDataProvider is {0}, registered after Levee's, so the provider's forms (its pages', its consent answers' and "
+        + "a consent's read by Levee.Identity.Session) are no longer bound to the sign-in they were rendered for: one rendered before the browser signed in "
+        + "again would still be accepted. Fix: register yours where the Host composes, above {1}, so Levee keeps your data beside its own: "
+        + "builder.Services.AddSingleton<IAntiforgeryAdditionalDataProvider, YourAdditionalDataProvider>().");
 
     /// <summary>
     /// As the Host writes it: Identity and API keys are parts of one AddLeveeHost call, keys made the default scheme
@@ -533,23 +591,31 @@ internal sealed record EvidenceScheme(string Scheme, EvidenceKind? Kind);
 /// One endpoint's invocation, by the very objects that identify it (the endpoint, its policy's evaluation, the result its
 /// request holds, the run of its pipeline): one key whichever package asks, so the gate and dispatch read one selection.
 /// </summary>
-internal sealed class EvidenceInvocation(object? endpoint, object? evaluation, object? result, (object? ReExecuted, object? Handled) run) : IEquatable<EvidenceInvocation>
+internal sealed class EvidenceInvocation(object? endpoint, object? evaluation, object? result, (object? ReExecuted, object? Handled) run, object? published = null,
+    object? user = null, object? latest = null) : IEquatable<EvidenceInvocation>
 {
     private readonly object? _endpoint = endpoint;
     private readonly object? _evaluation = evaluation;
     private readonly object? _result = result;
     private readonly (object? ReExecuted, object? Handled) _run = run;
+    private readonly object? _published = published;
+    private readonly object? _user = user;
+    private readonly object? _latest = latest;
 
     public bool Equals(EvidenceInvocation? other) =>
         other is not null && ReferenceEquals(_endpoint, other._endpoint) && ReferenceEquals(_evaluation, other._evaluation) && ReferenceEquals(_result, other._result)
-        && ReferenceEquals(_run.ReExecuted, other._run.ReExecuted) && ReferenceEquals(_run.Handled, other._run.Handled);
+        && ReferenceEquals(_run.ReExecuted, other._run.ReExecuted) && ReferenceEquals(_run.Handled, other._run.Handled)
+        && ReferenceEquals(_published, other._published) && ReferenceEquals(_user, other._user) && ReferenceEquals(_latest, other._latest);
 
     public override bool Equals(object? obj) => Equals(obj as EvidenceInvocation);
 
-    public override int GetHashCode() => HashCode.Combine(Hash(_endpoint), Hash(_evaluation), Hash(_result), Hash(_run.ReExecuted), Hash(_run.Handled));
+    public override int GetHashCode() => HashCode.Combine(Hash(_endpoint), Hash(_evaluation), Hash(_result), Hash(_run.ReExecuted), Hash(_run.Handled), Hash(_published), Hash(_user), Hash(_latest));
 
     private static int Hash(object? o) => o is null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o);
 }
+
+/// <summary>A Host consent's form or begin, as its endpoint's metadata marks it: the one scheme its session is read by.</summary>
+internal sealed record ConsentRouteMetadata(string Scheme);
 
 /// <summary>A route's session, read by the one scheme it names: one key whichever package asks.</summary>
 internal sealed record EvidenceNamed(string Scheme);

@@ -365,8 +365,10 @@ public static partial class LeveeIdentityServiceCollectionExtensions
             services.Remove(forms);
             services.Add(LeveeEvidence.Keyed(forms, own));
         }
-        services.Add(new ServiceDescriptor(typeof(IAntiforgeryAdditionalDataProvider), provider => new BrowserBoundForms(provider.GetRequiredService<LeveeIdentityOptions>(),
-            forms is null ? null : provider.GetRequiredKeyedService<IAntiforgeryAdditionalDataProvider>(own)), forms?.Lifetime ?? ServiceLifetime.Singleton));
+        var bound = new ServiceDescriptor(typeof(IAntiforgeryAdditionalDataProvider), provider => new BrowserBoundForms(provider.GetRequiredService<LeveeIdentityOptions>(),
+            forms is null ? null : provider.GetRequiredKeyedService<IAntiforgeryAdditionalDataProvider>(own)), forms?.Lifetime ?? ServiceLifetime.Singleton);
+        services.Add(bound);
+        ((EvidenceRegistration)services.Single(d => d.ServiceType == typeof(EvidenceRegistration)).ImplementationInstance!).Forms.Add(bound);
         return authentication;
     }
 
