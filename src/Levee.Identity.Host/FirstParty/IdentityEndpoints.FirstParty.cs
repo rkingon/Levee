@@ -29,9 +29,11 @@ public static partial class IdentityEndpoints
         var services = http.RequestServices;
         var issuer = GuestMerges.Issuer(http, options);
         var (verification, session) = ((string?)request[VerificationParameter] ?? "", (string?)request[SessionParameter] ?? "");
-        // OpenIddict authenticated the client against its cache: held again to its row as it is now, and its instance attested.
+        // OpenIddict authenticated the client against its cache: held again to its row as it is now, and its instance attested, the
+        // scope it asks for among what the evidence signed, since the tokens are issued for it.
         var (asking, _) = await services.GetRequiredService<FirstPartyClients>().AuthenticateAsync(http, issuer, request.ClientId, request.ClientSecret,
-            (string?)request[AttestationTokenParameter], FirstPartyStep.SignIn, FirstPartyClients.Digest(session), FirstPartyClients.Digest(verification));
+            (string?)request[AttestationTokenParameter], FirstPartyStep.SignIn, FirstPartyClients.Digest(session), FirstPartyClients.Digest(verification),
+            request.Scope ?? "");
         if (asking is null)
         {
             return Refused(Errors.UnauthorizedClient, "The client isn't one this provider signs people in for server-to-server.");

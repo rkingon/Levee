@@ -486,13 +486,15 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Forbidden, Web = true)]
     public const string SignInElsewhere = "sign_in.elsewhere";
 
-    /// <summary>The code isn't the one sent: try it again (a few tries a code), or send a new one.</summary>
+    /// <summary>
+    /// The code isn't the one live for this browser's challenge (mistyped, or a newer send replaced it): try it again (a few tries a
+    /// challenge), or send a new one.
+    /// </summary>
     [LeveeCode(ErrorKind.Validation, Web = true)]
     public const string SignInCodeWrong = "sign_in.code_wrong";
 
     /// <summary>
-    /// No code is live for this browser's challenge: it expired, was used, a newer one replaced it, or none was asked for in this
-    /// browser. Send a new one.
+    /// No code is live for this browser's challenge: it expired, was used, or none was asked for in this browser. Send a new one.
     /// </summary>
     [LeveeCode(ErrorKind.Validation, Web = true)]
     public const string SignInCodeExpired = "sign_in.code_expired";
@@ -522,8 +524,9 @@ public static class LeveeErrors
     public const string SignInSignedIn = "sign_in.signed_in";
 
     /// <summary>
-    /// The browser's session changed since its code was sent (signed out, or another guest or person since): nothing was
-    /// redeemed. Send a new code from where the browser is now.
+    /// The browser's session changed since its code was sent (signed out, or another guest or person since): no one was signed in
+    /// here. Send a new code from where the browser is now: a change seen only as the session was written found the verification
+    /// spent already, and the tokens it issued are revoked.
     /// </summary>
     [LeveeCode(ErrorKind.Conflict, Web = true)]
     public const string SignInSessionChanged = "sign_in.session_changed";

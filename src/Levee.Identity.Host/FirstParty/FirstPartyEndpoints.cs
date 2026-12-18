@@ -95,6 +95,8 @@ internal static class FirstPartyEndpoints
             http.Response.Headers.RetryAfter = ((long)Math.Ceiling(wait.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
             return FirstPartyClients.Answer(StatusCodes.Status429TooManyRequests, "slow_down", "Too many codes asked for from this address this hour; try again later.");
         }
+        // Read before the delivery, whose time a send the caps held back never takes: the answer is the same either way.
+        var expiresIn = Seconds(started.Expires - challenges.Now);
         if (code is not null)
         {
             await deliveries.SendAsync(channel, code, ct);
@@ -102,7 +104,7 @@ internal static class FirstPartyEndpoints
         return Results.Json(new Dictionary<string, object>
         {
             ["auth_session"] = started.Session,
-            ["expires_in"] = Seconds(started.Expires - challenges.Now),
+            ["expires_in"] = expiresIn,
             ["levee_address"] = address,
             ["levee_channel"] = Verifications.ChannelName(channel),
             ["levee_codes_per_hour"] = methods.CodesPerAddressPerHour,

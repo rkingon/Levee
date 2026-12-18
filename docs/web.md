@@ -1669,8 +1669,8 @@ app.MapPost("/try", async ([FromForm(Name = GuestKey.Field)] Guid key, HttpConte
   `/sign-in`), `sign_in.code_wrong`, `sign_in.code_expired`, `sign_in.too_many` (429), `sign_in.verification_invalid`,
   `sign_in.refused`, `sign_in.signed_in`, `sign_in.session_changed` (send a new code from where the browser is now),
   `sign_in.guest_moved`, `sign_in.guest_refused`, `sign_in.unavailable`. The flow is the browser's, a protected cookie of the
-  web's per flow, holding the session the browser had as the code was sent: verified and redeemed only there, and only while
-  that session holds. A first-party session signs out with the web's sign-out, ended server-to-server and recorded as the
+  web's per flow, holding the session the browser had as the code was sent: verified and redeemed only there, and redeemed
+  only while that session holds. A first-party session signs out with the web's sign-out, ended server-to-server and recorded as the
   person's sign-out, and the browser goes straight back ([Sign-in](sign-in.md#first-party-sign-in-server-to-server)):
 
 <!-- snippet: web-first-party-sign-in -->
