@@ -330,6 +330,10 @@ start until the database holds it at its package's version, naming the fix. In o
      caller's credential (a back office's client, an API key) doesn't hold every word the top role
      grants, or is bound to a scope key. A back office that founds organizations is issued the top role's words, or founds
      as staff signed in.
+   - **A published catalog records the modules' new operations.** Where a Host publishes `catalog.json` and composes a
+     module that now serves `levee.*` operations (staff's administration, below), `dotnet levee check` stays red, naming
+     them as added, until `dotnet levee catalog <Host project> --write` records the build's catalog; commit it with the
+     upgrade, then run the final `dotnet levee check`.
 
    What an app takes up when it chooses, in this release or a later deploy:
    - **A provider's key split out of its settings** (LEVEE270, [Vendor calls](providers.md#its-settings)), so Development
@@ -350,8 +354,9 @@ start until the database holds it at its package's version, naming the fix. In o
      job, and replaying a vendor's delivery, a webhook or a drain's rejected event. Founding an organization and inviting
      a member run as sent. Issuing a key or a client answers a receipt: the staff person takes its secret on the Host's
      credentials page, never through the call.
-   - **Staff through any MCP client arrives in 0.18.1:** in 0.18.0 a Host composing `t.Staff()` or `.LeveeStaffAccess(...)`
-     doesn't start, told to take it out; staff work through their own sign-in at the Host, where the administration, the
+   - **Staff through any MCP client arrives in 0.18.1:** in 0.18.0 `t.Staff()` fails the build (LEVEE180; suppressed,
+     the Host's start still refuses it), and a mapping's `.LeveeStaffAccess(...)` refuses the Host's start, each told to
+     take it out; staff work through their own sign-in at the Host, where the administration, the
      Approvals page and the Credentials page are theirs
      ([Staff through any MCP client](sign-in.md#staff-through-any-mcp-client)).
    - **A subscription resumed where its reader was** (`IResumableSubscriptionHandler`,
@@ -374,7 +379,8 @@ start until the database holds it at its package's version, naming the fix. In o
      the projects' table, its organization column: a member renames a project there and never makes, moves or removes
      one), and the platform twins (`*_for_member`) and the port are deleted. It ships in a deploy of its own, step 7.
 4. **The release's migration:** one, whose model change may be none (`dotnet ef migrations add Levee018`):
-   `migrationBuilder.UpgradeLeveeSchema()`. It moves each policy one of Levee's installers wrote (0.15.0 to 0.17.2) to
+   `migrationBuilder.UpgradeLeveeSchema()` (`UpgradeLeveeSchema("<schema>")` where Levee is in a schema of the app's). It
+   moves each policy one of Levee's installers wrote (0.15.0 to 0.17.2) to
    the read-once form, adds the membership directory's functions, replaces the job-end functions so an end Oxbow decided
    waits on a staff retry, and lets an organization's members read its audit at its level. The policies' move is the
    catalog's, no row rewritten, but altering a policy holds its table `ACCESS EXCLUSIVE` until the migration commits:
@@ -384,6 +390,9 @@ start until the database holds it at its package's version, naming the fix. In o
    statement ([Postgres](postgres.md#setup-as-the-owner)). A policy of the app's own under Levee's name is left as it is,
    unless it's exactly what an installer of Levee's wrote (its name, table, command, roles and predicates): that one is
    moved too, admitting what it did ([the decision](decisions/the-scope-policy-read-once-a-statement.md)).
+   A `Levee018` recorded without the call passes 0.18.0 unnoticed: the Tool migrates and the Host starts, its policies
+   still read per row. From 0.18.1 a Host refuses to start on that schema; a migration already applied isn't run again,
+   so add a new one whose `Up` is `migrationBuilder.UpgradeLeveeSchema()` (with Levee's schema named, as above).
 5. **The Tool, as the owner, before any 0.18 Host starts,** as every deploy runs it
    ([the Tool, whole](postgres.md#the-tool-whole)): the migrations, Oxbow's schema, the roles, then
    `LeveeSchema.Modules(LeveeComposition.Modules)`, which brings up each module the app composes: Levee.Identity to 2 (a

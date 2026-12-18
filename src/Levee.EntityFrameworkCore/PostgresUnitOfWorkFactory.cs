@@ -993,6 +993,13 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 {
                     problems.Add(PostgresChecks.KeysNotInstalled.Format(Schema));
                 }
+                // A migration recorded without UpgradeLeveeSchema() is otherwise noticed nowhere. Existence alone: the function
+                // is the owner's to run, never the runtime role's.
+                else if (await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                        $"select to_regprocedure('{Schema}.levee_policies_read_once()') is null as \"Value\"")).SingleAsync(ct))
+                {
+                    problems.Add(PostgresChecks.ReadOnceNotInstalled.Format(Schema, Schema == "public" ? "" : $"\"{Schema}\""));
+                }
                 foreach (var module in modules ?? [])
                 {
                     problems.AddRange(await module.AtStartAsync(db, ct));
