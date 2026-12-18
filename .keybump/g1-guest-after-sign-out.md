@@ -32,6 +32,7 @@ bump: patch
   browser whose guest its claim alone held (its first form's answer lost) wrote the guest's cookie but left the page's
   antiforgery token the visitor's, so the page's next post was refused `antiforgery.invalid`; the send now rotates it, as a
   guest start does, whatever the send answers. Both hand the page the guest's token too where the guest's session can't
-  be refreshed just then, its cookie the browser's all the same.
+  be refreshed just then, its cookie the browser's all the same; a guest gone for good (past its end, its refresh refused)
+  isn't given back at all, and the page keeps the visitor's token.
 - **A guest start presenting a session this replica can't open is never sent again:** read as a retired reservation, as
   one beneath it already was.

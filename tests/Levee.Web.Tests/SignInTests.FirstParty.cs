@@ -132,6 +132,64 @@ public sealed partial class SignInTests
         Assert.Equal("g1:True", await checkedNext.Content.ReadAsStringAsync(Ct));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_held_guest_whose_session_is_gone_for_good_is_not_given_back_and_the_page_keeps_the_visitors_token(bool keyed)
+    {
+        var refused = false;
+        var guests = Guests;
+        _provider = form => refused && form.Contains("grant_type=refresh_token", StringComparison.Ordinal)
+            ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                Content = new StringContent("""{"error":"invalid_grant"}""", System.Text.Encoding.UTF8, "application/json"),
+            })
+            : form.Contains("login_hint=", StringComparison.Ordinal)
+                ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"auth_session":"flow-1","levee_address":"person@example.test","levee_channel":"email","expires_in":600}""",
+                        System.Text.Encoding.UTF8, "application/json"),
+                })
+                : guests(form);
+        await WebAsync(
+            oidc: o => o.Configuration!.AdditionalData["levee_challenge_endpoint"] = "https://identity.test/connect/challenge",
+            map: web =>
+            {
+                web.MapPost("/start/send", async (HttpContext http, CancellationToken ct) =>
+                {
+                    var sent = await http.SendSignInCodeAsync("person@example.test", ct);
+                    return sent is { IsSuccess: false } failed ? LeveeResults.Failure(failed.Error!) : Results.Ok();
+                });
+                web.MapPost("/check", async (HttpContext http, IAntiforgery antiforgery) =>
+                    Results.Text($"{http.User.FindFirst("sub")?.Value}:{await antiforgery.IsRequestValidAsync(http)}"));
+            });
+        var key = RenderedNow;
+        // The guest's first form committed and its answer lost; then its token is past its time and the provider refuses its refresh.
+        using (await SendAsync("/start", Browser, method: HttpMethod.Post, guestKey: key))
+        {
+        }
+        _time.Advance(TimeSpan.FromMinutes(20));
+        refused = true;
+
+        using var answered = keyed
+            ? await SendAsync("/start", Browser, htmx: true, method: HttpMethod.Post, guestKey: key)
+            : await SendAsync("/start/send", Browser, htmx: true, method: HttpMethod.Post);
+        var jar = new Jar();
+        jar.Apply(answered);
+        var (cookies, visitors) = Browsed(jar.Header);
+        // The token the page posts next: one the answer handed it, else the one it had.
+        var token = answered.Headers.TryGetValues("HX-Trigger", out var triggers) && System.Text.Json.JsonDocument.Parse(triggers.Single()).RootElement
+            .TryGetProperty("levee:antiforgery", out var handed) ? handed.GetProperty("token").GetString()! : visitors!;
+        using var client = _web!.GetTestClient();
+        using var next = new HttpRequestMessage(HttpMethod.Post, "https://web.test/check");
+        next.Headers.Add("Cookie", cookies);
+        next.Headers.Add("RequestVerificationToken", token);
+        using var checkedNext = await client.SendAsync(next, Ct);
+
+        Assert.DoesNotContain(".Levee.Session", jar.Header, StringComparison.Ordinal);
+        Assert.Equal(":True", await checkedNext.Content.ReadAsStringAsync(Ct));
+    }
+
     [Fact]
     public async Task A_post_fragments_code_send_failing_after_it_gave_the_held_guest_back_keeps_its_cookie_and_the_guests_token()
     {

@@ -745,7 +745,10 @@ starts on 0.12.
 - **One key ring.** A sealed credential, a job's sealed input and the web's cookies are sealed under the app's Data
   Protection key ring: every replica that seals or opens one shares it, persisted, under one application name, its keys
   protected at rest as the hosting allows ([the key ring](connections.md#the-key-ring)). A ring each replica made for
-  itself opens nothing another sealed.
+  itself opens nothing another sealed (a Host warns `ResumeSealedElsewhere` as a reader brings one back sealed elsewhere).
+  A web takes a session record no key it holds opens as retired, which holds only under one ring: under rings of their
+  own, a first-party sign-in on one replica writes over a session another replica holds live, and a sign-out of a guest
+  the browser holds by its claim alone answers done while a replica that opens the guest's record can give it back.
 - **A proxy in front of a web passes its session.** A web signed in with `AddLeveeSignIn` keeps the session's tokens in
   its session store and the browser a small credential cookie ([Webs](web.md#in-production)). A web upgraded from 0.14
   still receives 0.14's whole cookie, about 10 KB in chunks of 4 KB (`<name>C1`, `<name>C2`, ...), until its first request

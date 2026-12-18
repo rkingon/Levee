@@ -1266,9 +1266,25 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
         }
         credential = credential with { BegunAt = state.BegunAt };
         Append(http, credential);
+        http.Items[GivenBackFrom] = http.Items[Key];
         http.Items[Key] = new BrowserSession { Status = SessionStatus.Live, Selected = credential, Record = record, State = state, Ticket = opened };
         return opened;
     }
+
+    /// <summary>
+    /// A guest <see cref="ResumeAsync"/> gave back whose session is gone for good: its cookie taken back, and the request the
+    /// browser's as it was, so nothing it answers hands the page a token for a guest no request can be.
+    /// </summary>
+    internal void Withdraw(HttpContext http)
+    {
+        if (http.Items[Key] is BrowserSession { Selected: { } given } && http.Items.Remove(GivenBackFrom, out var before))
+        {
+            Delete(http, given.Cookie);
+            http.Items[Key] = before;
+        }
+    }
+
+    private static readonly object GivenBackFrom = new();
 
     /// <summary>
     /// The browser a request comes from, as far as a form key binds it: its antiforgery cookie, digested; or the one this request

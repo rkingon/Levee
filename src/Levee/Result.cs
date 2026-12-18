@@ -461,7 +461,12 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Forbidden, Web = true)]
     public const string GuestRefused = "guest.refused";
 
-    /// <summary>The provider couldn't make the visitor a guest just now (out of reach, failing, or its decision unanswered): try again.</summary>
+    /// <summary>
+    /// The provider couldn't make the visitor a guest just now (out of reach, failing, or its decision unanswered), or the guest an
+    /// earlier try made is back in the browser with its token's refresh unanswered: try again. A start that just reserved its
+    /// guest's credential, answered by <c>LeveeResults.Failure</c>, is a 307 instead, sending the form again once (its query marked
+    /// <c>levee_reserved</c>), never this error's 503.
+    /// </summary>
     [LeveeCode(ErrorKind.Unavailable, Web = true)]
     public const string GuestUnavailable = "guest.unavailable";
 
@@ -514,7 +519,8 @@ public static class LeveeErrors
 
     /// <summary>
     /// The provider refused the sign-in: the app's sign-in decision said no, the account can't sign in (locked out, or the
-    /// address isn't one it signs in by), or the web isn't a first-party client. Nothing changed for the browser.
+    /// address isn't one it signs in by), or the web isn't a first-party client. No one was signed in; a guest the browser held by
+    /// its claim alone, given back as the code was asked for, is the browser's again, its cookie and the page's token with it.
     /// </summary>
     [LeveeCode(ErrorKind.Forbidden, Web = true)]
     public const string SignInRefused = "sign_in.refused";
