@@ -14,7 +14,7 @@ never edited: `LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests` rewrites i
 | Package | Module | Schema | Host side | Oxbow jobs | Provides |
 |---|---|---|---|---|---|
 | `Levee.Admin` | `admin` | none | · | · | · |
-| `Levee.ApiAccess` | `api_access` | 4 | `Levee.ApiAccess.Host` | · | `IApiKeys`, `IRegisteredClients` |
+| `Levee.ApiAccess` | `api_access` | 3 | `Levee.ApiAccess.Host` | · | `IApiKeys`, `IRegisteredClients` |
 | `Levee.Events` | `events` | 2 | · | ✓ | · |
 | `Levee.Identity` | `identity` | 3 | `Levee.Identity.Host` | · | `IStaff` |
 | `Levee.Inbound` | `inbound` | 3 | `Levee.Inbound.Host` | ✓ | `IInboundDeliveries` |

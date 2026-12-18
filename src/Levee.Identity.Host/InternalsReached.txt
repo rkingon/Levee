@@ -156,7 +156,6 @@ Levee.IStaffStanding
 Levee.IStaffStanding.HoldsAsync(string, Levee.StaffConsent, System.Threading.CancellationToken)
 Levee.IStaffStanding.Still(string, Levee.StaffConsent)
 Levee.IStaffStore
-Levee.IStaffStore.HoldAsync(System.Guid, string, System.Threading.CancellationToken)
 Levee.IStaffStore.LiveAsync(System.Guid, string, System.Threading.CancellationToken)
 Levee.IStaffStore.MatchAsync(string, System.Collections.Generic.IReadOnlyList<string>, System.Threading.CancellationToken)
 Levee.LeveeClaims.Parse(string)
@@ -283,8 +282,20 @@ Levee.EntityFrameworkCore.OperationRefusedException.OperationRefusedException(Le
 Levee.EntityFrameworkCore.StartChecksHost
 
 [Levee.Identity]
+Levee.Identity.HeldConnection.Client
+Levee.Identity.HeldConnection.Deadline
+Levee.Identity.HeldConnection.DurationSeconds
+Levee.Identity.HeldConnection.Grant
+Levee.Identity.HeldConnection.Refreshes
+Levee.Identity.HeldConnection.Resource
+Levee.Identity.HeldConnection.SignedIn
 Levee.Identity.IdentityModuleSchema
 Levee.Identity.IdentityModuleSchema.Name
+Levee.Identity.PostgresStaffConnections
+Levee.Identity.PostgresStaffConnections.EndAsync(string, System.TimeSpan?, System.Threading.CancellationToken)
+Levee.Identity.PostgresStaffConnections.HoldAsync(string, string, System.Threading.CancellationToken)
+Levee.Identity.PostgresStaffConnections.KeepAsync(string, string, string, System.Guid, string, System.DateTimeOffset, System.DateTimeOffset, System.TimeSpan, bool, System.Threading.CancellationToken)
+Levee.Identity.PostgresStaffConnections.LiveAsync(string, string, System.Guid, System.Threading.CancellationToken)
 Levee.Identity.SchemeSecretChecks
 Levee.Identity.SchemeSecretChecks.NoSource
 Levee.Identity.SchemeSecretChecks.NoStore
@@ -296,7 +307,7 @@ Levee.Identity.SchemeSecretsKept.Key(string)
 Levee.Identity.SchemeSecretsKept.Root
 Levee.Identity.SchemeSecretsKept.Secret
 Levee.Identity.StaffLocks
-Levee.Identity.StaffLocks.NoWaitAsync<T>(Levee.IAmbientTransaction, System.Func<System.Threading.Tasks.Task<T>>, System.Threading.CancellationToken)
+Levee.Identity.StaffLocks.BoundAsync(Levee.IAmbientTransaction, System.Threading.CancellationToken)
 Levee.Identity.StaffOptions
 Levee.Identity.StaffOptions.Declared
 Levee.Identity.StaffText

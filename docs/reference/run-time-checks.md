@@ -1328,7 +1328,7 @@ AddLeveeSchemeSecrets names … as where the secret is sealed, which isn't one o
 ### Consent held
 
 ```text wrap
-… asked IConsents to revoke consent …, and a call in flight holds it (this one or one that sent it, spending under the staff connection it consents to until its write commits, or another, past the wait a revocation from inside a call is given): nothing was revoked. Fix: revoke it from a call of its own, not sent from inside one spending under it, or send it again once the call holding it has returned.
+… asked IConsents to revoke consent …, and a call in flight spending under the staff connection it consents to holds it until its write commits, longer than a revocation from inside a call waits (5 seconds, none from a call another call's handler sent, since what it waits on may be waiting on it): nothing was revoked. Fix: revoke it from a call of its own, not sent from inside another, or send it again once the call holding it has returned.
 ```
 
 ### Declared twice
