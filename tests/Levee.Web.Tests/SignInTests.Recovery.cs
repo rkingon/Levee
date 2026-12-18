@@ -192,13 +192,31 @@ public sealed partial class SignInTests
     }
 
     [Fact]
-    public async Task A_browser_that_signed_out_starts_its_next_guest_in_a_credential_reserved_first()
+    public async Task A_browser_that_signed_out_starts_its_next_guest_at_once_in_the_credential_its_sign_out_reserved()
     {
         _provider = Guests;
         await WebAsync();
         var jar = new Jar();
         jar.Put(await SessionAsync(TimeSpan.FromMinutes(15)));
         jar.Apply(await SendAsync("/leave", jar.Header, method: HttpMethod.Post));
+
+        using var made = await SendAsync("/start", jar.Header, method: HttpMethod.Post);
+
+        Assert.Equal("Guest:guest-access", await made.Content.ReadAsStringAsync(Ct));
+        Assert.Equal([await MeAsync(jar.Header)], _notes);
+        Assert.Equal(1, GuestsAsked);
+    }
+
+    [Fact]
+    public async Task A_browser_whose_sign_outs_answer_was_lost_starts_its_next_guest_in_a_credential_reserved_first()
+    {
+        _provider = Guests;
+        await WebAsync();
+        var jar = new Jar();
+        jar.Put(await SessionAsync(TimeSpan.FromMinutes(15)));
+        using (await SendAsync("/leave", jar.Header, method: HttpMethod.Post))
+        {
+        }
         var key = Guid.CreateVersion7(_time.GetUtcNow()).ToString();
 
         using var reserving = await SendAsync("/start", jar.Header, method: HttpMethod.Post, guestKey: key);
@@ -226,7 +244,6 @@ public sealed partial class SignInTests
         var jar = new Jar();
         jar.Put(await SessionAsync(TimeSpan.FromMinutes(15)));
         jar.Apply(await SendAsync("/leave", jar.Header, method: HttpMethod.Post));
-        jar.Apply(await SendAsync("/start", jar.Header, method: HttpMethod.Post));
 
         var starting = SendAsync("/start", jar.Header, method: HttpMethod.Post);
         await UntilAsync(() => Task.FromResult(GuestsAsked == 1));
@@ -248,7 +265,6 @@ public sealed partial class SignInTests
         var jar = new Jar();
         jar.Put(await SessionAsync(TimeSpan.FromMinutes(15)));
         jar.Apply(await SendAsync("/leave", jar.Header, method: HttpMethod.Post));
-        jar.Apply(await SendAsync("/start", jar.Header, method: HttpMethod.Post));
         await using var scope = _web!.Services.CreateAsyncScope();
         var leaving = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
         leaving.Request.Headers.Cookie = jar.Header;
@@ -265,13 +281,16 @@ public sealed partial class SignInTests
     }
 
     [Fact]
-    public async Task A_sign_out_retires_every_reservation_the_browser_sent_and_a_later_try_reserves_afresh()
+    public async Task A_sign_out_retires_every_reservation_the_browser_sent_and_hands_it_one_afresh()
     {
         _provider = Guests;
         await WebAsync();
         var jar = new Jar();
         jar.Put(await SessionAsync(TimeSpan.FromMinutes(15)));
-        jar.Apply(await SendAsync("/leave", jar.Header, method: HttpMethod.Post));
+        // Its answer lost: the browser's forms reserve their own.
+        using (await SendAsync("/leave", jar.Header, method: HttpMethod.Post))
+        {
+        }
         var signedOut = jar.Header;
         jar.Apply(await SendAsync("/start", jar.Header, method: HttpMethod.Post));
         var first = jar.Header;
@@ -283,20 +302,22 @@ public sealed partial class SignInTests
         using var again = await SendAsync("/start", jar.Header, method: HttpMethod.Post);
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, stale.StatusCode);
-        Assert.Empty(_notes);
-        // No reservation left in the browser: this try reserves anew, and no guest was asked for.
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, again.StatusCode);
-        Assert.Equal(0, GuestsAsked);
+        // None of the retired ones left in the browser: its guest goes into the one the sign-out reserved, the stale form's none.
+        Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+        Assert.Equal(1, GuestsAsked);
+        Assert.Equal([await MeAsync(jar.Header)], _notes);
     }
 
     [Fact]
-    public async Task A_reservation_whose_session_was_signed_out_again_since_is_retired_and_the_next_try_reserves_afresh()
+    public async Task A_reservation_whose_session_was_signed_out_again_since_is_reserved_afresh_with_no_guest_asked_for_it()
     {
         _provider = Guests;
         await WebAsync();
         var jar = new Jar();
         jar.Put(await SessionAsync(TimeSpan.FromMinutes(15)));
-        jar.Apply(await SendAsync("/leave", jar.Header, method: HttpMethod.Post));
+        using (await SendAsync("/leave", jar.Header, method: HttpMethod.Post))
+        {
+        }
         var signedOut = jar.Header;
         var key = Guid.CreateVersion7(_time.GetUtcNow()).ToString();
         jar.Apply(await SendAsync("/start", jar.Header, method: HttpMethod.Post, guestKey: key));
@@ -306,14 +327,11 @@ public sealed partial class SignInTests
         // The same form throughout.
         using var lost = await SendAsync("/start", jar.Header, method: HttpMethod.Post, guestKey: key);
         jar.Apply(lost);
-        using var reserving = await SendAsync("/start", jar.Header, method: HttpMethod.Post, guestKey: key);
-        jar.Apply(reserving);
         using var made = await SendAsync("/start", jar.Header, method: HttpMethod.Post, guestKey: key);
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, lost.StatusCode);
-        Assert.True(Cleared(lost));
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, reserving.StatusCode);
         Assert.Equal(HttpStatusCode.OK, made.StatusCode);
+        Assert.Equal(1, GuestsAsked);
         Assert.Equal([await MeAsync(jar.Header)], _notes);
     }
 
@@ -570,7 +588,6 @@ public sealed partial class SignInTests
         var jar = new Jar();
         jar.Put(await SessionAsync(TimeSpan.FromMinutes(15)));
         jar.Apply(await SendAsync("/leave", jar.Header, method: HttpMethod.Post));
-        jar.Apply(await SendAsync("/start", jar.Header, method: HttpMethod.Post));
         var reserved = jar.Header;
         // A later credential the browser holds, moved on elsewhere: the one read, the reservation beneath it unread.
         _time.Advance(TimeSpan.FromSeconds(1));
@@ -666,7 +683,6 @@ public sealed partial class SignInTests
         var jar = new Jar();
         jar.Put(await SessionAsync(TimeSpan.FromMinutes(15)));
         jar.Apply(await SendAsync("/leave", jar.Header, method: HttpMethod.Post));
-        jar.Apply(await SendAsync("/start", jar.Header, method: HttpMethod.Post));
         _time.Advance(TimeSpan.FromMinutes(3));
         using var made = await SendAsync("/start", jar.Header, method: HttpMethod.Post, guestKey: key);
         gate.SetResult();
@@ -686,7 +702,6 @@ public sealed partial class SignInTests
         var jar = new Jar();
         jar.Put(await SessionAsync(TimeSpan.FromMinutes(15)));
         jar.Apply(await SendAsync("/leave", jar.Header, method: HttpMethod.Post));
-        jar.Apply(await SendAsync("/start", jar.Header, method: HttpMethod.Post));
         var writes = 0;
         // The guest start's third write is the reservation's own: kept, its answer lost, the store then unable to say so.
         _sessions!.AfterWrite = () =>
@@ -766,7 +781,10 @@ public sealed partial class SignInTests
         await WebAsync();
         var jar = new Jar();
         jar.Put(await SessionAsync(TimeSpan.FromMinutes(15)));
-        jar.Apply(await SendAsync("/leave", jar.Header, method: HttpMethod.Post));
+        // Its answer lost: the browser's forms reserve their own.
+        using (await SendAsync("/leave", jar.Header, method: HttpMethod.Post))
+        {
+        }
         var signedOut = jar.Header;
         using var first = await SendAsync("/start", signedOut, method: HttpMethod.Post);
         using var second = await SendAsync("/start", signedOut, method: HttpMethod.Post);

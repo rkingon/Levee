@@ -104,7 +104,7 @@ public static partial class LeveeSignIn
             // The browser's guest is being carried into a sign-in whose answer it hasn't had: that's answered first.
             return Error.Unauthenticated("A sign-in carrying this browser's guest is still to be answered: sign in to go on.");
         }
-        if (session is { Reservation: null, Selected: not null })
+        if (session.Selected is not null && !WebSessions.HoldsReservation(session))
         {
             // The browser holds a session that isn't live: its guest goes into a credential it holds first, so no answer lost or
             // late on the way can leave its first write where the browser can't reach it.
