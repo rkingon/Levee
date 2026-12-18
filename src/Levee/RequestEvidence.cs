@@ -463,10 +463,10 @@ internal static class EvidenceChecks
         "The Host's IPolicyEvaluator is {0}, registered after Levee's, so which of an endpoint's schemes its policy authenticated with is something "
         + "Levee can't see. Fix: leave policy evaluation to ASP.NET Core's, and put what yours adds in middleware or an authorization requirement. "
         + "Registered where the Host composes, above {1}, Levee's wraps it and the Host starts "
-        + "(builder.Services.AddTransient<IPolicyEvaluator, YourPolicyEvaluator>()), but an endpoint whose policy names one of Levee's schemes "
-        + "then maps no one: which scheme answered is read of ASP.NET Core's own evaluator alone.");
+        + "(builder.Services.AddTransient<IPolicyEvaluator, YourPolicyEvaluator>()), but a request one of Levee's schemes answers then maps no one "
+        + "where it evaluates the endpoint's policy: which scheme answered is read of ASP.NET Core's own evaluator alone.");
 
-    /// <summary>Where the Host composed what observes its authentication, as it writes it: its AddLeveeHost's parts in one call.</summary>
+    /// <summary>As the Host writes it: Identity and API keys are parts of one AddLeveeHost call.</summary>
     public static string Above(IReadOnlyCollection<EvidenceComposed> composed)
     {
         var host = composed.Where(c => c != EvidenceComposed.Development)

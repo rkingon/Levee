@@ -219,8 +219,8 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
 
         Assert.StartsWith("The Host's IPolicyEvaluator is PolicyEvaluator, registered after Levee's", refused.Message, StringComparison.Ordinal);
         Assert.Contains("above builder.Services.AddAuthentication().AddLeveeDevelopment(), Levee's wraps it and the Host starts "
-            + "(builder.Services.AddTransient<IPolicyEvaluator, YourPolicyEvaluator>()), but an endpoint whose policy names one of Levee's schemes "
-            + "then maps no one", refused.Message, StringComparison.Ordinal);
+            + "(builder.Services.AddTransient<IPolicyEvaluator, YourPolicyEvaluator>()), but a request one of Levee's schemes answers then maps no one "
+            + "where it evaluates the endpoint's policy", refused.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("AddScoped", refused.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("Identity", refused.Message, StringComparison.Ordinal);
     }

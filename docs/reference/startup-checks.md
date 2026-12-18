@@ -1523,7 +1523,7 @@ The Host's IAuthenticationService is …, registered after Levee's, so what deci
 ### Evaluator registered after
 
 ```text wrap
-The Host's IPolicyEvaluator is …, registered after Levee's, so which of an endpoint's schemes its policy authenticated with is something Levee can't see. Fix: leave policy evaluation to ASP.NET Core's, and put what yours adds in middleware or an authorization requirement. Registered where the Host composes, above …, Levee's wraps it and the Host starts (builder.Services.AddTransient<IPolicyEvaluator, YourPolicyEvaluator>()), but an endpoint whose policy names one of Levee's schemes then maps no one: which scheme answered is read of ASP.NET Core's own evaluator alone.
+The Host's IPolicyEvaluator is …, registered after Levee's, so which of an endpoint's schemes its policy authenticated with is something Levee can't see. Fix: leave policy evaluation to ASP.NET Core's, and put what yours adds in middleware or an authorization requirement. Registered where the Host composes, above …, Levee's wraps it and the Host starts (builder.Services.AddTransient<IPolicyEvaluator, YourPolicyEvaluator>()), but a request one of Levee's schemes answers then maps no one where it evaluates the endpoint's policy: which scheme answered is read of ASP.NET Core's own evaluator alone.
 ```
 
 ### Not a path
