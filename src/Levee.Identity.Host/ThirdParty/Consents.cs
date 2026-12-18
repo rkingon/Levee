@@ -1,3 +1,4 @@
+using Levee.EntityFrameworkCore;
 using System.Text.Json;
 using OpenIddict.Abstractions;
 using static OpenIddict.Abstractions.OpenIddictConstants;
@@ -35,6 +36,24 @@ internal sealed class ConsentList(IOpenIddictAuthorizationManager authorizations
         return true;
     }
 
+    /// <summary>
+    /// As <see cref="RevokeAsync"/>, from inside <paramref name="call"/>: a staff connection's consent a call in flight holds is
+    /// waited on for a bounded while (<see cref="Delegates.RevokeAsync(object, OperationContext?, CancellationToken)"/>), then
+    /// refused, nothing revoked.
+    /// </summary>
+    public async Task<bool> RevokeInAsync(OperationContext call, string subject, Guid id, CancellationToken ct)
+    {
+        if (await authorizations.FindByIdAsync(id.ToString(), ct) is not { } authorization
+            || await authorizations.GetSubjectAsync(authorization, ct) != subject || await Read(authorization, ct) is null)
+        {
+            return false;
+        }
+        return await delegates.RevokeAsync(authorization, call, ct) ? true : throw Held(call, id);
+    }
+
+    private static OperationRefusedException Held(OperationContext call, Guid id) =>
+        new(Error.Conflict(LeveeErrors.Conflict, ConsentChecks.ConsentHeld.Format(call.Descriptor.Name, id)));
+
     private async Task<Consent?> Read(object authorization, CancellationToken ct)
     {
         if (!await authorizations.HasStatusAsync(authorization, Statuses.Valid, ct) || !await authorizations.HasTypeAsync(authorization, AuthorizationTypes.Permanent, ct)
@@ -62,8 +81,11 @@ internal sealed class IdentityConsents(ConsentList consents, CurrentOperation cu
     public Task<IReadOnlyList<Consent>> MineAsync(CancellationToken ct) =>
         consents.OfAsync(ConsentChecks.Caller(Running(), "list its consents", write: false).Principal.Subject, ct);
 
-    public Task<bool> RevokeAsync(Guid id, CancellationToken ct) =>
-        consents.RevokeAsync(ConsentChecks.Caller(Running(), "revoke a consent", write: true).Principal.Subject, id, ct);
+    public Task<bool> RevokeAsync(Guid id, CancellationToken ct)
+    {
+        var call = ConsentChecks.Caller(Running(), "revoke a consent", write: true);
+        return consents.RevokeInAsync(call, call.Principal.Subject, id, ct);
+    }
 
     private OperationContext? Running() =>
         AmbientOperation.Current is OperationContext running && ReferenceEquals(running, current.Context) ? running : null;

@@ -260,11 +260,16 @@ public sealed partial class IdentityHostTests
 
         public List<(string Subject, StaffConsent Connection)> Asked { get; } = [];
 
+        /// <summary>What the clock says of it once the call's own statements have run: set by the test.</summary>
+        public bool StillHolds { get; set; } = true;
+
         public Task<bool> HoldsAsync(string subject, StaffConsent connection, CancellationToken ct)
         {
             Asked.Add((subject, connection));
             return Task.FromResult(Holds);
         }
+
+        public bool Still(string subject, StaffConsent connection) => Holds && StillHolds;
     }
 
     /// <summary>
@@ -301,6 +306,41 @@ public sealed partial class IdentityHostTests
         Assert.Equal(LeveeErrors.ReceiptUnavailable, withdrawn.Error?.Code);
         Assert.True(held.IsSuccess, held.Error?.Message);
         Assert.All(standing.Asked, a => Assert.Equal(("sam", consent), a));
-        Assert.Equal(2, standing.Asked.Count);
+        // Each issue and each redemption through the connection held it.
+        Assert.Equal(4, standing.Asked.Count);
+    }
+
+    /// <summary>
+    /// A receipt asked for through a staff connection whose standing ends while it's issued, or a credential while it's minted
+    /// (the connection's deadline passing as either waits), leaves nothing: no receipt, no credential, the receipt still open.
+    /// </summary>
+    [Fact]
+    public async Task A_receipt_issued_or_redeemed_as_its_staff_connections_deadline_passes_leaves_nothing()
+    {
+        var db = await DatabaseAsync();
+        var standing = new ConsentStanding();
+        await using var app = await HostAsync(db, services: s => s.AddScoped<IStaffStanding>(_ => standing));
+        var dispatcher = app.Services.GetRequiredService<Dispatcher>();
+        var words = new HashSet<string>(["levee.credentials.read", "levee.credentials.write", "integration"], StringComparer.Ordinal);
+        var consent = new StaffConsent("consent-1", Guid.CreateVersion7(), "https://localhost/mcp", "claude-ai");
+        var connection = new StaffConnection("sam", "claude-ai", words);
+        StaffDelegation.Keep(connection, consent);
+        var sam = new StaffSignedIn("sam");
+
+        standing.StillHolds = false;
+        var lapsedIssue = await dispatcher.SendAsync(new Levee.Admin.IssueKey(Guid.CreateVersion7(), "acme:live", ["integration"]), connection, Ct);
+        var receiptsAfterIssue = await OwnerScalarAsync(db, "select count(*) from levee_credential_receipt");
+        standing.StillHolds = true;
+        var issued = await dispatcher.SendAsync(new Levee.Admin.IssueKey(Guid.CreateVersion7(), "acme:live", ["integration"]), connection, Ct);
+        var keys = await OwnerScalarAsync(db, "select count(*) from levee_api_key");
+        standing.StillHolds = false;
+        var lapsedRedemption = await dispatcher.SendAsync(new Levee.Admin.RedeemCredential(issued.Value.Receipt), sam, Ct);
+
+        Assert.Equal(LeveeErrors.Unauthenticated, lapsedIssue.Error?.Code);
+        Assert.Equal(0L, receiptsAfterIssue);
+        Assert.True(issued.IsSuccess, issued.Error?.Message);
+        Assert.Equal(LeveeErrors.ReceiptUnavailable, lapsedRedemption.Error?.Code);
+        Assert.Equal(keys, await OwnerScalarAsync(db, "select count(*) from levee_api_key"));
+        Assert.Equal(1L, await OwnerScalarAsync(db, $"select count(*) from levee_credential_receipt where id = '{issued.Value.Receipt}' and ended is null"));
     }
 }

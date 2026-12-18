@@ -97,6 +97,19 @@ internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] 
         await command.ExecuteNonQueryAsync(ct);
     }
 
+    /// <summary>The turn a client's staff connections are made, and the client forgotten, under (<see cref="TurnAsync"/>).</summary>
+    public static string StaffTurn(string clientId) => $"staff\n{clientId}";
+
+    /// <summary>Whether no one has used <paramref name="clientId"/> for <paramref name="lifetime"/>, read now.</summary>
+    public async Task<bool> UnusedAsync(string clientId, TimeSpan lifetime, CancellationToken ct)
+    {
+        await using var command = identity.CreateCommand(
+            "select exists (select from identity.levee_third_party_clients where client_id = $1 and coalesce(used_at, created_at) < $2)");
+        command.Parameters.Add(new() { Value = clientId });
+        command.Parameters.Add(new() { Value = time.GetUtcNow() - lifetime });
+        return await command.ExecuteScalarAsync(ct) is true;
+    }
+
     /// <summary>Clients no one has used for <paramref name="lifetime"/>.</summary>
     public async Task<IReadOnlyList<string>> UnusedAsync(TimeSpan lifetime, CancellationToken ct)
     {
@@ -217,46 +230,16 @@ internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] 
     public async Task<ConsentRow?> ConsentAsync(string id, CancellationToken ct)
     {
         await using var connection = await identity.OpenConnectionAsync(ct);
-        return await ConsentAsync(connection, null, id, hold: false, ct);
+        return await ConsentAsync(connection, id, ct);
     }
 
-    /// <summary>
-    /// The authorization <paramref name="id"/>, held valid until the returned hold is disposed: a share lock on its row, in a
-    /// transaction of the store's own, so a revocation of it commits before this reads it or waits for the hold's end. What it
-    /// is is read on the very connection that holds it, so a holder never asks the pool for another. Null where it isn't valid
-    /// now, and nothing is held.
-    /// </summary>
-    public async Task<HeldConsent?> HoldValidAsync(string id, CancellationToken ct)
+    private static async Task<ConsentRow?> ConsentAsync(NpgsqlConnection connection, string id, CancellationToken ct)
     {
-        // The hold keeps one connection, and takes no other.
-        var admitted = await held.AdmitAsync(ct);
-        NpgsqlConnection? connection = null;
-        NpgsqlTransaction? transaction = null;
-        try
-        {
-            connection = await identity.OpenConnectionAsync(ct);
-            transaction = await connection.BeginTransactionAsync(ct);
-            if (await ConsentAsync(connection, transaction, id, hold: true, ct) is { } row)
-            {
-                return new HeldConsent(row, connection, transaction, admitted);
-            }
-        }
-        catch
-        {
-            await ReleaseAsync(connection, transaction, admitted);
-            throw;
-        }
-        await ReleaseAsync(connection, transaction, admitted);
-        return null;
-    }
-
-    private static async Task<ConsentRow?> ConsentAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string id, bool hold, CancellationToken ct)
-    {
-        await using var read = new NpgsqlCommand($"""
+        await using var read = new NpgsqlCommand("""
             select a."Subject", c."ClientId", a."Properties" from identity."OpenIddictAuthorizations" a
               left join identity."OpenIddictApplications" c on c."Id" = a."ApplicationId"
-              where a."Id" = $1 and a."Status" = 'valid'{(hold ? " for share of a" : "")}
-            """, connection, transaction);
+              where a."Id" = $1 and a."Status" = 'valid'
+            """, connection);
         read.Parameters.Add(new() { Value = id });
         await using var reader = await read.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct))
@@ -266,34 +249,6 @@ internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] 
         var properties = reader.IsDBNull(2) ? null : JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(reader.GetString(2));
         return new(reader.IsDBNull(0) ? null : reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1),
             properties?.ToImmutableDictionary(StringComparer.Ordinal) ?? ImmutableDictionary<string, JsonElement>.Empty);
-    }
-
-    // Its transaction read only: ended, nothing to commit.
-    private static async Task ReleaseAsync(NpgsqlConnection? connection, NpgsqlTransaction? transaction, IAsyncDisposable admitted)
-    {
-        try
-        {
-            if (transaction is not null)
-            {
-                await transaction.DisposeAsync();
-            }
-            if (connection is not null)
-            {
-                await connection.DisposeAsync();
-            }
-        }
-        finally
-        {
-            await admitted.DisposeAsync();
-        }
-    }
-
-    /// <summary>A consent held valid (<see cref="HoldValidAsync"/>), as it was read under its hold, until disposed.</summary>
-    internal sealed class HeldConsent(ConsentRow row, NpgsqlConnection connection, NpgsqlTransaction transaction, IAsyncDisposable admitted) : IAsyncDisposable
-    {
-        public ConsentRow Row { get; } = row;
-
-        public ValueTask DisposeAsync() => new(ReleaseAsync(connection, transaction, admitted));
     }
 
     /// <summary>
@@ -328,6 +283,30 @@ internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] 
             throw;
         }
         return new Turn(connection, key, admitted);
+    }
+
+    /// <summary>
+    /// As <see cref="TurnAsync"/>, on <paramref name="connection"/>, which its caller already holds with its admission: the turn
+    /// let go when disposed, the connection kept.
+    /// </summary>
+    public static async Task<IAsyncDisposable> TurnOnAsync(NpgsqlConnection connection, string key, CancellationToken ct)
+    {
+        await using (var take = new NpgsqlCommand("select pg_advisory_lock(hashtextextended('levee_consents:' || $1, 0))", connection))
+        {
+            take.Parameters.Add(new() { Value = key });
+            await take.ExecuteNonQueryAsync(ct);
+        }
+        return new HeldTurn(connection, key);
+    }
+
+    private sealed class HeldTurn(NpgsqlConnection connection, string key) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            await using var release = new NpgsqlCommand("select pg_advisory_unlock(hashtextextended('levee_consents:' || $1, 0))", connection);
+            release.Parameters.Add(new() { Value = key });
+            await release.ExecuteNonQueryAsync(CancellationToken.None);
+        }
     }
 
     private sealed class Turn(NpgsqlConnection connection, string key, IAsyncDisposable admitted) : IAsyncDisposable

@@ -4,6 +4,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 using OpenIddict.Abstractions;
 using OpenIddict.Server.AspNetCore;
@@ -126,7 +127,6 @@ internal sealed partial class Delegates
             return IdentityEndpoints.Refused(Errors.AccessDenied, "Your sign-in is older than a connection lasts; sign in again.");
         }
         var authorization = await GrantStaffAsync(application, subject, clientId, resource, selected, terms, ct);
-        await store.UsedAsync(clientId, ct);
         return Results.SignIn(await StaffPrincipalAsync(subject, clientId, selected, Asked(request.GetScopes()), authorization, proof with { Here = true }, terms),
             authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
@@ -139,7 +139,10 @@ internal sealed partial class Delegates
         StaffTerms terms, CancellationToken ct)
     {
         var applicationId = await applications.GetIdAsync(application, ct);
-        await using var turn = await store.TurnAsync($"{subject}\n{clientId}\nstaff\n{resource.Id}", ct);
+        // One change at a time to the client's staff connections, the sweep forgetting it included: it's used from here, so the
+        // sweep, under the same turn, finds it used, or forgot it before, and this finds no client.
+        await using var turn = await store.TurnAsync(ThirdPartyStore.StaffTurn(clientId), ct);
+        await store.UsedAsync(clientId, ct);
         List<object> replaced = [];
         await foreach (var earlier in authorizations.FindAsync(subject, applicationId, Statuses.Valid, AuthorizationTypes.Permanent, scopes: null, ct))
         {
@@ -164,7 +167,17 @@ internal sealed partial class Delegates
             descriptor.Properties[name] = value;
         }
         var made = await authorizations.CreateAsync(descriptor, ct);
-        return (await authorizations.GetIdAsync(made, ct))!;
+        var id = (await authorizations.GetIdAsync(made, ct))!;
+        // Where its calls hold it: a consent without its row stands for nothing there, so one lost between the two is refused, not
+        // let through. Its terms as the consent keeps them, to the second, so both read the same deadline.
+        var kept = StaffTerms.Of(terms.Properties().ToImmutableDictionary(StringComparer.Ordinal))!;
+        await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), new SystemPrincipal(StaffText.Matcher), "a staff connection's keeping", async (unit, token) =>
+        {
+            await unit.GetRequiredService<PostgresStaffConnections>().KeepAsync(id, subject, clientId, kept.Grant, kept.Resource, kept.SignedIn, kept.Deadline,
+                kept.Duration, kept.Refreshes, token);
+            return true;
+        }, ct);
+        return id;
     }
 
     /// <summary>

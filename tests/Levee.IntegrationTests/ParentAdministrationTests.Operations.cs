@@ -21,6 +21,8 @@ public sealed partial class ParentAdministrationTests
         public Task<ApprovalSpend> ConsumeAsync(ApprovalAsked asked, CancellationToken ct) =>
             Task.FromResult(Approved.TryRemove(asked.Hash, out _) ? ApprovalSpend.Spent : ApprovalSpend.Unapproved);
 
+        public bool Stands(ApprovalAsked asked) => true;
+
         public Task<ApprovalPending> PendingAsync(ApprovalAsked asked, CancellationToken ct)
         {
             Asked[asked.Input] = asked.Hash;

@@ -34,7 +34,6 @@ internal static class ThirdPartyComposition
         services.AddScoped<IConsents, IdentityConsents>();
         if (options.ThirdParty?.StaffConnections is not null)
         {
-            services.AddScoped<ConsentHolds>();
             services.AddScoped<StaffStanding>();
             services.AddScoped<IStaffStanding>(provider => provider.GetRequiredService<StaffStanding>());
         }

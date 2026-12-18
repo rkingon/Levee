@@ -38,6 +38,34 @@ internal sealed class EndSignInWithRefreshToken(Accounts accounts) : IOpenIddict
 }
 
 /// <summary>
+/// Revoking a staff connection's refresh token ends the connection's row first, before the token is revoked: a row left live by
+/// a revocation that failed after it is ended by the client's retry, which a revoked token would no longer reach.
+/// </summary>
+internal sealed class EndStaffConnectionWithRefreshToken(IOpenIddictAuthorizationManager authorizations, StaffConnectionEnds ends)
+    : IOpenIddictServerHandler<OpenIddictServerEvents.HandleRevocationRequestContext>
+{
+    public static OpenIddictServerHandlerDescriptor Descriptor { get; } = OpenIddictServerHandlerDescriptor
+        .CreateBuilder<OpenIddictServerEvents.HandleRevocationRequestContext>()
+        .UseScopedHandler<EndStaffConnectionWithRefreshToken>()
+        .SetOrder(OpenIddictServerHandlers.Revocation.RevokeToken.Descriptor.Order - 500)
+        .SetType(OpenIddictServerHandlerType.Custom)
+        .Build();
+
+    public async ValueTask HandleAsync(OpenIddictServerEvents.HandleRevocationRequestContext context)
+    {
+        if (context.IsRejected
+            || context.GenericTokenPrincipal is not { } principal
+            || !principal.HasTokenType(TokenTypeIdentifiers.RefreshToken)
+            || principal.GetAuthorizationId() is not { } id
+            || await authorizations.FindByIdAsync(id, context.CancellationToken) is not { } authorization)
+        {
+            return;
+        }
+        await ends.EndAsync(authorization, wait: null, context.CancellationToken);
+    }
+}
+
+/// <summary>
 /// Revoking a refresh token ends its session: its authorization and every token under it, a successor a refresh issued at
 /// the same moment included, so a web's sign-out is one revocation.
 /// </summary>

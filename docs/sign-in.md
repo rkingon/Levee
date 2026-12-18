@@ -2368,8 +2368,11 @@ internal sealed class RevokeConnectedAppHandler(IConsents consents) : IOperation
   refused from then on, its refresh tokens with them. The revocation is the identity store's, so it holds whether or not
   the write commits, and a second one answers false: the write is idempotent. Asked from a delegate's, a staff
   connection's, a key's or a client's call, `IConsents` refuses the whole call (`access.not_granted`, 403), whatever its
-  handler makes of it: a credential manages no consents. A member removed from the partition is
-  refused there at once, and their consent goes as its refresh token is next presented.
+  handler makes of it: a credential manages no consents. A staff connection's consent a call in flight holds (spending
+  under it) is waited on at most 5 seconds from a call, and not at all from a call another call's handler sent: then it's
+  refused `conflict`, nothing revoked, for the call to send again once that one returns.
+  A member removed from the partition is refused there at once, and their consent goes as its refresh token is next
+  presented.
 
 **In development**, a connector needs the https issuer it's told: the Host's launch profile names an https URL
 (`"applicationUrl": "https://localhost:5443"`, which `dotnet levee dev` serves, on ASP.NET Core's development certificate,
@@ -2460,6 +2463,16 @@ from a session of their own, on the provider's Approvals page
   fails rolls the approval back for its retry, two at once spend it once, and a call with any other input asks for an
   approval of its own. Their live grant is held to the call's commit: a revocation sent as it runs commits after its
   write. An approval lasts a quarter of an hour from its asking.
+- **Held while it's kept and spent.** What the call stands on is held, in its own transaction, from before its approval is
+  read to its commit, and from before it's kept to the keeping's commit: through a client staff connected, the
+  connection's row in the app's database (its consent's terms as granted, kept as the consent is made), then its grant;
+  from a session, one live grant of theirs. Every revocation Levee makes of a connection's consent (the Connected apps
+  page, `IConsents`, a reconnection replacing it, its client revoking its refresh token or being forgotten) ends that row
+  first, so a revocation commits before (the call is answered as its revoked credential is, or, kept, refused with no
+  receipt) or after, never between, and Postgres sees every wait between them. The connection's deadline is read after the
+  last of those waits, and again as the handler starts: past it, nothing runs and the approval is kept for the retry. A
+  grant revoked by a call another call's handler sent never waits (`IStaff.RevokeAsync`, refused `conflict` where a call in
+  flight holds it, nothing revoked), since the call holding it may be the one that sent it.
 
 **Held:** a destructive call runs only through an approval of that call, spent in its transaction; an approval is given only
 by the staff member it was asked of, signed in afresh, under a live grant. **You decide:** which operations are
@@ -2474,7 +2487,9 @@ alone, kept nowhere, never to the client ([Credentials: asked by the model, take
 The page lists only what's waiting for whoever is signed in (what it is, where it's bound, its words, the client that
 asked), and takes or declines one only for someone signed in on the provider's pages within the last minutes, their account
 still able to sign in, who is staff under a live grant, that grant held to the credential's write, so a revocation sent
-meanwhile commits after it. Levee's receipts answer that page alone: app code sending `levee.credentials.redeem` in-process, as any staff
+meanwhile commits after it. One asked through a client staff connected is issued, and redeemed, with that connection held
+as a destructive call's is ([above](#a-destructive-call-staff-approve)), its deadline read after the write: past it, nothing
+is issued or minted, and the receipt stays open. Levee's receipts answer that page alone: app code sending `levee.credentials.redeem` in-process, as any staff
 principal of its own, takes nothing.
 
 **Held:** a credential's secret reaches only the staff member who asked, freshly signed in, once. **You decide:** the
