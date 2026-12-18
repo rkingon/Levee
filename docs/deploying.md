@@ -122,6 +122,20 @@ An upgrade is a release like any other, its Tool first. Each step, in order:
 6. **Then the Hosts**, as [the release](#the-release) rolls them, or, where the release's section below says so, started once
    the Tool is done, the old release stopped before it ran.
 
+### From 0.18.1 to 0.18.2
+
+0.18.2 changes no schema and gives no migration: the tool and the packages to 0.18.2, the Tool as every deploy runs it,
+then the Hosts, as for any release ([Upgrading](#upgrading)). A 0.18.1 Host runs beside it on the same database, and the
+0.18.1 image stays the rollback.
+
+What changes at run time with nothing the app wrote:
+
+- **A third-party client's consent form another tab's sign-in outdated is its page again:** answered after the same
+  account signed in again elsewhere, it goes back to the consent page with `?expired=1` and a fresh token, nothing
+  granted, where 0.18.1 sent the client `access_denied` ([the pages](sign-in.md#the-pages)). Another account's answer is
+  still refused to the client. While 0.18.1 Hosts serve beside 0.18.2 ones, which answer a consent depends on the Host
+  the form posts to.
+
 ### From 0.18.0 to 0.18.1
 
 0.18.1 turns on staff through any MCP client, reads every decision Levee makes about who a request is from what its own
