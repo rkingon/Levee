@@ -57,8 +57,11 @@ internal static partial class ConsentRoutes
             await side.ChallengeAsync(http);
             return;
         }
-        // The token is minted for whoever the request's user is: the session's, never another scheme's merged in.
+        // The token is minted for whoever the request's user is: the session's, never another scheme's merged in. One the Host
+        // minted earlier in the request (its middleware's, for the user its policy merged) is another's: minted again, of the
+        // browser's own cookie.
         http.User = session;
+        Unminted(http);
         if (http.RequestServices.GetRequiredService<IOptions<AntiforgeryOptions>>().Value.Cookie.Name is { } name && !request.Cookies.ContainsKey(name))
         {
             var step = One(request.Query[StepMarker]);
@@ -91,6 +94,18 @@ internal static partial class ConsentRoutes
             http.Response.Cookies.Delete(stepCookie, new CookieOptions { HttpOnly = true, Secure = request.IsHttps, SameSite = SameSiteMode.Strict, Path = path });
         }
         await RenderFormAsync(http, page, new ConsentFormState(PostTarget.Form(http, address, []), @continue: null));
+    }
+
+    /// <summary>
+    /// Forgets the antiforgery tokens minted for this request so far, so the next is minted for the request's user as it is now.
+    /// ASP.NET Core keeps them in a feature of its own, which it names nowhere public.
+    /// </summary>
+    private static void Unminted(HttpContext http)
+    {
+        if (typeof(IAntiforgery).Assembly.GetType("Microsoft.AspNetCore.Antiforgery.IAntiforgeryFeature") is { } minted)
+        {
+            http.Features[minted] = null;
+        }
     }
 
     /// <summary>

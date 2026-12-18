@@ -360,6 +360,23 @@ public sealed partial class IdentityHostTests
         Assert.Equal(subject, Assert.Single(host.Callers).Subject);
     }
 
+    /// <summary>
+    /// A consent beneath an app policy merged with its session, whose Host mints each GET's antiforgery token before the route
+    /// runs (for the user the merge made): its form, minted again for the session, begins for the session's person.
+    /// </summary>
+    [Fact]
+    public async Task A_consent_form_minted_early_beneath_a_merged_policy_begins_for_the_sessions_person()
+    {
+        await using var host = await ConsentHostAsync(earlyToken: true, merged: true);
+        var (browser, subject) = await ConsentSignedInAsync(host);
+        var (action, token) = await ConsentFormAsync(browser, host, Guid.CreateVersion7());
+
+        using var begun = await PostConsentAsync(browser, action, token);
+
+        Assert.Equal(HttpStatusCode.Redirect, begun.StatusCode);
+        Assert.Equal(subject, Assert.Single(host.Callers).Subject);
+    }
+
     /// <summary>The app's own scheme, signing in the same caller on every request.</summary>
     private sealed class AlwaysApp(Microsoft.Extensions.Options.IOptionsMonitor<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions> options,
         ILoggerFactory logger, System.Text.Encodings.Web.UrlEncoder encoder)

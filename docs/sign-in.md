@@ -2497,10 +2497,11 @@ every word of the roles they invite to (a member's to invite a member, the top r
   connection, revoked on Connected apps (listed "as staff") or by the grant, or past its deadline as the app sets it now;
   an access token, to the duration the connection holds now, counted from its issue. The record is made of the token as
   the Host's validation answered it, before any claims transformation of the Host's (its subject, client and words), never
-  of claims, and staff's own record alike: Levee's entry points (`/ops`, an API's routes, MCP, a consent) map the credential
-  their endpoint's authentication actually used, the app's mapping handed a view whose user is that token's claims alone.
-  A result Levee didn't see answered (one the Host copies, clones or builds, a user it sets in the token's place, a policy
-  merging it with another scheme's success) maps no one, answered 401; claims naming staff or a staff delegate that no such
+  of claims, and staff's own record alike: Levee's entry points (`/ops`, an API's routes, MCP) map the credential their
+  endpoint's authentication actually used, the app's mapping handed a view whose user is that token's claims alone, and a
+  Host's consent maps the session the one scheme its route names answered, whatever a group's or fallback policy merges
+  beside it. A result Levee didn't see answered (one the Host copies, clones or builds, a user it sets in the token's
+  place, a policy merging it with another scheme's success) maps no one at an entry point, answered 401; claims naming staff or a staff delegate that no such
   validation took are no one ([the decision](decisions/levee-reads-what-its-own-schemes-answered.md)). A stream holds the credential it opened with, asked again as
   it runs. An MCP call through it the Host can't read whole for its tool, a body over 1 MiB, is answered 413 rather than
   passed on unread. No other server is told of it at introspection. The audit names
