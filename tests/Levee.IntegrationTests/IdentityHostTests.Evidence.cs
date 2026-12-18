@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Levee.IntegrationTests;
@@ -152,6 +153,38 @@ public sealed partial class IdentityHostTests
 
         Assert.NotNull(await HolderOfAsync(app, key));
         Assert.Null(await HolderOfAsync(app, "someone-else"));
+    }
+
+    /// <summary>
+    /// The provider's pages act for the account the browser's cookie names even where the Host replaces the cookie's validation
+    /// event, Levee's own with it: what the app's event makes of the cookie is no account a page lists or revokes for.
+    /// </summary>
+    [Fact]
+    public async Task Connected_apps_are_the_presented_accounts_whatever_a_validation_event_of_the_Hosts_makes_of_its_cookie()
+    {
+        var db = await DatabaseAsync();
+        string? other = null;
+        await using var app = await ThirdPartyHostAsync(db, services: s => s.ConfigureApplicationCookie(o => o.Events.OnValidatePrincipal = context =>
+        {
+            if (other is not null)
+            {
+                context.ReplacePrincipal(new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, other)], IdentityConstants.ApplicationScheme)));
+            }
+            return Task.CompletedTask;
+        }));
+        using var eves = Connector(app);
+        var eve = await UserAsync(app, "eve.presented@example.test", "Correct-horse-85");
+        await MemberAsync(db, "acme", eve, "owner");
+        Returned(await AnswerAsync(eves, await SignedInAsync(eves, Start().Authorize, "eve.presented@example.test", "Correct-horse-85"), partition: "acme"));
+        Assert.Contains(" in acme:", WebUtility.HtmlDecode(await eves.GetStringAsync("Identity/Account/Consents", Ct)), StringComparison.Ordinal);
+        using var adas = Connector(app);
+        await UserAsync(app, "ada.presented@example.test", "Correct-horse-86");
+        other = eve;
+
+        using var listed = await SignedInAsync(adas, "Identity/Account/Consents", "ada.presented@example.test", "Correct-horse-86");
+
+        Assert.Equal(HttpStatusCode.OK, listed.StatusCode);
+        Assert.DoesNotContain(" in acme:", WebUtility.HtmlDecode(await listed.Content.ReadAsStringAsync(Ct)), StringComparison.Ordinal);
     }
 
     [Fact]

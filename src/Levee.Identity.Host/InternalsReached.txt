@@ -125,13 +125,15 @@ Levee.EvidenceAttempt.Captured(Levee.EvidenceCapture)
 Levee.EvidenceAttempt.Failed(string)
 Levee.EvidenceAttempt.FailedWithin()
 Levee.EvidenceAttempt.Inner(Levee.EvidenceAttempt)
+Levee.EvidenceAttempt.Owner
 Levee.EvidenceAttempt.Parent
 Levee.EvidenceAttempt.Requested
 Levee.EvidenceAttempt.State
 Levee.EvidenceAttempt.TicketScheme
 Levee.EvidenceAttempt.Token
+Levee.EvidenceAttempt.Within()
 Levee.EvidenceAttempts
-Levee.EvidenceAttempts.Begin(string)
+Levee.EvidenceAttempts.Begin(string, object)
 Levee.EvidenceAttempts.Current
 Levee.EvidenceAttempts.End(object)
 Levee.EvidenceCapture
@@ -140,10 +142,12 @@ Levee.EvidenceCapture.Claims()
 Levee.EvidenceCapture.Copy(System.Security.Claims.ClaimsPrincipal)
 Levee.EvidenceCapture.Credential
 Levee.EvidenceCapture.Endpoint
-Levee.EvidenceCapture.EvidenceCapture(string, Levee.EvidenceKind, System.Security.Claims.ClaimsPrincipal, System.Collections.Generic.IDictionary<string, string>, object, string, Levee.ValidatedCredential, object)
+Levee.EvidenceCapture.EvidenceCapture(object, string, Levee.EvidenceKind, System.Security.Claims.ClaimsPrincipal, System.Collections.Generic.IDictionary<string, string>, object, string, Levee.ValidatedCredential, object)
 Levee.EvidenceCapture.Item(string)
 Levee.EvidenceCapture.Items()
 Levee.EvidenceCapture.Kind
+Levee.EvidenceCapture.Of(object)
+Levee.EvidenceCapture.Owner
 Levee.EvidenceCapture.Scheme
 Levee.EvidenceCapture.Token
 Levee.EvidenceChecks
@@ -270,10 +274,6 @@ Levee.OnceSent.Failed.Error
 Levee.OperationContext.SentBy
 Levee.OperationDescriptor.Cached
 Levee.ParentClientAdmitter.ParentClientAdmitter(string)
-Levee.PresentedSignIn
-Levee.PresentedSignIn.Items
-Levee.PresentedSignIn.PresentedSignIn(System.Security.Claims.ClaimsPrincipal, System.Collections.Generic.IDictionary<string, string>)
-Levee.PresentedSignIn.Principal
 Levee.RequestEvidence
 Levee.RequestEvidence.Attempted(Levee.EvidenceAttempt)
 Levee.RequestEvidence.Attempts()

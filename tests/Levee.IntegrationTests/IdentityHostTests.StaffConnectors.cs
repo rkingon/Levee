@@ -1000,7 +1000,7 @@ public sealed partial class IdentityHostTests
         var staffs = new ClaimsPrincipal(new ClaimsIdentity([new("sub", "ada"), new(LeveeClaims.Caller, "staff"), new(LeveeClaims.SessionId, "s9")], "Bearer"));
         var session = new ClaimsPrincipal(new ClaimsIdentity([new("sub", "lee"), new(LeveeClaims.Caller, "person"), new(LeveeClaims.SessionId, "s2")], "Session"));
         static EvidenceSelection Proven(ValidatedCredential credential, ClaimsPrincipal claims) => EvidenceSelection.Proven(
-            new EvidenceCapture("bearer", EvidenceKind.Credential, claims, new Dictionary<string, string?>(), new object(), "token", credential, null));
+            new EvidenceCapture(new object(), "bearer", EvidenceKind.Credential, claims, new Dictionary<string, string?>(), new object(), "token", credential, null));
         // As an entry point maps: the user it hands the mapping, or another the mapping read itself.
         static async ValueTask<Principal?> Map(EvidenceSelection selection, ClaimsPrincipal? other = null)
         {

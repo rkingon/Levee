@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.AspNetCore.Builder;
@@ -8,6 +9,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 
 namespace Levee;
 
@@ -174,7 +176,7 @@ internal sealed class EvidenceObserver(IAuthenticationService inner, bool outerm
         {
             return await inner.AuthenticateAsync(context, scheme);
         }
-        var (attempt, running) = EvidenceAttempts.Begin(scheme);
+        var (attempt, running) = EvidenceAttempts.Begin(scheme, context);
         if (attempt.Parent is { } parent)
         {
             parent.Inner(attempt);
@@ -255,6 +257,7 @@ internal class CapturedHandler<THandler>(IServiceProvider services) : IAuthentic
     private readonly THandler _inner = services.GetService(typeof(THandler)) is THandler registered ? registered : ActivatorUtilities.CreateInstance<THandler>(services);
     private AuthenticationScheme? _scheme;
     private HttpContext? _http;
+    private object? _recorded;
     private EvidenceCapture? _captured;
     private bool _failed;
 
@@ -271,7 +274,7 @@ internal class CapturedHandler<THandler>(IServiceProvider services) : IAuthentic
         var answer = await _inner.AuthenticateAsync();
         if (_scheme is { } scheme && _http is { } http)
         {
-            Record(http, scheme.Name, answer);
+            await RecordAsync(http, scheme.Name, answer);
         }
         return answer;
     }
@@ -280,18 +283,25 @@ internal class CapturedHandler<THandler>(IServiceProvider services) : IAuthentic
 
     public Task ForbidAsync(AuthenticationProperties? properties) => _inner.ForbidAsync(properties);
 
-    private void Record(HttpContext http, string scheme, AuthenticateResult answer)
+    private async Task RecordAsync(HttpContext http, string scheme, AuthenticateResult answer)
     {
         var evidence = LeveeEvidence.Of(http);
         var kind = http.RequestServices.GetServices<EvidenceScheme>().FirstOrDefault(s => s.Scheme == scheme)?.Kind ?? EvidenceKind.Credential;
         if (answer is { Succeeded: true, Ticket: { } ticket, Properties: { } properties } && ticket.AuthenticationScheme == scheme)
         {
-            if (_captured is null || !ReferenceEquals(_captured.Binding, properties))
+            if (!ReferenceEquals(_recorded, properties))
             {
-                _captured = Capture(http, evidence, scheme, kind, ticket.Principal, properties);
-                evidence.Captured(_captured);
+                _recorded = properties;
+                _captured = await CaptureAsync(http, evidence, scheme, kind, ticket.Principal, properties);
+                if (_captured is not null)
+                {
+                    evidence.Captured(_captured);
+                }
             }
-            EvidenceAttempts.Current?.Captured(_captured);
+            if (_captured is not null)
+            {
+                EvidenceAttempts.Current?.Captured(_captured);
+            }
             return;
         }
         if (answer.Failure is not null)
@@ -303,29 +313,64 @@ internal class CapturedHandler<THandler>(IServiceProvider services) : IAuthentic
                 // A sign-in cookie refused only because its sign-in ended still says who it was, for the sign-out that ends in it.
                 if (kind == EvidenceKind.Browser && evidence.Pended<EndedSignIn>(EndedSignIn.Key) is { } ended)
                 {
-                    evidence.Captured(new EvidenceCapture(scheme, EvidenceKind.EndedBrowser, ended.Principal, ended.Items, ended, null, null, null));
+                    evidence.Captured(new EvidenceCapture(http, scheme, EvidenceKind.EndedBrowser, ended.Principal, ended.Items, ended, null, null, null));
                 }
             }
             EvidenceAttempts.Current?.Failed(scheme);
         }
     }
 
-    private static EvidenceCapture Capture(HttpContext http, RequestEvidence evidence, string scheme, EvidenceKind kind, ClaimsPrincipal principal, AuthenticationProperties properties)
+    private static async Task<EvidenceCapture?> CaptureAsync(HttpContext http, RequestEvidence evidence, string scheme, EvidenceKind kind, ClaimsPrincipal principal,
+        AuthenticationProperties properties)
     {
         var token = properties.GetTokenValue(LeveeEvidence.Token);
-        // A cookie as the browser presented it, its principal and properties copied together before Identity's stamp check or
-        // the app's hook could change either.
         var items = properties.Items;
-        if (kind is EvidenceKind.Browser && evidence.Pended<PresentedSignIn>(properties) is { } presented)
+        // A cookie's account is the one its bytes name, never what its validation event (Identity's, or the app's in its place)
+        // made of it; one that can't be read again is no one's.
+        if (kind is EvidenceKind.Browser or EvidenceKind.External)
         {
-            (principal, items) = (presented.Principal, presented.Items);
+            if (await PresentedAsync(http, scheme) is not { } presented)
+            {
+                return null;
+            }
+            (principal, items) = (presented.Principal, presented.Properties.Items);
         }
         var validated = properties.Parameters.TryGetValue(LeveeEvidence.Validated, out var made) ? made as ValidatedCredential
             : token is not null ? evidence.Pended<ValidatedCredential>(token)
             : null;
-        return new EvidenceCapture(scheme, kind, principal, items, properties, token,
+        return new EvidenceCapture(http, scheme, kind, principal, items, properties, token,
             kind is EvidenceKind.Credential or EvidenceKind.Session ? validated ?? ValidatedCredential.Of(scheme, principal) : null, http.GetEndpoint());
     }
+
+    /// <summary>
+    /// The ticket a cookie scheme's cookie holds, read again from the request as its handler read it (its cookie manager, its
+    /// data format, its session store), so nothing an event did to the handler's own copy reaches it.
+    /// </summary>
+    private static async Task<AuthenticationTicket?> PresentedAsync(HttpContext http, string scheme)
+    {
+        if (!typeof(CookieAuthenticationHandler).IsAssignableFrom(typeof(THandler)))
+        {
+            return null;
+        }
+        var options = http.RequestServices.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(scheme);
+        if (options.Cookie.Name is not { } name || options.CookieManager.GetRequestCookie(http, name) is not { Length: > 0 } cookie)
+        {
+            return null;
+        }
+        var ticket = options.TicketDataFormat.Unprotect(cookie, TokenBinding(http));
+        if (ticket is null || options.SessionStore is not { } store)
+        {
+            return ticket;
+        }
+        return ticket.Principal.FindFirst(SessionId)?.Value is { } key ? await store.RetrieveAsync(key, http, http.RequestAborted) : null;
+    }
+
+    // The claim CookieAuthenticationHandler keeps a session store's key in.
+    private const string SessionId = "Microsoft.AspNetCore.Authentication.Cookies-SessionId";
+
+    // The purpose CookieAuthenticationHandler protects its cookie with.
+    private static string? TokenBinding(HttpContext http) =>
+        http.Features.Get<Microsoft.AspNetCore.Http.Features.ITlsTokenBindingFeature>()?.GetProvidedTokenBindingId() is { } binding ? Convert.ToBase64String(binding) : null;
 }
 
 /// <summary>A wrapped handler that answers requests of its own (OpenIddict's validation).</summary>

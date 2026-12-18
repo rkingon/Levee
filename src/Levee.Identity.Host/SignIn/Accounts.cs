@@ -483,23 +483,14 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
 }
 
 /// <summary>
-/// The browser's sign-in as its protected cookie presented it: the principal the cookie handler read, kept before Identity's stamp
-/// check or the app's claims transformation can replace it, and that same ticket's properties, taken together and adopted only
-/// once the cookie's handler answered success for that very ticket. Every provider action that issues authority, answers a
+/// The browser's sign-in as its protected cookie presented it: the ticket its bytes hold, read apart from the handler's own copy
+/// so neither Identity's stamp check, a validation event of the app's nor its claims transformation reaches it, principal and
+/// properties together, adopted only once the cookie's handler answered success for that very cookie. Every provider action that issues authority, answers a
 /// consent, or reads or changes an account takes the account from here, never from the request's user, which the app's
 /// transformation may have made anyone's. Each read is a copy of its own.
 /// </summary>
 internal sealed record PresentedCookie(ClaimsPrincipal Principal, AuthenticationProperties Properties)
 {
-    /// <summary>Kept by the cookie's own validation, first, before anything of Identity's or the app's runs on it.</summary>
-    public static void Keep(HttpContext http, ClaimsPrincipal? principal, AuthenticationProperties properties)
-    {
-        if (principal is not null)
-        {
-            LeveeEvidence.Of(http).Pend(properties, new PresentedSignIn(EvidenceCapture.Copy(principal), new Dictionary<string, string?>(properties.Items)));
-        }
-    }
-
     /// <summary>The request's cookie sign-in, as it was presented; null where none succeeded.</summary>
     public static async Task<PresentedCookie?> ReadAsync(HttpContext http)
     {

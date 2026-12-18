@@ -28,12 +28,15 @@ internal enum EvidenceKind
 /// </summary>
 internal sealed class EvidenceCapture
 {
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, EvidenceCapture> Bound = new();
+
     private readonly ClaimsPrincipal _claims;
     private readonly Dictionary<string, string?> _items;
 
-    public EvidenceCapture(string scheme, EvidenceKind kind, ClaimsPrincipal claims, IDictionary<string, string?> items, object binding, string? token,
+    public EvidenceCapture(object owner, string scheme, EvidenceKind kind, ClaimsPrincipal claims, IDictionary<string, string?> items, object binding, string? token,
         ValidatedCredential? credential, object? endpoint)
     {
+        Owner = owner;
         Scheme = scheme;
         Kind = kind;
         _claims = Copy(claims);
@@ -42,7 +45,17 @@ internal sealed class EvidenceCapture
         Token = token;
         Credential = credential;
         Endpoint = endpoint;
+        Bound.AddOrUpdate(binding, this);
     }
+
+    /// <summary>
+    /// The capture <paramref name="properties"/> is the binding of, whichever request's: an answer carrying it is Levee's, and
+    /// its owner's alone.
+    /// </summary>
+    public static EvidenceCapture? Of(object? properties) => properties is not null && Bound.TryGetValue(properties, out var capture) ? capture : null;
+
+    /// <summary>The request whose own scheme answered it: no other request's selection is made of it.</summary>
+    public object Owner { get; }
 
     public string Scheme { get; }
 
@@ -82,7 +95,7 @@ internal enum AttemptState
 /// One call made through the request's authentication service, as Levee's observer of it saw it answered, with every answer
 /// of Levee's schemes and every further call made while it ran (a forwarding scheme's): what proves where its answer came from.
 /// </summary>
-internal sealed class EvidenceAttempt(string? requested, EvidenceAttempt? parent)
+internal sealed class EvidenceAttempt(string? requested, EvidenceAttempt? parent, object owner)
 {
     private readonly Lock _gate = new();
     private readonly List<EvidenceCapture> _answered = [];
@@ -92,6 +105,9 @@ internal sealed class EvidenceAttempt(string? requested, EvidenceAttempt? parent
     public string? Requested { get; } = requested;
 
     public EvidenceAttempt? Parent { get; } = parent;
+
+    /// <summary>The request the call authenticated: what it answered is that request's alone, whichever call it ran within.</summary>
+    public object Owner { get; } = owner;
 
     public AttemptState State { get; private set; }
 
@@ -137,6 +153,15 @@ internal sealed class EvidenceAttempt(string? requested, EvidenceAttempt? parent
         lock (_gate)
         {
             return [.. _answered, .. _inner.SelectMany(i => i.AnsweredWithin())];
+        }
+    }
+
+    /// <summary>This attempt and every call made within it, however deep.</summary>
+    public IReadOnlyList<EvidenceAttempt> Within()
+    {
+        lock (_gate)
+        {
+            return [this, .. _inner.SelectMany(i => i.Within())];
         }
     }
 
@@ -460,9 +485,6 @@ internal static class EvidenceChecks
 /// <summary>One of Levee's schemes and what its answers are evidence of: null for one that answers nothing itself (a forwarder).</summary>
 internal sealed record EvidenceScheme(string Scheme, EvidenceKind? Kind);
 
-/// <summary>A sign-in cookie as the browser presented it, its principal and properties copied together by its validation's first step.</summary>
-internal sealed record PresentedSignIn(ClaimsPrincipal Principal, IDictionary<string, string?> Items);
-
 /// <summary>
 /// One endpoint's invocation, by the very objects that identify it (the endpoint, its policy's evaluation, the result its
 /// request holds): one key whichever package asks, so the gate and dispatch read one selection.
@@ -512,10 +534,10 @@ internal static class EvidenceAttempts
 
     public static EvidenceAttempt? Current => Running.Value?.Attempt;
 
-    public static (EvidenceAttempt Attempt, object Token) Begin(string? scheme)
+    public static (EvidenceAttempt Attempt, object Token) Begin(string? scheme, object owner)
     {
         var before = Running.Value;
-        var holder = new Holder(new EvidenceAttempt(scheme, before?.Attempt), before);
+        var holder = new Holder(new EvidenceAttempt(scheme, before?.Attempt, owner), before);
         Running.Value = holder;
         return (holder.Attempt!, holder);
     }
