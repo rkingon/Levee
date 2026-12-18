@@ -63,7 +63,7 @@ internal sealed partial class CodeDeliveries(SignInMethods methods, Dispatcher d
     [LoggerMessage(LogLevel.Error, "A sign-in code wasn't sent: {Operation} {Why}.")]
     private static partial void LogUnsent(ILogger logger, string operation, string why);
 
-    [LoggerMessage(LogLevel.Error, "A sign-in code's send threw: {Operation} ({Exception}); the code isn't sent, and it's answered as one sent.")]
+    [LoggerMessage(LogLevel.Error, "A sign-in code's send threw: {Operation} ({Exception}); whether it went is unknown, and it's answered as one sent.")]
     private static partial void LogThrew(ILogger logger, string operation, string exception);
 
     [LoggerMessage(LogLevel.Warning, "A sign-in code's send failed: {Operation} answered {Code}: {Message}")]

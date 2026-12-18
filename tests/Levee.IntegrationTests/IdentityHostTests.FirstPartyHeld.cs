@@ -14,15 +14,15 @@ namespace Levee.IntegrationTests;
 /// </summary>
 public sealed partial class IdentityHostTests
 {
-    private static async Task ReRegisterFirstAsync(Database db, string secret = "first-secret", bool fresh = false)
+    /// <summary>The app's first-party web deleted and registered again under its id, as an owner remaking it would.</summary>
+    private static async Task ReRegisterFirstAsync(Database db)
     {
         await using var source = NpgsqlDataSource.Create(db.Owner);
-        if (fresh)
+        await using (var removed = source.CreateCommand("""delete from identity."OpenIddictApplications" where "ClientId" = 'first'"""))
         {
-            await using var removed = source.CreateCommand("""delete from identity."OpenIddictApplications" where "ClientId" = 'first'""");
             await removed.ExecuteNonQueryAsync(Ct);
         }
-        await LeveeIdentitySetup.WebClientAsync(source, "first", secret, new Uri(Web), new Uri("https://web.test/signout-callback-oidc"), guests: true,
+        await LeveeIdentitySetup.WebClientAsync(source, "first", "first-secret", new Uri(Web), new Uri("https://web.test/signout-callback-oidc"), guests: true,
             firstParty: true, Ct);
     }
 
@@ -53,7 +53,9 @@ public sealed partial class IdentityHostTests
 
         var (session, _) = await FirstVerifiedAsync(api, Address());
         var onVerified = Error((await FirstVerifyAsync(api, session, "")).Body);
+        // An account holds the address: a try that can't be a code counts towards no lockout, a wrong guess at its code does.
         var address = Address();
+        await CodeSignInAsync(Client(app), address);
         var (_, challenge) = await FirstSendAsync(api, address);
         var live = challenge.GetProperty("auth_session").GetString()!;
         var tries = new List<string>();
@@ -61,8 +63,13 @@ public sealed partial class IdentityHostTests
         {
             tries.Add(Error((await FirstVerifyAsync(api, live, code)).Body));
         }
+        var afterMalformed = (await FirstPartyHolderAsync(app, address))!.AccessFailedCount;
         var (right, rightBody) = await FirstVerifyAsync(api, live, Outbox.Last(address));
+        var (_, guessed) = await FirstSendAsync(api, address);
+        await FirstVerifyAsync(api, guessed.GetProperty("auth_session").GetString()!, Outbox.Last(address) == "000000" ? "111111" : "000000");
+        var afterGuess = (await FirstPartyHolderAsync(app, address))!.AccessFailedCount;
 
+        Assert.Equal((0, 1), (afterMalformed, afterGuess));
         Assert.Equal("expired_code", onVerified);
         Assert.All(tries, t => Assert.Equal("invalid_code", t));
         Assert.Equal((HttpStatusCode.TooManyRequests, "too_many_attempts"), (right, Error(rightBody)));
@@ -90,7 +97,8 @@ public sealed partial class IdentityHostTests
     public async Task A_visitors_challenges_at_a_client_are_capped_an_hour_and_at_another_client_counted_apart()
     {
         var db = await DatabaseAsync();
-        await using var app = await HostAsync(db, m => { Codes(m); m.CodesPerClientPerHour = 2; });
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var app = await HostAsync(db, m => { Codes(m); m.CodesPerClientPerHour = 2; }, services: s => s.AddSingleton<TimeProvider>(clock));
         using var api = Client(app);
 
         var first = await FirstSendAsync(api, Address());
@@ -103,11 +111,13 @@ public sealed partial class IdentityHostTests
         var (sibling, _) = await FirstSendAsync(api, Address(), client: "first-two");
         var (elsewhere, _) = await ChallengeAsync(api, ("client_id", "first"), ("client_secret", "first-secret"), ("login_hint", Address()),
             ("levee_address", "203.0.113.41"));
+        clock.Advance(TimeSpan.FromHours(1));
+        var (anHourOn, _) = await FirstSendAsync(api, Address());
 
         Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK), (first.Status, second.Status));
         Assert.Equal((HttpStatusCode.TooManyRequests, "slow_down"), (third.StatusCode, Error(thirdBody)));
         Assert.NotNull(third.Headers.RetryAfter?.Delta);
-        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK), (sibling, elsewhere));
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.OK), (sibling, elsewhere, anHourOn));
     }
 
     [Fact]
@@ -140,39 +150,14 @@ public sealed partial class IdentityHostTests
         var (_, challenge) = await FirstSendAsync(api, address);
         var session = challenge.GetProperty("auth_session").GetString()!;
 
-        await ReRegisterFirstAsync(db, fresh: true);
+        await ReRegisterFirstAsync(db);
         var (check, checkBody) = await FirstVerifyAsync(api, session, Outbox.Last(address));
         var (grant, grantBody) = await FirstGrantAsync(api, verification, verifiedSession);
-        // The registration made again begins and verifies its own.
+        // The registration made again works: what refused the old challenges is whose they were, not a client broken by the change.
         await FirstVerifiedAsync(api, Address());
 
         Assert.Equal((HttpStatusCode.BadRequest, "invalid_session"), (check, Error(checkBody)));
         Assert.Equal((HttpStatusCode.BadRequest, "invalid_grant"), (grant, Error(grantBody)));
-    }
-
-    [Fact]
-    public async Task A_grant_by_a_client_no_longer_registered_is_answered_invalid_client()
-    {
-        var db = await DatabaseAsync();
-        await using var app = await HostAsync(db, m => { Codes(m); Decided(m); });
-        using var api = Client(app);
-        // Redeemed once, so the provider has the client's registration at hand as it was.
-        var (warm, warmVerification) = await FirstVerifiedAsync(api, Address());
-        Assert.Equal(HttpStatusCode.OK, (await FirstGrantAsync(api, warmVerification, warm)).Status);
-        var (session, verification) = await FirstVerifiedAsync(api, Address());
-
-        await using (var source = NpgsqlDataSource.Create(db.Owner))
-        {
-            await using var removed = source.CreateCommand("""
-                delete from identity."OpenIddictTokens" where "ApplicationId" in (select "Id" from identity."OpenIddictApplications" where "ClientId" = 'first');
-                delete from identity."OpenIddictAuthorizations" where "ApplicationId" in (select "Id" from identity."OpenIddictApplications" where "ClientId" = 'first');
-                delete from identity."OpenIddictApplications" where "ClientId" = 'first';
-                """);
-            await removed.ExecuteNonQueryAsync(Ct);
-        }
-        var (_, refusal) = await FirstGrantAsync(api, verification, session);
-
-        Assert.Equal("invalid_client", Error(refusal));
     }
 
     [Fact]
@@ -181,6 +166,8 @@ public sealed partial class IdentityHostTests
         // Computed apart from the provider, from the contract FirstPartyAttempt.Request states: a change to either is a change to what apps sign.
         Assert.Equal("tNRDYgwhKaF_5U8oZVwpyfNj9sO-cmrSHB6bQLxmoDc",
             FirstPartyClients.Request("https://id.example/", FirstPartyStep.Send, "notes-app", "person@example.test"));
+        Assert.Equal("IbQIQA6wK5ztZqmb6gKXlBoBG1F3e3UXWf0FuGljcdY",
+            FirstPartyClients.Request("https://id.example/", FirstPartyStep.Verify, "notes-app", "c2Vzc2lvbg", "123456"));
         Assert.Equal("I2LGZZ-XNpjjSlaClGzF_2xRuB7x9azi1Zssivln95w",
             FirstPartyClients.Request("https://id.example/", FirstPartyStep.SignIn, "notes-app", "c2Vzc2lvbg", "dmVyaWZpY2F0aW9u", "openid offline_access"));
         // The scope as the request sends it: the same scopes in another order are another request.

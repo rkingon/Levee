@@ -1226,9 +1226,9 @@ await LeveeIdentitySetup.WebClientAsync(owner, "notes-web", "<from the deploymen
 ```
 <!-- end-snippet -->
 
-Three steps, each callable alone, each authenticated against the client's registration as it is now (never a cache), so a
-Tool's change holds on every replica at once; a challenge is the registration's that began it, so a client registered again
-under the same `client_id` holds none of its last registration's:
+Three steps, each callable alone: every step Levee takes is checked against the client's registration as its row is now
+(never a cache), and a challenge is the registration's that began it, so a client registered again under the same
+`client_id` holds none of its last registration's:
 
 1. **Send.** `POST connect/challenge` with the client's credentials and `login_hint` (an email, or a phone number in
    international form, of a kind the Host sends codes to), a web naming its visitor's address (`levee_address`) as its guest
@@ -1238,14 +1238,14 @@ under the same `client_id` holds none of its last registration's:
    (`CodesPerClientPerHour`) is answered 429 `slow_down`, with its wait: its own rate, never the address's.
 2. **Verify.** `POST connect/challenge` with `auth_session` and `code`: the code checked within the challenge's own five
    tries, and spent in the transaction that marks the challenge verified. A wrong one (one that can't be a code, empty
-   or past 32 characters, among them) is `invalid_code`, the sixth try `too_many_attempts`, a challenge past its time or
-   verified already `expired_code`, a session that isn't this client's `invalid_session`; a challenge whose code a cap
-   held back, or a newer send superseded, answers as one whose code is live. A wrong guess at a live code counts towards
-   the lockout of the account holding the address, as the Code page's does. Verified, the client is answered
-   `verification`, signed by the provider for it (`typ: levee-verification+jwt`, the address in `levee_address`), and
-   nothing else: no account is made, no one is signed in. A web verifies a phone in onboarding, or before a credit pull,
-   with no account ever existing; it leaves the challenge's row (swept a day past its deadlines), the spent code (swept
-   once it's an hour old) and the send's audit.
+   or past 32 characters, among them, a try that counts towards no account's lockout) is `invalid_code`, the sixth try
+   `too_many_attempts`, a challenge past its time or verified already `expired_code`, a session that isn't this client's
+   `invalid_session`; a challenge whose code a cap held back, or a newer send superseded, answers as one whose code is
+   live. A wrong guess at a live code counts towards the lockout of the account holding the address, as the Code page's
+   does. Verified, the client is answered `verification`, signed by the provider for it (`typ: levee-verification+jwt`,
+   the address in `levee_address`), and nothing else: no account is made, no one is signed in. A web verifies a phone in
+   onboarding, or before a credit pull, with no account ever existing; it leaves the challenge's row (swept a day past
+   its deadlines), the spent code (swept once it's an hour old) and the send's audit.
 3. **Sign in.** The token endpoint, `grant_type=urn:levee:params:oauth:grant-type:verification`, with
    `levee_verification_token` and `levee_session_token` (the `auth_session`; named so OpenIddict's log redacts them): the
    verification redeemed once, by its client, under the challenge it was verified in, within ten minutes of the
