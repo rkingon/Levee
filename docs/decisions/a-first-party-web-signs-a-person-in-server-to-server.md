@@ -13,18 +13,20 @@ the provider's, in three steps each callable alone, every one authenticated agai
 (a web by its secret, a native app by the Host's `IFirstPartyAttestation` of that very request and its instance):
 
 1. **Send** (`connect/challenge`, `login_hint`): the code goes to the address the app's own page collected, under the
-   provider's caps (per address, per visitor address, per client), answering the same whether the address has an account,
-   had its hour's codes, or the send failed; the client is answered the challenge's `auth_session`.
+   provider's caps (codes an hour per address and per visitor address, challenges an hour per visitor address at the client,
+   only that last answered, 429, as the visitor's own rate), answering the same whether the address has an account, had its
+   hour's codes, or the send failed; the client is answered the challenge's `auth_session`.
 2. **Verify** (`connect/challenge`, `auth_session` and `code`): the code checked within the challenge's own tries, spent in
    the transaction that marks the challenge verified, and the client answered a verification signed for it: the address
-   proved, and nothing else. No account is read or made and no one is signed in, so an app verifies a phone in onboarding,
-   or before a credit pull, with no account ever existing. It leaves the challenge's row (the address, when it was
-   verified), swept a day past its deadlines, the spent code, swept within the hour, and the send's audit.
+   proved, and nothing else. No account is made and no one is signed in (a wrong guess at a live code counts towards the
+   lockout of the account holding the address, as the provider's Code page counts one), so an app verifies a phone in
+   onboarding, or before a credit pull, with no account ever existing. It leaves the challenge's row (the address, when it
+   was verified), swept a day past its deadlines, the spent code, swept once it's an hour old, and the send's audit.
 3. **Sign in** (the token endpoint's `urn:levee:params:oauth:grant-type:verification`): the verification redeemed once, by
-   its client, under the challenge it was verified in, within ten minutes of the verification. Only this step finds the
-   account holding the address or makes it, asks the app's sign-in decision (`Decides`, told `FirstParty`), and issues the
-   person's tokens, signed in for this very challenge (`levee_login_here`, `auth_time` the verification's) and marked
-   `levee_first_party` through every refresh.
+   its client, under the challenge it was verified in, within ten minutes of the verification. Only this step makes an
+   account or signs anyone in: it finds the account holding the address or makes it, asks the app's sign-in decision
+   (`Decides`, told `FirstParty`), and issues the person's tokens, signed in for this very challenge (`levee_login_here`,
+   `auth_time` the verification's) and marked `levee_first_party` through every refresh.
 
 Levee.Web's `SendSignInCodeAsync`, `VerifySignInCodeAsync` and `SignInWithProofAsync` (with `SignInWithCodeAsync` for both
 of the last) are the web's side: each answers a `Result`, never an exception. The flow is the browser's (a protected cookie

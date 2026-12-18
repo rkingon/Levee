@@ -102,7 +102,8 @@ internal static class FirstPartyEndpoints
         return Results.Json(new Dictionary<string, object>
         {
             ["auth_session"] = started.Session,
-            ["expires_in"] = Seconds(started.Expires - challenges.Now),
+            // The code's lifetime, never the time left: a send the caps held back takes none of a delivery's or an issue's time.
+            ["expires_in"] = Seconds(SignInCodeStore.Lifetime),
             ["levee_address"] = address,
             ["levee_channel"] = Verifications.ChannelName(channel),
             ["levee_codes_per_hour"] = methods.CodesPerAddressPerHour,

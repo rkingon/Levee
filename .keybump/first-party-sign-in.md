@@ -7,6 +7,8 @@ bump: minor
   deploy does, before rolling 0.19 Hosts; an 0.18 Host runs beside it. To sign people in from the app's own pages, the Tool
   registers the web `firstParty: true` and the Host and the web are both on 0.19
   ([From 0.18 to 0.19](docs/deploying.md#from-018-to-019)).
+- **The Host maps `/connect/challenge`** (`LeveeIdentityPaths.Challenge`), for every app: one whose own endpoint has that
+  path moves either, `o.Paths.Challenge` for the Host's.
 
 ## Levee.Identity.Host
 - **A first-party client signs a person in from its own pages, server to server, with no redirect to the provider's:**

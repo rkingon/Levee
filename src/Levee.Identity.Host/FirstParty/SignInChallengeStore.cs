@@ -10,14 +10,12 @@ namespace Levee.Identity;
 /// <summary>A first-party challenge, as <c>identity.levee_sign_in_challenges</c> keeps it.</summary>
 internal sealed record SignInChallenge(Guid Id, string Client, CodeChannel Channel, string Address, DateTimeOffset ExpiresAt);
 
-/// <summary>A challenge begun: what the client holds (<see cref="Session"/>, never stored) and when its code expires.</summary>
-internal sealed class StartedChallenge(string session, DateTimeOffset expires)
+/// <summary>A challenge begun: what the client holds (<see cref="Session"/>, never stored).</summary>
+internal sealed class StartedChallenge(string session)
 {
     public string Session { get; } = session;
 
-    public DateTimeOffset Expires { get; } = expires;
-
-    public override string ToString() => $"{nameof(StartedChallenge)} {{ Expires = {Expires:o} }}";
+    public override string ToString() => nameof(StartedChallenge);
 }
 
 /// <summary>What a try at a challenge's code came to, as the client is told it: the challenge's own count, whatever its code's.</summary>
@@ -52,8 +50,6 @@ internal sealed class SignInChallengeStore([FromKeyedServices(IdentitySchema.Log
 {
     /// <summary>How long a verification may be redeemed for a sign-in after the code proved the address.</summary>
     public static readonly TimeSpan VerificationLifetime = Accounts.FreshFor;
-
-    public DateTimeOffset Now => time.GetUtcNow();
 
     /// <summary>
     /// A new challenge for <paramref name="address"/>, its code issued (or held back by the address's or visitor's code caps, which
@@ -110,7 +106,7 @@ internal sealed class SignInChallengeStore([FromKeyedServices(IdentitySchema.Log
             await insert.ExecuteNonQueryAsync(ct);
         }
         await transaction.CommitAsync(ct);
-        return (new StartedChallenge(session, expires), TimeSpan.Zero, issued?.Code);
+        return (new StartedChallenge(session), TimeSpan.Zero, issued?.Code);
     }
 
     /// <summary>The challenge <paramref name="session"/> names for <paramref name="client"/> (and its instance), as it is now; null for none.</summary>

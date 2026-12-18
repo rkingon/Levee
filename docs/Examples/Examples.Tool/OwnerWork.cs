@@ -230,13 +230,13 @@ public static class NativeApp
         await LeveeIdentitySetup.WebClientAsync(owner, "notes-web", "<from the deployment's secrets>", new Uri("https://notes.example.com/signin-oidc"),
             new Uri("https://notes.example.com/signout-callback-oidc"), guests: true, firstParty: true, ct);
         // end-snippet
-        // begin-snippet: tool-native-first-party
-        // The app's own native app, signing in from its own screens with no browser: each step attested by the Host's IFirstPartyAttestation.
-        await LeveeIdentitySetup.NativeClientAsync(owner, "notes-app", "Notes", new Uri("com.example.notes:/signed-in"), guests: true, firstParty: true, ct);
-        // end-snippet
         // begin-snippet: tool-native-client
         // A native app: a public client, no secret, sent back to an address it owns; with guests, it starts one at the token endpoint.
         await LeveeIdentitySetup.NativeClientAsync(owner, "notes-app", "Notes", new Uri("com.example.notes:/signed-in"), guests: true, ct);
+        // end-snippet
+        // begin-snippet: tool-native-first-party
+        // The app's own native app, signing in from its own screens with no browser: each step attested by the Host's IFirstPartyAttestation.
+        await LeveeIdentitySetup.NativeClientAsync(owner, "notes-app", "Notes", new Uri("com.example.notes:/signed-in"), guests: true, firstParty: true, ct);
         // end-snippet
     }
 }

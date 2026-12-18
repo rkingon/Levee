@@ -31,8 +31,9 @@ public enum FirstPartyStep
 /// step, and <see cref="Request"/>, the digest of this very request the evidence must sign, so evidence made for another
 /// step, input, challenge or provider is refused: base64url(SHA-256(UTF-8 of <c>levee-first-party/1\n{issuer}\n{step}\n{client_id}\n</c>
 /// followed by the step's inputs: <c>{login_hint}</c> to send; <c>{sha256(auth_session)}\n{code}</c> to verify;
-/// <c>{sha256(auth_session)}\n{sha256(verification)}</c> to sign in, each hash base64url)), the step lower-cased. Replaying
-/// evidence is the verifier's to refuse, on every replica (App Attest's counter, Play Integrity's nonce).
+/// <c>{sha256(auth_session)}\n{sha256(verification)}\n{scope}</c> to sign in (<c>scope</c> as the request sends it, empty for
+/// none), each hash base64url)), the step lower-cased. Replaying evidence is the verifier's to refuse, on every replica (App
+/// Attest's counter, Play Integrity's nonce).
 /// </summary>
 public sealed class FirstPartyAttempt(string clientId, string evidence, FirstPartyStep step, string request, IPAddress? address)
 {
