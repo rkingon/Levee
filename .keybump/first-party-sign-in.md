@@ -17,8 +17,8 @@ bump: minor
   verification of the address that makes no account and signs no one in (`connect/challenge`, `auth_session` and `code`),
   and redeems that verification, once, within ten minutes, for the person's sign-in at the token endpoint
   (`urn:levee:params:oauth:grant-type:verification`): the account found or made, the app's decision asked, the person's
-  tokens issued. Every step is authenticated against the client's registration as it is now; a third party's client never
-  reaches one ([First-party sign-in](docs/sign-in.md#first-party-sign-in-server-to-server),
+  tokens issued. Every step is authenticated against the client's registration as it is now, a challenge held to the
+  registration that began it; a third party's client never reaches one ([First-party sign-in](docs/sign-in.md#first-party-sign-in-server-to-server),
   [the decision](docs/decisions/a-first-party-web-signs-a-person-in-server-to-server.md)).
 - **`IFirstPartyAttestation`:** a native first-party app's every step attested against the digest of that very request
   (`FirstPartyAttempt.Request`), its instance bound to the challenge; a public client is refused while none is registered.

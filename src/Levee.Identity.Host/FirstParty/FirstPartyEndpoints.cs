@@ -60,7 +60,7 @@ internal static class FirstPartyEndpoints
         var (asking, refused) = await clients.AuthenticateAsync(http, issuer, client, secret, evidence, FirstPartyStep.Send, hint);
         if (asking is null)
         {
-            return refused!;
+            return refused!.Answered();
         }
         if (Addresses.Classify(hint) is not var (channel, address) || (channel == CodeChannel.Email ? methods.Email : methods.Sms) is null)
         {
@@ -88,7 +88,7 @@ internal static class FirstPartyEndpoints
             case AddressRoute.Unavailable:
                 return Unavailable("Whether this address signs in here couldn't be read just now; try again.");
         }
-        var (started, wait, code) = await challenges.StartAsync(asking.Client, visitor ?? "unknown", asking.Instance, channel, address,
+        var (started, wait, code) = await challenges.StartAsync(asking, visitor ?? "unknown", channel, address,
             methods.CodesPerClientPerHour, methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct);
         if (started is null)
         {
@@ -119,16 +119,12 @@ internal static class FirstPartyEndpoints
         var (asking, refused) = await clients.AuthenticateAsync(http, issuer, client, secret, evidence, FirstPartyStep.Verify, FirstPartyClients.Digest(session), code);
         if (asking is null)
         {
-            return refused!;
+            return refused!.Answered();
         }
-        if (!SignInChallengeStore.WellFormed(session) || await challenges.FindAsync(asking.Client, session, asking.Instance, ct) is not { } challenge
+        if (!SignInChallengeStore.WellFormed(session) || await challenges.FindAsync(asking, session, ct) is not { } challenge
             || (challenge.Channel == CodeChannel.Email ? methods.Email : methods.Sms) is null)
         {
             return FirstPartyClients.Answer(StatusCodes.Status400BadRequest, "invalid_session", "The challenge isn't one of this client's.");
-        }
-        if (code.Length is 0 or > 32)
-        {
-            return InvalidCode();
         }
         // A code sent before its address was routed proves nothing, and isn't spent; one the route can't be read for waits for it.
         switch (await routes.AskAsync(challenge.Channel, challenge.Address, ct))
@@ -138,7 +134,8 @@ internal static class FirstPartyEndpoints
             case AddressRoute.Unavailable:
                 return Unavailable("The code can't be checked just now; try it again in a minute.");
         }
-        var verified = await challenges.VerifyAsync(challenge, code, ct);
+        // One no code could be is a try all the same, held to the challenge's state and tries as any wrong one is.
+        var verified = await challenges.VerifyAsync(challenge, code is { Length: > 0 and <= 32 } ? code : null, ct);
         switch (verified.Outcome)
         {
             case Verified.Yes:
