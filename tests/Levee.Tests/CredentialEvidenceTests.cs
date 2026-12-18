@@ -106,6 +106,42 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
         Assert.Equal("eve", await HelloAsync(http, own: "carol"));
     }
 
+    /// <summary>
+    /// An endpoint whose policy names the app's own scheme maps by it, though Levee's default scheme refused the same bearer
+    /// token, whether or not the app's handler saves the token it read.
+    /// </summary>
+    [Fact]
+    public async Task The_apps_own_bearer_scheme_named_by_its_endpoint_maps_whatever_Levees_default_refused()
+    {
+        var http = await HostAsync(before: app => app.MapPost("/own", (Func<HttpContext, Task<string>>)Mapped)
+            .RequireAuthorization(new AuthorizationPolicyBuilder(AppScheme.Saving).RequireAuthenticatedUser().Build()),
+            services: s => s.AddAuthentication().AddScheme<AuthenticationSchemeOptions, SavingScheme>(AppScheme.Saving, null));
+        using var request = new HttpRequestMessage(HttpMethod.Post, "own");
+        // A bearer token Development's scheme reads as its own prefix and refuses, the app's scheme accepts and saves.
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "levee-dev.not-a-token");
+
+        using var response = await http.SendAsync(request, Ct);
+
+        Assert.Equal("carol", (await response.Content.ReadAsStringAsync(Ct)).Trim('"'));
+    }
+
+    /// <summary>The app's own bearer scheme, which saves the token it read, as JwtBearer does by default.</summary>
+    private sealed class SavingScheme(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
+        : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+        {
+            if (!Request.Headers.Authorization.ToString().StartsWith("Bearer ", StringComparison.Ordinal))
+            {
+                return Task.FromResult(AuthenticateResult.NoResult());
+            }
+            var properties = new AuthenticationProperties();
+            properties.StoreTokens([new AuthenticationToken { Name = "access_token", Value = Request.Headers.Authorization.ToString()["Bearer ".Length..] }]);
+            return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "carol")], AppScheme.Saving)),
+                properties, AppScheme.Saving)));
+        }
+    }
+
     [Fact]
     public async Task A_policy_naming_Levees_scheme_maps_its_credential_and_one_merging_it_with_another_success_is_no_one()
     {
@@ -317,6 +353,7 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
         : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
     {
         public const string Name = "AppOwn";
+        public const string Saving = "AppSaving";
         public const string Header = "X-App-Caller";
 
         protected override Task<AuthenticateResult> HandleAuthenticateAsync() =>

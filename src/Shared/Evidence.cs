@@ -300,10 +300,6 @@ internal class CapturedHandler<THandler>(IServiceProvider services) : IAuthentic
             {
                 _failed = true;
                 evidence.Failed(scheme, kind);
-                if (Presented(http) is { } presented)
-                {
-                    evidence.RefusedToken(presented);
-                }
                 // A sign-in cookie refused only because its sign-in ended still says who it was, for the sign-out that ends in it.
                 if (kind == EvidenceKind.Browser && evidence.Pended<EndedSignIn>(EndedSignIn.Key) is { } ended)
                 {
@@ -313,11 +309,6 @@ internal class CapturedHandler<THandler>(IServiceProvider services) : IAuthentic
             EvidenceAttempts.Current?.Failed(scheme);
         }
     }
-
-    /// <summary>The bearer token the request presented, which a refused answer was of.</summary>
-    private static string? Presented(HttpContext http) =>
-        http.Request.Headers.Authorization is { Count: 1 } header && header[0] is { } value && value.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
-            ? value["Bearer ".Length..].Trim() : null;
 
     private static EvidenceCapture Capture(HttpContext http, RequestEvidence evidence, string scheme, EvidenceKind kind, ClaimsPrincipal principal, AuthenticationProperties properties)
     {

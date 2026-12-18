@@ -158,6 +158,8 @@ Levee.EvidenceEvaluation.Participants()
 Levee.EvidenceEvaluation.Returned
 Levee.EvidenceEvaluation.Schemes
 Levee.EvidenceEvaluations
+Levee.EvidenceEvaluations.Begin(Levee.EvidenceEvaluation)
+Levee.EvidenceEvaluations.End(object)
 Levee.EvidenceEvaluations.Running
 Levee.EvidenceInvocation
 Levee.EvidenceInvocation.EvidenceInvocation(object, object, object)
@@ -174,6 +176,7 @@ Levee.EvidenceNamed.EvidenceNamed(string)
 Levee.EvidenceRegistration
 Levee.EvidenceRegistration.Evaluators
 Levee.EvidenceRegistration.EvidenceRegistration(object)
+Levee.EvidenceRegistration.Made
 Levee.EvidenceRegistration.Observers
 Levee.EvidenceRegistration.Services
 Levee.EvidenceScheme
@@ -181,7 +184,8 @@ Levee.EvidenceScheme.EvidenceScheme(string, Levee.EvidenceKind?)
 Levee.EvidenceScheme.Kind
 Levee.EvidenceScheme.Scheme
 Levee.EvidenceSelection
-Levee.EvidenceSelection.App(System.Security.Claims.ClaimsPrincipal)
+Levee.EvidenceSelection.App(System.Security.Claims.ClaimsPrincipal, object)
+Levee.EvidenceSelection.AppResult
 Levee.EvidenceSelection.Capture
 Levee.EvidenceSelection.NoOne(string)
 Levee.EvidenceSelection.None
@@ -207,6 +211,7 @@ Levee.IApprovals.Stands(Levee.ApprovalAsked)
 Levee.ICapturedHandler
 Levee.IEndpointResolver
 Levee.IEvidenceObserver
+Levee.IEvidenceObserver.Outermost
 Levee.IGuestWrites
 Levee.IGuestWrites.HoldsAsync(string, System.Threading.CancellationToken)
 Levee.ILeveeStartCheck
@@ -282,8 +287,6 @@ Levee.RequestEvidence.Failed(string, Levee.EvidenceKind)
 Levee.RequestEvidence.Holds(object)
 Levee.RequestEvidence.Pend(object, object)
 Levee.RequestEvidence.Pended<T>(object)
-Levee.RequestEvidence.Refused(string)
-Levee.RequestEvidence.RefusedToken(string)
 Levee.RequestEvidence.RequestEvidence(object)
 Levee.RequestEvidence.Select(object, System.Func<Levee.EvidenceSelection>)
 Levee.RequestEvidence.Selected(object)
@@ -314,9 +317,7 @@ Levee.SealedSlot.Schema
 Levee.SealedSlot.Table
 Levee.SelectionOutcome
 Levee.SelectionOutcome.App
-Levee.SelectionOutcome.None
 Levee.SelectionOutcome.Proven
-Levee.SelectionOutcome.operator ==(Levee.SelectionOutcome, Levee.SelectionOutcome)
 Levee.SentOnceState
 Levee.SentOnceState.Absent
 Levee.SentOnceState.Burned

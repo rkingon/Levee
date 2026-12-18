@@ -266,7 +266,6 @@ internal sealed class RequestEvidence(object owner)
     private readonly List<EvidenceAttempt> _attempts = [];
     private readonly List<EvidenceEvaluation> _evaluations = [];
     private readonly Dictionary<object, EvidenceSelection> _selections = [];
-    private readonly HashSet<string> _refusedTokens = new(StringComparer.Ordinal);
     private readonly Dictionary<object, object> _pending = new(PendingKeys.Instance);
     private volatile bool _ended;
 
@@ -310,23 +309,6 @@ internal sealed class RequestEvidence(object owner)
         lock (_gate)
         {
             _failures.Add((scheme, kind));
-        }
-    }
-
-    /// <summary>A bearer token one of Levee's schemes refused: no other scheme's answer carrying it is the app's own.</summary>
-    public void RefusedToken(string token)
-    {
-        lock (_gate)
-        {
-            _refusedTokens.Add(token);
-        }
-    }
-
-    public bool Refused(string token)
-    {
-        lock (_gate)
-        {
-            return _refusedTokens.Contains(token);
         }
     }
 

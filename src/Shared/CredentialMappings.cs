@@ -238,10 +238,14 @@ internal static class CredentialMappings
                 : (Kind.App, null);
         }
 
-        /// <summary>Whether a result bears anything of Levee's: a scheme's name, or a token one of its schemes validated or refused here.</summary>
+        /// <summary>
+        /// Whether a result bears anything of Levee's: a scheme's name, or a token one of its schemes validated here. A token
+        /// Levee's scheme refused and the app's own accepted is the app's own (its JWT beside Levee's default), whether or not
+        /// the app's handler saves it.
+        /// </summary>
         private bool Markers(AuthenticateResult result) =>
             Levees(result.Ticket?.AuthenticationScheme)
-            || result.Properties?.GetTokenValue(LeveeEvidence.Token) is { } token && (evidence.Captures().Any(c => c.Token == token) || evidence.Refused(token));
+            || result.Properties?.GetTokenValue(LeveeEvidence.Token) is { } token && evidence.Captures().Any(c => c.Token == token);
 
         private bool Levees(string? scheme) =>
             scheme is not null && http.RequestServices.GetServices<EvidenceScheme>().Any(s => string.Equals(s.Scheme, scheme, StringComparison.Ordinal));

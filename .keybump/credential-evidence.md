@@ -25,6 +25,9 @@ bump: patch
   - MCP over the legacy SSE transport, or with `PerSessionExecutionContext`: each call is answered no one; use the
     streamable HTTP transport with its default per-request execution context.
   A refused Levee credential in an endpoint's authentication now refuses the request even where another scheme succeeded.
+  Conversely, an endpoint whose policy names only the app's own scheme (an app JWT beside Levee.Identity) maps by that
+  scheme even where Levee's default scheme refused the same bearer token, whether or not the app's handler saves it;
+  0.18.0 answered that request 401.
   No schema or wire change. While 0.18.0 and 0.18.1 Hosts serve side by side, a provider page (sign-in, consent, account,
   staff pages) rendered by one and posted to the other is refused as an expired form and asks again: 0.18.1 binds those
   forms to the sign-in that rendered them.
