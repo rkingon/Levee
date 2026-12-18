@@ -68,9 +68,9 @@ internal static class DevSignInComposition
         services[at] = new ServiceDescriptor(typeof(IAuthenticationService), provider => new DevChallenges(
             provider.GetRequiredKeyedService<IAuthenticationService>(Under), provider.GetRequiredService<DevSignIn>(), provider.GetRequiredService<LeveeIdentityOptions>()),
             authentication.Lifetime);
-        services.Add(authentication.ImplementationInstance is { } instance ? new ServiceDescriptor(typeof(IAuthenticationService), Under, instance)
-            : authentication.ImplementationFactory is { } factory ? new ServiceDescriptor(typeof(IAuthenticationService), Under, (provider, _) => factory(provider), authentication.Lifetime)
-            : new ServiceDescriptor(typeof(IAuthenticationService), Under, authentication.ImplementationType!, authentication.Lifetime));
+        // Levee's own observer, where it's what is wrapped, wrapped as one that no longer records: the one added over this does.
+        services.Add(LeveeEvidence.Keyed(authentication, Under,
+            services.FirstOrDefault(d => d.ServiceType == typeof(EvidenceRegistration))?.ImplementationInstance as EvidenceRegistration));
         services.AddTransient<IStartupFilter, DevSignInRedirects>();
         StartChecks.Add(services, DevSignInAtStart.Instance);
     }

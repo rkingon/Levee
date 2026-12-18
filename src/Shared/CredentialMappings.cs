@@ -125,6 +125,7 @@ internal static class CredentialMappings
                 if (!evaluation.Observed || !evaluation.Known)
                 {
                     return participants.Any(p => Provenance(p).Kind is not (Kind.App or Kind.None or Kind.AppRefused)) || DefaultInvolvesLevee()
+                        || returned is { Succeeded: true } && Levees(returned)
                         ? EvidenceSelection.NoOne(NotSeen)
                         : returned is { Succeeded: true, Principal: { } merged } && ReferenceEquals(returned, result) ? EvidenceSelection.App(merged, returned)
                         : EvidenceSelection.None;
@@ -155,7 +156,7 @@ internal static class CredentialMappings
                     return Decide([answered], result, named: false);
                 }
                 // A result no authentication answered: the app made it. Its own, unless it bears anything of Levee's.
-                return Markers(result) || DefaultInvolvesLevee() ? EvidenceSelection.NoOne(NotSeen) : EvidenceSelection.App(result.Principal!, result);
+                return Levees(result) || DefaultInvolvesLevee() ? EvidenceSelection.NoOne(NotSeen) : EvidenceSelection.App(result.Principal!, result);
             }
             var kinds = DefaultAttempts().Select(a => Provenance(a).Kind).ToList();
             if (kinds.Contains(Kind.Refused))
@@ -209,7 +210,7 @@ internal static class CredentialMappings
                 return EvidenceSelection.NoOne(NotItsOwn);
             }
             // A credential naming no kind of Levee's (Development's form, the app's own fields): the app's own claims, as validated.
-            return capture.Credential is null ? EvidenceSelection.App(capture.Claims()) : EvidenceSelection.Proven(capture);
+            return capture.Credential is null ? EvidenceSelection.AppOf(capture) : EvidenceSelection.Proven(capture);
         }
 
         /// <summary>Where one call's answer came from, read from what was answered within it alone.</summary>
@@ -237,6 +238,9 @@ internal static class CredentialMappings
                 ? (Kind.Unprovable, null)
                 : (Kind.App, null);
         }
+
+        /// <summary>Whether a result handed to the app's own mapping as it is bears anything of Levee's, its answer's properties included.</summary>
+        private bool Levees(AuthenticateResult result) => Markers(result) || evidence.CaptureOf(result.Properties) is not null;
 
         /// <summary>
         /// Whether a result bears anything of Levee's: a scheme's name, or a token one of its schemes validated here. A token

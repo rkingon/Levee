@@ -216,8 +216,10 @@ internal sealed class EvidenceSelection
 {
     private readonly ClaimsPrincipal? _app;
 
-    private EvidenceSelection(SelectionOutcome outcome, EvidenceCapture? capture, ClaimsPrincipal? app, object? appResult, string? why) =>
-        (Outcome, Capture, _app, AppResult, Why) = (outcome, capture, app, appResult, why);
+    private readonly bool _copied;
+
+    private EvidenceSelection(SelectionOutcome outcome, EvidenceCapture? capture, ClaimsPrincipal? app, object? appResult, string? why, bool copied = false) =>
+        (Outcome, Capture, _app, AppResult, Why, _copied) = (outcome, capture, app, appResult, why, copied);
 
     public static EvidenceSelection Refused(string why) => new(SelectionOutcome.Refused, null, null, null, why);
 
@@ -227,6 +229,9 @@ internal sealed class EvidenceSelection
 
     /// <summary>The app's own: its principal and, where one answered, its authentication's result, both as they are.</summary>
     public static EvidenceSelection App(ClaimsPrincipal user, object? result = null) => new(SelectionOutcome.App, null, user, result, null);
+
+    /// <summary>The app's own vocabulary in a credential Levee validated (Development's form): its claims, a fresh copy each time.</summary>
+    public static EvidenceSelection AppOf(EvidenceCapture capture) => new(SelectionOutcome.App, capture, capture.Claims(), null, null, copied: true);
 
     public static EvidenceSelection None { get; } = new(SelectionOutcome.None, null, null, null, null);
 
@@ -247,7 +252,7 @@ internal sealed class EvidenceSelection
     public ClaimsPrincipal User() => Outcome switch
     {
         SelectionOutcome.Proven => Capture!.Claims(),
-        SelectionOutcome.App => _app!,
+        SelectionOutcome.App => _copied ? Capture!.Claims() : _app!,
         _ => new ClaimsPrincipal(new ClaimsIdentity()),
     };
 }

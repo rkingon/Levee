@@ -185,6 +185,7 @@ Levee.EvidenceScheme.Kind
 Levee.EvidenceScheme.Scheme
 Levee.EvidenceSelection
 Levee.EvidenceSelection.App(System.Security.Claims.ClaimsPrincipal, object)
+Levee.EvidenceSelection.AppOf(Levee.EvidenceCapture)
 Levee.EvidenceSelection.AppResult
 Levee.EvidenceSelection.Capture
 Levee.EvidenceSelection.NoOne(string)
