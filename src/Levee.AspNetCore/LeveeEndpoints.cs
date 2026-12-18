@@ -129,11 +129,12 @@ public static class LeveeEndpointRouteBuilderExtensions
             // What the stream opens with is what it asks again, taken as it opens: the credential its caller was made of (a key, a
             // held token), which a delegate's stream, member's or staff's, doesn't open without.
             var selection = identified.Selection;
-            var credential = selection?.Capture?.Credential;
-            // A Host with none of Levee's schemes: a staff delegate's record carries what it asks again, as its mapping bound it.
+            var credential = selection is { Outcome: SelectionOutcome.Proven } ? selection.Capture?.Credential : null;
+            // The app's own authentication, or a Host with none of Levee's schemes: a staff delegate's record carries what it asks
+            // again, as its mapping bound it, and anything else asks nothing of Levee's.
             var staffBound = caller is IStaffDelegatePrincipal || StaffDelegation.Of(caller) is not null;
-            var held = selection is null ? staffBound ? StaffDelegation.RecheckOf(caller) : http.Features.Get<IRecheckedCredential>() : credential?.Recheck;
-            var delegated = selection is null ? staffBound : credential?.Kind is Caller.Delegate or Caller.StaffDelegate || caller is IDelegatePrincipal or IStaffDelegatePrincipal;
+            var held = credential is null ? staffBound ? StaffDelegation.RecheckOf(caller) : http.Features.Get<IRecheckedCredential>() : credential.Recheck;
+            var delegated = credential is null ? staffBound : credential.Kind is Caller.Delegate or Caller.StaffDelegate;
             if (delegated && held is null)
             {
                 return Fail(Error.Unauthenticated("The credential the stream would open with can't be asked again."), http, options);

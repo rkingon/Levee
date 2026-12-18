@@ -265,10 +265,8 @@ internal sealed class RequestEvidence(object owner)
     private readonly Dictionary<object, object> _pending = new(PendingKeys.Instance);
     private volatile bool _ended;
 
-    /// <summary>Whether it's <paramref name="request"/>'s, still running.</summary>
     public bool Holds(object request) => !_ended && ReferenceEquals(request, owner);
 
-    /// <summary>Its request answered: nothing here is anyone's any more.</summary>
     public void End() => _ended = true;
 
     public bool Ended => _ended;
@@ -343,7 +341,6 @@ internal sealed class RequestEvidence(object owner)
         }
     }
 
-    /// <summary>Every top-level call made through the request's authentication service, in order.</summary>
     public IReadOnlyList<EvidenceAttempt> Attempts()
     {
         lock (_gate)
@@ -401,7 +398,6 @@ internal sealed class RequestEvidence(object owner)
         }
     }
 
-    /// <summary>The selection made for <paramref name="invocation"/>, where one was.</summary>
     public EvidenceSelection? Selected(object invocation)
     {
         lock (_gate)
@@ -429,20 +425,18 @@ internal sealed class PendingKeys : IEqualityComparer<object>
 internal sealed class RequestHandle(object request)
 {
     private static readonly AsyncLocal<RequestHandle?> Current = new();
-    private volatile bool _ended;
+    private volatile object? _request = request;
 
-    public object Request { get; } = request;
+    /// <summary>The request, until it ends: work that outlives it holds an ended handle, never the request.</summary>
+    public object? Request => _request;
 
-    public bool Ended => _ended;
+    public bool Ended => _request is null;
 
     public static RequestHandle? Of() => Current.Value;
 
     public static RequestHandle Begin(object request) => Current.Value = new RequestHandle(request);
 
-    public void End()
-    {
-        _ended = true;
-    }
+    public void End() => _request = null;
 }
 
 /// <summary>
@@ -464,15 +458,38 @@ internal static class EvidenceChecks
 {
     public static readonly StartupCheck RegisteredAfter = new("Sign-in",
         "The Host's {0} is {1}, registered after Levee's, so what decides which credential a request authenticated with is something Levee can't see. "
-        + "Fix: register your own {0} where the Host composes, above builder.AddLeveeHost(host => host.Identity(o => o.SignIn.Passwords())) "
-        + "and above AddAuthentication().AddLeveeDevelopment(), so Levee's wraps it: builder.Services.AddScoped<{0}, Your{0}>().");
+        + "Fix: register your own {0} where the Host composes, above builder.AddLeveeHost(host => host.Identity(o => o.SignIn.Passwords())), "
+        + "above AddAuthentication().AddLeveeDevelopment() and above AddAuthentication().AddLeveeApiKeys(), so Levee's wraps it: builder.Services.AddScoped<{0}, Your{0}>().");
 }
 
 /// <summary>One of Levee's schemes and what its answers are evidence of: null for one that answers nothing itself (a forwarder).</summary>
 internal sealed record EvidenceScheme(string Scheme, EvidenceKind? Kind);
 
-/// <summary>A sign-in cookie's principal as the browser presented it, kept by its validation's first step for its capture.</summary>
-internal sealed record PresentedSignIn(ClaimsPrincipal Principal);
+/// <summary>A sign-in cookie as the browser presented it, its principal and properties copied together by its validation's first step.</summary>
+internal sealed record PresentedSignIn(ClaimsPrincipal Principal, IDictionary<string, string?> Items);
+
+/// <summary>
+/// One endpoint's invocation, by the very objects that identify it (the endpoint, its policy's evaluation, the result its
+/// request holds): one key whichever package asks, so the gate and dispatch read one selection.
+/// </summary>
+internal sealed class EvidenceInvocation(object? endpoint, object? evaluation, object? result) : IEquatable<EvidenceInvocation>
+{
+    private readonly object? _endpoint = endpoint;
+    private readonly object? _evaluation = evaluation;
+    private readonly object? _result = result;
+
+    public bool Equals(EvidenceInvocation? other) =>
+        other is not null && ReferenceEquals(_endpoint, other._endpoint) && ReferenceEquals(_evaluation, other._evaluation) && ReferenceEquals(_result, other._result);
+
+    public override bool Equals(object? obj) => Equals(obj as EvidenceInvocation);
+
+    public override int GetHashCode() => HashCode.Combine(Hash(_endpoint), Hash(_evaluation), Hash(_result));
+
+    private static int Hash(object? o) => o is null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o);
+}
+
+/// <summary>A route's session, read by the one scheme it names: one key whichever package asks.</summary>
+internal sealed record EvidenceNamed(string Scheme);
 
 /// <summary>A sign-in cookie whose sign-in had ended: who it was, kept by its validation for the sign-out that ends in it.</summary>
 internal sealed record EndedSignIn(ClaimsPrincipal Principal, IDictionary<string, string?> Items)
@@ -492,18 +509,38 @@ internal interface IEvidenceObserver;
 /// </summary>
 internal static class EvidenceAttempts
 {
-    private static readonly AsyncLocal<EvidenceAttempt?> Running = new();
+    private static readonly AsyncLocal<Holder?> Running = new();
 
-    public static EvidenceAttempt? Current => Running.Value;
+    public static EvidenceAttempt? Current => Running.Value?.Attempt;
 
-    public static EvidenceAttempt Begin(string? scheme)
+    public static (EvidenceAttempt Attempt, object Token) Begin(string? scheme)
     {
-        var attempt = new EvidenceAttempt(scheme, Running.Value);
-        Running.Value = attempt;
-        return attempt;
+        var before = Running.Value;
+        var holder = new Holder(new EvidenceAttempt(scheme, before?.Attempt), before);
+        Running.Value = holder;
+        return (holder.Attempt!, holder);
     }
 
-    public static void End(EvidenceAttempt attempt) => Running.Value = attempt.Parent;
+    /// <summary>The call answered: emptied for work it started that outlives it, which then answers within no call.</summary>
+    public static void End(object token)
+    {
+        var holder = (Holder)token;
+        holder.Attempt = null;
+        Running.Value = holder.Before;
+    }
+
+    private sealed class Holder(EvidenceAttempt attempt, Holder? before)
+    {
+        private volatile EvidenceAttempt? _attempt = attempt;
+
+        public EvidenceAttempt? Attempt
+        {
+            get => _attempt;
+            set => _attempt = value;
+        }
+
+        public Holder? Before { get; } = before;
+    }
 }
 
 /// <summary>The policy evaluation running now, whose evaluator's own calls are its participants.</summary>

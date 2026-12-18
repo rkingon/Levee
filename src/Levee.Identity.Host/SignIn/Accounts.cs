@@ -496,7 +496,7 @@ internal sealed record PresentedCookie(ClaimsPrincipal Principal, Authentication
     {
         if (principal is not null)
         {
-            LeveeEvidence.Of(http).Pend(properties, new PresentedSignIn(EvidenceCapture.Copy(principal)));
+            LeveeEvidence.Of(http).Pend(properties, new PresentedSignIn(EvidenceCapture.Copy(principal), new Dictionary<string, string?>(properties.Items)));
         }
     }
 

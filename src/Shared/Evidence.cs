@@ -164,7 +164,7 @@ internal sealed class EvidenceObserver(IAuthenticationService inner) : IAuthenti
         {
             return await inner.AuthenticateAsync(context, scheme);
         }
-        var attempt = EvidenceAttempts.Begin(scheme);
+        var (attempt, running) = EvidenceAttempts.Begin(scheme);
         if (attempt.Parent is { } parent)
         {
             parent.Inner(attempt);
@@ -183,7 +183,7 @@ internal sealed class EvidenceObserver(IAuthenticationService inner) : IAuthenti
         }
         finally
         {
-            EvidenceAttempts.End(attempt);
+            EvidenceAttempts.End(running);
         }
     }
 
@@ -242,7 +242,8 @@ internal sealed class ObservedEvaluator(IPolicyEvaluator inner) : IPolicyEvaluat
 /// </summary>
 internal class CapturedHandler<THandler>(IServiceProvider services) : IAuthenticationHandler, ICapturedHandler where THandler : IAuthenticationHandler
 {
-    private readonly THandler _inner = ActivatorUtilities.CreateInstance<THandler>(services);
+    // As ASP.NET Core's handler provider makes a handler: the container's where it registered one, else made anew.
+    private readonly THandler _inner = services.GetService(typeof(THandler)) is THandler registered ? registered : ActivatorUtilities.CreateInstance<THandler>(services);
     private AuthenticationScheme? _scheme;
     private HttpContext? _http;
     private EvidenceCapture? _captured;
@@ -312,15 +313,17 @@ internal class CapturedHandler<THandler>(IServiceProvider services) : IAuthentic
     private static EvidenceCapture Capture(HttpContext http, RequestEvidence evidence, string scheme, EvidenceKind kind, ClaimsPrincipal principal, AuthenticationProperties properties)
     {
         var token = properties.GetTokenValue(LeveeEvidence.Token);
-        // A cookie as the browser presented it, before Identity's stamp check or the app's hook could replace its principal.
+        // A cookie as the browser presented it, its principal and properties copied together before Identity's stamp check or
+        // the app's hook could change either.
+        var items = properties.Items;
         if (kind is EvidenceKind.Browser && evidence.Pended<PresentedSignIn>(properties) is { } presented)
         {
-            principal = presented.Principal;
+            (principal, items) = (presented.Principal, presented.Items);
         }
         var validated = properties.Parameters.TryGetValue(LeveeEvidence.Validated, out var made) ? made as ValidatedCredential
             : token is not null ? evidence.Pended<ValidatedCredential>(token)
             : null;
-        return new EvidenceCapture(scheme, kind, principal, properties.Items, properties, token,
+        return new EvidenceCapture(scheme, kind, principal, items, properties, token,
             kind is EvidenceKind.Credential or EvidenceKind.Session ? validated ?? ValidatedCredential.Of(scheme, principal) : null, http.GetEndpoint());
     }
 }

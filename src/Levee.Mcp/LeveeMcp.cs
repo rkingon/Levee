@@ -99,12 +99,10 @@ public static class LeveeMcpBuilderExtensions
             }
             // The collection stays whole, the same for every session: a hidden tool is still called through the dispatcher,
             // refused as it always was, and no session's listing changes another's or notifies it.
-            if (mcp.Send is null)
-            {
-                var named = tools.ToDictionary(t => t.ProtocolTool.Name, StringComparer.Ordinal);
-                options.Filters.Request.ListToolsFilters.Add(next => async (request, ct) =>
-                    await OperationTool.ListAsync(await next(request, ct), request, named, mcp, services, ct));
-            }
+            // A remote projection's listing is the caller's too: refused alike, its filtering by caller the platform's own.
+            var named = tools.ToDictionary(t => t.ProtocolTool.Name, StringComparer.Ordinal);
+            options.Filters.Request.ListToolsFilters.Add(next => async (request, ct) =>
+                await OperationTool.ListAsync(await next(request, ct), request, named, mcp, services, ct));
         });
         return builder;
     }
@@ -190,9 +188,11 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
         try
         {
             projected = await Projected.OfAsync(request);
-            send = projected.Selection is { Stops: true } stopped
-                ? (_, _, _) => Task.FromResult<Result<JsonElement>>(Error.Unauthenticated(stopped.Why!))
-                : mcp.Send is { } remote
+            if (projected.Selection is { Stops: true } stopped)
+            {
+                return Failed(Error.Unauthenticated(stopped.Why!));
+            }
+            send = mcp.Send is { } remote
                 ? (name, input, ct) => remote(projected.View, name, input, ct)
                 : await InProcessAsync(projected);
         }
@@ -217,7 +217,7 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
             return Failed(Error.Unavailable(LeveeErrors.CallerUnconfirmed, "The caller couldn't be confirmed: try again."));
         }
         // Bind runs only for a tool that takes a bound input: an unrelated lookup can't fail the others.
-        var bound = mcp.Bind is { } bind && mcp.BoundInputs.Any(Takes) && projected.Selection is not { Stops: true } ? await bind(projected.View, descriptor) : null;
+        var bound = mcp.Bind is { } bind && mcp.BoundInputs.Any(Takes) ? await bind(projected.View, descriptor) : null;
         var log = request.Services?.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()?.CreateLogger("Levee.Mcp");
         return await CallAsync(send, request.Params?.Arguments, bound, cancellationToken, log);
     }
@@ -233,7 +233,8 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
         var services = request.Services ?? root;
         var ours = listed.Tools.Where(t => tools.ContainsKey(t.Name)).Select(t => tools[t.Name].Descriptor).ToList();
         await using var listing = ours.Count > 0 ? services.GetService<Dispatcher>()?.Listing() : null;
-        var byCaller = listing is { ByCaller: true } ? listing : null;
+        // A remote projection's platform lists by caller itself; only an in-process one asks its own access policy.
+        var byCaller = mcp.Send is null && listing is { ByCaller: true } ? listing : null;
         // A credential presented and refused, or one that can't be attributed, is no one, as a call's and GET /ops' are, never
         // the anonymous caller it would resolve to.
         var credential = request.Services?.GetService<IRequestCredential>();
@@ -438,4 +439,3 @@ internal sealed class Projected
         : Selection.Stops ? null
         : await new CredentialMapping(Selection, Handed).RunAsync(() => principal(View));
 }
-

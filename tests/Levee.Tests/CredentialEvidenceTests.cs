@@ -168,7 +168,7 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
         var http = await HostAsync(first: s => s.AddAuthentication().Services.AddScoped<IAuthenticationService, AuthenticationService>());
 
         Assert.StartsWith("The Host's IAuthenticationService is AuthenticationService, registered after Levee's", refused.Message, StringComparison.Ordinal);
-        Assert.Contains("Fix: register your own IAuthenticationService before", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: register your own IAuthenticationService where the Host composes, above", refused.Message, StringComparison.Ordinal);
         Assert.Equal("ada", await HelloAsync(http, development: "ada"));
     }
 

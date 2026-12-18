@@ -26,7 +26,7 @@ internal static class CredentialMappings
         var evaluation = evidence.Evaluations().LastOrDefault(e => ReferenceEquals(e.Endpoint, endpoint));
         var feature = http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult;
         var result = feature is not null && ReferenceEquals(feature.Principal, http.User) ? feature : null;
-        return evidence.Select(new Invocation(endpoint, evaluation, result), () => new Selecting(http, evidence, scheme).Make(evaluation, result));
+        return evidence.Select(new EvidenceInvocation(endpoint, evaluation, result), () => new Selecting(http, evidence, scheme).Make(evaluation, result));
     }
 
     /// <summary>
@@ -36,12 +36,12 @@ internal static class CredentialMappings
     public static async Task<EvidenceSelection> SessionAsync(HttpContext http, string scheme)
     {
         var evidence = LeveeEvidence.Of(http);
-        if (evidence.Selected(new Named(scheme)) is { } kept)
+        if (evidence.Selected(new EvidenceNamed(scheme)) is { } kept)
         {
             return kept;
         }
         var answer = await http.AuthenticateAsync(scheme);
-        return evidence.Select(new Named(scheme), () =>
+        return evidence.Select(new EvidenceNamed(scheme), () =>
         {
             if (evidence.Attempts().LastOrDefault(a => ReferenceEquals(a.Answer, answer)) is not { } attempt)
             {
@@ -87,11 +87,8 @@ internal static class CredentialMappings
     public static ValueTask<Principal?> MapAsync(HttpContext http, EvidenceSelection selection, Func<HttpContext, ValueTask<Principal?>> mapper)
     {
         var user = selection.User();
-        var features = new FeatureCollection(http.Features);
         var authenticated = new Authenticated(user, selection.Outcome == SelectionOutcome.None ? null : AuthenticateResult.Success(new AuthenticationTicket(user, "Levee")));
-        features.Set<IHttpAuthenticationFeature>(authenticated);
-        features.Set<IAuthenticateResultFeature>(authenticated);
-        var view = new DefaultHttpContext(features);
+        var view = new DefaultHttpContext(new View(http.Features, authenticated));
         return new CredentialMapping(selection, user).RunAsync(() => mapper(view));
     }
 
@@ -248,11 +245,39 @@ internal static class CredentialMappings
             [.. evidence.Attempts().Where(a => a.Requested is null || a.Requested == defaultScheme)];
     }
 
-    /// <summary>One endpoint's invocation: the endpoint, the evaluation of its policy and the result its request holds now.</summary>
-    private sealed record Invocation(object? Endpoint, object? Evaluation, object? Result);
+    /// <summary>
+    /// The request's features but its authentication, which is the selection's: whatever else the mapping reads or makes (its
+    /// items, a body it buffers, the form) is the request's own, so the route after it finds what the mapping left.
+    /// </summary>
+    private sealed class View(IFeatureCollection request, Authenticated authenticated) : IFeatureCollection
+    {
+        private static bool Own(Type type) => type == typeof(IHttpAuthenticationFeature) || type == typeof(IAuthenticateResultFeature);
 
-    /// <summary>A route's session read by the scheme it names.</summary>
-    private sealed record Named(string Scheme);
+        public bool IsReadOnly => request.IsReadOnly;
+
+        public int Revision => request.Revision;
+
+        public object? this[Type key]
+        {
+            get => Own(key) ? authenticated : request[key];
+            set
+            {
+                if (!Own(key))
+                {
+                    request[key] = value;
+                }
+            }
+        }
+
+        public TFeature? Get<TFeature>() => (TFeature?)this[typeof(TFeature)];
+
+        public void Set<TFeature>(TFeature? instance) => this[typeof(TFeature)] = instance;
+
+        public IEnumerator<KeyValuePair<Type, object>> GetEnumerator() =>
+            request.Where(f => !Own(f.Key)).Append(new(typeof(IHttpAuthenticationFeature), authenticated)).Append(new(typeof(IAuthenticateResultFeature), authenticated)).GetEnumerator();
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
 
     /// <summary>The selection's user, as the view of the request the app's mapping reads shows it.</summary>
     private sealed class Authenticated(ClaimsPrincipal user, AuthenticateResult? result) : IHttpAuthenticationFeature, IAuthenticateResultFeature

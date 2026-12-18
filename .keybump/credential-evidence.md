@@ -18,11 +18,16 @@ bump: patch
   - a mapping that makes a record wider than its credential (an API key or a delegate mapped to a plain member): make the
     record the credential's kind, its `[SignedIn]` shape;
   - its own `IAuthenticationService` or `IPolicyEvaluator` registered after Levee's: the start now refuses; register it
-    above `AddLeveeHost(...)` (and above `AddLeveeDevelopment()` / `AddLeveeApiKeys()`), where Levee wraps it;
+    above `AddLeveeHost(...)` (and above `AddLeveeDevelopment()` / `AddLeveeApiKeys()`), where Levee wraps it. A policy's
+    choice among several schemes is read only from ASP.NET Core's own `PolicyEvaluator`: under an evaluator of the app's
+    (a decorator around it included), an endpoint whose policy names a Levee scheme maps no one; leave policy evaluation to
+    ASP.NET Core's and put what the decorator did in middleware or a requirement;
   - MCP over the legacy SSE transport, or with `PerSessionExecutionContext`: each call is answered no one; use the
     streamable HTTP transport with its default per-request execution context.
   A refused Levee credential in an endpoint's authentication now refuses the request even where another scheme succeeded.
-  No schema or wire change: a 0.18.0 Host beside a 0.18.1 one sees nothing new.
+  No schema or wire change. While 0.18.0 and 0.18.1 Hosts serve side by side, a provider page (sign-in, consent, account,
+  staff pages) rendered by one and posted to the other is refused as an expired form and asks again: 0.18.1 binds those
+  forms to the sign-in that rendered them.
 
 ## Levee
 - **A mapping is held to the credential it maps:** under a token Levee validated, the generated mapping makes no one of a

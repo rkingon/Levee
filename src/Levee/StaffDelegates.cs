@@ -203,7 +203,8 @@ internal sealed class CredentialMapping(EvidenceSelection selection, ClaimsPrinc
 /// </summary>
 internal static class CredentialCeiling
 {
-    // As the generated mapping's own shapes require and forbid of each kind.
+    // The limits the generated mapping's shapes give each kind (OperationGenerator.SignIn's Callers): a person's shape needs no
+    // interface here, since a person's token carries no limit and apps map people to records of their own (the scaffold's).
     private static readonly Dictionary<Caller, (Type[] Required, Type[] Never)> Shapes = new()
     {
         [Caller.Person] = ([], []),
@@ -241,13 +242,13 @@ internal static class CredentialCeiling
         }
         var claims = capture.Claims();
         var limits = Limits(kind);
+        var granted = kind == Caller.StaffDelegate ? credential.Access : CredentialClaims.Access(claims);
         return (!limits.Scope || Same(((IScopedPrincipal)made).ScopeKey, claims, LeveeClaims.Scope))
             && (!limits.Parent || Same(((IParentScopedPrincipal)made).ParentKey, claims, LeveeClaims.Parent))
             && (!limits.Client || Same((made as IDelegatePrincipal)?.Client ?? (made as IStaffDelegatePrincipal)?.Client, claims, LeveeClaims.Client))
             && (kind != Caller.Client || made is not IHeldPrincipal held || Same(held.Holder, claims, LeveeClaims.Holder))
             && (kind != Caller.Client || made is IHeldPrincipal || !claims.HasClaim(c => c.Type == LeveeClaims.Holder))
-            && (!limits.Words || ((IAccessLimitedPrincipal)made).Access is { Count: > 0 } words
-                && words.All(w => (kind == Caller.StaffDelegate ? credential.Access : CredentialClaims.Access(claims)).Contains(w)))
+            && (!limits.Words || ((IAccessLimitedPrincipal)made).Access is { Count: > 0 } words && words.All(granted.Contains))
             && (type.GetProperty("SessionId") is not { } session || session.PropertyType != typeof(string) || credential.Session is null
                 || string.Equals((string?)session.GetValue(made), credential.Session, StringComparison.Ordinal));
     }

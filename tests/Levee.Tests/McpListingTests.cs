@@ -155,6 +155,45 @@ public sealed class McpListingTests
         Assert.Contains("\"code\":\"unauthenticated\"", answers[0].GetProperty("error").GetProperty("message").GetString(), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A refused credential calling a tool that takes a bound input is refused as any call is, before anything is bound; and a
+    /// remote projection refuses its listing alike.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_refused_credential_is_refused_its_bound_tools_and_a_remote_projections_listing(bool remote)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(new Store())
+            .AddSingleton<IAccessPolicy>(new GrantingAccess())
+            .AddScoped<IUnitOfWorkFactory, FakeUnitOfWorkFactory>()
+            .AddLeveeOperations(new ConfigurationBuilder().AddInMemoryCollection([new("Probe:Greeter", "en")]).Build());
+        services.AddLogging();
+        services.AddScoped<IRequestCredential>(_ => new PresentedCredential(Refused: true));
+        services.AddMcpServer().WithLeveeOperations(o =>
+        {
+            if (remote)
+            {
+                o.Catalog = LeveeComposition.Catalog;
+                o.Send = (_, _, _, _) => throw new InvalidOperationException("Nothing is sent for a refused credential.");
+            }
+            else
+            {
+                o.Principal = _ => throw new InvalidOperationException("No caller is made for a refused credential.");
+            }
+            o.BoundInputs = ["text"];
+            o.Bind = (_, _) => throw new InvalidOperationException("Nothing is bound for a refused credential.");
+        });
+        await using var provider = services.BuildServiceProvider();
+
+        var (answers, _) = await Session(provider, "client", Call("probe_echo"), List());
+
+        Assert.True(answers[0].GetProperty("result").GetProperty("isError").GetBoolean(), answers[0].ToString());
+        Assert.Contains("\"code\":\"unauthenticated\"", answers[0].GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString(), StringComparison.Ordinal);
+        Assert.Contains("\"code\":\"unauthenticated\"", answers[1].GetProperty("error").GetProperty("message").GetString(), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_credential_that_holds_is_listed_as_its_caller()
     {
