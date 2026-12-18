@@ -101,6 +101,8 @@ internal sealed class AccessPolicy : IAccessPolicy
         ValueTask.FromResult((operation.Access, principal) switch
         {
             ("member", Member or TenantClient or OrganizationClient or ConnectedApp) or ("member" or "owner" or "person", Person) or ("platform-admin", Operator or Staff or StaffConnection or BackOffice) or ("webhook", ConnectionUnderParent) or ("acme-events" or "acme-payments", ConnectionInScope) or ("system", SystemPrincipal) or ("member", Guest) or ("anyone", _) => true,
+            // Levee's own administration, listed to whom the policy grants it: the dispatcher still shows it to staff alone.
+            (var word, Staff or StaffConnection) when word.StartsWith("levee.", StringComparison.Ordinal) => true,
             _ => false,
         });
 }
@@ -444,6 +446,8 @@ public ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor opera
     ValueTask.FromResult((operation.Access, principal) switch
     {
         ("member", Member or TenantClient or OrganizationClient or ConnectedApp) or ("member" or "owner" or "person", Person) or ("platform-admin", Operator or Staff or StaffConnection or BackOffice) or ("webhook", ConnectionUnderParent) or ("acme-events" or "acme-payments", ConnectionInScope) or ("system", SystemPrincipal) or ("member", Guest) or ("anyone", _) => true,
+        // Levee's own administration, listed to whom the policy grants it: the dispatcher still shows it to staff alone.
+        (var word, Staff or StaffConnection) when word.StartsWith("levee.", StringComparison.Ordinal) => true,
         _ => false,
     });
 ```

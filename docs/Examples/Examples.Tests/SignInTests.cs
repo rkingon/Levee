@@ -405,9 +405,11 @@ public sealed class SignInTests(PipelineFixture pipeline)
         {
             answers.Add((await Dispatcher.SendAsync(new DecideSignIn(subject, client, guest, thirdParty), SignIn, Ct)).Value);
         }
+        // A connector staff under the platform's grant connect acts for them as staff.
+        answers.Add((await Dispatcher.SendAsync(new DecideSignIn(operator_, "https://connector.example/client", false, true, Granted: true), SignIn, Ct)).Value);
         var byPerson = await Dispatcher.SendAsync(new DecideSignIn(member, "admin", false, false), new Person(member), Ct);
 
-        Assert.Equal([SignInAs.Staff, SignInAs.Refused, SignInAs.Person, SignInAs.Refused, SignInAs.Guest, SignInAs.Refused, SignInAs.Person], answers);
+        Assert.Equal([SignInAs.Staff, SignInAs.Refused, SignInAs.Person, SignInAs.Refused, SignInAs.Guest, SignInAs.Refused, SignInAs.Person, SignInAs.Staff], answers);
         Assert.Equal((ErrorKind.Forbidden, "access.denied"), (byPerson.Error!.Kind, byPerson.Error.Code));
     }
 

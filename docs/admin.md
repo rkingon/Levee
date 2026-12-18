@@ -20,8 +20,9 @@ A reference per module, from the project that declares the app's context, as any
 <PackageReference Include="Levee.ApiAccess" />
 ```
 
-Staff take the credentials they ask for on the Host's own page, which Levee.Identity's Host side serves where the app takes
-staff connections ([Staff through any MCP client](sign-in.md)).
+Staff take the credentials they ask for on the Host's own page, which Levee.Identity's Host side serves where the app
+declares the platform's staff ([A credential staff take](sign-in.md#a-credential-staff-take)), and for a client they connect
+([Staff through any MCP client](sign-in.md#staff-through-any-mcp-client)).
 
 Staff are the app's `[SignedIn(Caller.Staff)]` record, as the app's sign-in decision makes them ([Staff](sign-in.md)); the
 access policy grants the words to them:
@@ -127,8 +128,8 @@ row holds, and whether to keep one at all.
 
 `levee.keys.issue` and `levee.clients.issue` make nothing and answer no secret: they answer a receipt. The staff person who
 asked takes the credential on the Host's own page, signed in afresh, within 15 minutes: the page shows what was asked (the
-kind, where it's bound, its words, its expiry, the client that asked) and answers the secret there, once, while the consent
-they gave that client, and their staff grant, still hold. Only then is the credential made; a receipt never taken makes none, and a revocation's needed only for what was taken.
+kind, where it's bound, its words, its expiry, the client that asked) and answers the secret there, once, while their staff
+grant still holds, and, for one a client of theirs asked for, the consent they gave that client. Only then is the credential made; a receipt never taken makes none, and a revocation's needed only for what was taken.
 
 A key is named by its scope key, whole (mode and all), and a holder there if it's a holder's; a client by its scope key or its
 organization. `Request` is the caller's own id for what it asks, the same across its retries: asked again, it answers the

@@ -310,7 +310,7 @@ what's still missing as Levee's gap.
 
 ### A third-party MCP client the platform's staff connect, for staff-only work
 
-- `IStaffDelegatePrincipal`: builder.AddLeveeHost(host => host.Identity(o => o.ThirdPartyClients(t => t.Staff()))), beside services.AddLeveeOperations(configuration, o => o.Staff()) where the app composes; MapMcp(...).LeveeResource("&lt;YourName>", "&lt;your.access>").LeveeStaffAccess("levee.&lt;set>.read", ...); [SignedIn(Caller.StaffDelegate)] record (string Subject, string Client, IReadOnlySet&lt;string> Access) : Principal(Subject), IStaffDelegatePrincipal with Kind => SubjectKind.Operator. ([Sign-in: Staff through any MCP client](../sign-in.md#staff-through-any-mcp-client))
+- `IStaffDelegatePrincipal`: builder.AddLeveeHost(host => host.Identity(o => o.ThirdPartyClients(t => t.Staff()))), beside services.AddLeveeOperations(configuration, o => o.Staff()) where the app composes; MapMcp(...).LeveeResource("&lt;YourName>", "&lt;your.access>").LeveeStaffAccess("levee.&lt;set>.read", ...); [SignedIn(Caller.StaffDelegate)] record (string Subject, string Client, IReadOnlySet&lt;string> Access) : Principal(Subject), IStaffDelegatePrincipal with Kind => SubjectKind.Operator; the sign-in decision answering SignInAs.Staff for a third-party client's attempt under the platform's grant. ([Sign-in: Staff through any MCP client](../sign-in.md#staff-through-any-mcp-client))
 
 ### A value with rules of its own (an email address, a postcode, a typed id, a code or identifier with a fixed format: a serial number, a registration)
 

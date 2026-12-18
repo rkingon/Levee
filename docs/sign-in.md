@@ -2291,6 +2291,9 @@ builder.Services.AddMcpServer().WithHttpTransport()
 ```
 <!-- end-snippet -->
 
+Its staff words are for staff's connections ([Staff through any MCP client](#staff-through-any-mcp-client)), with `t.Staff()`;
+a Host taking members' clients alone marks the resource without them (`.LeveeResource("Examples", "member")`):
+
 <!-- snippet: mcp-http-resource -->
 ```csharp
 // A resource third-party clients may be consented to, for what a member may do, and what staff may connect a client for: its
@@ -2513,7 +2516,9 @@ member, the top role's to invite an owner).
 
 **Rolling it out:** every Host that validates, introspects or revokes tokens or consents, and every queue worker, runs
 0.18.1 before any Host takes staff's connections (`t.Staff()`): an earlier Host neither holds a staff delegate's token to
-its connection nor ends a connection's standing as it revokes its consent.
+its connection nor ends a connection's standing as it revokes its consent. Then every replica that serves the provider
+takes them before staff connect: a code or refresh token of a connection reaching one that doesn't is refused for good,
+and the connection with it.
 
 **Held:** a Host taking staff's connections whose mapping can make no staff delegate's record doesn't build
 ([LEVEE180](rules.md#levee180-third-party-clients-act-as-a-record-the-app-marks)), nor a record of the wrong shape
