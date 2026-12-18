@@ -122,6 +122,28 @@ An upgrade is a release like any other, its Tool first. Each step, in order:
 6. **Then the Hosts**, as [the release](#the-release) rolls them, or, where the release's section below says so, started once
    the Tool is done, the old release stopped before it ran.
 
+### From 0.18 to 0.19
+
+0.19 adds sign-in's challenge table (`identity.levee_sign_in_challenges`), migrated by the Tool's
+`LeveeIdentitySetup.MigrateAsync` as every deploy runs it, the identity role's grants reaching it with the rest of the
+schema: the tool and the packages to 0.19, the Tool, then the Hosts ([Upgrading](#upgrading)). Nothing an app wrote has to
+change, and a 0.18 Host runs beside it on the migrated database; nothing first-party is reachable until a client is
+registered so.
+
+To sign people in from the app's own pages ([first-party sign-in](sign-in.md#first-party-sign-in-server-to-server)):
+
+1. **The Host and every replica of the web, on 0.19.** The web's helpers ask the provider's `levee_challenge_endpoint`,
+   which an 0.18 Host's discovery doesn't name: against one, every step answers `sign_in.refused`.
+2. **The Tool registers the web first-party:** `WebClientAsync(..., guests, firstParty: true, ct)` (a native app,
+   `NativeClientAsync(..., firstParty: true, ct)`), and a code method the address needs is declared (`EmailCodes`,
+   `SmsCodes`). Registering first-party is the app's own clients alone: never a third party's.
+3. **A native app's Host registers an `IFirstPartyAttestation`**, which refuses evidence it saw before: without one, a
+   public client is refused every step.
+4. **The app's decision**, where it decides by how a person signed in, reads `SignInAttempt.FirstParty`, asked at the
+   sign-in and at every refresh.
+
+Nothing changes at run time for an app that registers no client first-party.
+
 ### From 0.18.1 to 0.18.2
 
 0.18.2 changes no schema and gives no migration: the tool and the packages to 0.18.2, the Tool as every deploy runs it,

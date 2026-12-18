@@ -39,6 +39,12 @@ public sealed class LeveeIdentityPaths
     /// <summary>Where a web ends the guest it holds, server to server.</summary>
     public string GuestEnd { get; set; } = "/connect/guest/end";
 
+    /// <summary>
+    /// Where a first-party client's server sends a code to an address and checks it, for a verification of the address it
+    /// redeems for a sign-in at the token endpoint: no browser at the provider.
+    /// </summary>
+    public string Challenge { get; set; } = "/connect/challenge";
+
     /// <summary>Where a web reads the session it keeps here.</summary>
     public string WebSession { get; set; } = "/connect/web/session";
 
@@ -298,6 +304,7 @@ internal static class IdentityPathChecks
         (nameof(paths.Authorize), paths.Authorize), (nameof(paths.Token), paths.Token), (nameof(paths.EndSession), paths.EndSession),
         (nameof(paths.Revoke), paths.Revoke), (nameof(paths.Introspect), paths.Introspect), (nameof(paths.Device), paths.Device),
         (nameof(paths.Register), paths.Register), (nameof(paths.GuestMerge), paths.GuestMerge), (nameof(paths.GuestEnd), paths.GuestEnd),
+        (nameof(paths.Challenge), paths.Challenge),
         (nameof(paths.WebSession), paths.WebSession), (nameof(paths.WebSessionWrite), paths.WebSessionWrite), (nameof(paths.Keys), paths.Keys),
         (nameof(paths.Account), paths.Account), (nameof(paths.External), paths.External), (nameof(paths.DevSignIn), paths.DevSignIn),
     ];

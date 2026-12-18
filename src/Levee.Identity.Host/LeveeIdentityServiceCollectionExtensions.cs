@@ -124,6 +124,8 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         services.AddScoped<SecretComparison>();
         services.AddScoped<CodeDeliveries>();
         services.AddScoped<GuestMoveStore>();
+        services.AddScoped<SignInChallengeStore>();
+        services.AddScoped<FirstPartyClients>();
         services.AddScoped<GuestMoves>();
         // Every Host that revokes a consent ends a staff connection's row first, whether or not it takes third-party clients now.
         services.AddScoped<StaffConnectionEnds>();
@@ -198,6 +200,12 @@ public static partial class LeveeIdentityServiceCollectionExtensions
                     // A native app's guest, offered only where guests are declared, to a client registered for it.
                     o.AllowCustomFlow(IdentityEndpoints.GuestGrant);
                     o.AddEventHandler(GuestsTooMany.Descriptor);
+                }
+                if (methods.Codes)
+                {
+                    // A first-party client's verification redeemed for a sign-in, offered only where codes are declared.
+                    o.AllowCustomFlow(FirstPartyClients.Grant);
+                    o.AddEventHandler(RoutedElsewhere.Descriptor);
                 }
                 LeveeIntrospection.Compose(o, paths.Introspect[1..]);
                 o.AddEventHandler(IssuedGrant.Descriptor);

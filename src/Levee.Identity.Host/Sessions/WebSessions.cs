@@ -123,15 +123,18 @@ internal sealed class WebSessions([FromKeyedServices(IdentitySchema.Login)] Npgs
                 "A write names the session's key, the version it replaces (or none), its own version, its state and when it expires, within 400 days.");
         }
         // The sign-in the write ends, proved by its identity token as the web was issued it: refused unread otherwise.
-        (string Subject, string Session)? ending = null;
+        GuestMerges.NamedSignIn? ending = null;
         if (form["ends"].ToString() is { Length: > 0 } ends)
         {
-            if (await GuestMerges.SignInAsync(server.CurrentValue, ends, GuestMerges.Issuer(http, options), web.Client, guestsOnly: false) is not { } signIn)
+            if (await GuestMerges.SignInAsync(server.CurrentValue, ends, GuestMerges.Issuer(http, options), web.Client) is not { } signIn)
             {
                 return Answer(StatusCodes.Status400BadRequest, Errors.InvalidGrant, "The identity token doesn't name a sign-in of this web's.");
             }
             ending = signIn;
         }
+        // A sign-out the person asked for, of a session the web's first-party sign-in made, which no browser will end at the
+        // provider: recorded as signed out with the write that ends it, the app's SignsOut told once it commits, or by the sweep.
+        var signedOut = ending is { Kind: Caller.Person or Caller.Staff } named && named.FirstParty == web.Client && form["signed_out"] == "1";
         await using var connection = await sessions._identity.OpenConnectionAsync(http.RequestAborted);
         await using var transaction = await connection.BeginTransactionAsync(http.RequestAborted);
         // Over the version the web read, or over none: an expired record is none, and a version is the web's random choice, so
@@ -157,11 +160,19 @@ internal sealed class WebSessions([FromKeyedServices(IdentitySchema.Login)] Npgs
             command.Parameters.Add(new() { Value = expected });
         }
         var written = await command.ExecuteNonQueryAsync(http.RequestAborted) == 1;
-        if (written && ending is var (subject, session))
+        if (written && ending is { } ended)
         {
-            await guests.EndSessionAsync(subject, session, http.RequestAborted, within: new GuestWrite(connection, transaction));
+            await guests.EndSessionAsync(ended.Subject, ended.Session, http.RequestAborted, within: new GuestWrite(connection, transaction));
+            if (signedOut)
+            {
+                await SessionEnds.RecordSignedOutAsync(connection, transaction, ended.Subject, ended.Session, sessions._time.GetUtcNow(), http.RequestAborted);
+            }
         }
         await transaction.CommitAsync(http.RequestAborted);
+        if (written && signedOut)
+        {
+            await http.RequestServices.GetRequiredService<SessionEnds>().SignedOutAsync(ending!.Subject, ending.Session, http.RequestAborted);
+        }
         return Results.Json(new Dictionary<string, object> { ["written"] = written });
     }
 

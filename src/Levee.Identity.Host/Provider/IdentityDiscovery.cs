@@ -11,6 +11,7 @@ internal sealed class IdentityDiscovery(LeveeIdentityOptions options) : IOpenIdd
     public const string GuestMerge = "levee_guest_merge_endpoint";
     public const string GuestEnd = "levee_guest_end_endpoint";
     public const string WebSession = "levee_web_session_endpoint";
+    public const string Challenge = "levee_challenge_endpoint";
     public const string WebSessionWrite = "levee_web_session_write_endpoint";
 
     public static OpenIddictServerHandlerDescriptor Descriptor { get; } = OpenIddictServerHandlerDescriptor
@@ -31,6 +32,7 @@ internal sealed class IdentityDiscovery(LeveeIdentityOptions options) : IOpenIdd
         var paths = options.Paths;
         context.Metadata[GuestMerge] = new Uri(root, paths.GuestMerge[1..]).AbsoluteUri;
         context.Metadata[GuestEnd] = new Uri(root, paths.GuestEnd[1..]).AbsoluteUri;
+        context.Metadata[Challenge] = new Uri(root, paths.Challenge[1..]).AbsoluteUri;
         context.Metadata[WebSession] = new Uri(root, paths.WebSession[1..]).AbsoluteUri;
         context.Metadata[WebSessionWrite] = new Uri(root, paths.WebSessionWrite[1..]).AbsoluteUri;
         return ValueTask.CompletedTask;

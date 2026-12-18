@@ -140,34 +140,50 @@ internal static class GuestMerges
     }
 
     /// <summary>
-    /// A web's guest session ended, asked by the web as it signs it out, under the guest's row, so a move the session carries begins
-    /// before it or never. The web proves the session by the identity token it was issued for it, whose lifetime isn't asked: the
-    /// session, not the token, is what ends.
+    /// A session a web made with no browser at the provider ended, asked by the web as it signs it out: its guest's, under the
+    /// guest's row, so a move the session carries begins before it or never; or a person's its first-party sign-in made, recorded
+    /// as signed out, the app's <c>SignsOut</c> told. The web proves the session by the identity token it was issued for it, whose
+    /// lifetime isn't asked: the session, not the token, is what ends. Answered wherever the Host signs people in, whatever it
+    /// declares now, so a session made before still ends.
     /// </summary>
-    public static async Task<IResult> EndAsync(HttpContext http, SignInMethods methods, Accounts accounts,
+    public static async Task<IResult> EndAsync(HttpContext http, Accounts accounts, SessionEnds ends, WebClients webs,
         LeveeIdentityOptions options, IHostEnvironment environment, IOptionsMonitor<OpenIddictServerOptions> server)
     {
         var ct = http.RequestAborted;
-        // Any web's: one that took a provider's guest through its browser holds no grant of guests of its own.
-        var web = await WebAsync(http, methods, environment);
-        if (web.Refused is { } refused)
+        var (asked, unread) = await WebClients.ReceiveAsync(http, environment);
+        if (asked is null)
         {
-            return refused;
+            return unread!;
         }
-        var (form, client) = (web.Form!, web.Client!);
-        if (await SignInAsync(server.CurrentValue, form[Parameters.IdToken].ToString(), Issuer(http, options), client, guestsOnly: true) is not var (subject, session))
+        var (web, refused) = await webs.AuthenticateAsync(http, asked);
+        if (web is null)
         {
-            return Answer(StatusCodes.Status400BadRequest, Errors.InvalidGrant, "The identity token doesn't name a guest's session of this web's.");
+            return refused!;
         }
-        await accounts.EndSessionAsync(subject, session, ct);
+        var (form, client) = (web.Form, web.Client);
+        switch (await SignInAsync(server.CurrentValue, form[Parameters.IdToken].ToString(), Issuer(http, options), client))
+        {
+            case { Kind: Caller.Guest } guest:
+                await accounts.EndSessionAsync(guest.Subject, guest.Session, ct);
+                break;
+            case { Kind: Caller.Person or Caller.Staff } person when person.FirstParty == client:
+                await accounts.EndSessionAsync(person.Subject, person.Session, ct);
+                await ends.SignedOutAsync(person.Subject, person.Session, ct);
+                break;
+            default:
+                return Answer(StatusCodes.Status400BadRequest, Errors.InvalidGrant, "The identity token doesn't name a session this web made with no browser at the provider.");
+        }
         return Results.Json(new Dictionary<string, object> { ["ended"] = true });
     }
 
+    /// <summary>A sign-in an identity token names: who, which session, which kind, and the first-party client that made it, if one did.</summary>
+    internal sealed record NamedSignIn(string Subject, string Session, Caller? Kind, string? FirstParty);
+
     /// <summary>
-    /// The sign-in an identity token names: signed by this provider for <paramref name="client"/>, a guest's where
-    /// <paramref name="guestsOnly"/>, its lifetime unread (the sign-in, not the token, is what ends).
+    /// The sign-in an identity token names: signed by this provider for <paramref name="client"/>, its lifetime unread (the sign-in,
+    /// not the token, is what ends).
     /// </summary>
-    internal static async Task<(string Subject, string Session)?> SignInAsync(OpenIddictServerOptions server, string token, string issuer, string client, bool guestsOnly)
+    internal static async Task<NamedSignIn?> SignInAsync(OpenIddictServerOptions server, string token, string issuer, string client)
     {
         if (token.Length == 0)
         {
@@ -182,9 +198,8 @@ internal static class GuestMerges
             ValidateIssuerSigningKey = true,
         });
         return validated.IsValid && validated.ClaimsIdentity is { } identity
-            && (!guestsOnly || identity.FindFirst(LeveeClaims.Caller)?.Value == LeveeClaims.Of(Caller.Guest))
             && identity.FindFirst(Claims.Subject)?.Value is { Length: > 0 } subject && identity.FindFirst(LeveeClaims.SessionId)?.Value is { Length: > 0 } session
-                ? (subject, session)
+                ? new NamedSignIn(subject, session, LeveeClaims.Parse(identity.FindFirst(LeveeClaims.Caller)?.Value), identity.FindFirst(LeveeClaims.FirstParty)?.Value)
                 : null;
     }
 

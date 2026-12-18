@@ -1,0 +1,13 @@
+@* The code, typed into the funnel's own page: its server checks it and signs the person in, the guest's notes theirs. *@
+@using Microsoft.AspNetCore.Components.Forms
+@page "/start/code"
+
+<main class="mx-auto flex max-w-md flex-col gap-4 p-4">
+    <h1 class="font-heading text-2xl font-semibold">Enter your code</h1>
+    <form method="post" action="start/code" class="flex flex-col gap-2">
+        <AntiforgeryToken />
+        <label for="code" class="text-sm font-medium">The code we texted you</label>
+        <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" class="rounded-control border border-input bg-background p-2" />
+        <button type="submit" class="rounded-control bg-primary p-2 text-primary-foreground">Sign in</button>
+    </form>
+</main>

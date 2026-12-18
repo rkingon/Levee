@@ -431,7 +431,7 @@ internal static class Staffing
 /// </summary>
 [Operation("identity.decide_sign_in", "sign-in", Internal = true, Unscoped = true, Errors = ["probe.unavailable"])]
 public sealed record DecideSignIn(string Subject, string Client, string Method, string? Provider, [property: Personal] string? Domain, bool ThirdParty = false,
-    string? Session = null, IReadOnlyList<string>? Standing = null, bool Granted = false)
+    string? Session = null, IReadOnlyList<string>? Standing = null, bool Granted = false, bool FirstParty = false)
     : IOperation<SignInAs>;
 
 internal sealed class DecideSignInHandler : IOperationHandler<DecideSignIn, SignInAs>
@@ -452,7 +452,7 @@ internal sealed class DecideSignInHandler : IOperationHandler<DecideSignIn, Sign
         return (operation.Client, operation.Method) switch
         {
             _ when Staffing.RefusedClients.ContainsKey(operation.Client) => SignInAs.Refused,
-            (_, "guest") => operation.Client is "web" or "app" or "funnel" or "members" ? SignInAs.Guest : SignInAs.Refused,
+            (_, "guest") => operation.Client is "web" or "app" or "funnel" or "members" or "first" ? SignInAs.Guest : SignInAs.Refused,
             ("admin", _) => staff || operation.Granted ? SignInAs.Staff : SignInAs.Refused,
             // Only a member, or someone invited to be one, so the invitation can be accepted.
             ("members", _) => operation.Standing is { Count: > 0 } ? SignInAs.Person : SignInAs.Refused,

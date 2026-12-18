@@ -606,7 +606,8 @@ public static async Task RunAsync(NpgsqlDataSource owner, string app, string job
 
     // Sign-in's store, every deploy, after Levee's grants: Identity's and OpenIddict's tables as this Levee release ships them,
     // the identity role's grants (that schema, and nothing of the app's), the web the provider signs people in for (its
-    // funnel's /try starts a guest), and the platform's back office, limited to the access words it's registered for (PlatformAccess).
+    // funnel's /try starts a guest, and its /start signs people in from its own pages), and the platform's back office,
+    // limited to the access words it's registered for (PlatformAccess).
     await LeveeIdentitySetup.MigrateAsync(owner, ct);
     await using (var identityGrants = new NpgsqlCommand(LeveeIdentitySetup.Grants(identity), connection))
     {
@@ -614,7 +615,7 @@ public static async Task RunAsync(NpgsqlDataSource owner, string app, string job
     }
     if (web is not null)
     {
-        await LeveeIdentitySetup.WebClientAsync(owner, web.ClientId, web.Secret, web.Redirect, web.SignedOut, guests: true, ct);
+        await LeveeIdentitySetup.WebClientAsync(owner, web.ClientId, web.Secret, web.Redirect, web.SignedOut, guests: true, firstParty: true, ct);
     }
     if (platform is not null)
     {

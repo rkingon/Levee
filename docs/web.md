@@ -1656,6 +1656,38 @@ app.MapPost("/try", async ([FromForm(Name = GuestKey.Field)] Guid key, HttpConte
   already is that guest, and one entering from another site takes the sign-in's same-site step first. An endpoint of the app's own returns
   `LeveeSignIn.SignInAsGuest(returnUrl)`: it's a challenge, which owns the response, so it's the endpoint's result, never
   awaited ahead of a result of the endpoint's own. A guest has no link back to itself: its web's session is all that holds it.
+- **A person signs in from the web's own pages, server to server.** A web registered first-party
+  (`WebClientAsync(..., firstParty: true, ct)`) collects an address and the code sent to it in its own pages, and the
+  provider's are never visited: `await http.SendSignInCodeAsync(address, ct)` sends the code (`SignInCodeSent`: the address
+  as sign-in keeps it, when the code expires, the flow), `await http.VerifySignInCodeAsync(code, flow, ct)` checks it and
+  answers an `AddressProof` (the address proved, and nothing else: no account read or made, no one signed in, so it verifies
+  a phone with no account ever existing), and `await http.SignInWithProofAsync(proof, ct)` redeems it once: the account
+  holding the address found or made, the app's sign-in decision asked, the browser's guest merged as the sign-in callback
+  merges it, and the web's session written, this same request's platform calls the person's. `SignInWithCodeAsync(code)` is
+  the last two at once. Each is a post of the web's own page (its antiforgery token held) and answers a `Result`, never an
+  exception: `sign_in.address_invalid`, `sign_in.elsewhere` (the address signs in at its provider: send the browser to
+  `/sign-in`), `sign_in.code_wrong`, `sign_in.code_expired`, `sign_in.too_many` (429), `sign_in.verification_invalid`,
+  `sign_in.refused`, `sign_in.signed_in`, `sign_in.session_changed` (send a new code from where the browser is now),
+  `sign_in.guest_moved`, `sign_in.guest_refused`, `sign_in.unavailable`. The flow is the browser's, a protected cookie of the
+  web's per flow, holding the session the browser had as the code was sent: verified and redeemed only there, and only while
+  that session holds. A first-party session signs out with the web's sign-out, ended server-to-server and recorded as the
+  person's sign-out, and the browser goes straight back ([Sign-in](sign-in.md#first-party-sign-in-server-to-server)):
+
+<!-- snippet: web-first-party-sign-in -->
+```csharp
+// The funnel's own sign-in, server to server: the phone its page collected gets a code, and the code its page collected signs
+// the person in (the account found or made, the guest's notes merged into it, the session written), never via the provider's pages.
+app.MapPost("/start/phone", async ([FromForm] string phone, HttpContext http, CancellationToken ct) =>
+    await http.SendSignInCodeAsync(phone, ct) is { IsSuccess: false } refused
+        ? LeveeResults.Failure(refused.Error!)
+        : Results.LocalRedirect("~/start/code"));
+app.MapPost("/start/code", async ([FromForm] string code, HttpContext http, CancellationToken ct) =>
+    await http.SignInWithCodeAsync(code, ct: ct) is { IsSuccess: false } refused
+        ? LeveeResults.Failure(refused.Error!)
+        : Results.LocalRedirect("~/welcome"));
+```
+<!-- end-snippet -->
+
 - **An endpoint signs its caller out** by returning `LeveeSignIn.SignOut(returnUrl)`: the acts of the sign-out's post
   (the refresh token revoked, the session's tokens cleared, the provider's session ended, so the next sign-in doesn't come straight back
   as the same person), then back to `returnUrl`, a path of the web's own (else `/`); a guest, which holds no sign-in in the

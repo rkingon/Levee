@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.RegularExpressions;
@@ -108,6 +109,82 @@ public sealed partial class FunnelTests(PipelineFixture pipeline) : IAsyncLifeti
         Assert.Equal(HttpStatusCode.BadRequest, replayed.StatusCode);
         Assert.Equal(1L, await NotesInAsync(guest));
     }
+
+    [Fact]
+    public async Task The_funnels_own_pages_take_a_phone_and_its_code_and_sign_the_guest_in_with_its_note_never_visiting_the_providers_pages()
+    {
+        using var browser = Web(pipeline.PortalSecret).CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://web.test/"), AllowAutoRedirect = false, HandleCookies = false,
+        });
+        var jar = new Dictionary<string, string>(StringComparer.Ordinal);
+        using var page = await GetAsync(browser, jar, "/acme/write");
+        var fields = Hidden().Matches(TryForm().Match(await page.Content.ReadAsStringAsync(Ct)).Groups[1].Value)
+            .ToDictionary(m => m.Groups[1].Value, m => WebUtility.HtmlDecode(m.Groups[2].Value));
+        using var tried = await PostAsync(browser, jar, "/try", [.. fields]);
+        var guest = tried.Headers.Location!.OriginalString.Split('/')[1];
+        var phone = "+1555" + Random.Shared.Next(1_000_000, 9_999_999).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        pipeline.Texts.Answers(HttpStatusCode.Accepted);
+
+        using var start = await GetAsync(browser, jar, "/start");
+        using var sent = await PostAsync(browser, jar, "/start/phone", [new("phone", phone), new("__RequestVerificationToken", await TokenAsync(start))]);
+        var code = Code().Match(JsonDocument.Parse(pipeline.Texts.Sent.Last(s => s.Body.Contains(phone[1..], StringComparison.Ordinal)).Body)
+            .RootElement.GetProperty("body").GetString()!).Groups[1].Value;
+        using var codePage = await GetAsync(browser, jar, "/start/code");
+        using var wrong = await PostAsync(browser, jar, "/start/code", [new("code", code == "000000" ? "111111" : "000000"), new("__RequestVerificationToken", await TokenAsync(codePage))]);
+        using var signedIn = await PostAsync(browser, jar, "/start/code", [new("code", code), new("__RequestVerificationToken", await TokenAsync(codePage))]);
+        using var notes = await GetAsync(browser, jar, $"/{guest}/notes");
+
+        Assert.Equal(HttpStatusCode.Redirect, tried.StatusCode);
+        Assert.Equal("/start/code", sent.Headers.Location?.OriginalString);
+        Assert.Equal(HttpStatusCode.BadRequest, wrong.StatusCode);
+        Assert.Equal("/welcome", signedIn.Headers.Location?.OriginalString);
+        Assert.Equal(HttpStatusCode.OK, notes.StatusCode);
+        Assert.Contains("My first note", await notes.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Equal(1L, await NotesInAsync(guest));
+    }
+
+    [Fact]
+    public async Task A_code_sent_before_the_browsers_session_changed_signs_no_one_in_and_a_first_party_sign_out_never_visits_the_provider()
+    {
+        using var browser = Web(pipeline.PortalSecret).CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://web.test/"), AllowAutoRedirect = false, HandleCookies = false,
+        });
+        var jar = new Dictionary<string, string>(StringComparer.Ordinal);
+        var phone = "+1555" + Random.Shared.Next(1_000_000, 9_999_999).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        pipeline.Texts.Answers(HttpStatusCode.Accepted);
+        string LastCode() => Code().Match(JsonDocument.Parse(pipeline.Texts.Sent.Last(s => s.Body.Contains(phone[1..], StringComparison.Ordinal)).Body)
+            .RootElement.GetProperty("body").GetString()!).Groups[1].Value;
+
+        // Sent by no one; then the funnel's first answer makes the browser a guest: that code's sign-in is no longer this browser's.
+        using var start = await GetAsync(browser, jar, "/start");
+        using var sent = await PostAsync(browser, jar, "/start/phone", [new("phone", phone), new("__RequestVerificationToken", await TokenAsync(start))]);
+        using var page = await GetAsync(browser, jar, "/acme/write");
+        var fields = Hidden().Matches(TryForm().Match(await page.Content.ReadAsStringAsync(Ct)).Groups[1].Value)
+            .ToDictionary(m => m.Groups[1].Value, m => WebUtility.HtmlDecode(m.Groups[2].Value));
+        using var tried = await PostAsync(browser, jar, "/try", [.. fields]);
+        using var codePage = await GetAsync(browser, jar, "/start/code");
+        using var stale = await PostAsync(browser, jar, "/start/code", [new("code", LastCode()), new("__RequestVerificationToken", await TokenAsync(codePage))]);
+        // Sent again from where the browser is now, it signs in.
+        pipeline.Texts.Answers(HttpStatusCode.Accepted);
+        using var again = await GetAsync(browser, jar, "/start");
+        using var resent = await PostAsync(browser, jar, "/start/phone", [new("phone", phone), new("__RequestVerificationToken", await TokenAsync(again))]);
+        using var codeAgain = await GetAsync(browser, jar, "/start/code");
+        using var signedIn = await PostAsync(browser, jar, "/start/code", [new("code", LastCode()), new("__RequestVerificationToken", await TokenAsync(codeAgain))]);
+        using var signOutPage = await GetAsync(browser, jar, "/sign-out");
+        using var signedOut = await PostAsync(browser, jar, "/sign-out", [new("__RequestVerificationToken", await TokenAsync(signOutPage))]);
+
+        Assert.Equal((HttpStatusCode.Redirect, HttpStatusCode.Redirect), (sent.StatusCode, tried.StatusCode));
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.Equal("/welcome", signedIn.Headers.Location?.OriginalString);
+        // Straight back: the person has no session in the browser at the provider to end.
+        Assert.Equal(HttpStatusCode.Redirect, signedOut.StatusCode);
+        Assert.StartsWith("/", signedOut.Headers.Location!.OriginalString, StringComparison.Ordinal);
+    }
+
+    private static async Task<string> TokenAsync(HttpResponseMessage page) =>
+        Hidden().Matches(await page.Content.ReadAsStringAsync(Ct)).First(m => m.Groups[1].Value == "__RequestVerificationToken").Groups[2].Value;
 
     /// <summary>The cookies a response set, kept as a browser keeps them; or a cookie header's, as the browser holds them.</summary>
     private static void Keep(Dictionary<string, string> jar, HttpResponseMessage response)

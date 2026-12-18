@@ -36,6 +36,23 @@ internal sealed partial class SessionEnds(LeveeUsersDb db, SignInMethods methods
     }
 
     /// <summary>
+    /// <paramref name="session"/>'s person signed out, recorded within <paramref name="transaction"/> (the write that ends it), so
+    /// the app's operation is told even if nothing after the commit runs: by <see cref="SignedOutAsync"/> then, or the sweep.
+    /// </summary>
+    public static async Task RecordSignedOutAsync(Npgsql.NpgsqlConnection connection, Npgsql.NpgsqlTransaction transaction, string subject, string session,
+        DateTimeOffset now, CancellationToken ct)
+    {
+        await using var command = new Npgsql.NpgsqlCommand("""
+            insert into identity.levee_ended_sessions as e (session, subject, ended_at, signed_out_at) values ($1, $2, $3, $3)
+            on conflict (session) do update set signed_out_at = coalesce(e.signed_out_at, excluded.signed_out_at)
+            """, connection, transaction);
+        command.Parameters.Add(new() { Value = session });
+        command.Parameters.Add(new() { Value = subject });
+        command.Parameters.Add(new() { Value = now });
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    /// <summary>
     /// Each confirmed sign-out the app's operation wasn't told of (a failed send, a stop between), told now while the
     /// dispatcher still answers a send again from its first; past that it's never sent, and an operator is told. A lifetime
     /// that leaves no sweep inside that window refuses the start (<see cref="SignInCaller.ShortestLifetime"/>), so each sweep

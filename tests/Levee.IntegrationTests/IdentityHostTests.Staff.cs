@@ -18,7 +18,8 @@ public sealed partial class IdentityHostTests
     private static void Decided(SignInMethods m) => m.Decides(attempt => new DecideSignIn(attempt.Subject, attempt.Client, attempt.Method, attempt.Login?.Provider,
         attempt.Login?.Claims.FirstOrDefault(c => c.Type == "hd")?.Value, attempt.ThirdParty, attempt.Session,
         [.. attempt.Memberships.Select(m => $"{(m.Level == ScopeLevel.Parent ? "parent" : "member")}:{m.Partition}:{m.Role}"),
-            .. attempt.Invitations.Select(i => $"{(i.Level == ScopeLevel.Parent ? "parent-invited" : "invited")}:{i.Partition}:{i.Role}")], attempt.Staff));
+            .. attempt.Invitations.Select(i => $"{(i.Level == ScopeLevel.Parent ? "parent-invited" : "invited")}:{i.Partition}:{i.Role}")], attempt.Staff,
+        attempt.FirstParty));
 
     /// <summary>The browser signed in on the provider's own page, before any client asks.</summary>
     /// <param name="followed">A browser that follows the redirect back, to a page of the provider's own.</param>

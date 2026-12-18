@@ -27,6 +27,9 @@ internal static partial class LeveeCookies
     /// <summary>A sign-in's one same-site step, taken (<see cref="GuestMerge.BounceAsync"/>).</summary>
     public const string Bounce = "Bounce";
 
+    /// <summary>A first-party sign-in's flow in this browser, one cookie per flow (<see cref="FirstPartyFlow"/>).</summary>
+    public const string SignInFlow = "SignInFlow";
+
     /// <summary>The sign-out page's one same-site step, taken (<c>GET</c> at <see cref="LeveeWebPaths.SignOut"/>).</summary>
     public const string SignOutStep = "SignOutStep";
 

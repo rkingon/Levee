@@ -155,7 +155,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                 }
                 Error = "That code isn't right.";
                 return Page();
-            case Redeemed.NoLiveCode:
+            case not Redeemed.Yes:
                 Error = NoCode;
                 return Page();
         }

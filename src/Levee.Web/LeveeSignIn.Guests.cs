@@ -63,14 +63,8 @@ public static partial class LeveeSignIn
                 + "browser. Fix: post it from a page of the web, the form carrying <AntiforgeryToken /> and <GuestKey />, never to an endpoint "
                 + "with DisableAntiforgery().");
         }
-        // Held to its form's own proof: a guest given back to a browser by its antiforgery cookie is given only to a form of its own,
-        // posted with a token that cookie holds, checked here where nothing checked it before: never an endpoint exempt from the
-        // check, nor one the check refused.
-        if (!HttpMethods.IsPost(http.Request.Method)
-            || http.GetEndpoint()?.Metadata.GetMetadata<IAntiforgeryMetadata>() is { RequiresValidation: false }
-            || !(http.Features.Get<IAntiforgeryValidationFeature>() is { } validated
-                ? validated.IsValid
-                : http.RequestServices.GetService<IAntiforgery>() is { } antiforgery && await antiforgery.IsRequestValidAsync(http)))
+        // Held to its form's own proof: a guest given back to a browser by its antiforgery cookie is given only to a form of its own.
+        if (!await FormHeldAsync(http))
         {
             LogGuestKeyMissing(log);
             return Error.Validation(LeveeErrors.GuestKeyMissing, "The form that starts a guest carries no antiforgery token its browser's cookie holds. "
@@ -143,6 +137,17 @@ public static partial class LeveeSignIn
         await sessions.ReleaseKeyAsync(http, reserved, credential!);
         return started;
     }
+
+    /// <summary>
+    /// A post of the web's own form, its antiforgery token held by the browser's cookie, checked here where nothing checked it before:
+    /// never an endpoint exempt from the check, nor one the check refused.
+    /// </summary>
+    private static async Task<bool> FormHeldAsync(HttpContext http) =>
+        HttpMethods.IsPost(http.Request.Method)
+        && http.GetEndpoint()?.Metadata.GetMetadata<IAntiforgeryMetadata>() is not { RequiresValidation: false }
+        && (http.Features.Get<IAntiforgeryValidationFeature>() is { } validated
+            ? validated.IsValid
+            : http.RequestServices.GetService<IAntiforgery>() is { } antiforgery && await antiforgery.IsRequestValidAsync(http));
 
     /// <summary>The form key the request carries, as posted (<c>idempotency-key</c>), else its <c>Idempotency-Key</c> header.</summary>
     private static async Task<string?> GuestKeyAsync(HttpContext http)
@@ -301,6 +306,23 @@ public static partial class LeveeSignIn
     private static async Task<(ClaimsPrincipal, AuthenticationProperties)?> GuestTicketAsync(OpenIdConnectOptions oidc, JsonElement answer, DateTimeOffset now,
         LeveeSignInOptions options, CancellationToken ct)
     {
+        if (await TicketAsync(oidc, answer, now, options, identity => identity.FindFirst(LeveeClaims.WebGuest)?.Value == oidc.ClientId
+                && LeveeClaims.Parse(identity.FindFirst(LeveeClaims.Caller)?.Value) == Caller.Guest, ct) is not var (principal, properties))
+        {
+            return null;
+        }
+        properties.Items[GuestMerge.MadeHere] = "1";
+        return (principal, properties);
+    }
+
+    /// <summary>
+    /// A session as the provider's answer at its token endpoint makes it, or null when the answer doesn't hold: its identity token
+    /// validated as the sign-in's handler validates one (issuer, signing keys, audience, lifetime), naming a subject and its sign-in,
+    /// its <c>at_hash</c> the access token's, and what <paramref name="names"/> asks of it; the tokens saved as a sign-in saves them.
+    /// </summary>
+    private static async Task<(ClaimsPrincipal, AuthenticationProperties)?> TicketAsync(OpenIdConnectOptions oidc, JsonElement answer, DateTimeOffset now,
+        LeveeSignInOptions options, Func<ClaimsIdentity, bool> names, CancellationToken ct)
+    {
         string? Text(string name) => answer.ValueKind == JsonValueKind.Object && answer.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString()
             : null;
@@ -316,10 +338,9 @@ public static partial class LeveeSignIn
             validated = await ValidateAsync(oidc, id, ct);
         }
         if (!validated.IsValid || validated.ClaimsIdentity is not { } identity || validated.SecurityToken is not JsonWebToken token
-            || identity.FindFirst(LeveeClaims.WebGuest)?.Value != oidc.ClientId
+            || !names(identity)
             || identity.FindFirst(LeveeClaims.Subject)?.Value is not { Length: > 0 }
             || identity.FindFirst(LeveeClaims.SessionId)?.Value is not { Length: > 0 }
-            || LeveeClaims.Parse(identity.FindFirst(LeveeClaims.Caller)?.Value) != Caller.Guest
             || identity.FindFirst("at_hash")?.Value is not { } atHash || !CryptographicOperations.FixedTimeEquals(
                 Encoding.ASCII.GetBytes(atHash), Encoding.ASCII.GetBytes(TokenHash(token.Alg, access) ?? "")))
         {
@@ -339,7 +360,6 @@ public static partial class LeveeSignIn
         }
         properties.StoreTokens(tokens);
         Begin(properties, now, options);
-        properties.Items[GuestMerge.MadeHere] = "1";
         return (new ClaimsPrincipal(identity), properties);
     }
 
@@ -385,6 +405,31 @@ public static partial class LeveeSignIn
 
     [LoggerMessage(LogLevel.Error, "A guest start carried no form key, so nothing was made. Fix: render <GuestKey /> inside the form that posts it, beside <AntiforgeryToken /> (an HxForm carries one already).")]
     private static partial void LogGuestKeyMissing(ILogger logger);
+}
+
+/// <summary>What the provider answered a guest's merge.</summary>
+internal enum MergeAnswer
+{
+    /// <summary>The guest's work is the person's: their session may be written.</summary>
+    Merged,
+
+    /// <summary>The guest is gone (removed, or its credential isn't it): the person signs in without it.</summary>
+    Gone,
+
+    /// <summary>Its work went to the person an earlier try of this sign-in proved: no one else is signed in over it.</summary>
+    MovedToAnother,
+
+    /// <summary>The person's token isn't a fresh sign-in of this web's for this transfer.</summary>
+    PersonRefused,
+
+    /// <summary>The app's <c>Guests(...)</c> operation refused the move: the guest kept, the transfer too.</summary>
+    Refused,
+
+    /// <summary>The guest's session ended before its move began: nothing moved, the transfer to forget.</summary>
+    Ended,
+
+    /// <summary>Not settled now (the provider out of reach, or the move under way): tried again, it settles.</summary>
+    Unsettled,
 }
 
 /// <summary>
@@ -620,6 +665,23 @@ internal static partial class GuestMerge
     public static async Task BindAsync(RedirectContext context)
     {
         var http = context.HttpContext;
+        if (await CarriedAsync(http) is not { } reference)
+        {
+            return;
+        }
+        context.ProtocolMessage.Prompt = OpenIdConnectPrompt.Login;
+        var items = context.Properties.Items;
+        (items[BoundGuest], items[BoundSession], items[BoundTransfer]) = (reference.Guest, reference.Session, reference.Transfer);
+        items[BoundSince] = http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow().ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// The merge reference a sign-in begun now carries: the browser's guest's session's (the one kept for it, else a new transfer,
+    /// kept), or, with no one signed in, the one a guest whose session ended still carries; null for none, or where another tab's
+    /// challenge kept one for another guest's session meanwhile.
+    /// </summary>
+    public static async Task<MergeReference?> CarriedAsync(HttpContext http)
+    {
         var session = await http.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme);
         var kept = await WebSessions.Of(http).ReferenceAsync(http);
         MergeReference? reference;
@@ -628,7 +690,7 @@ internal static partial class GuestMerge
             var (guest, sid) = (principal.FindFirst(LeveeClaims.Subject)?.Value, principal.FindFirst(LeveeClaims.SessionId)?.Value);
             if (guest is null || sid is null)
             {
-                return;
+                return null;
             }
             reference = kept is { } same && same.Guest == guest && same.Session == sid
                 ? same
@@ -639,23 +701,12 @@ internal static partial class GuestMerge
             // Someone else signed in has nothing to carry; with no one, a sign-in whose guest's own session ended still does.
             reference = session.Succeeded ? null : kept;
         }
-        if (reference is null)
+        if (reference is null || reference == kept)
         {
-            return;
+            return reference;
         }
-        if (reference != kept)
-        {
-            // Another tab's challenge may have kept its own for the same guest's session at once: that one is the transfer.
-            reference = await WebSessions.Of(http).KeepReferenceAsync(http, reference);
-            if (reference is null)
-            {
-                return;
-            }
-        }
-        context.ProtocolMessage.Prompt = OpenIdConnectPrompt.Login;
-        var items = context.Properties.Items;
-        (items[BoundGuest], items[BoundSession], items[BoundTransfer]) = (reference.Guest, reference.Session, reference.Transfer);
-        items[BoundSince] = http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow().ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+        // Another tab's challenge may have kept its own for the same guest's session at once: that one is the transfer.
+        return await WebSessions.Of(http).KeepReferenceAsync(http, reference);
     }
 
     /// <summary>The binding's items, the challenge's alone: never carried into the session's cookie.</summary>
@@ -702,8 +753,35 @@ internal static partial class GuestMerge
             return await RefuseAsync(context, refused: true);
         }
         http.Items[BoundEpoch] = marked;
-        List<(string, string)> fields = [("person_token", properties.GetTokenValue("access_token") ?? ""), ("guest", guest), ("transfer", transfer), ("since", since)];
-        if (same && session.Properties!.GetTokenValue("access_token") is { } guestToken)
+        switch (await AskAsync(http, properties.GetTokenValue("access_token") ?? "", guest, transfer, since,
+            same ? session.Properties!.GetTokenValue("access_token") : null, log))
+        {
+            case MergeAnswer.Merged or MergeAnswer.Gone:
+                return true;
+            case MergeAnswer.MovedToAnother:
+                // Its work went to the person a try of this sign-in proved before: theirs to sign in as, the try kept for them.
+                context.HandleResponse();
+                await LeveeSignIn.SignInFailedAsync(http, properties, context.ReturnUri, refused: true, movedToAnother: true);
+                return false;
+            case MergeAnswer.PersonRefused or MergeAnswer.Refused:
+                return await RefuseAsync(context, refused: true);
+            case MergeAnswer.Ended:
+                await WebSessions.Of(http).ForgetReferenceAsync(http, transfer, marked);
+                return await RefuseAsync(context, refused: true);
+            default:
+                return await RefuseAsync(context, refused: false);
+        }
+    }
+
+    /// <summary>
+    /// The provider asked to merge <paramref name="guest"/> into the person <paramref name="personToken"/> signed in, by the
+    /// transfer the sign-in carries: what it answered, logged. <see cref="MergeAnswer.Refused"/> keeps the transfer (another try of
+    /// it may yet move the guest); <see cref="MergeAnswer.Ended"/> is the caller's to forget at the epoch it marked.
+    /// </summary>
+    public static async Task<MergeAnswer> AskAsync(HttpContext http, string personToken, string guest, string transfer, string since, string? guestToken, ILogger log)
+    {
+        List<(string, string)> fields = [("person_token", personToken), ("guest", guest), ("transfer", transfer), ("since", since)];
+        if (guestToken is not null)
         {
             fields.Add(("guest_token", guestToken));
         }
@@ -712,31 +790,25 @@ internal static partial class GuestMerge
         {
             case { Status: StatusCodes.Status200OK, Body: { ValueKind: JsonValueKind.Object } merged }
                 when merged.TryGetProperty("merged", out var done) && done.ValueKind == JsonValueKind.True:
-                return true;
+                return MergeAnswer.Merged;
             case { Status: StatusCodes.Status409Conflict, Error: "guest_gone" }:
                 LogWithout(log, guest, answer.Error);
-                return true;
+                return MergeAnswer.Gone;
             case { Status: StatusCodes.Status409Conflict, Error: "guest_moved" }:
-                // Its work went to the person a try of this sign-in proved before: theirs to sign in as, the try kept for them.
                 LogMovedToAnother(log, guest);
-                context.HandleResponse();
-                await LeveeSignIn.SignInFailedAsync(http, properties, context.ReturnUri, refused: true, movedToAnother: true);
-                return false;
+                return MergeAnswer.MovedToAnother;
             case { Status: StatusCodes.Status400BadRequest, Error: "invalid_grant" }:
                 LogPersonRefused(log, guest);
-                return await RefuseAsync(context, refused: true);
+                return MergeAnswer.PersonRefused;
             case { Status: StatusCodes.Status409Conflict, Error: "guest_refused" }:
-                // The transfer kept: another try of it, begun before this one and still on its way, may yet move the guest, and
-                // only it recovers that. This person's next try is answered the same; another person's asks afresh.
                 LogMergeRefused(log, guest);
-                return await RefuseAsync(context, refused: true);
+                return MergeAnswer.Refused;
             case { Status: StatusCodes.Status409Conflict, Error: "guest_ended" }:
                 LogChanged(log, guest);
-                await WebSessions.Of(http).ForgetReferenceAsync(http, transfer, marked);
-                return await RefuseAsync(context, refused: true);
+                return MergeAnswer.Ended;
             default:
                 LogUnmerged(log, guest, answer.Status, answer.Error);
-                return await RefuseAsync(context, refused: false);
+                return MergeAnswer.Unsettled;
         }
     }
 
@@ -946,6 +1018,16 @@ internal sealed class SessionCookies(IOptionsMonitor<CookieAuthenticationOptions
     {
         return await http.RequestServices.GetRequiredService<IAuthenticationHandlerProvider>().GetHandlerAsync(http, CookieAuthenticationDefaults.AuthenticationScheme)
             is SessionCookies cookies && await cookies.ValidateResumedAsync(ticket);
+    }
+
+    /// <summary>A session this request began itself (a first-party sign-in's), what the rest of the request authenticates as.</summary>
+    internal static async Task AdoptAsync(HttpContext http, AuthenticationTicket ticket)
+    {
+        if (await http.RequestServices.GetRequiredService<IAuthenticationHandlerProvider>().GetHandlerAsync(http, CookieAuthenticationDefaults.AuthenticationScheme)
+            is SessionCookies cookies)
+        {
+            cookies._signedIn = new AuthenticationTicket(ticket.Principal, ticket.Properties, cookies.Scheme.Name);
+        }
     }
 
     private async Task<bool> ValidateResumedAsync(AuthenticationTicket ticket)
