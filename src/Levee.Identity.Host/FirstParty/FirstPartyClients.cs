@@ -119,7 +119,11 @@ internal sealed partial class FirstPartyClients([FromKeyedServices(IdentitySchem
         return (new Asking(client, registration, confidential, instance), null);
     }
 
-    /// <summary>Registered for the verification grant, with no property of Levee's own marking it any other kind of client.</summary>
+    /// <summary>
+    /// Registered for the verification grant, and with no properties at all: Levee marks every other kind of client (a third
+    /// party's, a resource server, a scope's, a parent's, a platform's) by its properties, and the Tool registers a first-party
+    /// one with none, so one carrying any isn't one the Tool registered first-party.
+    /// </summary>
     private static bool FirstParty(string permissions, string properties)
     {
         try

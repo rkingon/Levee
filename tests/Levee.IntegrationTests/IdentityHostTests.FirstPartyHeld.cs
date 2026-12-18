@@ -59,7 +59,7 @@ public sealed partial class IdentityHostTests
         var (_, challenge) = await FirstSendAsync(api, address);
         var live = challenge.GetProperty("auth_session").GetString()!;
         var tries = new List<string>();
-        foreach (var code in new[] { "", new string('1', 33), "", new string('2', 40), "" })
+        foreach (var code in new[] { "", new string('1', 33), "abcdef", "12-34-5", "1234567" })
         {
             tries.Add(Error((await FirstVerifyAsync(api, live, code)).Body));
         }
@@ -108,8 +108,11 @@ public sealed partial class IdentityHostTests
             ["client_id"] = "first", ["client_secret"] = "first-secret", ["login_hint"] = Address(), ["levee_address"] = "203.0.113.40",
         }), Ct);
         var thirdBody = await third.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(Ct);
-        var (sibling, _) = await FirstSendAsync(api, Address(), client: "first-two");
-        var (elsewhere, _) = await ChallengeAsync(api, ("client_id", "first"), ("client_secret", "first-secret"), ("login_hint", Address()),
+        // Another client's challenge from the same visitor is its own count, but the visitor's codes are the provider's: held back.
+        var siblings = Address();
+        var (sibling, _) = await FirstSendAsync(api, siblings, client: "first-two");
+        var elsewhereAddress = Address();
+        var (elsewhere, _) = await ChallengeAsync(api, ("client_id", "first"), ("client_secret", "first-secret"), ("login_hint", elsewhereAddress),
             ("levee_address", "203.0.113.41"));
         clock.Advance(TimeSpan.FromHours(1));
         var (anHourOn, _) = await FirstSendAsync(api, Address());
@@ -118,6 +121,7 @@ public sealed partial class IdentityHostTests
         Assert.Equal((HttpStatusCode.TooManyRequests, "slow_down"), (third.StatusCode, Error(thirdBody)));
         Assert.NotNull(third.Headers.RetryAfter?.Delta);
         Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.OK), (sibling, elsewhere, anHourOn));
+        Assert.Equal(("", 1), (Outbox.Last(siblings), Outbox.Codes[elsewhereAddress].Count));
     }
 
     [Fact]
@@ -158,6 +162,59 @@ public sealed partial class IdentityHostTests
 
         Assert.Equal((HttpStatusCode.BadRequest, "invalid_session"), (check, Error(checkBody)));
         Assert.Equal((HttpStatusCode.BadRequest, "invalid_grant"), (grant, Error(grantBody)));
+    }
+
+    [Fact]
+    public async Task Wrong_guesses_at_once_each_count_towards_the_accounts_lockout()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, Codes);
+        using var api = Client(app);
+        var address = Address();
+        await CodeSignInAsync(Client(app), address);
+        // One live code, guessed at four times at once: each guess its own try, each counted.
+        var session = (await FirstSendAsync(api, address)).Body.GetProperty("auth_session").GetString()!;
+        var wrong = Outbox.Last(address) == "000000" ? "111111" : "000000";
+
+        var answers = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => FirstVerifyAsync(Client(app), session, wrong)));
+
+        Assert.All(answers, a => Assert.Equal("invalid_code", Error(a.Body)));
+        Assert.Equal(4, (await FirstPartyHolderAsync(app, address))!.AccessFailedCount);
+    }
+
+    [Fact]
+    public async Task A_verification_is_redeemed_only_under_the_issuer_it_was_signed_by_exactly()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, Codes);
+        using var api = Client(app);
+        var (session, verification) = await FirstVerifiedAsync(api, Address());
+        var signed = new Microsoft.IdentityModel.JsonWebTokens.JsonWebToken(verification);
+        var server = app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<OpenIddict.Server.OpenIddictServerOptions>>().CurrentValue;
+        // The same challenge's verification, signed by this provider's key under its issuer spelled without its trailing slash.
+        var respelled = Verifications.Issue(server, signed.Issuer.TrimEnd('/'), "first", Guid.Parse(signed.Id), CodeChannel.Email,
+            signed.GetClaim(Verifications.Address).Value, signed.IssuedAt, signed.ValidTo);
+
+        var (refused, refusal) = await FirstGrantAsync(api, respelled, session);
+        var (redeemed, _) = await FirstGrantAsync(api, verification, session);
+
+        Assert.EndsWith("/", signed.Issuer, StringComparison.Ordinal);
+        Assert.Equal((HttpStatusCode.BadRequest, "invalid_grant"), (refused, Error(refusal)));
+        Assert.Equal(HttpStatusCode.OK, redeemed);
+    }
+
+    [Fact]
+    public async Task A_hosts_guest_end_is_not_found_unread_where_it_declares_neither_guests_nor_codes()
+    {
+        var db = await DatabaseAsync();
+        await using var passwords = await HostAsync(db);
+        using var ended = await Client(passwords).PostAsync("connect/guest/end", new FormUrlEncodedContent(new Dictionary<string, string> { ["client_id"] = "first" }), Ct);
+        await passwords.StopAsync(Ct);
+        await using var codes = await HostAsync(db, Codes);
+        using var asked = await Client(codes).PostAsync("connect/guest/end", new FormUrlEncodedContent(new Dictionary<string, string> { ["client_id"] = "first" }), Ct);
+
+        Assert.Equal(HttpStatusCode.NotFound, ended.StatusCode);
+        Assert.NotEqual(HttpStatusCode.NotFound, asked.StatusCode);
     }
 
     [Fact]

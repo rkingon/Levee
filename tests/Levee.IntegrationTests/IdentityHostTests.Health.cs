@@ -75,12 +75,16 @@ public sealed partial class IdentityHostTests
     [InlineData("select", "levee_provisionings", "provisioned", "supplied")]
     [InlineData("insert", "levee_provisionings", "provisioned", "supplied")]
     [InlineData("update", "levee_provisionings", "provisioned", "supplied")]
+    [InlineData("select", "levee_sign_in_challenges", "codes", "passwords")]
+    [InlineData("insert", "levee_sign_in_challenges", "codes", "passwords")]
+    [InlineData("update", "levee_sign_in_challenges", "codes", "passwords")]
     public async Task A_grant_a_declared_sign_in_feature_needs_revoked_fails_readiness_only_where_its_declared(string privilege, string table, string needs, string without)
     {
         var db = await DatabaseAsync();
         Task<WebApplication> Composed(string methods) => methods switch
         {
             "codes" => HostAsync(db, Codes),
+            "passwords" => HostAsync(db),
             "start" => HostAsync(db, m => Codes(m.ExternalLogins()), services: TestProviderAdded),
             "supplied" => HostAsync(db, Supplied),
             _ => HostAsync(db, Provisioning),

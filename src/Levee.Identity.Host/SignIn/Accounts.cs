@@ -102,6 +102,21 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     public static readonly TimeSpan FreshFor = TimeSpan.FromMinutes(10);
 
     /// <summary>
+    /// A wrong guess at <paramref name="holder"/>'s code, counted towards its lockout as Identity counts one (locked out at the
+    /// limit, its count begun again), in one statement over the row as it is: two guesses at once both count, where Identity's
+    /// read-then-write loses one to the other's version. Nothing for an account locked out already.
+    /// </summary>
+    public async Task FailedGuessAsync(IdentityUser holder, CancellationToken ct)
+    {
+        var (limit, until, now) = (users.Options.Lockout.MaxFailedAccessAttempts, time.GetUtcNow() + users.Options.Lockout.DefaultLockoutTimeSpan, time.GetUtcNow());
+        await db.Users.Where(u => u.Id == holder.Id && (u.LockoutEnd == null || u.LockoutEnd <= now))
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(u => u.LockoutEnd, u => u.LockoutEnabled && u.AccessFailedCount + 1 >= limit ? until : u.LockoutEnd)
+                .SetProperty(u => u.AccessFailedCount, u => u.LockoutEnabled && u.AccessFailedCount + 1 >= limit ? 0 : u.AccessFailedCount + 1)
+                .SetProperty(u => u.ConcurrencyStamp, Guid.NewGuid().ToString()), ct);
+    }
+
+    /// <summary>
     /// Whether <paramref name="subject"/> is a guest's account: live, or merged away and not yet deleted. Never one a sign-in
     /// proves, though a guest's user name, its id, can name one; a guest 0.14 promoted in place is the person's now.
     /// </summary>

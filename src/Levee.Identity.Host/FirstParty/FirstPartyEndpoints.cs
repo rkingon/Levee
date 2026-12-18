@@ -134,8 +134,9 @@ internal static class FirstPartyEndpoints
             case AddressRoute.Unavailable:
                 return Unavailable("The code can't be checked just now; try it again in a minute.");
         }
-        // One no code could be is a try all the same, held to the challenge's state and tries as any wrong one is.
-        var verified = await challenges.VerifyAsync(challenge, code is { Length: > 0 and <= 32 } ? code : null, ct);
+        // One no code could be is a try all the same, held to the challenge's state and tries as any wrong one is, and compared
+        // with nothing: never a guess at the account's code.
+        var verified = await challenges.VerifyAsync(challenge, SignInCodeStore.Typed(code) ? code : null, ct);
         switch (verified.Outcome)
         {
             case Verified.Yes:
@@ -151,10 +152,9 @@ internal static class FirstPartyEndpoints
                 // A wrong guess at a live code counts towards the lockout of the account holding the address as it was written, as the
                 // Code page counts one; nothing in the answer says whether one does.
                 if (verified.Counted && users.SupportsUserLockout && await accounts.HolderAsync(challenge.Channel, challenge.Address, ct) is { } holder
-                    && Accounts.HeldAs(holder, challenge.Channel, challenge.Address) && !await accounts.GuestAccountAsync(holder.Id, ct)
-                    && !await users.IsLockedOutAsync(holder))
+                    && Accounts.HeldAs(holder, challenge.Channel, challenge.Address) && !await accounts.GuestAccountAsync(holder.Id, ct))
                 {
-                    await users.AccessFailedAsync(holder);
+                    await accounts.FailedGuessAsync(holder, ct);
                 }
                 return InvalidCode();
             case Verified.Exhausted:
