@@ -1602,8 +1602,8 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
 
 - **A guest is made on the web's server.** The first time a visitor does something that needs a caller (the funnel's first
   answer), the endpoint calls `await HttpContext.SignInAsGuestAsync(ct)`: the web asks the provider for a guest with its own
-  client credentials, no redirect and no page, signs the browser in with its cookie, and this same request's platform calls
-  already carry the guest's token, the page's next post the antiforgery token of who it is now. Browsing makes no guest.
+  client credentials, the browser sent to no page of the provider's, signs the browser in with its cookie, and this same
+  request's platform calls already carry the guest's token, the page's next post the antiforgery token of who it is now. Browsing makes no guest.
   Someone signed in already stays who they are. Too many guests from the visitor's address is `guest.too_many` (429, its
   wait), a refusal `guest.refused`, the provider out of reach `guest.unavailable`: an answer the app shows, never an
   exception. The form that starts it carries a key, fresh as its page renders: `<GuestKey />` inside a plain form, beside

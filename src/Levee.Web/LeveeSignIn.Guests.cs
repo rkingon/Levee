@@ -125,7 +125,7 @@ public static partial class LeveeSignIn
             var unavailable = Error.Unavailable(LeveeErrors.GuestUnavailable, "A guest couldn't be started just now: try again.");
             // Sent again by the browser itself, once: never a try already sent again, nor one sent before a sign-out that retired
             // the reservation it carried, which the browser asked to be no one after.
-            if (await sessions.ReserveAsync(http) && !SentAgainHere(http) && !await sessions.PresentsRetiredAsync(http, session))
+            if (await sessions.ReserveAsync(http) && !SentAgainHere(http) && !await PresentsRetiredAsync(sessions, http, session, log))
             {
                 http.Items[SendAgainItem] = unavailable;
             }
@@ -183,6 +183,20 @@ public static partial class LeveeSignIn
     }
 
     private static bool SentAgainHere(HttpContext http) => QueryHelpers.ParseQuery(SentQuery(http)).ContainsKey(SentAgain);
+
+    /// <summary>As <see cref="WebSessions.PresentsRetiredAsync"/>, a store that can't answer read as yes: the form isn't sent again on a guess.</summary>
+    private static async Task<bool> PresentsRetiredAsync(WebSessions sessions, HttpContext http, BrowserSession session, ILogger log)
+    {
+        try
+        {
+            return await sessions.PresentsRetiredAsync(http, session);
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !http.RequestAborted.IsCancellationRequested)
+        {
+            LogStoreUnavailable(log, e);
+            return true;
+        }
+    }
 
     /// <summary>Whether the request carries a token its browser's antiforgery cookie holds for its caller: as checked already, else checked now.</summary>
     private static async Task<bool> FormsOwnAsync(HttpContext http) => http.Features.Get<IAntiforgeryValidationFeature>() is { } validated

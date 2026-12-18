@@ -1091,7 +1091,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
 
     /// <summary>
     /// Whether the request presents a reservation retired unused, wherever it sorts among what it sent: one sent before the
-    /// sign-out that retired it, which the browser asked to be no one after.
+    /// sign-out that retired it, which the browser asked to be no one after. A record this replica can't open is read as one.
     /// </summary>
     public async Task<bool> PresentsRetiredAsync(HttpContext http, BrowserSession session)
     {
@@ -1102,7 +1102,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
         foreach (var older in session.Older)
         {
             if (await store.ReadAsync(older.Key, http.RequestAborted) is { } record
-                && Open(record) is { Reserved: not null, Ticket: null } reservation && reservation is not { MovedTo: null, Ended: null })
+                && (Open(record) is not { } state || state is { Reserved: not null, Ticket: null } && state is not { MovedTo: null, Ended: null }))
             {
                 return true;
             }

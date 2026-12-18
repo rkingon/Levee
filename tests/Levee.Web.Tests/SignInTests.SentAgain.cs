@@ -115,13 +115,13 @@ public sealed partial class SignInTests
         jar.Put(await SessionAsync(TimeSpan.FromMinutes(15)));
         jar.Apply(await SendAsync("/leave", jar.Header, method: HttpMethod.Post));
         var (header, token) = Browsed(jar.Header);
+        var key = Guid.CreateVersion7(_time.GetUtcNow()).ToString();
         using var client = _web!.GetTestClient();
         HttpRequestMessage Form(string at, string cookies)
         {
             var post = new HttpRequestMessage(HttpMethod.Post, "https://web.test" + at)
             {
-                Content = new FormUrlEncodedContent([KeyValuePair.Create("__RequestVerificationToken", token!),
-                    KeyValuePair.Create("idempotency-key", Guid.CreateVersion7(_time.GetUtcNow()).ToString())]),
+                Content = new FormUrlEncodedContent([KeyValuePair.Create("__RequestVerificationToken", token!), KeyValuePair.Create("idempotency-key", key)]),
             };
             post.Headers.Add("Cookie", cookies);
             return post;
@@ -156,6 +156,48 @@ public sealed partial class SignInTests
         Assert.Equal(LeveeErrors.GuestUnavailable, Code(await again.Content.ReadAsStringAsync(Ct)));
         Assert.Equal(0, GuestsAsked);
         Assert.Empty(_notes);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_guest_start_whose_check_of_what_else_the_browser_sent_cant_be_answered_is_never_sent_again(bool unopened)
+    {
+        _provider = Guests;
+        await WebAsync();
+        var jar = new Jar();
+        var older = await SessionAsync(TimeSpan.FromMinutes(15));
+        _time.Advance(TimeSpan.FromSeconds(1));
+        jar.Put(await SessionAsync(TimeSpan.FromMinutes(15)));
+        jar.Apply(await SendAsync("/leave", jar.Header, method: HttpMethod.Post));
+        // An earlier session's credential the browser still sends beneath the one it signed out of.
+        jar.Put(older);
+        var before = _sessions!.Keys.ToHashSet();
+        // Once the guest start has written its reservation (its credential and its slot), what it reads of what the browser sent
+        // before can't be answered, or can't be opened here.
+        bool Reserved() => _sessions.Keys.Count(k => !before.Contains(k)) >= 2;
+        if (unopened)
+        {
+            _sessions.GarbledKey = key => Reserved() && before.Contains(key);
+        }
+        else
+        {
+            _sessions.BeforeRead = () =>
+            {
+                if (Reserved())
+                {
+                    throw new HttpRequestException("The store went away.");
+                }
+            };
+        }
+
+        using var sent = await SendAsync("/start", jar.Header, htmx: true, method: HttpMethod.Post);
+        (_sessions.GarbledKey, _sessions.BeforeRead) = (null, null);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, sent.StatusCode);
+        Assert.Equal(LeveeErrors.GuestUnavailable, Code(await sent.Content.ReadAsStringAsync(Ct)));
+        Assert.Null(sent.Headers.Location);
+        Assert.Equal(0, GuestsAsked);
     }
 
     [Fact]
