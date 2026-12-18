@@ -19,6 +19,7 @@ public sealed partial class SignInTests
 {
     [Theory]
     [InlineData(true, false)]
+    [InlineData(true, true)]
     [InlineData(false, false)]
     [InlineData(false, true)]
     public async Task A_code_send_that_gives_the_browser_its_held_guest_back_hands_the_page_that_guests_token_whatever_it_answers(bool sends, bool refreshUnanswered)
@@ -48,7 +49,11 @@ public sealed partial class SignInTests
             map: web =>
             {
                 web.MapPost("/start/send", async (HttpContext http, CancellationToken ct) =>
-                    await http.SendSignInCodeAsync("person@example.test", ct) is { IsSuccess: false } failed ? LeveeResults.Failure(failed.Error!) : Results.Ok());
+                {
+                    var sent = await http.SendSignInCodeAsync("person@example.test", ct);
+                    http.Response.Headers["X-Caller"] = http.User.FindFirst("sub")?.Value ?? "";
+                    return sent is { IsSuccess: false } failed ? LeveeResults.Failure(failed.Error!) : Results.Ok();
+                });
                 web.MapPost("/check", async (HttpContext http, IAntiforgery antiforgery) =>
                     Results.Text($"{http.User.FindFirst("sub")?.Value}:{await antiforgery.IsRequestValidAsync(http)}"));
             });
@@ -65,10 +70,11 @@ public sealed partial class SignInTests
 
         // Without a challenge endpoint the provider names, the send fails after the guest is back.
         using var sent = await SendAsync("/start/send", Browser, htmx: true, method: HttpMethod.Post);
+        var refreshes = Asked.Count(a => a.Contains("grant_type=refresh_token", StringComparison.Ordinal));
         refreshDown = false;
         if (refreshUnanswered)
         {
-            // A refused refresh is asked again a moment later.
+            // An unanswered refresh is asked again a moment later.
             _time.Advance(TimeSpan.FromMinutes(1));
         }
         var jar = new Jar();
@@ -81,8 +87,10 @@ public sealed partial class SignInTests
         next.Headers.Add("RequestVerificationToken", token);
         using var checkedNext = await client.SendAsync(next, Ct);
 
-        Assert.Equal(sends && !refreshUnanswered ? HttpStatusCode.OK : HttpStatusCode.ServiceUnavailable, sent.StatusCode);
+        Assert.Equal(sends ? HttpStatusCode.OK : HttpStatusCode.ServiceUnavailable, sent.StatusCode);
         Assert.NotNull(SessionCookie(sent));
+        // The request is the guest only where its session held as it was given back.
+        Assert.Equal((refreshUnanswered ? 1 : 0, refreshUnanswered ? "" : "g1"), (refreshes, Assert.Single(sent.Headers.GetValues("X-Caller"))));
         Assert.Equal("g1:True", await checkedNext.Content.ReadAsStringAsync(Ct));
     }
 

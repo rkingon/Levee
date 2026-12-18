@@ -312,8 +312,14 @@ public static partial class LeveeSignIn
             return true;
         }
         var caller = http.User;
-        Become(http, resumed.Principal);
-        http.User = caller;
+        try
+        {
+            Become(http, resumed.Principal);
+        }
+        finally
+        {
+            http.User = caller;
+        }
         return false;
     }
 
