@@ -228,8 +228,9 @@ internal static class StaffDelegation
 
 /// <summary>
 /// Whether a staff connection still holds, as the identity provider that issued it reads it now: its consent live, for that
-/// client and subject, and the grant it was issued under. Levee.Identity's Host side answers it where it takes staff's
-/// connections; anywhere else nothing does, and a caller that needs it refuses.
+/// client and subject, and the grant it was issued under. Where it holds, both stay held until the asking call ends, so a
+/// revocation commits before the call reads them or after its write, never between. Levee.Identity's Host side answers it
+/// where it takes staff's connections; anywhere else nothing does, and a caller that needs it refuses.
 /// </summary>
 internal interface IStaffStanding
 {
