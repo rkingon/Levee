@@ -15,6 +15,8 @@ Levee.CredentialKindUsed.Add(Microsoft.Extensions.DependencyInjection.IServiceCo
 Levee.CredentialKindUsed.CredentialKindUsed(string, string, string)
 Levee.CredentialLeads.ApiKey
 Levee.Dispatcher.InUnitAsync<T>(Levee.WorkScope, Levee.Principal, string, System.Func<System.IServiceProvider, System.Threading.CancellationToken, System.Threading.Tasks.Task<T>>, System.Threading.CancellationToken)
+Levee.EvidenceComposed
+Levee.EvidenceComposed.ApiKeys
 Levee.EvidenceKind
 Levee.EvidenceKind.Credential
 Levee.IApiKeyStore
@@ -37,6 +39,6 @@ Levee.ValidatedCredential.ValidatedCredential(string, Levee.Caller, string, stri
 [Levee.AspNetCore]
 Levee.AspNetCore.HttpRequestCredential
 Levee.LeveeEvidence
-Levee.LeveeEvidence.Observe(Microsoft.Extensions.DependencyInjection.IServiceCollection)
+Levee.LeveeEvidence.Observe(Microsoft.Extensions.DependencyInjection.IServiceCollection, Levee.EvidenceComposed)
 Levee.LeveeEvidence.Produce(Microsoft.Extensions.DependencyInjection.IServiceCollection, string, Levee.EvidenceKind)
 Levee.LeveeEvidence.Validated

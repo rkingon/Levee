@@ -44,7 +44,7 @@ public static class LeveeApiKeys
         builder.Services.TryAddScoped<IRequestCredential, HttpRequestCredential>();
         builder.AddScheme<AuthenticationSchemeOptions, ApiKeyHandler>(Scheme, null, _ => { });
         LeveeEvidence.Produce(builder.Services, Scheme, EvidenceKind.Credential);
-        LeveeEvidence.Observe(builder.Services);
+        LeveeEvidence.Observe(builder.Services, EvidenceComposed.ApiKeys);
         return builder;
     }
 }

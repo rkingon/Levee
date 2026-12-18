@@ -46,7 +46,7 @@ internal static class LeveeEvidence
     /// the last registered. Asked again after another of Levee's own wraps the service (Development's sign-in), it observes
     /// that one too.
     /// </summary>
-    public static void Observe(IServiceCollection services)
+    public static void Observe(IServiceCollection services, EvidenceComposed by)
     {
         var registration = services.FirstOrDefault(d => d.ServiceType == typeof(EvidenceRegistration))?.ImplementationInstance as EvidenceRegistration;
         if (registration is null)
@@ -55,6 +55,10 @@ internal static class LeveeEvidence
             services.AddSingleton(registration);
             services.AddHostedService<EvidenceAtStart>();
             services.TryAddEnumerable(ServiceDescriptor.Transient<IStartupFilter, HandleFirst>());
+        }
+        if (!registration.Composed.Contains(by))
+        {
+            registration.Composed.Add(by);
         }
         var authentication = services.LastOrDefault(d => d.ServiceType == typeof(IAuthenticationService) && !d.IsKeyedService);
         if (authentication is null || !registration.Observers.Contains(authentication))
@@ -353,15 +357,20 @@ internal sealed class EvidenceAtStart(EvidenceRegistration registration) : IHost
 {
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        var services = (IServiceCollection)registration.Services;
-        foreach (var (type, ours) in new[] { (typeof(IAuthenticationService), registration.Observers), (typeof(IPolicyEvaluator), registration.Evaluators) })
+        if (After(typeof(IAuthenticationService), registration.Observers) is { } authentication)
         {
-            if (services.LastOrDefault(d => d.ServiceType == type && !d.IsKeyedService) is { } last && !ours.Contains(last))
-            {
-                throw new InvalidOperationException(EvidenceChecks.RegisteredAfter.Format(type.Name, last.ImplementationType?.Name ?? last.ImplementationInstance?.GetType().Name ?? "a factory"));
-            }
+            throw new InvalidOperationException(EvidenceChecks.AuthenticationRegisteredAfter.Format(authentication, EvidenceChecks.Above(registration.Composed)));
+        }
+        if (After(typeof(IPolicyEvaluator), registration.Evaluators) is { } evaluator)
+        {
+            throw new InvalidOperationException(EvidenceChecks.EvaluatorRegisteredAfter.Format(evaluator, EvidenceChecks.Above(registration.Composed)));
         }
         return Task.CompletedTask;
+
+        string? After(Type type, List<object> ours) =>
+            ((IServiceCollection)registration.Services).LastOrDefault(d => d.ServiceType == type && !d.IsKeyedService) is { } last && !ours.Contains(last)
+                ? last.ImplementationType?.Name ?? last.ImplementationInstance?.GetType().Name ?? "a factory"
+                : null;
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
