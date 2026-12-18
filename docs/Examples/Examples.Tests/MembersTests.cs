@@ -81,6 +81,25 @@ public sealed class MembersTests(PipelineFixture pipeline)
         return invited;
     }
 
+    /// <summary>
+    /// Invites <paramref name="address"/> to own <paramref name="organization"/>, its email answered by the vendor and delivered
+    /// before it returns, as <see cref="InvitedAsync"/> does a tenant's: its email's body.
+    /// </summary>
+    private async Task<string> OrganizationInvitedAsync(string organization, string address, Principal by)
+    {
+        pipeline.Mail.Answers(HttpStatusCode.Accepted);
+        var invited = await Dispatcher.SendAsync(new AdminInviteToOrganization(organization, address, MemberRole.Owner), by, Ct);
+        Assert.True(invited.IsSuccess, invited.Error?.Message);
+        // Delivered by the job its invitation enqueued, through the organization's own delivery.
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (!pipeline.Mail.Sent.Any(s => s.SendId?.StartsWith($"organization-invitation:{invited.Value}:", StringComparison.Ordinal) == true))
+        {
+            Assert.True(DateTime.UtcNow < deadline, "Waited 30s for the organization invitation's email.");
+            await Task.Delay(100, Ct);
+        }
+        return pipeline.Mail.Sent.Single(s => s.SendId?.StartsWith($"organization-invitation:{invited.Value}:", StringComparison.Ordinal) == true).Body;
+    }
+
     [Fact]
     public async Task A_person_founds_a_tenant_as_its_owner_and_a_taken_one_is_refused()
     {
@@ -187,19 +206,9 @@ public sealed class MembersTests(PipelineFixture pipeline)
             insert into operators ("Id", "Subject", "AddedAt") values (gen_random_uuid(), '{staff.Subject}', now());
             """, Ct);
         var email = $"hal-{Guid.NewGuid():N}@example.test";
-        pipeline.Mail.Answers(HttpStatusCode.Accepted);
 
-        var invited = await Dispatcher.SendAsync(new AdminInviteToOrganization(organization, email, MemberRole.Owner), staff, Ct);
+        var sent = await OrganizationInvitedAsync(organization, email, staff);
 
-        Assert.True(invited.IsSuccess, invited.Error?.Message);
-        // Delivered by the job its invitation enqueued, through the organization's own delivery.
-        var deadline = DateTime.UtcNow.AddSeconds(30);
-        while (!pipeline.Mail.Sent.Any(s => s.SendId?.StartsWith($"organization-invitation:{invited.Value}:", StringComparison.Ordinal) == true))
-        {
-            Assert.True(DateTime.UtcNow < deadline, "Waited 30s for the organization invitation's email.");
-            await Task.Delay(100, Ct);
-        }
-        var sent = pipeline.Mail.Sent.Single(s => s.SendId?.StartsWith($"organization-invitation:{invited.Value}:", StringComparison.Ordinal) == true).Body;
         Assert.Contains($"\"to\":\"{email}\"", sent, StringComparison.Ordinal);
         Assert.Contains($"\"account\":\"{organization}\"", sent, StringComparison.Ordinal);
     }
@@ -288,13 +297,12 @@ public sealed class MembersTests(PipelineFixture pipeline)
         var email = $"gia-{Guid.NewGuid():N}@example.test";
         var gia = await SignedUpAsync(email);
 
-        var invited = await Dispatcher.SendAsync(new AdminInviteToOrganization(organization, email, MemberRole.Owner), staff, Ct);
+        await OrganizationInvitedAsync(organization, email, staff);
         var accepted = await Dispatcher.SendAsync(new AcceptOrganizationInvitation(organization), gia, Ct);
         var members = await Dispatcher.SendAsync(new AdminOrganizationMembers(organization), staff, Ct);
         // A member's reach is their own organizations: the platform's read is never theirs.
         var byMember = await Dispatcher.SendAsync(new AdminOrganizationMembers(organization), gia, Ct);
 
-        Assert.True(invited.IsSuccess, invited.Error?.Message);
         Assert.Equal(new MyTenant(organization, "owner"), accepted.Value);
         Assert.Equal([new OrganizationMember(gia.Subject, "owner")], members.Value);
         Assert.False(byMember.IsSuccess);
@@ -314,10 +322,9 @@ public sealed class MembersTests(PipelineFixture pipeline)
             """, Ct);
 
         var refused = await Dispatcher.SendAsync(new AdminInviteToOrganization(organization, email, MemberRole.Owner), platformAdminAlone, Ct);
-        var invited = await Dispatcher.SendAsync(new AdminInviteToOrganization(organization, email, MemberRole.Owner), registered, Ct);
+        await OrganizationInvitedAsync(organization, email, registered);
 
         Outcomes.Failed(refused, ErrorKind.Forbidden, LeveeErrors.AccessBeyondIssuer);
-        Assert.True(invited.IsSuccess, invited.Error?.Message);
     }
 
     [Fact]
