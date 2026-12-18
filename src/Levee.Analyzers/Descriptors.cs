@@ -965,6 +965,13 @@ internal static class Descriptors
         + "Fix: move it into {2}, beside the app's other [SignedIn] records (one assembly marks them all), {3}",
         WellKnownDiagnosticTags.CompilationEnd);
 
+    public static readonly DiagnosticDescriptor StaffDelegatesLater = Rule(
+        "LEVEE180", "Third-party clients act as a record the app marks",
+        "The Host's sign-in takes clients the platform's staff connect (t.Staff()), and staff connections through third-party clients arrive in 0.18.1: "
+        + "0.18.0 issues no staff delegate, and the Host refuses to start. Fix: take t.Staff() out of the Host's third-party clients, and keep staff on their own "
+        + "sign-in at the Host, where Levee's administration is theirs",
+        WellKnownDiagnosticTags.CompilationEnd);
+
     public static readonly DiagnosticDescriptor StaffDelegatesWithoutRecord = Rule(
         "LEVEE180", "Third-party clients act as a record the app marks",
         "The Host's sign-in takes clients staff connect (t.Staff()), and none of the app's [SignedIn] records is a staff delegate's, so the mapping makes the token staff consent to no caller: a client is listed tools and refused every call. "

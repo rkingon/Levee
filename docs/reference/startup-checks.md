@@ -1386,7 +1386,7 @@ The Host's sign-in declares a password's second factor and no code to send for i
 ### Staff access later
 
 ```text wrap
-A resource offers staff access words (.LeveeStaffAccess), and staff connections through third-party clients arrive in a 0.18.x release: 0.18.0 issues no staff delegate. Fix: take .LeveeStaffAccess off the resource, and keep staff on their own sign-in at the Host, where Levee's administration is theirs.
+A resource offers staff access words (.LeveeStaffAccess), and staff connections through third-party clients arrive in 0.18.1: 0.18.0 issues no staff delegate. Fix: take .LeveeStaffAccess off the resource, and keep staff on their own sign-in at the Host, where Levee's administration is theirs.
 ```
 
 ### Staff access unmarked
@@ -1398,7 +1398,7 @@ A resource offers staff access words (.LeveeStaffAccess), and staff connections 
 ### Staff connections later
 
 ```text wrap
-The Host's sign-in takes clients the platform's staff connect (t.Staff()), and staff connections through third-party clients arrive in a 0.18.x release: 0.18.0 issues no staff delegate. Fix: take t.Staff() out of the Host's third-party clients, and keep staff on their own sign-in at the Host, where Levee's administration is theirs.
+The Host's sign-in takes clients the platform's staff connect (t.Staff()), and staff connections through third-party clients arrive in 0.18.1: 0.18.0 issues no staff delegate. Fix: take t.Staff() out of the Host's third-party clients, and keep staff on their own sign-in at the Host, where Levee's administration is theirs.
 ```
 
 ### Staff ungranted

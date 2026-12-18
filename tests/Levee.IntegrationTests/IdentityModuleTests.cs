@@ -78,7 +78,7 @@ public sealed class IdentityModuleTests : IDisposable
     }
 
     /// <summary>
-    /// Staff connecting clients of their own arrives in a 0.18.x release: the Host composing either half of it doesn't start,
+    /// Staff connecting clients of their own arrives in 0.18.1: the Host composing either half of it doesn't start,
     /// told what to take out; a Host taking members' clients and marking its resources starts as before.
     /// </summary>
     [Fact]

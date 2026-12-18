@@ -20,7 +20,7 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => ImmutableArray.Create(Descriptors.IdentityHeld, Descriptors.LinkCheckedByHandler,
         Descriptors.GuestsWithoutRecord, Descriptors.GuestRecordUnmarked, Descriptors.GuestRecordElsewhere,
         Descriptors.DelegatesWithoutRecord, Descriptors.DelegateRecordUnmarked, Descriptors.DelegateRecordElsewhere,
-        Descriptors.StaffDelegatesWithoutRecord, Descriptors.StaffDelegateRecordUnmarked, Descriptors.StaffDelegateRecordElsewhere);
+        Descriptors.StaffDelegatesWithoutRecord, Descriptors.StaffDelegateRecordUnmarked, Descriptors.StaffDelegateRecordElsewhere, Descriptors.StaffDelegatesLater);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -33,6 +33,7 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
             {
                 // Judged once the whole project is seen, each kind by what its mappings can return.
                 var judged = Declarations.Select(d => new Judged(d, OperationGenerator.Published(start.Compilation, d.Call.Metadata))).ToArray();
+                var ahead = Ahead(start.Compilation);
                 start.RegisterOperationAction(c => Known.Unless(c, () =>
                 {
                     foreach (var kind in judged)
@@ -56,6 +57,14 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
                 {
                     foreach (var kind in judged.Where(k => !k.Declared.IsEmpty))
                     {
+                        if (kind.Declaration.Later is { } later && !ahead)
+                        {
+                            foreach (var at in kind.Declared)
+                            {
+                                end.ReportDiagnostic(Diagnostic.Create(later, at));
+                            }
+                            continue;
+                        }
                         if (Unmade(end.Compilation, kind) is { } refusal)
                         {
                             foreach (var at in kind.Declared)
@@ -87,6 +96,14 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>
+    /// Whether the project sees what isn't served yet ahead of its release (<c>StaffAhead</c>, internal to Levee.Identity.Host):
+    /// Levee's own tests, which keep it tested and prove the start's refusal; never an app's.
+    /// </summary>
+    private static bool Ahead(Compilation compilation) =>
+        compilation.GetTypeByMetadataName(OperationGenerator.StaffDelegates.Container)?.GetMembers("StaffAhead").FirstOrDefault() is { } ahead
+        && compilation.IsSymbolAccessibleWithin(ahead, compilation.Assembly);
+
+    /// <summary>
     /// A send whose input carries a secret, as a principal made where it's sent (inline, a local of the same body, or a field or
     /// property of the Host's initialized with one): the handler would check the credential, which the access policy never sees.
     /// </summary>
@@ -114,8 +131,9 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
     /// A caller AddLeveeIdentity takes whose principal the app's mapping must make: its kind (<c>[SignedIn]</c>'s value), its
     /// interface and those it extends, the call that declares it, and its refusals.
     /// </summary>
+    /// <remarks><paramref name="Later"/>: a kind not yet served, refused wherever it's declared, as the Host's start refuses it.</remarks>
     private sealed record Declaration(int Kind, string Caller, string Interface, string[] Wider, OperationGenerator.Declaring Call,
-        DiagnosticDescriptor Without, DiagnosticDescriptor Unmarked, DiagnosticDescriptor Elsewhere)
+        DiagnosticDescriptor Without, DiagnosticDescriptor Unmarked, DiagnosticDescriptor Elsewhere, DiagnosticDescriptor? Later = null)
     {
         public string Named => Caller.ToLowerInvariant();
     }
@@ -127,7 +145,8 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
         new(4, "Delegate", "Levee.IDelegatePrincipal", ["Levee.IMemberPrincipal", "Levee.IScopedPrincipal", "Levee.IAccessLimitedPrincipal"],
             OperationGenerator.ThirdPartyClients, Descriptors.DelegatesWithoutRecord, Descriptors.DelegateRecordUnmarked, Descriptors.DelegateRecordElsewhere),
         new(7, "StaffDelegate", "Levee.IStaffDelegatePrincipal", ["Levee.IAccessLimitedPrincipal"],
-            OperationGenerator.StaffDelegates, Descriptors.StaffDelegatesWithoutRecord, Descriptors.StaffDelegateRecordUnmarked, Descriptors.StaffDelegateRecordElsewhere),
+            OperationGenerator.StaffDelegates, Descriptors.StaffDelegatesWithoutRecord, Descriptors.StaffDelegateRecordUnmarked, Descriptors.StaffDelegateRecordElsewhere,
+            Descriptors.StaffDelegatesLater),
     ];
 
     /// <summary>

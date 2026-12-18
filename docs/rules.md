@@ -3851,9 +3851,9 @@ internal sealed record ConnectedApp(string Subject, string ScopeKey, string Clie
     : Principal(Subject), IDelegatePrincipal;
 ```
 
-A Host that takes staff's connections (`t.Staff()`) is judged the same way for the staff delegate's record,
-`[SignedIn(Caller.StaffDelegate)]`, an `IStaffDelegatePrincipal`: without it, a client staff connect is consented and refused
-every call.
+Staff connections through third-party clients (`t.Staff()`) arrive in 0.18.1, and 0.18.0's Host refuses to start
+with them. So until then `t.Staff()` is refused here too, whatever records the app marks, with the start's own Fix: take it
+out, and keep staff on their own sign-in at the Host.
 
 ```csharp
 // Wrong: staff's connections taken, and no record is a staff delegate's
