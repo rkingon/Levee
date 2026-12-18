@@ -299,7 +299,7 @@ public static class IdentityEndpoints
             // move is under way may yet stay the guest: answered below, never ended.
             if (await holds.RefusedAsync(HeldToken.Of(issued), http.RequestAborted, movingHolds: true) is not null)
             {
-                return await EndedAsync(accounts, guests, authorizations, tokens, http.RequestServices.GetService<StaffConnectionEnds>(), issued, http.RequestAborted);
+                return await EndedAsync(accounts, guests, authorizations, tokens, http.RequestServices.GetRequiredService<StaffConnectionEnds>(), issued, http.RequestAborted);
             }
             // A delegate's token and a third-party client go together, or neither is honored.
             var application = request.ClientId is { } clientId ? await applications.FindByClientIdAsync(clientId, http.RequestAborted) : null;
@@ -360,7 +360,7 @@ public static class IdentityEndpoints
             if (decided.Kind != kind)
             {
                 // Ended for good: a refresh token kept and presented once the app answers otherwise again is no one's.
-                return await EndedAsync(accounts, guests, authorizations, tokens, http.RequestServices.GetService<StaffConnectionEnds>(), issued, http.RequestAborted);
+                return await EndedAsync(accounts, guests, authorizations, tokens, http.RequestServices.GetRequiredService<StaffConnectionEnds>(), issued, http.RequestAborted);
             }
             // The grant it was admitted by, held above: one a fresh match would pick now isn't the one a revocation of its own ends.
             return await CallerAsync(users, identity.Value, options, user, kind.Value, proof, issued.GetScopes(), StaffUnit.HeldBy(issued));
@@ -373,7 +373,7 @@ public static class IdentityEndpoints
     /// it does; any other guest's sign-in is its browser's and its other clients' too, so only this grant ends.
     /// </summary>
     private static async Task<IResult> EndedAsync(Accounts accounts, GuestStore guests, IOpenIddictAuthorizationManager authorizations,
-        IOpenIddictTokenManager tokens, StaffConnectionEnds? ends, ClaimsPrincipal issued, CancellationToken ct)
+        IOpenIddictTokenManager tokens, StaffConnectionEnds ends, ClaimsPrincipal issued, CancellationToken ct)
     {
         if (issued.GetClaim(Claims.Subject) is { } subject && issued.GetClaim(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Guest)
             && await guests.FindAsync(subject, ct) is { Web: not null })
@@ -385,17 +385,14 @@ public static class IdentityEndpoints
     }
 
     /// <summary>The session <paramref name="issued"/> keeps going revoked, and every token under it.</summary>
-    private static async Task EndAsync(IOpenIddictAuthorizationManager authorizations, IOpenIddictTokenManager tokens, StaffConnectionEnds? ends, ClaimsPrincipal issued,
+    private static async Task EndAsync(IOpenIddictAuthorizationManager authorizations, IOpenIddictTokenManager tokens, StaffConnectionEnds ends, ClaimsPrincipal issued,
         CancellationToken ct)
     {
         if (issued.GetAuthorizationId() is { } id)
         {
             if (await authorizations.FindByIdAsync(id, ct) is { } authorization)
             {
-                if (ends is not null)
-                {
-                    await ends.EndAsync(authorization, wait: null, ct);
-                }
+                await ends.EndAsync(authorization, wait: null, ct);
                 await authorizations.TryRevokeAsync(authorization, ct);
             }
             await tokens.RevokeByAuthorizationIdAsync(id, ct);

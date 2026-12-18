@@ -5,7 +5,8 @@ bump: patch
 ## Upgrading
 - **Sign-in's module is at schema 3:** run the 0.18.1 Tool's install, as every deploy does, before rolling 0.18.1 Hosts;
   a 0.18.1 Host refuses a database at schema 2 with the start's Fix, and a 0.18.0 Host on the upgraded database runs as
-  before (its functions keep their bodies; 0.18.1's are new ones beside them). Nothing in the app changes.
+  before (its functions keep their signatures and what they answer; 0.18.1's are new ones beside them). Nothing in the app
+  changes.
 - **A grant revoked from a call another call's handler sent no longer waits:** where a call in flight holds the grant,
   `IStaff.RevokeAsync` throws, answered `conflict`, nothing revoked (it waited up to 5 seconds, then answered
   `store.contention`). Revoke from a call of its own, or send it again once the holding call returns.

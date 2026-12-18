@@ -127,7 +127,6 @@ internal sealed partial class Delegates
             return IdentityEndpoints.Refused(Errors.AccessDenied, "Your sign-in is older than a connection lasts; sign in again.");
         }
         var authorization = await GrantStaffAsync(application, subject, clientId, resource, selected, terms, ct);
-        await store.UsedAsync(clientId, ct);
         return Results.SignIn(await StaffPrincipalAsync(subject, clientId, selected, Asked(request.GetScopes()), authorization, proof with { Here = true }, terms),
             authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
@@ -140,7 +139,10 @@ internal sealed partial class Delegates
         StaffTerms terms, CancellationToken ct)
     {
         var applicationId = await applications.GetIdAsync(application, ct);
-        await using var turn = await store.TurnAsync($"{subject}\n{clientId}\nstaff\n{resource.Id}", ct);
+        // One change at a time to the client's staff connections, the sweep forgetting it included: it's used from here, so the
+        // sweep, under the same turn, finds it used, or forgot it before, and this finds no client.
+        await using var turn = await store.TurnAsync(ThirdPartyStore.StaffTurn(clientId), ct);
+        await store.UsedAsync(clientId, ct);
         List<object> replaced = [];
         await foreach (var earlier in authorizations.FindAsync(subject, applicationId, Statuses.Valid, AuthorizationTypes.Permanent, scopes: null, ct))
         {

@@ -290,7 +290,11 @@ internal sealed class IdentityModuleSchema : ModuleSchema
                 if not {{schema}}.levee_staff_reader() then
                   raise exception 'Approvals are asked for by Levee''s staff unit' using errcode = '42501';
                 end if;
-                return {{schema}}.levee_staff_held(null, p_subject);
+                -- The oldest, as a sign-in matches: the rest are theirs to revoke meanwhile.
+                perform 1 from {{schema}}.{{StaffTable}} s where s.revoked_at is null
+                  and (s.subject = p_subject or exists (select from {{schema}}.{{StaffLinkTable}} l where l.staff = s.id and l.subject = p_subject))
+                  order by s.granted_at, s.id limit 1 for share of s;
+                return found;
               end $$;
             -- Spent by the call as its own caller, in its own transaction: the transaction's subject must be the one it was asked of,
             -- the input the very one (as written, numbers by their exact value), and the staff member's grant held (levee_staff_hold).

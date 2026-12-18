@@ -234,8 +234,7 @@ internal sealed class PostgresStaffConnections(DbContext db)
         if (wait is { } most)
         {
             // The least Postgres takes is a millisecond: 0 would wait forever.
-            await db.Database.ExecuteSqlAsync(FormattableStringFactory.Create("select set_config('lock_timeout', {0}, true)",
-                $"{Math.Max(1, (int)most.TotalMilliseconds)}ms"), ct);
+            await db.Database.ExecuteSqlAsync(FormattableStringFactory.Create(StaffLocks.Bound, $"{Math.Max(1, (int)most.TotalMilliseconds)}ms"), ct);
         }
         return await db.Database.SqlQuery<bool>(FormattableStringFactory.Create($"select {Schema}.levee_staff_connection_end({{0}}) as \"Value\"", consent)).SingleAsync(ct);
     }
@@ -259,12 +258,21 @@ internal sealed class HeldConnection
 /// </summary>
 internal static class StaffLocks
 {
+    /// <summary>The transaction's lock wait set to {0}, or kept where the session's own is shorter.</summary>
+    public const string Bound = """
+        select set_config('lock_timeout', case when current_setting('lock_timeout')::interval = interval '0'
+          or current_setting('lock_timeout')::interval > {0}::interval then {0} else current_setting('lock_timeout') end, true)
+        """;
+
     public static async Task BoundAsync(IAmbientTransaction ambient, CancellationToken ct)
     {
         var (connection, transaction) = ambient.Current ?? throw new InvalidOperationException("A staff unit's waits are bounded inside it.");
         await using var bound = connection.CreateCommand();
         bound.Transaction = transaction;
-        bound.CommandText = "set local lock_timeout = '5s'";
+        bound.CommandText = Bound.Replace("{0}", "$1", StringComparison.Ordinal);
+        var parameter = bound.CreateParameter();
+        parameter.Value = "5s";
+        bound.Parameters.Add(parameter);
         await bound.ExecuteNonQueryAsync(ct);
     }
 }

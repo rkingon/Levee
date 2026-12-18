@@ -233,13 +233,16 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
         foreach (var clientId in await store.UnusedAsync(thirdParty.UnusedClientLifetime, ct))
         {
             ct.ThrowIfCancellationRequested();
+            // Under the turn its staff connections are made under, still unused: none is made meanwhile that this misses.
+            await using var turn = await store.TurnAsync(ThirdPartyStore.StaffTurn(clientId), ct);
+            if (!await store.UnusedAsync(clientId, thirdParty.UnusedClientLifetime, ct))
+            {
+                continue;
+            }
             if (await applications.FindByClientIdAsync(clientId, ct) is { } application && ThirdParty.Kind(await applications.GetPropertiesAsync(application, ct)) is not null)
             {
                 // Its consents go with it: a staff connection's row ends first, as any revocation ends it.
-                if (services.GetService<StaffConnectionEnds>() is { } ends)
-                {
-                    await ends.EndAllAsync(application, applications, ct);
-                }
+                await services.GetRequiredService<StaffConnectionEnds>().EndAllAsync(application, applications, ct);
                 await applications.DeleteAsync(application, ct);
             }
             await store.ForgetAsync(clientId, ct);

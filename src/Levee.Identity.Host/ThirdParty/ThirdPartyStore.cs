@@ -97,6 +97,19 @@ internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] 
         await command.ExecuteNonQueryAsync(ct);
     }
 
+    /// <summary>The turn a client's staff connections are made, and the client forgotten, under (<see cref="TurnAsync"/>).</summary>
+    public static string StaffTurn(string clientId) => $"staff\n{clientId}";
+
+    /// <summary>Whether no one has used <paramref name="clientId"/> for <paramref name="lifetime"/>, read now.</summary>
+    public async Task<bool> UnusedAsync(string clientId, TimeSpan lifetime, CancellationToken ct)
+    {
+        await using var command = identity.CreateCommand(
+            "select exists (select from identity.levee_third_party_clients where client_id = $1 and coalesce(used_at, created_at) < $2)");
+        command.Parameters.Add(new() { Value = clientId });
+        command.Parameters.Add(new() { Value = time.GetUtcNow() - lifetime });
+        return await command.ExecuteScalarAsync(ct) is true;
+    }
+
     /// <summary>Clients no one has used for <paramref name="lifetime"/>.</summary>
     public async Task<IReadOnlyList<string>> UnusedAsync(TimeSpan lifetime, CancellationToken ct)
     {

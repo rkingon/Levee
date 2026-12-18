@@ -74,7 +74,8 @@ public sealed partial class IdentityHostTests
             }
             await Task.Delay(50, Ct);
         }
-        await Task.Delay(200, Ct);
+        // Done without waiting: what the caller asserts next tells which. Neither done nor seen waiting is the test's own failure.
+        Assert.True(done.IsCompleted, $"No statement holding {query} was seen waiting on a lock.");
     }
 
     private static Task<bool> RevokingConsentAsync(WebApplication app, string subject, StaffConsent connection) => Task.Run(async () =>
@@ -120,8 +121,8 @@ public sealed partial class IdentityHostTests
     }
 
     /// <summary>
-    /// A staff member's own session's destructive call is kept with one live grant of theirs held until it's kept: a revocation of
-    /// it commits after, or, committed first, keeps nothing.
+    /// A staff member's own session's destructive call is kept with one live grant of theirs held until it's kept, the oldest: a
+    /// revocation of it commits after, or, committed first, keeps nothing; another grant of theirs is revoked meanwhile.
     /// </summary>
     [Fact]
     public async Task A_sessions_call_kept_for_approval_holds_its_grant_until_kept_and_one_revoked_first_is_kept_for_no_one()
@@ -130,10 +131,12 @@ public sealed partial class IdentityHostTests
         await using var app = await StaffConnectorsHostAsync(db);
         var (kim, grant) = await StaffAsync(app, "kim.ops@example.test", "Correct-horse-302");
         var dispatcher = app.Services.GetRequiredService<Dispatcher>();
+        var domain = (await dispatcher.SendAsync(new GrantStaffDomain("example.test"), PlatformAdmin, Ct)).Value.Id;
 
         var (owner, barrier) = await LockingAsync(db, "lock table levee_staff_approval in share mode");
         var asking = dispatcher.SendAsync(new OpsForget(Guid.NewGuid().ToString("N")), new StaffMember(kim, "session-1"), Ct);
         await LockWaitedAsync(db.Owner, "levee_staff_approval_keep", asking);
+        var otherRevoked = await dispatcher.SendAsync(new RevokeStaff(domain), PlatformAdmin, Ct).WaitAsync(TimeSpan.FromSeconds(30), Ct);
         var revoking = dispatcher.SendAsync(new RevokeStaff(grant), PlatformAdmin, Ct);
         await LockWaitedAsync(db.Owner, "levee_staff_revoke", revoking);
         var waited = !revoking.IsCompleted;
@@ -143,6 +146,7 @@ public sealed partial class IdentityHostTests
         await revoking;
         var afterRevocation = await dispatcher.SendAsync(new OpsForget(Guid.NewGuid().ToString("N")), new StaffMember(kim, "session-1"), Ct);
 
+        Assert.True(otherRevoked.Value);
         Assert.True(waited);
         Assert.Matches("receipt is [0-9a-f]{32}", asked.Error!.Message);
         Assert.Equal(LeveeErrors.ApprovalRequired, afterRevocation.Error?.Code);

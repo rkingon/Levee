@@ -29,7 +29,6 @@ internal static class ThirdPartyComposition
         services.AddScoped<ThirdPartyStore>();
         services.AddScoped<ClientMetadataDocuments>();
         services.AddScoped<Delegates>();
-        services.AddScoped<StaffConnectionEnds>();
         services.AddScoped<ConsentList>();
         services.AddScoped<PartitionNames>();
         services.AddScoped<IConsents, IdentityConsents>();
