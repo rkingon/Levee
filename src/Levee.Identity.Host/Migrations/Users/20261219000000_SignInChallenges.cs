@@ -7,8 +7,8 @@ namespace Levee.Identity.Migrations.Users
 {
     /// <summary>
     /// A first-party client's challenge: the code it asked to be sent, its own count of tries (a challenge whose code the caps kept
-    /// back answers as one whose code went), the app instance a public client attested, and the verification it became, redeemed
-    /// once. Kept by the hash of its <c>auth_session</c>, which only the client holds.
+    /// back answers as one whose code went), the registration and app instance it was asked under, and the verification it became,
+    /// redeemed once. Kept by the hash of its <c>auth_session</c>, which only the client holds.
     /// </summary>
     [DbContext(typeof(LeveeUsersDb))]
     [Migration("20261219000000_SignInChallenges")]
@@ -19,6 +19,7 @@ namespace Levee.Identity.Migrations.Users
               id uuid primary key,
               session_hash bytea not null unique check (length(session_hash) = 32),
               client_id text not null check (client_id <> ''),
+              registration text not null check (registration <> ''),
               visitor text not null check (visitor <> ''),
               instance_hash bytea,
               channel text not null check (channel in ('email', 'sms')),

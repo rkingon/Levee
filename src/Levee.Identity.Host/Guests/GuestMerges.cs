@@ -144,7 +144,7 @@ internal static class GuestMerges
     /// guest's row, so a move the session carries begins before it or never; or a person's its first-party sign-in made, recorded
     /// as signed out, the app's <c>SignsOut</c> told. The web proves the session by the identity token it was issued for it, whose
     /// lifetime isn't asked: the session, not the token, is what ends. Answered wherever the Host signs people in, whatever it
-    /// declares now, so a session made before still ends.
+    /// declares now, so a session made before a change of what it declares still ends.
     /// </summary>
     public static async Task<IResult> EndAsync(HttpContext http, Accounts accounts, SessionEnds ends, WebClients webs,
         LeveeIdentityOptions options, IHostEnvironment environment, IOptionsMonitor<OpenIddictServerOptions> server)

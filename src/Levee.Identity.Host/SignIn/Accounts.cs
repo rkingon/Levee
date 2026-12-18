@@ -102,6 +102,26 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     public static readonly TimeSpan FreshFor = TimeSpan.FromMinutes(10);
 
     /// <summary>
+    /// A wrong guess at <paramref name="holder"/>'s code, counted towards its lockout as Identity's <c>AccessFailedAsync</c>
+    /// counts one (at the limit its lockout's end set and its count begun again, whether or not its lockout is enabled), in one
+    /// statement over the row as it is: two guesses at once both count, where Identity's read-then-write loses one to the
+    /// other's version. Nothing for an account locked out now, as Identity's callers check first, nor for one whose addresses
+    /// changed since <paramref name="holder"/> was read: the guess was at the address it held then.
+    /// </summary>
+    public async Task FailedGuessAsync(IdentityUser holder, CancellationToken ct)
+    {
+        var now = time.GetUtcNow();
+        var (limit, until) = (users.Options.Lockout.MaxFailedAccessAttempts, now + users.Options.Lockout.DefaultLockoutTimeSpan);
+        await db.Users.Where(u => u.Id == holder.Id && !(u.LockoutEnabled && u.LockoutEnd != null && u.LockoutEnd >= now)
+                && u.Email == holder.Email && u.EmailConfirmed == holder.EmailConfirmed
+                && u.PhoneNumber == holder.PhoneNumber && u.PhoneNumberConfirmed == holder.PhoneNumberConfirmed)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(u => u.LockoutEnd, u => u.AccessFailedCount + 1 >= limit ? until : u.LockoutEnd)
+                .SetProperty(u => u.AccessFailedCount, u => u.AccessFailedCount + 1 >= limit ? 0 : u.AccessFailedCount + 1)
+                .SetProperty(u => u.ConcurrencyStamp, Guid.NewGuid().ToString()), ct);
+    }
+
+    /// <summary>
     /// Whether <paramref name="subject"/> is a guest's account: live, or merged away and not yet deleted. Never one a sign-in
     /// proves, though a guest's user name, its id, can name one; a guest 0.14 promoted in place is the person's now.
     /// </summary>

@@ -1180,8 +1180,8 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                 {
                     return (false, kept.Credential, true);
                 }
-                // Still being made by another try: nothing in it yet.
-                if (named is not { Ticket: not null } && kept.Claimed is { } claimed && now - claimed < KeyClaimFor)
+                // Still being made by another try: nothing in it yet. One ended (its guest gone for good) is being made by none.
+                if (named is null or { Ticket: null, Ended: null } && kept.Claimed is { } claimed && now - claimed < KeyClaimFor)
                 {
                     return (false, null, false);
                 }
@@ -1266,9 +1266,29 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
         }
         credential = credential with { BegunAt = state.BegunAt };
         Append(http, credential);
+        http.Items[GivenBackFrom] = http.Items[Key];
         http.Items[Key] = new BrowserSession { Status = SessionStatus.Live, Selected = credential, Record = record, State = state, Ticket = opened };
         return opened;
     }
+
+    /// <summary>
+    /// A guest <see cref="ResumeAsync"/> gave back that isn't kept: the cookie this response was to give taken off it, never a
+    /// deletion (another tab may hold that credential's cookie, from a give-back that held), and the request the browser's as
+    /// it was, so nothing it answers hands the page a token for a guest no request can be.
+    /// </summary>
+    internal static void Withdraw(HttpContext http)
+    {
+        if (http.Items[Key] is BrowserSession { Selected: { } given } && http.Items.TryGetValue(GivenBackFrom, out var before))
+        {
+            http.Items.Remove(GivenBackFrom);
+            var prefix = given.Cookie + "=";
+            http.Response.Headers.SetCookie = new Microsoft.Extensions.Primitives.StringValues(
+                [.. http.Response.Headers.SetCookie.Where(c => c is not null && !c.StartsWith(prefix, StringComparison.Ordinal))]);
+            http.Items[Key] = before;
+        }
+    }
+
+    private static readonly object GivenBackFrom = new();
 
     /// <summary>
     /// The browser a request comes from, as far as a form key binds it: its antiforgery cookie, digested; or the one this request

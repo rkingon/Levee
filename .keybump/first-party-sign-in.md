@@ -7,6 +7,10 @@ bump: minor
   deploy does, before rolling 0.19 Hosts; an 0.18 Host runs beside it. To sign people in from the app's own pages, the Tool
   registers the web `firstParty: true` and the Host and the web are both on 0.19
   ([From 0.18.2 to 0.19.0](docs/deploying.md#from-0182-to-0190)).
+- **`connect/guest/end` answers every Host:** 0.18 answered it 404, unread, wherever guests weren't declared; 0.19
+  authenticates a web there on every Host, since it ends a first-party session too, and a session made before the Host
+  stopped declaring guests or codes still ends (a web over its own session store asks it as it signs out). A proxy or WAF
+  rule that expected 404 there lets it through to the Host.
 - **The Host maps `/connect/challenge`** (`LeveeIdentityPaths.Challenge`), for every app: one whose own endpoint has that
   path moves either, `o.Paths.Challenge` for the Host's.
 
@@ -17,8 +21,8 @@ bump: minor
   verification of the address that makes no account and signs no one in (`connect/challenge`, `auth_session` and `code`),
   and redeems that verification, once, within ten minutes, for the person's sign-in at the token endpoint
   (`urn:levee:params:oauth:grant-type:verification`): the account found or made, the app's decision asked, the person's
-  tokens issued. Every step is authenticated against the client's registration as it is now; a third party's client never
-  reaches one ([First-party sign-in](docs/sign-in.md#first-party-sign-in-server-to-server),
+  tokens issued. Every step is authenticated against the client's registration as it is now, a challenge held to the
+  registration that began it; a third party's client never reaches one ([First-party sign-in](docs/sign-in.md#first-party-sign-in-server-to-server),
   [the decision](docs/decisions/a-first-party-web-signs-a-person-in-server-to-server.md)).
 - **`IFirstPartyAttestation`:** a native first-party app's every step attested against the digest of that very request
   (`FirstPartyAttempt.Request`), its instance bound to the challenge; a public client is refused while none is registered.
@@ -38,9 +42,9 @@ bump: minor
 
 ## Levee
 - **The web's first-party sign-in's codes:** `sign_in.address_invalid`, `sign_in.elsewhere`, `sign_in.code_wrong`,
-  `sign_in.code_expired`, `sign_in.too_many`, `sign_in.verification_invalid`, `sign_in.refused`, `sign_in.signed_in`,
-  `sign_in.session_changed`, `sign_in.guest_moved`, `sign_in.guest_refused`, `sign_in.unavailable`
-  ([errors](docs/reference/errors.md)).
+  `sign_in.code_expired` (a code's tries spent among them: a new code, never a wait), `sign_in.too_many` (the visitor's
+  hour's challenges), `sign_in.verification_invalid`, `sign_in.refused`, `sign_in.signed_in`, `sign_in.session_changed`,
+  `sign_in.guest_moved`, `sign_in.guest_refused`, `sign_in.unavailable` ([errors](docs/reference/errors.md)).
 
 ## Docs
 - **[First-party sign-in, server to server](docs/sign-in.md#first-party-sign-in-server-to-server)**, with the Examples'

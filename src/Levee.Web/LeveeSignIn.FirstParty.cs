@@ -20,8 +20,11 @@ namespace Levee.Web;
 public sealed record SignInCodeSent(string Address, AddressKind Kind, DateTimeOffset Expires, int PerHour, string Flow);
 
 /// <summary>
-/// An address the code sent to it proved, for this web and this browser: no account read or made, no one signed in. Redeemed at
-/// most once, by <c>SignInWithProofAsync</c> in the browser that verified it, until <see cref="Expires"/>.
+/// An address the code sent to it proved, for this web and this browser: no account made, no one signed in. Redeemed at most
+/// once, by <c>SignInWithProofAsync</c> in the browser that verified it, until <see cref="Expires"/>. A plain record the web may
+/// keep server-side between its pages (an onboarding that verifies a phone, then signs in later): what signs in is the
+/// provider's challenge <see cref="Token"/> names, never <see cref="Address"/>, so a copy made with another address signs in
+/// the address proved, and a web reading <see cref="Address"/> reads what it was handed.
 /// </summary>
 /// <param name="Token">The provider's signed verification, the web's alone: never sent to a browser or logged.</param>
 public sealed record AddressProof(string Address, AddressKind Kind, DateTimeOffset VerifiedAt, DateTimeOffset Expires, string Flow, string Token)
@@ -64,9 +67,9 @@ public static partial class LeveeSignIn
         {
             // A guest the browser holds by its claim alone (its first form's answer lost) given back now, as a sign-in's challenge
             // gives it back: the flow is bound to its session, which the browser then holds through a sign-in whose answer is lost.
-            if (await GuestMerge.GiveBackHeldAsync(http) is var (resumed, holds))
+            if (await GuestMerge.GiveBackHeldAsync(http) is var (resumed, resumption))
             {
-                await GivenBackAsync(http, resumed, holds);
+                await GivenBackAsync(http, resumed, resumption);
             }
             mark = await MarkAsync(http, sessions, browser, ct);
         }
@@ -113,14 +116,14 @@ public static partial class LeveeSignIn
 
     /// <summary>
     /// Checks the <paramref name="code"/> the person typed into the web's own page against the code sent in this browser's flow
-    /// (<paramref name="flow"/>, else its newest), server-to-server: a success proves the address, and only that. It reads and makes no
-    /// account and signs no one in, so a web may verify an address with no account ever existing (a phone checked in onboarding,
-    /// before a credit pull) and anyone signed in may verify one. The second of a first-party sign-in's three steps.
+    /// (<paramref name="flow"/>, else its newest), server-to-server: a success proves the address, and only that. It makes no
+    /// account and signs no one in (a wrong guess at a live code counts towards the lockout of the account holding the address,
+    /// which the provider reads for it), so a web may verify an address with no account ever existing (a phone checked in
+    /// onboarding, before a credit pull) and anyone signed in may verify one. The second of a first-party sign-in's three steps.
     /// </summary>
     /// <returns>
     /// The address proved, for <see cref="SignInWithProofAsync"/> within its lifetime; or <see cref="LeveeErrors.SignInCodeWrong"/>,
-    /// <see cref="LeveeErrors.SignInCodeExpired"/> (none live in this browser: send a new one), <see cref="LeveeErrors.SignInTooMany"/>
-    /// (its tries are spent), <see cref="LeveeErrors.SignInElsewhere"/>, <see cref="LeveeErrors.SignInRefused"/>,
+    /// <see cref="LeveeErrors.SignInCodeExpired"/> (none live in this browser, or its tries spent: send a new one), <see cref="LeveeErrors.SignInElsewhere"/>, <see cref="LeveeErrors.SignInRefused"/>,
     /// <see cref="LeveeErrors.SignInUnavailable"/>, or <see cref="LeveeErrors.AntiforgeryInvalid"/>; never an exception.
     /// </returns>
     public static async Task<Result<AddressProof>> VerifySignInCodeAsync(this HttpContext http, string code, string? flow = null, CancellationToken ct = default)
@@ -145,8 +148,9 @@ public static partial class LeveeSignIn
                 return new AddressProof(kept.Address, kept.Kind, verifiedAt, verifiedAt.AddSeconds(Number(body, "expires_in") ?? 0), kept.Id, token);
             case { Error: "invalid_code" }:
                 return Error.Validation(LeveeErrors.SignInCodeWrong, "That isn't the code we sent.");
+            // Spent for good: no wait makes this challenge's code work again, only a new one.
             case { Error: "too_many_attempts" }:
-                return Error.Unavailable(LeveeErrors.SignInTooMany, "That code's tries are spent: send a new one.", TimeSpan.Zero);
+                return Error.Validation(LeveeErrors.SignInCodeExpired, "That code's tries are spent: send a new one.");
             case { Error: "expired_code" or "invalid_session" }:
                 return Error.Validation(LeveeErrors.SignInCodeExpired, "That code has expired: send a new one.");
             case { Status: StatusCodes.Status403Forbidden, Error: "redirect_to_web" }:

@@ -27,37 +27,47 @@ internal sealed partial class FirstPartyClients([FromKeyedServices(IdentitySchem
     /// <summary>The challenge endpoint's parameter, and (with <c>_token</c>, which OpenIddict's log redacts) the grant's, carrying an attestation.</summary>
     public const string Attestation = "levee_attestation";
 
-    /// <summary>A client allowed a first-party sign-in, as one step authenticated it; <see cref="Instance"/> the attested app instance's hash.</summary>
-    public sealed record Asking(string Client, bool Confidential, byte[]? Instance);
+    /// <summary>
+    /// A client allowed a first-party sign-in, as one step authenticated it: <see cref="Registration"/> its row's own id, which a
+    /// client registered again under the same <c>client_id</c> doesn't share; <see cref="Instance"/> the attested app instance's hash.
+    /// </summary>
+    public sealed record Asking(string Client, string Registration, bool Confidential, byte[]? Instance);
+
+    /// <summary>What refused a step: answered as the challenge endpoint's JSON, or as the token endpoint's error.</summary>
+    public sealed record Refusal(int Status, string Error, string Description)
+    {
+        public IResult Answered() => Answer(Status, Error, Description);
+    }
 
     /// <summary>
     /// The client asking for <paramref name="step"/>, authenticated against its row as it is now, or what refuses it:
     /// <paramref name="inputs"/> are the step's own, which a public client's evidence must have signed
     /// (<see cref="FirstPartyAttempt.Request"/>).
     /// </summary>
-    public async Task<(Asking? Client, IResult? Refused)> AuthenticateAsync(HttpContext http, string issuer, string? client, string? secret, string? evidence,
+    public async Task<(Asking? Client, Refusal? Refused)> AuthenticateAsync(HttpContext http, string issuer, string? client, string? secret, string? evidence,
         FirstPartyStep step, params string[] inputs)
     {
         if (string.IsNullOrEmpty(client))
         {
-            return (null, Answer(StatusCodes.Status401Unauthorized, Errors.InvalidClient, "The request names its client."));
+            return (null, new(StatusCodes.Status401Unauthorized, Errors.InvalidClient, "The request names its client."));
         }
         var ct = http.RequestAborted;
-        string type;
+        string type, registration;
         string? stored;
         string permissions, properties;
         await using (var command = identity.CreateCommand("""
-            select "ClientType", "ClientSecret", coalesce("Permissions", '[]'), coalesce("Properties", '{}') from identity."OpenIddictApplications" where "ClientId" = $1
+            select "ClientType", "ClientSecret", coalesce("Permissions", '[]'), coalesce("Properties", '{}'), "Id" from identity."OpenIddictApplications"
+            where "ClientId" = $1
             """))
         {
             command.Parameters.Add(new() { Value = client });
             await using var reader = await command.ExecuteReaderAsync(ct);
             if (!await reader.ReadAsync(ct))
             {
-                return (null, Answer(StatusCodes.Status401Unauthorized, Errors.InvalidClient, "The client isn't registered."));
+                return (null, new(StatusCodes.Status401Unauthorized, Errors.InvalidClient, "The client isn't registered."));
             }
-            (type, stored, permissions, properties) = (reader.IsDBNull(0) ? "" : reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1),
-                reader.GetString(2), reader.GetString(3));
+            (type, stored, permissions, properties, registration) = (reader.IsDBNull(0) ? "" : reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1),
+                reader.GetString(2), reader.GetString(3), reader.GetString(4));
         }
         byte[]? instance = null;
         var confidential = type == ClientTypes.Confidential;
@@ -67,49 +77,53 @@ internal sealed partial class FirstPartyClients([FromKeyedServices(IdentitySchem
                 || !await webs.VerifyAsync(http, new WebClients.Asked(new FormCollection(null), client, secret,
                     SHA256.HashData(Encoding.UTF8.GetBytes(secret))), stored, ct))
             {
-                return (null, WebClients.Unauthorized());
+                return (null, Unauthorized);
             }
             if (!FirstParty(permissions, properties))
             {
-                return (null, Refused());
+                return (null, Refused);
             }
         }
         else if (type == ClientTypes.Public)
         {
             if (!string.IsNullOrEmpty(secret))
             {
-                return (null, Answer(StatusCodes.Status401Unauthorized, Errors.InvalidClient, "A public client has no secret."));
+                return (null, new(StatusCodes.Status401Unauthorized, Errors.InvalidClient, "A public client has no secret."));
             }
             // Registered first-party before its evidence is asked about: never a third party's sent to the app's verifier.
             if (!FirstParty(permissions, properties))
             {
-                return (null, Refused());
+                return (null, Refused);
             }
             if (http.RequestServices.GetService<IFirstPartyAttestation>() is not { } attestation)
             {
                 LogUnattestable(log, client);
-                return (null, Refused());
+                return (null, Refused);
             }
             if (string.IsNullOrEmpty(evidence))
             {
-                return (null, Refused());
+                return (null, Refused);
             }
             var attested = await attestation.AttestAsync(new FirstPartyAttempt(client, evidence, step, Request(issuer, step, client, inputs),
                 IdentityEndpoints.Canonical(http.Connection.RemoteIpAddress)), ct);
             if (attested.Instance is not { } key)
             {
-                return (null, Refused());
+                return (null, Refused);
             }
             instance = SHA256.HashData(Encoding.UTF8.GetBytes(client + "\n" + key));
         }
         else
         {
-            return (null, WebClients.Unauthorized());
+            return (null, Unauthorized);
         }
-        return (new Asking(client, confidential, instance), null);
+        return (new Asking(client, registration, confidential, instance), null);
     }
 
-    /// <summary>Registered for the verification grant, with no property of Levee's own marking it any other kind of client.</summary>
+    /// <summary>
+    /// Registered for the verification grant, and with no properties at all: Levee marks every other kind of client (a third
+    /// party's, a resource server, a scope's, a parent's, a platform's) by its properties, and the Tool registers a first-party
+    /// one with none, so one carrying any isn't one the Tool registered first-party.
+    /// </summary>
     private static bool FirstParty(string permissions, string properties)
     {
         try
@@ -134,8 +148,11 @@ internal sealed partial class FirstPartyClients([FromKeyedServices(IdentitySchem
     /// <summary>A value as the request digest names it: base64url SHA-256.</summary>
     public static string Digest(string value) => WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
-    public static IResult Refused() =>
-        Answer(StatusCodes.Status400BadRequest, Errors.UnauthorizedClient, "The client isn't one this provider signs people in for server-to-server.");
+    private static readonly Refusal Refused =
+        new(StatusCodes.Status400BadRequest, Errors.UnauthorizedClient, "The client isn't one this provider signs people in for server-to-server.");
+
+    private static readonly Refusal Unauthorized =
+        new(StatusCodes.Status401Unauthorized, Errors.InvalidClient, "The client isn't a confidential one, or its secret is wrong.");
 
     public static IResult Answer(int status, string error, string description) =>
         Results.Json(new Dictionary<string, string> { [Parameters.Error] = error, [Parameters.ErrorDescription] = description }, statusCode: status);

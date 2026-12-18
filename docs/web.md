@@ -1674,18 +1674,24 @@ app.MapPost("/try", async ([FromForm(Name = GuestKey.Field)] Guid key, HttpConte
   (`WebClientAsync(..., firstParty: true, ct)`) collects an address and the code sent to it in its own pages, and the
   provider's are never visited: `await http.SendSignInCodeAsync(address, ct)` sends the code (`SignInCodeSent`: the address
   as sign-in keeps it, when the code expires, the flow), `await http.VerifySignInCodeAsync(code, flow, ct)` checks it and
-  answers an `AddressProof` (the address proved, and nothing else: no account read or made, no one signed in, so it verifies
-  a phone with no account ever existing), and `await http.SignInWithProofAsync(proof, ct)` redeems it once: the account
+  answers an `AddressProof` (the address proved, and nothing else: no account made, no one signed in, so it verifies a
+  phone with no account ever existing; a wrong guess at a live code counts towards the lockout of the account holding the
+  address, which the provider reads for it), and `await http.SignInWithProofAsync(proof, ct)` redeems it once: the account
   holding the address found or made, the app's sign-in decision asked, the browser's guest merged as the sign-in callback
   merges it, and the web's session written, this same request's platform calls the person's. `SignInWithCodeAsync(code)` is
-  the last two at once. Each is a post of the web's own page (its antiforgery token held) and answers a `Result`, never an
+  the last two at once. An `AddressProof` is a plain record a web may keep server-side between its pages (a phone verified
+  in onboarding, signed in with later): what signs in is the provider's challenge its token names, never its `Address`; an app
+  reading `Address` reads what it kept, so it keeps it where only it writes. Each is a post of the web's own page (its antiforgery token held) and answers a `Result`, never an
   exception: `sign_in.address_invalid`, `sign_in.elsewhere` (the address signs in at its provider: send the browser to
   `/sign-in`), `sign_in.code_wrong`, `sign_in.code_expired`, `sign_in.too_many` (429), `sign_in.verification_invalid`,
   `sign_in.refused`, `sign_in.signed_in`, `sign_in.session_changed` (send a new code from where the browser is now),
   `sign_in.guest_moved`, `sign_in.guest_refused`, `sign_in.unavailable`. The flow is the browser's, a protected cookie of the
   web's per flow, holding the session the browser had as the code was sent: verified and redeemed only there, and redeemed
-  only while that session holds. A first-party session signs out with the web's sign-out, ended server-to-server and recorded as the
-  person's sign-out, and the browser goes straight back ([Sign-in](sign-in.md#first-party-sign-in-server-to-server)):
+  only while that session holds. Every replica of the web shares one key ring: a record it can't open is taken as retired,
+  so a replica on a ring of its own can sign in over a session whose record it can't read
+  ([Every replica](deploying.md#every-replica)). A
+  first-party session signs out with the web's sign-out, ended server-to-server and recorded as the person's sign-out, and
+  the browser goes straight back ([Sign-in](sign-in.md#first-party-sign-in-server-to-server)):
 
 <!-- snippet: web-first-party-sign-in -->
 ```csharp
@@ -1713,7 +1719,10 @@ app.MapPost("/start/code", async ([FromForm] string code, [FromForm] string? flo
   form posting to it carries the page's (`<AntiforgeryToken />`, or htmx's header). An endpoint that signs out whoever
   asks is never a GET, which a link elsewhere reaches, signing out whoever follows it (logout CSRF); the landing below
   signs out only someone its own rule turns away. Its place is the app's own rule where the sign-in lands, never the
-  sign-in decision of a web whose guests sign in ([the decision](decisions/a-web-endpoint-signs-someone-out.md)):
+  sign-in decision of a web whose guests sign in ([the decision](decisions/a-web-endpoint-signs-someone-out.md)). The
+  provider records it as the web's own sign-out does, the person's: a first-party session's end tells the app's
+  `SignsOut` as one they asked for, since the provider keeps one record of how a session ended, not who chose it; an app
+  that signs someone out by its own rule and needs that told apart records it itself, where its rule decides:
 
 <!-- snippet: web-sign-out-landing -->
 ```csharp
@@ -1915,7 +1924,8 @@ refusal is answered as any failure is ([Failures and 422](#failures-and-422)): t
 plain form's post, the status alone, its body the app's status page's.
 
 - **A sign-in mid-page** hands the page a token for its new caller: `HttpContext.RotateAntiforgery(user)` in the
-  endpoint that signed in, so the next request isn't refused.
+  endpoint that signed in, so the next request isn't refused. The runtime puts it in htmx's header and in the field of
+  every form on the page that posts to this web (never another's), so a plain form posted next carries it too.
 - **A post from elsewhere** (a payment provider's return) is an endpoint that says so, `DisableAntiforgery()`.
 - **Each web's cookie is its own,** `.Levee.Antiforgery.<ApplicationName>` (`IHostEnvironment.ApplicationName`), so two
   webs on localhost, whose key rings differ, never read each other's token. A web that names the cookie itself
