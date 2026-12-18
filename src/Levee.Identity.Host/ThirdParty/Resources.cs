@@ -154,21 +154,21 @@ internal static class ResourceGate
             Challenge(http, resources, resource, StatusCodes.Status401Unauthorized, "invalid_request", resource.Offered);
             return;
         }
-        var authenticated = await http.AuthenticateAsync();
-        if (!authenticated.Succeeded || authenticated.Principal is not { } user)
+        // The endpoint's own selection, the one its dispatch maps: never the default scheme asked again.
+        var selection = await CredentialMappings.SelectAsync(http);
+        if (selection.Outcome is not (SelectionOutcome.Proven or SelectionOutcome.App))
         {
             Challenge(http, resources, resource, status: StatusCodes.Status401Unauthorized,
-                error: authenticated.Failure is not null || http.Request.Headers.Authorization.Count > 0 ? "invalid_token" : null, scope: resource.Offered);
+                error: selection.Stops || http.Request.Headers.Authorization.Count > 0 ? "invalid_token" : null, scope: resource.Offered);
             return;
         }
-        // A staff delegate's words are those its credential was validated with, as dispatch holds it to; a member's delegate's, its token's.
-        var words = (await CredentialMappings.OfAsync(http, authenticated)) switch
-        {
-            { Credentials: [{ Kind: Caller.StaffDelegate } staff], Succeeded: 1 } => staff.Access,
-            { Credentials: [] } when ThirdParty.Delegated(user) && !ThirdParty.Staff(user) =>
-                System.Collections.Frozen.FrozenSet.ToFrozenSet(user.FindAll(LeveeClaims.Access).Select(c => c.Value), StringComparer.Ordinal),
-            _ => null,
-        };
+        // A staff delegate's words are those its credential was validated with, as dispatch holds it to; a member's delegate's,
+        // its token's, as it was validated; the app's own, its principal's, as dispatch maps it.
+        var user = selection.User();
+        var words = selection.Capture?.Credential is { Kind: Caller.StaffDelegate } staff ? staff.Access
+            : ThirdParty.Delegated(user) && !ThirdParty.Staff(user)
+                ? System.Collections.Frozen.FrozenSet.ToFrozenSet(user.FindAll(LeveeClaims.Access).Select(c => c.Value), StringComparer.Ordinal)
+            : null;
         switch (words is null ? default : await NeededAsync(http, words))
         {
             case { Larger: true }:
@@ -206,15 +206,17 @@ internal static class ResourceGate
         {
             return default;
         }
-        if (http.Request.ContentLength > Largest)
+        if (http.Request.ContentLength > Largest || http.Request.Body is { CanSeek: true } buffered && buffered.Length > Largest)
         {
             return (null, true);
         }
+        // A body something buffered before the gate has no limit of its own and may have been read: rewound, and counted here.
         http.Request.EnableBuffering(bufferThreshold: 64 * 1024, bufferLimit: Largest);
+        http.Request.Body.Position = 0;
         string? tool = null;
         try
         {
-            using var body = await JsonDocument.ParseAsync(http.Request.Body, cancellationToken: http.RequestAborted);
+            using var body = await JsonDocument.ParseAsync(new Capped(http.Request.Body, Largest), cancellationToken: http.RequestAborted);
             if (body.RootElement is { ValueKind: JsonValueKind.Object } call
                 && call.TryGetProperty("method", out var method) && method.ValueKind == JsonValueKind.String && method.GetString() == "tools/call"
                 && call.TryGetProperty("params", out var parameters) && parameters.ValueKind == JsonValueKind.Object
@@ -240,6 +242,44 @@ internal static class ResourceGate
         }
         var operation = tool is null ? null : projections.Select(p => p.Find(tool)).FirstOrDefault(o => o is not null);
         return (operation is not null && !words.Contains(operation.Access) ? operation.Access : null, false);
+    }
+
+    /// <summary>A body read no further than <c>limit</c> bytes: one past it throws as the buffer's own limit does.</summary>
+    private sealed class Capped(Stream inner, long limit) : Stream
+    {
+        private long _read;
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position { get => _read; set => throw new NotSupportedException(); }
+
+        public override int Read(byte[] buffer, int offset, int count) => Counted(inner.Read(buffer, offset, count));
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            Counted(await inner.ReadAsync(buffer, cancellationToken));
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        private int Counted(int read)
+        {
+            _read += read;
+            return _read > limit ? throw new IOException("The request body is larger than the gate reads.") : read;
+        }
+
+        public override void Flush() => throw new NotSupportedException();
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 }
 

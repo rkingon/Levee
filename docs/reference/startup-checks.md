@@ -1520,6 +1520,12 @@ Sign-in's … (…) meets … (…): the same route, or one beneath the other, w
 Sign-in's data source is the … login's, which Postgres:Logins:…:PoolMode declares a pooler in transaction mode: its sweep, and a consent's turn, hold a session lock across what they run on one connection, and the pooler hands the backend to another client between transactions, the lock still held on it. Fix: reach Postgres itself for the identity login, the same database: Postgres:Logins:identity:Host and :Port Postgres's own, not the pooler's, with no PoolMode. The app's login stays behind the pooler.
 ```
 
+### Registered after
+
+```text wrap
+The Host's … is …, registered after Levee's, so what decides which credential a request authenticated with is something Levee can't see. Fix: register your own … where the Host composes, above builder.AddLeveeHost(host => host.Identity(o => o.SignIn.Passwords())) (which adds Levee.Identity's and API keys' schemes) and above AddAuthentication().AddLeveeDevelopment(), so Levee's wraps it: builder.Services.AddScoped<…, Your…>().
+```
+
 ### Shared
 
 ```text wrap

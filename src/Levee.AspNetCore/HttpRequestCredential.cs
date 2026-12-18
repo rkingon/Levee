@@ -1,13 +1,7 @@
-using Microsoft.AspNetCore.Http;
-
 namespace Levee.AspNetCore;
 
-/// <summary>The current HTTP request's refusal, for MCP, which resolves its caller through the app's own delegate.</summary>
-internal sealed class HttpRequestCredential(IHttpContextAccessor accessor) : IRequestCredential
+/// <summary>The HTTP request a projection without HTTP of its own (MCP) answers, as Levee selected its credential.</summary>
+internal sealed class HttpRequestCredential : IRequestCredential
 {
-    public async Task<bool> RefusedAsync() =>
-        accessor.HttpContext is { } http && await LeveeEndpointRouteBuilderExtensions.CredentialRefusedAsync(http);
-
-    public async Task<CredentialMapping> MappingAsync() =>
-        accessor.HttpContext is { } http ? await CredentialMappings.DefaultAsync(http) : CredentialMapping.None;
+    public Task<EvidenceSelection?> SelectAsync(IServiceProvider services, bool carriesUser) => CredentialMappings.ForProjectionAsync(services, carriesUser);
 }

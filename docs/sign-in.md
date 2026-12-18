@@ -286,7 +286,12 @@ and a tenant's providers and what their first sign-in makes ([below](#a-first-si
   the cookie signs in is read as the browser presented it, before the Host's claims transformation: authorizing a client,
   approving a device, answering a consent, the connected apps, staff's pages, the account's own pages, signing out and
   `MapLeveeConsent`'s session all act for that account, never for the principal a transformation returns, which may name
-  anyone.
+  anyone; each form those pages render is bound to that sign-in. An operation's caller is read the same way: the token as
+  OpenIddict validated it, the app's mapping handed a view of the request whose user is that token's claims alone, and
+  what it makes held to the token's subject and limits. A result Levee didn't see answered (one the Host copies or builds,
+  a user it sets in the token's place, a policy merging it with another scheme's success) maps no one, and an
+  authentication service or policy evaluator the Host registers after Levee's refuses its start
+  ([the decision](decisions/levee-reads-what-its-own-schemes-answered.md)).
 - **The token's claims:** Levee's vocabulary, set by its endpoints alone (`LeveeClaims`): `sub`, who it was issued to,
   and `levee_caller`, which kind: `person`, `staff`, `client` (with `levee_scope`, the scope key it was registered for, mode
   and all), `platform` or `guest` (with `levee_scope`, its own subject); a client's and the platform's carry a

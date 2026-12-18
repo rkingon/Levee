@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
@@ -98,12 +99,10 @@ public static class LeveeMcpBuilderExtensions
             }
             // The collection stays whole, the same for every session: a hidden tool is still called through the dispatcher,
             // refused as it always was, and no session's listing changes another's or notifies it.
-            if (mcp.Send is null)
-            {
-                var named = tools.ToDictionary(t => t.ProtocolTool.Name, StringComparer.Ordinal);
-                options.Filters.Request.ListToolsFilters.Add(next => async (request, ct) =>
-                    await OperationTool.ListAsync(await next(request, ct), request, named, mcp, services, ct));
-            }
+            // A remote projection's listing is the caller's too: refused alike, its filtering by caller the platform's own.
+            var named = tools.ToDictionary(t => t.ProtocolTool.Name, StringComparer.Ordinal);
+            options.Filters.Request.ListToolsFilters.Add(next => async (request, ct) =>
+                await OperationTool.ListAsync(await next(request, ct), request, named, mcp, services, ct));
         });
         return builder;
     }
@@ -185,11 +184,17 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
     {
         ArgumentNullException.ThrowIfNull(request);
         Func<string, JsonElement, CancellationToken, Task<Result<JsonElement>>> send;
+        Projected projected;
         try
         {
+            projected = await Projected.OfAsync(request);
+            if (projected.Selection is { Stops: true } stopped)
+            {
+                return Failed(Error.Unauthenticated(stopped.Why!));
+            }
             send = mcp.Send is { } remote
-                ? (name, input, ct) => remote(request, name, input, ct)
-                : await InProcessAsync(request);
+                ? (name, input, ct) => remote(projected.View, name, input, ct)
+                : await InProcessAsync(projected);
         }
         catch (BlankSubjectException e)
         {
@@ -212,7 +217,7 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
             return Failed(Error.Unavailable(LeveeErrors.CallerUnconfirmed, "The caller couldn't be confirmed: try again."));
         }
         // Bind runs only for a tool that takes a bound input: an unrelated lookup can't fail the others.
-        var bound = mcp.Bind is { } bind && mcp.BoundInputs.Any(Takes) ? await bind(request, descriptor) : null;
+        var bound = mcp.Bind is { } bind && mcp.BoundInputs.Any(Takes) ? await bind(projected.View, descriptor) : null;
         var log = request.Services?.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()?.CreateLogger("Levee.Mcp");
         return await CallAsync(send, request.Params?.Arguments, bound, cancellationToken, log);
     }
@@ -227,25 +232,27 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
     {
         var services = request.Services ?? root;
         var ours = listed.Tools.Where(t => tools.ContainsKey(t.Name)).Select(t => tools[t.Name].Descriptor).ToList();
-        await using var listing = ours.Count > 0 ? services.GetService<Dispatcher>()?.Listing() : null;
+        await using var listing = ours.Count > 0 && mcp.Send is null ? services.GetService<Dispatcher>()?.Listing() : null;
+        // A remote projection's platform lists by caller itself; only an in-process one asks its own access policy.
         var byCaller = listing is { ByCaller: true } ? listing : null;
-        // A credential presented and refused is no one, as a call's and GET /ops' are, never the anonymous caller it would resolve to.
+        // A credential presented and refused, or one that can't be attributed, is no one, as a call's and GET /ops' are, never
+        // the anonymous caller it would resolve to.
         var credential = request.Services?.GetService<IRequestCredential>();
         if (ours.Count == 0 || (byCaller is null && credential is null))
         {
             return listed;
         }
         var log = services.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()?.CreateLogger("Levee.Mcp");
-        var refused = false;
+        EvidenceSelection? selection = null;
         Principal? caller = null;
         try
         {
-            refused = credential is not null && await credential.RefusedAsync();
-            if (!refused && byCaller is not null)
+            selection = credential is null ? null : await credential.SelectAsync(services, request.User is not null);
+            if (selection is not { Stops: true } && byCaller is not null)
             {
-                // The delegate a call runs as, asked with no tool's parameters: its request is tools/list, its user the same.
-                caller = await (credential is null ? CredentialMapping.None : await credential.MappingAsync())
-                    .RunAsync(() => mcp.Principal!(new RequestContext<CallToolRequestParams>(request.Server, request.JsonRpcRequest, null!) { Services = request.Services }));
+                // The delegate a call runs as, asked with no tool's parameters: its request is tools/list, its user the selection's.
+                var asked = new RequestContext<CallToolRequestParams>(request.Server, request.JsonRpcRequest, null!) { Services = request.Services };
+                caller = await Projected.Of(asked, selection).MapAsync(mcp.Principal!);
             }
         }
         catch (BlankSubjectException e)
@@ -265,9 +272,9 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
             }
             throw Refused(Error.Unavailable(LeveeErrors.CallerUnconfirmed, "The caller couldn't be confirmed: try again."));
         }
-        if (refused)
+        if (selection is { Stops: true } stopped)
         {
-            throw Refused(Error.Unauthenticated("The credential presented isn't one the platform accepts."));
+            throw Refused(Error.Unauthenticated(stopped.Why!));
         }
         if (byCaller is null)
         {
@@ -303,17 +310,13 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
 
     private static void RenderFailed(Microsoft.Extensions.Logging.ILogger log, Exception e, string operation) => RenderFailedMessage(log, operation, e);
 
-    private async Task<Func<string, JsonElement, CancellationToken, Task<Result<JsonElement>>>> InProcessAsync(RequestContext<CallToolRequestParams> request)
+    private async Task<Func<string, JsonElement, CancellationToken, Task<Result<JsonElement>>>> InProcessAsync(Projected projected)
     {
-        var credential = request.Services?.GetService<IRequestCredential>();
-        var caller = credential is not null && await credential.RefusedAsync()
-            ? null
-            // The app's delegate maps the request's user with what Levee's own authentication validated it as.
-            : await (credential is null ? CredentialMapping.None : await credential.MappingAsync()).RunAsync(() => mcp.Principal!(request));
-        var dispatcher = request.Services?.GetRequiredService<Dispatcher>()
+        var caller = await projected.MapAsync(mcp.Principal!);
+        var dispatcher = projected.View.Services?.GetRequiredService<Dispatcher>()
             ?? throw new InvalidOperationException("The MCP server has no services to find Levee's dispatcher in.");
         return (name, input, ct) => caller is null
-            ? Task.FromResult<Result<JsonElement>>(Error.Unauthenticated(LeveeStaffCredential.Refused(request.User) ?? "Sign in first."))
+            ? Task.FromResult<Result<JsonElement>>(Error.Unauthenticated(LeveeStaffCredential.Refused(projected.View.User) ?? "Sign in first."))
             : dispatcher.SendFromClientAsync(Entry.Mcp, name, input, caller, ct);
     }
 
@@ -381,4 +384,58 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
             },
         ],
     };
+}
+
+/// <summary>
+/// A message as the app's delegates read it: the selection Levee made of the HTTP request it came on, and a request of its
+/// own whose user is that selection's alone (a detached message, so nothing the delegates set reaches the one the server
+/// holds). Where it came on no HTTP request of this Host, the message as it is, mapped as it always has.
+/// </summary>
+internal sealed class Projected
+{
+    private Projected(EvidenceSelection? selection, RequestContext<CallToolRequestParams> view) => (Selection, View) = (selection, view);
+
+    public EvidenceSelection? Selection { get; }
+
+    public RequestContext<CallToolRequestParams> View { get; }
+
+    private ClaimsPrincipal? Handed => View.User;
+
+    public static async Task<Projected> OfAsync(RequestContext<CallToolRequestParams> request) =>
+        Of(request, request.Services?.GetService<IRequestCredential>() is { } credential && request.Services is { } services
+            ? await credential.SelectAsync(services, request.User is not null) : null);
+
+    public static Projected Of(RequestContext<CallToolRequestParams> request, EvidenceSelection? selection)
+    {
+        if (selection is null || selection.Stops)
+        {
+            return new(selection, request);
+        }
+        var message = request.JsonRpcRequest;
+        var context = message.Context;
+        var detached = new JsonRpcRequest
+        {
+            Id = message.Id,
+            Method = message.Method,
+            Params = message.Params,
+            Context = new JsonRpcMessageContext
+            {
+                RelatedTransport = context?.RelatedTransport,
+                ExecutionContext = context?.ExecutionContext,
+                Items = context?.Items,
+                User = selection.Outcome == SelectionOutcome.None ? null : selection.User(),
+            },
+        };
+        return new(selection, new RequestContext<CallToolRequestParams>(request.Server, detached, request.Params!)
+        {
+            Services = request.Services,
+            MatchedPrimitive = request.MatchedPrimitive,
+        });
+    }
+
+    /// <summary>The app's delegate run on the view; under a selection, with it current and its output held to its credential.</summary>
+    public async ValueTask<Principal?> MapAsync(Func<RequestContext<CallToolRequestParams>, ValueTask<Principal?>> principal) =>
+        Selection is null ? await principal(View)
+        : Selection.Stops ? null
+        : await new CredentialMapping(Selection, Handed).RunAsync(() => principal(View));
 }

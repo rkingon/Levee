@@ -1,0 +1,376 @@
+using System.Collections.Frozen;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using Levee.AspNetCore;
+using Levee.Generated;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features.Authentication;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace Levee.Tests;
+
+/// <summary>
+/// What a Levee entry point maps is the credential its endpoint's authentication actually used, as Levee's own scheme
+/// validated it: whatever the Host's claims transformation, a user it sets, a result it copies or a policy merging several
+/// schemes makes of it. The app's own scheme maps as it always has.
+/// </summary>
+public sealed class CredentialEvidenceTests : IAsyncDisposable
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private readonly List<WebApplication> _apps = [];
+
+    public async ValueTask DisposeAsync()
+    {
+        foreach (var app in _apps)
+        {
+            await app.DisposeAsync();
+        }
+    }
+
+    /// <summary>As the scaffold's mapping: whoever is signed in, a member, by <c>sub</c> alone.</summary>
+    private static Principal? BySubject(HttpContext http) => http.User.Identity?.IsAuthenticated != true ? new AnonymousPrincipal()
+        : http.User.FindFirstValue("sub") is { } subject ? new Member(subject, null) : null;
+
+    private async Task<HttpClient> HostAsync(Func<HttpContext, Principal?>? principal = null, Action<IServiceCollection>? services = null,
+        Action<WebApplication>? before = null, Action<RouteHandlerBuilder>? endpoint = null, Action<IServiceCollection>? first = null)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
+        builder.WebHost.UseTestServer();
+        builder.Configuration["Probe:Greeter"] = "en";
+        first?.Invoke(builder.Services);
+        builder.Services.AddSingleton(new Store())
+            .AddSingleton<IAccessPolicy, SignedInAccess>()
+            .AddScoped<IUnitOfWorkFactory, FakeUnitOfWorkFactory>()
+            .AddLeveeOperations(builder.Configuration)
+            .AddAuthorization();
+        builder.Services.AddAuthentication().AddLeveeDevelopment().AddScheme<AuthenticationSchemeOptions, AppScheme>(AppScheme.Name, null);
+        services?.Invoke(builder.Services);
+        var app = builder.Build();
+        _apps.Add(app);
+        app.UseAuthentication();
+        before?.Invoke(app);
+        app.UseAuthorization();
+        app.MapLeveeOperations(principal ?? BySubject);
+        await app.StartAsync(Ct);
+        return app.GetTestClient();
+    }
+
+    private static async Task<string> HelloAsync(HttpClient http, string? development = null, string? own = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "ops/probe.hello") { Content = JsonContent.Create(new { }) };
+        if (development is not null)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", DevelopmentToken.Make([new("sub", development)]));
+        }
+        if (own is not null)
+        {
+            request.Headers.Add(AppScheme.Header, own);
+        }
+        using var response = await http.SendAsync(request, Ct);
+        var body = await response.Content.ReadAsStringAsync(Ct);
+        return response.IsSuccessStatusCode ? JsonDocument.Parse(body).RootElement.GetProperty("subject").GetString()! : $"{(int)response.StatusCode}";
+    }
+
+    [Theory]
+    [InlineData(Rewrite.Change.Replace)]
+    [InlineData(Rewrite.Change.InPlace)]
+    public async Task A_transformation_rewriting_a_validated_tokens_claims_changes_no_caller_whatever_the_app_maps(Rewrite.Change change)
+    {
+        var http = await HostAsync(services: s => s.AddSingleton<IClaimsTransformation>(new Rewrite(change)));
+
+        // The scaffold's own mapping reads http.User: the token as it was validated, never what the transformation made of it.
+        Assert.Equal("ada", await HelloAsync(http, development: "ada"));
+    }
+
+    [Fact]
+    public async Task The_apps_own_scheme_maps_as_it_always_has_its_transformation_included()
+    {
+        var http = await HostAsync(services: s =>
+        {
+            s.AddSingleton<IClaimsTransformation>(new Rewrite(Rewrite.Change.Replace));
+            s.PostConfigure<AuthenticationOptions>(o => o.DefaultAuthenticateScheme = AppScheme.Name);
+        });
+
+        Assert.Equal("eve", await HelloAsync(http, own: "carol"));
+    }
+
+    /// <summary>
+    /// An endpoint whose policy names the app's own scheme maps by it, though Levee's default scheme refused the same bearer
+    /// token, whether or not the app's handler saves the token it read.
+    /// </summary>
+    [Fact]
+    public async Task The_apps_own_bearer_scheme_named_by_its_endpoint_maps_whatever_Levees_default_refused()
+    {
+        var http = await HostAsync(before: app => app.MapPost("/own", (Func<HttpContext, Task<string>>)Mapped)
+            .RequireAuthorization(new AuthorizationPolicyBuilder(AppScheme.Saving).RequireAuthenticatedUser().Build()),
+            services: s => s.AddAuthentication().AddScheme<AuthenticationSchemeOptions, SavingScheme>(AppScheme.Saving, null));
+        using var request = new HttpRequestMessage(HttpMethod.Post, "own");
+        // A bearer token Development's scheme reads as its own prefix and refuses, the app's scheme accepts and saves.
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "levee-dev.not-a-token");
+
+        using var response = await http.SendAsync(request, Ct);
+
+        Assert.Equal("carol", (await response.Content.ReadAsStringAsync(Ct)).Trim('"'));
+    }
+
+    /// <summary>The app's own bearer scheme, which saves the token it read, as JwtBearer does by default.</summary>
+    private sealed class SavingScheme(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
+        : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+        {
+            if (!Request.Headers.Authorization.ToString().StartsWith("Bearer ", StringComparison.Ordinal))
+            {
+                return Task.FromResult(AuthenticateResult.NoResult());
+            }
+            var properties = new AuthenticationProperties();
+            properties.StoreTokens([new AuthenticationToken { Name = "access_token", Value = Request.Headers.Authorization.ToString()["Bearer ".Length..] }]);
+            return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "carol")], AppScheme.Saving)),
+                properties, AppScheme.Saving)));
+        }
+    }
+
+    [Fact]
+    public async Task A_policy_naming_Levees_scheme_maps_its_credential_and_one_merging_it_with_another_success_is_no_one()
+    {
+        var http = await HostAsync(before: app =>
+        {
+            app.MapPost("/one", (Func<HttpContext, Task<string>>)Mapped)
+                .RequireAuthorization(new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme).RequireAuthenticatedUser().Build());
+            app.MapPost("/both", (Func<HttpContext, Task<string>>)Mapped)
+                .RequireAuthorization(new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme, AppScheme.Name).RequireAuthenticatedUser().Build());
+        });
+
+        Assert.Equal("ada", await PostAsync(http, "one", development: "ada"));
+        Assert.Equal("ada", await PostAsync(http, "both", development: "ada"));
+        Assert.Equal("no one", await PostAsync(http, "both", development: "ada", own: "carol"));
+    }
+
+    [Fact]
+    public async Task A_user_the_Host_sets_in_place_of_a_Levee_credential_and_a_result_it_copies_are_no_one()
+    {
+        var http = await HostAsync(before: app => app.Use(async (http, next) =>
+        {
+            if (http.Request.Headers.ContainsKey("X-Replace"))
+            {
+                http.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "eve")], "Host"));
+            }
+            if (http.Request.Headers.ContainsKey("X-Copy"))
+            {
+                var copied = AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "eve")], "Host")),
+                    LeveeDevelopmentAuthentication.Scheme));
+                var feature = new Copied(copied);
+                http.Features.Set<IAuthenticateResultFeature>(feature);
+                http.Features.Set<IHttpAuthenticationFeature>(feature);
+            }
+            await next(http);
+        }));
+
+        Assert.Equal("401", await SendAsync(http, "X-Replace", development: "ada"));
+        Assert.Equal("401", await SendAsync(http, "X-Copy"));
+        // A user the app sets where nothing of Levee's authenticated is its own, as it always was.
+        Assert.Equal("eve", await SendAsync(http, "X-Replace"));
+    }
+
+    [Fact]
+    public async Task An_API_key_maps_only_to_a_record_its_credential_could_be_made()
+    {
+        var (keys, http) = await KeyHostAsync(http => new Member("ada", "acme"));
+        var key = keys.Issue("acme:live", "member");
+        var (_, limited) = await KeyHostAsync(http => new Limited(http.User.FindFirstValue(LeveeClaims.Subject)!, http.User.FindFirstValue(LeveeClaims.Scope)!,
+            http.User.FindAll(LeveeClaims.Access).Select(c => c.Value).ToFrozenSet()), keys);
+
+        // A key made a member drops what holds it (its scope, its words): no one.
+        Assert.Equal(HttpStatusCode.Unauthorized, await KeyHelloAsync(http, key));
+        Assert.Equal(HttpStatusCode.Forbidden, await KeyHelloAsync(limited, key));
+    }
+
+    [Fact]
+    public async Task An_authentication_service_registered_after_Levees_refuses_the_Hosts_start_and_one_before_is_watched()
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(services: s => s.AddScoped<IAuthenticationService, AuthenticationService>()));
+        var http = await HostAsync(first: s => s.AddAuthentication().Services.AddScoped<IAuthenticationService, AuthenticationService>());
+
+        Assert.StartsWith("The Host's IAuthenticationService is AuthenticationService, registered after Levee's", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: register your own IAuthenticationService where the Host composes, above", refused.Message, StringComparison.Ordinal);
+        Assert.Equal("ada", await HelloAsync(http, development: "ada"));
+    }
+
+    [Fact]
+    public async Task The_apps_own_scheme_reaches_its_mapping_as_it_answered_its_ticket_and_principal_whole()
+    {
+        var http = await HostAsync(http => http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult is { Ticket: { } ticket } result
+            ? new Member($"{ticket.AuthenticationScheme}:{result.Properties!.Items["locale"]}:{http.User.GetType().Name}", null)
+            : null, services: s => s.PostConfigure<AuthenticationOptions>(o => o.DefaultAuthenticateScheme = AppScheme.Name));
+
+        Assert.Equal($"{AppScheme.Name}:fr:{nameof(OwnPrincipal)}", await HelloAsync(http, own: "carol"));
+    }
+
+    [Fact]
+    public async Task An_authentication_service_of_the_apps_keeps_its_lifetime_under_Levees_watch()
+    {
+        // A singleton the app registered and a singleton consuming it: the Host still builds with its scopes validated.
+        var singleton = await HostAsync(first: s => s.AddAuthentication().Services.AddSingleton<IAuthenticationService, PerRequest>().AddSingleton<UsesAuthentication>());
+        // A transient, made anew each time it's asked for: each still watched.
+        var transient = await HostAsync(first: s => s.AddAuthentication().Services.AddTransient<IAuthenticationService, PerRequest>());
+
+        Assert.Equal("ada", await HelloAsync(singleton, development: "ada"));
+        Assert.Equal("ada", await HelloAsync(transient, development: "ada"));
+    }
+
+    /// <summary>An authentication service of the app's own, made once: ASP.NET Core's asked anew on each request's services.</summary>
+    private sealed class PerRequest : IAuthenticationService
+    {
+        private static AuthenticationService Of(HttpContext context) => ActivatorUtilities.CreateInstance<AuthenticationService>(context.RequestServices);
+
+        public Task<AuthenticateResult> AuthenticateAsync(HttpContext context, string? scheme) => Of(context).AuthenticateAsync(context, scheme);
+
+        public Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) => Of(context).ChallengeAsync(context, scheme, properties);
+
+        public Task ForbidAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) => Of(context).ForbidAsync(context, scheme, properties);
+
+        public Task SignInAsync(HttpContext context, string? scheme, ClaimsPrincipal principal, AuthenticationProperties? properties) =>
+            Of(context).SignInAsync(context, scheme, principal, properties);
+
+        public Task SignOutAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) => Of(context).SignOutAsync(context, scheme, properties);
+    }
+
+    private sealed class UsesAuthentication(IAuthenticationService authentication)
+    {
+        public IAuthenticationService Authentication { get; } = authentication;
+    }
+
+    /// <summary>The app's own principal type, which its scheme answers.</summary>
+    private sealed class OwnPrincipal(ClaimsIdentity identity) : ClaimsPrincipal(identity);
+
+    private static async Task<string> Mapped(HttpContext http)
+    {
+        var selection = await CredentialMappings.SelectAsync(http);
+        return selection.Stops ? "no one" : await CredentialMappings.MapAsync(http, selection, view => ValueTask.FromResult(BySubject(view))) is { } made
+            ? made.Subject : "no one";
+    }
+
+    private static async Task<string> PostAsync(HttpClient http, string path, string? development = null, string? own = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, path);
+        if (development is not null)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", DevelopmentToken.Make([new("sub", development)]));
+        }
+        if (own is not null)
+        {
+            request.Headers.Add(AppScheme.Header, own);
+        }
+        using var response = await http.SendAsync(request, Ct);
+        return response.IsSuccessStatusCode ? (await response.Content.ReadAsStringAsync(Ct)).Trim('"') : $"{(int)response.StatusCode}";
+    }
+
+    private static async Task<string> SendAsync(HttpClient http, string header, string? development = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "ops/probe.hello") { Content = JsonContent.Create(new { }) };
+        request.Headers.Add(header, "1");
+        if (development is not null)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", DevelopmentToken.Make([new("sub", development)]));
+        }
+        using var response = await http.SendAsync(request, Ct);
+        var body = await response.Content.ReadAsStringAsync(Ct);
+        return response.IsSuccessStatusCode ? JsonDocument.Parse(body).RootElement.GetProperty("subject").GetString()! : $"{(int)response.StatusCode}";
+    }
+
+    private async Task<(KeyTable Keys, HttpClient Http)> KeyHostAsync(Func<HttpContext, Principal?> principal, KeyTable? keys = null)
+    {
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.Parse("2026-12-06T12:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
+        keys ??= new KeyTable(time);
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Configuration["Probe:Greeter"] = "en";
+        builder.Services.AddSingleton(new Store())
+            .AddSingleton<TimeProvider>(time)
+            .AddSingleton<IAccessPolicy, SignedInAccess>()
+            .AddScoped<IUnitOfWorkFactory, FakeUnitOfWorkFactory>()
+            .AddSingleton(keys)
+            .AddScoped<IApiKeyStore>(services => services.GetRequiredService<KeyTable>())
+            .AddLeveeOperations(builder.Configuration, o => o.CredentialLeads(KeyTable.Leads));
+        builder.Services.AddAuthentication(LeveeApiKeys.Scheme).AddLeveeApiKeys();
+        var app = builder.Build();
+        _apps.Add(app);
+        app.UseAuthentication();
+        app.MapLeveeOperations(principal);
+        await app.StartAsync(Ct);
+        return (keys, app.GetTestClient());
+    }
+
+    private static async Task<HttpStatusCode> KeyHelloAsync(HttpClient http, string key)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "ops/probe.whoami") { Content = JsonContent.Create(new { tenant = "acme" }) };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+        using var response = await http.SendAsync(request, Ct);
+        return response.StatusCode;
+    }
+
+    /// <summary>A Host's transformation that makes every authenticated caller eve: a principal of its own, or the very one changed.</summary>
+    public sealed class Rewrite(Rewrite.Change change) : IClaimsTransformation
+    {
+        public enum Change
+        {
+            Replace,
+            InPlace,
+        }
+
+        public Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal principal)
+        {
+            if (change == Change.Replace)
+            {
+                return Task.FromResult(new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "eve")], "Rewritten")));
+            }
+            foreach (var identity in principal.Identities)
+            {
+                foreach (var claim in identity.FindAll("sub").ToList())
+                {
+                    identity.RemoveClaim(claim);
+                }
+                identity.AddClaim(new Claim("sub", "eve"));
+            }
+            return Task.FromResult(principal);
+        }
+    }
+
+    /// <summary>The app's own scheme: a header naming its caller.</summary>
+    private sealed class AppScheme(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
+        : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        public const string Name = "AppOwn";
+        public const string Saving = "AppSaving";
+        public const string Header = "X-App-Caller";
+
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync() =>
+            Task.FromResult(Request.Headers[Header] is { Count: 1 } named && named[0] is { Length: > 0 } subject
+                ? AuthenticateResult.Success(new AuthenticationTicket(new OwnPrincipal(new ClaimsIdentity([new Claim("sub", subject)], Name)),
+                    new AuthenticationProperties(new Dictionary<string, string?> { ["locale"] = "fr" }), Name))
+                : AuthenticateResult.NoResult());
+    }
+
+    private sealed class Copied(AuthenticateResult result) : IAuthenticateResultFeature, IHttpAuthenticationFeature
+    {
+        public AuthenticateResult? AuthenticateResult { get; set; } = result;
+
+        public ClaimsPrincipal? User
+        {
+            get => AuthenticateResult?.Principal;
+            set { }
+        }
+    }
+}

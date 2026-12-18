@@ -34,7 +34,7 @@ internal sealed class LoginsModel(SignInManager<IdentityUser> signIn, UserManage
         {
             return Challenge();
         }
-        if (!accounts.Fresh(await HttpContext.AuthenticateAsync(IdentityConstants.ApplicationScheme)))
+        if (await PresentedCookie.ReadAsync(HttpContext) is not { } cookie || !accounts.Fresh(cookie.Properties))
         {
             return await ShowAsync("Sign in again first: a login is added only just after you've proved it's you.");
         }
@@ -53,9 +53,9 @@ internal sealed class LoginsModel(SignInManager<IdentityUser> signIn, UserManage
         {
             return Challenge();
         }
-        var info = await signIn.GetExternalLoginInfoAsync(user.Id);
+        var info = await ExternalTickets.InfoAsync(HttpContext, signIn, user.Id);
         await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
-        if (info is null || !accounts.Fresh(await HttpContext.AuthenticateAsync(IdentityConstants.ApplicationScheme)))
+        if (info is null || await PresentedCookie.ReadAsync(HttpContext) is not { } cookie || !accounts.Fresh(cookie.Properties))
         {
             return await ShowAsync("That login wasn't added. Sign in again, then add it.");
         }

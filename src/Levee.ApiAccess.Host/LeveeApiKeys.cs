@@ -42,7 +42,10 @@ public static class LeveeApiKeys
             services.GetService<TimeProvider>() ?? TimeProvider.System, services.GetRequiredService<ILogger<ApiKeyResolver>>()));
         builder.Services.AddHttpContextAccessor();
         builder.Services.TryAddScoped<IRequestCredential, HttpRequestCredential>();
-        return builder.AddScheme<AuthenticationSchemeOptions, ApiKeyHandler>(Scheme, null, _ => { });
+        builder.AddScheme<AuthenticationSchemeOptions, ApiKeyHandler>(Scheme, null, _ => { });
+        LeveeEvidence.Produce(builder.Services, Scheme, EvidenceKind.Credential);
+        LeveeEvidence.Observe(builder.Services);
+        return builder;
     }
 }
 
@@ -105,8 +108,6 @@ internal sealed class ApiKeyHandler(IOptionsMonitor<AuthenticationSchemeOptions>
         {
             return AuthenticateResult.Fail("The API key isn't one this platform accepts.");
         }
-        // A stream rechecks the key it opened with, so one revoked or expired since ends it.
-        Context.Features.Set<IRecheckedCredential>(new RecheckedKey(resolver, lead, prefix, secret));
         var identity = new ClaimsIdentity(Scheme.Name, LeveeClaims.Subject, null);
         identity.AddClaim(new Claim(LeveeClaims.Subject, prefix));
         identity.AddClaim(new Claim(LeveeClaims.Caller, LeveeClaims.Of(Caller.Client)));
@@ -119,7 +120,11 @@ internal sealed class ApiKeyHandler(IOptionsMonitor<AuthenticationSchemeOptions>
         {
             identity.AddClaim(new Claim(LeveeClaims.Access, word));
         }
-        return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name));
+        var properties = new AuthenticationProperties();
+        // A stream rechecks the key it opened with, so one revoked or expired since ends it.
+        properties.Parameters[LeveeEvidence.Validated] = new ValidatedCredential(Scheme.Name, Caller.Client, prefix, null, null,
+            System.Collections.Frozen.FrozenSet.ToFrozenSet(key.Access, StringComparer.Ordinal), new RecheckedKey(resolver, lead, prefix, secret));
+        return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), properties, Scheme.Name));
     }
 
     private sealed class RecheckedKey(ApiKeyResolver resolver, string lead, string prefix, string secret) : IRecheckedCredential

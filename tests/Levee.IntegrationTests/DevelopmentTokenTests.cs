@@ -51,7 +51,8 @@ public sealed class DevelopmentTokenTests
         await using var host = builder.Build();
         host.UseAuthentication();
         host.MapGet("/who", async (HttpContext http) =>
-            await (await CredentialMappings.DefaultAsync(http)).RunAsync(() => ValueTask.FromResult(LeveeSignIn.Principal(http.User))) is { } principal
+            await CredentialMappings.SelectAsync(http) is { Stops: false } selection
+            && await CredentialMappings.MapAsync(http, selection, view => ValueTask.FromResult(LeveeSignIn.Principal(view.User))) is { } principal
                 ? $"{principal.GetType().Name}:{principal.Subject}" : "no one");
         await host.StartAsync(ct);
         using var http = host.GetTestClient();
