@@ -273,20 +273,29 @@ internal sealed class ObservedEvaluator(IPolicyEvaluator inner) : IPolicyEvaluat
     /// <summary>
     /// Whether <paramref name="policy"/> authenticates as the endpoint's own does, as authorization combines it from the endpoint's
     /// metadata (its fallback where it names none; one of requirements alone naming no scheme): an evaluation of another
-    /// policy, the Host's for its own ends, is never the endpoint's.
+    /// policy, the Host's for its own ends, is never the endpoint's. Unknown (null) where the endpoint's policy can't be read
+    /// again as authorization read it: none now, or a provider that no longer answers a name it named.
     /// </summary>
-    private static async Task<bool> OfEndpointPolicyAsync(AuthorizationPolicy policy, HttpContext context)
+    private static async Task<bool?> OfEndpointPolicyAsync(AuthorizationPolicy policy, HttpContext context)
     {
         if (context.RequestServices.GetService<IAuthorizationPolicyProvider>() is not { } provider)
         {
-            return false;
+            return null;
         }
         var endpoint = context.GetEndpoint();
-        var own = await AuthorizationPolicy.CombineAsync(provider, endpoint?.Metadata.GetOrderedMetadata<IAuthorizeData>() ?? [],
-            endpoint?.Metadata.GetOrderedMetadata<AuthorizationPolicy>() ?? []);
+        AuthorizationPolicy? own;
+        try
+        {
+            own = await AuthorizationPolicy.CombineAsync(provider, endpoint?.Metadata.GetOrderedMetadata<IAuthorizeData>() ?? [],
+                endpoint?.Metadata.GetOrderedMetadata<AuthorizationPolicy>() ?? []);
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
         IReadOnlyList<string>? schemes = own?.AuthenticationSchemes
             ?? (endpoint?.Metadata.GetOrderedMetadata<IAuthorizationRequirementData>() is { Count: > 0 } ? [] : null);
-        return schemes is not null && schemes.ToHashSet(StringComparer.Ordinal).SetEquals(policy.AuthenticationSchemes);
+        return schemes?.ToHashSet(StringComparer.Ordinal).SetEquals(policy.AuthenticationSchemes);
     }
 
     /// <summary>

@@ -1181,6 +1181,115 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
             before: app => app.MapPost("/fallback", (Func<HttpContext, Task<string>>)Mapped));
 
         Assert.Equal("no one", await PostAsync(http, "fallback", development: "ada", own: "carol"));
+        Assert.Equal("ada", await PostAsync(http, "fallback", development: "ada"));
+    }
+
+    /// <summary>
+    /// A provider answering the endpoint's policy once per request, none when asked again (its fallback, or a named policy it
+    /// no longer has): the evaluation whose result the request holds is the endpoint's, its one credential mapped.
+    /// </summary>
+    [Fact]
+    public async Task A_policy_its_provider_answers_once_maps_the_credential_its_evaluation_authenticated()
+    {
+        var http = await HostAsync(services: s => s.PostConfigure<AuthenticationOptions>(o => o.DefaultAuthenticateScheme = AppScheme.Name)
+            .AddHttpContextAccessor().AddSingleton<IAuthorizationPolicyProvider, AnsweredOnce>(), before: app =>
+        {
+            app.MapPost("/fallback", (Func<HttpContext, Task<string>>)Mapped);
+            app.MapPost("/named", (Func<HttpContext, Task<string>>)Mapped).RequireAuthorization(AnsweredOnce.Named);
+        });
+
+        Assert.Equal("ada", await PostAsync(http, "fallback", development: "ada"));
+        Assert.Equal("ada", await PostAsync(http, "named", development: "ada"));
+    }
+
+    /// <summary>A policy provider that answers its fallback and its one named policy, each Development's, once per request.</summary>
+    private sealed class AnsweredOnce(IOptions<AuthorizationOptions> options, IHttpContextAccessor accessor) : IAuthorizationPolicyProvider
+    {
+        public const string Named = "once";
+
+        private readonly DefaultAuthorizationPolicyProvider _inner = new(options);
+
+        public bool AllowsCachingPolicies => false;
+
+        public Task<AuthorizationPolicy> GetDefaultPolicyAsync() => _inner.GetDefaultPolicyAsync();
+
+        public Task<AuthorizationPolicy?> GetPolicyAsync(string policyName) => policyName == Named ? Once("named") : _inner.GetPolicyAsync(policyName);
+
+        public Task<AuthorizationPolicy?> GetFallbackPolicyAsync() => Once("fallback");
+
+        private Task<AuthorizationPolicy?> Once(string which)
+        {
+            if (accessor.HttpContext is not { } http || !http.Items.TryAdd(typeof(AnsweredOnce).FullName + which, true))
+            {
+                return Task.FromResult<AuthorizationPolicy?>(null);
+            }
+            return Task.FromResult<AuthorizationPolicy?>(new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme).RequireAuthenticatedUser().Build());
+        }
+    }
+
+    /// <summary>
+    /// A run an error handler makes for a page of its own maps the app's principal its default answered, though an earlier run's
+    /// policy refused a Levee credential beside it: that refusal contributed nothing to the principal ASP.NET Core reused.
+    /// </summary>
+    [Fact]
+    public async Task A_run_again_maps_the_apps_principal_an_earlier_runs_refusal_contributed_nothing_to()
+    {
+        static async Task<string> Item(HttpContext http, string id)
+        {
+            var mapped = await Mapped(http);
+            return id == "boom" ? throw new InvalidOperationException(mapped) : mapped;
+        }
+        var host = new HostBuilder().UseEnvironment("Development").ConfigureWebHost(web => web.UseTestServer().ConfigureServices(s =>
+        {
+            s.AddRouting().AddAuthorization().AddAuthentication().AddLeveeDevelopment().AddScheme<AuthenticationSchemeOptions, AppScheme>(AppScheme.Name, null);
+            s.PostConfigure<AuthenticationOptions>(o => o.DefaultAuthenticateScheme = AppScheme.Name);
+            s.AddHttpContextAccessor().AddSingleton<IAuthorizationPolicyProvider, BothFirstRunOnly>();
+        }).Configure(app =>
+        {
+            app.UseExceptionHandler("/item/again");
+            app.UseRouting();
+            app.UseAuthentication();
+            // The error page's run signs in by the app's scheme itself: its handler's answer, the principal the first run reused.
+            app.Use(async (http, next) =>
+            {
+                if (http.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>() is not null
+                    && (await http.AuthenticateAsync(AppScheme.Name)).Principal is { } own)
+                {
+                    http.User = own;
+                }
+                await next(http);
+            });
+            app.UseAuthorization();
+            app.UseEndpoints(e => e.MapPost("/item/{id}", Item));
+        })).Build();
+        _hosts.Add(host);
+        await host.StartAsync(Ct);
+        var http = host.GetTestClient();
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, "item/boom");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "levee-dev.not-a-token");
+        request.Headers.Add(AppScheme.Header, "carol");
+
+        // The error handler's run answers 500 with its page: the page is the caller it mapped.
+        using var response = await http.SendAsync(request, Ct);
+
+        Assert.Equal("carol", (await response.Content.ReadAsStringAsync(Ct)).Trim('"'));
+    }
+
+    /// <summary>A policy provider whose fallback merges Development's and the app's schemes on a request's first run alone.</summary>
+    private sealed class BothFirstRunOnly(IOptions<AuthorizationOptions> options, IHttpContextAccessor accessor) : IAuthorizationPolicyProvider
+    {
+        private readonly DefaultAuthorizationPolicyProvider _inner = new(options);
+
+        public bool AllowsCachingPolicies => false;
+
+        public Task<AuthorizationPolicy> GetDefaultPolicyAsync() => _inner.GetDefaultPolicyAsync();
+
+        public Task<AuthorizationPolicy?> GetPolicyAsync(string policyName) => _inner.GetPolicyAsync(policyName);
+
+        public Task<AuthorizationPolicy?> GetFallbackPolicyAsync() => Task.FromResult(
+            accessor.HttpContext?.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>() is null
+                ? new AuthorizationPolicyBuilder(LeveeDevelopmentAuthentication.Scheme, AppScheme.Name).RequireAssertion(_ => true).Build() : null);
     }
 
     /// <summary>A policy provider whose fallback merges Development's and the app's schemes until the request's user is signed in, asked anew each time.</summary>

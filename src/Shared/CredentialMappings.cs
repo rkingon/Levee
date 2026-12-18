@@ -18,7 +18,7 @@ internal static class CredentialMappings
     public static bool Observed(HttpContext http) => http.RequestServices.GetService<EvidenceRegistration>() is not null;
 
     /// <summary>The selection of the endpoint the request is running now, made once and kept for every reader of it.</summary>
-    public static async Task<EvidenceSelection> SelectAsync(HttpContext http)
+    public static Task<EvidenceSelection> SelectAsync(HttpContext http)
     {
         var evidence = LeveeEvidence.Of(http);
         var endpoint = http.GetEndpoint();
@@ -27,8 +27,8 @@ internal static class CredentialMappings
         var feature = http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult;
         var result = feature is not null && ReferenceEquals(feature.Principal, http.User) ? feature : null;
         // The user, and the run's latest evaluation, too: one set or made after a selection is another selection's.
-        return evidence.Select(new EvidenceInvocation(endpoint, evaluation, result, LeveeEvidence.Execution(http), feature, http.User, evaluations.LastOrDefault()),
-            () => new Selecting(http, evidence).Make(evaluation, result));
+        return Task.FromResult(evidence.Select(new EvidenceInvocation(endpoint, evaluation, result, LeveeEvidence.Execution(http), feature, http.User,
+            evaluations.LastOrDefault()), () => new Selecting(http, evidence).Make(evaluation, result)));
     }
 
     /// <summary>
@@ -63,13 +63,20 @@ internal static class CredentialMappings
     /// <summary>
     /// The evaluation of the endpoint's own policy, as it was when it ran: of this run's evaluations of that policy, the one
     /// whose result the request holds, else the one authorization decided on, else the last. An evaluation the Host makes of
-    /// another policy for its own ends, before or after, is never it; none where the endpoint has no policy.
+    /// another policy for its own ends, before or after, is never it; none where the endpoint has no policy. Where no
+    /// evaluation could tell (a provider answering otherwise as it's asked again), the one whose result the request holds,
+    /// else the one authorization decided on.
     /// </summary>
     private static EvidenceEvaluation? Own(HttpContext http, List<EvidenceEvaluation> evaluations)
     {
-        var own = evaluations.Where(e => e.OfEndpointPolicy).ToList();
         var published = http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult;
-        return own.LastOrDefault(e => published is not null && ReferenceEquals(e.Returned, published)) ?? own.LastOrDefault(e => e.Authorized) ?? own.LastOrDefault();
+        var own = evaluations.Where(e => e.OfEndpointPolicy == true).ToList();
+        if (own.Count > 0)
+        {
+            return own.LastOrDefault(e => published is not null && ReferenceEquals(e.Returned, published)) ?? own.LastOrDefault(e => e.Authorized) ?? own.LastOrDefault();
+        }
+        var unknown = evaluations.Where(e => e.OfEndpointPolicy is null).ToList();
+        return unknown.LastOrDefault(e => published is not null && ReferenceEquals(e.Returned, published)) ?? unknown.LastOrDefault(e => e.Authorized);
     }
 
     /// <summary>Every evaluation of the endpoint the request is running now, in the run of its pipeline it's in.</summary>
@@ -261,9 +268,10 @@ internal static class CredentialMappings
         private bool AnsweredByLevee(ClaimsPrincipal? principal) =>
             principal is not null && (evidence.Attempts().SelectMany(a => a.Within())
                 .Any(a => a.Answer is AuthenticateResult { Principal: { } answered } && ReferenceEquals(answered, principal) && Provenance(a).Kind is not (Kind.App or Kind.None or Kind.AppRefused))
-                // Or one an evaluation made of answers one of Levee's was among (a policy's merge).
-                || evidence.Evaluations().Any(e => e.Returned is AuthenticateResult { Principal: { } merged } && ReferenceEquals(merged, principal)
-                    && e.Participants().Any(p => Provenance(p).Kind is not (Kind.App or Kind.None or Kind.AppRefused))));
+                // Or one an evaluation of this run made of answers a success of Levee's was among (a policy's merge); a refusal
+                // beside the app's success contributes nothing to the principal it reuses.
+                || Run(http, evidence).Any(e => e.Returned is AuthenticateResult { Principal: { } merged } && ReferenceEquals(merged, principal)
+                    && e.Participants().Any(p => Provenance(p).Kind is Kind.Levee or Kind.Unprovable or Kind.Lost)));
 
         private EvidenceSelection Decide(IReadOnlyList<EvidenceAttempt> participants, AuthenticateResult? merged, bool named)
         {

@@ -39,7 +39,8 @@ bump: patch
   before the route runs included: one rendered before the same person signed in again is refused as expired.
 
 ## Docs
-- **An authentication service the Host registers before Levee's is assumed, not defended**
-  ([the decision](docs/decisions/the-hosts-authentication-pipeline-is-trusted.md)): the app's own code, it can choose among
-  the genuine credentials Levee's schemes validated for a request but never make one, so forged claims never reach a
-  mapping; it isn't refused at start, where legitimate decorators are registered.
+- **The Host's own authentication code is assumed, not defended**
+  ([the decision](docs/decisions/the-hosts-authentication-pipeline-is-trusted.md)): an authentication service it registers
+  before Levee's, and the authentications and policy evaluations its own code makes with the user or result it then sets,
+  can choose among the genuine credentials Levee's schemes validated for a request but never make one, so forged claims
+  never reach a mapping; neither is refused at start, where legitimate decorators and middleware are.

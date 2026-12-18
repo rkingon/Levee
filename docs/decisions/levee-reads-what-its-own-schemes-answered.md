@@ -27,8 +27,9 @@ What that means for a Host's own pipeline, which stays the app's code:
   selects — is no one, answered 401, never the anonymous caller or the claims it carries. A Levee credential refused anywhere in
   the endpoint's authentication refuses, beside any success.
 - **An authentication service or policy evaluator of the Host's own** is watched where it's registered before Levee's
-  (an authentication service there is the app's own code, assumed: it can choose among the genuine credentials Levee's
-  schemes validated for the request, never make one); one registered after refuses the Host's start, since what decided a request's credential would then be unseen. Where
+  (an authentication service there, like the authentications and policy evaluations the Host's own code makes, is the
+  app's code, assumed: it can choose among the genuine credentials Levee's schemes validated for the request, never make
+  one); one registered after refuses the Host's start, since what decided a request's credential would then be unseen. Where
   Levee.Identity is composed, so does an antiforgery data provider, which would replace the binding of its forms.
 - **The provider's pages** act for the cookie the browser presented, its ticket copied as its handler read it, whatever a
   validation event of the Host's makes of it, and their forms (a consent's answer too, and a Host's consent read by

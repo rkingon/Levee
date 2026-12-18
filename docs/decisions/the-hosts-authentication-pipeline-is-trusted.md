@@ -37,11 +37,15 @@ the results it copies, builds or puts in the request's place are still the app's
 
 **Assumed**, and the app's to hold:
 
-- **An authentication service the Host registers before Levee's** is the app's own code: Levee wraps it but can't see
-  inside it. It can choose among the genuine credentials Levee's schemes validated for the request (answer a call for one
-  of Levee's schemes with another's), but never make one: the caller is always a credential one of Levee's schemes
-  validated, held to its subject and limits, forged claims never reach a mapping, and another request's credential is
-  still no one. It isn't refused at start, since that is where a legitimate decorator is registered.
+- **The Host's own authentication code:** an authentication service it registers before Levee's, and the
+  authentications and policy evaluations its own code makes (`AuthenticateAsync`, `IPolicyEvaluator`, an authorization
+  result handler) with the user or result it then sets, swaps or merges, are the app's code inside the pipeline. Levee
+  observes them but can't tell what they meant. They can choose among the genuine credentials Levee's schemes validated
+  for the request (answer a call for one of Levee's schemes with another's, decide which evaluation's answer the request
+  holds), but never make one: the caller is always a credential one of Levee's schemes validated, held to its subject and
+  limits; forged claims never reach a mapping; a Levee refusal in any evaluation of the endpoint's run still refuses; and
+  another request's credential is still no one. Neither is refused at start, since that is where legitimate decorators
+  and middleware are.
 - **A scheme of the app's own** is the app's authentication: its answers map as their claims, never as staff, and what
   a hand-written mapping makes of them is the app's.
 - **The cookie's own configuration:** its data protection keys, data format and session store; what they read back is
@@ -63,6 +67,6 @@ the results it copies, builds or puts in the request's place are still the app's
 **Why:** 0.18.0 trusted the pipeline because Levee's reads came after it; five reviews each found a decision reading a
 principal that pipeline had passed through, or pairing facts from two reads. Reading every decision from what Levee's
 own scheme answered for that request ends that, and what stays assumed is what Levee doesn't produce: the app's own
-schemes, the choice its own authentication service makes among genuine credentials, the cookie's configuration,
+schemes, the choice its own authentication code makes among genuine credentials, the cookie's configuration,
 Identity's ceremony state and the web's own sessions
 ([What Levee defends against](../security.md#what-levee-defends-against)).
