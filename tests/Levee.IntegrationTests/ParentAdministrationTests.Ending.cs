@@ -337,6 +337,30 @@ public sealed partial class ParentAdministrationTests
     }
 
     /// <summary>
+    /// The ending reads, after each lock, what committed while it waited: in a transaction holding one snapshot it would read
+    /// none of it, so it's refused there, nothing ended; and an invitation that expired as the ending's write went on stays expired.
+    /// </summary>
+    [Fact]
+    public async Task An_ending_is_refused_outside_read_committed_and_leaves_an_invitation_expired_as_it_ran()
+    {
+        var db = await HeldAsync();
+        await using (var held = await BeginAsync(db, "set transaction isolation level repeatable read"))
+        {
+            await held.RunAsync(AsPlatform);
+            Assert.Equal("25001", (await Assert.ThrowsAsync<PostgresException>(() => held.RunAsync(Ending))).SqlState);
+        }
+        await OwnerAsync(db.Owner, $"update levee_parent_invitation set expires_at = now() + interval '1 second' where parent = '{Acme}' and address = 'cy@example.test'");
+        await using var ending = await BeginAsync(db, AsPlatform);
+        await Task.Delay(TimeSpan.FromSeconds(1.5), Ct);
+
+        Assert.Equal("members=2 clients=1 invitations=0 rows=1", await EndedStateAsync(db, Acme));
+        Assert.Equal("ended", await ending.RunAsync(Ending));
+        await ending.CommitAsync();
+        Assert.Equal("cy@example.test:pending,old@example.test:pending", await OwnerScalarAsync(db,
+            $"select string_agg(address || ':' || state, ',' order by address) from levee_parent_invitation where parent = '{Acme}'"));
+    }
+
+    /// <summary>
     /// A project moved under the organization as it's ended, its only owner the organization's: the ending waits for the move
     /// and refuses, the project keeping its owner.
     /// </summary>
