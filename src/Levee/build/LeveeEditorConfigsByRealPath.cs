@@ -103,11 +103,16 @@ public sealed class LeveeEditorConfigsByRealPath : Task
     private static string[] Parts(string path) =>
         path.Substring((Path.GetPathRoot(path) ?? "").Length).Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }, StringSplitOptions.RemoveEmptyEntries);
 
-    // As the compiler reads a config: global where its top, before any section, sets is_global at all (= or :).
+    // As the compiler reads a config: global where it's named .globalconfig, or its top, before any section, sets is_global at
+    // all (= or :).
     private static readonly Regex Property = new(@"^\s*([\w\.\-_]+)\s*[=:]");
 
     private static bool Global(string path)
     {
+        if (Path.GetFileName(path).Equals(".globalconfig", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
         if (!File.Exists(path))
         {
             return false;
