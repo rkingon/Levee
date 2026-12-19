@@ -84,7 +84,7 @@ public sealed class SignInHopTests(Browsers browsers) : IClassFixture<Browsers>
     [Theory, MemberData(nameof(Engines))]
     public async Task A_session_that_ended_lands_on_the_apps_own_sign_in_page_whose_link_signs_in_again_back_to_the_page(string engine)
     {
-        // The provider's tokens last two seconds and it refuses every refresh: the next page past them ends the session.
+        // The provider's first tokens last two seconds and it refuses every refresh: the next page past them ends the session.
         await using var sites = await SitesAsync(https: false, expiresIn: 2, pathBase: "/app", signInAgain: "/log-in");
         await using var context = await (await browsers.LaunchAsync(engine)).NewContextAsync();
         var page = await context.NewPageAsync();
@@ -218,6 +218,9 @@ public sealed class SignInHopTests(Browsers browsers) : IClassFixture<Browsers>
 
         public string Issuer { get; set; } = "";
 
+        /// <summary>Sign-ins answered so far: only the first lasts <c>expiresIn</c>, so a sign-in again isn't over as it lands.</summary>
+        private int _issued;
+
         public ConcurrentQueue<string> Asked { get; } = new();
 
         public void Map(WebApplication app)
@@ -269,7 +272,7 @@ public sealed class SignInHopTests(Browsers browsers) : IClassFixture<Browsers>
                 });
                 return Results.Json(new Dictionary<string, object>
                 {
-                    ["access_token"] = access, ["refresh_token"] = "the-refresh-token", ["id_token"] = id, ["token_type"] = "Bearer", ["expires_in"] = expiresIn,
+                    ["access_token"] = access, ["refresh_token"] = "the-refresh-token", ["id_token"] = id, ["token_type"] = "Bearer", ["expires_in"] = Interlocked.Increment(ref _issued) == 1 ? expiresIn : 900,
                 });
             });
         }

@@ -1430,7 +1430,9 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
     internal static bool OnSignInAgain(HttpRequest request) =>
         LeveeSignIn.SignInAgainOf(request.HttpContext.RequestServices) is { } again
         && Uri.TryCreate(request.Headers["HX-Current-URL"].ToString(), UriKind.Absolute, out var page) && LeveeSignIn.SameOrigin(page, request)
-        && PathString.FromUriComponent(page.AbsolutePath).Equals(request.PathBase.Add(new PathString(again)), StringComparison.OrdinalIgnoreCase);
+        // The mount by case, as the proxy forwarded it; the page beneath it as routing reads it.
+        && PathString.FromUriComponent(page.AbsolutePath).StartsWithSegments(request.PathBase, StringComparison.Ordinal, out var route)
+        && route.Equals(again, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The page an htmx request came from (<c>HX-Current-URL</c>), when it's this web's; its root otherwise.</summary>
     internal static string Page(HttpRequest request) =>

@@ -270,12 +270,15 @@ public sealed partial class SignInTests
         // The page's own region, as it loads under the ended cookie, then as no one past the moment it's read as ended.
         using var ended = await SendWithAsync("/app/anyone", cookie, ("HX-Request", "true"), ("HX-Current-URL", onPage));
         _time.Advance(WebSessions.EndedFor);
-        using var refused = await SendWithAsync("/app/unauthenticated", cookie, ("HX-Request", "true"), ("HX-Current-URL", onPage.Replace("web.test", "web.test:443", StringComparison.Ordinal)));
+        // As a proxy forwards it, the default port named.
+        using var refused = await SendWithAsync("/app/unauthenticated", cookie, ("HX-Request", "true"), ("HX-Current-URL", onPage), ("Host", "web.test:443"));
+        using var otherMount = await SendWithAsync("/app/unauthenticated", cookie, ("HX-Request", "true"), ("HX-Current-URL", "https://web.test/App/again"));
         using var elsewhere = await SendWithAsync("/app/unauthenticated", cookie, ("HX-Request", "true"), ("HX-Current-URL", "https://web.test/app/orders"));
 
         Assert.Equal((HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized), (ended.StatusCode, refused.StatusCode));
         Assert.All(new[] { ended, refused }, r => Assert.False(r.Headers.Contains("HX-Redirect") || r.Headers.Contains("HX-Refresh")));
         Assert.Equal("/app/again?returnUrl=%2Fapp%2Forders", elsewhere.Headers.GetValues("HX-Redirect").Single());
+        Assert.True(otherMount.Headers.Contains("HX-Redirect"));
         Assert.Equal(0, _ran);
     }
 
@@ -285,7 +288,7 @@ public sealed partial class SignInTests
         await AppsPageWebAsync();
         var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
 
-        using var refused = await SendWithAsync("/unauthenticated", cookie, ("HX-Request", "true"), ("HX-Current-URL", "https://web.test:443/again?returnUrl=%2Forders"));
+        using var refused = await SendWithAsync("/unauthenticated", cookie, ("HX-Request", "true"), ("HX-Current-URL", "https://web.test/again?returnUrl=%2Forders"));
 
         Assert.Equal("true", refused.Headers.GetValues("HX-Refresh").Single());
     }
