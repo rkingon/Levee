@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Utilities;
 
@@ -22,7 +23,7 @@ public sealed class LeveeEditorConfigsByRealPath : Task
     /// <summary>The directory-scoped configs the build found (each named .editorconfig).</summary>
     [Required] public ITaskItem[] Configs { get; set; } = Array.Empty<ITaskItem>();
 
-    /// <summary>Every config the compiler is already given, global ones too: a real path among them isn't added again.</summary>
+    /// <summary>Every config the compiler is already given, global ones too: a directory one already scopes gets no other.</summary>
     public ITaskItem[] Given { get; set; } = Array.Empty<ITaskItem>();
 
     /// <summary>Each config by its real path, where that isn't the path it was found by.</summary>
@@ -34,24 +35,24 @@ public sealed class LeveeEditorConfigsByRealPath : Task
         {
             return true;
         }
-        var given = new HashSet<string>(StringComparer.Ordinal);
+        // The compiler takes one directory-scoped config a directory, whatever its name.
+        var scoped = new HashSet<string>(StringComparer.Ordinal);
         foreach (var config in Given)
         {
-            given.Add(Path.GetFullPath(config.ItemSpec));
+            var path = Path.GetFullPath(config.ItemSpec);
+            if (!Global(path))
+            {
+                scoped.Add(Path.GetDirectoryName(path)!);
+            }
         }
         var real = new List<ITaskItem>();
         foreach (var config in Configs)
         {
             var path = Path.GetFullPath(config.ItemSpec);
             // A global config applies whatever a source's path, and under two spellings its keys would conflict and be unset.
-            if (Global(path) || Resolved(Path.GetDirectoryName(path)!) is not { } directory)
+            if (!Global(path) && Resolved(Path.GetDirectoryName(path)!) is { } directory && scoped.Add(directory))
             {
-                continue;
-            }
-            var resolved = Path.Combine(directory, Path.GetFileName(path));
-            if (given.Add(resolved))
-            {
-                real.Add(new TaskItem(Escaped(resolved)));
+                real.Add(new TaskItem(Escaped(Path.Combine(directory, Path.GetFileName(path)))));
             }
         }
         Real = real.ToArray();
@@ -102,7 +103,9 @@ public sealed class LeveeEditorConfigsByRealPath : Task
     private static string[] Parts(string path) =>
         path.Substring((Path.GetPathRoot(path) ?? "").Length).Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }, StringSplitOptions.RemoveEmptyEntries);
 
-    // A top-level is_global = true, before any section, as the compiler reads it.
+    // As the compiler reads a config: global where its top, before any section, sets is_global at all (= or :).
+    private static readonly Regex Property = new(@"^\s*([\w\.\-_]+)\s*[=:]");
+
     private static bool Global(string path)
     {
         if (!File.Exists(path))
@@ -116,9 +119,7 @@ public sealed class LeveeEditorConfigsByRealPath : Task
             {
                 return false;
             }
-            var equals = text.IndexOf('=');
-            if (equals > 0 && text.Substring(0, equals).Trim().Equals("is_global", StringComparison.OrdinalIgnoreCase)
-                && text.Substring(equals + 1).Trim().Equals("true", StringComparison.OrdinalIgnoreCase))
+            if (Property.Match(text) is { Success: true } property && property.Groups[1].Value.Equals("is_global", StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
