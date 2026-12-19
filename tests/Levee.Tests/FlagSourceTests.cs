@@ -192,14 +192,19 @@ public sealed class FlagSourceTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task In_a_container_that_cant_say_what_it_registers_the_compositions_registrations_say_whether_a_source_answers(bool registered)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task In_a_container_that_cant_say_what_it_registers_the_compositions_registrations_say_whether_a_source_answers(bool registered, bool keyed)
     {
         var services = new ServiceCollection().AddSingleton<IModuleFlags, PlansSayOn>();
         if (registered)
         {
             services.AddScoped<IFlagSource>(_ => null!);
+        }
+        if (keyed)
+        {
+            services.AddKeyedScoped<IFlagSource>("elsewhere", (_, _) => null!);
         }
         services.AddSingleton(new ComposedRegistrations(services));
         using var scope = services.BuildServiceProvider().CreateScope();

@@ -85,7 +85,7 @@ internal sealed class Flags(IServiceProvider services, FlagDeclarations declared
     /// </summary>
     public static bool Sourced(IServiceProvider services) =>
         services.GetService<IServiceProviderIsService>() is { } registered ? registered.IsService(typeof(IFlagSource))
-        : services.GetService<ComposedRegistrations>()?.Services.Any(d => d.ServiceType == typeof(IFlagSource)) == true;
+        : services.GetService<ComposedRegistrations>()?.Services.Any(d => d.ServiceType == typeof(IFlagSource) && !d.IsKeyedService) == true;
 
     /// <summary>The app's source, made and asked as a check of <paramref name="checkedFor"/>: it acts for no call.</summary>
     private async Task<(bool Sourced, bool? On)> AskAsync(string flag, string partition, OperationContext? checkedFor, CancellationToken ct)
