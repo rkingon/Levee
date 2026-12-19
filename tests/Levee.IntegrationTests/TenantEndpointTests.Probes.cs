@@ -112,6 +112,11 @@ internal sealed class HookApi(ProviderClient<HookApi> hooks)
     [ProviderAction("ping", Acts.Reads)]
     public Task<Result<Unit>> PingAsync(TenantEndpoint endpoint, ProviderCredential credential, CancellationToken ct) =>
         hooks.SendAsync<Unit>(ProviderRequest.Get(endpoint).WithCredential(credential), ct);
+
+    /// <summary>A tenant's export, a document that's no record: read as its bytes, the endpoint taking no handler to rewrite it.</summary>
+    [ProviderAction("export", Acts.Reads)]
+    public Task<Result<byte[]>> ExportAsync(TenantEndpoint endpoint, ProviderCredential credential, CancellationToken ct) =>
+        hooks.SendAsync(ProviderRequest.Get(endpoint).WithCredential(credential), reply => reply.Bytes("application/pdf"), ct);
 }
 
 /// <summary>A vendor at its own address, which a credential held to a tenant's endpoint never reaches.</summary>
@@ -253,6 +258,22 @@ internal sealed class PingHookHandler(IHookConnections connections, HookApi hook
     {
         var connection = (await connections.FindAsync(operation.Id, tracked: false, ct))!;
         return await hooks.PingAsync(connection.Endpoint!, ProviderCredential.Signed([connection.SecretA], s => s.Secret), ct);
+    }
+}
+
+[Operation("probe.hook_export", "member")]
+public sealed record ExportHook(Guid Id, string Tenant) : IOperation<int>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class ExportHookHandler(IHookConnections connections, HookApi hooks) : IOperationHandler<ExportHook, int>
+{
+    public async Task<Result<int>> HandleAsync(ExportHook operation, OperationContext context, CancellationToken ct)
+    {
+        var connection = (await connections.FindAsync(operation.Id, tracked: false, ct))!;
+        var export = await hooks.ExportAsync(connection.Endpoint!, ProviderCredential.Signed([connection.SecretA], s => s.Secret), ct);
+        return export.Map(bytes => bytes.Length);
     }
 }
 

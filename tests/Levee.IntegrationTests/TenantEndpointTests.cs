@@ -204,6 +204,22 @@ public sealed class TenantEndpointTests(PostgresFixture postgres) : IClassFixtur
     }
 
     [Fact]
+    public async Task A_tenants_export_is_read_as_its_bytes_held_to_its_media_type()
+    {
+        var (host, dispatcher, tenant, ada) = await StartAsync();
+        using var _ = host;
+        var id = await ConnectedAsync(dispatcher, tenant, ada);
+        byte[] export = [.. "%PDF-1.7\n"u8, 0x00, 0xFF];
+        _wire.AnswersBody(HttpStatusCode.OK, "application/pdf", export).AnswersBody(HttpStatusCode.OK, "text/html", export);
+
+        var read = await dispatcher.SendAsync(new ExportHook(id, tenant), ada, Ct);
+        var other = await dispatcher.SendAsync(new ExportHook(id, tenant), ada, Ct);
+
+        Assert.Equal(export.Length, read.Value);
+        Assert.Equal((LeveeErrors.ProviderUnexpectedResponse, false), (other.Error!.Code, other.Error.Transient));
+    }
+
+    [Fact]
     public async Task Both_slots_of_a_rotation_sign_and_a_read_is_signed_under_an_id_minted_for_it()
     {
         var (host, dispatcher, tenant, ada) = await StartAsync();

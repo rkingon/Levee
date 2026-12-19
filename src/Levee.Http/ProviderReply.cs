@@ -1,11 +1,13 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text.Json;
 
 namespace Levee.Http;
 
 /// <summary>
 /// A vendor's answer, handed to its action to read: whatever Levee doesn't answer itself (a rate limit, a refusal for now, a
-/// 5xx). Its body is read only into one of the vendor's records, never as text, so the record is what the vendor is held to.
+/// 5xx). Its body is read into one of the vendor's records, never as text, so the record is what the vendor is held to; a
+/// document that's no record (a PDF, an image) is read as its bytes, held to its media type.
 /// </summary>
 public sealed class ProviderReply
 {
@@ -113,6 +115,35 @@ public sealed class ProviderReply
             return Unexpected($"its body is null, not {typeof(T).Name}");
         }
         return (T)value;
+    }
+
+    /// <summary>
+    /// The body as the vendor sent it, a document or an image that's no record, held to <paramref name="expectedMediaType"/> (a bare
+    /// <c>type/subtype</c>, <c>application/pdf</c>): an answer of another media type, or none, is
+    /// <see cref="LeveeErrors.ProviderUnexpectedResponse"/>. Read whole within <see cref="ProviderOptions.MaxAnswerBytes"/>,
+    /// only by an <see cref="Acts.Reads"/> action sent whole: read by another, it's <see cref="LeveeErrors.Conflict"/>, the
+    /// action's own misuse, never the vendor's. A JSON body the app reads is one of the vendor's records, <see cref="Read{T}"/>;
+    /// bytes are for one it keeps as sent.
+    /// </summary>
+    public Result<byte[]> Bytes(string expectedMediaType)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(expectedMediaType);
+        if (!MediaTypeHeaderValue.TryParse(expectedMediaType, out var parsed) || parsed.MediaType != expectedMediaType || parsed.MediaType.Contains('*', StringComparison.Ordinal))
+        {
+            throw new ArgumentException($"A body is read as one media type, written type/subtype with no parameters (application/pdf): {expectedMediaType}.", nameof(expectedMediaType));
+        }
+        if (_call.Action.Acts != Acts.Reads)
+        {
+            return Error.Conflict(LeveeErrors.Conflict, ProviderChecks.BytesOfAChange.Format(_call.Provider.Name, _call.Action.Name, _call.Action.Acts));
+        }
+        if (_call.Answer.Streamed || _body is not { } body)
+        {
+            return Error.Conflict(LeveeErrors.Conflict, ProviderChecks.BytesOfAStream.Format(_call.Provider.Name, _call.Action.Name));
+        }
+        var sent = _response.Content.Headers.ContentType?.MediaType;
+        return string.Equals(sent, parsed.MediaType, StringComparison.OrdinalIgnoreCase)
+            ? body
+            : Unexpected(sent is null ? $"its body names no media type, not {parsed.MediaType}" : $"its body is {sent}, not {parsed.MediaType}");
     }
 
     /// <summary>
