@@ -6,8 +6,9 @@ bump: major
 - **An MCP server that sends over the wire (`LeveeMcpOptions.Send`) sets `List` too, or it refuses to start:**
   `o.List = (request, ct) => ...` sends `GET /ops` over the same wire as `Send` does, as the same caller, and hands back
   its answer as it came (an error as the `Result`'s error). Its `tools/list` then shows each caller what the platform
-  lists them ([MCP options](docs/clients.md#options)). Upgrade the Host first where it serves a `[Gated]` operation: a
-  0.19 Host's `GET /ops` fails listing one, so the server's `tools/list` answers that error until it runs 0.20.
+  lists them ([MCP options](docs/clients.md#options)). Upgrade the Host first where it serves a `[Gated]` operation, or
+  one whose `[OperationMetadata]` holds a type: a 0.19 Host's `GET /ops` fails listing one, so the server's `tools/list`
+  answers that error until it runs 0.20.
 
 ## Levee.Mcp
 - **`LeveeMcpOptions.List`: a server beside the client lists each caller what the platform's `GET /ops` lists them.**

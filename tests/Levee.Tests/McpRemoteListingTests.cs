@@ -235,11 +235,14 @@ public sealed class McpRemoteListingTests
         var other = await Listed(() => Task.FromResult<Result<JsonElement>>(JsonSerializer.SerializeToElement(new { name = "probe.echo" })));
         var nameless = await Listed(() => Task.FromResult<Result<JsonElement>>(JsonSerializer.SerializeToElement(new object[] { new { name = "probe.echo" }, new { title = "x" } })));
         var unreached = await Listed(() => throw new HttpRequestException("The platform is unreachable."));
+        var empty = await Listed(() => Task.FromResult<Result<JsonElement>>(JsonSerializer.SerializeToElement(Array.Empty<object>())));
 
         Assert.Contains("\"code\":\"platform.down\"", refused.GetProperty("error").GetProperty("message").GetString(), StringComparison.Ordinal);
         Assert.True(other.TryGetProperty("error", out _), other.ToString());
         Assert.True(nameless.TryGetProperty("error", out _), nameless.ToString());
         Assert.True(unreached.TryGetProperty("error", out _), unreached.ToString());
+        Assert.Empty(McpListingTests.Names(empty.GetProperty("result")));
+        Assert.Equal("private", empty.GetProperty("result").GetProperty("cacheScope").GetString());
         Assert.DoesNotContain(LeveeErrors.CallerUnconfirmed, unreached.GetProperty("error").GetProperty("message").GetString(), StringComparison.Ordinal);
     }
 
@@ -284,7 +287,7 @@ public sealed class McpRemoteListingTests
         }));
 
         Assert.Contains("Fix: o.List = (request, ct) =>", unlisted.Message, StringComparison.Ordinal);
-        Assert.StartsWith("List asks the app over the wire Send sends on", unsent.Message, StringComparison.Ordinal);
+        Assert.StartsWith("List asks the app over the wire Send sends on, and there's no Send. Fix:", unsent.Message, StringComparison.Ordinal);
     }
 }
 

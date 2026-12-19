@@ -483,7 +483,8 @@ one as unknown would protect nothing, and would make the listing a second policy
 - **A failure fails the listing.** Where the policy or an admission answers `ListsAsync`, a lookup, a policy or an
   admission that throws answers an error (`caller.unconfirmed`, `internal`), never every operation.
 - **Beside the client, by the platform.** An MCP server with no dispatcher (`Send`) asks the platform's `GET /ops` as its
-  caller (`List`) and shows what that lists, of what `Include` leaves, less a module of Levee's own's operations, the
+  caller (`List`) and shows what that lists, of what `Include` leaves (a caller it refuses, its 401, is refused the
+  listing), less a module of Levee's own's operations, the
   staff's, which are the Host's own server's.
 - **The platform's staff's, to staff.** A module's operation ([A module's operations](modules.md#a-modules-operations)) is
   shown only to staff, and to whom the app opened it, whatever the policy and admissions answer of listing: a catalog

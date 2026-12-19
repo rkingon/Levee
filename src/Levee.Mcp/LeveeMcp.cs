@@ -37,8 +37,8 @@ public sealed class LeveeMcpOptions
     /// <summary>
     /// How a call is sent when this process has no dispatcher: to the app over the wire (its <c>/ops</c>), for an MCP server
     /// that runs beside the client. The default sends in-process through the <see cref="Dispatcher"/>'s client path. Such a
-    /// server projects no operation a module of Levee's own contributes for staff alone: it can't judge who lists it, so
-    /// those are the Host's own MCP server's, in-process.
+    /// server projects no operation a module of Levee's own contributes for staff alone: those are the Host's own MCP server's,
+    /// in-process, where the staff it serves are judged.
     /// </summary>
     public Func<RequestContext<CallToolRequestParams>, string, JsonElement, CancellationToken, Task<Result<JsonElement>>>? Send { get; set; }
 
@@ -93,7 +93,7 @@ public static class LeveeMcpBuilderExtensions
         }
         if (mcp.List is not null && mcp.Send is null)
         {
-            throw new InvalidOperationException("List asks the app over the wire Send sends on: set Send, or leave List unset to list in-process.");
+            throw new InvalidOperationException("List asks the app over the wire Send sends on, and there's no Send. Fix: set Send beside it, or leave List unset to list in-process.");
         }
         if (mcp.Send is not null && mcp.List is null)
         {
@@ -146,8 +146,7 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
     /// <param name="serving">The catalog of the dispatcher this process sends through, where it has one.</param>
     public static List<OperationTool> For(OperationCatalog catalog, LeveeMcpOptions mcp, OperationCatalog? serving = null)
     {
-        // Over the wire there's no dispatcher to judge who lists it, so what only staff are shown is left to the Host's own server;
-        // in-process, it's what the serving catalog holds, as it describes it: a module it doesn't compose has none.
+        // Over the wire, what only staff are shown is left to the Host's own server; in-process, it's what the serving catalog holds, as it describes it: a module it doesn't compose has none.
         var tools = catalog.All.Select(d => d.StaffOnly && mcp.Send is null ? serving?.Find(d.Name) is { StaffOnly: true } held ? held : null : d)
             .OfType<OperationDescriptor>()
             .Where(d => !d.Internal && !d.Streams && !(d.StaffOnly && mcp.Send is not null) && (mcp.Include?.Invoke(d) ?? true))
@@ -240,8 +239,8 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
 
     /// <summary>
     /// <paramref name="listed"/> as the access policy and the admissions list it to the caller, when either answers listing
-    /// (<see cref="IAccessPolicy.ListsAsync"/>, <see cref="IAdmission.ListsAsync"/>); as it is otherwise, asking no one. Only
-    /// this projection's tools are judged.
+    /// (<see cref="IAccessPolicy.ListsAsync"/>, <see cref="IAdmission.ListsAsync"/>); as it is otherwise, asking no one. Over
+    /// the wire, as the app's <c>GET /ops</c> lists it (<see cref="LeveeMcpOptions.List"/>). Only this projection's tools are judged.
     /// </summary>
     internal static async ValueTask<ListToolsResult> ListAsync(ListToolsResult listed, RequestContext<ListToolsRequestParams> request,
         IReadOnlyDictionary<string, OperationTool> tools, LeveeMcpOptions mcp, IServiceProvider root, CancellationToken ct)
@@ -318,7 +317,7 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
         return listed;
     }
 
-    /// <summary>The operations a <c>GET /ops</c> answer names; any other member of each is read by no one here.</summary>
+    /// <summary>The operations a <c>GET /ops</c> answer names: the name alone, which every Host version answers alike.</summary>
     private static HashSet<string> Listed(JsonElement answer)
     {
         if (answer.ValueKind == JsonValueKind.Array && answer.EnumerateArray().All(o =>
@@ -327,7 +326,7 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
             return answer.EnumerateArray().Select(o => o.GetProperty("name").GetString()!).ToHashSet(StringComparer.Ordinal);
         }
         // The app's own List answering something else: never read as every tool, nor as none.
-        throw new InvalidOperationException("LeveeMcpOptions.List answered something other than GET /ops' answer: hand back its body as it came, an array of operations, each with its name.");
+        throw new InvalidOperationException("LeveeMcpOptions.List answered something other than GET /ops' answer. Fix: hand back its body as it came, an array of operations, each with its name.");
     }
 
     private static McpException Refused(Error error) =>
