@@ -132,6 +132,52 @@ public sealed class PlansTests
         Assert.Equal(0L, await OwnerCountAsync(postgres, tenant));
     }
 
+    [Fact]
+    public async Task The_apps_flag_source_answers_what_it_says_Levee_Plans_the_rest_and_a_plans_limit_still_holds()
+    {
+        await using var postgres = await StartAsync();
+        var answers = new AppFlagAnswers();
+        using var host = await HostAsync(postgres, s => s.AddSingleton(answers).AddScoped<IFlagSource, AppFlagSource>());
+        var (pro, held, free) = (Tenant(), Tenant(), Tenant());
+        await Send(host, new SetPlan(pro, "pro"), Operator);
+        await Send(host, new SetPlan(held, "pro"), Operator);
+        answers.On[("search.beta", free)] = true;
+        answers.On[("exports.csv", held)] = false;
+
+        // What the source says stands, whatever the platform set for the partition.
+        Assert.True((await Send(host, new SetFlag(free, "search.beta", false), Operator)).IsSuccess);
+        Assert.True((await Send(host, new Search(free), new Member("ada", free))).Value);
+        Assert.True((await Send(host, new SearchFlagged(free), new Member("ada", free))).Value);
+        Assert.True((await Send(host, new SetFlag(held, "exports.csv", true), Operator)).IsSuccess);
+        Assert.Equal(LeveeErrors.FlagOff, (await Send(host, new ExportCsv(held), new Member("bo", held))).Error!.Code);
+        Assert.DoesNotContain("exports.csv", await ListedAsync(host, held));
+        // What it leaves is the plan's.
+        Assert.Equal("id,body", (await Send(host, new ExportCsv(pro), new Member("cy", pro))).Value);
+        Assert.Contains("exports.csv", await ListedAsync(host, pro));
+        Assert.False((await Send(host, new SearchFlagged(pro), new Member("cy", pro))).Value);
+        // And the plan still limits its quota.
+        for (var i = 0; i < 4; i++)
+        {
+            Assert.True((await Send(host, new Lookup(pro), new Member("cy", pro))).IsSuccess);
+        }
+        Assert.Equal(LeveeErrors.QuotaExceeded, (await Send(host, new Lookup(pro), new Member("cy", pro))).Error!.Code);
+    }
+
+    [Fact]
+    public async Task Composed_over_operations_none_of_which_is_gated_its_listing_is_still_the_callers()
+    {
+        var services = new ServiceCollection().AddLogging();
+        services.AddLeveeComposition(new OperationCatalog([LeveeComposition.Catalog.Find("lookups.run")!]), null, null, LeveeComposition.Modules);
+        services.AddDbContext<PlansDb>(o => o.UseNpgsql("Host=unused"));
+        services.AddLeveePostgres<PlansDb>();
+        services.AddSingleton<IAccessPolicy, GrantsAll>();
+        await using var provider = services.BuildServiceProvider();
+
+        await using var listing = provider.GetRequiredService<Dispatcher>().Listing();
+
+        Assert.True(listing.ByCaller);
+    }
+
     [Theory]
     [InlineData(null, 2)]
     [InlineData("pro", 4)]

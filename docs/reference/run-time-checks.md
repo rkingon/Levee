@@ -957,6 +957,12 @@ IPlans.… was called …, and it reads the operation's own partition. Fix: call
 IPlans.… was called …, and what the platform decides for a tenant is written by the platform alone. Fix: call it from the handler of a platform write, [Operation("<your.operation>", "<your.access>", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)].
 ```
 
+### Read outside partition
+
+```text wrap
+IFlags.IsOnAsync was called …, and it reads the operation's own partition. Fix: call it from an operation in a partition's scope (IScopedOperation), its handler or one of its admissions.
+```
+
 ### Settings unread
 
 ```text wrap
@@ -967,6 +973,12 @@ The partition …'s … (…) as kept doesn't read as … now: …. Fix: set the
 
 ```text wrap
 The partition … is on the plan …, which no [Plan] declares now, so what it allows is unknown. Fix: put it on a declared plan from a platform write, IPlans.SetPlanAsync("…", "<your.plan>", ct), or declare [Plan("…")] again.
+```
+
+### Unanswered
+
+```text wrap
+IFlags was asked whether … is on, and nothing answers it: the app neither registers an IFlagSource nor composes Levee.Plans. Fix: register the app's own flag service in Composition, services.AddScoped<IFlagSource, <YourFlagSource>>(), or reference Levee.Plans from the Adapter project that declares the app's context (<PackageReference Include="Levee.Plans" />).
 ```
 
 ## Postgres

@@ -52,6 +52,13 @@ public sealed record Search(string Tenant) : IOperation<bool>, IScopedOperation
     string IScopedOperation.ScopeKey => Tenant;
 }
 
+/// <summary>Whether the tenant searches with the beta, as <see cref="IFlags"/> reads it.</summary>
+[Operation("search.flagged", "member", Summary = "Whether the tenant searches with the beta, by IFlags.")]
+public sealed record SearchFlagged(string Tenant) : IOperation<bool>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
 [Operation("plans.mine", "member", Summary = "The tenant's plan.")]
 public sealed record MyPlan(string Tenant) : IOperation<string>, IScopedOperation
 {
@@ -111,6 +118,11 @@ internal sealed class AddNoteHandler : IOperationHandler<AddNote, Unit>
 internal sealed class SearchHandler(IPlans plans) : IOperationHandler<Search, bool>
 {
     public async Task<Result<bool>> HandleAsync(Search operation, OperationContext context, CancellationToken ct) => await plans.IsOnAsync<BetaSearch>(ct);
+}
+
+internal sealed class SearchFlaggedHandler(IFlags flags) : IOperationHandler<SearchFlagged, bool>
+{
+    public async Task<Result<bool>> HandleAsync(SearchFlagged operation, OperationContext context, CancellationToken ct) => await flags.IsOnAsync<BetaSearch>(ct);
 }
 
 internal sealed class MyPlanHandler(IPlans plans) : IOperationHandler<MyPlan, string>
@@ -209,6 +221,12 @@ internal sealed class TenantAccess : IAccessPolicy
     public ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor operation, CancellationToken ct) => ValueTask.FromResult(!operation.Platform);
 }
 
+/// <summary>A policy that grants every call and answers no listing: what makes a listing the caller's is someone else's.</summary>
+internal sealed class GrantsAll : IAccessPolicy
+{
+    public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) => ValueTask.FromResult<Error?>(null);
+}
+
 /// <summary>An admission of the app's that tries to write the platform's rows before a platform write's handler runs.</summary>
 internal sealed class SettingAdmission(IPlans plans) : IAdmission
 {
@@ -220,4 +238,17 @@ internal sealed class SettingAdmission(IPlans plans) : IAdmission
         }
         return null;
     }
+}
+
+/// <summary>What the app's own flag service says, by flag and partition; a flag or a partition it doesn't name, null.</summary>
+public sealed class AppFlagAnswers
+{
+    public Dictionary<(string Flag, string Partition), bool> On { get; } = [];
+}
+
+/// <summary>The app's own flag service beside Levee.Plans: it answers what it names and leaves the rest to the plans.</summary>
+internal sealed class AppFlagSource(AppFlagAnswers answers) : IFlagSource
+{
+    public ValueTask<bool?> IsOnAsync(string flag, string partition, CancellationToken ct) =>
+        ValueTask.FromResult(answers.On.TryGetValue((flag, partition), out var on) ? on : (bool?)null);
 }
