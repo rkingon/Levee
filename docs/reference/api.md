@@ -172,7 +172,7 @@ there to write it with.
 - `GrantedAt { get; init; } -> System.DateTimeOffset`: When the person consented.
 - `Id { get; init; } -> System.Guid`: The consent's id, which revokes it.
 - `Resource { get; init; } -> string!`: The resource its tokens are for.
-- `Scope { get; init; } -> string!`: The partition it acts in; empty for a staff connection.
+- `Scope { get; init; } -> string!`: The scope key it acts at: a partition, or one of its sub-scopes where the app offers them (`acme:live`); empty for a staff connection.
 - `Staff { get; init; } -> bool`: A connection the person made as the platform's staff, in no partition (`Consent.Scope` is empty), under their staff grant.
 
 **`Levee.CredentialAttribute`**: A vendor credential an entity keeps (a tenant's own key, its OAuth client): a sealed partial record whose every member is text, its secrets `SecretAttribute`. The build writes how it prints with the secrets left out, and holds its shape (LEVEE125). Kept on an entity as `Sealed`, never as its members.
@@ -2172,12 +2172,12 @@ there to write it with.
 
 - `Consent { get; } -> Levee.Consent!`: The client, the resource, the words and when it was given.
 - `Revoke { get; } -> Levee.Web.PostTarget!`: Revokes it, a button alone.
-- `Where { get; } -> string!`: What its partition is called, its key where the app names none.
+- `Where { get; } -> string!`: What its scope key is called, its key where the app names none; a sub-scope by its partition's name, `Acme (live)`.
 
-**`Levee.Identity.ConsentPartition`**: A partition a consent could be given in.
+**`Levee.Identity.ConsentPartition`**: A scope key a consent could be given at: a partition, or one of its sub-scopes the app offers.
 
 - `Key { get; } -> string!`: Its key, what's posted.
-- `Name { get; } -> string!`: What it's called, its key where the app names none.
+- `Name { get; } -> string!`: What it's called, its key where the app names none; a sub-scope by its partition's name, `Acme (live)`.
 
 **`Levee.Identity.ConsentState`**: A member's answer to a third-party client: the client by the name it gave and the host it's known by (neither verified), where it returns, what it would be allowed and where. `ConsentState.Refused` where the request isn't one waiting for them.
 
@@ -2443,6 +2443,7 @@ there to write it with.
 - `PartitionNames<TOperation>(System.Func<string!, TOperation>! name) -> Levee.Identity.LeveeThirdPartyClients!`
 - `RegistrationsPerAddressPerHour { get; set; } -> int`: How many clients a client address registers in an hour, where `LeveeThirdPartyClients.DynamicRegistration` allows it.
 - `Staff(System.Action<Levee.Identity.LeveeStaffConnections!>? configure = null) -> Levee.Identity.LeveeThirdPartyClients!`: Lets the platform's staff connect a client too (any client a member could), for the access words a resource offers staff (`.LeveeStaffAccess(...)`): each connection begun by a fresh sign-in, under a platform staff grant (`o.Staff()`), held to the words the staff selected, to that grant and to the connection as each token is used. Its lifetime and whether it refreshes are `configure`'s: an hour, with no refresh, by default.
+- `Subscopes(params string![]! names) -> Levee.Identity.LeveeThirdPartyClients!`: The sub-scopes of each partition a consent offers beside the partition itself (`live`, `test`): the member chooses one key, `acme` or `acme:live`, and the delegate acts at that key alone, compared exactly; a consent in `acme` reaches none of its sub-scopes. Each consent's offer is kept as it's asked.
 - `UnusedClientLifetime { get; set; } -> System.TimeSpan`: How long a client no one uses is kept, its consents and tokens with it.
 
 **`Levee.Identity.LockoutState`**: An account locked for a while after too many tries.
