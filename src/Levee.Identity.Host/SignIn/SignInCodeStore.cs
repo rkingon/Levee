@@ -28,17 +28,17 @@ internal enum CodePurpose
 /// <summary>A code issued: the challenge its flow redeems it by, and what's sent.</summary>
 internal sealed record IssuedCode(Guid Challenge, SignInCode Code);
 
-/// <summary>What a try at a code came to.</summary>
+/// <summary>What a try at a code came to. Its default spends nothing.</summary>
 internal enum Redeemed
 {
+    /// <summary>No live code at all (none sent, expired, spent, superseded, or out of tries): no one's guess to count.</summary>
+    NoLiveCode,
+
     /// <summary>The live code, now spent.</summary>
     Yes,
 
     /// <summary>A live code, and not this one: a failed try, counted.</summary>
     Wrong,
-
-    /// <summary>No live code at all (none sent, expired, spent, superseded, or out of tries): no one's guess to count.</summary>
-    NoLiveCode,
 }
 
 /// <summary>
@@ -85,7 +85,6 @@ internal sealed partial class SignInCodeStore(
     public async Task<IssuedCode?> IssueAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CodeChannel channel, string address, CodePurpose purpose,
         string? client, int perAddress, int perClient, CancellationToken ct)
     {
-        var now = time.GetUtcNow();
         var code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6", System.Globalization.CultureInfo.InvariantCulture);
         var key = RandomNumberGenerator.GetBytes(32);
         // One issue per address and per client at a time, on every replica, so two at once can't both fit under the hour's count.
@@ -94,6 +93,23 @@ internal sealed partial class SignInCodeStore(
             await using var turn = new NpgsqlCommand("select pg_advisory_xact_lock(hashtextextended('levee_sign_in_codes:' || $1, 0))", connection, transaction);
             turn.Parameters.Add(new() { Value = held });
             await turn.ExecuteNonQueryAsync(ct);
+        }
+        // Read in its turn: a count that waited for it counts what was issued meanwhile, as of then.
+        var now = time.GetUtcNow();
+        // The newest stamp for an address and purpose is its one live code (Live), on every replica, whatever its clock reads. So a
+        // code is stamped after the last one, by a microsecond (Postgres's resolution) at least, even where that one came from a
+        // replica whose clock runs ahead: the code issued last is the live one, and never two.
+        var stamped = now;
+        await using (var latest = new NpgsqlCommand("select max(created_at) from identity.levee_sign_in_codes where address = $1 and purpose = $2",
+            connection, transaction))
+        {
+            latest.Parameters.Add(new() { Value = address });
+            latest.Parameters.Add(new() { Value = Purpose(channel, purpose) });
+            await using var reader = await latest.ExecuteReaderAsync(ct);
+            if (await reader.ReadAsync(ct) && !reader.IsDBNull(0) && reader.GetFieldValue<DateTimeOffset>(0).AddTicks(10) is var after && after > stamped)
+            {
+                stamped = after;
+            }
         }
         await using (var count = new NpgsqlCommand("""
             select (select count(*) from identity.levee_sign_in_codes where address = $1 and created_at > $3),
@@ -129,7 +145,7 @@ internal sealed partial class SignInCodeStore(
             insert.Parameters.Add(new() { Value = (object?)client ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
             insert.Parameters.Add(new() { Value = _keys.Protect(key) });
             insert.Parameters.Add(new() { Value = Hash(key, code) });
-            insert.Parameters.Add(new() { Value = now });
+            insert.Parameters.Add(new() { Value = stamped });
             insert.Parameters.Add(new() { Value = expires });
             await insert.ExecuteNonQueryAsync(ct);
         }

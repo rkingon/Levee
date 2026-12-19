@@ -77,7 +77,7 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         }
         if (channel is { } send)
         {
-            var issued = await codes.IssueAsync(send, address!, CodePurpose.SignIn, HttpContext.Connection.RemoteIpAddress?.ToString(),
+            var issued = await codes.IssueAsync(send, address!, CodePurpose.SignIn, IdentityEndpoints.Visitor(HttpContext),
                 methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct);
             var challenge = issued?.Challenge ?? Guid.NewGuid();
             new CodeFlow(send, address!, CodePurpose.SignIn, challenge, ReturnUrl, user.Id).Keep(HttpContext);

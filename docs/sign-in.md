@@ -337,12 +337,14 @@ method declared, the provider signs in no person at all: its clients alone.
 ## One-time codes
 
 A code is six random digits, kept as an HMAC under a key of its own that the Host's key ring protects, in
-`identity.levee_sign_in_codes`: a copy of the table reverses none. It's single use, honored ten minutes, the newest sent for
-an address the only one live, five tries each, and a wrong one counts towards the account's lockout as a wrong password
-does. An address is sent five an hour and a client address twenty (`CodesPerAddressPerHour`, `CodesPerClientPerHour`), on
-every replica. The page answers the same whether the address has an account, has had its hour's codes, or the send failed,
-so it says nothing of who's signed up, and it says the hourly cap to everyone; a failed send is logged and in the audit,
-and a send the cap refused is logged at Warning, naming which cap and never the address.
+`identity.levee_sign_in_codes`: a copy of the table reverses none. It's single use, honored ten minutes, the last issued
+for an address and purpose the only one live (stamped after the one before, whatever a replica's clock reads), five
+tries each, and a wrong one counts towards the account's lockout as a wrong password does. An address is sent five an
+hour and a client address twenty (`CodesPerAddressPerHour`, `CodesPerClientPerHour`), on every replica; a client address
+is one however the connection writes it (an IPv4 address mapped into IPv6 is the IPv4 one), on the provider's pages and
+at a first-party send alike. The page answers the same whether the address has an account, has had its hour's codes, or
+the send failed, so it says nothing of who's signed up, and it says the hourly cap to everyone; a failed send is logged
+and in the audit, and a send the cap refused is logged at Warning, naming which cap and never the address.
 
 A code is redeemed only in the browser that asked for it (its challenge kept in a short-lived cookie of the provider's), once
 (its flow ends as it's spent, so the same code entered again is no live code), and a second factor's code only for the
@@ -1231,7 +1233,8 @@ Three steps, each callable alone: every step Levee takes is checked against the 
 `client_id` holds none of its last registration's:
 
 1. **Send.** `POST connect/challenge` with the client's credentials (`client_id` and `client_secret` in the body, or by
-   HTTP Basic as at the token endpoint, never both; a native app's `client_id` alone) and `login_hint` (an email, or a
+   HTTP Basic as at the token endpoint, never both, and a Basic header that can't be read is refused as that; a native
+   app's `client_id` alone) and `login_hint` (an email, or a
    phone number in international form, of a kind the Host sends codes to), a web naming its visitor's address
    (`levee_address`) as its guest grant does: the code goes under the provider's caps, and the client is answered
    `auth_session`, `expires_in`, `levee_address` (as sign-in keeps it), `levee_channel` and `levee_codes_per_hour`, the

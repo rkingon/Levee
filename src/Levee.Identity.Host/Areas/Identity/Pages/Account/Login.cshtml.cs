@@ -105,7 +105,7 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
                 return Page();
             }
             var stamp = await users.GetSecurityStampAsync(user);
-            var issued = await codes.IssueAsync(channel, address, CodePurpose.SecondFactor, HttpContext.Connection.RemoteIpAddress?.ToString(),
+            var issued = await codes.IssueAsync(channel, address, CodePurpose.SecondFactor, IdentityEndpoints.Visitor(HttpContext),
                 methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct);
             var challenge = issued?.Challenge ?? Guid.NewGuid();
             new CodeFlow(channel, address, CodePurpose.SecondFactor, challenge, Addresses.Local(HttpContext, ReturnUrl), user.Id, stamp).Keep(HttpContext);

@@ -69,7 +69,7 @@ internal static class ClientRegistration
             return Refused("invalid_client_metadata", "Name the client (client_name), in 100 characters or fewer.");
         }
         var clientId = lead + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
-        if (!await store.StartAsync(clientId, ThirdParty.Registered, http.Connection.RemoteIpAddress?.ToString() ?? "", thirdParty.RegistrationsPerAddressPerHour, null, ct))
+        if (!await store.StartAsync(clientId, ThirdParty.Registered, IdentityEndpoints.Visitor(http) ?? "", thirdParty.RegistrationsPerAddressPerHour, null, ct))
         {
             return Results.Json(new { error = "temporarily_unavailable", error_description = "Too many clients registered from this address; try again later." },
                 statusCode: StatusCodes.Status429TooManyRequests);
