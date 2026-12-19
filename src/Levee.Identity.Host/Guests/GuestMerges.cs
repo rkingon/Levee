@@ -193,6 +193,8 @@ internal static class GuestMerges
         {
             ValidIssuers = [issuer, issuer.TrimEnd('/')],
             ValidAudience = client,
+            // An identity token as OpenIddict types one: no other token this provider signs for the client is read as one.
+            ValidTypes = [JwtConstants.HeaderType],
             IssuerSigningKeys = server.SigningCredentials.Select(c => c.Key),
             ValidateLifetime = false,
             ValidateIssuerSigningKey = true,

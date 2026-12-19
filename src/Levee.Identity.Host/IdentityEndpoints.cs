@@ -247,7 +247,7 @@ public static partial class IdentityEndpoints
         {
             return refused;
         }
-        if (!await guests.StartAsync(user.Id, Canonical(http.Connection.RemoteIpAddress)?.ToString(), methods.GuestsPerAddressPerHour, ct))
+        if (!await guests.StartAsync(user.Id, Visitor(http), methods.GuestsPerAddressPerHour, ct))
         {
             return Refused(Errors.TemporarilyUnavailable, "Too many guests started from this address; try again later.");
         }
@@ -711,6 +711,9 @@ public static partial class IdentityEndpoints
         }
         return Results.Forbid(new(items), [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]);
     }
+
+    /// <summary>The visitor's address as every count of sign-in's keys it: one form per address, however the connection wrote it.</summary>
+    internal static string? Visitor(HttpContext http) => Canonical(http.Connection.RemoteIpAddress)?.ToString();
 
     /// <summary>One address however it's written: an IPv4 address mapped into IPv6 as IPv4, an IPv6 one without its zone.</summary>
     internal static System.Net.IPAddress? Canonical(System.Net.IPAddress? address) => address switch

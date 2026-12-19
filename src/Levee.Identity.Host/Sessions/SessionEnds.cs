@@ -37,7 +37,7 @@ internal sealed partial class SessionEnds(LeveeUsersDb db, SignInMethods methods
 
     /// <summary>
     /// <paramref name="session"/>'s person signed out, recorded within <paramref name="transaction"/> (the write that ends it), so
-    /// the app's operation is told even if nothing after the commit runs: by <see cref="SignedOutAsync"/> then, or the sweep.
+    /// the app's operation is told even if nothing after the commit runs: by <see cref="TellAsync"/> then, or the sweep.
     /// </summary>
     public static async Task RecordSignedOutAsync(Npgsql.NpgsqlConnection connection, Npgsql.NpgsqlTransaction transaction, string subject, string session,
         DateTimeOffset now, CancellationToken ct)
@@ -74,7 +74,8 @@ internal sealed partial class SessionEnds(LeveeUsersDb db, SignInMethods methods
             (row, token) => TellAsync(row.Subject, row.Session, token), page, ct);
     }
 
-    private async Task TellAsync(string subject, string session, CancellationToken ct)
+    /// <summary>The app's operation told of a sign-out recorded, unless it already was.</summary>
+    public async Task TellAsync(string subject, string session, CancellationToken ct)
     {
         if (methods.SignOut is not { } signOut)
         {

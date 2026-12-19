@@ -28,17 +28,17 @@ internal enum CodePurpose
 /// <summary>A code issued: the challenge its flow redeems it by, and what's sent.</summary>
 internal sealed record IssuedCode(Guid Challenge, SignInCode Code);
 
-/// <summary>What a try at a code came to.</summary>
+/// <summary>What a try at a code came to. Its default spends nothing.</summary>
 internal enum Redeemed
 {
+    /// <summary>No live code at all (none sent, expired, spent, superseded, or out of tries): no one's guess to count.</summary>
+    NoLiveCode,
+
     /// <summary>The live code, now spent.</summary>
     Yes,
 
     /// <summary>A live code, and not this one: a failed try, counted.</summary>
     Wrong,
-
-    /// <summary>No live code at all (none sent, expired, spent, superseded, or out of tries): no one's guess to count.</summary>
-    NoLiveCode,
 }
 
 /// <summary>
@@ -85,7 +85,6 @@ internal sealed partial class SignInCodeStore(
     public async Task<IssuedCode?> IssueAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CodeChannel channel, string address, CodePurpose purpose,
         string? client, int perAddress, int perClient, CancellationToken ct)
     {
-        var now = time.GetUtcNow();
         var code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6", System.Globalization.CultureInfo.InvariantCulture);
         var key = RandomNumberGenerator.GetBytes(32);
         // One issue per address and per client at a time, on every replica, so two at once can't both fit under the hour's count.
@@ -95,6 +94,8 @@ internal sealed partial class SignInCodeStore(
             turn.Parameters.Add(new() { Value = held });
             await turn.ExecuteNonQueryAsync(ct);
         }
+        // Read in its turn: an issue that waited for it is never older than the one it waited behind.
+        var now = time.GetUtcNow();
         await using (var count = new NpgsqlCommand("""
             select (select count(*) from identity.levee_sign_in_codes where address = $1 and created_at > $3),
                    (select count(*) from identity.levee_sign_in_codes where client = $2 and created_at > $3)
@@ -115,6 +116,16 @@ internal sealed partial class SignInCodeStore(
                 LogLimited(log, "the client address", nameof(SignInMethods.CodesPerClientPerHour), perClient);
                 return null;
             }
+        }
+        // The address's last code for the purpose ends as this one is issued, whatever the two codes' times: one live at a time.
+        await using (var supersede = new NpgsqlCommand("""
+            update identity.levee_sign_in_codes set expires_at = created_at
+            where address = $1 and purpose = $2 and consumed_at is null and expires_at > created_at
+            """, connection, transaction))
+        {
+            supersede.Parameters.Add(new() { Value = address });
+            supersede.Parameters.Add(new() { Value = Purpose(channel, purpose) });
+            await supersede.ExecuteNonQueryAsync(ct);
         }
         var expires = now + Lifetime;
         var challenge = Guid.CreateVersion7();

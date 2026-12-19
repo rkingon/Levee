@@ -18,9 +18,15 @@ internal sealed class StartedChallenge(string session)
     public override string ToString() => nameof(StartedChallenge);
 }
 
-/// <summary>What a try at a challenge's code came to, as the client is told it: the challenge's own count, whatever its code's.</summary>
+/// <summary>
+/// What a try at a challenge's code came to, as the client is told it: the challenge's own count, whatever its code's. Its default
+/// verifies nothing.
+/// </summary>
 internal enum Verified
 {
+    /// <summary>No challenge of this client's (and instance's) holds that session.</summary>
+    Unknown,
+
     Yes,
 
     /// <summary>Not the code.</summary>
@@ -31,9 +37,6 @@ internal enum Verified
 
     /// <summary>Past its time, or verified already.</summary>
     Expired,
-
-    /// <summary>No challenge of this client's (and instance's) holds that session.</summary>
-    Unknown,
 }
 
 internal readonly record struct Verification(Verified Outcome, DateTimeOffset At = default, DateTimeOffset Until = default);
@@ -61,7 +64,6 @@ internal sealed class SignInChallengeStore([FromKeyedServices(IdentitySchema.Log
         CodeChannel channel, string address, int perVisitor, int perAddress, int perClientAddress, CancellationToken ct)
     {
         var client = asking.Client;
-        var now = time.GetUtcNow();
         await using var connection = await identity.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
         await using (var turn = new NpgsqlCommand("select pg_advisory_xact_lock(hashtextextended('levee_sign_in_challenges:' || $1 || chr(10) || $2, 0))",
@@ -71,6 +73,7 @@ internal sealed class SignInChallengeStore([FromKeyedServices(IdentitySchema.Log
             turn.Parameters.Add(new() { Value = visitor });
             await turn.ExecuteNonQueryAsync(ct);
         }
+        var now = time.GetUtcNow();
         await using (var count = new NpgsqlCommand("""
             select count(*), min(created_at) from identity.levee_sign_in_challenges where client_id = $1 and visitor = $2 and created_at > $3
             """, connection, transaction))
