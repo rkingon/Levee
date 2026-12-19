@@ -188,6 +188,8 @@ public sealed class AssetTests : IAsyncDisposable
         using var asset = await signedOut.GetAsync("/app/dist/assets/main-1.js", Ct);
 
         Assert.Contains("src=\"/app/dist/assets/main-1.js\"", linked, StringComparison.Ordinal);
+        // The base a rotated token's forms are held beneath: this web's, never its origin's whole.
+        Assert.Contains("data-base=\"/app/\"", linked, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.OK, asset.StatusCode);
         Assert.Equal("built", await asset.Content.ReadAsStringAsync(Ct));
         Assert.Contains("immutable", asset.Headers.CacheControl!.ToString(), StringComparison.Ordinal);

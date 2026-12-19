@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using Levee.EntityFrameworkCore;
 using Levee.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
@@ -253,6 +254,53 @@ public sealed partial class IdentityHostTests
         Assert.All(tries, t => Assert.Equal("invalid_code", t));
         // The five that landed each counted: the account's lockout reached.
         Assert.NotNull((await FirstPartyHolderAsync(app, address))!.LockoutEnd);
+    }
+
+    [Fact]
+    public async Task Wrong_guesses_at_once_on_the_smallest_pool_each_answer_and_count()
+    {
+        var db = await DatabaseAsync();
+        // Two connections, the least sign-in starts with, and a short wait for one: a try that took a second while holding the
+        // challenge's lock would wait on the other's, and time out.
+        await using var app = await HostAsync(db, Codes, services: s => s.AddKeyedSingleton(IdentitySchema.Login, (sp, _) => LeveeDataSource.Create(
+            sp.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>(), sp.GetRequiredService<Microsoft.Extensions.Hosting.IHostEnvironment>(),
+            IdentitySchema.Login, o => o.Builder = b => (b.ConnectionStringBuilder.MaxPoolSize, b.ConnectionStringBuilder.Timeout) = (2, 3))));
+        using var api = Client(app);
+        var address = Address();
+        await CodeSignInAsync(Client(app), address);
+        var session = (await FirstSendAsync(api, address)).Body.GetProperty("auth_session").GetString()!;
+        var wrong = Outbox.Last(address) == "000000" ? "111111" : "000000";
+
+        var answers = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => FirstVerifyAsync(Client(app), session, wrong)));
+
+        Assert.All(answers, a => Assert.Equal((HttpStatusCode.BadRequest, "invalid_code"), (a.Status, Error(a.Body))));
+        Assert.Equal(4, (await FirstPartyHolderAsync(app, address))!.AccessFailedCount);
+    }
+
+    [Fact]
+    public async Task A_web_names_its_credentials_by_http_basic_as_at_the_token_endpoint_or_in_the_body_never_both()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, Codes);
+        using var api = Client(app);
+        var address = Address();
+        async Task<(HttpStatusCode Status, System.Text.Json.JsonElement Body)> BasicAsync(params (string Key, string Value)[] fields)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "connect/challenge")
+            {
+                Content = new FormUrlEncodedContent(fields.Select(f => KeyValuePair.Create(f.Key, f.Value))),
+                Headers = { Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Basic", Convert.ToBase64String("first:first-secret"u8.ToArray())) },
+            };
+            using var response = await api.SendAsync(request, Ct);
+            return (response.StatusCode, await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(Ct));
+        }
+
+        var (sent, challenge) = await BasicAsync(("login_hint", address), ("levee_address", "203.0.113.40"));
+        var (verified, _) = await BasicAsync(("auth_session", challenge.GetProperty("auth_session").GetString()!), ("code", Outbox.Last(address)));
+        var (twice, twiceBody) = await BasicAsync(("client_secret", "first-secret"), ("login_hint", Address()));
+
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK), (sent, verified));
+        Assert.Equal((HttpStatusCode.BadRequest, "invalid_request"), (twice, Error(twiceBody)));
     }
 
     [Fact]

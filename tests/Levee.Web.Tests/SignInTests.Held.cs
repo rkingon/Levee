@@ -144,6 +144,8 @@ public sealed partial class SignInTests
     [InlineData(429, "", "sign_in.unavailable")]
     [InlineData(429, """{"error":"rate_limited"}""", "sign_in.unavailable")]
     [InlineData(503, """{"error":"slow_down"}""", "sign_in.unavailable")]
+    [InlineData(429, """{"error":"invalid_client"}""", "sign_in.unavailable")]
+    [InlineData(429, """{"error":"unauthorized_client"}""", "sign_in.unavailable")]
     public async Task A_send_answered_429_is_the_visitors_rate_only_when_the_provider_says_so(int status, string body, string code)
     {
         _provider = _ => Task.FromResult(new HttpResponseMessage((HttpStatusCode)status)
@@ -160,6 +162,35 @@ public sealed partial class SignInTests
 
         Assert.Equal(code, Code(await sent.Content.ReadAsStringAsync(Ct)));
         Assert.Equal(code == "sign_in.too_many" ? TimeSpan.FromMinutes(5) : null, sent.Headers.RetryAfter?.Delta);
+    }
+
+    [Fact]
+    public async Task A_web_that_read_discovery_from_an_older_host_finds_the_challenge_endpoint_once_the_host_rolls_forward()
+    {
+        _provider = form => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"auth_session":"flow-1","levee_address":"person@example.test","levee_channel":"email","expires_in":600}""",
+                System.Text.Encoding.UTF8, "application/json"),
+        });
+        await WebAsync("Development", discovery: true, oidc: o => o.RefreshInterval = TimeSpan.FromSeconds(1),
+            map: web => web.MapPost("/start/send", async (HttpContext http, CancellationToken ct) =>
+                await http.SendSignInCodeAsync("person@example.test", ct) is { IsSuccess: false } failed ? LeveeResults.Failure(failed.Error!) : Results.Ok()));
+
+        using var beside = await SendAsync("/start/send", Browser, htmx: true, method: HttpMethod.Post);
+        var read = _discoveries;
+        // The Host rolls to a release whose discovery names it; the web, never restarted, asks again past its refresh interval.
+        _challengeDiscovered = true;
+        await Task.Delay(TimeSpan.FromSeconds(1.5), Ct);
+        HttpStatusCode? after = null;
+        for (var i = 0; i < 3 && after != HttpStatusCode.OK; i++)
+        {
+            using var again = await SendAsync("/start/send", Browser, htmx: true, method: HttpMethod.Post);
+            after = again.StatusCode;
+        }
+
+        Assert.Equal(LeveeErrors.SignInUnavailable, Code(await beside.Content.ReadAsStringAsync(Ct)));
+        Assert.Equal(HttpStatusCode.OK, after);
+        Assert.InRange(_discoveries - read, 1, 3);
     }
 
     [Fact]

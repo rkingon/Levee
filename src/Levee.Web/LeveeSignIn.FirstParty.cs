@@ -106,6 +106,9 @@ public static partial class LeveeSignIn
             // The provider's own answer of the visitor's rate: any other 429 (a proxy's, a limiter in front) says nothing of it.
             case { Status: StatusCodes.Status429TooManyRequests, Error: "slow_down" }:
                 return Error.Unavailable(LeveeErrors.SignInTooMany, "Too many codes asked for from here this hour: try again later.", asked.RetryAfter ?? TimeSpan.FromMinutes(1));
+            case { Status: StatusCodes.Status429TooManyRequests }:
+                LogFirstPartyUnavailable(log, asked.Status, asked.Error);
+                return Error.Unavailable(LeveeErrors.SignInUnavailable, "A code couldn't be sent just now: try again.");
             case { Error: "unauthorized_client" or "invalid_client" } or { Status: StatusCodes.Status404NotFound }:
                 LogFirstPartyRefused(log, asked.Status, asked.Error);
                 return Error.Forbidden(LeveeErrors.SignInRefused, "Signing in here isn't possible.");
