@@ -175,7 +175,8 @@ public sealed partial class IdentityHostTests
         {
             tries.Add((await FirstVerifyAsync(Client(host), earlier, codes[0])).Status);
         }
-        var (verified, _) = await FirstVerifyAsync(Client(second), later, codes[1]);
+        // Verified on the other Host: the two open each other's codes, so the earlier one's refusal is its own.
+        var (verified, _) = await FirstVerifyAsync(Client(first), later, codes[1]);
 
         Assert.Equal([HttpStatusCode.BadRequest, HttpStatusCode.BadRequest], tries);
         Assert.Equal(HttpStatusCode.OK, verified);
@@ -208,10 +209,14 @@ public sealed partial class IdentityHostTests
     {
         var db = await DatabaseAsync();
         var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
-        await using var app = await HostAsync(db, m => { Codes(m); m.CodesPerAddressPerHour = 1; }, services: s => s.AddSingleton<TimeProvider>(clock));
+        // No sweep, which would take the hour's code at the clock's next reading, whenever the count read.
+        await using var app = await HostAsync(db, m => { Codes(m); m.CodesPerAddressPerHour = 1; }, services: s =>
+        {
+            s.AddSingleton<TimeProvider>(clock);
+            NoHostedSweep(s);
+        });
         var address = Address();
-        // The address's code for the hour, a second short of an hour old: written here, as the clock moving an hour on would have
-        // the sweep take it whenever the count read.
+        // The address's code for the hour, a second short of an hour old.
         await using (var owner = NpgsqlDataSource.Create(db.Owner))
         await using (var issued = owner.CreateCommand("""
             insert into identity.levee_sign_in_codes (id, address, purpose, key, hash, created_at, expires_at)
