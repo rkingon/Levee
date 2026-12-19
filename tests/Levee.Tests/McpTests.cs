@@ -189,6 +189,7 @@ public sealed class McpTests
         {
             o.Catalog = LeveeComposition.Catalog;
             o.Send = (_, name, _, _) => Task.FromResult<Result<JsonElement>>(JsonSerializer.SerializeToElement(new { sent = name }));
+            o.List = (_, _) => Task.FromResult<Result<JsonElement>>(JsonSerializer.SerializeToElement(Array.Empty<object>()));
         });
         using var provider = services.BuildServiceProvider();
 
