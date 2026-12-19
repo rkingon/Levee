@@ -210,17 +210,23 @@ public sealed partial class SignInTests : IAsyncDisposable
         return _web = web;
     }
 
+    /// <summary>Whether the provider's discovery names its challenge endpoint: a 0.19 Host's does, a 0.18 Host's doesn't.</summary>
+    private volatile bool _challengeDiscovered;
+
+    private int _discoveries;
+
     private async Task<HttpResponseMessage> AnswerAsync(HttpRequestMessage request, CancellationToken ct)
     {
         if (request.RequestUri!.AbsolutePath.EndsWith("/.well-known/openid-configuration", StringComparison.Ordinal))
         {
+            Interlocked.Increment(ref _discoveries);
             if (_discoveryHeld is { } held)
             {
                 await held.Task;
             }
             return new(HttpStatusCode.OK)
             {
-                Content = new StringContent("""{"issuer":"http://identity.test/","authorization_endpoint":"http://identity.test/connect/authorize","token_endpoint":"http://identity.test/connect/token","jwks_uri":"http://identity.test/.well-known/jwks","levee_guest_merge_endpoint":"http://identity.test/connect/guest/merge","levee_guest_end_endpoint":"http://identity.test/connect/guest/end"}""",
+                Content = new StringContent("""{"issuer":"http://identity.test/","authorization_endpoint":"http://identity.test/connect/authorize","token_endpoint":"http://identity.test/connect/token","jwks_uri":"http://identity.test/.well-known/jwks","levee_guest_merge_endpoint":"http://identity.test/connect/guest/merge","levee_guest_end_endpoint":"http://identity.test/connect/guest/end"}""".Replace("}", _challengeDiscovered ? ""","levee_challenge_endpoint":"http://identity.test/connect/challenge"}""" : "}", StringComparison.Ordinal),
                     Encoding.UTF8, "application/json"),
             };
         }

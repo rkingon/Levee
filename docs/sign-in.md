@@ -1230,12 +1230,14 @@ Three steps, each callable alone: every step Levee takes is checked against the 
 (never a cache), and a challenge is the registration's that began it, so a client registered again under the same
 `client_id` holds none of its last registration's:
 
-1. **Send.** `POST connect/challenge` with the client's credentials and `login_hint` (an email, or a phone number in
-   international form, of a kind the Host sends codes to), a web naming its visitor's address (`levee_address`) as its guest
-   grant does: the code goes under the provider's caps, and the client is answered `auth_session`, `expires_in`,
-   `levee_address` (as sign-in keeps it), `levee_channel` and `levee_codes_per_hour`, the same whether the address has an
-   account, had its hour's codes, or the send failed. A visitor's address that asked for its hour's challenges at the client
-   (`CodesPerClientPerHour`) is answered 429 `slow_down`, with its wait: its own rate, never the address's.
+1. **Send.** `POST connect/challenge` with the client's credentials (`client_id` and `client_secret` in the body, or by
+   HTTP Basic as at the token endpoint, never both; a native app's `client_id` alone) and `login_hint` (an email, or a
+   phone number in international form, of a kind the Host sends codes to), a web naming its visitor's address
+   (`levee_address`) as its guest grant does: the code goes under the provider's caps, and the client is answered
+   `auth_session`, `expires_in`, `levee_address` (as sign-in keeps it), `levee_channel` and `levee_codes_per_hour`, the
+   same whether the address has an account, had its hour's codes, or the send failed. A visitor's address that asked for
+   its hour's challenges at the client (`CodesPerClientPerHour`) is answered 429 `slow_down`, with its wait: its own
+   rate, never the address's.
 2. **Verify.** `POST connect/challenge` with `auth_session` and `code`: the code checked within the challenge's own five
    tries, and spent in the transaction that marks the challenge verified. A wrong one (one that can't be a code, empty
    or past 32 characters, among them, a try that counts towards no account's lockout) is `invalid_code`, the sixth try
@@ -1243,19 +1245,21 @@ Three steps, each callable alone: every step Levee takes is checked against the 
    `invalid_session`; a challenge whose code a cap held back, or a newer send superseded, answers as one whose code is
    live. A wrong guess at a live code counts towards the lockout of the account holding the address, as the Code page's
    does. Verified, the client is answered `verification`, signed by the provider for it (`typ: levee-verification+jwt`,
-   the address in `levee_address`), and nothing else: no account is made, no one is signed in. A web verifies a phone in
-   onboarding, or before a credit pull, with no account ever existing; it leaves the challenge's row (swept a day past
-   its deadlines), the spent code (swept once it's an hour old) and the send's audit where its delivery was dispatched.
+   the address in its `levee_address`), with `expires_in` (its ten minutes), `levee_address` and `levee_channel` (the
+   address proved and its kind) and `levee_verified_at` (Unix seconds); no account is made, no one is signed in. A web
+   verifies a phone in onboarding, or before a credit pull, with no account ever existing; it leaves the challenge's row
+   (swept a day past its deadlines), the spent code (swept once it's an hour old) and the send's audit where its
+   delivery was dispatched.
 3. **Sign in.** The token endpoint, `grant_type=urn:levee:params:oauth:grant-type:verification`, with
-   `levee_verification_token` and `levee_session_token` (the `auth_session`; named so OpenIddict's log redacts them): the
-   verification redeemed once, by its client, under the challenge it was verified in, within ten minutes of the
+   `levee_verification_token` and `levee_session_token` (the `auth_session`; named so OpenIddict's log redacts them):
+   the verification redeemed once, by its client, under the challenge it was verified in, within ten minutes of the
    verification. Only this step makes the account or signs anyone in: it finds the account holding the address or makes
    it (confirmed, as a code's sign-in on the provider's pages makes one), refuses a guest's account, one holding the
    address spelled otherwise, one locked out or unable to sign in (`access_denied`), asks the app's decision (`Decides`,
-   its `SignInAttempt.FirstParty` true, and again at every refresh), and issues the person's tokens: signed in for this very challenge (`levee_login_here`, which a guest's
-   merge asks of the person's token, `auth_time` the verification's), a session (`sid`) of its own, and
-   `levee_first_party` naming the client in the identity token through every refresh. Staff grants, verified addresses,
-   invitations and the sweep hold as for any sign-in.
+   its `SignInAttempt.FirstParty` true, and again at every refresh), and issues the person's tokens: signed in for this
+   very challenge (`levee_login_here`, in the access token alone, which a guest's merge asks of it; `auth_time` the
+   verification's, in both), a session (`sid`) of its own, and `levee_first_party` naming the client in the identity
+   token through every refresh. Staff grants, verified addresses, invitations and the sweep hold as for any sign-in.
 
 An address an external login holds (`RoutesAddresses`) is answered `redirect_to_web` at the send and the verification (403)
 and `invalid_grant` with `levee_reason=redirect_to_web` at the grant, nothing spent: the browser goes to the web's

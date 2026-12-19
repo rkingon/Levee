@@ -41,6 +41,17 @@ internal static class FirstPartyEndpoints
         }
         var issuer = GuestMerges.Issuer(http, options);
         var (client, secret, evidence) = (form[Parameters.ClientId].ToString(), form[Parameters.ClientSecret].ToString(), form[FirstPartyClients.Attestation].ToString());
+        // A client's credentials by HTTP Basic (client_secret_basic), as the token endpoint takes them, or in the body: one way.
+        if (http.Request.Headers.Authorization.ToString() is { Length: > 0 } authorization)
+        {
+            if (Basic(authorization) is not var (id, basicSecret) || form.ContainsKey(Parameters.ClientSecret)
+                || form.ContainsKey(Parameters.ClientId) && client != id)
+            {
+                return FirstPartyClients.Answer(StatusCodes.Status400BadRequest, Errors.InvalidRequest,
+                    "The client's credentials are sent once: by HTTP Basic, or as client_id and client_secret in the body.");
+            }
+            (client, secret) = (id, basicSecret);
+        }
         if (form.ContainsKey("auth_session"))
         {
             return await VerifyAsync(http, form, issuer, client, secret, evidence, methods, clients, challenges, routes, accounts, server.CurrentValue);
@@ -159,6 +170,26 @@ internal static class FirstPartyEndpoints
                 return FirstPartyClients.Answer(StatusCodes.Status400BadRequest, "expired_code", "No code is live for this challenge; send a new one.");
             default:
                 return FirstPartyClients.Answer(StatusCodes.Status400BadRequest, "invalid_session", "The challenge isn't one of this client's.");
+        }
+    }
+
+    /// <summary>RFC 6749 §2.3.1's Basic credentials: <c>client_id:client_secret</c>, each form-urlencoded; null where it isn't that.</summary>
+    private static (string Client, string Secret)? Basic(string authorization)
+    {
+        if (!authorization.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        try
+        {
+            var decoded = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(authorization["Basic ".Length..].Trim()));
+            return decoded.IndexOf(':', StringComparison.Ordinal) is var colon and > 0
+                ? (Uri.UnescapeDataString(decoded[..colon].Replace('+', ' ')), Uri.UnescapeDataString(decoded[(colon + 1)..].Replace('+', ' ')))
+                : null;
+        }
+        catch (FormatException)
+        {
+            return null;
         }
     }
 

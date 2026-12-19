@@ -278,6 +278,32 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task A_web_names_its_credentials_by_http_basic_as_at_the_token_endpoint_or_in_the_body_never_both()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, Codes);
+        using var api = Client(app);
+        var address = Address();
+        async Task<(HttpStatusCode Status, System.Text.Json.JsonElement Body)> BasicAsync(params (string Key, string Value)[] fields)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "connect/challenge")
+            {
+                Content = new FormUrlEncodedContent(fields.Select(f => KeyValuePair.Create(f.Key, f.Value))),
+                Headers = { Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Basic", Convert.ToBase64String("first:first-secret"u8.ToArray())) },
+            };
+            using var response = await api.SendAsync(request, Ct);
+            return (response.StatusCode, await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(Ct));
+        }
+
+        var (sent, challenge) = await BasicAsync(("login_hint", address), ("levee_address", "203.0.113.40"));
+        var (verified, _) = await BasicAsync(("auth_session", challenge.GetProperty("auth_session").GetString()!), ("code", Outbox.Last(address)));
+        var (twice, twiceBody) = await BasicAsync(("client_secret", "first-secret"), ("login_hint", Address()));
+
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK), (sent, verified));
+        Assert.Equal((HttpStatusCode.BadRequest, "invalid_request"), (twice, Error(twiceBody)));
+    }
+
+    [Fact]
     public void A_native_apps_evidence_signs_this_digest_of_each_step()
     {
         // Computed apart from the provider, from the contract FirstPartyAttempt.Request states: a change to either is a change to what apps sign.

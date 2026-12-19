@@ -165,6 +165,35 @@ public sealed partial class SignInTests
     }
 
     [Fact]
+    public async Task A_web_that_read_discovery_from_an_older_host_finds_the_challenge_endpoint_once_the_host_rolls_forward()
+    {
+        _provider = form => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"auth_session":"flow-1","levee_address":"person@example.test","levee_channel":"email","expires_in":600}""",
+                System.Text.Encoding.UTF8, "application/json"),
+        });
+        await WebAsync("Development", discovery: true, oidc: o => o.RefreshInterval = TimeSpan.FromSeconds(1),
+            map: web => web.MapPost("/start/send", async (HttpContext http, CancellationToken ct) =>
+                await http.SendSignInCodeAsync("person@example.test", ct) is { IsSuccess: false } failed ? LeveeResults.Failure(failed.Error!) : Results.Ok()));
+
+        using var beside = await SendAsync("/start/send", Browser, htmx: true, method: HttpMethod.Post);
+        var read = _discoveries;
+        // The Host rolls to a release whose discovery names it; the web, never restarted, asks again past its refresh interval.
+        _challengeDiscovered = true;
+        await Task.Delay(TimeSpan.FromSeconds(1.5), Ct);
+        HttpStatusCode? after = null;
+        for (var i = 0; i < 3 && after != HttpStatusCode.OK; i++)
+        {
+            using var again = await SendAsync("/start/send", Browser, htmx: true, method: HttpMethod.Post);
+            after = again.StatusCode;
+        }
+
+        Assert.Equal(LeveeErrors.SignInUnavailable, Code(await beside.Content.ReadAsStringAsync(Ct)));
+        Assert.Equal(HttpStatusCode.OK, after);
+        Assert.InRange(_discoveries - read, 1, 3);
+    }
+
+    [Fact]
     public void A_sessions_validation_set_aside_takes_every_marker_and_puts_each_back()
     {
         var http = new DefaultHttpContext();

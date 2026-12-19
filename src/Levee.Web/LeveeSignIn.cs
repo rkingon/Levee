@@ -165,6 +165,9 @@ public static partial class LeveeSignIn
             o.UseTokenLifetime = false;
             o.GetClaimsFromUserInfoEndpoint = false;
             o.Scope.Add("offline_access");
+            // How soon discovery is read again when the web finds an endpoint of the provider's missing (a Host rolled forward
+            // since it was read) or a key unknown: soon enough that a roll is seen within a minute, never on every request.
+            o.RefreshInterval = TimeSpan.FromSeconds(30);
             o.TokenValidationParameters.NameClaimType = LeveeClaims.Subject;
             o.Events.OnRedirectToIdentityProvider = async context =>
             {
