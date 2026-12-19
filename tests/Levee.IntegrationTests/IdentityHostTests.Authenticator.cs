@@ -411,9 +411,9 @@ public sealed partial class IdentityHostTests
     public async Task An_authenticator_derived_from_Identitys_is_handed_the_code_as_typed_and_a_provider_holding_async_disposables_starts()
     {
         var db = await DatabaseAsync();
+        // Registered in the place of Identity's own, its name's mapping left as Levee made it.
         await using var app = await HostAsync(db, m => ByAuthenticator(m).Passkeys(),
-            identity: o => o.Identity = i => i.Tokens.ProviderMap[TokenOptions.DefaultAuthenticatorProvider] = new TokenProviderDescriptor(typeof(Punctuated)),
-            services: s => s.AddTransient<Punctuated>());
+            services: s => s.AddTransient<AuthenticatorTokenProvider<IdentityUser>, Punctuated>());
         await ProvisionedAsync(app, "pia", "Correct-horse-5");
         using var http = Client(app);
         await PasswordAtAsync(http, "pia", "Correct-horse-5");

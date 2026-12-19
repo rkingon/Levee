@@ -254,7 +254,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
             return Page();
         }
         // Identity's own pages take its authenticator's code as a person may type it; an app's provider is given it as typed.
-        var typed = Accounts.IdentitysAuthenticator(users.Options, provider) ? code.Replace(" ", "", StringComparison.Ordinal).Replace("-", "", StringComparison.Ordinal) : code;
+        var typed = Accounts.IdentitysAuthenticator(users.Options, HttpContext.RequestServices, provider) ? code.Replace(" ", "", StringComparison.Ordinal).Replace("-", "", StringComparison.Ordinal) : code;
         switch (await codes.RedeemAsync(flow.Challenge, holder.Id, flow.Stamp!, () => users.VerifyTwoFactorTokenAsync(holder, provider, typed), ct))
         {
             case Redeemed.Wrong:
