@@ -36,8 +36,9 @@ bump: minor
 
 ## Levee.Web
 - **A web reads the provider's discovery again when an endpoint of Levee.Identity's is missing,** at most every 30 seconds
-  (`OpenIdConnectOptions.RefreshInterval`, which `AddLeveeSignIn` now sets): a web started beside a 0.18 Host signs people in
-  from its own pages once the Host is on 0.19, with no restart.
+  (`OpenIdConnectOptions.RefreshInterval`, which `AddLeveeSignIn` now sets, also the wait before an unknown signing key
+  asks again): a web started beside a 0.18 Host signs people in from its own pages a moment after the Host is on 0.19,
+  with no restart.
 - **`SendSignInCodeAsync(address)`, `VerifySignInCodeAsync(code)`, `SignInWithProofAsync(proof)`, and
   `SignInWithCodeAsync(code)` for the last two:** a person signed in from the web's own pages, each step a `Result`,
   never an exception; the browser's guest merged and the web's session written in the same request, a flow redeemed only in
