@@ -1,6 +1,6 @@
 ---
 status: built
-release: next
+release: 0.19.0
 from: the maintainer
 supersedes: a-webs-guest-made-server-to-server
 ---
