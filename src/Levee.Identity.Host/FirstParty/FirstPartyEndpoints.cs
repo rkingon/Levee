@@ -136,10 +136,10 @@ internal static class FirstPartyEndpoints
         }
         // One no code could be is a try all the same, held to the challenge's state and tries as any wrong one is, and compared
         // with nothing: never a guess at the account's code.
-        // Read before the try, so a wrong guess at a live code counts against it in the try's own transaction, as the Code page
-        // counts one; nothing in the answer says whether one does.
-        var guessedAt = await accounts.GuessedAtAsync(challenge.Channel, challenge.Address, ct);
-        var verified = await challenges.VerifyAsync(challenge, SignInCodeStore.Typed(code) ? code : null, guessedAt, ct);
+        // A wrong guess at a live code counts against the account holding the address, read only then, in the try's own
+        // transaction, as the Code page counts one; nothing in the answer says whether one does.
+        var verified = await challenges.VerifyAsync(challenge, SignInCodeStore.Typed(code) ? code : null,
+            token => accounts.GuessedAtAsync(challenge.Channel, challenge.Address, token), ct);
         switch (verified.Outcome)
         {
             case Verified.Yes:

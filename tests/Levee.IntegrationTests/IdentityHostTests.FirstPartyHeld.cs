@@ -237,7 +237,7 @@ public sealed partial class IdentityHostTests
         {
             failed = (await FirstVerifyAsync(api, session, wrong)).Status;
         }
-        catch (Npgsql.PostgresException)
+        catch (Npgsql.PostgresException e) when (e.SqlState == "42501" && e.MessageText.Contains("AspNetUsers", StringComparison.Ordinal))
         {
             // The test server hands the Host's failure to its caller.
             failed = null;

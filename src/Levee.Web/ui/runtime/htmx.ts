@@ -118,24 +118,36 @@ function sendAntiforgery(): void {
 
 /** Whether every submission `form` can make (its own, and each submitter's overrides) is a POST to this web, beneath `base`. */
 function postsHere(form: HTMLFormElement, base: string): boolean {
+  // The form's own action and method, never a control named `action` or `method` that shadows them.
+  const own = (name: 'action' | 'method'): string => Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, name)!.get!.call(form) as string;
+  const within = unreserved(base);
   const here = (url: string): boolean => {
     try {
       const to = new URL(url, document.baseURI);
-      return to.origin === location.origin && (to.pathname.startsWith(base) || to.pathname === base.replace(/\/$/, ''));
+      const path = unreserved(to.pathname);
+      return to.origin === location.origin && (path.startsWith(within) || path === within.replace(/\/$/, ''));
     } catch {
       return false;
     }
   };
-  const submissions = [{ action: form.action, method: form.method }];
-  for (const control of form.elements) {
-    if ((control instanceof HTMLButtonElement || control instanceof HTMLInputElement) && (control.type === 'submit' || control.type === 'image')) {
-      submissions.push({
-        action: control.hasAttribute('formaction') ? control.formAction : form.action,
-        method: control.hasAttribute('formmethod') ? control.formMethod : form.method,
-      });
-    }
+  const submissions = [{ action: own('action'), method: own('method') }];
+  // By owner, not ancestry or `elements` (which leaves out an image button): one outside the form (`form=`) submits it too.
+  for (const control of document.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button, input[type="submit"], input[type="image"]')) {
+    if (control.form !== form || !(control.type === 'submit' || control.type === 'image')) continue;
+    submissions.push({
+      action: control.hasAttribute('formaction') ? control.formAction : own('action'),
+      method: control.hasAttribute('formmethod') ? control.formMethod : own('method'),
+    });
   }
   return submissions.every((submission) => submission.method.toLowerCase() === 'post' && here(submission.action));
+}
+
+/** A path with its percent-encoded unreserved characters decoded (RFC 3986 2.3), so two spellings of one path compare alike. */
+function unreserved(path: string): string {
+  return path.replace(/%([0-9A-Fa-f]{2})/g, (escaped, hex: string) => {
+    const character = String.fromCharCode(parseInt(hex, 16));
+    return /[A-Za-z0-9\-._~]/.test(character) ? character : escaped.toUpperCase();
+  });
 }
 
 /** The position each live stream's URL last read from a run, sent back as its stream is opened anew (`levee-after`). */

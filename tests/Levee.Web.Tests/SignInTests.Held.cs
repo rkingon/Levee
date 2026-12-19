@@ -140,12 +140,13 @@ public sealed partial class SignInTests
     }
 
     [Theory]
-    [InlineData("""{"error":"slow_down"}""", "sign_in.too_many")]
-    [InlineData("", "sign_in.unavailable")]
-    [InlineData("""{"error":"rate_limited"}""", "sign_in.unavailable")]
-    public async Task A_send_answered_429_is_the_visitors_rate_only_when_the_provider_says_so(string body, string code)
+    [InlineData(429, """{"error":"slow_down"}""", "sign_in.too_many")]
+    [InlineData(429, "", "sign_in.unavailable")]
+    [InlineData(429, """{"error":"rate_limited"}""", "sign_in.unavailable")]
+    [InlineData(503, """{"error":"slow_down"}""", "sign_in.unavailable")]
+    public async Task A_send_answered_429_is_the_visitors_rate_only_when_the_provider_says_so(int status, string body, string code)
     {
-        _provider = _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+        _provider = _ => Task.FromResult(new HttpResponseMessage((HttpStatusCode)status)
         {
             Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json"),
             Headers = { RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromMinutes(5)) },
@@ -158,6 +159,7 @@ public sealed partial class SignInTests
         using var sent = await SendAsync("/start/send", Browser, htmx: true, method: HttpMethod.Post);
 
         Assert.Equal(code, Code(await sent.Content.ReadAsStringAsync(Ct)));
+        Assert.Equal(code == "sign_in.too_many" ? TimeSpan.FromMinutes(5) : null, sent.Headers.RetryAfter?.Delta);
     }
 
     [Fact]

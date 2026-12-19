@@ -788,4 +788,21 @@ describe('a rotated antiforgery token', () => {
       'a submitter outside it': 't1',
     });
   });
+
+  it('reads each form as it submits, whatever its controls are named or however its path is spelled', () => {
+    const { tokens } = rotate('/portal/', `
+      <form method="post" action="/portal/save">${field('an image button by GET')}<input type="image" formmethod="get" alt="Go"></form>
+      <form id="pictured" method="post" action="/portal/save">${field('an image button outside it')}</form>
+      <input type="image" form="pictured" formaction="https://pay.example/elsewhere" alt="Pay">
+      <form method="post" action="/portal/save"><input name="method" value="x"><input name="action" value="y">
+        <input name="elements" value="z">${field('controls named like its own')}</form>
+      <form method="post" action="/p%6Frtal/save">${field('its path spelled otherwise')}</form>`);
+
+    assert.deepEqual(tokens, {
+      'an image button by GET': 't1',
+      'an image button outside it': 't1',
+      'controls named like its own': 't2',
+      'its path spelled otherwise': 't2',
+    });
+  });
 });
