@@ -2171,12 +2171,12 @@ there to write it with.
 
 - `Consent { get; } -> Levee.Consent!`: The client, the resource, the words and when it was given.
 - `Revoke { get; } -> Levee.Web.PostTarget!`: Revokes it, a button alone.
-- `Where { get; } -> string!`: What its partition is called, its key where the app names none.
+- `Where { get; } -> string!`: What its scope key is called, its key where the app names none; a sub-scope by its partition's name, `Acme (live)`.
 
-**`Levee.Identity.ConsentPartition`**: A partition a consent could be given in.
+**`Levee.Identity.ConsentPartition`**: A scope key a consent could be given at: a partition, or one of its sub-scopes the app offers.
 
 - `Key { get; } -> string!`: Its key, what's posted.
-- `Name { get; } -> string!`: What it's called, its key where the app names none.
+- `Name { get; } -> string!`: What it's called, its key where the app names none; a sub-scope by its partition's name, `Acme (live)`.
 
 **`Levee.Identity.ConsentState`**: A member's answer to a third-party client: the client by the name it gave and the host it's known by (neither verified), where it returns, what it would be allowed and where. `ConsentState.Refused` where the request isn't one waiting for them.
 

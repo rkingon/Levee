@@ -173,7 +173,9 @@ public sealed partial class IdentityHostTests
     [InlineData("")]
     [InlineData("live|")]
     [InlineData("live| ")]
-    public void A_consents_subscopes_are_named_none_blank(string names)
+    [InlineData("live\r\n")]
+    [InlineData("li\0ve")]
+    public void A_consents_subscopes_are_named_none_blank_nor_holding_a_control_character(string names)
     {
         string[] named = names.Length == 0 ? [] : names.Split('|');
         var refused = Assert.Throws<ArgumentException>(() => new LeveeIdentityOptions().ThirdPartyClients(t => t.Subscopes(named)));

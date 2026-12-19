@@ -2561,15 +2561,17 @@ public static LeveeIdentityOptions TakeConnectorsInModes(this LeveeIdentityOptio
 <!-- end-snippet -->
 
 The page shows `acme`, `acme:live` and `acme:test`, a sub-scope by its partition's name where the app names partitions,
-`Acme Corporation (live)`. The member's role in the partition must grant the words asked, and the delegate is held to the
+`Acme Corporation (live)`; the partition itself stays offered, and is the one Levee's page has chosen until the member
+picks another (an app's own consent page may ask for an explicit choice). The member's role in the partition must grant the words asked, and the delegate is held to the
 one key chosen, compared exactly: a consent at `acme:live` reaches neither `acme` nor `acme:test`, and its consent's
 `Scope` (`IConsents`) is that key. The offer is kept with each request as it's asked: a name taken out later is offered by
 no request made from then on, a request already waiting still offers it until it expires (10 minutes), and a consent given
-at it holds until it's revoked on Connected apps.
+at it holds as any consent does, until it's revoked or its member leaves.
 
 **Held:** the key is exact; a consent in `acme` reaching its sub-scopes
 ([held](decisions/a-consent-reaching-its-partitions-subscopes.md)). **You decide:** the sub-scopes offered, the same for every
-partition; at a key where a tenant has no such mode, the app's access policy refuses the caller as it refuses any other.
+partition. Offering one says nothing of whether a tenant has that mode: at a key where it has none, now or later, the
+app's access policy decides, as it does for any caller there.
 
 ### Staff through any MCP client
 

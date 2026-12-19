@@ -56,9 +56,10 @@ public sealed class LeveeThirdPartyClients
     public LeveeThirdPartyClients Subscopes(params string[] names)
     {
         ArgumentNullException.ThrowIfNull(names);
-        if (names.Length == 0 || names.Any(string.IsNullOrWhiteSpace))
+        // A key is posted back from a form and kept as text: a control character (a line break, a NUL) wouldn't come back as it went.
+        if (names.Length == 0 || names.Any(n => string.IsNullOrWhiteSpace(n) || n.Any(char.IsControl)))
         {
-            throw new ArgumentException("A consent's sub-scopes are each named, none blank. Fix: t.Subscopes(\"live\", \"test\"), the names "
+            throw new ArgumentException("A consent's sub-scopes are each named, none blank or holding a control character. Fix: t.Subscopes(\"live\", \"test\"), the names "
                 + "WorkScope.Partitioned(partition, subscope) makes the app's keys of.", nameof(names));
         }
         SubscopesOffered = [.. names.Distinct(StringComparer.Ordinal)];
