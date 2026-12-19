@@ -79,6 +79,42 @@ public sealed class SignInHopTests(Browsers browsers) : IClassFixture<Browsers>
         Assert.Equal("/me?tab=2", await page.GetAttributeAsync("a", "href", new() { Timeout = 30_000 }));
     }
 
+    public static TheoryData<string> Engines { get; } = new() { "chromium", "firefox", "webkit" };
+
+    [Theory, MemberData(nameof(Engines))]
+    public async Task A_session_that_ended_lands_on_the_apps_own_sign_in_page_whose_link_signs_in_again_back_to_the_page(string engine)
+    {
+        // The provider's first tokens last two seconds and it refuses every refresh: the next page past them ends the session.
+        await using var sites = await SitesAsync(https: false, expiresIn: 2, pathBase: "/app", signInAgain: "/log-in");
+        await using var context = await (await browsers.LaunchAsync(engine)).NewContextAsync();
+        var page = await context.NewPageAsync();
+        var navigated = new ConcurrentQueue<string>();
+        page.Request += (_, request) =>
+        {
+            if (request.IsNavigationRequest)
+            {
+                navigated.Enqueue(new Uri(request.Url).PathAndQuery);
+            }
+        };
+        // Its first sign-in takes the web's same-site step, a page of its own, before the provider.
+        await page.GotoAsync(sites.Web + "app/orders?tab=2", new() { Timeout = 30_000 });
+        await page.WaitForFunctionAsync("() => document.body?.textContent === 'ada'", null, new() { Timeout = 30_000 });
+        await Task.Delay(TimeSpan.FromSeconds(3), Ct);
+
+        // The browser keeps the ended session's cookie: the app's page answers it, inside the moment it's still read as ended.
+        await page.GotoAsync(sites.Web + "app/orders?tab=2", new() { Timeout = 30_000 });
+        Assert.Equal("/app/log-in?returnUrl=%2Fapp%2Forders%3Ftab%3D2", new Uri(page.Url).PathAndQuery);
+        Assert.Equal("no one", await page.TextContentAsync("#who", new() { Timeout = 30_000 }));
+        navigated.Clear();
+        await page.ClickAsync("#sign-in", new() { Timeout = 30_000 });
+        await page.WaitForURLAsync(sites.Web + "app/orders?tab=2", new() { Timeout = 30_000 });
+
+        Assert.Equal("ada", await page.TextContentAsync("body", new() { Timeout = 30_000 }));
+        // From the provider's answer straight to the page: never through the sign-in, or the app's page, again.
+        var after = navigated.SkipWhile(n => !n.StartsWith("/app/signin-oidc", StringComparison.Ordinal)).Skip(1).ToList();
+        Assert.Equal(["/app/orders?tab=2"], after);
+    }
+
     private sealed class Running(WebApplication provider, WebApplication web, Stub stub, string providerAt, string webAt) : IAsyncDisposable
     {
         public Stub Provider => stub;
@@ -98,10 +134,10 @@ public sealed class SignInHopTests(Browsers browsers) : IClassFixture<Browsers>
     /// The provider and the web, each on a free port: over http, both at <c>localhost</c> in Development; over https, the web
     /// at <c>localhost</c> and the provider at <c>127.0.0.1</c>, two sites, in Production.
     /// </summary>
-    private static async Task<Running> SitesAsync(bool https, bool refuse = false)
+    private static async Task<Running> SitesAsync(bool https, bool refuse = false, int expiresIn = 900, string? pathBase = null, string? signInAgain = null)
     {
         using var certificate = https ? Certificate() : null;
-        var stub = new Stub(refuse);
+        var stub = new Stub(refuse, expiresIn);
         var provider = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
         provider.WebHost.UseKestrel(k => k.Listen(https ? IPAddress.Loopback : IPAddress.Loopback, 0, l =>
         {
@@ -131,16 +167,28 @@ public sealed class SignInHopTests(Browsers browsers) : IClassFixture<Browsers>
         });
         web.Services.AddSingleton<IWebSessionStore>(new MemorySessions(TimeProvider.System));
         web.Services.AddAppSignIn();
+        web.Services.Configure<Levee.Web.LeveeWebOptions>(o => o.Paths.SignInAgain = signInAgain);
         web.Services.AddAuthentication().AddLeveeSignIn(web.Configuration, o => o.ProviderRevokesRotatedTokens = true);
         // The provider's test certificate, trusted for the web's own calls to it as a deployment's CA would be.
         web.Services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, o =>
             o.BackchannelHttpHandler = new HttpClientHandler { ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator });
         web.Services.AddAuthorization();
         var webApp = web.Build();
+        if (pathBase is not null)
+        {
+            webApp.UsePathBase(pathBase);
+            webApp.UseRouting();
+        }
         webApp.UseAuthentication();
         webApp.UseAuthorization();
         webApp.MapLeveeSignIn();
         webApp.MapGet("/me", (HttpContext http) => Results.Text(http.User.FindFirst("sub")?.Value ?? "")).RequireAuthorization();
+        webApp.MapGet("/orders", (HttpContext http) => Results.Text(http.User.FindFirst("sub")?.Value ?? "")).RequireAuthorization();
+        // The app's own sign-in page: who the browser is, and a link to the web's sign-in, back to where it was.
+        webApp.MapGet("/log-in", (HttpContext http, string? returnUrl) => Results.Content(
+            $"""<!DOCTYPE html><html><body><p id="who">{(http.User.Identity?.IsAuthenticated == true ? "someone" : "no one")}</p>"""
+            + $"""<a id="sign-in" href="{WebUtility.HtmlEncode($"{http.Request.PathBase}/sign-in{QueryString.Create("returnUrl", returnUrl ?? "")}")}">Sign in</a></body></html>""",
+            "text/html"));
         await webApp.StartAsync(Ct);
         var webPort = new Uri(webApp.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First()).Port;
         return new Running(providerApp, webApp, stub, providerAt, $"{(https ? "https" : "http")}://localhost:{webPort}/");
@@ -161,7 +209,7 @@ public sealed class SignInHopTests(Browsers browsers) : IClassFixture<Browsers>
     /// A provider as small as a sign-in needs: its discovery document and keys, an authorization answered by a redirect
     /// (<c>code</c>, <c>state</c>, <c>iss</c>), or a refusal, and the code redeemed for an identity token carrying the nonce.
     /// </summary>
-    internal sealed class Stub(bool refuse)
+    internal sealed class Stub(bool refuse, int expiresIn = 900)
     {
         private readonly RsaSecurityKey _key = new(RSA.Create(2048)) { KeyId = "hops" };
         private readonly ConcurrentDictionary<string, string> _nonces = new();
@@ -169,6 +217,9 @@ public sealed class SignInHopTests(Browsers browsers) : IClassFixture<Browsers>
         private static readonly System.Text.Json.JsonSerializerOptions Unwritten = new() { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
 
         public string Issuer { get; set; } = "";
+
+        /// <summary>Sign-ins answered so far: only the first lasts <c>expiresIn</c>, so a sign-in again isn't over as it lands.</summary>
+        private int _issued;
 
         public ConcurrentQueue<string> Asked { get; } = new();
 
@@ -221,7 +272,7 @@ public sealed class SignInHopTests(Browsers browsers) : IClassFixture<Browsers>
                 });
                 return Results.Json(new Dictionary<string, object>
                 {
-                    ["access_token"] = access, ["refresh_token"] = "the-refresh-token", ["id_token"] = id, ["token_type"] = "Bearer", ["expires_in"] = 900,
+                    ["access_token"] = access, ["refresh_token"] = "the-refresh-token", ["id_token"] = id, ["token_type"] = "Bearer", ["expires_in"] = Interlocked.Increment(ref _issued) == 1 ? expiresIn : 900,
                 });
             });
         }

@@ -94,27 +94,42 @@ public static partial class LeveeResults
             {
                 return;
             }
+            // Already on the app's own sign-in page, a fragment of it refused as no one: sent there again, or reloaded, the page
+            // would lose where it goes back to, and be refused again as it loads. Someone signed in reloads as ever.
+            if (!(error.Kind == ErrorKind.Unauthenticated && !httpContext.User.SignedIn() && SessionGuard.OnSignInAgain(httpContext.Request)))
+            {
+                Navigate(httpContext);
+            }
+            response.ContentType = "application/problem+json";
+            await JsonSerializer.SerializeAsync(response.Body, problem, LeveeJson.Options, httpContext.RequestAborted);
+        }
+
+        /// <summary>The browser sent on as the failure asks: to sign in, or the page loaded again.</summary>
+        private void Navigate(HttpContext http)
+        {
+            var response = http.Response;
             if (signIn is not null)
             {
                 response.HxRedirect(signIn);
             }
             // Signed out, to the web's sign-in and back to the page: a reload would show a page that doesn't ask for one the same
             // form again, empty. Signed in, the session's own sign-in (its refresh, its guard) takes over as the page reloads.
-            else if (error.Kind == ErrorKind.Unauthenticated && !httpContext.User.SignedIn() && SignInMapped(httpContext))
+            else if (error.Kind == ErrorKind.Unauthenticated && !http.User.SignedIn() && SignInMapped(http))
             {
-                response.HxRedirect($"{httpContext.Request.PathBase}{LeveeSignIn.SignInPathOf(httpContext.RequestServices)}?returnUrl={Uri.EscapeDataString(SessionGuard.Page(httpContext.Request))}");
+                var to = LeveeSignIn.SignInAgainOf(http.RequestServices) is { } again
+                    ? LeveeSignIn.SignInAgainAt(http.Request, again)
+                    : $"{http.Request.PathBase}{LeveeSignIn.SignInPathOf(http.RequestServices)}";
+                response.HxRedirect($"{to}?returnUrl={Uri.EscapeDataString(SessionGuard.Page(http.Request))}");
             }
             // Signed in, the reload is bounded: refused again as it loads, the platform refuses what the web forwards.
-            else if (error.Kind == ErrorKind.Unauthenticated && httpContext.User.SignedIn())
+            else if (error.Kind == ErrorKind.Unauthenticated && http.User.SignedIn())
             {
-                Reload(httpContext);
+                Reload(http);
             }
             else if (error.Kind == ErrorKind.Unauthenticated)
             {
                 response.HxRefresh();
             }
-            response.ContentType = "application/problem+json";
-            await JsonSerializer.SerializeAsync(response.Body, problem, LeveeJson.Options, httpContext.RequestAborted);
         }
 
         /// <summary>
