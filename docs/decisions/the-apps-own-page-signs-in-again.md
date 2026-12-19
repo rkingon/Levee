@@ -12,7 +12,8 @@ base and query with it): a page by a redirect, htmx by `HX-Redirect`, a live pag
 by its header; an htmx request the platform refuses as no one goes there too, so a browser past the ended moment lands where
 one inside it does. For the thirty seconds a session's cookie is read as ended, the page answers it as no one, its GET and
 its POST (its steps post to the page itself), and so do the web's sign-in, guest start and same-site step it links to, as a
-navigation reaches them; anything else sent with it is still answered as ended. A guest's sign-in still to be answered is
+navigation reaches them; anything else sent with it is still answered as ended. A fragment or live region of the page itself
+refused as no one leaves the browser on the page, so it never loses where it goes back to by being sent there again. A guest's sign-in still to be answered is
 recovered through the web's sign-in, as before, and carried by the next sign-in from the page, first-party or through it.
 `MapLeveeSignIn` maps what it always did; the page links to its `GET` for the provider's own pages (a passkey, an external
 login), and sends a person it signed in on through it, which goes straight back to the address held to the web's own.

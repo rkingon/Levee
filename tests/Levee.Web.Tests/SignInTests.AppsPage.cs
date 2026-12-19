@@ -18,15 +18,16 @@ public sealed partial class SignInTests
     private const string AppsPage = "/again";
 
     /// <summary>A web whose own sign-in page is <see cref="AppsPage"/>: its GET and its post (its steps post to itself) say who's asking.</summary>
-    private Task<WebApplication> AppsPageWebAsync(string? pathBase = null, Action<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>? oidc = null) => WebAsync(
+    private Task<WebApplication> AppsPageWebAsync(string? pathBase = null, Action<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>? oidc = null,
+        string page = AppsPage) => WebAsync(
         recheck: TimeSpan.Zero,
         pathBase: pathBase,
         oidc: oidc,
-        services: s => s.Configure<LeveeWebOptions>(o => o.Paths.SignInAgain = AppsPage),
+        services: s => s.Configure<LeveeWebOptions>(o => o.Paths.SignInAgain = page),
         map: web =>
         {
-            web.MapGet(AppsPage, (HttpContext http, string? returnUrl) => Results.Text($"{Who(http)} back to {returnUrl}"));
-            web.MapPost(AppsPage, async (HttpContext http, string? step, CancellationToken ct) =>
+            web.MapGet(page, (HttpContext http, string? returnUrl) => Results.Text($"{Who(http)} back to {returnUrl}"));
+            web.MapPost(page, async (HttpContext http, string? step, CancellationToken ct) =>
             {
                 Interlocked.Increment(ref _ran);
                 return step switch
@@ -253,6 +254,78 @@ public sealed partial class SignInTests
         Assert.StartsWith("https://identity.test/connect/authorize", signIn.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.Equal(PendingTransfer, Challenged(signIn.Headers.Location!)!.Items[BoundTransferItem]);
         Assert.False(DeletesCredential(signIn));
+    }
+
+    [Fact]
+    public async Task A_fragment_of_the_apps_own_page_refused_as_no_one_leaves_the_browser_on_the_page_and_its_return()
+    {
+        _provider = _ => Task.FromResult(Refused());
+        await AppsPageWebAsync(pathBase: "/app");
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+        using (await WhileTimePassesAsync(SendAsync("/app/anyone", cookie)))
+        {
+        }
+        const string onPage = "https://web.test/app/again?returnUrl=%2Fapp%2Forders";
+
+        // The page's own region, as it loads under the ended cookie, then as no one past the moment it's read as ended.
+        using var ended = await SendWithAsync("/app/anyone", cookie, ("HX-Request", "true"), ("HX-Current-URL", onPage));
+        _time.Advance(WebSessions.EndedFor);
+        using var refused = await SendWithAsync("/app/unauthenticated", cookie, ("HX-Request", "true"), ("HX-Current-URL", onPage));
+        using var elsewhere = await SendWithAsync("/app/unauthenticated", cookie, ("HX-Request", "true"), ("HX-Current-URL", "https://web.test/app/orders"));
+
+        Assert.Equal((HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized), (ended.StatusCode, refused.StatusCode));
+        Assert.All(new[] { ended, refused }, r => Assert.False(r.Headers.Contains("HX-Redirect") || r.Headers.Contains("HX-Refresh")));
+        Assert.Equal("/app/again?returnUrl=%2Fapp%2Forders", elsewhere.Headers.GetValues("HX-Redirect").Single());
+        Assert.Equal(0, _ran);
+    }
+
+    [Fact]
+    public async Task An_apps_own_page_at_a_path_beyond_ascii_is_sent_to_escaped_and_answered_as_its_own()
+    {
+        _provider = _ => Task.FromResult(Refused());
+        await AppsPageWebAsync(pathBase: "/app", page: "/connexion-équipe");
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+
+        using var ended = await WhileTimePassesAsync(SendAsync("/app/anyone?tab=2", cookie));
+        using var page = await SendAsync(ended.Headers.Location!.OriginalString, cookie);
+
+        Assert.Equal("/app/connexion-%C3%A9quipe?returnUrl=%2Fapp%2Fanyone%3Ftab%3D2", ended.Headers.Location!.OriginalString);
+        Assert.Equal((HttpStatusCode.OK, "no one back to /app/anyone?tab=2"), (page.StatusCode, await page.Content.ReadAsStringAsync(Ct)));
+    }
+
+    [Fact]
+    public async Task A_guest_signs_in_first_party_on_the_apps_own_page_and_what_it_made_is_merged_into_the_person()
+    {
+        _time.SetUtcNow(DateTimeOffset.UtcNow);
+        var merged = false;
+        var guests = Guests;
+        var steps = FirstPartySteps(() => { });
+        _provider = form => form.Contains("grant_type=urn%3Alevee%3Aparams%3Aoauth%3Agrant-type%3Aguest", StringComparison.Ordinal) ? guests(form)
+            : form.Contains("person_token=", StringComparison.Ordinal) ? Merged(() => Volatile.Write(ref merged, true))
+            : form.Contains("grant_type=refresh_token", StringComparison.Ordinal) ? Task.FromResult(Tokens("person-access", "person-refresh", 900))
+            : steps(form);
+        await AppsPageWebAsync(oidc: o => o.Configuration!.AdditionalData["levee_challenge_endpoint"] = "https://identity.test/connect/challenge");
+        var jar = new Jar();
+        jar.Put(Browser);
+        string guestToken;
+        using (var started = await SendAsync("/start", Browser, htmx: true, method: HttpMethod.Post))
+        {
+            jar.Apply(started);
+            guestToken = System.Text.Json.JsonDocument.Parse(Assert.Single(started.Headers.GetValues("HX-Trigger"))).RootElement
+                .GetProperty("levee:antiforgery").GetProperty("token").GetString()!;
+        }
+
+        using var page = await SendAsync(AppsPage + "?returnUrl=%2Fdrafts", jar.Header);
+        using var sent = await PostCancellableAsync(AppsPage + "?step=send", jar.Header, Ct, guestToken);
+        jar.Apply(sent);
+        using var signedIn = await PostCancellableAsync(AppsPage + "?step=code", jar.Header, Ct, guestToken);
+        jar.Apply(signedIn);
+
+        Assert.Equal("g1 back to /drafts", await page.Content.ReadAsStringAsync(Ct));
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK), (sent.StatusCode, signedIn.StatusCode));
+        Assert.Equal("signed-in", await _handled.Task.WaitAsync(Ct));
+        Assert.True(Volatile.Read(ref merged));
+        Assert.Equal("Person", await CallerAsync(jar.Header));
     }
 
     [Theory]

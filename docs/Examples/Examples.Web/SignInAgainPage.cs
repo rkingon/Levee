@@ -12,7 +12,7 @@ internal static class SignInAgainPage
         // A browser whose session ended goes to the app's own page, ?returnUrl= the page it was on, never the provider's.
         builder.Services.AddLeveeWeb(o => o.Paths.SignInAgain = "/log-in");
         var app = builder.Build();
-        // Its steps post to the page itself: there, and nowhere else, a browser still sending the ended session's cookie is no one.
+        // Both steps post to the page itself: beneath it, a browser still sending the ended session's cookie is answered as ended.
         app.MapPost("/log-in", async ([FromForm] string? phone, [FromForm] string? code, [FromForm] string? flow, [FromForm] string? returnUrl,
             HttpContext http, CancellationToken ct) =>
         {

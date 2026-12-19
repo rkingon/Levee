@@ -1276,8 +1276,10 @@ public static partial class LeveeSignIn
 /// A request whose session ended as it was authenticated is answered as signed out before any endpoint runs, so nothing it
 /// would have sent goes to the platform as no one, and the browser is sent to sign in again and back to its page, as a
 /// page's own request is: a page by the challenge, htmx by <c>HX-Redirect</c> to the web's sign-in (<see cref="LeveeWebPaths.SignIn"/>), a live
-/// page's stream by <c>levee:sign-in</c>; anything else is 401. Runs in <c>UseAuthentication</c>, as OpenID Connect's
-/// callbacks do.
+/// page's stream by <c>levee:sign-in</c>; anything else is 401. Where the app names its own sign-in page
+/// (<see cref="LeveeWebPaths.SignInAgain"/>), each goes there instead, a page by a redirect, and the page itself, and the web's
+/// sign-in, guest start and same-site step a link reaches, run as no one. Runs in <c>UseAuthentication</c>, as OpenID
+/// Connect's callbacks do.
 /// </summary>
 internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provider) : IAuthenticationRequestHandler
 {
@@ -1350,7 +1352,7 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
         {
             return false;
         }
-        var signIn = $"{request.PathBase}{again ?? paths.SignIn}";
+        var signIn = request.PathBase.Add(new PathString(again ?? paths.SignIn)).ToUriComponent();
         // A live page's recheck, on whichever replica it lands: the browser leaves the page to sign in, rather than its stream
         // opening again as no one.
         if (request.Path == paths.LiveRecheck)
@@ -1420,6 +1422,11 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
     private static bool IsStream(HttpRequest request) =>
         Microsoft.Net.Http.Headers.MediaTypeHeaderValue.TryParseList(request.Headers.Accept, out var accepts)
         && accepts.Any(a => a.MediaType.Equals("text/event-stream", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Whether an htmx request came from the app's own sign-in page (<see cref="LeveeWebPaths.SignInAgain"/>).</summary>
+    internal static bool OnSignInAgain(HttpRequest request) =>
+        LeveeSignIn.SignInAgainOf(request.HttpContext.RequestServices) is { } again
+        && PathString.FromUriComponent(Page(request).Split('?')[0]).Equals(request.PathBase.Add(new PathString(again)), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The page an htmx request came from (<c>HX-Current-URL</c>), when it's this web's; its root otherwise.</summary>
     internal static string Page(HttpRequest request) =>

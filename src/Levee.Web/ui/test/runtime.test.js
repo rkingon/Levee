@@ -765,6 +765,12 @@ describe("a live page's stream", () => {
 
       const back = new URL('/app/log-in?returnUrl=%2Fapp%2Forders%3Ftab%3D2', document.baseURI).href;
       assert.deepEqual(went, [back, back]);
+
+      // A live region of the sign-in page itself: its stream ends, the page and where it goes back to stay.
+      history.replaceState(null, '', '/app/log-in?returnUrl=%2Fapp%2Forders');
+      const onPage = opened();
+      onPage.dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/log-in' }));
+      assert.deepEqual([went.length, onPage.closed], [2, true]);
     } finally {
       globalThis.fetch = fetch;
       location.assign = assign;

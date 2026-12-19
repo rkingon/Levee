@@ -1717,14 +1717,16 @@ app.MapPost("/start/code", async ([FromForm] string code, [FromForm] string? flo
   names it, `o.Paths.SignInAgain` (null unless named), and Levee sends a browser whose session ended there rather than to
   the provider, `?returnUrl=` the page it was on (its path base and query with it): a page by a redirect, htmx by
   `HX-Redirect`, a live page by `levee:sign-in` and its recheck's header, and an htmx request the platform refuses as no
-  one. Levee's sign-in stays mapped at `o.Paths.SignIn`, and the page links to it (`sign-in?returnUrl=` the address it was
-  given) for what only the provider's pages do (a passkey, an external login). For thirty seconds after a session ends,
+  one. Levee's sign-in stays mapped at `o.Paths.SignIn`, and the page links to it for what only the provider's pages do (a
+  passkey, an external login): a plain link, never boosted, to the path base and `o.Paths.SignIn` with `?returnUrl=` the
+  address it was given. For thirty seconds after a session ends,
   the browser's cookie is read as ended, so nothing it sends runs as no one: except the page itself, its GET and its POST,
   and Levee's sign-in, guest start and same-site step as a link reaches them, each of which answers as for anyone. The
-  page's steps post to the page itself; one posted beneath it is answered as ended. A guest's work moves with the
+  page's steps post to the page itself; one posted beneath it is answered as ended. A fragment of the page refused as no one
+  leaves the browser on it, and where it goes back to with it, rather than sending it there again. A guest's work moves with the
   sign-in from the page, first-party or through the link, as from any: a guest still signed in is that guest there, and
   a guest whose session ended with a sign-in carrying it still to be answered is carried by the next one. Signed in, the
-  page sends the person on through `sign-in?returnUrl=`, which, for someone signed in, goes straight back to the address
+  page sends the person on through the same address, which, for someone signed in, goes straight back to the address
   held to the web's own (another app's path on the same host is the web's root). `MapLeveeSignIn` refuses to start where
   it isn't a literal path of the web's own, or where it's one of Levee's paths or the provider's callbacks
   ([the decision](decisions/the-apps-own-page-signs-in-again.md)). Unchanged: a page that requires sign-in
@@ -1735,7 +1737,7 @@ app.MapPost("/start/code", async ([FromForm] string code, [FromForm] string? flo
 // A browser whose session ended goes to the app's own page, ?returnUrl= the page it was on, never the provider's.
 builder.Services.AddLeveeWeb(o => o.Paths.SignInAgain = "/log-in");
 var app = builder.Build();
-// Its steps post to the page itself: there, and nowhere else, a browser still sending the ended session's cookie is no one.
+// Both steps post to the page itself: beneath it, a browser still sending the ended session's cookie is answered as ended.
 app.MapPost("/log-in", async ([FromForm] string? phone, [FromForm] string? code, [FromForm] string? flow, [FromForm] string? returnUrl,
     HttpContext http, CancellationToken ct) =>
 {
