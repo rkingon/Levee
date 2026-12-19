@@ -175,7 +175,7 @@ internal sealed class WebSessions([FromKeyedServices(IdentitySchema.Login)] Npgs
         }
         if (written && signedOut)
         {
-            await http.RequestServices.GetRequiredService<SessionEnds>().SignedOutAsync(ending!.Subject, ending.Session, http.RequestAborted);
+            await http.RequestServices.GetRequiredService<SessionEnds>().TellAsync(ending!.Subject, ending.Session, http.RequestAborted);
         }
         return Results.Json(new Dictionary<string, object> { ["written"] = written });
     }

@@ -44,8 +44,12 @@ internal static class FirstPartyEndpoints
         // A client's credentials by HTTP Basic (client_secret_basic), as the token endpoint takes them, or in the body: one way.
         if (http.Request.Headers.Authorization.ToString() is { Length: > 0 } authorization)
         {
-            if (Basic(authorization) is not var (id, basicSecret) || form.ContainsKey(Parameters.ClientSecret)
-                || form.ContainsKey(Parameters.ClientId) && client != id)
+            if (Basic(authorization) is not var (id, basicSecret))
+            {
+                return FirstPartyClients.Answer(StatusCodes.Status400BadRequest, Errors.InvalidRequest,
+                    "The Authorization header isn't Basic credentials that can be read: client_id:client_secret, each form-urlencoded, in base64.");
+            }
+            if (form.ContainsKey(Parameters.ClientSecret) || form.ContainsKey(Parameters.ClientId) && client != id)
             {
                 return FirstPartyClients.Answer(StatusCodes.Status400BadRequest, Errors.InvalidRequest,
                     "The client's credentials are sent once: by HTTP Basic, or as client_id and client_secret in the body.");
@@ -79,7 +83,7 @@ internal static class FirstPartyEndpoints
                 "login_hint is an email or a phone number (+ and 8 to 15 digits) of a kind the provider sends codes to.");
         }
         // The visitor's address a confidential web alone may name, as its guest grant does: anyone else is counted by its own.
-        var visitor = IdentityEndpoints.Canonical(http.Connection.RemoteIpAddress)?.ToString();
+        var visitor = IdentityEndpoints.Visitor(http);
         if (form[IdentityEndpoints.AddressParameter].ToString() is { Length: > 0 } asserted)
         {
             if (!asking.Confidential)

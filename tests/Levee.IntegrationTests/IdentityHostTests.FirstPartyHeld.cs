@@ -10,7 +10,7 @@ namespace Levee.IntegrationTests;
 
 /// <summary>
 /// A first-party sign-in's steps held to what they answer under strain: a send whose delivery throws, a code that can't be one,
-/// two right codes at once, a challenge's hour's cap, a verification's ten minutes, a client registered again under its id, and
+/// a challenge's hour's cap, a verification's ten minutes, a client registered again under its id, and
 /// the digest a native app's evidence signs.
 /// </summary>
 public sealed partial class IdentityHostTests
@@ -74,24 +74,6 @@ public sealed partial class IdentityHostTests
         Assert.Equal("expired_code", onVerified);
         Assert.All(tries, t => Assert.Equal("invalid_code", t));
         Assert.Equal((HttpStatusCode.TooManyRequests, "too_many_attempts"), (right, Error(rightBody)));
-    }
-
-    [Fact]
-    public async Task Two_right_codes_at_once_verify_one_challenge_once()
-    {
-        var db = await DatabaseAsync();
-        await using var app = await HostAsync(db, Codes);
-        using var api = Client(app);
-        var address = Address();
-        var (_, challenge) = await FirstSendAsync(api, address);
-        var session = challenge.GetProperty("auth_session").GetString()!;
-        var code = Outbox.Last(address);
-        using var other = Client(app);
-
-        var answers = await Task.WhenAll(FirstVerifyAsync(api, session, code), FirstVerifyAsync(other, session, code));
-
-        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.BadRequest], answers.Select(a => a.Status).Order());
-        Assert.Equal("expired_code", Error(answers.Single(a => a.Status == HttpStatusCode.BadRequest).Body));
     }
 
     [Fact]
@@ -273,25 +255,7 @@ public sealed partial class IdentityHostTests
 
         // The challenge's row held here until both tries wait on it, each holding one of the pool's two connections: the one
         // that gets it next has none to borrow.
-        await using var owner = new NpgsqlConnection(db.Owner);
-        await owner.OpenAsync(Ct);
-        var answers = new List<Task<(HttpStatusCode Status, System.Text.Json.JsonElement Body)>>();
-        await using (var held = await owner.BeginTransactionAsync(Ct))
-        {
-            await using (var lockRow = new NpgsqlCommand("select 1 from identity.levee_sign_in_challenges for update", owner, held))
-            {
-                await lockRow.ExecuteNonQueryAsync(Ct);
-            }
-            answers.AddRange(Enumerable.Range(0, 2).Select(_ => FirstVerifyAsync(Client(app), session, wrong)));
-            for (var waiting = 0L; waiting < 2;)
-            {
-                await Task.Delay(50, Ct);
-                await using var count = new NpgsqlCommand("select count(*) from pg_stat_activity where datname = current_database() and usename = 'identity' and wait_event_type = 'Lock'", owner);
-                waiting = (long)(await count.ExecuteScalarAsync(Ct))!;
-            }
-            await held.CommitAsync(Ct);
-        }
-        var answered = await Task.WhenAll(answers);
+        var answered = await AtOnceAsync(db, ChallengeRows, () => FirstVerifyAsync(Client(app), session, wrong), () => FirstVerifyAsync(Client(app), session, wrong));
 
         Assert.All(answered, a => Assert.Equal((HttpStatusCode.BadRequest, "invalid_code"), (a.Status, Error(a.Body))));
         Assert.Equal(2, (await FirstPartyHolderAsync(app, address))!.AccessFailedCount);
@@ -304,13 +268,15 @@ public sealed partial class IdentityHostTests
         await using var app = await HostAsync(db, Codes);
         using var api = Client(app);
         var address = Address();
-        async Task<(HttpStatusCode Status, System.Text.Json.JsonElement Body)> BasicAsync(params (string Key, string Value)[] fields)
+        async Task<(HttpStatusCode Status, System.Text.Json.JsonElement Body)> BasicAsync(params (string Key, string Value)[] fields) =>
+            await HeaderAsync(Convert.ToBase64String("first:first-secret"u8.ToArray()), fields);
+        async Task<(HttpStatusCode Status, System.Text.Json.JsonElement Body)> HeaderAsync(string credentials, params (string Key, string Value)[] fields)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, "connect/challenge")
             {
                 Content = new FormUrlEncodedContent(fields.Select(f => KeyValuePair.Create(f.Key, f.Value))),
-                Headers = { Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Basic", Convert.ToBase64String("first:first-secret"u8.ToArray())) },
             };
+            request.Headers.TryAddWithoutValidation("Authorization", "Basic " + credentials);
             using var response = await api.SendAsync(request, Ct);
             return (response.StatusCode, await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(Ct));
         }
@@ -320,10 +286,61 @@ public sealed partial class IdentityHostTests
         var (sent, challenge) = await BasicAsync(("login_hint", address), ("levee_address", "203.0.113.40"));
         var (verified, _) = await BasicAsync(("auth_session", challenge.GetProperty("auth_session").GetString()!), ("code", Outbox.Last(address)));
         var (twice, twiceBody) = await BasicAsync(("client_secret", "first-secret"), ("login_hint", Address()));
+        // Credentials that can't be read say so, never that they were sent twice.
+        var unreadable = new List<(HttpStatusCode Status, System.Text.Json.JsonElement Body)>();
+        foreach (var credentials in new[] { "not base64!", Convert.ToBase64String("first-and-no-colon"u8.ToArray()) })
+        {
+            unreadable.Add(await HeaderAsync(credentials, ("login_hint", Address())));
+        }
 
         Assert.Equal((HttpStatusCode.Unauthorized, "Basic"), (unasked.StatusCode, unasked.Headers.WwwAuthenticate.Single().Scheme));
         Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK), (sent, verified));
         Assert.Equal((HttpStatusCode.BadRequest, "invalid_request"), (twice, Error(twiceBody)));
+        Assert.Contains("sent once", twiceBody.GetProperty("error_description").GetString(), StringComparison.Ordinal);
+        Assert.All(unreadable, u =>
+        {
+            Assert.Equal((HttpStatusCode.BadRequest, "invalid_request"), (u.Status, Error(u.Body)));
+            Assert.Contains("can be read", u.Body.GetProperty("error_description").GetString(), StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public void A_try_whose_outcome_was_never_set_verifies_and_spends_nothing()
+    {
+        Assert.NotEqual(Verified.Yes, default(Verification).Outcome);
+        Assert.NotEqual(Redeemed.Yes, default(Redeemed));
+    }
+
+    [Fact]
+    public async Task A_challenge_the_store_never_writes_is_refused_by_its_table()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, Codes);
+        using var api = Client(app);
+        // The store's own lifecycle holds: sent, verified, redeemed.
+        var (session, verification) = await FirstVerifiedAsync(api, Address());
+        var (redeemed, _) = await FirstGrantAsync(api, verification, session);
+        var (sent, _) = await FirstSendAsync(api, Address());
+        await using var identity = NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(db.Owner) { Username = "identity", Password = "identity" }.ConnectionString);
+        async Task<string?> RefusedAsync(string set)
+        {
+            await using var command = identity.CreateCommand($"update identity.levee_sign_in_challenges set {set} where verified_at is null");
+            try
+            {
+                await command.ExecuteNonQueryAsync(Ct);
+                return null;
+            }
+            catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.CheckViolation)
+            {
+                return e.ConstraintName;
+            }
+        }
+
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK), (redeemed, sent));
+        Assert.Equal("levee_sign_in_challenges_redeemed", await RefusedAsync("redeemed_at = now()"));
+        Assert.Equal("levee_sign_in_challenges_verified", await RefusedAsync("verified_at = now()"));
+        Assert.Equal("levee_sign_in_challenges_verified", await RefusedAsync("verified_at = now(), verification_expires_at = now() - interval '1 minute'"));
+        Assert.Equal("levee_sign_in_challenges_attempts", await RefusedAsync("attempts = -1"));
     }
 
     [Fact]

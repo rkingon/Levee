@@ -272,6 +272,89 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task A_first_party_session_ends_only_by_its_identity_token_never_another_token_signed_for_the_web()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => Codes(m.SignsOut(ended => new ForgetSession(ended.Subject, ended.Session))));
+        using var api = Client(app);
+        var (session, verification) = await FirstVerifiedAsync(api, Address());
+        var (_, tokens) = await FirstGrantAsync(api, verification, session);
+        var identity = new Microsoft.IdentityModel.JsonWebTokens.JsonWebToken(tokens.GetProperty("id_token").GetString()!);
+        var server = app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<OpenIddict.Server.OpenIddictServerOptions>>().CurrentValue;
+        // What the identity token says, signed by the provider for the same web, typed as another kind of token.
+        var retyped = new Microsoft.IdentityModel.JsonWebTokens.JsonWebTokenHandler().CreateToken(new Microsoft.IdentityModel.Tokens.SecurityTokenDescriptor
+        {
+            Issuer = identity.Issuer,
+            Audience = "first",
+            TokenType = "at+jwt",
+            SigningCredentials = server.SigningCredentials[0],
+            Subject = new System.Security.Claims.ClaimsIdentity(identity.Claims.Where(c => c.Type is not ("aud" or "iss" or "exp" or "nbf" or "iat"))),
+        });
+        async Task<HttpResponseMessage> EndAsync(string token) => await api.PostAsync("connect/guest/end", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["client_id"] = "first", ["client_secret"] = "first-secret", ["id_token"] = token,
+        }), Ct);
+
+        using var byRetyped = await EndAsync(retyped);
+        var stillSignedIn = (await SendAsync(api, "identity.whoami", new { }, Access(tokens))).Status;
+        using var ended = await EndAsync(identity.EncodedToken);
+
+        Assert.Equal("JWT", identity.Typ);
+        Assert.Equal((HttpStatusCode.BadRequest, HttpStatusCode.OK, HttpStatusCode.OK), (byRetyped.StatusCode, stillSignedIn, ended.StatusCode));
+    }
+
+    [Fact]
+    public async Task A_first_party_sign_out_through_its_webs_session_store_is_written_once()
+    {
+        var db = await DatabaseAsync();
+        // Each write of a sign-out, counted.
+        await PostgresFixture.ExecuteOnAsync(db.Owner, """
+            create table public.ended_writes (at timestamptz not null default clock_timestamp());
+            create function public.ended_written() returns trigger language plpgsql security definer set search_path = pg_catalog, public
+              as $$ begin insert into public.ended_writes default values; return null; end $$;
+            create trigger ended_written after insert or update of signed_out_at on identity.levee_ended_sessions
+              for each row when (new.signed_out_at is not null) execute function public.ended_written();
+            """);
+        await using var app = await HostAsync(db, m => Codes(m.SignsOut(ended => new ForgetSession(ended.Subject, ended.Session))));
+        using var api = Client(app);
+        var (session, verification) = await FirstVerifiedAsync(api, Address());
+        var (_, tokens) = await FirstGrantAsync(api, verification, session);
+        var subject = (await SendAsync(api, "identity.whoami", new { }, Access(tokens))).Body.GetProperty("subject").GetString()!;
+        var key = Microsoft.IdentityModel.Tokens.Base64UrlEncoder.Encode(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(session)));
+        var expires = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeMilliseconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        var written = await StoreAsync(api, "connect/web/session/write", "first", "first-secret", ("key", key), ("expected", ""), ("version", "version-out-xxxxxxx"),
+            ("state", Convert.ToBase64String("signed out"u8)), ("expires", expires), ("ends", tokens.GetProperty("id_token").GetString()!), ("signed_out", "1"));
+        await using var owner = Npgsql.NpgsqlDataSource.Create(db.Owner);
+        await using var count = owner.CreateCommand("select count(*) from public.ended_writes");
+
+        Assert.True(written.Body.GetProperty("written").GetBoolean());
+        Assert.Single(SignedOut.Told, t => t == (subject, Sid(tokens)));
+        Assert.Equal(1L, await count.ExecuteScalarAsync(Ct));
+    }
+
+    [Fact]
+    public async Task A_visitor_is_counted_by_one_address_on_the_providers_pages_and_at_first_party_sends()
+    {
+        var db = await DatabaseAsync();
+        // A dual-stack listener writes an IPv4 visitor as IPv4 mapped into IPv6.
+        await using var app = await HostAsync(db, m => { Codes(m); m.CodesPerClientPerHour = 1; }, front: a => a.Use((http, next) =>
+        {
+            http.Connection.RemoteIpAddress = IPAddress.Parse("::ffff:203.0.113.60");
+            return next(http);
+        }));
+        var (onPage, atSend) = (Address(), Address());
+
+        using var sent = await SendCodeAsync(Client(app), onPage);
+        var (started, _) = await ChallengeAsync(Client(app), ("client_id", "first"), ("client_secret", "first-secret"), ("login_hint", atSend),
+            ("levee_address", "203.0.113.60"));
+
+        // The page's code is the visitor's hour's one: the send's challenge starts, its code held back.
+        Assert.Single(Outbox.Codes[onPage]);
+        Assert.Equal((HttpStatusCode.OK, ""), (started, Outbox.Last(atSend)));
+    }
+
+    [Fact]
     public async Task A_first_party_native_app_signs_in_only_as_the_attested_instance_its_code_was_sent_to()
     {
         var db = await DatabaseAsync();

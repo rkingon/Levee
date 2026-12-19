@@ -72,7 +72,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                 (Error, Refused, Back) = (Unrouted, true, Addresses.Local(HttpContext, ReturnUrl));
                 return Page();
         }
-        var issued = await codes.IssueAsync(via, address, CodePurpose.SignIn, HttpContext.Connection.RemoteIpAddress?.ToString(),
+        var issued = await codes.IssueAsync(via, address, CodePurpose.SignIn, IdentityEndpoints.Visitor(HttpContext),
             methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct);
         // The same flow whether a code went or not: what the page shows says nothing of the address. A registration's account
         // goes on only to a new code for its own address; a password's second factor never becomes a sign-in's.

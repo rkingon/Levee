@@ -795,25 +795,39 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                 }
             }
         }
-        catch (Exception e) when (e is not OperationCanceledException || !http.RequestAborted.IsCancellationRequested)
+        catch (Exception e)
         {
-            Unavailable(e);
-            // The new credential's record written, and what it moved on from unknown: it may be the browser's yet.
+            // The new credential's record written, and what it moved on from unknown: it may be the browser's yet, however the
+            // request ended.
             if (written)
             {
                 http.Items[Uncertain] = true;
             }
+            if (e is OperationCanceledException && http.RequestAborted.IsCancellationRequested)
+            {
+                throw;
+            }
+            Unavailable(e);
             return false;
         }
-        if (from.Selected is { } earlier)
+        try
         {
-            Delete(http, earlier.Cookie);
+            if (from.Selected is { } earlier)
+            {
+                Delete(http, earlier.Cookie);
+            }
+            if (from.Status == SessionStatus.SelfContained)
+            {
+                DeleteWhole(http);
+            }
+            Append(http, credential);
         }
-        if (from.Status == SessionStatus.SelfContained)
+        catch
         {
-            DeleteWhole(http);
+            // Kept, and what it moved on from moved to it: the browser recovers it even with its cookie never sent.
+            http.Items[Uncertain] = true;
+            throw;
         }
-        Append(http, credential);
         var ticket = new AuthenticationTicket(principal, properties, CookieAuthenticationDefaults.AuthenticationScheme);
         http.Items[Key] = new BrowserSession { Status = SessionStatus.Live, Selected = credential, Record = record, State = state, Ticket = ticket };
         return true;
@@ -905,18 +919,38 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                 return true;
             }
         }
-        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Stopped with its write sent or not: the store may have kept it.
+            http.Items[Uncertain] = true;
+            throw;
+        }
+        catch (Exception e)
         {
             Unavailable(e);
         }
         try
         {
-            return await store.ReadAsync(credential.Key, ct) is { } kept && Open(kept)?.Epoch == state.Epoch;
+            if (await store.ReadAsync(credential.Key, ct) is not { } kept)
+            {
+                return false;
+            }
+            if (Open(kept) is not { } opened)
+            {
+                // A record under this new key that no key ring here opens: as likely this write's as not.
+                http.Items[Uncertain] = true;
+                return false;
+            }
+            return opened.Epoch == state.Epoch;
         }
-        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        catch (Exception e)
         {
-            Unavailable(e);
             http.Items[Uncertain] = true;
+            if (e is OperationCanceledException && ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            Unavailable(e);
             return false;
         }
     }
