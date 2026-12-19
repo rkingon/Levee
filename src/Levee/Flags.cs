@@ -92,7 +92,9 @@ internal sealed class Flags(IServiceProvider services, FlagDeclarations declared
         AmbientOperation.CheckedFor = checkedFor;
         using (AmbientOperation.Check())
         {
-            return services.GetService<IFlagSource>() is { } source ? (true, await source.IsOnAsync(flag, partition, ct)) : (false, null);
+            // One registered is made or fails: a factory answering no source never hands its flags to Levee.Plans.
+            var source = Sourced(services) ? services.GetRequiredService<IFlagSource>() : services.GetService<IFlagSource>();
+            return source is null ? (false, null) : (true, await source.IsOnAsync(flag, partition, ct));
         }
     }
 }

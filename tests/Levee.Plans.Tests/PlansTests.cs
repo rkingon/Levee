@@ -163,12 +163,15 @@ public sealed class PlansTests
         Assert.Equal(LeveeErrors.QuotaExceeded, (await Send(host, new Lookup(pro), new Member("cy", pro))).Error!.Code);
     }
 
-    [Fact]
-    public async Task A_flag_source_that_throws_fails_the_call_and_the_listing_whatever_the_plan_would_say()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_flag_source_that_throws_or_isnt_made_fails_the_call_and_the_listing_whatever_the_plan_would_say(bool made)
     {
         await using var postgres = await StartAsync();
         var answers = new AppFlagAnswers();
-        using var host = await HostAsync(postgres, s => s.AddSingleton(answers).AddScoped<IFlagSource, AppFlagSource>());
+        using var host = await HostAsync(postgres, s => s.AddSingleton(answers)
+            .AddScoped<IFlagSource>(p => made ? ActivatorUtilities.CreateInstance<AppFlagSource>(p) : null!));
         var pro = Tenant();
         await Send(host, new SetPlan(pro, "pro"), Operator);
         answers.Throws = true;
