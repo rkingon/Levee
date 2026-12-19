@@ -289,6 +289,7 @@
     },
     "decisions/why-not": {
       "fragments": {
+        "a-third-party-client-acting-in-a-partitions-sub-scopes-acmelive": "decisions/#a-third-party-client-acting-in-a-partitions-sub-scopes-acmelive",
         "consentrefusedyourconsentrefusedpage-reads-as-doubled-brackets": "decisions/#consentrefusedyourconsentrefusedpage-a-type-argument-the-app-names-is-written-as-a-name",
         "keep-a-value-derived-from-an-aggregate-its-stamp-when-its-stale-and-its-recompute-a-households-forecast": "decisions/why-not/#keep-a-value-derived-from-an-aggregate-its-stamp-when-its-stale-and-its-recompute-a-teams-forecast",
         "a-unit-on-a-lists-numeric-items": "decisions/#a-unit-on-a-lists-numeric-items",
