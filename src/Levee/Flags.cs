@@ -80,11 +80,12 @@ internal sealed class Flags(IServiceProvider services, FlagDeclarations declared
     }
 
     /// <summary>
-    /// Whether the app registers a source, read from its registrations, never by making one: a container that can't say is
-    /// read as having none, so a gate only it would answer refuses the start rather than run unanswered.
+    /// Whether the app registers a source, read from its registrations, never by making one: the container's, else the
+    /// composition's. One that can say neither is read as having none, so a gate only a source would answer refuses the start.
     /// </summary>
     public static bool Sourced(IServiceProvider services) =>
-        services.GetService<IServiceProviderIsService>()?.IsService(typeof(IFlagSource)) == true;
+        services.GetService<IServiceProviderIsService>() is { } registered ? registered.IsService(typeof(IFlagSource))
+        : services.GetService<ComposedRegistrations>()?.Services.Any(d => d.ServiceType == typeof(IFlagSource)) == true;
 
     /// <summary>The app's source, made and asked as a check of <paramref name="checkedFor"/>: it acts for no call.</summary>
     private async Task<(bool Sourced, bool? On)> AskAsync(string flag, string partition, OperationContext? checkedFor, CancellationToken ct)
@@ -93,8 +94,7 @@ internal sealed class Flags(IServiceProvider services, FlagDeclarations declared
         using (AmbientOperation.Check())
         {
             // One registered is made or fails: a factory answering no source never hands its flags to Levee.Plans.
-            var source = Sourced(services) ? services.GetRequiredService<IFlagSource>() : services.GetService<IFlagSource>();
-            return source is null ? (false, null) : (true, await source.IsOnAsync(flag, partition, ct));
+            return Sourced(services) ? (true, await services.GetRequiredService<IFlagSource>().IsOnAsync(flag, partition, ct)) : (false, null);
         }
     }
 }

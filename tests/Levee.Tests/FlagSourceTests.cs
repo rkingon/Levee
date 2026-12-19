@@ -180,6 +180,43 @@ public sealed class FlagSourceTests
         Assert.Contains("flags.parent is [Gated(typeof(BetaReports))], but it runs at its parent's level", refused.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>A container that can't say what's registered: only what it resolves.</summary>
+    private sealed class Unprobed(IServiceProvider inner) : IServiceProvider
+    {
+        public object? GetService(Type serviceType) => serviceType == typeof(IServiceProviderIsService) ? null : inner.GetService(serviceType);
+    }
+
+    private sealed class PlansSayOn : IModuleFlags
+    {
+        public Task<bool> IsOnAsync(string flag, string partition, CancellationToken ct) => Task.FromResult(true);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task In_a_container_that_cant_say_what_it_registers_the_compositions_registrations_say_whether_a_source_answers(bool registered)
+    {
+        var services = new ServiceCollection().AddSingleton<IModuleFlags, PlansSayOn>();
+        if (registered)
+        {
+            services.AddScoped<IFlagSource>(_ => null!);
+        }
+        services.AddSingleton(new ComposedRegistrations(services));
+        using var scope = services.BuildServiceProvider().CreateScope();
+        var flags = new Flags(new Unprobed(scope.ServiceProvider), new FlagDeclarations([], [typeof(Fixture.BetaReports)]), new CurrentOperation());
+
+        var asked = flags.IsOnAsync("reports.beta", "acme", checkedFor: null, Ct);
+
+        if (registered)
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => asked);
+        }
+        else
+        {
+            Assert.True(await asked);
+        }
+    }
+
     [Fact]
     public async Task Asked_with_nothing_to_answer_it_IFlags_says_how_to_have_one()
     {
