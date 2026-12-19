@@ -21,10 +21,13 @@ public sealed partial class IdentityHostTests
             browser.Keep(hop.Url, response);
             if (response.Headers.Location is { } location && hops < 12)
             {
-                // A redirect keeps its navigation's chain: same-site only while every address in it is its initiator's site.
+                // A redirect keeps its navigation's chain: same-site only while every address in it is its initiator's site. A 307
+                // sends the same request again, its method and body kept.
                 var to = new Uri(hop.Url, location);
+                var resent = response.StatusCode == HttpStatusCode.TemporaryRedirect;
                 response.Dispose();
-                hop = new Hop(HttpMethod.Get, to, hop.From, SameSite: hop.SameSite && hop.From.Host == to.Host);
+                hop = resent ? hop with { Url = to, SameSite = hop.SameSite && hop.From.Host == to.Host }
+                    : new Hop(HttpMethod.Get, to, hop.From, SameSite: hop.SameSite && hop.From.Host == to.Host);
                 continue;
             }
             if (response.Content.Headers.ContentType?.MediaType == "text/html" && Refresh().Match(await response.Content.ReadAsStringAsync(Ct)) is { Success: true } refresh

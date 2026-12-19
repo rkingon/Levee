@@ -1602,12 +1602,12 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
 
 - **A guest is made on the web's server.** The first time a visitor does something that needs a caller (the funnel's first
   answer), the endpoint calls `await HttpContext.SignInAsGuestAsync(ct)`: the web asks the provider for a guest with its own
-  client credentials, no redirect and no page, signs the browser in with its cookie, and this same request's platform calls
-  already carry the guest's token, the page's next post the antiforgery token of who it is now. Browsing makes no guest.
+  client credentials, the browser sent to no page of the provider's, signs the browser in with its cookie, and this same
+  request's platform calls already carry the guest's token, the page's next post the antiforgery token of who it is now. Browsing makes no guest.
   Someone signed in already stays who they are. Too many guests from the visitor's address is `guest.too_many` (429, its
   wait), a refusal `guest.refused`, the provider out of reach `guest.unavailable`: an answer the app shows, never an
   exception. The form that starts it carries a key, fresh as its page renders: `<GuestKey />` inside a plain form, beside
-  `<AntiforgeryToken />` (an `HxForm` carries one already). The guest is the browser's, claimed under its antiforgery cookie
+  `<AntiforgeryToken />` (an `HxForm` carries one already, and a `<GuestKey />` inside it writes none). The guest is the browser's, claimed under its antiforgery cookie
   (whose token the start checks itself): every form the browser sends at once converges on one guest, the second answered
   `guest.unavailable` before any writes and its retry that guest; a form sent again after its answer was lost is that guest
   again, its credential written again and its session validated (refreshed if due) as any is, never a second guest; one
@@ -1615,10 +1615,24 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   cookie begins a new one. The key is the first write's: the endpoint sends it under the same key (`GuestKey.Field`), so
   that write is made once too. A start with no key, one that isn't a form's own, or no antiforgery cookie to tie it to, is
   refused 400 `guest.key_missing`, logged at Error with the fix. A browser holding a session that isn't live (it signed out,
-  its session ended, a sign-in's answer is still on its way) is answered `guest.unavailable` once, with a credential
-  reserved for its guest, one per browser so every form it sends goes on into the same one; the form sent again makes the
-  guest in it, so its first write is under a credential the browser held before it, and no answer lost or late on the way
-  can take it. A person's sign-in begun with no session takes the browser's guest claim before its callback writes, so a
+  its session ended, a sign-in's answer is still on its way) is answered with a credential reserved for its guest, one
+  per browser so every form it sends goes on into the same one, and the form sent again makes the guest in it, so its
+  first write is under a credential the browser held before it, and no answer lost or late on the way can take it. The
+  browser sends it again itself: answered through `LeveeResults.Failure` or a fragment's failure, that answer is a `307`
+  to the address it posted to (`levee_reserved=1` added to its query), which a plain form, `fetch` and htmx follow with the
+  same method and body, its token and key, so one action makes the guest. That try is never sent round again: one that
+  still presents no reservation (a client that kept no reservation's cookie) is answered `guest.unavailable`, as are one
+  sent before a sign-out that retired the reservation it carried, beside the session it was reserved from (the reservation
+  alone, a form with no session, starts a guest as any such form does), and the first where the app answers the failure
+  itself.
+  Sent again once someone signed in meanwhile (another tab), its form's token names its visitor, never them, and it's
+  refused (`antiforgery.invalid`). A proxy in front of the web passes `levee_reserved` through, as any query
+  ([Deploying](deploying.md#every-replica)). The whole post runs twice, so an endpoint does nothing before the start it
+  wouldn't do again. A fragment's failure keeps the cookies its response already carried, as an endpoint's does, but an
+  antiforgery cookie minted for the form it was rendering, and isn't stored. A sign-out that presents the session but not
+  the reservation (sent before the browser held it), landing between the guest's move into the reservation and its first
+  write there, leaves that guest signed in: the browser's next request is that guest, and signing out again ends it. A
+  person's sign-in begun with no session takes the browser's guest claim before its callback writes, so a
   first guest made meanwhile keeps the browser; one a first form made and never got the answer of is given back as the
   sign-in begins, and carried. A sign-in begun by a link from another site, which never carries the browser's Strict
   antiforgery cookie, takes one step of the web's own first (`/sign-in/continue`, its challenge protected in the
@@ -1632,7 +1646,7 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
 
 <!-- snippet: web-guest -->
 ```csharp
-// The funnel's first answer: the visitor becomes a guest here, server-to-server, no redirect and no page, and this same
+// The funnel's first answer: the visitor becomes a guest here, server-to-server, never via the provider's pages, and this same
 // request's call already carries the guest's token. Browsing before it made nothing.
 app.MapPost("/try", async ([FromForm(Name = GuestKey.Field)] Guid key, HttpContext http, LeveeClient platform, CancellationToken ct) =>
 {
@@ -1660,18 +1674,24 @@ app.MapPost("/try", async ([FromForm(Name = GuestKey.Field)] Guid key, HttpConte
   (`WebClientAsync(..., firstParty: true, ct)`) collects an address and the code sent to it in its own pages, and the
   provider's are never visited: `await http.SendSignInCodeAsync(address, ct)` sends the code (`SignInCodeSent`: the address
   as sign-in keeps it, when the code expires, the flow), `await http.VerifySignInCodeAsync(code, flow, ct)` checks it and
-  answers an `AddressProof` (the address proved, and nothing else: no account read or made, no one signed in, so it verifies
-  a phone with no account ever existing), and `await http.SignInWithProofAsync(proof, ct)` redeems it once: the account
+  answers an `AddressProof` (the address proved, and nothing else: no account made, no one signed in, so it verifies a
+  phone with no account ever existing; a wrong guess at a live code counts towards the lockout of the account holding the
+  address, which the provider reads for it), and `await http.SignInWithProofAsync(proof, ct)` redeems it once: the account
   holding the address found or made, the app's sign-in decision asked, the browser's guest merged as the sign-in callback
   merges it, and the web's session written, this same request's platform calls the person's. `SignInWithCodeAsync(code)` is
-  the last two at once. Each is a post of the web's own page (its antiforgery token held) and answers a `Result`, never an
+  the last two at once. An `AddressProof` is a plain record a web may keep server-side between its pages (a phone verified
+  in onboarding, signed in with later): what signs in is the provider's challenge its token names, never its `Address`; an app
+  reading `Address` reads what it kept, so it keeps it where only it writes. Each is a post of the web's own page (its antiforgery token held) and answers a `Result`, never an
   exception: `sign_in.address_invalid`, `sign_in.elsewhere` (the address signs in at its provider: send the browser to
   `/sign-in`), `sign_in.code_wrong`, `sign_in.code_expired`, `sign_in.too_many` (429), `sign_in.verification_invalid`,
   `sign_in.refused`, `sign_in.signed_in`, `sign_in.session_changed` (send a new code from where the browser is now),
   `sign_in.guest_moved`, `sign_in.guest_refused`, `sign_in.unavailable`. The flow is the browser's, a protected cookie of the
-  web's per flow, holding the session the browser had as the code was sent: verified and redeemed only there, and only while
-  that session holds. A first-party session signs out with the web's sign-out, ended server-to-server and recorded as the
-  person's sign-out, and the browser goes straight back ([Sign-in](sign-in.md#first-party-sign-in-server-to-server)):
+  web's per flow, holding the session the browser had as the code was sent: verified and redeemed only there, and redeemed
+  only while that session holds. Every replica of the web shares one key ring: a record it can't open is taken as retired,
+  so a replica on a ring of its own can sign in over a session whose record it can't read
+  ([Every replica](deploying.md#every-replica)). A
+  first-party session signs out with the web's sign-out, ended server-to-server and recorded as the person's sign-out, and
+  the browser goes straight back ([Sign-in](sign-in.md#first-party-sign-in-server-to-server)):
 
 <!-- snippet: web-first-party-sign-in -->
 ```csharp
@@ -1699,7 +1719,10 @@ app.MapPost("/start/code", async ([FromForm] string code, [FromForm] string? flo
   form posting to it carries the page's (`<AntiforgeryToken />`, or htmx's header). An endpoint that signs out whoever
   asks is never a GET, which a link elsewhere reaches, signing out whoever follows it (logout CSRF); the landing below
   signs out only someone its own rule turns away. Its place is the app's own rule where the sign-in lands, never the
-  sign-in decision of a web whose guests sign in ([the decision](decisions/a-web-endpoint-signs-someone-out.md)):
+  sign-in decision of a web whose guests sign in ([the decision](decisions/a-web-endpoint-signs-someone-out.md)). The
+  provider records it as the web's own sign-out does, the person's: a first-party session's end tells the app's
+  `SignsOut` as one they asked for, since the provider keeps one record of how a session ended, not who chose it; an app
+  that signs someone out by its own rule and needs that told apart records it itself, where its rule decides:
 
 <!-- snippet: web-sign-out-landing -->
 ```csharp
@@ -1901,7 +1924,10 @@ refusal is answered as any failure is ([Failures and 422](#failures-and-422)): t
 plain form's post, the status alone, its body the app's status page's.
 
 - **A sign-in mid-page** hands the page a token for its new caller: `HttpContext.RotateAntiforgery(user)` in the
-  endpoint that signed in, so the next request isn't refused.
+  endpoint that signed in, so the next request isn't refused. The runtime puts it in htmx's header and in the field of
+  every form on the page whose every submission is a POST to this origin beneath the web's path base (never another
+  origin's, a path outside the base, nor a GET's, which would put it in a URL), so a plain form posted next carries it too.
+  At the base `/`, that's every path of the origin: a web sharing its origin with another app mounts beneath a base.
 - **A post from elsewhere** (a payment provider's return) is an endpoint that says so, `DisableAntiforgery()`.
 - **Each web's cookie is its own,** `.Levee.Antiforgery.<ApplicationName>` (`IHostEnvironment.ApplicationName`), so two
   webs on localhost, whose key rings differ, never read each other's token. A web that names the cookie itself

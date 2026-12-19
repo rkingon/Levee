@@ -18,7 +18,7 @@ namespace Levee.Identity;
 internal static class FirstPartyEndpoints
 {
     public static async Task<IResult> ChallengeAsync(HttpContext http, SignInMethods methods, FirstPartyClients clients, SignInChallengeStore challenges,
-        CodeDeliveries deliveries, AddressRoutes routes, Accounts accounts, UserManager<IdentityUser> users, LeveeIdentityOptions options,
+        CodeDeliveries deliveries, AddressRoutes routes, Accounts accounts, LeveeIdentityOptions options,
         IHostEnvironment environment, IOptionsMonitor<OpenIddictServerOptions> server)
     {
         http.Response.Headers.CacheControl = "no-store";
@@ -41,9 +41,20 @@ internal static class FirstPartyEndpoints
         }
         var issuer = GuestMerges.Issuer(http, options);
         var (client, secret, evidence) = (form[Parameters.ClientId].ToString(), form[Parameters.ClientSecret].ToString(), form[FirstPartyClients.Attestation].ToString());
+        // A client's credentials by HTTP Basic (client_secret_basic), as the token endpoint takes them, or in the body: one way.
+        if (http.Request.Headers.Authorization.ToString() is { Length: > 0 } authorization)
+        {
+            if (Basic(authorization) is not var (id, basicSecret) || form.ContainsKey(Parameters.ClientSecret)
+                || form.ContainsKey(Parameters.ClientId) && client != id)
+            {
+                return FirstPartyClients.Answer(StatusCodes.Status400BadRequest, Errors.InvalidRequest,
+                    "The client's credentials are sent once: by HTTP Basic, or as client_id and client_secret in the body.");
+            }
+            (client, secret) = (id, basicSecret);
+        }
         if (form.ContainsKey("auth_session"))
         {
-            return await VerifyAsync(http, form, issuer, client, secret, evidence, methods, clients, challenges, routes, accounts, users, server.CurrentValue);
+            return await VerifyAsync(http, form, issuer, client, secret, evidence, methods, clients, challenges, routes, accounts, server.CurrentValue);
         }
         if (form.ContainsKey(Parameters.LoginHint))
         {
@@ -60,7 +71,7 @@ internal static class FirstPartyEndpoints
         var (asking, refused) = await clients.AuthenticateAsync(http, issuer, client, secret, evidence, FirstPartyStep.Send, hint);
         if (asking is null)
         {
-            return refused!;
+            return refused!.Answered(http);
         }
         if (Addresses.Classify(hint) is not var (channel, address) || (channel == CodeChannel.Email ? methods.Email : methods.Sms) is null)
         {
@@ -88,7 +99,7 @@ internal static class FirstPartyEndpoints
             case AddressRoute.Unavailable:
                 return Unavailable("Whether this address signs in here couldn't be read just now; try again.");
         }
-        var (started, wait, code) = await challenges.StartAsync(asking.Client, visitor ?? "unknown", asking.Instance, channel, address,
+        var (started, wait, code) = await challenges.StartAsync(asking, visitor ?? "unknown", channel, address,
             methods.CodesPerClientPerHour, methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct);
         if (started is null)
         {
@@ -102,7 +113,8 @@ internal static class FirstPartyEndpoints
         return Results.Json(new Dictionary<string, object>
         {
             ["auth_session"] = started.Session,
-            ["expires_in"] = Seconds(started.Expires - challenges.Now),
+            // The code's lifetime, never the time left: a send the caps held back takes none of a delivery's or an issue's time.
+            ["expires_in"] = Seconds(SignInCodeStore.Lifetime),
             ["levee_address"] = address,
             ["levee_channel"] = Verifications.ChannelName(channel),
             ["levee_codes_per_hour"] = methods.CodesPerAddressPerHour,
@@ -110,7 +122,7 @@ internal static class FirstPartyEndpoints
     }
 
     private static async Task<IResult> VerifyAsync(HttpContext http, IFormCollection form, string issuer, string client, string secret, string evidence,
-        SignInMethods methods, FirstPartyClients clients, SignInChallengeStore challenges, AddressRoutes routes, Accounts accounts, UserManager<IdentityUser> users,
+        SignInMethods methods, FirstPartyClients clients, SignInChallengeStore challenges, AddressRoutes routes, Accounts accounts,
         OpenIddictServerOptions server)
     {
         var ct = http.RequestAborted;
@@ -118,16 +130,12 @@ internal static class FirstPartyEndpoints
         var (asking, refused) = await clients.AuthenticateAsync(http, issuer, client, secret, evidence, FirstPartyStep.Verify, FirstPartyClients.Digest(session), code);
         if (asking is null)
         {
-            return refused!;
+            return refused!.Answered(http);
         }
-        if (!SignInChallengeStore.WellFormed(session) || await challenges.FindAsync(asking.Client, session, asking.Instance, ct) is not { } challenge
+        if (!SignInChallengeStore.WellFormed(session) || await challenges.FindAsync(asking, session, ct) is not { } challenge
             || (challenge.Channel == CodeChannel.Email ? methods.Email : methods.Sms) is null)
         {
             return FirstPartyClients.Answer(StatusCodes.Status400BadRequest, "invalid_session", "The challenge isn't one of this client's.");
-        }
-        if (code.Length is 0 or > 32)
-        {
-            return InvalidCode();
         }
         // A code sent before its address was routed proves nothing, and isn't spent; one the route can't be read for waits for it.
         switch (await routes.AskAsync(challenge.Channel, challenge.Address, ct))
@@ -137,7 +145,12 @@ internal static class FirstPartyEndpoints
             case AddressRoute.Unavailable:
                 return Unavailable("The code can't be checked just now; try it again in a minute.");
         }
-        var verified = await challenges.VerifyAsync(challenge, code, ct);
+        // One no code could be is a try all the same, held to the challenge's state and tries as any wrong one is, and compared
+        // with nothing: never a guess at the account's code.
+        // A wrong guess at a live code counts against the account holding the address, read only then, in the try's own
+        // transaction, as the Code page counts one; nothing in the answer says whether one does.
+        var verified = await challenges.VerifyAsync(challenge, SignInCodeStore.Typed(code) ? code : null,
+            (connection, transaction, token) => accounts.GuessedAtAsync(connection, transaction, challenge.Channel, challenge.Address, token), ct);
         switch (verified.Outcome)
         {
             case Verified.Yes:
@@ -150,14 +163,6 @@ internal static class FirstPartyEndpoints
                     ["levee_verified_at"] = verified.At.ToUnixTimeSeconds(),
                 });
             case Verified.Wrong:
-                // A wrong guess at a live code counts towards the lockout of the account holding the address as it was written, as the
-                // Code page counts one; nothing in the answer says whether one does.
-                if (verified.Counted && users.SupportsUserLockout && await accounts.HolderAsync(challenge.Channel, challenge.Address, ct) is { } holder
-                    && Accounts.HeldAs(holder, challenge.Channel, challenge.Address) && !await accounts.GuestAccountAsync(holder.Id, ct)
-                    && !await users.IsLockedOutAsync(holder))
-                {
-                    await users.AccessFailedAsync(holder);
-                }
                 return InvalidCode();
             case Verified.Exhausted:
                 return FirstPartyClients.Answer(StatusCodes.Status429TooManyRequests, "too_many_attempts", "This code's tries are spent; send a new one.");
@@ -165,6 +170,26 @@ internal static class FirstPartyEndpoints
                 return FirstPartyClients.Answer(StatusCodes.Status400BadRequest, "expired_code", "No code is live for this challenge; send a new one.");
             default:
                 return FirstPartyClients.Answer(StatusCodes.Status400BadRequest, "invalid_session", "The challenge isn't one of this client's.");
+        }
+    }
+
+    /// <summary>RFC 6749 §2.3.1's Basic credentials: <c>client_id:client_secret</c>, each form-urlencoded; null where it isn't that.</summary>
+    private static (string Client, string Secret)? Basic(string authorization)
+    {
+        if (!authorization.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        try
+        {
+            var decoded = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(authorization["Basic ".Length..].Trim()));
+            return decoded.IndexOf(':', StringComparison.Ordinal) is var colon and > 0
+                ? (Uri.UnescapeDataString(decoded[..colon].Replace('+', ' ')), Uri.UnescapeDataString(decoded[(colon + 1)..].Replace('+', ' ')))
+                : null;
+        }
+        catch (FormatException)
+        {
+            return null;
         }
     }
 

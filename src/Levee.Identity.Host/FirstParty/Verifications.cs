@@ -48,7 +48,8 @@ internal static class Verifications
         }
         var validated = await new JsonWebTokenHandler().ValidateTokenAsync(token, new TokenValidationParameters
         {
-            ValidIssuers = [issuer, issuer.TrimEnd('/')],
+            // The issuer it was signed under, exactly: a provider whose issuer changed since signs anew.
+            ValidIssuer = issuer,
             ValidAudience = client,
             ValidTypes = [Type],
             ValidAlgorithms = [.. server.SigningCredentials.Select(c => c.Algorithm)],

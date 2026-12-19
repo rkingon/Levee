@@ -39,12 +39,16 @@ internal sealed class SignInStoreCheck([FromKeyedServices(IdentitySchema.Login)]
 
     private static readonly (string Table, string[] Privileges) Provisions = ("levee_provisionings", ["SELECT", "INSERT", "UPDATE"]);
 
+    // A first-party client's challenge, begun, verified and redeemed as it signs in; its DELETE is the sweep's.
+    private static readonly (string Table, string[] Privileges) Challenges = ("levee_sign_in_challenges", ["SELECT", "INSERT", "UPDATE"]);
+
     private readonly (string Table, string[] Privileges)[] _needed =
         [
             .. Always,
             .. methods.ExternalDeclared ? new[] { Held } : [],
             .. methods.Source is null ? [] : new[] { Binds },
             .. methods.Provisioning is null ? [] : new[] { Provisions },
+            .. methods.Codes ? new[] { Challenges } : [],
         ];
 
     public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)

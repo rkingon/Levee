@@ -90,7 +90,7 @@ public sealed partial class SampleWebTests(BuiltSample built)
         Assert.Matches(@"<style>:root\{--theme-color-background:#ffffff;", head);
         Assert.Matches(@"<link rel=""stylesheet"" href=""/dist/assets/main-[\w-]+\.css"" />", head);
         Assert.Matches(@"<script type=""module"" src=""/dist/assets/main-[\w-]+\.js""></script>", head);
-        Assert.Matches(@"<meta name=""levee-antiforgery"" content=""[^""]+"" data-header=""RequestVerificationToken"" />", head);
+        Assert.Matches(@"<meta name=""levee-antiforgery"" content=""[^""]+"" data-header=""RequestVerificationToken"" data-base=""/"" />", head);
         // An element's chunk loads when its tag shows, never with the page.
         Assert.DoesNotContain("x-hello", head, StringComparison.Ordinal);
         Assert.Contains("<x-hello", page, StringComparison.Ordinal);

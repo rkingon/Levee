@@ -211,6 +211,9 @@ internal sealed partial class SignInCodeStore(
 
     private static string Normalized(string code) => new([.. code.Where(char.IsAsciiDigit)]);
 
+    /// <summary>Whether <paramref name="code"/> could be a code as a person types one: six digits once what isn't one is dropped.</summary>
+    public static bool Typed(string? code) => code is { Length: > 0 and <= 32 } && Normalized(code).Length == 6;
+
     private static byte[] Hash(byte[] key, string code) => HMACSHA256.HashData(key, Encoding.ASCII.GetBytes(code));
 
     private static string Purpose(CodeChannel channel, CodePurpose purpose) => (channel == CodeChannel.Email ? "email:" : "sms:") + purpose switch

@@ -461,7 +461,12 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Forbidden, Web = true)]
     public const string GuestRefused = "guest.refused";
 
-    /// <summary>The provider couldn't make the visitor a guest just now (out of reach, failing, or its decision unanswered): try again.</summary>
+    /// <summary>
+    /// The provider couldn't make the visitor a guest just now (out of reach, failing, or its decision unanswered), or the guest an
+    /// earlier try made is back in the browser with its token's refresh unanswered: try again. A start that just reserved its
+    /// guest's credential and may be sent again (never a try sent again already, nor one sent before a sign-out), answered by
+    /// <c>LeveeResults.Failure</c>, is a 307 instead, sending the form again once with its query marked <c>levee_reserved</c>.
+    /// </summary>
     [LeveeCode(ErrorKind.Unavailable, Web = true)]
     public const string GuestUnavailable = "guest.unavailable";
 
@@ -486,20 +491,23 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Forbidden, Web = true)]
     public const string SignInElsewhere = "sign_in.elsewhere";
 
-    /// <summary>The code isn't the one sent: try it again (a few tries a code), or send a new one.</summary>
+    /// <summary>
+    /// The code isn't the one live for this browser's challenge (mistyped, or a newer send replaced it): try it again (a few tries a
+    /// challenge), or send a new one.
+    /// </summary>
     [LeveeCode(ErrorKind.Validation, Web = true)]
     public const string SignInCodeWrong = "sign_in.code_wrong";
 
     /// <summary>
-    /// No code is live for this browser's challenge: it expired, was used, a newer one replaced it, or none was asked for in this
-    /// browser. Send a new one.
+    /// No code is live for this browser's challenge: it expired, was used, its tries are spent, or none was asked for in this
+    /// browser. Fix: send a new code (<c>SendSignInCodeAsync</c>); no wait makes this one work again.
     /// </summary>
     [LeveeCode(ErrorKind.Validation, Web = true)]
     public const string SignInCodeExpired = "sign_in.code_expired";
 
     /// <summary>
-    /// Too many tries: the code's tries are spent (send a new one), or the visitor's address asked for its hour's challenges (try
-    /// again after <see cref="Error.RetryAfter"/>). 429 over HTTP: the visitor's own rate.
+    /// The visitor's address asked for its hour's challenges: try again after <see cref="Error.RetryAfter"/>. 429 over HTTP: the
+    /// visitor's own rate. (A code whose tries are spent is <see cref="SignInCodeExpired"/>: a new code, not a wait.)
     /// </summary>
     [LeveeCode(ErrorKind.Unavailable, Web = true, Status = 429)]
     public const string SignInTooMany = "sign_in.too_many";
@@ -512,7 +520,8 @@ public static class LeveeErrors
 
     /// <summary>
     /// The provider refused the sign-in: the app's sign-in decision said no, the account can't sign in (locked out, or the
-    /// address isn't one it signs in by), or the web isn't a first-party client. Nothing changed for the browser.
+    /// address isn't one it signs in by), or the web isn't a first-party client. No one was signed in; a guest the browser held by
+    /// its claim alone, given back as the code was asked for, is the browser's again, its cookie and the page's token with it.
     /// </summary>
     [LeveeCode(ErrorKind.Forbidden, Web = true)]
     public const string SignInRefused = "sign_in.refused";
@@ -522,8 +531,9 @@ public static class LeveeErrors
     public const string SignInSignedIn = "sign_in.signed_in";
 
     /// <summary>
-    /// The browser's session changed since its code was sent (signed out, or another guest or person since): nothing was
-    /// redeemed. Send a new code from where the browser is now.
+    /// The browser's session changed since its code was sent (signed out, or another guest or person since): no one was signed in
+    /// here. Send a new code from where the browser is now: a change seen only as the session was written finds the verification
+    /// spent already, the tokens it issued asked to be revoked.
     /// </summary>
     [LeveeCode(ErrorKind.Conflict, Web = true)]
     public const string SignInSessionChanged = "sign_in.session_changed";

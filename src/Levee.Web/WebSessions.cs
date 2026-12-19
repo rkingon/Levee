@@ -214,6 +214,9 @@ internal sealed class BrowserSession
 
     /// <summary>The credentials the browser sent below the one selected, unread: a sign-out reads them for reservations too.</summary>
     public List<Credential> Older { get; } = [];
+
+    /// <summary>The browser sent a reservation retired unused (a sign-out's, or one its session moved on from) above the one selected.</summary>
+    public bool Retired { get; set; }
 }
 
 /// <summary>
@@ -356,6 +359,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                     }
                     else
                     {
+                        session.Retired = true;
                         Delete(http, credential.Cookie);
                     }
                     (session.Selected, session.Record, session.State, session.Ticket, session.Status) = (null, null, null, null, SessionStatus.None);
@@ -1094,6 +1098,28 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     private static DateTimeOffset Latest(DateTimeOffset one, DateTimeOffset other) => one > other ? one : other;
 
     /// <summary>
+    /// Whether the request presents a reservation retired unused, wherever it sorts among what it sent: one sent before the
+    /// sign-out that retired it, which the browser asked to be no one after. A record this replica can't open is read as one,
+    /// the one selected too.
+    /// </summary>
+    public async Task<bool> PresentsRetiredAsync(HttpContext http, BrowserSession session)
+    {
+        if (session.Retired || session is { Record: not null, State: null })
+        {
+            return true;
+        }
+        foreach (var older in session.Older)
+        {
+            if (await store.ReadAsync(older.Key, http.RequestAborted) is { } record
+                && (Open(record) is not { } state || state is { Reserved: not null, Ticket: null } && state is not { MovedTo: null, Ended: null }))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
     /// A browser's guest claim: the credential its guest begins under, the browser it's for (a digest of its antiforgery
     /// cookie), since when it's claimed (none: released), and until when a sign-in carrying that credential's guest may still
     /// be answered (<see cref="KeepReferenceAsync"/>), which no form claims over.
@@ -1154,8 +1180,8 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                 {
                     return (false, kept.Credential, true);
                 }
-                // Still being made by another try: nothing in it yet.
-                if (named is not { Ticket: not null } && kept.Claimed is { } claimed && now - claimed < KeyClaimFor)
+                // Still being made by another try: nothing in it yet. One ended (its guest gone for good) is being made by none.
+                if (named is null or { Ticket: null, Ended: null } && kept.Claimed is { } claimed && now - claimed < KeyClaimFor)
                 {
                     return (false, null, false);
                 }
@@ -1240,9 +1266,29 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
         }
         credential = credential with { BegunAt = state.BegunAt };
         Append(http, credential);
+        http.Items[GivenBackFrom] = http.Items[Key];
         http.Items[Key] = new BrowserSession { Status = SessionStatus.Live, Selected = credential, Record = record, State = state, Ticket = opened };
         return opened;
     }
+
+    /// <summary>
+    /// A guest <see cref="ResumeAsync"/> gave back that isn't kept: the cookie this response was to give taken off it, never a
+    /// deletion (another tab may hold that credential's cookie, from a give-back that held), and the request the browser's as
+    /// it was, so nothing it answers hands the page a token for a guest no request can be.
+    /// </summary>
+    internal static void Withdraw(HttpContext http)
+    {
+        if (http.Items[Key] is BrowserSession { Selected: { } given } && http.Items.TryGetValue(GivenBackFrom, out var before))
+        {
+            http.Items.Remove(GivenBackFrom);
+            var prefix = given.Cookie + "=";
+            http.Response.Headers.SetCookie = new Microsoft.Extensions.Primitives.StringValues(
+                [.. http.Response.Headers.SetCookie.Where(c => c is not null && !c.StartsWith(prefix, StringComparison.Ordinal))]);
+            http.Items[Key] = before;
+        }
+    }
+
+    private static readonly object GivenBackFrom = new();
 
     /// <summary>
     /// The browser a request comes from, as far as a form key binds it: its antiforgery cookie, digested; or the one this request

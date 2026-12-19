@@ -34,7 +34,7 @@ export interface ToastDetail {
  */
 interface LeveeEvents {
   'levee:toast': CustomEvent<ToastDetail>;
-  'levee:antiforgery': CustomEvent<{ token: string }>;
+  'levee:antiforgery': CustomEvent<{ token: string; field?: string }>;
   'levee:failed': CustomEvent<Problem | null>;
   'htmx:configRequest': CustomEvent<{ verb: string; headers: Record<string, string>; elt: Element }>;
   'htmx:beforeSwap': CustomEvent<HtmxBeforeSwapDetails & { elt: Element }>;

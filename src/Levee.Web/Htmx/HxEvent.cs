@@ -63,7 +63,7 @@ public static class LeveeEvents
 /// <summary>What a toast says: its <paramref name="Message"/>, and its <paramref name="Kind"/> as the toast's <c>data-kind</c> (info, success, error).</summary>
 public sealed record ToastDetail(string Message, string Kind = "info");
 
-internal sealed record AntiforgeryDetail(string Token);
+internal sealed record AntiforgeryDetail(string Token, string? Field);
 
 internal static partial class HxEventName
 {

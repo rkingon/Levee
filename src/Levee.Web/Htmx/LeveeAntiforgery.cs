@@ -17,7 +17,8 @@ public static class LeveeAntiforgery
 
     /// <summary>
     /// After a sign-in (or out) mid-page, the token the page holds names the caller before it: this makes the signed-in
-    /// caller's and hands it to the page (a <c>levee:antiforgery</c> event the runtime reads), so the next request isn't refused.
+    /// caller's and hands it to the page (a <c>levee:antiforgery</c> event the runtime reads, into htmx's header and every form's
+    /// field), so the next request isn't refused.
     /// </summary>
     public static HttpContext RotateAntiforgery(this HttpContext http, ClaimsPrincipal signedIn)
     {
@@ -25,7 +26,7 @@ public static class LeveeAntiforgery
         ArgumentNullException.ThrowIfNull(signedIn);
         http.User = signedIn;
         var tokens = http.RequestServices.GetRequiredService<IAntiforgery>().GetAndStoreTokens(http);
-        http.Response.Trigger(LeveeEvents.Antiforgery, new AntiforgeryDetail(tokens.RequestToken!));
+        http.Response.Trigger(LeveeEvents.Antiforgery, new AntiforgeryDetail(tokens.RequestToken!, tokens.FormFieldName));
         return http;
     }
 

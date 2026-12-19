@@ -102,6 +102,55 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     public static readonly TimeSpan FreshFor = TimeSpan.FromMinutes(10);
 
     /// <summary>
+    /// A wrong guess at <paramref name="holder"/>'s code sent to its <paramref name="channel"/>, counted towards its lockout
+    /// (<see cref="FailedGuess"/>).
+    /// </summary>
+    public async Task FailedGuessAsync(IdentityUser holder, CodeChannel channel, CancellationToken ct)
+    {
+        await db.Database.OpenConnectionAsync(ct);
+        try
+        {
+            await new FailedGuess(holder.Id, channel, (channel == CodeChannel.Email ? holder.Email : holder.PhoneNumber) ?? "", users.Options.Lockout)
+                .CountAsync((NpgsqlConnection)db.Database.GetDbConnection(), null, time.GetUtcNow(), ct);
+        }
+        finally
+        {
+            await db.Database.CloseConnectionAsync();
+        }
+    }
+
+    /// <summary>
+    /// The account a wrong guess at <paramref name="address"/>'s code counts against, read in <paramref name="transaction"/> on its
+    /// own connection (a lookup that took another from the pool while this one holds the challenge's lock could wait on itself):
+    /// the one holding it confirmed, as <see cref="HolderAsync(CodeChannel, string, CancellationToken)"/> finds it and as it was
+    /// written, never a guest's; null for none, or where the store keeps no lockout.
+    /// </summary>
+    public async Task<FailedGuess?> GuessedAtAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CodeChannel channel, string address,
+        CancellationToken ct)
+    {
+        if (!users.SupportsUserLockout)
+        {
+            return null;
+        }
+        // A guest's account, live or merged away and not yet deleted (GuestAccountAsync), is never one a guess counts against.
+        await using var command = new NpgsqlCommand($"""
+            select u."Id", {(channel == CodeChannel.Email ? "u.\"Email\"" : "u.\"PhoneNumber\"")},
+                   exists (select from identity.levee_guests g where g.subject = u."Id" and (g.promoted_at is null or g.deleted_at is not null))
+            from identity."AspNetUsers" u
+            where {(channel == CodeChannel.Email ? "u.\"EmailConfirmed\" and u.\"NormalizedEmail\" = $1" : "u.\"PhoneNumberConfirmed\" and u.\"PhoneNumber\" = $1")}
+            limit 1
+            """, connection, transaction);
+        command.Parameters.Add(new() { Value = channel == CodeChannel.Email ? users.NormalizeEmail(address) : address });
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct) || reader.IsDBNull(1) || reader.GetBoolean(2))
+        {
+            return null;
+        }
+        var (id, held) = (reader.GetString(0), reader.GetString(1));
+        return channel != CodeChannel.Email || Levee.Addresses.Email(held) == address ? new FailedGuess(id, channel, held, users.Options.Lockout) : null;
+    }
+
+    /// <summary>
     /// Whether <paramref name="subject"/> is a guest's account: live, or merged away and not yet deleted. Never one a sign-in
     /// proves, though a guest's user name, its id, can name one; a guest 0.14 promoted in place is the person's now.
     /// </summary>
@@ -504,4 +553,37 @@ internal sealed record PresentedCookie(ClaimsPrincipal Principal, Authentication
     /// <summary>The account the request's cookie names, as it presented it; null where none is signed in.</summary>
     public static async Task<IdentityUser?> AccountAsync(HttpContext http, UserManager<IdentityUser> users) =>
         await ReadAsync(http) is { } cookie ? await users.GetUserAsync(cookie.Principal) : null;
+}
+
+/// <summary>
+/// A wrong guess at account <see cref="Holder"/>'s code sent to its <see cref="Channel"/>, counted towards its lockout as Identity's
+/// <c>AccessFailedAsync</c> counts one (at the limit its lockout's end set and its count begun again, whether or not its lockout is
+/// enabled), in one statement over the row as it is, in whatever transaction the guess is recorded in: two guesses at once both
+/// count, where Identity's read-then-write loses one to the other's version. Nothing for an account locked out now, as
+/// Identity's callers check first, nor for one that no longer holds the guessed address confirmed: the guess was at that.
+/// </summary>
+internal sealed class FailedGuess(string holder, CodeChannel channel, string held, LockoutOptions lockout)
+{
+    public string Holder { get; } = holder;
+
+    public CodeChannel Channel { get; } = channel;
+
+    public async Task CountAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, DateTimeOffset now, CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand($"""
+            update identity."AspNetUsers" set
+              "LockoutEnd" = case when "AccessFailedCount" + 1 >= $2 then $3 else "LockoutEnd" end,
+              "AccessFailedCount" = case when "AccessFailedCount" + 1 >= $2 then 0 else "AccessFailedCount" + 1 end,
+              "ConcurrencyStamp" = $4
+            where "Id" = $1 and not ("LockoutEnabled" and "LockoutEnd" is not null and "LockoutEnd" >= $5)
+              and {(Channel == CodeChannel.Email ? "\"Email\" = $6 and \"EmailConfirmed\"" : "\"PhoneNumber\" = $6 and \"PhoneNumberConfirmed\"")}
+            """, connection, transaction);
+        command.Parameters.Add(new() { Value = Holder });
+        command.Parameters.Add(new() { Value = lockout.MaxFailedAccessAttempts });
+        command.Parameters.Add(new() { Value = now + lockout.DefaultLockoutTimeSpan });
+        command.Parameters.Add(new() { Value = Guid.NewGuid().ToString() });
+        command.Parameters.Add(new() { Value = now });
+        command.Parameters.Add(new() { Value = held });
+        await command.ExecuteNonQueryAsync(ct);
+    }
 }

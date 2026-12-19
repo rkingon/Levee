@@ -122,18 +122,24 @@ An upgrade is a release like any other, its Tool first. Each step, in order:
 6. **Then the Hosts**, as [the release](#the-release) rolls them, or, where the release's section below says so, started once
    the Tool is done, the old release stopped before it ran.
 
-### From 0.18 to 0.19
+### From 0.18.2 to 0.19.0
 
-0.19 adds sign-in's challenge table (`identity.levee_sign_in_challenges`), migrated by the Tool's
+0.19.0 adds sign-in's challenge table (`identity.levee_sign_in_challenges`), migrated by the Tool's
 `LeveeIdentitySetup.MigrateAsync` as every deploy runs it, the identity role's grants reaching it with the rest of the
-schema: the tool and the packages to 0.19, the Tool, then the Hosts ([Upgrading](#upgrading)). Nothing an app wrote has to
-change, and a 0.18 Host runs beside it on the migrated database; nothing first-party is reachable until a client is
-registered so.
+schema; the app's own migrations get nothing of it. The tool and the packages to 0.19.0, the Tool, then the Hosts
+([Upgrading](#upgrading)). Nothing an app wrote has to change, a 0.18.2 Host runs beside it on the migrated database,
+and the 0.18.2 image stays the rollback; nothing first-party is reachable until a client is registered so. The Host maps
+one path more, `/connect/challenge`, for every app: an app whose own endpoint has it moves the Host's
+(`o.Paths.Challenge`).
 
 To sign people in from the app's own pages ([first-party sign-in](sign-in.md#first-party-sign-in-server-to-server)):
 
-1. **The Host and every replica of the web, on 0.19.** The web's helpers ask the provider's `levee_challenge_endpoint`,
-   which an 0.18 Host's discovery doesn't name: against one, every step answers `sign_in.unavailable`.
+1. **The Host and every replica of the web, on 0.19.0.** The web's helpers ask the provider's `levee_challenge_endpoint`,
+   which a 0.18.2 Host's discovery doesn't name: against one, a send or a check answers `sign_in.unavailable`; mid-roll, a
+   step a 0.18.2 replica answers (404 at the challenge endpoint, `unsupported_grant_type` at the grant) is
+   `sign_in.refused`. A web that read discovery while its Host was still 0.18.2 reads it again as it finds the endpoint
+   missing, at most every 30 seconds (`RefreshInterval`), in the background: the request that finds it missing may still
+   answer `sign_in.unavailable`, and one a moment later, once discovery is read, signs people in, with no restart.
 2. **The Tool registers the web first-party:** `WebClientAsync(..., guests, firstParty: true, ct)` (a native app,
    `NativeClientAsync(..., firstParty: true, ct)`), and a code method the address needs is declared (`EmailCodes`,
    `SmsCodes`). Registering first-party is the app's own clients alone: never a third party's.
@@ -142,7 +148,38 @@ To sign people in from the app's own pages ([first-party sign-in](sign-in.md#fir
 4. **The app's decision**, where it decides by how a person signed in, reads `SignInAttempt.FirstParty`, asked at the
    sign-in and at every refresh.
 
-Nothing changes at run time for an app that registers no client first-party.
+`connect/challenge` takes the web's credentials by HTTP Basic, as the token endpoint does, or in the body, one way; its 401
+names Basic (`WWW-Authenticate`), so a client that waits to be asked sends them then. A challenge whose code's tries are spent answers `sign_in.code_expired`: the page sends a new code, never a wait
+([the codes](reference/errors.md)). A database a pre-release build of 0.19 migrated (one from `main` before 0.19.0) has
+an earlier `SignInChallenges`, with no `registration` column: a development or trial database is made again; one 0.18.2
+migrated never ran it.
+
+What changes at run time for every Host and web, first-party or not:
+
+- **`connect/guest/end` answers on every Host:** 0.18.2 answered it 404, unread, wherever guests weren't declared; 0.19.0
+  authenticates a web there on every Host, since it ends a first-party session too, and a session made before the Host
+  stopped declaring guests or codes still ends (a web over its own session store asks it as it signs out). A proxy or WAF
+  rule that expected 404 there lets it through to the Host.
+- **A web reads the provider's discovery again sooner:** `AddLeveeSignIn` sets `OpenIdConnectOptions.RefreshInterval` to
+  30 seconds, the wait before an endpoint found missing or a signing key not known asks for discovery again (the handler's
+  default is 5 minutes).
+- **A guest start that reserves its guest's credential answers `307`, not `503`:** from a browser holding a session that
+  isn't live (its person signed out, say), `SignInAsGuestAsync`'s `guest.unavailable` answered through
+  `LeveeResults.Failure` or a fragment's failure is a `307` to the same address, `levee_reserved=1` added to its query,
+  which the browser follows with the same method and body, and that try makes the guest: one action, where 0.18.2 needed
+  the form sent twice ([Webs](web.md#in-production)). An app or test that matched the first answer's `503` sees it only
+  on a second miss: a try already sent again that still presents no reservation, or one sent before a sign-out that
+  retired the reservation it carried; an app answering the failure itself answers it as before. The post runs twice, so
+  an endpoint does nothing before the start it wouldn't do again. A `fetch` with a streamed body can't follow a 307: send
+  a form's `FormData`.
+- **A proxy in front of the web passes the `levee_reserved` query parameter** ([Every replica](#every-replica)).
+- **A fragment's failure keeps the cookies its response set:** a post or page fragment whose render fails (`OrFail`, a
+  load's failure) used to clear every header; the cookies already set on its response are kept, as an endpoint's failure
+  keeps them (but an antiforgery cookie minted for the form it was rendering), and the answer isn't stored.
+
+A sign-out sent before the browser held its reservation, landing between a guest's move into the reservation and its
+first write there, leaves that guest signed in: the browser's next request is that guest, and signing out again ends it
+([why](decisions/a-guest-start-the-browser-sends-again.md)).
 
 ### From 0.18.1 to 0.18.2
 
@@ -743,7 +780,12 @@ starts on 0.12.
 - **One key ring.** A sealed credential, a job's sealed input and the web's cookies are sealed under the app's Data
   Protection key ring: every replica that seals or opens one shares it, persisted, under one application name, its keys
   protected at rest as the hosting allows ([the key ring](connections.md#the-key-ring)). A ring each replica made for
-  itself opens nothing another sealed.
+  itself opens nothing another sealed (a Host warns `ResumeSealedElsewhere` once a stream's reader sends back a position,
+  its `Last-Event-ID`, sealed under a key it doesn't hold). A web takes a session record no key it holds opens as retired,
+  which holds only under one ring: under rings of their own, a first-party sign-in on a replica that reads the browser's
+  credential but not its session's record can write over that session (one being signed out excepted), and a sign-out of
+  a guest the browser holds by its claim alone, on a replica that opens the claim but not the guest's record, answers done
+  while a replica that opens the record can give the guest back.
 - **A proxy in front of a web passes its session.** A web signed in with `AddLeveeSignIn` keeps the session's tokens in
   its session store and the browser a small credential cookie ([Webs](web.md#in-production)). A web upgraded from 0.14
   still receives 0.14's whole cookie, about 10 KB in chunks of 4 KB (`<name>C1`, `<name>C2`, ...), until its first request
@@ -759,6 +801,11 @@ starts on 0.12.
   ```
 
   A load balancer or ingress in front sets its own header limit the same way.
+- **A proxy in front of a web passes `levee_reserved`.** A guest start from a browser whose session isn't live is
+  answered with a `307` back to the address it posted to, `levee_reserved=1` added to its query, and the browser sends the
+  form again there ([Webs](web.md#in-production)). The marker is what holds that try: a proxy that drops it can send a
+  browser whose reservation's cookie didn't come back round until the browser gives up, and lets a try that presents
+  neither the reservation nor the session it was reserved from begin a guest afresh.
 - **One public address, with Levee.Identity.** A token names the address it was issued at as its issuer, its mount
   included, and a Host takes only its own issuer's: replicas behind one address share it, and two reached at different
   addresses (two development ports) each refuse the other's tokens, unless each names the one issuer (`o.Issuer` in

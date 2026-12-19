@@ -1,6 +1,6 @@
 ---
 status: built
-release: next
+release: 0.19.0
 from: the maintainer
 supersedes: a-webs-guest-made-server-to-server
 ---
@@ -13,18 +13,20 @@ the provider's, in three steps each callable alone, every one authenticated agai
 (a web by its secret, a native app by the Host's `IFirstPartyAttestation` of that very request and its instance):
 
 1. **Send** (`connect/challenge`, `login_hint`): the code goes to the address the app's own page collected, under the
-   provider's caps (per address, per visitor address, per client), answering the same whether the address has an account,
-   had its hour's codes, or the send failed; the client is answered the challenge's `auth_session`.
+   provider's caps (codes an hour per address and per visitor address, challenges an hour per visitor address at the client,
+   only that last answered, 429, as the visitor's own rate), answering the same whether the address has an account, had its
+   hour's codes, or the send failed; the client is answered the challenge's `auth_session`.
 2. **Verify** (`connect/challenge`, `auth_session` and `code`): the code checked within the challenge's own tries, spent in
    the transaction that marks the challenge verified, and the client answered a verification signed for it: the address
-   proved, and nothing else. No account is read or made and no one is signed in, so an app verifies a phone in onboarding,
-   or before a credit pull, with no account ever existing. It leaves the challenge's row (the address, when it was
-   verified), swept a day past its deadlines, the spent code, swept within the hour, and the send's audit.
+   proved, and nothing else. No account is made and no one is signed in (a wrong guess at a live code counts towards the
+   lockout of the account holding the address, as the provider's Code page counts one), so an app verifies a phone in
+   onboarding, or before a credit pull, with no account ever existing. It leaves the challenge's row (the address, when it
+   was verified), swept a day past its deadlines, the spent code, swept once it's an hour old, and the send's audit where its delivery was dispatched.
 3. **Sign in** (the token endpoint's `urn:levee:params:oauth:grant-type:verification`): the verification redeemed once, by
-   its client, under the challenge it was verified in, within ten minutes of the verification. Only this step finds the
-   account holding the address or makes it, asks the app's sign-in decision (`Decides`, told `FirstParty`), and issues the
-   person's tokens, signed in for this very challenge (`levee_login_here`, `auth_time` the verification's) and marked
-   `levee_first_party` through every refresh.
+   its client, under the challenge it was verified in, within ten minutes of the verification. Only this step makes an
+   account or signs anyone in: it finds the account holding the address or makes it, asks the app's sign-in decision
+   (`Decides`, told `FirstParty`), and issues the person's tokens, signed in for this very challenge (`levee_login_here`,
+   `auth_time` the verification's) and marked `levee_first_party` through every refresh.
 
 Levee.Web's `SendSignInCodeAsync`, `VerifySignInCodeAsync` and `SignInWithProofAsync` (with `SignInWithCodeAsync` for both
 of the last) are the web's side: each answers a `Result`, never an exception. The flow is the browser's (a protected cookie
@@ -35,6 +37,12 @@ place) and writes the web's session in the same request. Signing out ends the se
 sign-out the person asked for, and goes straight back: there's no session in the browser at the provider. An address an
 external login holds (`RoutesAddresses`) answers `redirect_to_web`, and passkeys and external logins stay the provider's
 pages: they need the browser there.
+
+**Stated limit:** the web's replicas share one Data Protection key ring, as every web's must
+([Every replica](../deploying.md#every-replica)). A session record no key it holds opens is taken as retired, so under
+rings of their own a sign-in on a replica that reads the browser's credential but not its session's record can write over
+that session, and a sign-out of a guest held by its claim alone, on a replica that opens the claim but not the guest's
+record, answers done while another replica can give the guest back; neither is guarded beyond the requirement.
 
 **Why:** a first-party app's onboarding (a funnel's step, its in-app assistant) had to bounce a person across the
 provider's pages to create an account or sign in, which is counter to an onboarding that's the app's own. 0.13 held that
@@ -49,6 +57,7 @@ proving an address must never sign anyone in, and it's redeemed by an extension 
 endpoint, since OpenIddict issues codes only at its authorization endpoint. Its discovery names it `levee_challenge_endpoint`,
 claiming no conformance. What it costs: phishing resistance now rests on the first-party check and on the app's own
 pages. Registration keeps third parties and MCP connectors from using the endpoints (no third party's registration holds
-the permission, and every step refuses a client with any property of Levee's own); it can't stop a fraudulent page from
+the permission, and every step refuses a client carrying any property, as Levee marks every other kind of client by
+its properties and registers a first-party one with none); it can't stop a fraudulent page from
 collecting a code a person types, which no human-entered code resists. Passkeys, at the provider, remain the
 phishing-resistant way in. The 0.13 decision's guest made server-to-server and its merge's guarantees stand unchanged.

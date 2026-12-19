@@ -29,17 +29,19 @@ public static partial class IdentityEndpoints
         var services = http.RequestServices;
         var issuer = GuestMerges.Issuer(http, options);
         var (verification, session) = ((string?)request[VerificationParameter] ?? "", (string?)request[SessionParameter] ?? "");
-        // OpenIddict authenticated the client against its cache: held again to its row as it is now, and its instance attested.
-        var (asking, _) = await services.GetRequiredService<FirstPartyClients>().AuthenticateAsync(http, issuer, request.ClientId, request.ClientSecret,
-            (string?)request[AttestationTokenParameter], FirstPartyStep.SignIn, FirstPartyClients.Digest(session), FirstPartyClients.Digest(verification));
+        // OpenIddict authenticated the client against its cache: held again to its row as it is now, and its instance attested, the
+        // scope it asks for among what the evidence signed, since the tokens are issued for it.
+        var (asking, refused) = await services.GetRequiredService<FirstPartyClients>().AuthenticateAsync(http, issuer, request.ClientId, request.ClientSecret,
+            (string?)request[AttestationTokenParameter], FirstPartyStep.SignIn, FirstPartyClients.Digest(session), FirstPartyClients.Digest(verification),
+            request.Scope ?? "");
         if (asking is null)
         {
-            return Refused(Errors.UnauthorizedClient, "The client isn't one this provider signs people in for server-to-server.");
+            return Refused(refused!.Error, refused.Description);
         }
         var server = services.GetRequiredService<IOptionsMonitor<OpenIddictServerOptions>>().CurrentValue;
         var challenges = services.GetRequiredService<SignInChallengeStore>();
         if (!SignInChallengeStore.WellFormed(session) || await Verifications.ReadAsync(server, issuer, asking.Client, verification) is not { } challenge
-            || await challenges.RedeemableAsync(challenge, asking.Client, session, asking.Instance, ct) is not var (channel, address)
+            || await challenges.RedeemableAsync(challenge, asking, session, ct) is not var (channel, address)
             || (channel == CodeChannel.Email ? options.SignIn.Email : options.SignIn.Sms) is null)
         {
             return Refused(Errors.InvalidGrant, "The verification is spent, expired, or not this client's.");
@@ -52,7 +54,7 @@ public static partial class IdentityEndpoints
             case AddressRoute.Unavailable:
                 return Refused(Errors.TemporarilyUnavailable, "Whether this address signs in here couldn't be read just now; try again.");
         }
-        if (await challenges.RedeemAsync(challenge, asking.Client, session, asking.Instance, ct) is not { } redeemed)
+        if (await challenges.RedeemAsync(challenge, asking, session, ct) is not { } redeemed)
         {
             return Refused(Errors.InvalidGrant, "The verification is spent, expired, or not this client's.");
         }

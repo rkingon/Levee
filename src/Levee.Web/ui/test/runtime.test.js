@@ -742,3 +742,69 @@ describe("a live page's stream", () => {
     }
   });
 });
+
+describe('a rotated antiforgery token', () => {
+  const rotate = (base, html) => {
+    document.head.insertAdjacentHTML('beforeend', `<meta name="levee-antiforgery" content="t1" data-header="RequestVerificationToken" data-base="${base}">`);
+    render(html);
+    document.body.dispatchEvent(new CustomEvent('levee:antiforgery', { bubbles: true, detail: { token: 't2', field: '__RequestVerificationToken' } }));
+    const configured = { verb: 'post', headers: {} };
+    document.body.dispatchEvent(new CustomEvent('htmx:configRequest', { bubbles: true, detail: configured }));
+    const tokens = Object.fromEntries([...document.querySelectorAll('input[name="__RequestVerificationToken"]')].map((i) => [i.dataset.case, i.value]));
+    document.querySelector('meta[name="levee-antiforgery"]').remove();
+    return { header: configured.headers.RequestVerificationToken, tokens };
+  };
+  const field = (name) => `<input type="hidden" name="__RequestVerificationToken" value="t1" data-case="${name}">`;
+
+  it("reaches htmx's header and the field of every form that only posts to this web", () => {
+    const { header, tokens } = rotate('/', `
+      <form method="post" action="/a">${field('local')}</form>
+      <form method="post" action="/b"><input type="hidden" id="__RequestVerificationToken" name="other" value="its-own"></form>
+      <form id="owner" method="post" action="/c"></form>${field('outside its form')}`.replace('data-case="outside its form"', 'data-case="outside its form" form="owner"'));
+
+    assert.equal(header, 't2');
+    assert.deepEqual(tokens, { local: 't2', 'outside its form': 't2' });
+    assert.equal(document.querySelector('input[name="other"]').value, 'its-own');
+  });
+
+  it('never reaches a form that can submit elsewhere or by GET', () => {
+    const { tokens } = rotate('/portal/', `
+      <form method="post" action="/portal/save">${field('mine')}</form>
+      <form method="post" action="/billing/pay">${field('sibling app')}</form>
+      <form method="post" action="/portalish/pay">${field('a path that only starts alike')}</form>
+      <form method="post" action="https://pay.example/return">${field('another origin')}</form>
+      <form method="get" action="/portal/search">${field('a GET form')}</form>
+      <form method="post" action="/portal/save">${field('a GET submitter')}<button formmethod="get">Search</button></form>
+      <form id="paid" method="post" action="/portal/save">${field('a submitter outside it')}</form>
+      <button form="paid" formaction="https://pay.example/elsewhere">Pay</button>`);
+
+    assert.deepEqual(tokens, {
+      mine: 't2',
+      'sibling app': 't1',
+      'a path that only starts alike': 't1',
+      'another origin': 't1',
+      'a GET form': 't1',
+      'a GET submitter': 't1',
+      'a submitter outside it': 't1',
+    });
+  });
+
+  it('reads each form as it submits, whatever its controls are named or however its path is spelled', () => {
+    const { tokens } = rotate('/portal/', `
+      <form method="post" action="/portal/save">${field('an image button by GET')}<input type="image" formmethod="get" alt="Go"></form>
+      <form id="pictured" method="post" action="/portal/save">${field('an image button outside it')}</form>
+      <input type="image" form="pictured" formaction="https://pay.example/elsewhere" alt="Pay">
+      <form method="post" action="/portal/save"><input name="method" value="x"><input name="action" value="y">
+        <input name="elements" value="z">${field('controls named like its own')}</form>
+      <form method="post" action="/p%6Frtal/save">${field('its path spelled otherwise')}</form>
+      <form method="post" action="/portal/save"><input name="__RequestVerificationToken" value="typed" data-case="a visible input of that name"></form>`);
+
+    assert.deepEqual(tokens, {
+      'an image button by GET': 't1',
+      'an image button outside it': 't1',
+      'controls named like its own': 't2',
+      'its path spelled otherwise': 't2',
+      'a visible input of that name': 'typed',
+    });
+  });
+});

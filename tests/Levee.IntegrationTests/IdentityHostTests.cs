@@ -102,6 +102,9 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
         // The app's own web, which signs people in from its own pages, server to server, and starts guests.
         await LeveeIdentitySetup.WebClientAsync(source, "first", "first-secret", new Uri(Web), new Uri("https://web.test/signout-callback-oidc"), guests: true,
             firstParty: true, Ct);
+        // A second web of the app's own, first-party too: neither reaches the other's challenges.
+        await LeveeIdentitySetup.WebClientAsync(source, "first-two", "first-two-secret", new Uri(Web), new Uri("https://web.test/signout-callback-oidc"),
+            guests: false, firstParty: true, Ct);
         // The app's own native app, signing in from its own screens, each step attested.
         await LeveeIdentitySetup.NativeClientAsync(source, "first-app", "First app", new Uri("com.example.first:/signed-in"), guests: false, firstParty: true, Ct);
         // A second web on the same provider (an Admin beside the Console), its own client.

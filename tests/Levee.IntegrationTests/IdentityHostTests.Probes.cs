@@ -180,6 +180,9 @@ internal static class Outbox
     /// <summary>Guests whose promotion an admission refuses before its key is read, for as long as they're here.</summary>
     public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> NotAdmitting = new();
 
+    /// <summary>What each address's send does as it's handed the code, before it answers (a vendor taking its time).</summary>
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Action> Sending = new();
+
     /// <summary>Addresses whose send the vendor refuses.</summary>
     public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> Refusing = new();
 
@@ -204,6 +207,10 @@ internal sealed class SendEmailCodeHandler : IOperationHandler<SendEmailCode, Un
         if (Outbox.Refusing.ContainsKey(operation.To))
         {
             return Task.FromResult<Result<Unit>>(Error.Unavailable("probe.refused", "The vendor refused it."));
+        }
+        if (Outbox.Sending.TryGetValue(operation.To, out var sending))
+        {
+            sending();
         }
         Outbox.Codes.GetOrAdd(operation.To, _ => new()).Enqueue(operation.Code);
         return Task.FromResult<Result<Unit>>(Unit.Value);

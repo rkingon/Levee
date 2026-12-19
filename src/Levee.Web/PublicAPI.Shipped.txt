@@ -398,3 +398,49 @@ Levee.Web.LeveeWebPages.ConsentRefused<TPage>() -> void
 Levee.Web.LeveeConsentBuilder
 Levee.Web.LeveeConsentBuilder.Form<TPage>(string! path, System.Delegate! begin) -> Levee.Web.LeveeConsentBuilder!
 static Levee.Web.LeveeConsentEndpointRouteBuilderExtensions.MapLeveeConsent<TPage>(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! path, System.Delegate! begin, string! callback, System.Func<Levee.OAuthConsentCallback!, Levee.IOperation<Levee.Unit>!>! finish) -> Levee.Web.LeveeConsentBuilder!
+Levee.Web.AddressProof
+Levee.Web.AddressProof.<Clone>$() -> Levee.Web.AddressProof!
+Levee.Web.AddressProof.Address.get -> string!
+Levee.Web.AddressProof.Address.init -> void
+Levee.Web.AddressProof.AddressProof(string! Address, Levee.AddressKind Kind, System.DateTimeOffset VerifiedAt, System.DateTimeOffset Expires, string! Flow, string! Token) -> void
+Levee.Web.AddressProof.Deconstruct(out string! Address, out Levee.AddressKind Kind, out System.DateTimeOffset VerifiedAt, out System.DateTimeOffset Expires, out string! Flow, out string! Token) -> void
+Levee.Web.AddressProof.Equals(Levee.Web.AddressProof? other) -> bool
+Levee.Web.AddressProof.Expires.get -> System.DateTimeOffset
+Levee.Web.AddressProof.Expires.init -> void
+Levee.Web.AddressProof.Flow.get -> string!
+Levee.Web.AddressProof.Flow.init -> void
+Levee.Web.AddressProof.Kind.get -> Levee.AddressKind
+Levee.Web.AddressProof.Kind.init -> void
+Levee.Web.AddressProof.Token.get -> string!
+Levee.Web.AddressProof.Token.init -> void
+Levee.Web.AddressProof.VerifiedAt.get -> System.DateTimeOffset
+Levee.Web.AddressProof.VerifiedAt.init -> void
+Levee.Web.SignInCodeSent
+Levee.Web.SignInCodeSent.<Clone>$() -> Levee.Web.SignInCodeSent!
+Levee.Web.SignInCodeSent.Address.get -> string!
+Levee.Web.SignInCodeSent.Address.init -> void
+Levee.Web.SignInCodeSent.Deconstruct(out string! Address, out Levee.AddressKind Kind, out System.DateTimeOffset Expires, out int PerHour, out string! Flow) -> void
+Levee.Web.SignInCodeSent.Equals(Levee.Web.SignInCodeSent? other) -> bool
+Levee.Web.SignInCodeSent.Expires.get -> System.DateTimeOffset
+Levee.Web.SignInCodeSent.Expires.init -> void
+Levee.Web.SignInCodeSent.Flow.get -> string!
+Levee.Web.SignInCodeSent.Flow.init -> void
+Levee.Web.SignInCodeSent.Kind.get -> Levee.AddressKind
+Levee.Web.SignInCodeSent.Kind.init -> void
+Levee.Web.SignInCodeSent.PerHour.get -> int
+Levee.Web.SignInCodeSent.PerHour.init -> void
+Levee.Web.SignInCodeSent.SignInCodeSent(string! Address, Levee.AddressKind Kind, System.DateTimeOffset Expires, int PerHour, string! Flow) -> void
+override Levee.Web.AddressProof.Equals(object? obj) -> bool
+override Levee.Web.AddressProof.GetHashCode() -> int
+override Levee.Web.AddressProof.ToString() -> string!
+override Levee.Web.SignInCodeSent.Equals(object? obj) -> bool
+override Levee.Web.SignInCodeSent.GetHashCode() -> int
+override Levee.Web.SignInCodeSent.ToString() -> string!
+static Levee.Web.AddressProof.operator !=(Levee.Web.AddressProof? left, Levee.Web.AddressProof? right) -> bool
+static Levee.Web.AddressProof.operator ==(Levee.Web.AddressProof? left, Levee.Web.AddressProof? right) -> bool
+static Levee.Web.LeveeSignIn.SendSignInCodeAsync(this Microsoft.AspNetCore.Http.HttpContext! http, string! address, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Levee.Result<Levee.Web.SignInCodeSent!>>!
+static Levee.Web.LeveeSignIn.SignInWithCodeAsync(this Microsoft.AspNetCore.Http.HttpContext! http, string! code, string? flow = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Levee.Result<Levee.Caller>>!
+static Levee.Web.LeveeSignIn.SignInWithProofAsync(this Microsoft.AspNetCore.Http.HttpContext! http, Levee.Web.AddressProof! proof, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Levee.Result<Levee.Caller>>!
+static Levee.Web.LeveeSignIn.VerifySignInCodeAsync(this Microsoft.AspNetCore.Http.HttpContext! http, string! code, string? flow = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Levee.Result<Levee.Web.AddressProof!>>!
+static Levee.Web.SignInCodeSent.operator !=(Levee.Web.SignInCodeSent? left, Levee.Web.SignInCodeSent? right) -> bool
+static Levee.Web.SignInCodeSent.operator ==(Levee.Web.SignInCodeSent? left, Levee.Web.SignInCodeSent? right) -> bool
