@@ -6,6 +6,9 @@ from: the maintainer
 
 # A guest's work lost to another device, or to a cleared cookie
 
+Superseded by [A guest moved only by its web's sign-in](a-guest-moved-only-by-its-webs-sign-in.md): since 0.15.0 a guest
+has no link.
+
 Built: a guest keeps a link back to itself, short of verifying. A web links to `/_levee/guest/link?returnUrl=`, and the
 provider's page makes the link on request. A new link ends the last, and the link ends with the guest (promoted, merged or
 swept). Its key rides after the `#`, so no server, proxy, log, span or referrer sees it: the provider's page script moves it

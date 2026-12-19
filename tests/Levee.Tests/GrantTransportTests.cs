@@ -1,6 +1,9 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Levee.Http;
 
@@ -101,6 +104,85 @@ internal sealed class FormServer : IAsyncDisposable
     }
 }
 
+/// <summary>
+/// An https stand-in over loopback, its certificate issued by a development CA of its own that no machine trusts: every
+/// request answered 200 on the connection it came on.
+/// </summary>
+internal sealed class StandInServer : IAsyncDisposable
+{
+    private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    private readonly CancellationTokenSource _stop = new();
+    private readonly Task _accepting;
+
+    public StandInServer()
+    {
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest("CN=Levee development CA", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(certificateAuthority: true, false, 0, critical: true));
+        var names = new SubjectAlternativeNameBuilder();
+        names.AddIpAddress(IPAddress.Loopback);
+        request.CertificateExtensions.Add(names.Build());
+        using var made = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddHours(1));
+        // Loaded again with its key, as SslStream serves only a certificate whose key the platform holds.
+        Certificate = X509CertificateLoader.LoadPkcs12(made.Export(X509ContentType.Pkcs12), null);
+        _listener.Start();
+        _accepting = AcceptAsync();
+    }
+
+    public X509Certificate2 Certificate { get; }
+
+    public Uri Address => new($"https://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}/oauth/token");
+
+    private async Task AcceptAsync()
+    {
+        while (!_stop.IsCancellationRequested)
+        {
+            TcpClient client;
+            try
+            {
+                client = await _listener.AcceptTcpClientAsync(_stop.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            _ = ServeAsync(client);
+        }
+    }
+
+    private async Task ServeAsync(TcpClient client)
+    {
+        using (client)
+        await using (var tls = new SslStream(client.GetStream()))
+        {
+            try
+            {
+                await tls.AuthenticateAsServerAsync(Certificate);
+                var head = new StringBuilder();
+                var one = new byte[1];
+                while (!head.ToString().EndsWith("\r\n\r\n", StringComparison.Ordinal) && await tls.ReadAsync(one) > 0)
+                {
+                    head.Append((char)one[0]);
+                }
+                await tls.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
+            }
+            catch (Exception failed) when (failed is IOException or System.Security.Authentication.AuthenticationException)
+            {
+                // The client refused the handshake: what's under test, answered on the client's side.
+            }
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _stop.CancelAsync();
+        _listener.Stop();
+        await _accepting;
+        _stop.Dispose();
+        Certificate.Dispose();
+    }
+}
+
 /// <summary>Levee's own transport for a token endpoint: no connection reused, no challenge answered, so a form is written once.</summary>
 public sealed class GrantTransportTests
 {
@@ -146,5 +228,38 @@ public sealed class GrantTransportTests
 
         Assert.Equal(HttpStatusCode.Unauthorized, challenged.StatusCode);
         Assert.Single(server.Forms, f => f.Form.EndsWith("r-1", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A token endpoint is reached by Levee's transport, never the provider's handler, so a stand-in's development CA that
+    /// only that handler trusts doesn't reach it: the machine's roots decide, so its CA must be one the machine trusts.
+    /// </summary>
+    [Fact]
+    public async Task A_stand_ins_development_ca_trusted_by_the_providers_handler_alone_never_reaches_the_token_endpoint()
+    {
+        await using var server = new StandInServer();
+        var grant = Assert.IsType<SocketsHttpHandler>(GrantTransport.Make());
+        using var http = new HttpClient(grant);
+        using var trusting = new HttpClient(new SocketsHttpHandler
+        {
+            SslOptions =
+            {
+                CertificateChainPolicy = new X509ChainPolicy
+                {
+                    TrustMode = X509ChainTrustMode.CustomRootTrust,
+                    CustomTrustStore = { server.Certificate },
+                    RevocationMode = X509RevocationMode.NoCheck,
+                },
+            },
+        });
+
+        var refused = await Assert.ThrowsAsync<HttpRequestException>(() => http.SendAsync(Form(server.Address, "r-0"), Ct));
+        using var reached = await trusting.SendAsync(Form(server.Address, "r-0"), Ct);
+
+        Assert.Equal(HttpRequestError.SecureConnectionError, refused.HttpRequestError);
+        Assert.True(GrantTransport.NeverConnected(refused));
+        Assert.Equal(HttpStatusCode.OK, reached.StatusCode);
+        Assert.Null(grant.SslOptions.CertificateChainPolicy);
+        Assert.Null(grant.SslOptions.RemoteCertificateValidationCallback);
     }
 }
