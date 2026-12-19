@@ -7,10 +7,13 @@ House-cleaning: every leftover from 0.19.0's audit and trial. Clearer errors (a 
 **Upgrading:**
 
 - **Sign-in's challenge table holds its lifecycle:** the 0.19.1 Tool's `LeveeIdentitySetup.MigrateAsync`, run as every
-  deploy runs it, adds check constraints to `identity.levee_sign_in_challenges` (verified only with a code and a
-  verification lifetime, redeemed only once verified). Every row a 0.19.0 Host writes holds them, so 0.19.0 Hosts keep
-  running beside 0.19.1 ones on the upgraded database
+  deploy runs it, adds three check constraints to `identity.levee_sign_in_challenges`: its tries never below none
+  (`attempts >= 0`), verified only with a code and a verification lifetime past it, redeemed only once verified. Every row
+  a 0.19.0 Host writes holds them, so 0.19.0 Hosts keep running beside 0.19.1 ones on the upgraded database
   ([From 0.19.0 to 0.19.1](docs/deploying.md#from-0190-to-0191)).
+- **Every Host replica shares the key ring under one application name:** one whose Data Protection application name
+  differs can't open a sign-in code another sealed, and answers the right code as wrong, logging nothing (a first-party
+  check, since 0.19.0, `invalid_code`) ([Every replica](docs/deploying.md#every-replica)).
 
 ### Levee.Identity.Host
 - **A Basic header `connect/challenge` can't read says so:** answered `invalid_request` with a description of its own,

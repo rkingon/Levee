@@ -127,10 +127,15 @@ An upgrade is a release like any other, its Tool first. Each step, in order:
 0.19.1 gives the app no migration and changes Levee's own schema in nothing: the tool and the packages to 0.19.1, the
 Tool as every deploy runs it, then the Hosts, as for any release ([Upgrading](#upgrading)). The Tool's
 `LeveeIdentitySetup.MigrateAsync` adds check constraints to sign-in's challenge table
-(`identity.levee_sign_in_challenges`): its tries never below none, verified only with a code and a verification lifetime
-past it, redeemed only once verified. Adding them reads the table's rows, holding it until they're checked; the sweep
-keeps it to the last minutes' challenges. Every row a 0.19.0 Host writes holds them, so a 0.19.0 Host runs beside 0.19.1
+(`identity.levee_sign_in_challenges`), three: its tries never below none (`attempts >= 0`), verified only with a code and
+a verification lifetime past it, redeemed only once verified. Adding them reads the table's rows, holding it until
+they're checked; the sweep keeps it to the last minutes' challenges. Every row a 0.19.0 Host writes holds them, so a 0.19.0 Host runs beside 0.19.1
 ones on the upgraded database, and the 0.19.0 image stays the rollback, its Tool leaving the constraints as they are.
+
+Every Host replica, 0.19.0 and 0.19.1 alike, shares the Data Protection key ring under one application name
+(`SetApplicationName`), as any release's must ([Every replica](#every-replica)): a sign-in code is sealed under it, and a
+Host under another name answers the right code as wrong, logging nothing (a first-party check, since 0.19.0,
+`invalid_code`).
 
 What changes at run time with nothing the app wrote:
 
@@ -808,7 +813,11 @@ starts on 0.12.
   which holds only under one ring: under rings of their own, a first-party sign-in on a replica that reads the browser's
   credential but not its session's record can write over that session (one being signed out excepted), and a sign-out of
   a guest the browser holds by its claim alone, on a replica that opens the claim but not the guest's record, answers done
-  while a replica that opens the record can give the guest back.
+  while a replica that opens the record can give the guest back. With Levee.Identity, a sign-in code's key is sealed
+  under it too: a Host under another application name (or a ring of its own) can't open a code another Host sent and
+  answers the right one as wrong, logging nothing: a first-party check `invalid_code` ("That isn't the code sent"),
+  counted among the challenge's tries, never the account's lockout; the provider's Code page that the code didn't sign
+  in.
 - **A proxy in front of a web passes its session.** A web signed in with `AddLeveeSignIn` keeps the session's tokens in
   its session store and the browser a small credential cookie ([Webs](web.md#in-production)). A web upgraded from 0.14
   still receives 0.14's whole cookie, about 10 KB in chunks of 4 KB (`<name>C1`, `<name>C2`, ...), until its first request
