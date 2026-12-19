@@ -39,3 +39,8 @@ make).
    and at the root when it's the latest.
 7. **Trial the published release** from NuGet and the deployed site, in its own fresh caches (step 1). What only it
    finds is the next fix release's.
+
+## The account, outside any release
+
+The `Levee.` package prefix isn't reserved on nuget.org yet. Reserving it, so that no one else publishes under it, is a
+request the nuget.org account's owner makes to nuget.org, not a step of any release.

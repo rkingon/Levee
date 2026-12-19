@@ -64,6 +64,7 @@
   </Folder>
   <Folder Name="/tests/Fixtures/">
     <Project Path="tests/Fixtures/Levee.Fixtures.AccountPages/Levee.Fixtures.AccountPages.csproj" />
+    <Project Path="tests/Fixtures/Levee.Fixtures.Flags/Levee.Fixtures.Flags.csproj" />
     <Project Path="tests/Fixtures/Levee.Fixtures.Plans/Levee.Fixtures.Plans.csproj" />
     <Project Path="tests/Fixtures/Levee.Fixtures.Tally/Levee.Fixtures.Tally.csproj" />
     <Project Path="tests/Fixtures/Levee.Fixtures.Tally.Client/Levee.Fixtures.Tally.Client.csproj" />

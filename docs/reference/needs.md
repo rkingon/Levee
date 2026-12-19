@@ -33,6 +33,7 @@ what's still missing as Levee's gap.
 - [A costly read asked again (a dashboard, a price list, a report)](#a-costly-read-asked-again-a-dashboard-a-price-list-a-report) → `[Cached(Seconds = n)]` on the read's operation
 - [A credential the app hands out (an API key, a client's id and secret), written with the app's own prefix](#a-credential-the-app-hands-out-an-api-key-a-clients-id-and-secret-written-with-the-apps-own-prefix) → `<YourApp>Credentials.Leads`, declared once: `o.CredentialLeads(...)`, and the Tool's `LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads)`
 - [A fact no operation says (a trial converted, a quota crossed)](#a-fact-no-operation-says-a-trial-converted-a-quota-crossed) → a `[ProductEvent]` record, `context.Track(...)`
+- [A feature flag decided by the app's own flag service (FeatureManagement, OpenFeature)](#a-feature-flag-decided-by-the-apps-own-flag-service-featuremanagement-openfeature) → the app's `IFlagSource`, registered in Composition
 - [A feature on for some tenants (a plan's feature, a beta)](#a-feature-on-for-some-tenants-a-plans-feature-a-beta) → a `[Flag(name)]` record, `[Gated(typeof(...))]` on an operation
 - [A form whose input may be refused](#a-form-whose-input-may-be-refused) → `<HxForm Post="@SaveNote.For(tenant)">` to a post fragment answering the form again, 422; `dotnet levee generate form`
 - [A job a later write makes pointless (a newer request, an undo, a stop)](#a-job-a-later-write-makes-pointless-a-newer-request-an-undo-a-stop) → `IJobs.CancelAsync(jobId, ct)` from the write
@@ -181,9 +182,13 @@ what's still missing as Levee's gap.
 
 - `[ProductEvent]`: A [ProductEvent] record in Contracts, tracked from the handler, context.Track(new TrialConverted(...)), committing with the write. Only what no operation says: never one restating its operation (InvoiceIssued beside invoices.issue), a first, or a name and a bag of properties. ([Product events: A fact no operation says](../events.md#a-fact-no-operation-says))
 
+### A feature flag decided by the app's own flag service (FeatureManagement, OpenFeature)
+
+- `IFlagSource`: An internal sealed IFlagSource over the app's flag service, IsOnAsync(flag, partition, ct) answering the [Flag]'s name for the tenant (null to leave it to Levee.Plans), registered in Composition beside the admissions; [Gated] and IFlags read it. Never an IAdmission of the app's gating by hand. ([Plans, flags and settings per tenant: A flag from the app's own flag service](../plans.md#a-flag-from-the-apps-own-flag-service))
+
 ### A feature on for some tenants (a plan's feature, a beta)
 
-- `[Flag]`: A [Flag("&lt;your.flag>")] public sealed record in Contracts; [Gated(typeof(&lt;YourFlag>))] on an operation behind it, refused flag.off and unlisted where it's off; await plans.IsOnAsync&lt;YourFlag>(ct) in a handler that only varies. Never a flag read by its name, nor a setting of the deployment's. ([Plans, flags and settings per tenant: A flag](../plans.md#a-flag))
+- `[Flag]`: A [Flag("&lt;your.flag>")] public sealed record in Contracts; [Gated(typeof(&lt;YourFlag>))] on an operation behind it, refused flag.off and unlisted where it's off; await flags.IsOnAsync&lt;YourFlag>(ct) (IFlags) in a handler that only varies. Never a flag read by its name, nor a setting of the deployment's. ([Plans, flags and settings per tenant: A flag](../plans.md#a-flag))
 
 ### A form whose input may be refused
 

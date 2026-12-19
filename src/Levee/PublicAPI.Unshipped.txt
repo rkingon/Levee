@@ -1,3 +1,7 @@
 #nullable enable
 const Levee.LeveeErrors.ParentHeld = "scope.parent_held" -> string!
 Levee.IMemberships.EndParentAsync(string! parent, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!
+Levee.IFlagSource
+Levee.IFlagSource.IsOnAsync(string! flag, string! partition, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<bool?>
+Levee.IFlags
+Levee.IFlags.IsOnAsync<TFlag>(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
