@@ -139,7 +139,8 @@ To sign people in from the app's own pages ([first-party sign-in](sign-in.md#fir
    step a 0.18.2 replica answers (404 at the challenge endpoint, `unsupported_grant_type` at the grant) is
    `sign_in.refused`. A web that read discovery while its Host was still 0.18.2 reads it again as it finds the endpoint
    missing, at most every 30 seconds (`RefreshInterval`), in the background: the request that finds it missing may still
-   answer `sign_in.unavailable`, and one a moment later, once discovery is read, signs people in, with no restart.
+   answer `sign_in.unavailable`, and, while requests keep coming, one within about 30 seconds of the Host's roll, once
+   discovery is read from it, signs people in, with no restart.
 2. **The Tool registers the web first-party:** `WebClientAsync(..., guests, firstParty: true, ct)` (a native app,
    `NativeClientAsync(..., firstParty: true, ct)`), and a code method the address needs is declared (`EmailCodes`,
    `SmsCodes`). Registering first-party is the app's own clients alone: never a third party's.

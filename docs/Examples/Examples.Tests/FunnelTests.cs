@@ -5,6 +5,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text.RegularExpressions;
 using Levee.Web;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -106,6 +107,10 @@ public sealed partial class FunnelTests(PipelineFixture pipeline) : IAsyncLifeti
         Assert.Equal($"/{guest}/notes", called.Headers.Location?.OriginalString);
         Assert.Equal(HttpStatusCode.OK, notes.StatusCode);
         Assert.Contains("My first note", await notes.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        // The browser is the person the address proved, never the guest it was.
+        var person = await AccountAsync(address);
+        Assert.NotEqual(guest, person);
+        Assert.Equal($"Person:{person}", CallerOf(notes));
         Assert.Equal(HttpStatusCode.BadRequest, replayed.StatusCode);
         Assert.Equal(1L, await NotesInAsync(guest));
     }
@@ -143,6 +148,10 @@ public sealed partial class FunnelTests(PipelineFixture pipeline) : IAsyncLifeti
         Assert.Equal(HttpStatusCode.OK, notes.StatusCode);
         Assert.Contains("My first note", await notes.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         Assert.Equal(1L, await NotesInAsync(guest));
+        // The sign-in's own request, and the browser after it, are the person the phone proved, never the guest it was.
+        var person = await AccountAsync(phone);
+        Assert.NotEqual(guest, person);
+        Assert.Equal(($"Guest:{guest}", $"Person:{person}", $"Person:{person}"), (CallerOf(tried), CallerOf(signedIn), CallerOf(notes)));
     }
 
     [Fact]
@@ -248,6 +257,41 @@ public sealed partial class FunnelTests(PipelineFixture pipeline) : IAsyncLifeti
         return await browser.SendAsync(post, Ct);
     }
 
+    /// <summary>Who the web's request was as its answer began: its caller and subject.</summary>
+    private static string? CallerOf(HttpResponseMessage response) =>
+        response.Headers.TryGetValues(CallerHeader.Name, out var values) ? values.Single() : null;
+
+    /// <summary>The account the identity store holds for a confirmed address, as sign-in finds it: an email by its normalized form, a phone as typed.</summary>
+    private async Task<string> AccountAsync(string address)
+    {
+        await using var owner = new NpgsqlConnection(pipeline.Owner);
+        await owner.OpenAsync(Ct);
+        await using var find = new NpgsqlCommand(address.Contains('@', StringComparison.Ordinal)
+            ? """select "Id" from identity."AspNetUsers" where "EmailConfirmed" and "NormalizedEmail" = upper($1)"""
+            : """select "Id" from identity."AspNetUsers" where "PhoneNumberConfirmed" and "PhoneNumber" = $1""", owner) { Parameters = { new() { Value = address } } };
+        return (string)(await find.ExecuteScalarAsync(Ct))!;
+    }
+
+    /// <summary>Each answer of the web's names who its request was as the answer began, for a test to read.</summary>
+    private sealed class CallerHeader : IStartupFilter
+    {
+        public const string Name = "X-Test-Caller";
+
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use((http, call) =>
+            {
+                http.Response.OnStarting(() =>
+                {
+                    http.Response.Headers[Name] = $"{http.User.LeveeCaller()}:{http.User.FindFirst("sub")?.Value}";
+                    return Task.CompletedTask;
+                });
+                return call(http);
+            });
+            next(app);
+        };
+    }
+
     /// <summary>The notes in the guest's partition, read as the owner past row-level security.</summary>
     private async Task<long> NotesInAsync(string partition)
     {
@@ -279,6 +323,7 @@ public sealed partial class FunnelTests(PipelineFixture pipeline) : IAsyncLifeti
             web.ConfigureTestServices(services =>
             {
                 services.Configure<LeveeWebOptions>(o => o.RunVite = false);
+                services.AddSingleton<IStartupFilter, CallerHeader>();
                 services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, o => o.BackchannelHttpHandler = host.CreateHandler());
                 services.ConfigureAll<HttpClientFactoryOptions>(o => o.HttpMessageHandlerBuilderActions.Add(b => b.PrimaryHandler = host.CreateHandler()));
             });

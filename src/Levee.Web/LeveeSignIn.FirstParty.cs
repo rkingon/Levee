@@ -93,12 +93,19 @@ public static partial class LeveeSignIn
         {
             case { Status: StatusCodes.Status200OK, Body: { ValueKind: JsonValueKind.Object } body }
                 when Text(body, "auth_session") is { Length: > 0 } session && Text(body, "levee_address") is { Length: > 0 } kept
-                    && Kind(Text(body, "levee_channel")) is { } kind:
-                var expires = now.AddSeconds(Number(body, "expires_in") ?? 0);
+                    && Kind(Text(body, "levee_channel")) is { } kind && After(now, Number(body, "expires_in")) is { } expires
+                    && Number(body, "levee_codes_per_hour") is { } perHour and >= 0 and <= int.MaxValue:
                 var flow = new FirstPartyFlow(WebSessions.NewId(), session, kept, kind, now.ToUnixTimeSeconds(), now.ToUnixTimeMilliseconds(), browser,
                     mark.Credential, mark.Epoch, mark.Transfer, expires.ToUnixTimeSeconds());
-                flow.Keep(http, now);
-                return new SignInCodeSent(kept, kind, expires, (int)(Number(body, "levee_codes_per_hour") ?? 0), flow.Id);
+                if (!flow.Keep(http, now, log))
+                {
+                    return Error.Unavailable(LeveeErrors.SignInUnavailable, "Signing in isn't possible just now: try again.");
+                }
+                return new SignInCodeSent(kept, kind, expires, (int)perHour, flow.Id);
+            // A 200 with no answer this web can hold: never read as one of the refusals below.
+            case { Status: StatusCodes.Status200OK }:
+                LogFirstPartyUnavailable(log, asked.Status, "an answer the web couldn't read");
+                return Error.Unavailable(LeveeErrors.SignInUnavailable, "A code couldn't be sent just now: try again.");
             case { Status: StatusCodes.Status400BadRequest, Error: "invalid_request" }:
                 return Error.Validation(LeveeErrors.SignInAddressInvalid, "That isn't an email address or a phone number we can send a code to.");
             case { Status: StatusCodes.Status403Forbidden, Error: "redirect_to_web" }:
@@ -147,9 +154,12 @@ public static partial class LeveeSignIn
         switch (asked)
         {
             case { Status: StatusCodes.Status200OK, Body: { ValueKind: JsonValueKind.Object } body }
-                when Text(body, "verification") is { Length: > 0 } token && Number(body, "levee_verified_at") is { } at:
-                var verifiedAt = DateTimeOffset.FromUnixTimeSeconds(at);
-                return new AddressProof(kept.Address, kept.Kind, verifiedAt, verifiedAt.AddSeconds(Number(body, "expires_in") ?? 0), kept.Id, token);
+                when Text(body, "verification") is { Length: > 0 } token && Instant(Number(body, "levee_verified_at")) is { } verifiedAt
+                    && After(verifiedAt, Number(body, "expires_in")) is { } until:
+                return new AddressProof(kept.Address, kept.Kind, verifiedAt, until, kept.Id, token);
+            case { Status: StatusCodes.Status200OK }:
+                LogFirstPartyUnavailable(log, asked.Status, "an answer the web couldn't read");
+                return Error.Unavailable(LeveeErrors.SignInUnavailable, "The code couldn't be checked just now: try again.");
             case { Error: "invalid_code" }:
                 return Error.Validation(LeveeErrors.SignInCodeWrong, "That isn't the code we sent.");
             // Spent for good: no wait makes this challenge's code work again, only a new one.
@@ -256,7 +266,12 @@ public static partial class LeveeSignIn
         {
             return await InstallAsync(http, flow, answer, checkedEpoch, options, log, ct);
         }
-        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            await OrphanedAsync(http, Text(answer, "refresh_token"));
+            throw;
+        }
+        catch (Exception e)
         {
             LogStoreUnavailable(log, e);
             await OrphanedAsync(http, Text(answer, "refresh_token"));
@@ -417,6 +432,13 @@ public static partial class LeveeSignIn
     private static long? Number(JsonElement body, string name) =>
         body.ValueKind == JsonValueKind.Object && body.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var n) ? n : null;
 
+    // A provider's number out of the clock's range is no answer: read as one, it would throw out of a helper that answers a Result.
+    private static DateTimeOffset? Instant(long? seconds) =>
+        seconds is { } s && s >= DateTimeOffset.MinValue.ToUnixTimeSeconds() && s <= DateTimeOffset.MaxValue.ToUnixTimeSeconds() ? DateTimeOffset.FromUnixTimeSeconds(s) : null;
+
+    private static DateTimeOffset? After(DateTimeOffset from, long? seconds) =>
+        seconds is { } s && s > 0 && s <= DateTimeOffset.MaxValue.ToUnixTimeSeconds() - from.ToUnixTimeSeconds() ? from.AddSeconds(s) : null;
+
     private static AddressKind? Kind(string? channel) => channel switch
     {
         "email" => AddressKind.Email,
@@ -432,6 +454,9 @@ public static partial class LeveeSignIn
 
     [LoggerMessage(LogLevel.Information, "A first-party sign-in found the browser's session changed since its code was sent: nothing was written.")]
     private static partial void LogFirstPartyChanged(ILogger logger);
+
+    [LoggerMessage(LogLevel.Error, "A first-party sign-in's flow couldn't be sealed into its cookie: the browser can't verify the code its challenge sent. Check the web's Data Protection key ring.")]
+    internal static partial void LogFlowUnprotected(ILogger logger, Exception exception);
 }
 
 /// <summary>
@@ -455,18 +480,29 @@ internal sealed record FirstPartyFlow(string Id, string Session, string Address,
     /// <summary>How many flows a browser holds at once: a send past them ends the oldest, so its cookies stay a few.</summary>
     private const int Most = 3;
 
-    public void Keep(HttpContext http, DateTimeOffset now)
+    /// <summary>Kept in its cookie, or false where it couldn't be sealed (the key ring failing): then no cookie is touched.</summary>
+    public bool Keep(HttpContext http, DateTimeOffset now, ILogger log)
     {
+        string sealedFlow;
+        try
+        {
+            sealedFlow = Protector(http).ToTimeLimitedDataProtector().Protect(JsonSerializer.Serialize(this), now + Lifetime);
+        }
+        catch (Exception e)
+        {
+            LeveeSignIn.LogFlowUnprotected(log, e);
+            return false;
+        }
         var prefix = Prefix(http);
         foreach (var older in http.Request.Cookies.Where(c => c.Key.StartsWith(prefix, StringComparison.Ordinal))
             .Select(c => (c.Key, Flow: Open(http, c.Value))).OrderByDescending(f => f.Flow?.Made ?? 0).Skip(Most - 1))
         {
             http.Response.Cookies.Delete(older.Key, Options(http));
         }
-        var sealedFlow = Protector(http).ToTimeLimitedDataProtector().Protect(JsonSerializer.Serialize(this), now + Lifetime);
         var options = Options(http);
         options.MaxAge = Lifetime;
-        http.Response.Cookies.Append(Prefix(http) + Id, sealedFlow, options);
+        http.Response.Cookies.Append(prefix + Id, sealedFlow, options);
+        return true;
     }
 
     public void End(HttpContext http) => http.Response.Cookies.Delete(Prefix(http) + Id, Options(http));

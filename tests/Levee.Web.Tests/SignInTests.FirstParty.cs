@@ -34,7 +34,7 @@ public sealed partial class SignInTests
             : form.Contains("login_hint=", StringComparison.Ordinal)
                 ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
                 {
-                    Content = new StringContent("""{"auth_session":"flow-1","levee_address":"person@example.test","levee_channel":"email","expires_in":600}""",
+                    Content = new StringContent("""{"auth_session":"flow-1","levee_address":"person@example.test","levee_channel":"email","expires_in":600,"levee_codes_per_hour":5}""",
                         System.Text.Encoding.UTF8, "application/json"),
                 })
                 : guests(form);
@@ -147,7 +147,7 @@ public sealed partial class SignInTests
             : form.Contains("login_hint=", StringComparison.Ordinal)
                 ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
                 {
-                    Content = new StringContent("""{"auth_session":"flow-1","levee_address":"person@example.test","levee_channel":"email","expires_in":600}""",
+                    Content = new StringContent("""{"auth_session":"flow-1","levee_address":"person@example.test","levee_channel":"email","expires_in":600,"levee_codes_per_hour":5}""",
                         System.Text.Encoding.UTF8, "application/json"),
                 })
                 : guests(form);
