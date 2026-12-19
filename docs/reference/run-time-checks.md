@@ -942,7 +942,7 @@ IPlans was asked …, and the app doesn't compose Levee.Plans, which keeps a ten
 ### Not declared
 
 ```text wrap
-… isn't a […] record, so IPlans has nothing to read it by. Fix: […("…")] public sealed record …; in Contracts (LEVEE240).
+… isn't a […] record, so it names nothing to read. Fix: […("…")] public sealed record …; in Contracts (LEVEE240).
 ```
 
 ### Outside partition

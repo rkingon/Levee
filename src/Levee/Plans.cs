@@ -167,7 +167,7 @@ internal static class PlanChecks
         + "(IScopedOperation), or take [Gated] off and decide it in the platform's own policy.");
 
     public static readonly RunTimeCheck NotDeclared = new(Area,
-        "{0} isn't a [{1}] record, so IPlans has nothing to read it by. Fix: [{1}(\"{2}\")] public sealed record {0}; in Contracts (LEVEE240).");
+        "{0} isn't a [{1}] record, so it names nothing to read. Fix: [{1}(\"{2}\")] public sealed record {0}; in Contracts (LEVEE240).");
 
     /// <summary>As <see cref="Problems(OperationCatalog, bool, bool)"/>, for the process <paramref name="services"/> is: never making its source.</summary>
     public static IReadOnlyList<string> Problems(IServiceProvider services) =>
