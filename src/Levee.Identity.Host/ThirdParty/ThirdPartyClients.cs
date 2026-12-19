@@ -46,6 +46,26 @@ public sealed class LeveeThirdPartyClients
 
     internal sealed record PartitionNamer(Type Operation, Func<string, IOperation<string>> Make);
 
+    internal IReadOnlyList<string> SubscopesOffered { get; private set; } = [];
+
+    /// <summary>
+    /// The sub-scopes of each partition a consent offers beside the partition itself (<c>live</c>, <c>test</c>): the member
+    /// chooses one key, <c>acme</c> or <c>acme:live</c>, and the delegate acts at that key alone, compared exactly; a consent
+    /// in <c>acme</c> reaches none of its sub-scopes. Each consent's offer is kept as it's asked.
+    /// </summary>
+    public LeveeThirdPartyClients Subscopes(params string[] names)
+    {
+        ArgumentNullException.ThrowIfNull(names);
+        // A key is posted back from a form and kept as text: a control character (a line break, a NUL) wouldn't come back as it went.
+        if (names.Length == 0 || names.Any(n => string.IsNullOrWhiteSpace(n) || n.Any(char.IsControl)))
+        {
+            throw new ArgumentException("A consent's sub-scopes are each named, none blank or holding a control character. Fix: t.Subscopes(\"live\", \"test\"), the names "
+                + "WorkScope.Partitioned(partition, subscope) makes the app's keys of.", nameof(names));
+        }
+        SubscopesOffered = [.. names.Distinct(StringComparer.Ordinal)];
+        return this;
+    }
+
     /// <summary>The platform's staff connecting clients of their own, where the app takes them; null where it doesn't.</summary>
     internal LeveeStaffConnections? StaffConnections { get; private set; }
 
