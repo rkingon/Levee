@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace Levee.Fixtures.Flags;
 
 [Flag("reports.beta")]
@@ -35,6 +37,14 @@ public sealed record ReadBeta(string Tenant) : IOperation<bool>, IScopedOperatio
     string IScopedOperation.ScopeKey => Tenant;
 }
 
+/// <summary>A stream behind the flag: each recheck asks it again.</summary>
+[Operation("flags.feed", "member")]
+[Gated(typeof(BetaReports))]
+public sealed record Feed(string Tenant) : ISubscription<int>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
 [Operation("flags.everywhere", "member", Unscoped = true)]
 [Gated(typeof(BetaReports))]
 public sealed record Everywhere : IOperation<int>;
@@ -51,4 +61,13 @@ public sealed class ReportHandler : IOperationHandler<Report, int>, IOperationHa
 public sealed class ReadBetaHandler(IFlags flags) : IOperationHandler<ReadBeta, bool>
 {
     public async Task<Result<bool>> HandleAsync(ReadBeta operation, OperationContext context, CancellationToken ct) => await flags.IsOnAsync<BetaReports>(ct);
+}
+
+public sealed class FeedHandler : ISubscriptionHandler<Feed, int>
+{
+    public async IAsyncEnumerable<int> SubscribeAsync(Feed subscription, SubscriptionContext context, [EnumeratorCancellation] CancellationToken ct)
+    {
+        await Task.Yield();
+        yield return 1;
+    }
 }

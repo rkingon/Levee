@@ -111,8 +111,8 @@ public sealed record ExportNotes(string Tenant) : IOperation<string>, IScopedOpe
 ```
 <!-- end-snippet -->
 
-A handler that only varies asks `await flags.IsOnAsync<CsvExports>(ct)` (`IFlags`, the same answer the gate reads;
-`IPlans.IsOnAsync` gives it too). A listing in no partition (an unscoped caller's) shows a gated operation: each call is
+A handler that only varies asks `await flags.IsOnAsync<CsvExports>(ct)` (`IFlags`, answered as the gate is;
+`IPlans.IsOnAsync` answers it too). A listing in no partition (an unscoped caller's) shows a gated operation: each call is
 still judged where it's sent.
 
 **Held:** `IsOnAsync`, `[Gated]` and a plan's `Flags` name a `[Flag]` record by its type
@@ -157,7 +157,8 @@ flags: the source alone answers its gates, and `IFlags` builds without it (`IPla
 needs `Levee.Plans`.
 
 **Held:** the source is asked as a check is (LEVEE117 holds what it takes, and it sends, writes or calls nothing for
-the call); one that throws fails the call or the listing, never falls back to `Levee.Plans` or opens the gate; a
+the call); one that throws fails the call or the listing, never falls back to `Levee.Plans` or opens the gate; it's asked
+again at each decision (a gate, a handler's read, a stream's recheck), so what it changes holds from the next one; a
 listing asks it once per flag, and a listing in no partition doesn't ask it. Where it answers without `Levee.Plans`, how
 the flags and gates are declared is held as `Levee.Plans` holds it ([startup checks](reference/startup-checks.md#plans)).
 **You decide:** the flag service, which flags it answers, and for which tenants. Moving a flag to it across replicas,

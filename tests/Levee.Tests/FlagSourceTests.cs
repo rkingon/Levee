@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Fixture = Levee.Fixtures.Flags;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -44,6 +45,8 @@ public sealed class FlagSourceTests
     [
         Of<Fixture.Report, int>("flags.report"), Of<Fixture.Export, int>("flags.export"), Of<Fixture.Search, int>("flags.search"),
         Of<Fixture.ReadBeta, bool>("flags.read"),
+        OperationDescriptor.CreateSubscription<Fixture.Feed, int>("flags.feed", "", "member", platform: false,
+            metadata: [.. typeof(Fixture.Feed).GetCustomAttributes(inherit: false).OfType<Attribute>()]),
     ];
 
     private static IServiceProvider Services(FlagAsks? asks, IEnumerable<OperationDescriptor>? part = null) =>
@@ -56,7 +59,8 @@ public sealed class FlagSourceTests
                 .AddScoped<IOperationHandler<Fixture.Report, int>>(p => p.GetRequiredService<Fixture.ReportHandler>())
                 .AddScoped<IOperationHandler<Fixture.Export, int>>(p => p.GetRequiredService<Fixture.ReportHandler>())
                 .AddScoped<IOperationHandler<Fixture.Search, int>>(p => p.GetRequiredService<Fixture.ReportHandler>())
-                .AddScoped<IOperationHandler<Fixture.ReadBeta, bool>, Fixture.ReadBetaHandler>();
+                .AddScoped<IOperationHandler<Fixture.ReadBeta, bool>, Fixture.ReadBetaHandler>()
+                .AddScoped<ISubscriptionHandler<Fixture.Feed, int>, Fixture.FeedHandler>();
             if (asks is not null)
             {
                 // Registered after the composition, as an app's Composition does: scoped, never made from the root.
@@ -73,13 +77,14 @@ public sealed class FlagSourceTests
     public async Task Without_a_source_or_Levee_Plans_a_gate_refuses_the_start_and_with_a_source_alone_it_starts()
     {
         var refused = Assert.Throws<InvalidOperationException>(() => Dispatcher(asks: null));
-        var atStart = await new FlagsAtStart().ProblemsAsync(Services(asks: null), Ct);
+        // The Host's own start, the dispatcher not yet made.
+        var atStart = await Assert.ThrowsAsync<InvalidOperationException>(() => StartChecks.RunAsync(Services(asks: null), Ct));
 
         Assert.Contains("flags.report declares [Gated(typeof(BetaReports))], and the app doesn't compose Levee.Plans nor register an IFlagSource", refused.Message, StringComparison.Ordinal);
         Assert.Contains("services.AddScoped<IFlagSource, <YourFlagSource>>()", refused.Message, StringComparison.Ordinal);
-        Assert.Contains(atStart, p => p.StartsWith("flags.report declares [Gated(typeof(BetaReports))]", StringComparison.Ordinal));
+        Assert.Contains("flags.report declares [Gated(typeof(BetaReports))]", atStart.Message, StringComparison.Ordinal);
         Assert.NotNull(Dispatcher(new FlagAsks()));
-        Assert.Empty(await new FlagsAtStart().ProblemsAsync(Services(new FlagAsks()), Ct));
+        await StartChecks.RunAsync(Services(new FlagAsks()), Ct);
     }
 
     [Fact]
@@ -113,7 +118,7 @@ public sealed class FlagSourceTests
         asks.Asked.Clear();
         var unscoped = await ListedAsync(dispatcher, new Granted("ada"));
 
-        Assert.Equal(["flags.report", "flags.export", "flags.read"], acme);
+        Assert.Equal(["flags.report", "flags.export", "flags.read", "flags.feed"], acme);
         Assert.Equal(["flags.read"], globex);
         Assert.Equal(Part.Select(o => o.Name), unscoped);
         Assert.Empty(asks.Asked);
@@ -146,12 +151,33 @@ public sealed class FlagSourceTests
     }
 
     [Fact]
+    public async Task A_stream_behind_the_flag_is_refused_at_its_recheck_once_the_source_turns_it_off()
+    {
+        var asks = new FlagAsks();
+        var dispatcher = Dispatcher(asks);
+        var caller = new Granted("ada");
+        var opened = (await dispatcher.OpenFromClientAsync(Entry.Http, "flags.feed", JsonSerializer.SerializeToElement(new { tenant = "acme" }), caller, Ct)).Value;
+
+        var held = await dispatcher.RecheckAsync(opened, caller, Ct);
+        asks.On["reports.beta"] = [];
+        var ended = await dispatcher.RecheckAsync(opened, caller, Ct);
+
+        Assert.Null(held);
+        Assert.Equal(LeveeErrors.FlagOff, ended?.Code);
+    }
+
+    [Fact]
     public void Where_the_source_answers_without_Levee_Plans_a_gate_outside_a_partition_still_refuses_the_start()
     {
-        var refused = Assert.Throws<InvalidOperationException>(() =>
-            Services(new FlagAsks(), [.. Part, Of<Fixture.Everywhere, int>("flags.everywhere", unscoped: true)]).GetRequiredService<Dispatcher>());
+        var refused = Assert.Throws<InvalidOperationException>(() => Services(new FlagAsks(),
+        [
+            Of<Fixture.Everywhere, int>("flags.everywhere", unscoped: true),
+            OperationDescriptor.Create<Fixture.Report, int>("flags.parent", "", "member", Effects.Read, Idempotency.Safe, platform: false,
+                metadata: [.. typeof(Fixture.Report).GetCustomAttributes(inherit: false).OfType<Attribute>()], level: ScopeLevel.Parent),
+        ]).GetRequiredService<Dispatcher>());
 
         Assert.Contains("flags.everywhere is [Gated(typeof(BetaReports))], but it's unscoped", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("flags.parent is [Gated(typeof(BetaReports))], but it runs at its parent's level", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -57,20 +57,20 @@ internal sealed class Flags(IServiceProvider services, FlagDeclarations declared
         "IFlags.IsOnAsync was called {0}, and it reads the operation's own partition. Fix: call it from an operation in a partition's scope (IScopedOperation), "
         + "its handler or one of its admissions.");
 
-    public Task<bool> IsOnAsync<TFlag>(CancellationToken ct)
+    public async Task<bool> IsOnAsync<TFlag>(CancellationToken ct)
     {
         var flag = declared.Name(typeof(TFlag));
         var context = current.Context ?? throw new InvalidOperationException(Flags.ReadOutsidePartition.Format("outside an operation"));
         var partition = context.Scope.Partition
             ?? throw new InvalidOperationException(Flags.ReadOutsidePartition.Format($"from {context.Descriptor.Name}, which runs in no partition"));
-        return IsOnAsync(flag, partition, context, ct);
+        return await IsOnAsync(flag, partition, context, ct);
     }
 
     /// <summary>Whether <paramref name="flag"/> is on for <paramref name="partition"/>, the source asked as a check of <paramref name="checkedFor"/> (none for a listing).</summary>
     public async Task<bool> IsOnAsync(string flag, string partition, OperationContext? checkedFor, CancellationToken ct)
     {
-        var sourced = Sourced(services);
-        if (sourced && await AskAsync(flag, partition, checkedFor, ct) is { } on)
+        var (sourced, answered) = await AskAsync(flag, partition, checkedFor, ct);
+        if (answered is { } on)
         {
             return on;
         }
@@ -79,17 +79,20 @@ internal sealed class Flags(IServiceProvider services, FlagDeclarations declared
             : throw new InvalidOperationException(Flags.Unanswered.Format(flag));
     }
 
-    /// <summary>Whether the app registers a source, read from its registrations, never by making one.</summary>
+    /// <summary>
+    /// Whether the app registers a source, read from its registrations, never by making one: a container that can't say is
+    /// read as having none, so a gate only it would answer refuses the start rather than run unanswered.
+    /// </summary>
     public static bool Sourced(IServiceProvider services) =>
         services.GetService<IServiceProviderIsService>()?.IsService(typeof(IFlagSource)) == true;
 
     /// <summary>The app's source, made and asked as a check of <paramref name="checkedFor"/>: it acts for no call.</summary>
-    private async Task<bool?> AskAsync(string flag, string partition, OperationContext? checkedFor, CancellationToken ct)
+    private async Task<(bool Sourced, bool? On)> AskAsync(string flag, string partition, OperationContext? checkedFor, CancellationToken ct)
     {
         AmbientOperation.CheckedFor = checkedFor;
         using (AmbientOperation.Check())
         {
-            return await services.GetRequiredService<IFlagSource>().IsOnAsync(flag, partition, ct);
+            return services.GetService<IFlagSource>() is { } source ? (true, await source.IsOnAsync(flag, partition, ct)) : (false, null);
         }
     }
 }

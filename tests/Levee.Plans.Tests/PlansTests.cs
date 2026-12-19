@@ -155,12 +155,29 @@ public sealed class PlansTests
         Assert.Equal("id,body", (await Send(host, new ExportCsv(pro), new Member("cy", pro))).Value);
         Assert.Contains("exports.csv", await ListedAsync(host, pro));
         Assert.False((await Send(host, new SearchFlagged(pro), new Member("cy", pro))).Value);
-        // And the plan still limits its quota.
+        // A plan's limit is Levee.Plans' alone, whatever answers its flags.
         for (var i = 0; i < 4; i++)
         {
             Assert.True((await Send(host, new Lookup(pro), new Member("cy", pro))).IsSuccess);
         }
         Assert.Equal(LeveeErrors.QuotaExceeded, (await Send(host, new Lookup(pro), new Member("cy", pro))).Error!.Code);
+    }
+
+    [Fact]
+    public async Task A_flag_source_that_throws_fails_the_call_and_the_listing_whatever_the_plan_would_say()
+    {
+        await using var postgres = await StartAsync();
+        var answers = new AppFlagAnswers();
+        using var host = await HostAsync(postgres, s => s.AddSingleton(answers).AddScoped<IFlagSource, AppFlagSource>());
+        var pro = Tenant();
+        await Send(host, new SetPlan(pro, "pro"), Operator);
+        answers.Throws = true;
+
+        var sent = await Send(host, new ExportCsv(pro), new Member("cy", pro));
+        var listed = await host.Services.GetRequiredService<Dispatcher>().ListedAsync(new Member("cy", pro), LeveeComposition.Catalog.All, Ct);
+
+        Assert.Equal(LeveeErrors.Internal, sent.Error?.Code);
+        Assert.Equal(LeveeErrors.Internal, listed.Error?.Code);
     }
 
     [Fact]

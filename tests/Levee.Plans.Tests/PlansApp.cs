@@ -244,11 +244,14 @@ internal sealed class SettingAdmission(IPlans plans) : IAdmission
 public sealed class AppFlagAnswers
 {
     public Dictionary<(string Flag, string Partition), bool> On { get; } = [];
+
+    public bool Throws { get; set; }
 }
 
 /// <summary>The app's own flag service beside Levee.Plans: it answers what it names and leaves the rest to the plans.</summary>
 internal sealed class AppFlagSource(AppFlagAnswers answers) : IFlagSource
 {
-    public ValueTask<bool?> IsOnAsync(string flag, string partition, CancellationToken ct) =>
-        ValueTask.FromResult(answers.On.TryGetValue((flag, partition), out var on) ? on : (bool?)null);
+    public ValueTask<bool?> IsOnAsync(string flag, string partition, CancellationToken ct) => answers.Throws
+        ? throw new InvalidOperationException("The flag service's outage.")
+        : ValueTask.FromResult(answers.On.TryGetValue((flag, partition), out var on) ? on : (bool?)null);
 }

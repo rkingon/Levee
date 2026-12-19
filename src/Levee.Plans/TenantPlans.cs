@@ -58,8 +58,8 @@ internal sealed class TenantPlans(DbContext db, PlanReader reader, PlanDeclarati
 {
     public async Task<string?> PlanAsync(CancellationToken ct) => (await reader.ReadAsync(Partition(nameof(PlanAsync)), ct)).Plan?.Name;
 
-    public Task<bool> IsOnAsync<TFlag>(CancellationToken ct) =>
-        flags.IsOnAsync(declared.Flag(typeof(TFlag)), Partition(nameof(IsOnAsync)), current.Context, ct);
+    public async Task<bool> IsOnAsync<TFlag>(CancellationToken ct) =>
+        await flags.IsOnAsync(declared.Flag(typeof(TFlag)), Partition(nameof(IsOnAsync)), current.Context, ct);
 
     public async Task<TSettings> SettingsAsync<TSettings>(CancellationToken ct)
     {
