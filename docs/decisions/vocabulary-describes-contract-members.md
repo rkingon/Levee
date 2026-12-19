@@ -6,7 +6,9 @@ from: a consumer
 
 # Field descriptions kept in a data dictionary, not on each member
 
-Superseded by [field descriptions kept in one vocabulary, read by wire name](vocabulary-describes-members-by-wire-name.md): since 0.0.1-alpha.6.2 a vocabulary describes members by their wire name, LEVEE122 holding it, so no analyzer of the app's own is needed.
+Superseded by [field descriptions kept in one vocabulary, read by wire
+name](vocabulary-describes-members-by-wire-name.md): since 0.0.1-alpha.6.2 a vocabulary describes members by their wire
+name, LEVEE122 holding it, so no analyzer of the app's own is needed.
 
 Held: a member's description is its own `[Description]`, which now reaches `catalog.json` (each member's
 `description`) as it reaches every schema a projection shows, and whose change `levee diff` lists as never breaking. An

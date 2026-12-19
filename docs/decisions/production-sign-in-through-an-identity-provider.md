@@ -6,7 +6,10 @@ from: a trial
 
 # Production sign-in the app writes itself: a credential table, tokens hashed by hand, an operation that verifies them
 
-Superseded by [sign-in composed by Levee](sign-in-composed-by-levee.md): since 0.8.0 Levee composes ASP.NET Core Identity and OpenIddict into the Host itself (`AddLeveeIdentity`, Levee.Identity's module since 0.17.0), so the provider below is no longer only the app's to assemble. What holds still: no credential table of the app's, no token hashed by hand, no operation that verifies one.
+Superseded by [sign-in composed by Levee](sign-in-composed-by-levee.md): since 0.8.0 Levee composes ASP.NET Core
+Identity and OpenIddict into the Host itself (`AddLeveeIdentity`, Levee.Identity's module since 0.17.0), so the provider
+below is no longer only the app's to assemble. What holds still: no credential table of the app's, no token hashed by
+hand, no operation that verifies one.
 
 Held: who the caller is stays the app's hook, and in production it's an identity provider's, never one the app writes.
 The web signs its user in with its cookie over OpenID Connect and forwards the access token it saved; the Host validates

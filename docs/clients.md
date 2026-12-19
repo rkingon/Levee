@@ -702,13 +702,17 @@ the problem body `ProblemView.From` makes, the one Levee's own tools and `/ops` 
 // however the operation behind it is renamed. It sends that operation through the pipeline as the request's caller.
 public static class NotesTools
 {
-    public static IMcpServerBuilder WithNotesTools(this IMcpServerBuilder mcp, Func<ClaimsPrincipal?, Principal?> caller) =>
-        mcp.WithTools([McpServerTool.Create(
+    public static IMcpServerBuilder WithNotesTools(this IMcpServerBuilder mcp, Func<ClaimsPrincipal?, Principal?> caller)
+    {
+        // Made with the Host's services, so the dispatcher is injected, never an argument the client is asked for.
+        mcp.Services.AddSingleton(services => McpServerTool.Create(
             async (RequestContext<CallToolRequestParams> request, Dispatcher dispatcher, [Description("The tenant's key.")] string tenant,
                 CancellationToken ct) => Answer(caller(request.User) is { } principal
                     ? await dispatcher.SendAsync(new CountNotes(tenant), principal, ct)
                     : Error.Unauthenticated("Sign in first.")),
-            new McpServerToolCreateOptions { Name = "note_count", Description = "How many notes the tenant has." })]);
+            new McpServerToolCreateOptions { Name = "note_count", Description = "How many notes the tenant has.", Services = services }));
+        return mcp;
+    }
 
     // A failure is the problem /ops and Levee's own tools answer, so a client reads one shape whichever it called.
     private static CallToolResult Answer<T>(Result<T> result) => result.Error is { } error
@@ -730,6 +734,11 @@ The Host adds it to the server it serves Levee's tools from, with the caller it 
 mcp.WithNotesTools(user => user is not null ? LeveeSignIn.Principal(user) : null); // the product's named tools, beside Levee's
 ```
 <!-- end-snippet -->
+
+It's the app's own beside Levee's, so only what the pipeline holds holds it: the policy decides each call, but its
+listing doesn't ask the policy's `ListsAsync`, and its caller is what the Host's mapping makes of the request's claims
+alone, where Levee's own tools also map a staff connection's credential. A tool a staff connection must reach stays an
+operation, named by `Levee.Mcp`.
 
 ### Third-party clients
 

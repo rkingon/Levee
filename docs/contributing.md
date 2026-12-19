@@ -201,8 +201,8 @@ What Levee does: the answer, one short paragraph.
 `status` is `built`, `held` (Levee keeps its shape; the consumer changes its side), `declined` (not Levee's to hold) or
 `open`. `from` is neutral: `app-a`, `app-b`, `app-c`, `apps`, `a consumer`, `a trial`, `an audit`, `the maintainer` or
 `a fork`; never a trial's scenario or its words. `supersedes: <file>` names a decision this one replaced, and the one it
-replaced keeps its status and opens with what replaced it: `Superseded by [<its title>](<file>.md)`, or, where some of it
-still holds, `Partly superseded by [<its title>](<file>.md): <what still holds>` (`DecisionsTests` refuses one that
+replaced keeps its status and opens with what replaced it: `Superseded by [<the successor>](<file>.md)`, or, where some of
+it still holds, `Partly superseded by [<the successor>](<file>.md): <what still holds>` (`DecisionsTests` refuses one that
 doesn't); the tool and the site name the successor beside it. A guide's "Not here" links its area's held and declined
 decisions. `release` is `next` until the release that ships it, which stamps its version there.
 

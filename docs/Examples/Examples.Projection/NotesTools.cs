@@ -15,13 +15,17 @@ namespace Examples.Projection;
 // however the operation behind it is renamed. It sends that operation through the pipeline as the request's caller.
 public static class NotesTools
 {
-    public static IMcpServerBuilder WithNotesTools(this IMcpServerBuilder mcp, Func<ClaimsPrincipal?, Principal?> caller) =>
-        mcp.WithTools([McpServerTool.Create(
+    public static IMcpServerBuilder WithNotesTools(this IMcpServerBuilder mcp, Func<ClaimsPrincipal?, Principal?> caller)
+    {
+        // Made with the Host's services, so the dispatcher is injected, never an argument the client is asked for.
+        mcp.Services.AddSingleton(services => McpServerTool.Create(
             async (RequestContext<CallToolRequestParams> request, Dispatcher dispatcher, [Description("The tenant's key.")] string tenant,
                 CancellationToken ct) => Answer(caller(request.User) is { } principal
                     ? await dispatcher.SendAsync(new CountNotes(tenant), principal, ct)
                     : Error.Unauthenticated("Sign in first.")),
-            new McpServerToolCreateOptions { Name = "note_count", Description = "How many notes the tenant has." })]);
+            new McpServerToolCreateOptions { Name = "note_count", Description = "How many notes the tenant has.", Services = services }));
+        return mcp;
+    }
 
     // A failure is the problem /ops and Levee's own tools answer, so a client reads one shape whichever it called.
     private static CallToolResult Answer<T>(Result<T> result) => result.Error is { } error

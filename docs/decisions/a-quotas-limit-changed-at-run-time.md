@@ -11,8 +11,9 @@ since 0.17.0 a limit per plan is Levee.Plans' `[PlanLimit]`, for a quota counted
 per client.
 
 Held: a quota's limit is declared on its operation, or on a plan; a limit that differs per client is the app's policy,
-decided in its own code, with Levee's quota as the ceiling every call shares. The app can count a client's calls itself
-today, a row per client its operation writes and checks in the same unit of work. Reopened once a second app needs the
+decided in its own code, with Levee's quota as the ceiling every call shares. A write can count a client's calls itself
+today, a row per client it updates and checks in its own unit of work (a read can't, and a write rolled back counts
+nothing), as [A quota](../operations.md#a-quota) tells the two apart. Reopened once a second app needs the
 limit itself to vary per client.
 
 **Why:** the one app asking keeps its limits in a policy system of its own, and a resolver hook shaped by one app's

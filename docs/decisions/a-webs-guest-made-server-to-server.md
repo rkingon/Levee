@@ -8,7 +8,7 @@ from: a consumer
 
 Partly superseded by [A first-party app signs a person in from its own pages, server to
 server](a-first-party-web-signs-a-person-in-server-to-server.md): since 0.19.0 a client registered first-party signs a
-person in from its own pages, so its why's "logging in stays a visit to the provider" holds only for the others; the
+person in by a code from its own pages, so its why's "logging in stays a visit to the provider" holds only for the others; the
 guest made on the web's server, and its merge, stand.
 
 Built: `await HttpContext.SignInAsGuestAsync(ct)`, called by the web's endpoint on the visitor's first write, asks the

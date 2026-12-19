@@ -6,7 +6,8 @@ from: the maintainer
 
 # OAuth's authorization-code and refresh-token grants: a user's consent, and a connection's grant kept and refreshed
 
-Superseded by [a user's consent exchanged, and its grant kept](a-users-consent-exchanged-and-its-grant-kept.md): built in 0.11.0 (`AddLeveeAuthorizationCode<TSettings>`), its consent begun and its callback checked by Levee since 0.17.0.
+Superseded by [a user's consent exchanged, and its grant kept](a-users-consent-exchanged-and-its-grant-kept.md): built
+in 0.11.0 (`AddLeveeAuthorizationCode<TSettings>`), its consent begun and its callback checked by Levee since 0.17.0.
 
 Held: Levee makes OAuth 2.0's [client-credentials grant](provider-client-credentials.md) alone. A vendor that acts for
 each of the app's users, by their consent (an authorization code exchanged for a refresh token, refreshed on every node),

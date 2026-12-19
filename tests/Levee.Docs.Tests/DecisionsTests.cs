@@ -31,8 +31,9 @@ public sealed partial class DecisionsTests
             + "`Partly superseded by [<its title>](new.md): <what still holds>`."], Problems(Files(Later, "Held: the old answer.")));
         Assert.Equal(["docs/decisions/old.md: its lead names other.md, which doesn't supersede it: new does."],
             Problems(Files(Later, "Superseded by [Other](other.md).")));
-        Assert.Equal(["docs/decisions/old.md: its lead says it's partly superseded and not what still holds."],
-            Problems(Files(Later, "Partly superseded by [New](new.md):")));
+        Assert.All(["Partly superseded by [New](new.md):", "Partly superseded by [New](new.md).", "Partly superseded by [New](new.md):\t",
+            "Partly superseded by [New](new.md):\n \nEach send is still recorded."], lead => Assert.Equal(
+                ["docs/decisions/old.md: its lead says it's partly superseded and not what still holds."], Problems(Files(Later, lead))));
         Assert.Equal(["docs/decisions/old.md: its lead names new.md, which doesn't supersede it: no decision does."],
             Problems(Files(Later.Replace("supersedes: old\n", "", StringComparison.Ordinal), "Superseded by [New](new.md).")));
 
@@ -47,7 +48,7 @@ public sealed partial class DecisionsTests
     {
         var parsed = files.ToDictionary(f => f.Key, f => DecisionFile().Match(f.Value) is { Success: true } m
             ? (Supersedes: Supersedes().Match(m.Groups[1].Value) is { Success: true } s ? s.Groups[1].Value : null,
-                Lead: m.Groups[2].Value.Split("\n\n")[0])
+                Lead: Paragraph().Split(m.Groups[2].Value, 2)[0])
             : throw new InvalidOperationException($"docs/decisions/{f.Key}.md isn't front matter, a title, then its answer."));
         var supersededBy = parsed.Where(d => d.Value.Supersedes is not null).ToLookup(d => d.Value.Supersedes!, d => d.Key);
         var problems = new List<string>();
@@ -70,7 +71,7 @@ public sealed partial class DecisionsTests
                 problems.Add($"docs/decisions/{file}.md: its lead names {successor}.md, which doesn't supersede it: "
                     + (later.Count > 0 ? $"{string.Join(", ", later)} does." : "no decision does."));
             }
-            else if (named.Groups[1].Value == "Partly superseded" && named.Groups[3].Value.TrimStart(':', ' ', '\n').Length == 0)
+            else if (named.Groups[1].Value == "Partly superseded" && !Remainder().IsMatch(named.Groups[3].Value))
             {
                 problems.Add($"docs/decisions/{file}.md: its lead says it's partly superseded and not what still holds.");
             }
@@ -80,6 +81,14 @@ public sealed partial class DecisionsTests
 
     [GeneratedRegex(@"^---\n(.*?)\n---\n+# [^\n]+\n+(.*)$", RegexOptions.Singleline)]
     private static partial Regex DecisionFile();
+
+    // A paragraph ends at a line with nothing on it but whitespace, as Markdown reads it.
+    [GeneratedRegex(@"\n[ \t]*\n")]
+    private static partial Regex Paragraph();
+
+    // What still holds, said after the link: a colon, then something.
+    [GeneratedRegex(@"^:\s+\S")]
+    private static partial Regex Remainder();
 
     [GeneratedRegex(@"^supersedes: (\S+)$", RegexOptions.Multiline)]
     private static partial Regex Supersedes();
