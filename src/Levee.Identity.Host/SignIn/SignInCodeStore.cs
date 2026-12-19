@@ -94,18 +94,21 @@ internal sealed partial class SignInCodeStore(
             turn.Parameters.Add(new() { Value = held });
             await turn.ExecuteNonQueryAsync(ct);
         }
-        // Read in its turn, and never before the address's last code for the purpose, which a replica whose clock runs ahead may
-        // have issued: the newest is the one live, so the one issued last must be it.
+        // Read in its turn: a count that waited for it counts what was issued meanwhile, as of then.
         var now = time.GetUtcNow();
+        // The newest stamp for an address and purpose is its one live code (Live), on every replica, whatever its clock reads. So a
+        // code is stamped after the last one, by a microsecond (Postgres's resolution) at least, even where that one came from a
+        // replica whose clock runs ahead: the code issued last is the live one, and never two.
+        var stamped = now;
         await using (var latest = new NpgsqlCommand("select max(created_at) from identity.levee_sign_in_codes where address = $1 and purpose = $2",
             connection, transaction))
         {
             latest.Parameters.Add(new() { Value = address });
             latest.Parameters.Add(new() { Value = Purpose(channel, purpose) });
             await using var reader = await latest.ExecuteReaderAsync(ct);
-            if (await reader.ReadAsync(ct) && !reader.IsDBNull(0) && reader.GetFieldValue<DateTimeOffset>(0) is var last && last > now)
+            if (await reader.ReadAsync(ct) && !reader.IsDBNull(0) && reader.GetFieldValue<DateTimeOffset>(0).AddTicks(10) is var after && after > stamped)
             {
-                now = last;
+                stamped = after;
             }
         }
         await using (var count = new NpgsqlCommand("""
@@ -129,16 +132,6 @@ internal sealed partial class SignInCodeStore(
                 return null;
             }
         }
-        // The address's last code for the purpose ends as this one is issued, whatever the two codes' times: one live at a time.
-        await using (var supersede = new NpgsqlCommand("""
-            update identity.levee_sign_in_codes set expires_at = created_at
-            where address = $1 and purpose = $2 and consumed_at is null and expires_at > created_at
-            """, connection, transaction))
-        {
-            supersede.Parameters.Add(new() { Value = address });
-            supersede.Parameters.Add(new() { Value = Purpose(channel, purpose) });
-            await supersede.ExecuteNonQueryAsync(ct);
-        }
         var expires = now + Lifetime;
         var challenge = Guid.CreateVersion7();
         await using (var insert = new NpgsqlCommand("""
@@ -152,7 +145,7 @@ internal sealed partial class SignInCodeStore(
             insert.Parameters.Add(new() { Value = (object?)client ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
             insert.Parameters.Add(new() { Value = _keys.Protect(key) });
             insert.Parameters.Add(new() { Value = Hash(key, code) });
-            insert.Parameters.Add(new() { Value = now });
+            insert.Parameters.Add(new() { Value = stamped });
             insert.Parameters.Add(new() { Value = expires });
             await insert.ExecuteNonQueryAsync(ct);
         }

@@ -15,9 +15,9 @@ bump: patch
   for the web ends no session.
 - **A sign-out recorded with a web session's write is written once:** the app's `SignsOut` is told after the commit without
   the write being repeated.
-- **One live code per address, whatever the clock read:** issuing a code ends the address's last one for the purpose in the
-  same transaction, and reads the time once its turn comes, so two codes issued at once, or one that waited behind another,
-  never leave two live ([One-time codes](docs/sign-in.md#one-time-codes)).
+- **One live code per address and purpose, whatever a replica's clock reads:** a code is stamped after the address's last
+  one for the purpose, in its turn, so the code issued last is the one live, never two, once every Host runs 0.19.1; and the
+  hour's caps count as of that turn, not from before a wait for it ([One-time codes](docs/sign-in.md#one-time-codes)).
 - **A visitor is counted by one address everywhere:** the Code, Register and second-factor pages, the device code's tries
   and client registration count an IPv4 address mapped into IPv6 as the IPv4 one, as a first-party send and a guest do.
 - **A first-party challenge's verification or a code's redemption left unset proves nothing:** neither outcome's default

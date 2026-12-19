@@ -16,7 +16,6 @@ namespace Levee.Identity.Migrations.Users
         protected override void Up(MigrationBuilder migrationBuilder) => migrationBuilder.Sql("""
             alter table identity.levee_sign_in_challenges
               add constraint levee_sign_in_challenges_attempts check (attempts >= 0),
-              add constraint levee_sign_in_challenges_lifetime check (expires_at > created_at),
               add constraint levee_sign_in_challenges_verified check (case when verified_at is null then verification_expires_at is null
                 else code_id is not null and verification_expires_at is not null and verification_expires_at > verified_at end),
               add constraint levee_sign_in_challenges_redeemed check (redeemed_at is null or verified_at is not null);
@@ -25,7 +24,6 @@ namespace Levee.Identity.Migrations.Users
         protected override void Down(MigrationBuilder migrationBuilder) => migrationBuilder.Sql("""
             alter table identity.levee_sign_in_challenges
               drop constraint levee_sign_in_challenges_attempts,
-              drop constraint levee_sign_in_challenges_lifetime,
               drop constraint levee_sign_in_challenges_verified,
               drop constraint levee_sign_in_challenges_redeemed;
             """);

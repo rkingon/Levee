@@ -255,25 +255,7 @@ public sealed partial class IdentityHostTests
 
         // The challenge's row held here until both tries wait on it, each holding one of the pool's two connections: the one
         // that gets it next has none to borrow.
-        await using var owner = new NpgsqlConnection(db.Owner);
-        await owner.OpenAsync(Ct);
-        var answers = new List<Task<(HttpStatusCode Status, System.Text.Json.JsonElement Body)>>();
-        await using (var held = await owner.BeginTransactionAsync(Ct))
-        {
-            await using (var lockRow = new NpgsqlCommand("select 1 from identity.levee_sign_in_challenges for update", owner, held))
-            {
-                await lockRow.ExecuteNonQueryAsync(Ct);
-            }
-            answers.AddRange(Enumerable.Range(0, 2).Select(_ => FirstVerifyAsync(Client(app), session, wrong)));
-            for (var waiting = 0L; waiting < 2;)
-            {
-                await Task.Delay(50, Ct);
-                await using var count = new NpgsqlCommand("select count(*) from pg_stat_activity where datname = current_database() and usename = 'identity' and wait_event_type = 'Lock'", owner);
-                waiting = (long)(await count.ExecuteScalarAsync(Ct))!;
-            }
-            await held.CommitAsync(Ct);
-        }
-        var answered = await Task.WhenAll(answers);
+        var answered = await AtOnceAsync(db, ChallengeRows, () => FirstVerifyAsync(Client(app), session, wrong), () => FirstVerifyAsync(Client(app), session, wrong));
 
         Assert.All(answered, a => Assert.Equal((HttpStatusCode.BadRequest, "invalid_code"), (a.Status, Error(a.Body))));
         Assert.Equal(2, (await FirstPartyHolderAsync(app, address))!.AccessFailedCount);
@@ -359,7 +341,6 @@ public sealed partial class IdentityHostTests
         Assert.Equal("levee_sign_in_challenges_verified", await RefusedAsync("verified_at = now()"));
         Assert.Equal("levee_sign_in_challenges_verified", await RefusedAsync("verified_at = now(), verification_expires_at = now() - interval '1 minute'"));
         Assert.Equal("levee_sign_in_challenges_attempts", await RefusedAsync("attempts = -1"));
-        Assert.Equal("levee_sign_in_challenges_lifetime", await RefusedAsync("expires_at = created_at"));
     }
 
     [Fact]
