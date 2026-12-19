@@ -120,4 +120,20 @@
     <Error Code="LEVEE001" Condition="'@(_LeveeUnroled)' != ''"
            Text="This $(LeveeRole) project references @(_LeveeUnroled->'%(Filename)', ', '), which doesn't use Levee, so none of Levee's rules hold there. Fix: reference Levee from it and give it a role: Infrastructure for code adapters share, Kernel for ids and values every layer shares (dotnet levee explain LEVEE001)" />
   </Target>
+
+  <!--
+    Each .editorconfig handed to the compiler relative to the project, as its sources are: the compiler resolves both from
+    its working directory, which the OS names by its real path, while MSBuild found the configs through the path the build
+    was given. Built through a symlinked path (macOS's /tmp), an absolute config's directory would match no source, and
+    every section of it would be skipped (the one marking dotnet ef's migrations generated among them). A global config
+    (the SDK's generated one) applies whatever a source's path, so it's left as it is.
+  -->
+  <Target Name="_LeveeEditorConfigsBesideSources" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <_LeveeEditorConfig Include="@(EditorConfigFiles)" Condition="'%(Filename)%(Extension)' == '.editorconfig'"
+                          Relative="$([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)/', '%(FullPath)'))" />
+      <EditorConfigFiles Remove="@(_LeveeEditorConfig)" />
+      <EditorConfigFiles Include="@(_LeveeEditorConfig->'%(Relative)')" />
+    </ItemGroup>
+  </Target>
 </Project>

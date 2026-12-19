@@ -1,1 +1,3 @@
 #nullable enable
+Levee.IdentitySender
+const Levee.IdentitySender.Subject = "levee.identity" -> string!

@@ -18,7 +18,7 @@ internal sealed class LoadAccess : IAccessPolicy
 {
     public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) => ValueTask.FromResult((request.Operation.Access, request.Principal) switch
     {
-        ("sign-in", SystemPrincipal { Subject: "levee.identity" }) => null,
+        ("sign-in", SystemPrincipal { Subject: IdentitySender.Subject }) => null,
         (_, IScopedPrincipal scoped) when request.Scope.Key == scoped.ScopeKey => null,
         _ => Error.Forbidden("load.tenant", "Not this tenant."),
     });

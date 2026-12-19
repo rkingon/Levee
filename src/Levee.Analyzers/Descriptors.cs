@@ -182,7 +182,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor ToolProcess = Rule(
         "LEVEE017", "A Tool is a process",
-        "This Tool project builds a library, but a Tool is a process, run as the database's owner, that nothing references. Fix: set <OutputType>Exe</OutputType>; code a Host or Composition needs belongs in another role",
+        "This Tool project builds a library, but a Tool is a process, run as the database's owner, that nothing that ships references; a pipeline test may, to run its verbs in process. Fix: set <OutputType>Exe</OutputType>; code a Host or Composition needs belongs in another role",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor SideConnection = Rule(

@@ -513,6 +513,38 @@ database is made from `template1`, so an image that installs what the app needs 
 container of its own. Owner SQL names the database as `current_database()`, never by name; a fixture whose owner SQL
 needs the name, its roles to itself, or its image's database leaves `Shared` off.
 
+## A Tool's verb, tested
+
+A verb of the Tool's (`first-member`, `persona`, [Postgres](postgres.md#a-tenant-the-platform-seeds)) is tested by
+running the Tool's own code in process, from a pipeline test that references the Tool, on a database the test owns:
+nothing that ships references a Tool ([LEVEE017](rules.md#levee017-a-tool-is-a-process)), and a test may. Its owner work
+is a method the Tool's `Program.cs` calls (`OwnerWork.RunAsync`, [the Tool, whole](postgres.md#the-tool-whole)), so the
+test runs the deploy's every step and then the verb, as a deploy does, and again, as every deploy reruns it:
+
+```xml
+<ProjectReference Include="../Examples.Tool/Examples.Tool.csproj" />
+```
+
+<!-- snippet: tool-verb-test -->
+```csharp
+// The Tool's own code, run in process as a deploy runs it (this project references the Tool): the deploy's every
+// step, then the verb, twice, as every deploy reruns it.
+await OwnerWork.RunAsync(source, "app", "jobs", "identity", [], null, null, ["first-member", "acme", "ada"], Ct);
+await OwnerWork.RunAsync(source, "app", "jobs", "identity", [], null, null, ["first-member", "acme", "ada"], Ct);
+await using (var connection = await source.OpenConnectionAsync(Ct))
+await using (var member = await connection.BeginTransactionAsync(Ct))
+{
+    await LeveeOwner.GrantMembershipAsync(member, "globex", "bo", "member", Ct);
+    await member.CommitAsync(Ct);
+}
+// Already a member there, so the verb makes no owner of them.
+await OwnerWork.RunAsync(source, "app", "jobs", "identity", [], null, null, ["first-member", "globex", "bo"], Ct);
+// A tenant with a member gets no second owner from the Tool, and a verb short of its subject runs nothing.
+await Assert.ThrowsAsync<InvalidOperationException>(() => OwnerWork.RunAsync(source, "app", "jobs", "identity", [], null, null, ["first-member", "acme", "cy"], Ct));
+await Assert.ThrowsAsync<ArgumentException>(() => OwnerWork.RunAsync(source, "app", "jobs", "identity", [], null, null, ["first-member", "initech"], Ct));
+```
+<!-- end-snippet -->
+
 ## Testing an adapter
 
 An adapter that calls a vendor is tested as the app composes it, with the vendor's wire the one thing faked:

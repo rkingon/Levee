@@ -572,7 +572,9 @@ is held the same way, structs as much as classes. An operation is exempt: a shar
 ## LEVEE017: A Tool is a process
 
 A Tool runs as the database's owner before the app exists: migrations, the role bootstrap. It may own its transaction
-(LEVEE004 doesn't hold it) because nothing else runs it: nothing references a Tool, and it's built as an executable.
+(LEVEE004 doesn't hold it) because nothing else runs it: nothing that ships references a Tool, and it's built as an
+executable. A pipeline test may reference it, to run a verb of its own in process against the test's database, as a
+deploy runs it ([Testing](testing.md#a-tools-verb-tested)); so may a browser test and TestSupport, which ship nowhere.
 
 ```xml
 <PropertyGroup>

@@ -53,6 +53,10 @@ public sealed partial class CliTests
         }
         Assert.DoesNotContain("IJobs.EnqueueAsync", agents, StringComparison.Ordinal);
         Assert.DoesNotContain("llms-full.txt", agents, StringComparison.Ordinal);
+        // Nothing that goes stale on an upgrade: no version, and none of the brief's own text, which the pinned tool prints.
+        Assert.DoesNotContain(Levee.Cli.Cli.Version, agents, StringComparison.Ordinal);
+        Assert.DoesNotContain(Brief.Unlisted.Split(':')[0], agents, StringComparison.Ordinal);
+        Assert.DoesNotContain(Brief.Idiomatic("").Split(':')[0], agents, StringComparison.Ordinal);
         // The pipeline's tests are on Levee.Testing: with nothing scaffolded on it, alpha.5's trials built a container fixture of their own.
         Assert.Contains("""<PackageReference Include="Levee.Testing" />""", Read("Acme.Billing", "tests", "Acme.Billing.PipelineTests", "Acme.Billing.PipelineTests.csproj"), StringComparison.Ordinal);
         var fixture = Read("Acme.Billing", "tests", "Acme.Billing.PipelineTests", "PipelineFixture.cs");

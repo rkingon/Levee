@@ -631,6 +631,10 @@ there to write it with.
 - `None = 3 -> Levee.Idempotency`
 - `Safe = 0 -> Levee.Idempotency`: No effects: retry freely.
 
+**`Levee.IdentitySender`**: Who Levee.Identity sends the app's operations as (a code's delivery, a guest's work kept, the app's sign-in decision): the platform, named so the access policy grants it sign-in's operations alone.
+
+- `const Subject = "levee.identity" -> string!`: The subject of the `SystemPrincipal` each of sign-in's sends is made as.
+
 **`Levee.InboundBinding`**: Where a connection's deliveries are processed, decided as each is accepted and required again as it's processed: a connection reassigned or moved since isn't processed as whoever holds it now.
 
 - `static InScope(string! namespace, string! scope) -> Levee.InboundBinding!`: Processed in `scope`, as the caller its principal is.

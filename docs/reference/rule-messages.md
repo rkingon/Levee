@@ -172,7 +172,7 @@ ProcessContext sends a process's operations through the dispatcher, taken in a â
 ## LEVEE017: A Tool is a process
 
 ```text wrap
-This Tool project builds a library, but a Tool is a process, run as the database's owner, that nothing references. Fix: set <OutputType>Exe</OutputType>; code a Host or Composition needs belongs in another role
+This Tool project builds a library, but a Tool is a process, run as the database's owner, that nothing that ships references; a pipeline test may, to run its verbs in process. Fix: set <OutputType>Exe</OutputType>; code a Host or Composition needs belongs in another role
 ```
 
 ## LEVEE018: Data is reached only through the operation's unit of work
