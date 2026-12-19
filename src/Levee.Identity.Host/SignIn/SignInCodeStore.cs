@@ -94,8 +94,20 @@ internal sealed partial class SignInCodeStore(
             turn.Parameters.Add(new() { Value = held });
             await turn.ExecuteNonQueryAsync(ct);
         }
-        // Read in its turn: an issue that waited for it is never older than the one it waited behind.
+        // Read in its turn, and never before the address's last code for the purpose, which a replica whose clock runs ahead may
+        // have issued: the newest is the one live, so the one issued last must be it.
         var now = time.GetUtcNow();
+        await using (var latest = new NpgsqlCommand("select max(created_at) from identity.levee_sign_in_codes where address = $1 and purpose = $2",
+            connection, transaction))
+        {
+            latest.Parameters.Add(new() { Value = address });
+            latest.Parameters.Add(new() { Value = Purpose(channel, purpose) });
+            await using var reader = await latest.ExecuteReaderAsync(ct);
+            if (await reader.ReadAsync(ct) && !reader.IsDBNull(0) && reader.GetFieldValue<DateTimeOffset>(0) is var last && last > now)
+            {
+                now = last;
+            }
+        }
         await using (var count = new NpgsqlCommand("""
             select (select count(*) from identity.levee_sign_in_codes where address = $1 and created_at > $3),
                    (select count(*) from identity.levee_sign_in_codes where client = $2 and created_at > $3)

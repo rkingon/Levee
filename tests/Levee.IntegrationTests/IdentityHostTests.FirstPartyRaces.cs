@@ -142,4 +142,22 @@ public sealed partial class IdentityHostTests
 
         Assert.Equal((HttpStatusCode.BadRequest, HttpStatusCode.OK), (earlyCode, lateCode));
     }
+
+    [Fact]
+    public async Task A_code_issued_after_one_a_replica_ahead_of_this_ones_clock_issued_is_the_live_one()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, Codes);
+        var address = Address();
+        // The address's last code, issued a minute ahead of this replica's clock.
+        await PostgresFixture.ExecuteOnAsync(db.Owner, $"""
+            insert into identity.levee_sign_in_codes (id, address, purpose, key, hash, created_at, expires_at)
+            values (gen_random_uuid(), '{address}', 'email:sign-in', '\x00', '\x00', now() + interval '1 minute', now() + interval '11 minutes')
+            """);
+
+        var (sent, challenge) = await FirstSendAsync(Client(app), address);
+        var (verified, _) = await FirstVerifyAsync(Client(app), challenge.GetProperty("auth_session").GetString()!, Outbox.Last(address));
+
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK), (sent, verified));
+    }
 }
