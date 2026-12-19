@@ -22,6 +22,10 @@ internal static partial class NewApp
         {
             packages.AddRange(["Levee.Mcp", "ModelContextProtocol.AspNetCore"]);
         }
+        if (shape.SignIn)
+        {
+            packages.Add("Levee.Identity.Host");
+        }
         packages.AddRange(["OpenTelemetry.Extensions.Hosting", "OpenTelemetry.Instrumentation.AspNetCore", "OpenTelemetry.Exporter.OpenTelemetryProtocol"]);
         files[$"src/{name}.Host/{name}.Host.csproj"] = Project("Host", sdk: "Microsoft.NET.Sdk.Web",
             references: [shape.Composition ? $"../{name}.Composition/{name}.Composition.csproj" : $"../{name}.Adapters/{name}.Adapters.csproj"],
@@ -34,6 +38,7 @@ internal static partial class NewApp
             "Levee.AspNetCore",
             .. shape.Mcp ? ["Levee.Mcp"] : Array.Empty<string>(),
             .. shape.Composition ? [$"{name}.Composition"] : Registration(name, shape).Usings,
+            .. shape.SignIn ? ["Levee.Generated", "Levee.Identity", $"{name}.Contracts.SignIn"] : Array.Empty<string>(),
             "OpenTelemetry",
             "OpenTelemetry.Metrics",
             "OpenTelemetry.Trace",
@@ -46,7 +51,7 @@ internal static partial class NewApp
         files[$"src/{name}.Host/Program.cs"] = $$"""
             {{Usings(name, usings)}}
             var builder = WebApplication.CreateBuilder(args);
-            {{registration}}{{(shape.Mcp ? "\n// The catalog as MCP tools at /mcp: each call through the pipeline, as the caller its request authenticated, made as /ops makes it.\nbuilder.Services.AddMcpServer().WithHttpTransport().WithLeveeOperations(request => ValueTask.FromResult(Authentication.Principal(request.User)));" : "")}}{{(shape.Http ? DevelopmentAuthentication : "")}}
+            {{registration}}{{(shape.SignIn ? SignInHost : "")}}{{(shape.Mcp ? $"\n// The catalog as MCP tools at /mcp: each call through the pipeline, as the caller its request authenticated, made as /ops makes it.\nbuilder.Services.AddMcpServer().WithHttpTransport().WithLeveeOperations(request => ValueTask.FromResult({(shape.SignIn ? "request.User is { } user ? LeveeSignIn.Principal(user) : null" : "Authentication.Principal(request.User)")}));" : "")}}{{(shape.Http && !shape.SignIn ? DevelopmentAuthentication : "")}}
             // Levee's spans and metric{{(shape.Jobs ? ", Oxbow's" : "")}} and ASP.NET Core's; exported over OTLP to OTEL_EXPORTER_OTLP_ENDPOINT (Aspire's
             // dashboard, the product's collector) when it's set. A request's span names its route, never a value in its path.
             var telemetry = builder.Services.AddOpenTelemetry()
@@ -58,7 +63,7 @@ internal static partial class NewApp
             }
 
             var app = builder.Build();
-            {{string.Join("\n", (string[])[.. shape.Http ? ["app.UseAuthentication();", "app.MapLeveeOperations(http => Authentication.Principal(http.User));"] : Array.Empty<string>(),
+            {{string.Join("\n", (string[])[.. shape.SignIn ? SignInMapped(shape) : shape.Http ? ["app.UseAuthentication();", "app.MapLeveeOperations(http => Authentication.Principal(http.User));"] : Array.Empty<string>(),
                 .. shape.Mcp ? ["app.MapMcp(\"/mcp\");"] : Array.Empty<string>(),
                 "// /health/live and /health/ready, for the orchestrator's probes, which carry no credential: each answers its status alone.",
                 "app.MapLeveeHealth().AllowAnonymous();"])}}
@@ -92,7 +97,7 @@ internal static partial class NewApp
             }
 
             """;
-        if (shape.Composition)
+        if (shape.Composition && !shape.SignIn)
         {
             files[$"src/{name}.Host/Authentication.cs"] = $"""
                 {Usings(name, authenticationUsings)}
@@ -101,6 +106,9 @@ internal static partial class NewApp
                 {authentication}
 
                 """;
+        }
+        if (shape.Composition)
+        {
             // The Host makes the principals the policy here reads; Composition exposes nothing else (LEVEE014).
             files[$"src/{name}.Composition/{name}.Composition.csproj"] = Project("Composition", references: [$"../{name}.Adapters/{name}.Adapters.csproj"],
                 packages: shape.Jobs ? ["Levee.Oxbow"] : null, visibleTo: [$"{name}.Host", $"{name}.PipelineTests"]);
@@ -128,22 +136,30 @@ internal static partial class NewApp
 
                 namespace {{name}}.Composition;
 
-                {{AccessPolicy(composition: true, shape.Jobs)}}
+                {{AccessPolicy(composition: true, shape.Jobs, shape.SignIn)}}
                 """;
         }
         else
         {
-            files[$"src/{name}.Host/AccessPolicy.cs"] = $"""
-                {Usings(name, authenticationUsings)}
-                namespace {name}.Host;
+            files[$"src/{name}.Host/AccessPolicy.cs"] = shape.SignIn
+                ? $"""
+                    using Levee;
 
-                {authentication}
+                    namespace {name}.Host;
 
-                {AccessPolicy(composition: false, shape.Jobs)}
-                """;
+                    {AccessPolicy(composition: false, shape.Jobs, signIn: true)}
+                    """
+                : $"""
+                    {Usings(name, authenticationUsings)}
+                    namespace {name}.Host;
+
+                    {authentication}
+
+                    {AccessPolicy(composition: false, shape.Jobs, signIn: false)}
+                    """;
         }
 
-        files[$"tests/{name}.PipelineTests/AccessPolicyTests.cs"] = AccessPolicyTests(name, composes, shape.Jobs);
+        files[$"tests/{name}.PipelineTests/AccessPolicyTests.cs"] = AccessPolicyTests(name, composes, shape.Jobs, shape.SignIn);
         if (shape.Jobs)
         {
             files[$"tests/{name}.PipelineTests/JobPrincipalsTests.cs"] = JobPrincipalsTests(name, composes);
@@ -154,7 +170,7 @@ internal static partial class NewApp
             // With a Composition, the Tool calls its registration as a Host does, to read the drains it declares.
             files[$"src/{name}.Tool/{name}.Tool.csproj"] = Project("Tool", references: [$"../{name}.Adapters/{name}.Adapters.csproj",
                     .. shape.Composition ? [$"../{name}.Composition/{name}.Composition.csproj"] : Array.Empty<string>()],
-                packages: [.. shape.Jobs ? ["Levee.Oxbow"] : Array.Empty<string>(), "Microsoft.Extensions.Hosting"], exe: true).Replace("</Project>", """
+                packages: [.. shape.Jobs ? ["Levee.Oxbow"] : Array.Empty<string>(), .. shape.SignIn ? ["Levee.Identity.Host"] : Array.Empty<string>(), "Microsoft.Extensions.Hosting"], exe: true).Replace("</Project>", """
                   <ItemGroup>
                     <!-- Beside the Tool wherever it runs from (its content root): dotnet levee dev, a deploy's image, a shell. -->
                     <None Update="appsettings*.json" CopyToOutputDirectory="PreserveNewest" />
@@ -186,8 +202,10 @@ internal static partial class NewApp
             $"{name}.Adapters",
             .. shape.ApiAccess ? [$"{name}.Contracts"] : Array.Empty<string>(),
             .. shape.Composition ? [$"{name}.Composition", "Microsoft.Extensions.DependencyInjection"] : Array.Empty<string>(),
+            .. shape.SignIn ? ["Levee.Identity"] : Array.Empty<string>(),
         ];
         var jobs = shape.Jobs;
+        var signIn = shape.SignIn;
         return $$""""
             {{Usings(name, usings)}}
             // Run as the database's owner (Postgres:Logins:owner), never the app's role: it creates and alters what the app's role
@@ -201,6 +219,20 @@ internal static partial class NewApp
             var app = builder.Configuration["Postgres:Logins:app:Username"] ?? "app";{{(jobs ? """
 
             var jobs = builder.Configuration["Postgres:Logins:jobs:Username"] ?? "jobs";
+            """ : "")}}{{(signIn ? """
+
+            var identity = builder.Configuration["Postgres:Logins:identity:Username"] ?? "identity";
+
+            // Each web the Host signs people in for, a client registered with its redirects at the web's URL: its id and secret from
+            // Identity:Webs:<Web> (Development's in appsettings.Development.json, a deploy's from its secret store), its URL from
+            // Levee:Webs:<Web>, which dotnet levee dev sets once it knows it and a deploy sets as the web serves. A web with no URL
+            // yet is registered by a later run.
+            var webs = builder.Configuration.GetSection("Identity:Webs").GetChildren()
+                .Where(w => !string.IsNullOrWhiteSpace(builder.Configuration[$"Levee:Webs:{w.Key}"]))
+                .Select(w => (Id: w["ClientId"] is { Length: > 0 } id ? id : throw new InvalidOperationException($"Identity:Webs:{w.Key}:ClientId isn't set. Fix: set it, as the web's own Identity:ClientId."),
+                    Secret: w["Secret"] is { Length: > 0 } secret ? secret : throw new InvalidOperationException($"Identity:Webs:{w.Key}:Secret isn't set. Fix: set it, as the web's own Identity:ClientSecret."),
+                    Url: builder.Configuration[$"Levee:Webs:{w.Key}"]!.TrimEnd('/')))
+                .ToList();
             """ : "")}}{{(shape.Composition ? $$"""
 
             // Each drain's role, by the login the app's registration names for it, read as a Host composes it: a login merely in the
@@ -211,7 +243,7 @@ internal static partial class NewApp
                 ?? throw new InvalidOperationException($"The app's registration declares a drain with the login {l}, which the settings don't name (Postgres:Logins:{l}:Username). Fix: give it its role's name there, as the Hosts are given it.")))];
             """ : "")}}
 
-            // The app's migrations first: the first makes Levee's schema, which every step after it needs.
+            {{(signIn ? "// Sign-in's store refuses an upgrade this release can't finish before anything is migrated.\nawait LeveeIdentitySetup.CheckUpgradeAsync(owner, CancellationToken.None);\n\n" : "")}}// The app's migrations first: the first makes Levee's schema, which every step after it needs.
             using (LeveeOwner.Run())
             {
                 await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
@@ -233,7 +265,7 @@ internal static partial class NewApp
             // deployment's step. Then, in the same transaction so all hold or none: the modules of Levee's own the app composes,
             // installed the first time and brought up to their package's release after;{{(shape.ApiAccess ? "\n// the credential leads the Host composes with, from its one declaration;" : "")}}
             // and Levee's grants, which reset the app's role to its allow-list with each module's functions{{(jobs ? ";\n// then Oxbow's, which follow them" : "")}}{{(shape.Composition ? ";\n// then the drains' roles the app declares, and what a drain no longer declared was granted, taken back" : "")}}.
-            (string Login, string Role)[] logins = [("app", app){{(jobs ? ", (\"jobs\", jobs)" : "")}}{{(shape.Composition ? ", .. drains" : "")}}];
+            (string Login, string Role)[] logins = [("app", app){{(jobs ? ", (\"jobs\", jobs)" : "")}}{{(signIn ? ", (\"identity\", identity)" : "")}}{{(shape.Composition ? ", .. drains" : "")}}];
             await using (var setup = await connection.BeginTransactionAsync())
             {
                 foreach (var (login, role) in logins)
@@ -275,7 +307,22 @@ internal static partial class NewApp
                     return;
                 }
                 await setup.CommitAsync();
+            }{{(signIn ? """
+
+
+            // Sign-in's store, after Levee's grants: Identity's and OpenIddict's tables as this release ships them, the identity
+            // role's grants to that schema alone, then each web's client.
+            await LeveeIdentitySetup.MigrateAsync(owner, CancellationToken.None);
+            await using (var identityGrants = new NpgsqlCommand(LeveeIdentitySetup.Grants(identity), connection))
+            {
+                await identityGrants.ExecuteNonQueryAsync();
             }
+            foreach (var web in webs)
+            {
+                await LeveeIdentitySetup.WebClientAsync(owner, web.Id, web.Secret, new Uri($"{web.Url}/signin-oidc"), new Uri($"{web.Url}/signout-callback-oidc"),
+                    CancellationToken.None);
+            }
+            """ : "")}}
             Console.WriteLine("Migrated.");
 
             """";
@@ -355,29 +402,35 @@ internal static partial class NewApp
 
     // The Host's own types are public for its tests, which see none of its internals. The Composition project's are
     // internal, seen by the Host and the tests (InternalsVisibleTo).
-    private static string AccessPolicy(bool composition, bool jobs) => (composition
-        ? """
-        /// <summary>
-        /// A person signed in, a member of the tenants their memberships name: the Host makes it, and sees it (InternalsVisibleTo).
-        /// The record Levee.Identity's sign-in makes too (LeveeSignIn.Principal), once the app moves to it.
-        /// </summary>
-        [SignedIn(Caller.Person)]
-        internal sealed record Member(string Subject) : Principal(Subject), IMemberPrincipal;
-        """
-        : """
-        /// <summary>
-        /// A person signed in, a member of the tenants their memberships name: public, as a principal the Host's tests send as is.
-        /// The record Levee.Identity's sign-in makes too (LeveeSignIn.Principal), once the app moves to it.
-        /// </summary>
-        [SignedIn(Caller.Person)]
-        public sealed record Member(string Subject) : Principal(Subject), IMemberPrincipal;
-        """) + "\n" + Policy(composition ? "internal" : "public", jobs) + (jobs ? JobPrincipals(composition ? "internal" : "public") : "");
+    private static string AccessPolicy(bool composition, bool jobs, bool signIn)
+    {
+        var made = signIn
+            ? "/// The record Levee.Identity's sign-in makes of a person's token (LeveeSignIn.Principal)."
+            : "/// The record Levee.Identity's sign-in makes too (LeveeSignIn.Principal), once the app moves to it.";
+        return (composition
+            ? $"""
+            /// <summary>
+            /// A person signed in, a member of the tenants their memberships name: the Host makes it, and sees it (InternalsVisibleTo).
+            {made}
+            /// </summary>
+            [SignedIn(Caller.Person)]
+            internal sealed record Member(string Subject) : Principal(Subject), IMemberPrincipal;
+            """
+            : $"""
+            /// <summary>
+            /// A person signed in, a member of the tenants their memberships name: public, as a principal the Host's tests send as is.
+            {made}
+            /// </summary>
+            [SignedIn(Caller.Person)]
+            public sealed record Member(string Subject) : Principal(Subject), IMemberPrincipal;
+            """) + "\n" + Policy(composition ? "internal" : "public", jobs, signIn) + (jobs ? JobPrincipals(composition ? "internal" : "public") : "");
+    }
 
     /// <summary>
     /// The default policy's own tests: no rule can know an app's grants, so these are what fail when one widens. Which tenant a
     /// member may act in is the database's (their membership), which the app's pipeline tests show.
     /// </summary>
-    private static string AccessPolicyTests(string name, string composes, bool jobs) => $$"""
+    private static string AccessPolicyTests(string name, string composes, bool jobs, bool signIn) => $$"""
         using Levee;
         using Levee.Testing;
         using {{name}}.{{composes}};
@@ -432,6 +485,18 @@ internal static partial class NewApp
                 [Fact]
                 public async Task A_job_nothing_restores_is_refused_naming_where_its_restored() =>
                     Assert.Contains("IJobPrincipals", (await Authorize("member", new JobPrincipal("ada", System: false), new WorkScope("acme", ReadOnly: false)))?.Message, StringComparison.Ordinal);
+            """ : "")}}{{(signIn ? """
+
+
+                [Fact]
+                public async Task Sign_ins_operations_are_granted_to_what_Levee_Identity_sends_as_alone()
+                {
+                    var unscoped = new WorkScope(null, ReadOnly: false) { Unscoped = true };
+
+                    Assert.Null(await Authorize("sign-in", new SystemPrincipal(IdentitySender.Subject), unscoped));
+                    Assert.Equal("access.unconfigured", (await Authorize("sign-in", new SystemPrincipal(InvitationSender.Subject), unscoped))?.Code);
+                    Assert.Equal("access.unconfigured", (await Authorize("sign-in", Ada, unscoped))?.Code);
+                }
             """ : "")}}
         }
 
@@ -463,7 +528,7 @@ internal static partial class NewApp
 
         """;
 
-    private static string Policy(string visibility, bool jobs) => $$"""
+    private static string Policy(string visibility, bool jobs, bool signIn) => $$"""
 
         /// <summary>
         /// The app's authorization: who may act, and in which scope. Refuses every access it doesn't know, so a new one is
@@ -487,7 +552,7 @@ internal static partial class NewApp
                     // An owner's work is a tenant's or a parent's (an organization's, at its level), where the database checks their
                     // role there: never across every scope or in no one's, or a write that makes its caller a member, whose role is
                     // the one it joins as.
-                    ("owner", Member) when (request.Scope.Key ?? request.Scope.Parent) is not null && request.Operation.Joins == Join.None => null,
+                    ("owner", Member) when (request.Scope.Key ?? request.Scope.Parent) is not null && request.Operation.Joins == Join.None => null,{{(signIn ? SignInArm : "")}}
                     // A module's own words, as its grant (IAccessGrants) decided them: an arm above this one refuses what it grants.
                     _ when request.ModuleGranted => null,
                     (var access, AnonymousPrincipal) => Error.Unauthenticated($"'{access}' needs a caller who's signed in: sign in first."),
@@ -496,6 +561,34 @@ internal static partial class NewApp
         }
 
         """;
+
+    private const string SignInArm = """
+
+                    // What Levee.Identity sends as the platform (a code's delivery, who signs into which web): sign-in's alone.
+                    ("sign-in", SystemPrincipal { Subject: IdentitySender.Subject }) => null,
+        """;
+
+    /// <summary>The Host's sign-in: Levee.Identity's, its one method an emailed code, both of the app's operations stubs until written.</summary>
+    private const string SignInHost = """
+
+        // Who a request is: the Host signs people in itself (Levee.Identity), in Development too, its store on a role of its own
+        // (Postgres:Logins:identity), each web a client the Tool registers. A person signs in by a code emailed to them, which
+        // SendSignInCode delivers, and into a web as DecideSignIn says: both the app's, stubs that refuse until they're written.
+        // Outside Development its certificates are the deployment's (Identity:Signing, Identity:Encryption).
+        builder.AddLeveeHost(host => host.Identity(o => o.SignIn
+            .EmailCodes(code => new SendSignInCode(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
+            .Decides(attempt => new DecideSignIn(attempt.Subject, attempt.Client, attempt.Guest))));
+        """;
+
+    /// <summary>What the Host maps on Levee.Identity: its pages and endpoints, then the catalog as the caller its token names.</summary>
+    private static string[] SignInMapped(NewAppShape shape) =>
+    [
+        "app.UseAuthentication();",
+        "app.UseAuthorization();",
+        "// Sign-in's pages, the token endpoints the webs sign in through, and what else Levee's modules serve.",
+        "app.MapLeveeHost();",
+        .. shape.Http ? ["app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User));"] : Array.Empty<string>(),
+    ];
 
     // A job or a process's step runs as whoever enqueued it, as JobPrincipals restores them: what reaches the policy as the
     // job itself is the platform's, or someone JobPrincipals doesn't restore.

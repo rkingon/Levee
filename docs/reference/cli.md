@@ -35,11 +35,11 @@ Every guide and reference page, as markdown, from the tool itself: with no page,
 ## new
 
 ```sh
-dotnet levee new <Name> [--surface http|mcp|both] [--no-jobs] [--composition] [--tool] [--api-access] [--web NAME]... [--output DIR]
-                       [--package-source SOURCE] [--no-build] [--ask | --defaults]
+dotnet levee new <Name> [--surface http|mcp|both] [--no-jobs] [--composition] [--tool] [--api-access] [--sign-in] [--web NAME]...
+                       [--output DIR] [--package-source SOURCE] [--no-build] [--ask | --defaults]
 ```
 
-An app with a project per role, wired to Levee, its tool pinned at the version that ran, restored and built: HTTP, MCP or both, with or without jobs, a Composition project, a Tool project, API access (Levee.ApiAccess: its credential leads declared and written by the Tool after the modules; it implies --tool), and a web for each --web, each written as generate web writes it (as --public, with no sign-in, when the Host serves no HTTP). Its Host maps /health/live and /health/ready, for the orchestrator's probes. On a terminal, a missing name (or --ask) asks each choice, naming its flag, and prints the command that says it all; it never asks without one, or with --defaults.
+An app with a project per role, wired to Levee, its tool pinned at the version that ran, restored and built: HTTP, MCP or both, with or without jobs, a Composition project, a Tool project, API access (Levee.ApiAccess: its credential leads declared and written by the Tool after the modules; it implies --tool), sign-in (Levee.Identity: the Host signing people in by an emailed code, its store set up and each web registered as a client by the Tool, the pipeline fixture making its role; the code's delivery and who signs into which web two stubs that refuse until the app writes them; it implies --tool), and a web for each --web, each written as generate web writes it (as --public, with no sign-in, when the Host serves no HTTP). Its Host maps /health/live and /health/ready, for the orchestrator's probes. On a terminal, a missing name (or --ask) asks each choice, naming its flag, and prints the command that says it all; it never asks without one, or with --defaults.
 
 ## generate web
 
