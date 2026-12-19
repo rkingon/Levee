@@ -229,10 +229,14 @@ internal static partial class NewApp
             // yet is registered by a later run.
             var webs = builder.Configuration.GetSection("Identity:Webs").GetChildren()
                 .Where(w => !string.IsNullOrWhiteSpace(builder.Configuration[$"Levee:Webs:{w.Key}"]))
-                .Select(w => (Id: w["ClientId"] is { Length: > 0 } id ? id : throw new InvalidOperationException($"Identity:Webs:{w.Key}:ClientId isn't set. Fix: set it, as the web's own Identity:ClientId."),
+                .Select(w => (Web: w.Key, Id: w["ClientId"] is { Length: > 0 } id ? id : throw new InvalidOperationException($"Identity:Webs:{w.Key}:ClientId isn't set. Fix: set it, as the web's own Identity:ClientId."),
                     Secret: w["Secret"] is { Length: > 0 } secret ? secret : throw new InvalidOperationException($"Identity:Webs:{w.Key}:Secret isn't set. Fix: set it, as the web's own Identity:ClientSecret."),
                     Url: builder.Configuration[$"Levee:Webs:{w.Key}"]!.TrimEnd('/')))
                 .ToList();
+            if (webs.GroupBy(w => w.Id).FirstOrDefault(g => g.Count() > 1) is { } shared)
+            {
+                throw new InvalidOperationException($"{string.Join(" and ", shared.Select(w => w.Web))} name one client, {shared.Key}, so one would take the other's redirects. Fix: give each web a client of its own in Identity:Webs:<Web>:ClientId, as each web's own Identity:ClientId.");
+            }
             """ : "")}}{{(shape.Composition ? $$"""
 
             // Each drain's role, by the login the app's registration names for it, read as a Host composes it: a login merely in the

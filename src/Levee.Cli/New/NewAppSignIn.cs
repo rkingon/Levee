@@ -309,8 +309,12 @@ internal static class WebClients
 
     public static string Secret(string web) => $"{ClientId(web)}-development-secret";
 
-    /// <summary>The Tool's settings with <paramref name="web"/>'s client added; null where they hold no <c>Identity:Webs</c>, a Tool the scaffold didn't write.</summary>
-    public static string? With(string settings, string web)
+    /// <summary>
+    /// The Tool's settings with <paramref name="web"/>'s client, and the client: added where there's none, kept as the app set it
+    /// where there is; null where they hold no <c>Identity:Webs</c>, a Tool the scaffold didn't write. Keys are matched as
+    /// configuration matches them, whatever their case.
+    /// </summary>
+    public static (string Settings, string? ClientId, string? Secret)? Of(string settings, string web)
     {
         JsonNode? root;
         try
@@ -321,22 +325,29 @@ internal static class WebClients
         {
             return null;
         }
-        if (root?["Identity"]?["Webs"] is not JsonObject webs)
+        if (Key(Key(root as JsonObject, "Identity") as JsonObject, "Webs") is not JsonObject webs)
         {
             return null;
         }
+        if (Key(webs, web) is JsonObject kept)
+        {
+            return (settings, (string?)Key(kept, "ClientId"), (string?)Key(kept, "Secret"));
+        }
         webs[web] = new JsonObject { ["ClientId"] = ClientId(web), ["Secret"] = Secret(web) };
-        return root.ToJsonString(Written) + "\n";
+        return (root!.ToJsonString(Written) + "\n", ClientId(web), Secret(web));
     }
 
-    /// <summary>The web's Development settings: its client, as the Tool registers it.</summary>
-    public static string Web(string web) => $$"""
-        {
-          "Identity": {
-            "ClientId": "{{ClientId(web)}}",
-            "ClientSecret": "{{Secret(web)}}"
-          }
-        }
+    /// <summary>The Tool's settings with <paramref name="web"/>'s client, as <see cref="Of"/> makes them.</summary>
+    public static string? With(string settings, string web) => Of(settings, web)?.Settings;
 
-        """;
+    private static JsonNode? Key(JsonObject? node, string key) =>
+        node?.FirstOrDefault(p => string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase)).Value;
+
+    /// <summary>The web's Development settings: its client, as the Tool registers it.</summary>
+    public static string Web(string web) => Web(ClientId(web), Secret(web));
+
+    public static string Web(string clientId, string secret) => new JsonObject
+    {
+        ["Identity"] = new JsonObject { ["ClientId"] = clientId, ["ClientSecret"] = secret },
+    }.ToJsonString(Written) + "\n";
 }

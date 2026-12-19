@@ -2934,8 +2934,8 @@ Providers__Mail=outbox Outbox__Directory=obj/outbox dotnet run --project src/Acm
 the Host signing people in by an emailed code (`o.SignIn.EmailCodes(...)`), the policy's grant of sign-in's access to
 `SystemPrincipal { Subject: IdentitySender.Subject }` and its tests, the fixture's store, the Tool's store and its webs'
 clients (each from `Identity:Webs:<Web>`, its `ClientId` and `Secret`, once `Levee:Webs:<Web>` names its URL), and each web
-signing in through the Host, its Development client in its own settings and the Tool's alike (`--web`, or `generate web`
-after). What's the app's it writes as stubs that refuse until they're written, never a default that ships: the code's
+that signs people in (not a `--public` one, nor one `new` writes for a Host serving no HTTP) signing in through the Host,
+its Development client in its own settings and the Tool's alike (`--web`, or `generate web` after). What's the app's it writes as stubs that refuse until they're written, never a default that ships: the code's
 delivery, `SendSignInCodeHandler`, which sends nothing and answers `sign_in.delivery_unwired`, and who signs into which web,
 `DecideSignInHandler`, which admits no one. Both are tested as they refuse, so the tests change with them.
 

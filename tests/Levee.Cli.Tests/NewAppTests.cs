@@ -197,6 +197,18 @@ public sealed class NewAppTests : IDisposable
         Assert.Contains("src/Full.Tool/Full.Tool.csproj", solution, StringComparison.Ordinal);
     }
 
+    /// <summary>Each of <paramref name="lines"/> in <paramref name="text"/>, in that order.</summary>
+    private static void InOrder(string text, params string[] lines)
+    {
+        var at = -1;
+        foreach (var line in lines)
+        {
+            var found = text.IndexOf(line, at + 1, StringComparison.Ordinal);
+            Assert.True(found > at, $"'{line}' isn't after what comes before it:\n{text}");
+            at = found;
+        }
+    }
+
     [Fact]
     public async Task Sign_in_writes_its_wiring_and_leaves_the_apps_two_choices_stubs_that_refuse()
     {
@@ -215,8 +227,7 @@ public sealed class NewAppTests : IDisposable
             Assert.Contains("builder.AddLeveeHost(host => host.Identity(o => o.SignIn", host, StringComparison.Ordinal);
             Assert.Contains(".EmailCodes(code => new SendSignInCode(code.Address, code.Code, code.Expires,", host, StringComparison.Ordinal);
             Assert.Contains(".Decides(attempt => new DecideSignIn(attempt.Subject, attempt.Client, attempt.Guest))));", host, StringComparison.Ordinal);
-            Assert.True(host.IndexOf("app.UseAuthentication();", StringComparison.Ordinal) < host.IndexOf("app.UseAuthorization();", StringComparison.Ordinal)
-                && host.IndexOf("app.UseAuthorization();", StringComparison.Ordinal) < host.IndexOf("app.MapLeveeHost();", StringComparison.Ordinal), host);
+            InOrder(host, "app.UseAuthentication();", "app.UseAuthorization();", "app.MapLeveeHost();");
             Assert.DoesNotContain("AddLeveeDevelopment", host, StringComparison.Ordinal);
             Assert.DoesNotContain("Authentication.Principal", host, StringComparison.Ordinal);
             Assert.False(File.Exists(Path.Combine(_dir, app, "src", $"{app}.Host", "Authentication.cs")));
@@ -232,10 +243,9 @@ public sealed class NewAppTests : IDisposable
             Assert.Contains("new SystemPrincipal(InvitationSender.Subject)", Read(app, "tests", $"{app}.PipelineTests", "AccessPolicyTests.cs"), StringComparison.Ordinal);
             // The store as the Tool sets it up every deploy, in the owner's order, and the fixture's the same.
             var tool = Read(app, "src", $"{app}.Tool", "Program.cs");
-            Assert.True(tool.IndexOf("LeveeIdentitySetup.CheckUpgradeAsync(owner", StringComparison.Ordinal) < tool.IndexOf("db.Database.MigrateAsync()", StringComparison.Ordinal), tool);
-            Assert.True(tool.IndexOf("{LeveeSchema.Grants(app)}", StringComparison.Ordinal) < tool.IndexOf("LeveeIdentitySetup.MigrateAsync(owner", StringComparison.Ordinal)
-                && tool.IndexOf("LeveeIdentitySetup.MigrateAsync(owner", StringComparison.Ordinal) < tool.IndexOf("LeveeIdentitySetup.Grants(identity)", StringComparison.Ordinal)
-                && tool.IndexOf("LeveeIdentitySetup.Grants(identity)", StringComparison.Ordinal) < tool.IndexOf("LeveeIdentitySetup.WebClientAsync(owner", StringComparison.Ordinal), tool);
+            InOrder(tool, "LeveeIdentitySetup.CheckUpgradeAsync(owner", "db.Database.MigrateAsync()", "{LeveeSchema.Grants(app)}", "LeveeIdentitySetup.MigrateAsync(owner",
+                "LeveeIdentitySetup.Grants(identity)", "LeveeIdentitySetup.WebClientAsync(owner, web.Id, web.Secret,");
+            Assert.Contains("name one client, {shared.Key}", tool, StringComparison.Ordinal);
             Assert.Contains("(\"identity\", identity)", tool, StringComparison.Ordinal);
             var fixture = Read(app, "tests", $"{app}.PipelineTests", "PipelineFixture.cs");
             Assert.Contains("await LeveeIdentitySetup.MigrateAsync(owner, TestContext.Current.CancellationToken);", fixture, StringComparison.Ordinal);
@@ -265,6 +275,9 @@ public sealed class NewAppTests : IDisposable
         Assert.Equal(WebClients.With(WebClients.With(WebClients.Empty, "Portal")!, "Admin"), Read("Shared", "src", "Shared.Tool", "appsettings.Development.json"));
         Assert.Equal(WebClients.Web("Admin"), Read("Shared", "src", "Shared.Admin", "appsettings.Development.json"));
         Assert.False(File.Exists(Path.Combine(_dir, "Shared", "src", "Shared.Site", "appsettings.Development.json")));
+        // A client the app set already, however its keys are cased, is kept, and the web given it.
+        var kept = """{ "identity": { "webs": { "admin": { "ClientId": "back-office", "Secret": "theirs" } } } }""";
+        Assert.Equal((kept, "back-office", "theirs"), WebClients.Of(kept, "Admin"));
         Assert.Contains("\"ClientId\": \"portal\"", WebClients.With(WebClients.Empty, "Portal"), StringComparison.Ordinal);
         Assert.Null(WebClients.With("{ \"Identity\": { \"Web\": { } } }", "Portal"));
     }
