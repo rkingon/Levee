@@ -85,7 +85,7 @@ public sealed partial class IdentityHostTests
         Assert.DoesNotContain("acme", NamePartitionHandler.Asked);
     }
 
-    // The keys a consent asked for was offered, as the request's row keeps them for whichever replica answers it.
+    // The keys a consent offers, as its request's row keeps them for whichever replica answers it.
     private static async Task<string[]> OfferedAsync(Database db, HttpResponseMessage asked)
     {
         await using var owner = new NpgsqlConnection(db.Owner);

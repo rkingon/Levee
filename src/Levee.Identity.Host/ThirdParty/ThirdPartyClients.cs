@@ -58,8 +58,8 @@ public sealed class LeveeThirdPartyClients
         ArgumentNullException.ThrowIfNull(names);
         if (names.Length == 0 || names.Any(string.IsNullOrWhiteSpace))
         {
-            throw new ArgumentException("A consent's sub-scopes are named, none blank: each what WorkScope.Partitioned(partition, subscope) makes a key of. "
-                + "Fix: t.Subscopes(\"live\", \"test\").", nameof(names));
+            throw new ArgumentException("A consent's sub-scopes are each named, none blank. Fix: t.Subscopes(\"live\", \"test\"), the names "
+                + "WorkScope.Partitioned(partition, subscope) makes the app's keys of.", nameof(names));
         }
         SubscopesOffered = [.. names.Distinct(StringComparer.Ordinal)];
         return this;
