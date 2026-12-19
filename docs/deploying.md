@@ -122,6 +122,28 @@ An upgrade is a release like any other, its Tool first. Each step, in order:
 6. **Then the Hosts**, as [the release](#the-release) rolls them, or, where the release's section below says so, started once
    the Tool is done, the old release stopped before it ran.
 
+### From 0.19.0 to 0.19.1
+
+0.19.1 gives the app no migration and changes Levee's own schema in nothing: the tool and the packages to 0.19.1, the
+Tool as every deploy runs it, then the Hosts, as for any release ([Upgrading](#upgrading)). The Tool's
+`LeveeIdentitySetup.MigrateAsync` adds check constraints to sign-in's challenge table
+(`identity.levee_sign_in_challenges`): its tries never below none, verified only with a code and a verification lifetime
+past it, redeemed only once verified. Adding them reads the table's rows, holding it until they're checked; the sweep
+keeps it to the last minutes' challenges. Every row a 0.19.0 Host writes holds them, so a 0.19.0 Host runs beside 0.19.1
+ones on the upgraded database, and the 0.19.0 image stays the rollback, its Tool leaving the constraints as they are.
+
+What changes at run time with nothing the app wrote:
+
+- **One live code per address and purpose, whatever a replica's clock reads:** a 0.19.1 Host stamps a code after the
+  address's last one for the purpose, in its turn, so the code issued last is the one live. A 0.19.0 Host still stamps
+  its own clock's time: while one serves beside 0.19.1 ones, a code it issues behind a stamp from a clock running ahead
+  isn't the live one (the earlier code still is), and two at one stamp are both live. It holds of the codes issued once
+  every Host runs 0.19.1.
+- **A visitor is counted by one address on every page:** the Code, Register and second-factor pages, the device code's
+  tries and client registration count an IPv4 address mapped into IPv6 as the IPv4 one, as a first-party send and a guest
+  already did, so a visitor's codes from the pages and from first-party sends fall under one hourly cap. For the hour
+  after the roll, what a 0.19.0 Host's pages counted under the mapped form isn't counted against the IPv4 one.
+
 ### From 0.18.2 to 0.19.0
 
 0.19.0 adds sign-in's challenge table (`identity.levee_sign_in_challenges`), migrated by the Tool's

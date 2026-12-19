@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.19.1 (2026-12-18)
+
+House-cleaning: every leftover from 0.19.0's audit and trial. Clearer errors (a Basic header `connect/challenge` can't read says so); fail-closed defaults and lifecycle constraints on sign-in's challenges, which the Tool adds as every deploy runs it, a 0.19.0 Host running beside it; one live code per address and purpose whatever a replica's clock reads; a visitor counted by one address on every page; typed failures, never exceptions, in the web's first-party sign-in helpers; a refresh token revoked when a sign-in is cancelled before its session holds it; and race tests on real connections for each first-party step ([From 0.19.0 to 0.19.1](docs/deploying.md#from-0190-to-0191)).
+
+**Upgrading:**
+
+- **Sign-in's challenge table holds its lifecycle:** the 0.19.1 Tool's `LeveeIdentitySetup.MigrateAsync`, run as every
+  deploy runs it, adds check constraints to `identity.levee_sign_in_challenges` (verified only with a code and a
+  verification lifetime, redeemed only once verified). Every row a 0.19.0 Host writes holds them, so 0.19.0 Hosts keep
+  running beside 0.19.1 ones on the upgraded database
+  ([From 0.19.0 to 0.19.1](docs/deploying.md#from-0190-to-0191)).
+
+### Levee.Identity.Host
+- **A Basic header `connect/challenge` can't read says so:** answered `invalid_request` with a description of its own,
+  never that the credentials were sent twice ([First-party sign-in](docs/sign-in.md#first-party-sign-in-server-to-server)).
+- **`connect/guest/end` and a web session's write read only an identity token:** a token of another type the provider signed
+  for the web ends no session.
+- **A sign-out recorded with a web session's write is written once:** the app's `SignsOut` is told after the commit without
+  the write being repeated.
+- **One live code per address and purpose, whatever a replica's clock reads:** a code is stamped after the address's last
+  one for the purpose, in its turn, so of the codes issued once every Host runs 0.19.1, the last is the one live, never
+  two; and the hour's caps count as of that turn, not from before a wait for it
+  ([One-time codes](docs/sign-in.md#one-time-codes)).
+- **A visitor is counted by one address everywhere:** the Code, Register and second-factor pages, the device code's tries
+  and client registration count an IPv4 address mapped into IPv6 as the IPv4 one, as a first-party send and a guest do.
+- **A first-party challenge's verification or a code's redemption left unset proves nothing:** neither outcome's default
+  is a success.
+
+### Levee.Web
+- **The first-party helpers answer what they can't hold, never throw it:** a code's send or check the provider answers
+  200 with a lifetime, time or hourly count missing or out of the clock's range, or with nothing the web can read, is
+  `sign_in.unavailable`; so is a send whose flow the web's Data Protection key ring can't seal, which leaves the browser's
+  other flows as they were.
+- **A first-party sign-in whose request stops before its session is written revokes the tokens it was issued**, under its
+  own bound; where the session may hold them after all (its record possibly kept, its cookie never sent), they're left to
+  it. A helper passed no token of its own whose request stops answers `sign_in.unavailable`, as before.
+
+### Docs
+- **deploying.md, From 0.18.2 to 0.19.0:** a web started beside a 0.18.2 Host signs people in within about 30 seconds of
+  the Host's roll, while requests keep coming, where it said a moment later.
+
+### Repository
+- **The first-party funnel test asserts the browser became the person** the phone proved, in the sign-in's own request
+  and the next, never the guest it was.
+
 ## 0.19.0 (2026-12-18)
 
 First-party sign-in, server to server: an app's own pages send a person a code, verify it and sign them in, with no redirect to the provider's pages. The web asks the Host from its server (`SendSignInCodeAsync`, `VerifySignInCodeAsync`, `SignInWithProofAsync`), each step a `Result`, the browser's guest merged and its session written in the same request; the Host holds each challenge to the registered first-party client that began it, counts every guess, and redeems a verification once within ten minutes; a third party's client never reaches it. Sign-in's store adds a challenge table, which the Tool migrates as every deploy runs it, a 0.18.2 Host running beside it. A browser whose person signed out starts its next guest with one action: a failed fragment no longer drops the cookie carrying the guest's reservation, and the guest start that reserves it answers a `307` the browser follows, sending the form again itself ([From 0.18.2 to 0.19.0](docs/deploying.md#from-0182-to-0190)).
@@ -98,23 +143,3 @@ First-party sign-in, server to server: an app's own pages send a person a code, 
   funnel taking a phone and its code in its own pages, and
   [the decision](docs/decisions/a-first-party-web-signs-a-person-in-server-to-server.md) superseding 0.13's for first-party
   clients.
-
-## 0.18.2 (2026-12-18)
-
-A fix release on 0.18.1, with no schema change: a third-party client's consent form that another tab's sign-in outdated goes back to its page with a fresh token, nothing granted, instead of refusing the client, as Device and Password already did. Deploying's upgrade sections read newest first, held by a test, and a flaky example test is fixed at its cause: an organization's invitation mail is answered before the next test reads the shared wire ([From 0.18.1 to 0.18.2](docs/deploying.md#from-0181-to-0182)).
-
-### Levee.Identity.Host
-- **A consent form another tab's sign-in outdated is its page again:** a third-party client's consent answered after the
-  same account signed in again elsewhere goes back to the consent page with `?expired=1` and a fresh token, nothing
-  granted, as Device and Password do, in place of `access_denied` "That consent isn't one waiting for your answer." for
-  a consent that still was. Another account's answer is still refused to the client, and staff whose sign-in changed
-  still sign in again for the connection ([Sign-in](docs/sign-in.md#the-pages)).
-
-### Docs
-- **[Deploying](docs/deploying.md#upgrading):** each release's upgrade section is in order, the newest first; "From 0.18.0
-  to 0.18.1" sat after "From 0.14 to 0.15".
-
-### Repository
-- **Examples.Tests:** an organization's invitation a test sends answers its email and waits for it, as a tenant's does. Left to
-  its job, the send went unanswered and its retries took the answer the next test on the shared wire had queued
-  (`DigestMailTests` and `DigestResumeTests` failing at random).
