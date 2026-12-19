@@ -1,0 +1,402 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Web;
+using Levee.Identity;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Levee.IntegrationTests;
+
+/// <summary>
+/// A password's second factor by an Identity token provider (an authenticator app): asked only of an account that enrolled it,
+/// through the account-bound challenge a code's flow has, its tries, lockout and single use; enrolled on the app's own page.
+/// </summary>
+public sealed partial class IdentityHostTests
+{
+    private const string Authenticator = "authenticator app";
+
+    private static SignInMethods ByAuthenticator(SignInMethods m) => m.Passwords(secondFactor: true).SecondFactorBy(TokenOptions.DefaultAuthenticatorProvider);
+
+    private static readonly AuthorizeAttribute SignedInHere = new() { AuthenticationSchemes = IdentityConstants.ApplicationScheme };
+
+    /// <summary>The app's enrollment page, as docs/Examples' AuthenticatorEnrollment is, mapped where a Host maps its own.</summary>
+    private static void Enrolling(WebApplication app)
+    {
+        app.MapGet("/test/authenticator", async (HttpContext http, UserManager<IdentityUser> users, IUserStore<IdentityUser> store) =>
+            await users.GetUserAsync(http.User) is { } user && await new Enrollment(users, store).ShowAsync(user) is { } shown
+                ? Results.Text(shown.Key)
+                : Results.NotFound()).RequireAuthorization(SignedInHere);
+        app.MapPost("/test/authenticator", async (HttpContext http, string code, UserManager<IdentityUser> users, IUserStore<IdentityUser> store) =>
+            await users.GetUserAsync(http.User) is { } user && await new Enrollment(users, store).ConfirmAsync(user, code)
+                ? Results.Ok()
+                : Results.BadRequest()).RequireAuthorization(SignedInHere).DisableAntiforgery();
+    }
+
+    private sealed class Enrollment(UserManager<IdentityUser> users, IUserStore<IdentityUser> store)
+    {
+        public async Task<(string Key, Uri Uri)?> ShowAsync(IdentityUser user)
+        {
+            if (await users.GetTwoFactorEnabledAsync(user))
+            {
+                return null;
+            }
+            if (await users.GetAuthenticatorKeyAsync(user) is not { Length: > 0 } key)
+            {
+                key = users.GenerateNewAuthenticatorKey();
+                await ((IUserAuthenticatorKeyStore<IdentityUser>)store).SetAuthenticatorKeyAsync(user, key, CancellationToken.None);
+            }
+            if (!(await users.UpdateAsync(user)).Succeeded)
+            {
+                return null;
+            }
+            return (key, new Uri($"otpauth://totp/Test:{Uri.EscapeDataString(user.UserName ?? user.Id)}?secret={key}&issuer=Test&digits=6"));
+        }
+
+        public async Task<bool> ConfirmAsync(IdentityUser user, string code) =>
+            !await users.GetTwoFactorEnabledAsync(user)
+            && await users.VerifyTwoFactorTokenAsync(user, TokenOptions.DefaultAuthenticatorProvider, code.Replace(" ", "", StringComparison.Ordinal))
+            && (await users.SetTwoFactorEnabledAsync(user, true)).Succeeded;
+    }
+
+    /// <summary>The code an authenticator app shows now for <paramref name="key"/> (RFC 6238: SHA-1, 30 seconds, six digits).</summary>
+    private static string Totp(string key)
+    {
+        const string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+        var bits = string.Concat(key.ToUpperInvariant().Where(alphabet.Contains).Select(c => Convert.ToString(alphabet.IndexOf(c), 2).PadLeft(5, '0')));
+        var secret = Enumerable.Range(0, bits.Length / 8).Select(i => Convert.ToByte(bits.Substring(i * 8, 8), 2)).ToArray();
+        var step = BitConverter.GetBytes(IPAddress.HostToNetworkOrder(DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 30));
+        // What RFC 6238 and every authenticator app compute; nothing here is protected by it.
+#pragma warning disable CA5350
+        var hash = HMACSHA1.HashData(secret, step);
+#pragma warning restore CA5350
+        var at = hash[^1] & 0xf;
+        var value = (hash[at] & 0x7f) << 24 | hash[at + 1] << 16 | hash[at + 2] << 8 | hash[at + 3];
+        return (value % 1_000_000).ToString("D6", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>An account the app provisioned: its password, and its authenticator's key, set up unless <paramref name="enrolled"/> is false.</summary>
+    private static async Task<(string Id, string Key)> ProvisionedAsync(WebApplication app, string name, string password, bool enrolled = true, string? email = null)
+    {
+        using var scope = app.Services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
+        var user = new IdentityUser { UserName = name, Email = email, EmailConfirmed = email is not null };
+        Assert.True((await users.CreateAsync(user, password)).Succeeded);
+        var key = users.GenerateNewAuthenticatorKey();
+        await ((IUserAuthenticatorKeyStore<IdentityUser>)scope.ServiceProvider.GetRequiredService<IUserStore<IdentityUser>>()).SetAuthenticatorKeyAsync(user, key, Ct);
+        Assert.True((await users.UpdateAsync(user)).Succeeded);
+        if (enrolled)
+        {
+            Assert.True((await users.SetTwoFactorEnabledAsync(user, true)).Succeeded);
+        }
+        return (user.Id, key);
+    }
+
+    private static async Task<HttpResponseMessage> PasswordAtAsync(HttpClient http, string name, string password, string returnUrl = "/") =>
+        await PostAsync(http, "Identity/Account/Login", "Password", ("Name", name), ("Password", password), ("ReturnUrl", returnUrl));
+
+    private static async Task<HttpResponseMessage> EnterAsync(HttpClient http, string code) =>
+        await PostAsync(http, "Identity/Account/Code", "Verify", ("Code", code));
+
+    private static async Task MoveStampAsync(WebApplication app, string id)
+    {
+        using var scope = app.Services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
+        Assert.True((await users.UpdateSecurityStampAsync((await users.FindByIdAsync(id))!)).Succeeded);
+    }
+
+    [Fact]
+    public async Task A_person_who_set_up_an_authenticator_signs_in_with_their_password_and_its_code_and_one_who_hasnt_with_an_email_code()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m =>
+        {
+            Codes(ByAuthenticator(m));
+            Decided(m);
+        }, map: Enrolling);
+        using var http = Client(app);
+        var address = Address();
+
+        // Registered as the page makes one: the password, then the code to the address.
+        using var registered = await PostAsync(http, "Identity/Account/Register", "Password", ("Name", address), ("Password", "Correct-horse-5"), ("ReturnUrl", "/"));
+        using var confirmed = await VerifyAsync(http, address);
+        var id = await AccountOfAsync(app, address);
+        // Not set up yet: the password is followed by an email code, as before.
+        using (var before = Client(app))
+        {
+            using var asked = await PasswordAtAsync(before, address, "Correct-horse-5");
+            Assert.Equal("/Identity/Account/Code", At(asked).AbsolutePath);
+            Assert.DoesNotContain(Authenticator, await before.GetStringAsync(At(asked).PathAndQuery.TrimStart('/'), Ct), StringComparison.Ordinal);
+        }
+        // The app's page: the key shown, the same again for a page left half-way, a wrong first code refused, the right one sets it up.
+        var key = await http.GetStringAsync("test/authenticator", Ct);
+        var again = await http.GetStringAsync("test/authenticator", Ct);
+        using var wrongFirst = await http.PostAsync("test/authenticator?code=12345", null, Ct);
+        using var setUp = await http.PostAsync($"test/authenticator?code={Totp(key)}", null, Ct);
+        // Setting it up moved the stamp: this browser's sign-in ended with every other.
+        using var ended = await http.GetAsync("test/authenticator", Ct);
+
+        var sent = Outbox.Codes[address].Count;
+        var authorization = Authorization.New();
+        using var first = await http.GetAsync(authorization.Url, Ct);
+        var back = HttpUtility.ParseQueryString(At(first).Query)["ReturnUrl"]!;
+        using var password = await PasswordAtAsync(http, address, "Correct-horse-5", back);
+        var asking = await http.GetStringAsync(At(password).PathAndQuery.TrimStart('/'), Ct);
+        using var wrong = await EnterAsync(http, "12345");
+        using var right = await EnterAsync(http, Totp(key));
+        using var coded = await http.GetAsync(right.Headers.Location!.ToString().TrimStart('/'), Ct);
+
+        Assert.Equal(HttpStatusCode.Redirect, confirmed.StatusCode);
+        Assert.Equal(key, again);
+        Assert.Equal(HttpStatusCode.BadRequest, wrongFirst.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, setUp.StatusCode);
+        Assert.NotEqual(HttpStatusCode.OK, ended.StatusCode);
+        Assert.Equal("/Identity/Account/Code", At(password).AbsolutePath);
+        Assert.Contains(Authenticator, WebUtility.HtmlDecode(asking), StringComparison.Ordinal);
+        // Once set up, no email code: it would be a way round the authenticator.
+        Assert.Equal(sent, Outbox.Codes[address].Count);
+        Assert.Contains("That code isn't right.", await TextAsync(wrong), StringComparison.Ordinal);
+        Assert.True((await RedeemAsync(http, authorization, coded)).TryGetProperty("access_token", out _));
+        Assert.Equal("pwd+otp", LastAsked(id, "web").Method);
+    }
+
+    [Fact]
+    public async Task With_no_code_declared_a_password_account_is_the_apps_to_provision_and_its_first_authenticator_set_up_after_another_sign_in()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m =>
+        {
+            ByAuthenticator(m).ExternalLogins();
+            Decided(m);
+        }, services: TestProviderAdded, map: Enrolling);
+        var key = Guid.NewGuid().ToString("N");
+        using var http = ExternalClient(app, key, "Ada");
+
+        // No account is made by a password here: it could never complete; and with nothing else to register by, no Register page.
+        using var register = await http.GetAsync("Identity/Account/Register", Ct);
+        using var registering = await PostAsync(http, "Identity/Account/Register", "Password", ("Name", "ada"), ("Password", "Correct-horse-5"), ("ReturnUrl", "/"));
+        // Signed in by the provider, a new account; the app's own provisioning gives it a password.
+        using var asked = await ExternalAsync(http);
+        using var made = await PostAsync(http, "Identity/Account/ExternalLogin", "New", ("Nonce", Nonce(await asked.Content.ReadAsStringAsync(Ct))));
+        var id = (await HolderOfAsync(app, key))!;
+        using (var scope = app.Services.CreateScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
+            Assert.True((await users.AddPasswordAsync((await users.FindByIdAsync(id))!, "Correct-horse-5")).Succeeded);
+        }
+        using (var unenrolled = Client(app))
+        {
+            using var refused = await PasswordAtAsync(unenrolled, id, "Correct-horse-5");
+            Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
+            Assert.Contains(Levee.Identity.Pages.Account.LoginModel.Unenrolled, await TextAsync(refused), StringComparison.Ordinal);
+        }
+        // The password moved the stamp: signed in by the provider again, then the authenticator set up on the app's page.
+        using var again = await ExternalAsync(http);
+        var shown = await http.GetStringAsync("test/authenticator", Ct);
+        using var setUp = await http.PostAsync($"test/authenticator?code={Totp(shown)}", null, Ct);
+
+        using var browser = Client(app);
+        var authorization = Authorization.New();
+        using var first = await browser.GetAsync(authorization.Url, Ct);
+        var back = HttpUtility.ParseQueryString(At(first).Query)["ReturnUrl"]!;
+        using var password = await PasswordAtAsync(browser, id, "Correct-horse-5", back);
+        using var right = await EnterAsync(browser, Totp(shown));
+        using var coded = await browser.GetAsync(right.Headers.Location!.ToString().TrimStart('/'), Ct);
+
+        Assert.Equal(HttpStatusCode.NotFound, register.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, registering.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, setUp.StatusCode);
+        Assert.Equal("/Identity/Account/Code", At(password).AbsolutePath);
+        Assert.True((await RedeemAsync(browser, authorization, coded)).TryGetProperty("access_token", out _));
+        Assert.Equal("pwd+otp", LastAsked(id, "web").Method);
+    }
+
+    [Fact]
+    public async Task A_key_waiting_to_be_set_up_is_never_shown_once_another_request_set_it_up()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => ByAuthenticator(m).Passkeys());
+        var (id, key) = await ProvisionedAsync(app, "kay", "Correct-horse-5", enrolled: false);
+
+        using var showing = app.Services.CreateScope();
+        var users = showing.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
+        var stale = (await users.FindByIdAsync(id))!;
+        using (var confirming = app.Services.CreateScope())
+        {
+            var others = confirming.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
+            Assert.True(await new Enrollment(others, confirming.ServiceProvider.GetRequiredService<IUserStore<IdentityUser>>())
+                .ConfirmAsync((await others.FindByIdAsync(id))!, Totp(key)));
+        }
+
+        Assert.Null(await new Enrollment(users, showing.ServiceProvider.GetRequiredService<IUserStore<IdentityUser>>()).ShowAsync(stale));
+    }
+
+    [Fact]
+    public async Task Wrong_authenticator_codes_lock_the_account_out_and_a_right_one_then_signs_no_one_in()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => ByAuthenticator(m).Passkeys(), identity: o => o.Identity = i => i.Lockout.MaxFailedAccessAttempts = 2);
+        var (id, key) = await ProvisionedAsync(app, "lou", "Correct-horse-5");
+        using var http = Client(app);
+
+        await PasswordAtAsync(http, "lou", "Correct-horse-5");
+        using var once = await EnterAsync(http, "12345");
+        using var twice = await EnterAsync(http, "12345");
+        using var right = await EnterAsync(http, Totp(key));
+
+        Assert.Contains("That code isn't right.", await TextAsync(once), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, right.StatusCode);
+        Assert.Contains("this account is locked for a while", await TextAsync(right), StringComparison.Ordinal);
+        Assert.True((await FindAsync(app, id))!.LockoutEnd > DateTimeOffset.UtcNow);
+    }
+
+    [Fact]
+    public async Task Two_right_authenticator_codes_at_once_sign_in_once()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => ByAuthenticator(m).Passkeys());
+        var (_, key) = await ProvisionedAsync(app, "ted", "Correct-horse-5");
+        using var http = Client(app);
+        await PasswordAtAsync(http, "ted", "Correct-horse-5");
+        var token = await FormTokenAsync(http, "Identity/Account/Login");
+        var code = Totp(key);
+
+        var answers = await AtOnceAsync(db, "select 1 from identity.levee_sign_in_codes where purpose = 'authenticator:second-factor' for update",
+            () => PostTokenAsync(http, token, "Identity/Account/Code", "Verify", ("Code", code)),
+            () => PostTokenAsync(http, token, "Identity/Account/Code", "Verify", ("Code", code)));
+
+        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.Redirect], answers.Select(a => a.StatusCode).Order());
+    }
+
+    /// <summary>An app's own provider, whose answer each try waits for: what the account does meanwhile is the test's.</summary>
+    private sealed class HeldProvider : IUserTwoFactorTokenProvider<IdentityUser>
+    {
+        public TaskCompletionSource Asked { get; private set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource<bool> Answer { get; private set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Reset() => (Asked, Answer) = (new(TaskCreationOptions.RunContinuationsAsynchronously), new(TaskCreationOptions.RunContinuationsAsynchronously));
+
+        public Task<bool> CanGenerateTwoFactorTokenAsync(UserManager<IdentityUser> manager, IdentityUser user) => Task.FromResult(true);
+
+        public Task<string> GenerateAsync(string purpose, UserManager<IdentityUser> manager, IdentityUser user) => Task.FromResult("");
+
+        public async Task<bool> ValidateAsync(string purpose, string token, UserManager<IdentityUser> manager, IdentityUser user)
+        {
+            Asked.TrySetResult();
+            return await Answer.Task;
+        }
+    }
+
+    [Fact]
+    public async Task An_apps_own_provider_signs_in_and_an_account_changed_while_its_code_is_judged_is_neither_signed_in_nor_counted_against()
+    {
+        var db = await DatabaseAsync();
+        var held = new HeldProvider();
+        await using var app = await HostAsync(db, m => m.Passwords(secondFactor: true).SecondFactorBy("Held").Passkeys(),
+            identity: o => o.Identity = i => i.Tokens.ProviderMap["Held"] = new TokenProviderDescriptor(typeof(HeldProvider)),
+            services: s => s.AddSingleton(held));
+        var (id, _) = await ProvisionedAsync(app, "hal", "Correct-horse-5");
+
+        // Judged right while the account's stamp moved: no sign-in.
+        using var moved = Client(app);
+        await PasswordAtAsync(moved, "hal", "Correct-horse-5");
+        var judging = EnterAsync(moved, "anything");
+        await held.Asked.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        await MoveStampAsync(app, id);
+        held.Answer.SetResult(true);
+        using var unsigned = await judging;
+        // Judged wrong while it moved: the try was at the account as it was, so nothing counts.
+        held.Reset();
+        using var wrongly = Client(app);
+        await PasswordAtAsync(wrongly, "hal", "Correct-horse-5");
+        var guessing = EnterAsync(wrongly, "anything");
+        await held.Asked.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        await MoveStampAsync(app, id);
+        held.Answer.SetResult(false);
+        using var uncounted = await guessing;
+        var after = (await FindAsync(app, id))!;
+        // Its answer alone, the provider the app named signs the person in.
+        held.Reset();
+        held.Answer.SetResult(true);
+        using var signing = Client(app);
+        await PasswordAtAsync(signing, "hal", "Correct-horse-5");
+        using var signed = await EnterAsync(signing, "anything");
+
+        Assert.Equal(HttpStatusCode.OK, unsigned.StatusCode);
+        Assert.DoesNotContain(unsigned.Headers.TryGetValues("Set-Cookie", out var cookies) ? cookies : [], c => c.StartsWith(".AspNetCore.Identity.Application=", StringComparison.Ordinal) && !c.Contains("expires=Thu, 01 Jan 1970", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("That code isn't right.", await TextAsync(uncounted), StringComparison.Ordinal);
+        Assert.Equal((0, null), (after.AccessFailedCount, after.LockoutEnd));
+        Assert.Equal(HttpStatusCode.Redirect, signed.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_password_with_an_authenticator_set_up_is_a_way_in_and_without_one_or_without_a_password_isnt()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => ByAuthenticator(m).ExternalLogins(), services: TestProviderAdded);
+
+        async Task<(HttpResponseMessage Removed, string? Holder)> RemoveAsync(bool password, bool enrolled)
+        {
+            var key = Guid.NewGuid().ToString("N");
+            using var http = ExternalClient(app, key, "Ada");
+            using var asked = await ExternalAsync(http);
+            using var made = await PostAsync(http, "Identity/Account/ExternalLogin", "New", ("Nonce", Nonce(await asked.Content.ReadAsStringAsync(Ct))));
+            var id = (await HolderOfAsync(app, key))!;
+            using (var scope = app.Services.CreateScope())
+            {
+                var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
+                var user = (await users.FindByIdAsync(id))!;
+                if (password)
+                {
+                    Assert.True((await users.AddPasswordAsync(user, "Correct-horse-5")).Succeeded);
+                }
+                await ((IUserAuthenticatorKeyStore<IdentityUser>)scope.ServiceProvider.GetRequiredService<IUserStore<IdentityUser>>())
+                    .SetAuthenticatorKeyAsync(user, users.GenerateNewAuthenticatorKey(), Ct);
+                Assert.True((await users.UpdateAsync(user)).Succeeded);
+                if (enrolled)
+                {
+                    Assert.True((await users.SetTwoFactorEnabledAsync(user, true)).Succeeded);
+                }
+            }
+            using var again = await ExternalAsync(http);
+            var removed = await PostAsync(http, "Identity/Account/Logins", "Remove", ("Provider", "Test"), ("Key", key));
+            return (removed, await HolderOfAsync(app, key));
+        }
+
+        var (both, gone) = await RemoveAsync(password: true, enrolled: true);
+        var (unenrolled, keptUnenrolled) = await RemoveAsync(password: true, enrolled: false);
+        var (passwordless, keptPasswordless) = await RemoveAsync(password: false, enrolled: true);
+
+        Assert.Equal(HttpStatusCode.Redirect, both.StatusCode);
+        Assert.Null(gone);
+        Assert.Contains("the only way you have to sign in", await TextAsync(unenrolled), StringComparison.Ordinal);
+        Assert.NotNull(keptUnenrolled);
+        Assert.Contains("the only way you have to sign in", await TextAsync(passwordless), StringComparison.Ordinal);
+        Assert.NotNull(keptPasswordless);
+    }
+
+    [Fact]
+    public async Task A_second_factor_by_a_provider_declared_wrong_refuses_the_Hosts_start()
+    {
+        var db = await DatabaseAsync();
+
+        var unasked = await Record.ExceptionAsync(() => HostAsync(db, m => m.Passwords().SecondFactorBy(TokenOptions.DefaultAuthenticatorProvider).Passkeys()));
+        var unknown = await Record.ExceptionAsync(() => HostAsync(db, m => m.Passwords(secondFactor: true).SecondFactorBy("Nowhere").Passkeys()));
+        // A provider alone, beside no other way in: its accounts are the app's to provision.
+        await using (var alone = await HostAsync(db, m => ByAuthenticator(m)))
+        {
+        }
+        // Beside passkeys, registering offers a passkey and no password.
+        await using var passkeys = await HostAsync(db, m => ByAuthenticator(m).Passkeys());
+        var register = await Client(passkeys).GetStringAsync("Identity/Account/Register", Ct);
+
+        Assert.Contains("declares no second factor", (unasked as InvalidOperationException)?.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix:", unasked!.Message, StringComparison.Ordinal);
+        Assert.Contains("no two-factor token provider under that name", (unknown as InvalidOperationException)?.Message, StringComparison.Ordinal);
+        Assert.Contains("data-passkey=\"create\"", register, StringComparison.Ordinal);
+        Assert.DoesNotContain("new-password", register, StringComparison.Ordinal);
+    }
+}

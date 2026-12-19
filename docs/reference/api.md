@@ -2157,12 +2157,13 @@ there to write it with.
 - `ClientAttempt(string! Client, string! ScopeKey, System.Collections.Generic.IReadOnlySet<string!>! Access) -> void`
 - `ScopeKey { get; init; } -> string!`
 
-**`Levee.Identity.CodeState`**: A one-time code sent to an address: entered here, or sent again. With no form, the page offers `CodeState.SignIn`: `CodeState.Refused`, the address can't sign in here; otherwise the code's sign-in ended.
+**`Levee.Identity.CodeState`**: A one-time code sent to an address: entered here, or sent again. With no form, the page offers `CodeState.SignIn`: `CodeState.Refused`, the address can't sign in here (or this visitor has asked for its hour's codes); otherwise the code's sign-in ended.
 
 - `Address { get; } -> string?`: The address a code was sent to if it can sign in here: said the same whether it has an account, so never "sent". Null where there's no code's sign-in.
-- `Error { get; } -> string?`: Why the code didn't sign in, or why the address can't; null otherwise.
+- `Authenticator { get; } -> bool`: The code asked for is the one the person's own authenticator app (the token provider a password's second factor names) shows: nothing was sent, so there's no `CodeState.Address` and nothing to send again, and it may be longer than six digits where the app's provider takes more.
+- `Error { get; } -> string?`: Why the code didn't sign in, why the address can't, or why no new code was sent; null otherwise.
 - `PerHour { get; } -> int`: How many codes an address is sent in an hour at most.
-- `Refused { get; } -> bool`: The address can't sign in here: `CodeState.Error` says why, and `CodeState.SignIn` is the way on.
+- `Refused { get; } -> bool`: The address can't sign in here, or no code was sent for this visitor's count and there's no earlier code to enter: `CodeState.Error` says why, and `CodeState.SignIn` is the way on.
 - `SendAgain { get; } -> Levee.Web.PostTarget?`: A new code to the same address, a button alone; null where none is sent from here (a second factor's).
 - `SignIn { get; } -> string!`: Back to sign-in, where the person was going.
 - `Verify { get; } -> Levee.Web.PostTarget?`: The code: an input named `Code`. Null where there's no code to enter.
@@ -2578,10 +2579,11 @@ there to write it with.
 - `GuestsPerAddressPerHour { get; set; } -> int`: How many guests one client address may start in an hour: for a web's server, the visitor's address it names.
 - `GuestsPerDevicePerHour { get; set; } -> int`: How many guests one device a native app's attestation vouched for may start in an hour (`IGuestAttestation`), counted in place of its client address, which a carrier shares among many phones.
 - `Passkeys() -> Levee.Identity.SignInMethods!`: Passkeys (WebAuthn): registered on the Register and Passkeys pages, offered first on the sign-in page.
-- `Passwords(bool secondFactor = false) -> Levee.Identity.SignInMethods!`: Passwords, hashed by Identity and every wrong one counted towards lockout. With `secondFactor`, a correct password is followed by a code the app's declared code method sends, so a password is never the only factor. A forgotten password is a code's sign-in and a new password set: there's no reset link.
+- `Passwords(bool secondFactor = false) -> Levee.Identity.SignInMethods!`: Passwords, hashed by Identity and every wrong one counted towards lockout. With `secondFactor`, a correct password is followed by a code the app's declared code method sends, or the account's token provider makes (`SignInMethods.SecondFactorBy`), so a password is never the only factor. A forgotten password is a code's sign-in and a new password set: there's no reset link.
 - `Provisions<TOperation>(System.Func<Levee.Identity.FirstSignIn!, TOperation>! provision) -> Levee.Identity.SignInMethods!`
 - `ReachesLocalhost(bool localhost) -> Levee.Identity.SignInMethods!`: Whether a supplied provider whose authority is on this machine is reached (a provider run beside the app as it's developed), at that authority alone: `ReachesLocalhost(builder.Environment.IsDevelopment())`, refused at start anywhere but Development.
 - `RoutesAddresses<TRoute>(System.Func<string!, TRoute>! route) -> Levee.Identity.SignInMethods!`
+- `SecondFactorBy(string! tokenProvider) -> Levee.Identity.SignInMethods!`: A password's second factor (`SignInMethods.Passwords` with `secondFactor: true`) is the code `tokenProvider` makes, for an account that has enrolled it: Identity's own authenticator app (`TokenOptions.DefaultAuthenticatorProvider`, which Levee registers), or the app's own `IUserTwoFactorTokenProvider<IdentityUser>` mapped under that name on `o.Identity`'s `Tokens.ProviderMap`. An account that has enrolled it is asked for it after the password, and only for it; one that hasn't is sent the declared code, and with none declared its password doesn't sign it in. Enrolling (the shared key, its QR code, recovery) is the app's own page in the Host.
 - `SignsOut<TOperation>(System.Func<Levee.Identity.SessionEnded!, TOperation>! signedOut) -> Levee.Identity.SignInMethods!`
 - `SmsCodes<TOperation>(System.Func<Levee.Identity.SignInCode!, TOperation>! send) -> Levee.Identity.SignInMethods!`
 

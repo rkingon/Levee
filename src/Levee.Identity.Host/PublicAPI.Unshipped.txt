@@ -1,1 +1,3 @@
 #nullable enable
+Levee.Identity.CodeState.Authenticator.get -> bool
+Levee.Identity.SignInMethods.SecondFactorBy(string! tokenProvider) -> Levee.Identity.SignInMethods!

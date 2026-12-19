@@ -42,6 +42,9 @@ internal sealed class SignInStoreCheck([FromKeyedServices(IdentitySchema.Login)]
     // A first-party client's challenge, begun, verified and redeemed as it signs in; its DELETE is the sweep's.
     private static readonly (string Table, string[] Privileges) Challenges = ("levee_sign_in_challenges", ["SELECT", "INSERT", "UPDATE"]);
 
+    // Identity's own authenticator keeps an account's key among its tokens; an app's own provider keeps its state where it does.
+    private static readonly (string Table, string[] Privileges) Authenticator = ("AspNetUserTokens", ["SELECT", "INSERT", "UPDATE", "DELETE"]);
+
     private readonly (string Table, string[] Privileges)[] _needed =
         [
             .. Always,
@@ -49,6 +52,7 @@ internal sealed class SignInStoreCheck([FromKeyedServices(IdentitySchema.Login)]
             .. methods.Source is null ? [] : new[] { Binds },
             .. methods.Provisioning is null ? [] : new[] { Provisions },
             .. methods.Codes ? new[] { Challenges } : [],
+            .. methods.SecondFactorProvider == Microsoft.AspNetCore.Identity.TokenOptions.DefaultAuthenticatorProvider ? new[] { Authenticator } : [],
         ];
 
     public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)

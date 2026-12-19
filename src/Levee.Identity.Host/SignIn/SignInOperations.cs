@@ -78,7 +78,20 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
 {
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        if (methods.SecondFactor && !methods.Codes)
+        if (methods.SecondFactorProvider is { } provider)
+        {
+            if (!methods.SecondFactor)
+            {
+                throw new InvalidOperationException(SignInChecks.ProviderWithoutSecondFactor.Format(provider));
+            }
+            using var scope = services.CreateScope();
+            if (!services.GetRequiredService<IOptions<IdentityOptions>>().Value.Tokens.ProviderMap.TryGetValue(provider, out var mapped)
+                || (mapped.ProviderInstance ?? scope.ServiceProvider.GetService(mapped.ProviderType)) is not IUserTwoFactorTokenProvider<IdentityUser>)
+            {
+                throw new InvalidOperationException(SignInChecks.ProviderUnregistered.Format(provider));
+            }
+        }
+        else if (methods.SecondFactor && !methods.Codes)
         {
             throw new InvalidOperationException(SignInChecks.SecondFactorWithoutCode.Format());
         }
@@ -256,7 +269,18 @@ internal static class SignInChecks
 
     public static readonly StartupCheck SecondFactorWithoutCode = new(Area,
         "The Host's sign-in declares a password's second factor and no code to send for it. "
-        + "Fix: declare the code it sends, o.SignIn.Passwords(secondFactor: true).EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).");
+        + "Fix: declare the code it sends, o.SignIn.Passwords(secondFactor: true).EmailCodes(code => new <YourSendCode>(code.Address, code.Code)), "
+        + "or the token provider whose code it is, o.SignIn.Passwords(secondFactor: true).SecondFactorBy(TokenOptions.DefaultAuthenticatorProvider).Passkeys().");
+
+    public static readonly StartupCheck ProviderWithoutSecondFactor = new(Area,
+        "The Host's sign-in names the token provider {0} for a password's second factor (SecondFactorBy) and declares no second factor, "
+        + "so a password alone would sign in. Fix: o.SignIn.Passwords(secondFactor: true).SecondFactorBy(\"{0}\"), or take SecondFactorBy out.");
+
+    public static readonly StartupCheck ProviderUnregistered = new(Area,
+        "The Host's sign-in names the token provider {0} for a password's second factor, and Identity has no two-factor token provider "
+        + "under that name that its services make. Fix: TokenOptions.DefaultAuthenticatorProvider for an authenticator app, which Levee "
+        + "registers; or map the app's own under that name, o.Identity = identity => identity.Tokens.ProviderMap[\"{0}\"] = "
+        + "new TokenProviderDescriptor(typeof(YourTokenProvider)), with builder.Services.AddTransient<YourTokenProvider>().");
 
     public static readonly StartupCheck GuestsUnverifiable = new(Area,
         "The Host's sign-in declares guests and no way for one to verify who it is, so none could become a member. "

@@ -105,12 +105,17 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// A wrong guess at <paramref name="holder"/>'s code sent to its <paramref name="channel"/>, counted towards its lockout
     /// (<see cref="FailedGuess"/>).
     /// </summary>
-    public async Task FailedGuessAsync(IdentityUser holder, CodeChannel channel, CancellationToken ct)
+    public async Task FailedGuessAsync(IdentityUser holder, CodeChannel channel, CancellationToken ct, string? stamp = null)
     {
         await db.Database.OpenConnectionAsync(ct);
         try
         {
-            await new FailedGuess(holder.Id, channel, (channel == CodeChannel.Email ? holder.Email : holder.PhoneNumber) ?? "", users.Options.Lockout)
+            await new FailedGuess(holder.Id, channel, channel switch
+                {
+                    CodeChannel.Email => holder.Email,
+                    CodeChannel.Sms => holder.PhoneNumber,
+                    _ => stamp,
+                } ?? "", users.Options.Lockout)
                 .CountAsync((NpgsqlConnection)db.Database.GetDbConnection(), null, time.GetUtcNow(), ct);
         }
         finally
@@ -291,7 +296,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// <summary>
     /// Takes <paramref name="way"/> off <paramref name="user"/> unless it's the last way in that still works (a declared method,
     /// a scheme still offered whose login's provisioning isn't waiting, a confirmed address no provider is routed for, a
-    /// password a declared second factor can follow):
+    /// password a declared second factor can follow, its code or its enrolled token provider):
     /// the count and the removal under one lock per account, so two pages removing the last two at once leave one. A way the
     /// account doesn't hold (the same removal sent again) is gone already, and nothing moves.
     /// </summary>
@@ -338,7 +343,11 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
             // A phone number held in another form than a code's is no code's way in: the code finds its account by that form.
             || methods.Sms is not null && user.PhoneNumberConfirmed && Addresses.Normalize(CodeChannel.Sms, user.PhoneNumber) == user.PhoneNumber
                 && await routes.AskAsync(CodeChannel.Sms, user.PhoneNumber, ct) is AddressRoute.None;
-        var password = methods.PasswordsDeclared && await users.HasPasswordAsync(user) && (!methods.SecondFactor || addressed);
+        // A password is a way in where nothing follows it, or what follows it can: a code to an address it holds, or the token
+        // provider it enrolled.
+        var password = methods.PasswordsDeclared && await users.HasPasswordAsync(user) && (!methods.SecondFactor || addressed
+            || methods.SecondFactorProvider is { } provider && await users.GetTwoFactorEnabledAsync(user)
+                && (await users.GetValidTwoFactorProvidersAsync(user)).Contains(provider, StringComparer.Ordinal));
         if (passkeys + standing == 0 && !addressed && !password)
         {
             return Removal.Kept;
@@ -560,7 +569,7 @@ internal sealed record PresentedCookie(ClaimsPrincipal Principal, Authentication
 /// <c>AccessFailedAsync</c> counts one (at the limit its lockout's end set and its count begun again, whether or not its lockout is
 /// enabled), in one statement over the row as it is, in whatever transaction the guess is recorded in: two guesses at once both
 /// count, where Identity's read-then-write loses one to the other's version. Nothing for an account locked out now, as
-/// Identity's callers check first, nor for one that no longer holds the guessed address confirmed: the guess was at that.
+/// Identity's callers check first, nor for one that no longer holds the guessed address confirmed (or, for its own provider's code, the stamp it was asked under): the guess was at that.
 /// </summary>
 internal sealed class FailedGuess(string holder, CodeChannel channel, string held, LockoutOptions lockout)
 {
@@ -576,7 +585,13 @@ internal sealed class FailedGuess(string holder, CodeChannel channel, string hel
               "AccessFailedCount" = case when "AccessFailedCount" + 1 >= $2 then 0 else "AccessFailedCount" + 1 end,
               "ConcurrencyStamp" = $4
             where "Id" = $1 and not ("LockoutEnabled" and "LockoutEnd" is not null and "LockoutEnd" >= $5)
-              and {(Channel == CodeChannel.Email ? "\"Email\" = $6 and \"EmailConfirmed\"" : "\"PhoneNumber\" = $6 and \"PhoneNumberConfirmed\"")}
+              and {Channel switch
+              {
+                  CodeChannel.Email => "\"Email\" = $6 and \"EmailConfirmed\"",
+                  CodeChannel.Sms => "\"PhoneNumber\" = $6 and \"PhoneNumberConfirmed\"",
+                  // The account's own provider: the guess was at the account as the password proved it.
+                  _ => "\"SecurityStamp\" = $6",
+              }}
             """, connection, transaction);
         command.Parameters.Add(new() { Value = Holder });
         command.Parameters.Add(new() { Value = lockout.MaxFailedAccessAttempts });
