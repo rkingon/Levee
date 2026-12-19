@@ -661,7 +661,7 @@ third-party MCP client (a connector) reaches it as a member who consented to it,
 ```csharp
 // MCP over HTTP: each call as its request's own caller, made from its token as /ops makes it (a member's consented app's
 // delegate among them), through the pipeline.
-builder.Services.AddMcpServer().WithHttpTransport()
+var mcp = builder.Services.AddMcpServer().WithHttpTransport()
     .WithLeveeOperations(request => ValueTask.FromResult(request.User is { } user ? LeveeSignIn.Principal(user) : null));
 ```
 <!-- end-snippet -->
@@ -688,6 +688,48 @@ operation; two operations that would share a tool's name, or one over 64 charact
 still `AuthorizeAsync`'s, listed or hidden ([Security](security.md#what-a-caller-is-shown)). **You decide:** the
 transport, the `Principal` each session or request runs as, `Include`, and what the policy's `ListsAsync` shows each
 caller.
+
+### Public MCP tools
+
+A tool whose name clients outside the platform already call is a public API, the product's contract like a public route,
+so it's a `Projection`'s, named there and kept when the operation behind it is renamed. It's a tool of the MCP SDK's
+own, beside Levee's, that sends its operation through the `Dispatcher` as the request's caller and answers a failure as
+the problem body `ProblemView.From` makes, the one Levee's own tools and `/ops` answer:
+
+<!-- snippet: public-mcp-tools -->
+```csharp
+// A tool outside clients already call by name is the product's contract, so the Projection names it and keeps it named
+// however the operation behind it is renamed. It sends that operation through the pipeline as the request's caller.
+public static class NotesTools
+{
+    public static IMcpServerBuilder WithNotesTools(this IMcpServerBuilder mcp, Func<ClaimsPrincipal?, Principal?> caller) =>
+        mcp.WithTools([McpServerTool.Create(
+            async (RequestContext<CallToolRequestParams> request, Dispatcher dispatcher, [Description("The tenant's key.")] string tenant,
+                CancellationToken ct) => Answer(caller(request.User) is { } principal
+                    ? await dispatcher.SendAsync(new CountNotes(tenant), principal, ct)
+                    : Error.Unauthenticated("Sign in first.")),
+            new McpServerToolCreateOptions { Name = "note_count", Description = "How many notes the tenant has." })]);
+
+    // A failure is the problem /ops and Levee's own tools answer, so a client reads one shape whichever it called.
+    private static CallToolResult Answer<T>(Result<T> result) => result.Error is { } error
+        ? new()
+        {
+            IsError = true,
+            Content = [new TextContentBlock { Text = JsonSerializer.Serialize(
+                ProblemView.From(error, Activity.Current?.TraceId.ToHexString() ?? ActivityTraceId.CreateRandom().ToHexString()), LeveeJson.Options) }],
+        }
+        : new() { Content = [new TextContentBlock { Text = JsonSerializer.Serialize(result.Value, LeveeJson.Options) }] };
+}
+```
+<!-- end-snippet -->
+
+The Host adds it to the server it serves Levee's tools from, with the caller it makes for them:
+
+<!-- snippet: public-mcp-tools-host -->
+```csharp
+mcp.WithNotesTools(user => user is not null ? LeveeSignIn.Principal(user) : null); // the product's named tools, beside Levee's
+```
+<!-- end-snippet -->
 
 ### Third-party clients
 

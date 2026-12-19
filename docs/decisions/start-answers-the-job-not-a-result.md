@@ -6,7 +6,10 @@ from: a trial
 
 # `IJobs.StartAsync` answers `Enqueued` while `EnqueueAsync` answers `Result<Enqueued>`
 
-Kept as it is. Starting a process asks the access policy nothing (what it may do is decided as each step is sent), so
-there's no refusal for a `Result` to carry; enqueuing an operation is authorized as its caller, and can be refused.
+Kept as it is. Starting a process asks the access policy nothing (what it may do is decided as each step is sent);
+enqueuing an operation is authorized as its caller, and can be refused. Its one refusal, a staff connection starting a
+process (`staff.connection_queued`, since 0.18.1), is thrown: it aborts the whole call, its write rolled back, whatever
+the handler does with it.
 
-**Why:** a `Result` that's never a failure invites a branch that never runs, and changing it would break every caller.
+**Why:** a `Result` would offer the handler a branch that changes nothing, since the call fails either way, and changing
+the signature would break every caller.

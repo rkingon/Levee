@@ -6,6 +6,10 @@ from: a trial
 
 # A fresh scaffold under `dotnet levee dev` died on its empty connection strings
 
+Partly superseded by [`dotnet levee dev`: a database per checkout](dev-makes-a-database-per-checkout.md): since 0.10.0
+the database is each checkout's, not the app's; what remains is that dev sets it up as production's owner does, gives
+each Host its roles and never the owner, and guesses no table's scope.
+
 Built: `dotnet levee dev` provisions a development database for each Host it runs in Development with no
 `ConnectionStrings:Postgres` of its own. A Postgres in Docker named for the app (`levee-<app>-dev`), its data in a volume
 of that name, on `127.0.0.1` at a port remembered beside dev's others; set up every run as production's owner sets one
