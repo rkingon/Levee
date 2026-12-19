@@ -116,7 +116,7 @@ internal sealed class HookApi(ProviderClient<HookApi> hooks)
     /// <summary>A tenant's export, a document that's no record: read as its bytes, the endpoint taking no handler to rewrite it.</summary>
     [ProviderAction("export", Acts.Reads)]
     public Task<Result<byte[]>> ExportAsync(TenantEndpoint endpoint, ProviderCredential credential, CancellationToken ct) =>
-        hooks.SendAsync(ProviderRequest.Get(endpoint).WithCredential(credential), reply => reply.Bytes("application/pdf"), ct);
+        hooks.SendAsync(ProviderRequest.Get(endpoint).WithHeader("Accept", "application/pdf").WithCredential(credential), reply => reply.Bytes("application/pdf"), ct);
 }
 
 /// <summary>A vendor at its own address, which a credential held to a tenant's endpoint never reaches.</summary>

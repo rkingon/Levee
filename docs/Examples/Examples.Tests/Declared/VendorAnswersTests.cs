@@ -127,15 +127,15 @@ public sealed class VendorAnswersTests : IAsyncDisposable
     [Fact]
     public async Task A_parts_drawing_is_read_as_the_pdf_acme_sent_and_anything_else_is_unexpected()
     {
-        var drawing = "%PDF-1.7\n"u8.ToArray();
-        _parts.AnswersBody(HttpStatusCode.OK, "application/pdf", drawing)
+        const string drawing = "%PDF-1.7\n%%EOF\n";
+        _parts.AnswersJson(HttpStatusCode.OK, drawing, headers: new Dictionary<string, string> { ["Content-Type"] = "application/pdf" })
             .AnswersJson(HttpStatusCode.OK, """{"number":"p-1"}""");
         var parts = Client<AcmePartsApi>();
 
         var read = await parts.DrawingAsync("p-1", Ct);
         var json = await parts.DrawingAsync("p-1", Ct);
 
-        Assert.Equal(drawing, read.Value);
+        Assert.Equal(System.Text.Encoding.ASCII.GetBytes(drawing), read.Value);
         Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, json.Error?.Code);
         Assert.Equal("application/pdf", _parts.Sent[0].Header("Accept"));
     }

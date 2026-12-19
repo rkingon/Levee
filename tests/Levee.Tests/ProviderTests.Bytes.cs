@@ -60,8 +60,32 @@ public sealed partial class ProviderTests
         var pdf = await Vendor().InvoicePdfAsync("application/pdf", Ct);
 
         Assert.Equal((ErrorKind.Conflict, LeveeErrors.ProviderUnexpectedResponse, false), (pdf.Error!.Kind, pdf.Error.Code, pdf.Error.Transient));
-        Assert.Contains(sent is null ? "names no media type" : $"is {sent}, not application/pdf", pdf.Error.Message, StringComparison.Ordinal);
+        Assert.Contains(sent is null ? "names no one media type" : $"is {sent}, not application/pdf", pdf.Error.Message, StringComparison.Ordinal);
         Assert.Single(_transport.Sent);
+    }
+
+    [Theory]
+    [InlineData("application/pdf", "text/html")]
+    [InlineData("text/html", "application/pdf")]
+    [InlineData("application/pdf; =", null)]
+    public async Task A_body_named_two_media_types_or_one_malformed_is_held_to_neither(string first, string? second)
+    {
+        _transport.Then((_, _) => Task.FromResult(Named(first, second)));
+
+        var pdf = await Vendor().InvoicePdfAsync("application/pdf", Ct);
+
+        Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, pdf.Error!.Code);
+    }
+
+    private static HttpResponseMessage Named(string first, string? second)
+    {
+        var response = Document(Pdf, null);
+        response.Content.Headers.TryAddWithoutValidation("Content-Type", first);
+        if (second is not null)
+        {
+            response.Content.Headers.TryAddWithoutValidation("Content-Type", second);
+        }
+        return response;
     }
 
     [Fact]
@@ -103,7 +127,7 @@ public sealed partial class ProviderTests
 
         var issued = await Charging(() => Vendor().IssueInvoiceAsync("invoice-1", Ct));
 
-        Assert.Equal((ErrorKind.Conflict, LeveeErrors.Conflict, false), (issued.Error!.Kind, issued.Error.Code, issued.Error.Transient));
+        Assert.Equal((ErrorKind.Conflict, LeveeErrors.ProviderUnexpectedResponse, false), (issued.Error!.Kind, issued.Error.Code, issued.Error.Transient));
         Assert.Equal(ProviderChecks.BytesOfAChange.Format("vendor", "invoice.issue", Acts.ByKey), issued.Error.Message);
     }
 
@@ -116,7 +140,7 @@ public sealed partial class ProviderTests
 
         var pdf = await Vendor().StreamedInvoiceAsync(Ct);
 
-        Assert.Equal((ErrorKind.Conflict, LeveeErrors.Conflict, false), (pdf.Error!.Kind, pdf.Error.Code, pdf.Error.Transient));
+        Assert.Equal((ErrorKind.Conflict, LeveeErrors.ProviderUnexpectedResponse, false), (pdf.Error!.Kind, pdf.Error.Code, pdf.Error.Transient));
         Assert.Equal(ProviderChecks.BytesOfAStream.Format("vendor", "invoice.streamed"), pdf.Error.Message);
     }
 
@@ -186,6 +210,25 @@ public sealed partial class ProviderTests
             Assert.Equal(Pdf, pdf.Value);
             Assert.Empty(Directory.GetFiles(recordings, "*", SearchOption.AllDirectories));
             Assert.All(_logs.Written, w => Assert.DoesNotContain("%PDF", w, StringComparison.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(recordings, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_body_named_two_media_types_while_recording_is_held_to_neither()
+    {
+        var recordings = Directory.CreateTempSubdirectory("levee-recordings-").FullName;
+        try
+        {
+            _transport.Then((_, _) => Task.FromResult(Named("application/pdf", "text/html")));
+            var vendor = Developing(variables: new Dictionary<string, string> { [DevProviders.Variable] = "vendor=record", [DevProviders.RecordingsVariable] = recordings });
+
+            var pdf = await vendor.InvoicePdfAsync("application/pdf", Ct);
+
+            Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, pdf.Error!.Code);
         }
         finally
         {

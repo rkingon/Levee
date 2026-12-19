@@ -762,17 +762,19 @@ public Task<Result<byte[]>> DrawingAsync(string number, CancellationToken ct) =>
 ```
 <!-- end-snippet -->
 
-`reply.Bytes(expectedMediaType)` takes one media type, `type/subtype`: an answer whose `Content-Type` is another, or
-none, is `provider.unexpected_response`, its parameters (a `charset`) aside. The body is the one Levee already read, within
+`reply.Bytes(expectedMediaType)` takes one media type, `type/subtype` (a wildcard or a parameter is thrown): an answer
+whose `Content-Type` is another, none, or more than one is `provider.unexpected_response`, its parameters (a `charset`)
+aside. The body is the one Levee already read, within
 `MaxAnswerBytes` (4 MiB unless the deployment raises it, up to 256 MiB): past it, the send is unexpected before the read
 runs. A request asks for JSON (`Accept: application/json`) unless the action names its own `Accept`, which is then the
 only one sent. A JSON body the app reads is one of the vendor's records, `Read<T>()`; bytes are for one it keeps as sent.
 
 Only an `Acts.Reads` action sent whole reads bytes: one that changes the vendor answers what it did, a record the app is
-held to, and a streamed send is read as it arrives. Either is answered `conflict` with its fix
-([run-time checks](reference/run-time-checks.md#vendor-calls)). In Development, a stand-in answers a document with
-`StandInAnswer.Body(HttpStatusCode.OK, "application/pdf", <yourBytes>)`, and a recording run passes it through unkept; a
-test answers it on the provider's wire, `<yourWire>.AnswersBody(HttpStatusCode.OK, "application/pdf", <yourBytes>)`
+held to, and a streamed send is read as it arrives. Either is answered `provider.unexpected_response` with its fix, never
+sent again ([run-time checks](reference/run-time-checks.md#vendor-calls)). In Development, a stand-in answers a document
+with `StandInAnswer.Body(HttpStatusCode.OK, "application/pdf", <yourBytes>)`, and a recording run passes it through unkept;
+a test answers it on the provider's wire with its media type,
+`<yourWire>.AnswersJson(HttpStatusCode.OK, <yourText>, headers: new Dictionary<string, string> { ["Content-Type"] = "application/pdf" })`
 ([its decision](decisions/a-vendors-body-read-as-bytes.md)).
 
 ## A streamed answer
@@ -829,7 +831,7 @@ internal sealed class AcmeReplies(AcmeChatApi acme) : IReplies
 ```
 <!-- end-snippet -->
 
-The request asks for `text/event-stream`, and is sent again only before its answer's first byte; after it, nothing is
+The request asks for `text/event-stream` unless the action names its own `Accept`, and is sent again only before its answer's first byte; after it, nothing is
 (Levee's retries, a handler of the provider's, a credential had again for a read that answers it refused), since what the
 vendor did can't be undone. A failure past the first event is thrown from the enumeration as
 `OperationFailedException` with Levee's code, and a handler that lets it go answers that error, rolled back, as if it had

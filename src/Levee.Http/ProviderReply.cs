@@ -121,8 +121,9 @@ public sealed class ProviderReply
     /// The body as the vendor sent it, a document or an image that's no record, held to <paramref name="expectedMediaType"/> (a bare
     /// <c>type/subtype</c>, <c>application/pdf</c>): an answer of another media type, or none, is
     /// <see cref="LeveeErrors.ProviderUnexpectedResponse"/>. Read whole within <see cref="ProviderOptions.MaxAnswerBytes"/>,
-    /// only by an <see cref="Acts.Reads"/> action sent whole: read by another, it's <see cref="LeveeErrors.Conflict"/>, the
-    /// action's own misuse, never the vendor's. A JSON body the app reads is one of the vendor's records, <see cref="Read{T}"/>;
+    /// only by an <see cref="Acts.Reads"/> action sent whole: read by another, it's <see cref="LeveeErrors.ProviderUnexpectedResponse"/>
+    /// with its fix, the action's own misuse. An <paramref name="expectedMediaType"/> that isn't one type and subtype (a
+    /// wildcard, a parameter) is thrown. A JSON body the app reads is one of the vendor's records, <see cref="Read{T}"/>;
     /// bytes are for one it keeps as sent.
     /// </summary>
     public Result<byte[]> Bytes(string expectedMediaType)
@@ -132,18 +133,21 @@ public sealed class ProviderReply
         {
             throw new ArgumentException($"A body is read as one media type, written type/subtype with no parameters (application/pdf): {expectedMediaType}.", nameof(expectedMediaType));
         }
+        // Not conflict: an inbound delivery retries that as the store's race, sending again.
         if (_call.Action.Acts != Acts.Reads)
         {
-            return Error.Conflict(LeveeErrors.Conflict, ProviderChecks.BytesOfAChange.Format(_call.Provider.Name, _call.Action.Name, _call.Action.Acts));
+            return Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, ProviderChecks.BytesOfAChange.Format(_call.Provider.Name, _call.Action.Name, _call.Action.Acts));
         }
         if (_call.Answer.Streamed || _body is not { } body)
         {
-            return Error.Conflict(LeveeErrors.Conflict, ProviderChecks.BytesOfAStream.Format(_call.Provider.Name, _call.Action.Name));
+            return Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, ProviderChecks.BytesOfAStream.Format(_call.Provider.Name, _call.Action.Name));
         }
-        var sent = _response.Content.Headers.ContentType?.MediaType;
+        // Read raw: the typed header shows one value of several sent, and a body named two types is held to neither.
+        var sent = _response.Content.Headers.NonValidated.TryGetValues("Content-Type", out var named) && named.Count == 1
+            && MediaTypeHeaderValue.TryParse(named.ToString(), out var type) ? type.MediaType : null;
         return string.Equals(sent, parsed.MediaType, StringComparison.OrdinalIgnoreCase)
             ? body
-            : Unexpected(sent is null ? $"its body names no media type, not {parsed.MediaType}" : $"its body is {sent}, not {parsed.MediaType}");
+            : Unexpected(sent is null ? $"its body names no one media type, not {parsed.MediaType}" : $"its body is {sent}, not {parsed.MediaType}");
     }
 
     /// <summary>

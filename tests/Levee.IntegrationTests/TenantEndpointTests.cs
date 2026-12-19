@@ -209,14 +209,16 @@ public sealed class TenantEndpointTests(PostgresFixture postgres) : IClassFixtur
         var (host, dispatcher, tenant, ada) = await StartAsync();
         using var _ = host;
         var id = await ConnectedAsync(dispatcher, tenant, ada);
-        byte[] export = [.. "%PDF-1.7\n"u8, 0x00, 0xFF];
-        _wire.AnswersBody(HttpStatusCode.OK, "application/pdf", export).AnswersBody(HttpStatusCode.OK, "text/html", export);
+        const string export = "%PDF-1.7\n%%EOF\n";
+        _wire.AnswersJson(HttpStatusCode.OK, export, headers: new Dictionary<string, string> { ["Content-Type"] = "application/pdf" })
+            .AnswersJson(HttpStatusCode.OK, export, headers: new Dictionary<string, string> { ["Content-Type"] = "text/html" });
 
         var read = await dispatcher.SendAsync(new ExportHook(id, tenant), ada, Ct);
         var other = await dispatcher.SendAsync(new ExportHook(id, tenant), ada, Ct);
 
         Assert.Equal(export.Length, read.Value);
         Assert.Equal((LeveeErrors.ProviderUnexpectedResponse, false), (other.Error!.Code, other.Error.Transient));
+        Assert.Equal("application/pdf", _wire.Sent[0].Header("Accept"));
     }
 
     [Fact]

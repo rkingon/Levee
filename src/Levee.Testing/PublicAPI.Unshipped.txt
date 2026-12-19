@@ -1,2 +1,1 @@
 #nullable enable
-Levee.Testing.VendorWire.AnswersBody(System.Net.HttpStatusCode status, string! contentType, byte[]! body) -> Levee.Testing.VendorWire!
