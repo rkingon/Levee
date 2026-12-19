@@ -123,54 +123,14 @@
 
   <!--
     Each .editorconfig handed to the compiler by its real path too, where the build found it through a symlink (macOS's
-    /tmp): the compiler resolves a relative source from its working directory, which the OS names by its real path, and a
-    config applies only to sources under its own directory, so the path MSBuild found it by alone would match none of them
-    and every section of it would be skipped (the one marking dotnet ef's migrations generated among them). A source given
-    by the symlinked path still matches the config as MSBuild found it; a build through no symlink adds nothing.
+    /tmp): the compiler resolves a relative source from its working directory, which the OS names by its real path, so the
+    path MSBuild found a config by alone would match none of its sources, and every section of it would be skipped (the one
+    marking dotnet ef's migrations generated among them). A source given by the symlinked path still matches the config as
+    MSBuild found it; a build through no symlink adds nothing.
   -->
   <UsingTask TaskName="LeveeEditorConfigsByRealPath" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
-    <ParameterGroup>
-      <Configs ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
-      <Real ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
-    </ParameterGroup>
     <Task>
-      <Code Type="Fragment" Language="cs"><![CDATA[
-        // Read by reflection: the task is compiled against netstandard2.0, which lacks what the runtime running MSBuild has.
-        var linkTarget = typeof(System.IO.FileSystemInfo).GetProperty("LinkTarget");
-        // Every segment's link followed, and its target's own; null past a depth only a cycle reaches.
-        System.Func<string, int, string> resolved = null;
-        resolved = (path, depth) =>
-        {
-            if (depth > 32)
-            {
-                return null;
-            }
-            var root = System.IO.Path.GetPathRoot(path);
-            var at = root;
-            foreach (var part in path.Substring(root.Length).Split(new[] { System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar }, System.StringSplitOptions.RemoveEmptyEntries))
-            {
-                var next = System.IO.Path.Combine(at, part);
-                if (linkTarget?.GetValue(new System.IO.DirectoryInfo(next)) is string link
-                    && (next = resolved(System.IO.Path.GetFullPath(System.IO.Path.Combine(at, link)), depth + 1)) == null)
-                {
-                    return null;
-                }
-                at = next;
-            }
-            return at;
-        };
-        var real = new System.Collections.Generic.List<Microsoft.Build.Framework.ITaskItem>();
-        foreach (var config in Configs)
-        {
-            var directory = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(config.ItemSpec));
-            var resolvedDirectory = resolved(directory, 0);
-            if (resolvedDirectory != null && resolvedDirectory != directory)
-            {
-                real.Add(new Microsoft.Build.Utilities.TaskItem(System.IO.Path.Combine(resolvedDirectory, System.IO.Path.GetFileName(config.ItemSpec))));
-            }
-        }
-        Real = real.ToArray();
-      ]]></Code>
+      <Code Type="Class" Language="cs" Source="$(MSBuildThisFileDirectory)LeveeEditorConfigsByRealPath.cs" />
     </Task>
   </UsingTask>
 
@@ -178,7 +138,7 @@
     <ItemGroup>
       <_LeveeEditorConfig Include="@(EditorConfigFiles)" Condition="'%(Filename)%(Extension)' == '.editorconfig'" />
     </ItemGroup>
-    <LeveeEditorConfigsByRealPath Configs="@(_LeveeEditorConfig)" Condition="'@(_LeveeEditorConfig)' != ''">
+    <LeveeEditorConfigsByRealPath Configs="@(_LeveeEditorConfig)" Given="@(EditorConfigFiles)" Condition="'@(_LeveeEditorConfig)' != ''">
       <Output TaskParameter="Real" ItemName="EditorConfigFiles" />
     </LeveeEditorConfigsByRealPath>
   </Target>
