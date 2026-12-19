@@ -102,7 +102,7 @@ public static partial class LeveeResults
             // form again, empty. Signed in, the session's own sign-in (its refresh, its guard) takes over as the page reloads.
             else if (error.Kind == ErrorKind.Unauthenticated && !httpContext.User.SignedIn() && SignInMapped(httpContext))
             {
-                response.HxRedirect($"{httpContext.Request.PathBase}{LeveeSignIn.SignInPathOf(httpContext.RequestServices)}?returnUrl={Uri.EscapeDataString(SessionGuard.Page(httpContext.Request))}");
+                response.HxRedirect($"{httpContext.Request.PathBase}{LeveeSignIn.SignInAgainOf(httpContext.RequestServices) ?? LeveeSignIn.SignInPathOf(httpContext.RequestServices)}?returnUrl={Uri.EscapeDataString(SessionGuard.Page(httpContext.Request))}");
             }
             // Signed in, the reload is bounded: refused again as it loads, the platform refuses what the web forwards.
             else if (error.Kind == ErrorKind.Unauthenticated && httpContext.User.SignedIn())

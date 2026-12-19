@@ -741,6 +741,35 @@ describe("a live page's stream", () => {
       location.assign = assign;
     }
   });
+
+  it("signs in again on the app's own page under the web's path base, back to the page and its query", async () => {
+    configureHtmx();
+    render('<div id="live"></div>');
+    const live = document.getElementById('live');
+    const opened = () => {
+      const source = new EventTarget();
+      source.close = () => { source.closed = true; };
+      live.dispatchEvent(new CustomEvent('htmx:sseOpen', { bubbles: true, detail: { source } }));
+      return source;
+    };
+    const fetch = globalThis.fetch;
+    globalThis.fetch = () => Promise.resolve(new Response(null, { status: 401, headers: { 'Levee-Sign-In': '/app/log-in' } }));
+    const assign = location.assign;
+    const went = [];
+    location.assign = (url) => { went.push(String(url)); };
+    history.replaceState(null, '', '/app/orders?tab=2');
+    try {
+      opened().dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/log-in' }));
+      opened().dispatchEvent(new MessageEvent('levee:recheck', { data: '/app/live/recheck?token=t1' }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      const back = new URL('/app/log-in?returnUrl=%2Fapp%2Forders%3Ftab%3D2', document.baseURI).href;
+      assert.deepEqual(went, [back, back]);
+    } finally {
+      globalThis.fetch = fetch;
+      location.assign = assign;
+    }
+  });
 });
 
 describe('a rotated antiforgery token', () => {

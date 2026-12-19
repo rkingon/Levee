@@ -1,0 +1,310 @@
+using System.Net;
+using System.Security.Claims;
+using Levee.Web;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Levee.Web.Tests;
+
+/// <summary>
+/// The app's own sign-in page (<see cref="LeveeWebPaths.SignInAgain"/>): where a browser whose session ended is sent, page,
+/// htmx and live page alike, back to where it was; the page itself, and Levee's sign-in it links to, answering the cookie
+/// that's still read as ended.
+/// </summary>
+public sealed partial class SignInTests
+{
+    private const string AppsPage = "/again";
+
+    /// <summary>A web whose own sign-in page is <see cref="AppsPage"/>: its GET and its post (its steps post to itself) say who's asking.</summary>
+    private Task<WebApplication> AppsPageWebAsync(string? pathBase = null, Action<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>? oidc = null) => WebAsync(
+        recheck: TimeSpan.Zero,
+        pathBase: pathBase,
+        oidc: oidc,
+        services: s => s.Configure<LeveeWebOptions>(o => o.Paths.SignInAgain = AppsPage),
+        map: web =>
+        {
+            web.MapGet(AppsPage, (HttpContext http, string? returnUrl) => Results.Text($"{Who(http)} back to {returnUrl}"));
+            web.MapPost(AppsPage, async (HttpContext http, string? step, CancellationToken ct) =>
+            {
+                Interlocked.Increment(ref _ran);
+                return step switch
+                {
+                    "send" => await http.SendSignInCodeAsync("person@example.test", ct) is { IsSuccess: false } failed ? LeveeResults.Failure(failed.Error!) : Results.Ok(),
+                    "code" => await SignInHandledAsync(http, ct),
+                    _ => Results.Text($"posted as {Who(http)}"),
+                };
+            });
+            web.MapPost(AppsPage + "/beneath", () =>
+            {
+                Interlocked.Increment(ref _ran);
+                return Results.Text("posted beneath");
+            });
+        });
+
+    private static string Who(HttpContext http) =>
+        http.User.Identity?.IsAuthenticated == true ? http.User.FindFirstValue("sub") ?? "someone" : "no one";
+
+    private async Task<HttpResponseMessage> SendWithAsync(string path, string? cookie, params (string Name, string Value)[] headers)
+    {
+        using var client = _web!.GetTestClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://web.test" + path);
+        if (Browsed(cookie).Header is { } header)
+        {
+            request.Headers.Add("Cookie", header);
+        }
+        foreach (var (name, value) in headers)
+        {
+            request.Headers.Add(name, value);
+        }
+        return await client.SendAsync(request, Ct);
+    }
+
+    [Fact]
+    public async Task An_ended_sessions_page_goes_to_the_apps_own_sign_in_page_under_the_path_base_which_answers_the_same_cookie_as_no_one()
+    {
+        _provider = _ => Task.FromResult(Refused());
+        await AppsPageWebAsync(pathBase: "/app");
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+
+        using var ended = await WhileTimePassesAsync(SendAsync("/app/anyone?tab=2", cookie));
+        // The same cookie at once, still read as ended: the page, and what it posts to itself, as no one; nothing else.
+        using var page = await SendAsync(ended.Headers.Location!.OriginalString, cookie);
+        using var posted = await SendAsync("/app" + AppsPage, cookie, method: HttpMethod.Post);
+        using var beneath = await SendAsync("/app" + AppsPage + "/beneath", cookie, method: HttpMethod.Post);
+        using var elsewhere = await SendAsync("/app/anyone", cookie, method: HttpMethod.Post);
+
+        Assert.Equal(HttpStatusCode.Redirect, ended.StatusCode);
+        Assert.Equal("/app/again?returnUrl=%2Fapp%2Fanyone%3Ftab%3D2", ended.Headers.Location!.OriginalString);
+        Assert.Equal((HttpStatusCode.OK, "no one back to /app/anyone?tab=2"), (page.StatusCode, await page.Content.ReadAsStringAsync(Ct)));
+        Assert.Equal((HttpStatusCode.OK, "posted as no one"), (posted.StatusCode, await posted.Content.ReadAsStringAsync(Ct)));
+        Assert.Equal((HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized), (beneath.StatusCode, elsewhere.StatusCode));
+        Assert.Equal(1, _ran);
+        Assert.All(new[] { ended, page, posted }, r => Assert.False(DeletesCredential(r)));
+        Assert.Single(Asked);
+    }
+
+    [Fact]
+    public async Task An_ended_sessions_htmx_live_stream_and_recheck_each_go_to_the_apps_own_sign_in_page()
+    {
+        _provider = _ => Task.FromResult(Refused());
+        await AppsPageWebAsync(pathBase: "/app");
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+
+        using var fragment = await WhileTimePassesAsync(SendWithAsync("/app/anyone", cookie, ("HX-Request", "true"), ("HX-Current-URL", "https://web.test/app/orders?tab=2")));
+        using var stream = await SendWithAsync("/app/anyone", cookie, ("Accept", "text/event-stream"));
+        using var recheck = await SendWithAsync("/app/live/recheck", cookie);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, fragment.StatusCode);
+        Assert.Equal("/app/again?returnUrl=%2Fapp%2Forders%3Ftab%3D2", fragment.Headers.GetValues("HX-Redirect").Single());
+        var told = await stream.Content.ReadAsStringAsync(Ct);
+        Assert.Contains($"event: {LeveeSignIn.SignInEvent}", told, StringComparison.Ordinal);
+        Assert.Contains("data: /app/again\n", told, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Unauthorized, recheck.StatusCode);
+        Assert.Equal("/app/again", recheck.Headers.GetValues(LeveeSignIn.SignInHeader).Single());
+        Assert.Equal(0, _ran);
+    }
+
+    [Fact]
+    public async Task The_webs_sign_in_and_guest_start_the_apps_page_links_to_go_to_the_provider_from_the_ended_cookie_back_to_their_return()
+    {
+        _provider = _ => Task.FromResult(Refused());
+        await AppsPageWebAsync(pathBase: "/app");
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+        using (await WhileTimePassesAsync(SendAsync("/app/anyone", cookie)))
+        {
+        }
+
+        using var signIn = await SendAsync("/app/sign-in?returnUrl=%2Fapp%2Fanyone%3Ftab%3D2", cookie);
+        using var guest = await SendAsync("/app/guest?returnUrl=%2Fapp%2Fdrafts", cookie);
+
+        var at = signIn.Headers.Location!;
+        Assert.StartsWith("https://identity.test/connect/authorize", at.ToString(), StringComparison.Ordinal);
+        Assert.StartsWith("https://identity.test/connect/authorize", guest.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.Contains($"{LeveeSignIn.GuestParameter}=1", guest.Headers.Location!.Query, StringComparison.Ordinal);
+        // The challenge goes back to the page the browser was on, never through the sign-in once more.
+        Assert.Equal("/app/anyone?tab=2", Challenged(at)!.RedirectUri);
+    }
+
+    [Fact]
+    public async Task A_sign_ins_same_site_step_goes_on_from_the_ended_cookie_and_an_htmx_request_to_the_sign_in_goes_to_the_apps_page()
+    {
+        _provider = _ => Task.FromResult(Refused());
+        await AppsPageWebAsync();
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+        using (await WhileTimePassesAsync(SendAsync("/anyone", cookie)))
+        {
+        }
+        using var first = await SendAsync("/account/fresh", cookie: null, browser: null);
+        var (at, step) = await StepAsync(first);
+
+        using var continued = await SendAsync(at, $"{step}; {cookie}", browser: null);
+        using var fragment = await SendWithAsync("/sign-in?returnUrl=%2Fanyone", cookie, ("HX-Request", "true"), ("HX-Current-URL", "https://web.test/orders"));
+
+        Assert.StartsWith("https://identity.test/connect/authorize", continued.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.Equal("/fresh", Challenged(continued.Headers.Location!)!.RedirectUri);
+        Assert.Equal(HttpStatusCode.Unauthorized, fragment.StatusCode);
+        Assert.Equal("/again?returnUrl=%2Forders", fragment.Headers.GetValues("HX-Redirect").Single());
+    }
+
+    [Fact]
+    public async Task A_session_whose_refresh_goes_unanswered_renders_the_apps_page_keeping_its_credential_and_refuses_elsewhere()
+    {
+        _provider = form => Task.FromResult(form.Contains("grant_type=refresh_token", StringComparison.Ordinal)
+            ? Answered(HttpStatusCode.BadRequest, "temporarily_unavailable")
+            : new HttpResponseMessage(HttpStatusCode.OK));
+        await AppsPageWebAsync();
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+        _time.Advance(TimeSpan.FromMinutes(16));
+
+        using var page = await WhileTimePassesAsync(SendAsync(AppsPage + "?returnUrl=%2Fanyone", cookie));
+        using var posted = await WhileTimePassesAsync(SendAsync(AppsPage, cookie, method: HttpMethod.Post));
+        using var elsewhere = await WhileTimePassesAsync(SendAsync("/anyone", cookie));
+
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, HttpStatusCode.ServiceUnavailable), (posted.StatusCode, elsewhere.StatusCode));
+        Assert.All(new[] { page, posted, elsewhere }, r => Assert.False(DeletesCredential(r)));
+    }
+
+    [Fact]
+    public async Task A_no_ones_htmx_refused_as_unauthenticated_goes_to_the_apps_own_page_as_the_ended_session_did()
+    {
+        _provider = _ => Task.FromResult(Refused());
+        await AppsPageWebAsync();
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+
+        using var ended = await WhileTimePassesAsync(SendAsync("/unauthenticated", cookie, htmx: true));
+        _time.Advance(WebSessions.EndedFor);
+        using var later = await SendAsync("/unauthenticated", cookie, htmx: true);
+        using var anyone = await SendAsync("/unauthenticated", cookie: null, htmx: true);
+
+        Assert.Equal("/again?returnUrl=%2F", ended.Headers.GetValues("HX-Redirect").Single());
+        Assert.Equal("/again?returnUrl=%2F", later.Headers.GetValues("HX-Redirect").Single());
+        Assert.Equal("/again?returnUrl=%2F", anyone.Headers.GetValues("HX-Redirect").Single());
+    }
+
+    [Fact]
+    public async Task A_person_signs_in_first_party_from_the_apps_page_under_the_ended_cookie_and_the_webs_sign_in_sends_them_back_within_the_mount()
+    {
+        _time.SetUtcNow(DateTimeOffset.UtcNow);
+        var steps = FirstPartySteps(() => { });
+        // The ended session's refresh is refused; the person's, once signed in, answered.
+        _provider = form => form.Contains("refresh_token=first-refresh", StringComparison.Ordinal) ? Task.FromResult(Refused())
+            : form.Contains("grant_type=refresh_token", StringComparison.Ordinal) ? Task.FromResult(Tokens("person-access", "person-refresh", 900)) : steps(form);
+        await AppsPageWebAsync(pathBase: "/app",
+            oidc: o => o.Configuration!.AdditionalData["levee_challenge_endpoint"] = "https://identity.test/connect/challenge");
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+        using (await WhileTimePassesAsync(SendAsync("/app/anyone", cookie)))
+        {
+        }
+        var jar = new Jar();
+        jar.Put(cookie);
+
+        // The page's two steps, each posted to the page itself, under the cookie still read as ended.
+        using var sent = await PostCancellableAsync($"/app{AppsPage}?step=send", jar.Header, Ct);
+        jar.Apply(sent);
+        using var signedIn = await PostCancellableAsync($"/app{AppsPage}?step=code", jar.Header, Ct);
+        jar.Apply(signedIn);
+        using var back = await SendAsync("/app/sign-in?returnUrl=%2Fapp%2Fanyone%3Ftab%3D2", jar.Header);
+        using var outside = await SendAsync("/app/sign-in?returnUrl=%2Fother%2Fapp", jar.Header);
+        using var me = await SendAsync("/app/anyone", jar.Header);
+
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK), (sent.StatusCode, signedIn.StatusCode));
+        Assert.Equal("signed-in", await _handled.Task.WaitAsync(Ct));
+        Assert.Equal("/app/anyone?tab=2", back.Headers.Location!.OriginalString);
+        Assert.Equal("/app/", outside.Headers.Location!.OriginalString);
+        Assert.Equal("person-access", await me.Content.ReadAsStringAsync(Ct));
+    }
+
+    [Fact]
+    public async Task An_ended_guests_transfer_still_to_be_answered_is_recovered_through_the_webs_sign_in_never_the_apps_page()
+    {
+        _provider = _ => Task.FromResult(Refused());
+        await AppsPageWebAsync();
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15), claims: [("levee_caller", "guest"), ("sid", "s1"), ("levee_web_guest", "web")]);
+        await KeepTransferAsync(cookie);
+        using (await WhileTimePassesAsync(SendAsync("/anyone", cookie)))
+        {
+        }
+
+        using var guest = await SendAsync("/guest?returnUrl=%2Fdrafts", cookie);
+        using var signIn = await SendAsync(guest.Headers.Location!.OriginalString, cookie);
+
+        Assert.Equal("/sign-in?returnUrl=%2Fdrafts", guest.Headers.Location!.OriginalString);
+        // The sign-in carries the guest's transfer, the very one kept.
+        Assert.StartsWith("https://identity.test/connect/authorize", signIn.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.Equal(PendingTransfer, Challenged(signIn.Headers.Location!)!.Items[BoundTransferItem]);
+    }
+
+    [Fact]
+    public async Task A_guests_sign_in_with_a_transfer_still_to_be_answered_and_its_refresh_unanswered_starts_from_the_webs_sign_in()
+    {
+        _provider = form => Task.FromResult(form.Contains("grant_type=refresh_token", StringComparison.Ordinal)
+            ? Answered(HttpStatusCode.BadRequest, "temporarily_unavailable")
+            : new HttpResponseMessage(HttpStatusCode.OK));
+        await AppsPageWebAsync();
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15), claims: [("levee_caller", "guest"), ("sid", "s1"), ("levee_web_guest", "web")]);
+        await KeepTransferAsync(cookie);
+        _time.Advance(TimeSpan.FromMinutes(16));
+
+        using var signIn = await WhileTimePassesAsync(SendAsync("/sign-in?returnUrl=%2Fdrafts", cookie));
+
+        Assert.StartsWith("https://identity.test/connect/authorize", signIn.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.Equal(PendingTransfer, Challenged(signIn.Headers.Location!)!.Items[BoundTransferItem]);
+        Assert.False(DeletesCredential(signIn));
+    }
+
+    [Theory]
+    [InlineData("log-in")]
+    [InlineData("//evil.test")]
+    [InlineData("/log-in?step=1")]
+    [InlineData("/log-in/")]
+    [InlineData("/")]
+    [InlineData("/log-in/{step}")]
+    public async Task An_apps_sign_in_page_that_isnt_a_path_of_the_webs_own_is_refused_as_the_web_composes(string path)
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => WebAsync(services: s => s.Configure<LeveeWebOptions>(o => o.Paths.SignInAgain = path)));
+
+        Assert.StartsWith($"LeveeWebPaths.SignInAgain is '{path}', which isn't a literal path of the web's own: ", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("o.Paths.SignInAgain = \"/<your-path>\"", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("/sign-in", "LeveeWebPaths.SignIn")]
+    [InlineData("/SIGN-OUT", "LeveeWebPaths.SignOut")]
+    [InlineData("/sign-in/continue", "LeveeWebPaths.Continue")]
+    [InlineData("/guest", "LeveeWebPaths.Guest")]
+    [InlineData("/signin-oidc", "OpenID Connect's /signin-oidc")]
+    public async Task An_apps_sign_in_page_at_a_path_levee_answers_is_refused_as_the_web_maps_its_sign_in(string path, string theirs)
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => WebAsync(services: s => s.Configure<LeveeWebOptions>(o => o.Paths.SignInAgain = path)));
+
+        Assert.StartsWith($"LeveeWebPaths.SignInAgain answers {path}, which {theirs} answers too", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: move it", refused.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A sign-in carrying the guest session <paramref name="cookie"/> names, kept as a challenge keeps it and not yet answered.</summary>
+    private async Task KeepTransferAsync(string cookie)
+    {
+        await using var scope = _web!.Services.CreateAsyncScope();
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        http.Request.Headers.Cookie = cookie;
+        var sessions = WebSessions.Of(http);
+        await sessions.LoadAsync(http);
+        Assert.NotNull(await sessions.KeepReferenceAsync(http, new MergeReference("ada", "s1", PendingTransfer, _time.GetUtcNow().AddHours(1))));
+    }
+
+    private const string PendingTransfer = "pending-transfer-00";
+
+    private const string BoundTransferItem = "levee.merge_transfer";
+
+    /// <summary>What a challenge sent to the provider holds in its protected state: where it goes back to, what it's bound to.</summary>
+    private Microsoft.AspNetCore.Authentication.AuthenticationProperties? Challenged(Uri authorize)
+    {
+        var state = System.Web.HttpUtility.ParseQueryString(authorize.Query)["state"]!;
+        var oidc = _web!.Services.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>>()
+            .Get(Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectDefaults.AuthenticationScheme);
+        return oidc.StateDataFormat.Unprotect(state);
+    }
+}
