@@ -13,7 +13,8 @@ bump: minor
   last owner included, every client registered at it revoked and every pending invitation to it ended, at once; the app
   retires its own rows of it in the same handler. Refused, nothing changed, while a project under it would be left with no
   owner, or a credential receipt for a client at it is open. While its write commits it holds every project's membership
-  change, every project's move and every credential receipt still: end the organization last in the write
+  change, every project's move, every credential receipt and every registered client still, a token issued to one
+  included: keep what follows it in the write short
   ([An organization ended](docs/security.md#an-organization-ended),
   [the decision](docs/decisions/an-organization-wound-down.md)).
 - **`scope.parent_held`:** an organization's ending refused while a project relies on its owner or a receipt to it is open.

@@ -16,4 +16,5 @@ which is the app's to allow ([An organization ended](../security.md#an-organizat
 
 **Why:** every SaaS ends accounts, and `scope.last_owner` left only raw SQL as the owner, which skips the audit and can
 leave a parent's client or a redeemable invitation live. The ending is Levee's because the rows are; what an organization
-is to the app stays the app's. No partition twin: a partition's last owner is removed with its row, by the app's write.
+is to the app stays the app's. No partition twin: none was asked for, and a project's memberships outlive its row, as
+they do today.

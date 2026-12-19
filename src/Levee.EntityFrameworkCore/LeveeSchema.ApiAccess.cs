@@ -61,8 +61,10 @@ public static partial class LeveeSchema
     /// <summary>
     /// A parent's clients revoked as it's ended (version 4), by core's <c>levee_parent_end</c> alone, so granted to no one;
     /// refused while a receipt for a client at it is still open, which only the staff who asked may cancel. The receipts are held
-    /// first in exclusive mode, which a redemption's lock on its receipt waits for too, so a redemption under way, lapsing or
-    /// not, commits its client before the revoke reads them, and a receipt and a client one write made are both seen or neither.
+    /// first in exclusive mode, which a redemption's lock on its receipt waits for too, then the clients in share mode: a
+    /// redemption, an issue or a rotation under way commits before the revoke reads them, and one begun after waits for the
+    /// ending, so a client of the parent is either revoked or made after it, and a receipt and a client one write made are both
+    /// seen or neither.
     /// </summary>
     private static string ParentClientsEnd(string schema) => $$"""
         create or replace function {{schema}}.levee_parent_clients_end(p_parent text) returns void language plpgsql volatile
@@ -71,6 +73,7 @@ public static partial class LeveeSchema
           declare v_open integer;
           begin
             lock table {{schema}}.{{CredentialReceiptTable}} in exclusive mode;
+            lock table {{schema}}.{{RegisteredClientTable}} in share mode;
             update {{schema}}.{{RegisteredClientTable}} c set revoked_at = now() where c.parent = p_parent and c.revoked_at is null;
             select count(*)::integer into v_open from {{schema}}.{{CredentialReceiptTable}} r
               where r.parent = p_parent and r.ended is null and r.redeem_by > clock_timestamp();

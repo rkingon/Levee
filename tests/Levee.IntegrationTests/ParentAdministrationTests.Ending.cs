@@ -29,7 +29,8 @@ public sealed partial class ParentAdministrationTests
                      (gen_random_uuid(), '{ClientLead}globexglobexglob', decode(repeat('00', 32), 'hex'), '{Globex}', array['org.read'], 'sam');
             insert into levee_parent_invitation (id, parent, address, canonical, role, invited_by, expires_at)
               values (gen_random_uuid(), '{Acme}', 'cy@example.test', 'cy@example.test', 'reader', 'sam', now() + interval '7 days'),
-                     (gen_random_uuid(), '{Globex}', 'cy@example.test', 'cy@example.test', 'reader', 'sam', now() + interval '7 days');
+                     (gen_random_uuid(), '{Globex}', 'cy@example.test', 'cy@example.test', 'reader', 'sam', now() + interval '7 days'),
+                     (gen_random_uuid(), '{Acme}', 'old@example.test', 'old@example.test', 'reader', 'sam', now() - interval '1 day');
             """);
         return db;
     }
@@ -38,7 +39,7 @@ public sealed partial class ParentAdministrationTests
         select concat_ws(' ',
           'members=' || (select count(*) from levee_parent_membership where parent = '{parent}'),
           'clients=' || (select count(*) from levee_registered_client where parent = '{parent}' and revoked_at is null),
-          'invitations=' || (select count(*) from levee_parent_invitation where parent = '{parent}' and state = 'pending'),
+          'invitations=' || (select count(*) from levee_parent_invitation where parent = '{parent}' and state = 'pending' and expires_at > now()),
           'rows=' || (select count(*) from org_rows where organization_id::text = '{parent}'))
         """))!;
 
@@ -63,7 +64,9 @@ public sealed partial class ParentAdministrationTests
         Assert.True(again.IsSuccess, again.Error?.Message);
         Assert.Equal("members=0 clients=0 invitations=0 rows=0", acme);
         Assert.Equal("members=1 clients=1 invitations=1 rows=1", await EndedStateAsync(db, Globex));
-        Assert.Equal("revoked:sam", await OwnerScalarAsync(db, $"select state || ':' || ended_by from levee_parent_invitation where parent = '{Acme}'"));
+        // One already expired stays as it's listed, expired, never revoked by the ending.
+        Assert.Equal("cy@example.test:revoked:sam,old@example.test:pending:", await OwnerScalarAsync(db,
+            $"select string_agg(address || ':' || state || ':' || coalesce(ended_by, ''), ',' order by address) from levee_parent_invitation where parent = '{Acme}'"));
         Assert.True(byPat.IsSuccess, byPat.Error?.Message);
         Assert.Equal(LeveeErrors.NotAMember, byAda.Error?.Code);
         Assert.Equal(LeveeErrors.LastOwner, lesser.Error?.Code);
@@ -214,7 +217,7 @@ public sealed partial class ParentAdministrationTests
             Assert.Equal("ada:owner", membersBefore);
             Assert.Contains(Logged.Entries, e => e.Exception is PostgresException { SqlState: "0A000" } pg
                 && pg.MessageText.Contains($"keeps rows of the parent {Acme}", StringComparison.Ordinal)
-                && pg.Hint!.StartsWith("Fix: as the schema's owner, run LeveeSchema.Modules", StringComparison.Ordinal));
+                && pg.Hint!.StartsWith("Fix: as the schema's owner, run this release's LeveeSchema.Modules with ", StringComparison.Ordinal));
         }
         Assert.True(ended.IsSuccess, ended.Error?.Message);
         Assert.Equal("", await OrgMembersAsync(db, Acme));
@@ -355,7 +358,8 @@ public sealed partial class ParentAdministrationTests
 
     /// <summary>
     /// An invitation accepted, and an owner granted, against the ending: each waits on the organization's turn, so an acceptance
-    /// after it finds no invitation (one rolled back joins), and an ending after a grant ends the granted member too.
+    /// after it finds no invitation (after one rolled back, it joins), and an ending after a grant, committed or rolled back,
+    /// leaves no member.
     /// </summary>
     [Theory]
     [InlineData(true)]
@@ -391,7 +395,7 @@ public sealed partial class ParentAdministrationTests
         await using var after = await BeginAsync(db, AsPlatform);
         var ended = Task.Run(() => after.RunAsync(Ending), Ct);
         await WaitingAsync(db, after.Pid, "The ending");
-        await granting.CommitAsync();
+        await (commit ? granting.CommitAsync() : granting.RollbackAsync());
         Assert.Equal("ended", await ended);
         await after.CommitAsync();
         Assert.Equal("", await OrgMembersAsync(db, Acme));
@@ -429,23 +433,29 @@ public sealed partial class ParentAdministrationTests
     }
 
     /// <summary>
-    /// A client the platform issues at the organization as it's ended reads nothing the ending writes, so neither waits: it
-    /// commits after, a client of the parent made again, as one issued once the ending committed would be.
+    /// A client the platform rotates at the organization as it's ended, its old one revoked and a new one issued in one write:
+    /// the ending waits for the write, then revokes what it left live, the new one or (rolled back) the old.
     /// </summary>
-    [Fact]
-    public async Task A_client_issued_at_the_organization_as_its_ended_is_one_issued_after_it()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_client_rotated_at_the_organization_as_its_ended_is_waited_for_and_none_of_its_clients_left_live(bool commit)
     {
         var db = await HeldAsync();
-        await using var issuing = await BeginAsync(db, AsPlatform);
-        await issuing.RunAsync($"""
-            select levee_registered_client_admin_issue(null, '{Acme}', gen_random_uuid(), '{ClientLead}issuedissuedissu', decode(repeat('00', 32), 'hex'), array['org.read'])
+        await using var rotating = await BeginAsync(db, AsPlatform);
+        await rotating.RunAsync($"""
+            select levee_registered_client_admin_revoke(null, '{Acme}', (select id from levee_registered_client_admin_list(null, '{Acme}') limit 1));
+            select levee_registered_client_admin_issue(null, '{Acme}', gen_random_uuid(), '{ClientLead}issuedissuedissu', decode(repeat('00', 32), 'hex'), array['org.read']);
             """);
         await using var ending = await BeginAsync(db, AsPlatform);
+        var ended = Task.Run(() => ending.RunAsync(Ending), Ct);
+        await WaitingAsync(db, ending.Pid, "The ending");
+        await (commit ? rotating.CommitAsync() : rotating.RollbackAsync());
 
-        Assert.Equal("ended", await ending.RunAsync(Ending));
+        Assert.Equal("ended", await ended);
         await ending.CommitAsync();
-        await issuing.CommitAsync();
-        Assert.Equal($"{ClientLead}issuedissuedissu", await OwnerScalarAsync(db, $"select string_agg(client_id, ',') from levee_registered_client where parent = '{Acme}' and revoked_at is null"));
+        Assert.Equal(0L, await OwnerScalarAsync(db, $"select count(*) from levee_registered_client where parent = '{Acme}' and revoked_at is null"));
+        Assert.Equal(commit ? 2L : 1L, await OwnerScalarAsync(db, $"select count(*) from levee_registered_client where parent = '{Acme}'"));
         Assert.Equal("", await OrgMembersAsync(db, Acme));
     }
 }

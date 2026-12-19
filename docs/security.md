@@ -1492,16 +1492,21 @@ internal sealed class CloseOrganizationHandler(IMemberships memberships, IOrgani
   invitation to it ended. What the app keeps of it (its profile, its plan) the same handler retires, so both commit or
   neither does, and the write's audit is the record of who ended it.
 - **Refused, nothing changed (`scope.parent_held`).** While a project under it would be left with no owner, the
-  organization's having been its only ones: retire or move it first in the same write (the mapping follows the app's
-  rows as they're written, so flush tracked changes first, `IFlush`), or grant it an owner of its own. While a credential
+  organization's having been its only ones: retire or move it in the same write, before the call (the mapping follows the
+  app's rows as they're written, so flush tracked changes first, `IFlush`), or grant it an owner of its own. While a credential
   receipt for a client at it is open: only the staff who asked may cancel it, or end the organization once it lapses. An
-  organization with no owner left takes none from its projects, and is ended whatever they hold.
+  organization with no owner left takes none from its projects, and is ended whatever they hold. An expired invitation
+  stays as it's listed, expired.
 - **Ended once, never retired.** A later founding, owner's grant, invitation or client makes the organization again; whether
   one may is the app's to decide, from its own row.
 - **Held still while it commits.** Until its write commits, the ending holds every project's membership change, every
-  project's move and every credential receipt across the app (not reads, not a member's work pinned to its membership),
-  so what it looked at stays as it was: end the organization last in the write. A project's last owner of its own removed
-  as it runs either commits first, and the ending refuses, or waits and is refused `scope.last_owner`.
+  project's move, every credential receipt and every registered client's change across the app, a token issued to one
+  included (not reads, not a member's work pinned to its membership), so what it looked at stays as it was: keep what
+  follows it in the write short, as the example's one delete. A project's last owner of its own removed as it runs either
+  commits first, and the ending refuses, or waits and is refused `scope.last_owner`; a client issued or rotated at the
+  organization as it runs either commits first, and is revoked, or waits and is made after. A write that holds one of
+  these and then waits on the organization's turn is a lock cycle Postgres breaks: one of the two answers
+  `store.contention`, to try again.
 - **Upgrading.** The call is this release's (0.20.0): Levee's schema, then its modules (Levee.Invitations' and API
   access' version 4), as the Tool deploys them. On a schema not yet upgraded the call is refused with the fix; a module
   installed before its version 4 refuses it too, rather than leave its rows of the organization live, whether or not the

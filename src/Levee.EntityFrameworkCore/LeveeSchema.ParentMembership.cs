@@ -313,16 +313,25 @@ public static partial class LeveeSchema
               declare v_unowned text;
               declare v_refused text;
               declare v_detail text;
+              declare v_stale text;
               begin
                 if coalesce(p_top, '') = '' then
                   raise exception 'A parent is ended naming the top role' using errcode = '22023';
                 end if;
+                -- Each look after a lock reads what committed while it waited, which a transaction's one snapshot wouldn't.
+                if current_setting('transaction_isolation') <> 'read committed' then
+                  raise exception 'A parent is ended in a transaction at read committed' using errcode = '25001';
+                end if;
                 -- By what's installed, never by what a Host composes: a module's rows of the parent outlive it where its part isn't.
                 -- levee_parent_invitation is Levee.Invitations' table of a parent's invitations.
-                if (to_regclass('{{schema}}.{{RegisteredClientTable}}') is not null and to_regprocedure('{{schema}}.levee_parent_clients_end(text)') is null)
-                    or (to_regclass('{{schema}}.levee_parent_invitation') is not null and to_regprocedure('{{schema}}.levee_parent_invitations_end(text)') is null) then
-                  raise exception 'A module of Levee''s keeps rows of the parent % and isn''t installed at this release''s version, so they would outlive it', v_parent
-                    using errcode = '0A000', hint = 'Fix: as the schema''s owner, run LeveeSchema.Modules(LeveeComposition.Modules), then the runtime role''s grants (LeveeSchema.Grants).';
+                select string_agg(m.module, ' and ') into v_stale from (values
+                    ('api_access', to_regclass('{{schema}}.{{RegisteredClientTable}}') is not null and to_regprocedure('{{schema}}.levee_parent_clients_end(text)') is null),
+                    ('invitations', to_regclass('{{schema}}.levee_parent_invitation') is not null and to_regprocedure('{{schema}}.levee_parent_invitations_end(text)') is null)
+                  ) m(module, stale) where m.stale;
+                if v_stale is not null then
+                  raise exception 'Levee''s module % keeps rows of the parent % and is installed from before its version 4, so they would outlive it', v_stale, v_parent
+                    using errcode = '0A000', hint = 'Fix: as the schema''s owner, run this release''s LeveeSchema.Modules with ' || v_stale
+                      || ' among the modules (the Tool of a Host that composes it), then the runtime role''s grants (LeveeSchema.Grants).';
                 end if;
                 -- A block of its own, so a refusal takes back everything it changed and leaves the write's transaction usable.
                 begin
