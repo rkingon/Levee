@@ -25,7 +25,7 @@ public interface IConsents
 /// <param name="Id">The consent's id, which revokes it.</param>
 /// <param name="Client">The client's id: its metadata document's URL, or the one registration issued it.</param>
 /// <param name="ClientName">The name the client gave itself.</param>
-/// <param name="Scope">The partition it acts in; empty for a staff connection.</param>
+/// <param name="Scope">The scope key it acts at: a partition, or one of its sub-scopes where the app offers them (<c>acme:live</c>); empty for a staff connection.</param>
 /// <param name="Resource">The resource its tokens are for.</param>
 /// <param name="Access">The access words consented to.</param>
 /// <param name="GrantedAt">When the person consented.</param>
