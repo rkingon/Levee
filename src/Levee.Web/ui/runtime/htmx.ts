@@ -84,7 +84,8 @@ interface RequestDetail {
 
 /**
  * The page's token, on every request htmx sends that isn't a GET; replaced when a sign-in mid-page rotates it, in the meta and in
- * the field of every form that posts to this web, since a plain form posts its field, never htmx's header.
+ * the hidden field of every form whose every submission posts to this web, since a plain form posts its field, never htmx's
+ * header. A form that can submit elsewhere, or by GET, keeps its own: the token never leaves this web or lands in a URL.
  */
 function sendAntiforgery(): void {
   const meta = (): HTMLMetaElement | null => document.querySelector<HTMLMetaElement>('meta[name="levee-antiforgery"]');
@@ -98,30 +99,43 @@ function sendAntiforgery(): void {
   document.addEventListener('levee:antiforgery', (event) => {
     const detail = (event as CustomEvent<{ token?: string; field?: string }>).detail;
     const token = detail?.token;
-    if (typeof token !== 'string') return;
     const held = meta();
-    if (held !== null) held.content = token;
+    if (typeof token !== 'string' || held === null) return;
+    held.content = token;
     const field = detail?.field;
-    if (typeof field !== 'string') return;
-    for (const form of document.forms) {
-      if (!postsHere(form)) continue;
-      for (const input of form.querySelectorAll<HTMLInputElement>('input[type="hidden"]')) {
-        if (input.name === field) input.value = token;
-      }
+    const base = held.dataset['base'];
+    if (typeof field !== 'string' || base === undefined) return;
+    const posts = new Map<HTMLFormElement, boolean>();
+    // By owner, not ancestry: a field or button outside its form (`form=`) is the form's all the same.
+    for (const input of document.querySelectorAll<HTMLInputElement>('input[type="hidden"]')) {
+      const form = input.form;
+      if (input.name !== field || form === null) continue;
+      if (!posts.has(form)) posts.set(form, postsHere(form, base));
+      if (posts.get(form)) input.value = token;
     }
   });
 }
 
-/** Whether every way `form` submits (its action, each submitter's formaction) is this web's: another service's field keeps its own. */
-function postsHere(form: HTMLFormElement): boolean {
+/** Whether every submission `form` can make (its own, and each submitter's overrides) is a POST to this web, beneath `base`. */
+function postsHere(form: HTMLFormElement, base: string): boolean {
   const here = (url: string): boolean => {
     try {
-      return new URL(url, document.baseURI).origin === location.origin;
+      const to = new URL(url, document.baseURI);
+      return to.origin === location.origin && (to.pathname.startsWith(base) || to.pathname === base.replace(/\/$/, ''));
     } catch {
       return false;
     }
   };
-  return here(form.action) && [...form.querySelectorAll<HTMLElement>('[formaction]')].every((submitter) => here(submitter.getAttribute('formaction') ?? ''));
+  const submissions = [{ action: form.action, method: form.method }];
+  for (const control of form.elements) {
+    if ((control instanceof HTMLButtonElement || control instanceof HTMLInputElement) && (control.type === 'submit' || control.type === 'image')) {
+      submissions.push({
+        action: control.hasAttribute('formaction') ? control.formAction : form.action,
+        method: control.hasAttribute('formmethod') ? control.formMethod : form.method,
+      });
+    }
+  }
+  return submissions.every((submission) => submission.method.toLowerCase() === 'post' && here(submission.action));
 }
 
 /** The position each live stream's URL last read from a run, sent back as its stream is opened anew (`levee-after`). */

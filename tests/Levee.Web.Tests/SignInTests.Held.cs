@@ -139,6 +139,27 @@ public sealed partial class SignInTests
         Assert.Null(spent.Headers.RetryAfter);
     }
 
+    [Theory]
+    [InlineData("""{"error":"slow_down"}""", "sign_in.too_many")]
+    [InlineData("", "sign_in.unavailable")]
+    [InlineData("""{"error":"rate_limited"}""", "sign_in.unavailable")]
+    public async Task A_send_answered_429_is_the_visitors_rate_only_when_the_provider_says_so(string body, string code)
+    {
+        _provider = _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+        {
+            Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json"),
+            Headers = { RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromMinutes(5)) },
+        });
+        await WebAsync(
+            oidc: o => o.Configuration!.AdditionalData["levee_challenge_endpoint"] = "https://identity.test/connect/challenge",
+            map: web => web.MapPost("/start/send", async (HttpContext http, CancellationToken ct) =>
+                await http.SendSignInCodeAsync("person@example.test", ct) is { IsSuccess: false } failed ? LeveeResults.Failure(failed.Error!) : Results.Ok()));
+
+        using var sent = await SendAsync("/start/send", Browser, htmx: true, method: HttpMethod.Post);
+
+        Assert.Equal(code, Code(await sent.Content.ReadAsStringAsync(Ct)));
+    }
+
     [Fact]
     public void A_sessions_validation_set_aside_takes_every_marker_and_puts_each_back()
     {

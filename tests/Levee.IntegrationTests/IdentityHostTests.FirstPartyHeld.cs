@@ -219,6 +219,43 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task A_wrong_guess_whose_account_cant_be_counted_spends_none_of_its_challenges_tries()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, Codes);
+        using var api = Client(app);
+        var address = Address();
+        await CodeSignInAsync(Client(app), address);
+        var (_, challenge) = await FirstSendAsync(api, address);
+        var session = challenge.GetProperty("auth_session").GetString()!;
+        var wrong = Outbox.Last(address) == "000000" ? "111111" : "000000";
+
+        // The account's count can't be written: the guess and its try land together, or neither does.
+        await PostgresFixture.ExecuteOnAsync(db.Owner, "revoke update on identity.\"AspNetUsers\" from identity");
+        HttpStatusCode? failed;
+        try
+        {
+            failed = (await FirstVerifyAsync(api, session, wrong)).Status;
+        }
+        catch (Npgsql.PostgresException)
+        {
+            // The test server hands the Host's failure to its caller.
+            failed = null;
+        }
+        await PostgresFixture.ExecuteOnAsync(db.Owner, "grant update on identity.\"AspNetUsers\" to identity");
+        var tries = new List<string>();
+        for (var i = 0; i < 5; i++)
+        {
+            tries.Add(Error((await FirstVerifyAsync(api, session, wrong)).Body));
+        }
+
+        Assert.NotEqual(HttpStatusCode.BadRequest, failed);
+        Assert.All(tries, t => Assert.Equal("invalid_code", t));
+        // The five that landed each counted: the account's lockout reached.
+        Assert.NotNull((await FirstPartyHolderAsync(app, address))!.LockoutEnd);
+    }
+
+    [Fact]
     public void A_native_apps_evidence_signs_this_digest_of_each_step()
     {
         // Computed apart from the provider, from the contract FirstPartyAttempt.Request states: a change to either is a change to what apps sign.

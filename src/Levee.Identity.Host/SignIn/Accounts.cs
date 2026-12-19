@@ -101,25 +101,29 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// <summary>How recently a sign-in must have been proved for what changes how the account is reached (a password set, a login added).</summary>
     public static readonly TimeSpan FreshFor = TimeSpan.FromMinutes(10);
 
-    /// <summary>
-    /// A wrong guess at <paramref name="holder"/>'s code, counted towards its lockout as Identity's <c>AccessFailedAsync</c>
-    /// counts one (at the limit its lockout's end set and its count begun again, whether or not its lockout is enabled), in one
-    /// statement over the row as it is: two guesses at once both count, where Identity's read-then-write loses one to the
-    /// other's version. Nothing for an account locked out now, as Identity's callers check first, nor for one whose addresses
-    /// changed since <paramref name="holder"/> was read: the guess was at the address it held then.
-    /// </summary>
+    /// <summary>A wrong guess at <paramref name="holder"/>'s code, counted towards its lockout (<see cref="FailedGuess"/>).</summary>
     public async Task FailedGuessAsync(IdentityUser holder, CancellationToken ct)
     {
-        var now = time.GetUtcNow();
-        var (limit, until) = (users.Options.Lockout.MaxFailedAccessAttempts, now + users.Options.Lockout.DefaultLockoutTimeSpan);
-        await db.Users.Where(u => u.Id == holder.Id && !(u.LockoutEnabled && u.LockoutEnd != null && u.LockoutEnd >= now)
-                && u.Email == holder.Email && u.EmailConfirmed == holder.EmailConfirmed
-                && u.PhoneNumber == holder.PhoneNumber && u.PhoneNumberConfirmed == holder.PhoneNumberConfirmed)
-            .ExecuteUpdateAsync(set => set
-                .SetProperty(u => u.LockoutEnd, u => u.AccessFailedCount + 1 >= limit ? until : u.LockoutEnd)
-                .SetProperty(u => u.AccessFailedCount, u => u.AccessFailedCount + 1 >= limit ? 0 : u.AccessFailedCount + 1)
-                .SetProperty(u => u.ConcurrencyStamp, Guid.NewGuid().ToString()), ct);
+        await db.Database.OpenConnectionAsync(ct);
+        try
+        {
+            await new FailedGuess(holder, users.Options.Lockout).CountAsync((NpgsqlConnection)db.Database.GetDbConnection(), null, time.GetUtcNow(), ct);
+        }
+        finally
+        {
+            await db.Database.CloseConnectionAsync();
+        }
     }
+
+    /// <summary>
+    /// The account a wrong guess at <paramref name="address"/>'s code counts against: the one holding it as it was written,
+    /// never a guest's; null for none, or where the store keeps no lockout.
+    /// </summary>
+    public async Task<FailedGuess?> GuessedAtAsync(CodeChannel channel, string address, CancellationToken ct) =>
+        users.SupportsUserLockout && await HolderAsync(channel, address, ct) is { } holder && HeldAs(holder, channel, address)
+            && !await GuestAccountAsync(holder.Id, ct)
+            ? new FailedGuess(holder, users.Options.Lockout)
+            : null;
 
     /// <summary>
     /// Whether <paramref name="subject"/> is a guest's account: live, or merged away and not yet deleted. Never one a sign-in
@@ -524,4 +528,38 @@ internal sealed record PresentedCookie(ClaimsPrincipal Principal, Authentication
     /// <summary>The account the request's cookie names, as it presented it; null where none is signed in.</summary>
     public static async Task<IdentityUser?> AccountAsync(HttpContext http, UserManager<IdentityUser> users) =>
         await ReadAsync(http) is { } cookie ? await users.GetUserAsync(cookie.Principal) : null;
+}
+
+/// <summary>
+/// A wrong guess at <see cref="Holder"/>'s code, counted towards its lockout as Identity's <c>AccessFailedAsync</c> counts one (at
+/// the limit its lockout's end set and its count begun again, whether or not its lockout is enabled), in one statement over the
+/// row as it is, in whatever transaction the guess is recorded in: two guesses at once both count, where Identity's
+/// read-then-write loses one to the other's version. Nothing for an account locked out now, as Identity's callers check first,
+/// nor for one whose addresses changed since it was read: the guess was at the address it held then.
+/// </summary>
+internal sealed class FailedGuess(IdentityUser holder, LockoutOptions lockout)
+{
+    public IdentityUser Holder { get; } = holder;
+
+    public async Task CountAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, DateTimeOffset now, CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand("""
+            update identity."AspNetUsers" set
+              "LockoutEnd" = case when "AccessFailedCount" + 1 >= $2 then $3 else "LockoutEnd" end,
+              "AccessFailedCount" = case when "AccessFailedCount" + 1 >= $2 then 0 else "AccessFailedCount" + 1 end,
+              "ConcurrencyStamp" = $4
+            where "Id" = $1 and not ("LockoutEnabled" and "LockoutEnd" is not null and "LockoutEnd" >= $5)
+              and "Email" is not distinct from $6 and "EmailConfirmed" = $7 and "PhoneNumber" is not distinct from $8 and "PhoneNumberConfirmed" = $9
+            """, connection, transaction);
+        command.Parameters.Add(new() { Value = Holder.Id });
+        command.Parameters.Add(new() { Value = lockout.MaxFailedAccessAttempts });
+        command.Parameters.Add(new() { Value = now + lockout.DefaultLockoutTimeSpan });
+        command.Parameters.Add(new() { Value = Guid.NewGuid().ToString() });
+        command.Parameters.Add(new() { Value = now });
+        command.Parameters.Add(new() { Value = (object?)Holder.Email ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
+        command.Parameters.Add(new() { Value = Holder.EmailConfirmed });
+        command.Parameters.Add(new() { Value = (object?)Holder.PhoneNumber ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
+        command.Parameters.Add(new() { Value = Holder.PhoneNumberConfirmed });
+        await command.ExecuteNonQueryAsync(ct);
+    }
 }

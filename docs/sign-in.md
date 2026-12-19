@@ -1293,7 +1293,7 @@ third parties from using the endpoints, but no registration stops a fraudulent p
 which no human-entered code resists; passkeys, at the provider, remain the phishing-resistant way in
 ([the decision](decisions/a-first-party-web-signs-a-person-in-server-to-server.md)).
 
-**Held:** only a client registered first-party (the verification grant's permission, no property of Levee's own) reaches
+**Held:** only a client registered first-party (the verification grant's permission, and no properties at all) reaches
 a step, authenticated against its row as it is now, a public one only as its attested instance; a verification is redeemed
 once, by its client, under its challenge, within its lifetime, the database's single update deciding; verifying makes no
 account. **You decide:** which client is first-party, and, for a native app, the attestation (`IFirstPartyAttestation`) and

@@ -744,22 +744,48 @@ describe("a live page's stream", () => {
 });
 
 describe('a rotated antiforgery token', () => {
-  it("reaches htmx's header and the field of every form posting to this web, no other", () => {
-    document.head.insertAdjacentHTML('beforeend', '<meta name="levee-antiforgery" content="t1" data-header="RequestVerificationToken">');
-    render(`<form method="post" action="/a"><input type="hidden" name="__RequestVerificationToken" value="t1"></form>
-      <form method="post" action="/b"><input type="hidden" name="__RequestVerificationToken" value="t1"><input name="note" value="kept">
-        <input type="hidden" id="__RequestVerificationToken" name="other" value="its-own"></form>
-      <form method="post" action="https://pay.example/return"><input type="hidden" name="__RequestVerificationToken" value="theirs"></form>
-      <form method="post" action="/c"><input type="hidden" name="__RequestVerificationToken" value="t1">
-        <button formaction="https://pay.example/elsewhere">Pay</button></form>`);
-
+  const rotate = (base, html) => {
+    document.head.insertAdjacentHTML('beforeend', `<meta name="levee-antiforgery" content="t1" data-header="RequestVerificationToken" data-base="${base}">`);
+    render(html);
     document.body.dispatchEvent(new CustomEvent('levee:antiforgery', { bubbles: true, detail: { token: 't2', field: '__RequestVerificationToken' } }));
     const configured = { verb: 'post', headers: {} };
     document.body.dispatchEvent(new CustomEvent('htmx:configRequest', { bubbles: true, detail: configured }));
-
-    assert.equal(configured.headers.RequestVerificationToken, 't2');
-    assert.deepEqual([...document.querySelectorAll('input[name="__RequestVerificationToken"]')].map((i) => i.value), ['t2', 't2', 'theirs', 't1']);
-    assert.deepEqual([document.querySelector('input[name="note"]').value, document.querySelector('input[name="other"]').value], ['kept', 'its-own']);
+    const tokens = Object.fromEntries([...document.querySelectorAll('input[name="__RequestVerificationToken"]')].map((i) => [i.dataset.case, i.value]));
     document.querySelector('meta[name="levee-antiforgery"]').remove();
+    return { header: configured.headers.RequestVerificationToken, tokens };
+  };
+  const field = (name) => `<input type="hidden" name="__RequestVerificationToken" value="t1" data-case="${name}">`;
+
+  it("reaches htmx's header and the field of every form that only posts to this web", () => {
+    const { header, tokens } = rotate('/', `
+      <form method="post" action="/a">${field('local')}</form>
+      <form method="post" action="/b"><input type="hidden" id="__RequestVerificationToken" name="other" value="its-own"></form>
+      <form id="owner" method="post" action="/c"></form>${field('outside its form')}`.replace('data-case="outside its form"', 'data-case="outside its form" form="owner"'));
+
+    assert.equal(header, 't2');
+    assert.deepEqual(tokens, { local: 't2', 'outside its form': 't2' });
+    assert.equal(document.querySelector('input[name="other"]').value, 'its-own');
+  });
+
+  it('never reaches a form that can submit elsewhere or by GET', () => {
+    const { tokens } = rotate('/portal/', `
+      <form method="post" action="/portal/save">${field('mine')}</form>
+      <form method="post" action="/billing/pay">${field('sibling app')}</form>
+      <form method="post" action="/portalish/pay">${field('a path that only starts alike')}</form>
+      <form method="post" action="https://pay.example/return">${field('another origin')}</form>
+      <form method="get" action="/portal/search">${field('a GET form')}</form>
+      <form method="post" action="/portal/save">${field('a GET submitter')}<button formmethod="get">Search</button></form>
+      <form id="paid" method="post" action="/portal/save">${field('a submitter outside it')}</form>
+      <button form="paid" formaction="https://pay.example/elsewhere">Pay</button>`);
+
+    assert.deepEqual(tokens, {
+      mine: 't2',
+      'sibling app': 't1',
+      'a path that only starts alike': 't1',
+      'another origin': 't1',
+      'a GET form': 't1',
+      'a GET submitter': 't1',
+      'a submitter outside it': 't1',
+    });
   });
 });
