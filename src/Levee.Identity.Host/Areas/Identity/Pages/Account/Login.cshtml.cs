@@ -77,7 +77,7 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
         {
             // Once the account enrolled the provider, its code is the second factor, and only it: an address's code would be a
             // way round it.
-            if (await users.GetTwoFactorEnabledAsync(user) && (await users.GetValidTwoFactorProvidersAsync(user)).Contains(provider, StringComparer.Ordinal))
+            if (await accounts.EnrolledAsync(user))
             {
                 var asked = await codes.ChallengeAsync(user.Id, ct);
                 new CodeFlow(CodeChannel.Authenticator, user.Id, CodePurpose.SecondFactor, asked, Addresses.Local(HttpContext, ReturnUrl), user.Id,

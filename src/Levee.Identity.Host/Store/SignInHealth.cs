@@ -21,7 +21,8 @@ internal sealed class SignInHealthChecks : IPostConfigureOptions<HealthCheckServ
     }
 }
 
-internal sealed class SignInStoreCheck([FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity, SignInMethods methods) : IHealthCheck
+internal sealed class SignInStoreCheck([FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity, SignInMethods methods,
+    IOptions<Microsoft.AspNetCore.Identity.IdentityOptions> identityOptions) : IHealthCheck
 {
     // What a sign-in does as it happens: an account and its logins, a token, an authorization, a client's own row, a code
     // issued and redeemed. A code's DELETE is the sweep's alone, so a sweep that fails on it is its own check's to say.
@@ -52,7 +53,7 @@ internal sealed class SignInStoreCheck([FromKeyedServices(IdentitySchema.Login)]
             .. methods.Source is null ? [] : new[] { Binds },
             .. methods.Provisioning is null ? [] : new[] { Provisions },
             .. methods.Codes ? new[] { Challenges } : [],
-            .. methods.SecondFactorProvider == Microsoft.AspNetCore.Identity.TokenOptions.DefaultAuthenticatorProvider ? new[] { Authenticator } : [],
+            .. methods.SecondFactorProvider is { } provider && Accounts.IdentitysAuthenticator(identityOptions.Value, provider) ? new[] { Authenticator } : [],
         ];
 
     public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)

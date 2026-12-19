@@ -1398,7 +1398,7 @@ The Host adds the external sign-in scheme … and the Host's sign-in declares no
 ### Second factor without code
 
 ```text wrap
-The Host's sign-in declares a password's second factor and no code to send for it. Fix: declare the code it sends, o.SignIn.Passwords(secondFactor: true).EmailCodes(code => new <YourSendCode>(code.Address, code.Code)), or the token provider whose code it is, o.SignIn.Passwords(secondFactor: true).SecondFactorBy(TokenOptions.DefaultAuthenticatorProvider).Passkeys().
+The Host's sign-in declares a password's second factor and no code to send for it. Fix: declare the code it sends, o.SignIn.Passwords(secondFactor: true).EmailCodes(code => new <YourSendCode>(code.Address, code.Code)), or the token provider whose code it is, o.SignIn.Passwords(secondFactor: true).SecondFactorBy(TokenOptions.DefaultAuthenticatorProvider).
 ```
 
 ### Staff access unmarked

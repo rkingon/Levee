@@ -95,6 +95,23 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
 
     public const string GuestMethod = "guest";
 
+    /// <summary>
+    /// Whether <paramref name="user"/>'s password is followed by the code its token provider makes (<see cref="SignInMethods.SecondFactorBy"/>):
+    /// two-factor enabled, and the provider able to make one for it (an authenticator's key set).
+    /// </summary>
+    public async Task<bool> EnrolledAsync(IdentityUser user) =>
+        methods.SecondFactor && methods.SecondFactorProvider is { } provider && await users.GetTwoFactorEnabledAsync(user)
+        && (await users.GetValidTwoFactorProvidersAsync(user)).Contains(provider, StringComparer.Ordinal);
+
+    /// <summary>
+    /// Whether the provider mapped under <paramref name="name"/> is Identity's own authenticator, which takes its code as a person
+    /// types it (spaces, a hyphen) and keeps its key among the account's tokens: an app's own provider under the name is neither.
+    /// </summary>
+    public static bool IdentitysAuthenticator(IdentityOptions options, string name) =>
+        options.Tokens.ProviderMap.TryGetValue(name, out var mapped)
+        && (mapped.ProviderInstance is AuthenticatorTokenProvider<IdentityUser>
+            || mapped.ProviderInstance is null && typeof(AuthenticatorTokenProvider<IdentityUser>).IsAssignableFrom(mapped.ProviderType));
+
     /// <summary>What the Logins and Passkeys pages say when the way in asked to go is the last that works (<see cref="Removal.Kept"/>).</summary>
     public const string LastWayIn = "This is the only way you have to sign in, so it stays.";
 
@@ -345,9 +362,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
                 && await routes.AskAsync(CodeChannel.Sms, user.PhoneNumber, ct) is AddressRoute.None;
         // A password is a way in where nothing follows it, or what follows it can: a code to an address it holds, or the token
         // provider it enrolled.
-        var password = methods.PasswordsDeclared && await users.HasPasswordAsync(user) && (!methods.SecondFactor || addressed
-            || methods.SecondFactorProvider is { } provider && await users.GetTwoFactorEnabledAsync(user)
-                && (await users.GetValidTwoFactorProvidersAsync(user)).Contains(provider, StringComparer.Ordinal));
+        var password = methods.PasswordsDeclared && await users.HasPasswordAsync(user) && (!methods.SecondFactor || addressed || await EnrolledAsync(user));
         if (passkeys + standing == 0 && !addressed && !password)
         {
             return Removal.Kept;

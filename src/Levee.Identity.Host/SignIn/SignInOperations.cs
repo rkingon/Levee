@@ -76,7 +76,7 @@ internal sealed partial class CodeDeliveries(SignInMethods methods, Dispatcher d
 /// </summary>
 internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvider services, IOptions<AuthenticationOptions> authentication) : IHostedService
 {
-    public Task StartAsync(CancellationToken cancellationToken)
+    public async Task StartAsync(CancellationToken cancellationToken)
     {
         if (methods.SecondFactorProvider is { } provider)
         {
@@ -84,7 +84,8 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
             {
                 throw new InvalidOperationException(SignInChecks.ProviderWithoutSecondFactor.Format(provider));
             }
-            using var scope = services.CreateScope();
+            // Disposed as the Host disposes a request's: a provider may hold what only disposes asynchronously.
+            await using var scope = services.CreateAsyncScope();
             if (!services.GetRequiredService<IOptions<IdentityOptions>>().Value.Tokens.ProviderMap.TryGetValue(provider, out var mapped)
                 || (mapped.ProviderInstance ?? scope.ServiceProvider.GetService(mapped.ProviderType)) is not IUserTwoFactorTokenProvider<IdentityUser>)
             {
@@ -223,7 +224,6 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
             Held(catalog, known, parents.Operation, "AdmitsParentClients", "an internal read at the parent's level, an IParentScopedOperation with Level = ScopeLevel.Parent, never [Cached]",
                 d => d.Level == ScopeLevel.Parent && d.ReadOnly && d.Cached is null, typeof(bool));
         }
-        return Task.CompletedTask;
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
@@ -270,7 +270,7 @@ internal static class SignInChecks
     public static readonly StartupCheck SecondFactorWithoutCode = new(Area,
         "The Host's sign-in declares a password's second factor and no code to send for it. "
         + "Fix: declare the code it sends, o.SignIn.Passwords(secondFactor: true).EmailCodes(code => new <YourSendCode>(code.Address, code.Code)), "
-        + "or the token provider whose code it is, o.SignIn.Passwords(secondFactor: true).SecondFactorBy(TokenOptions.DefaultAuthenticatorProvider).Passkeys().");
+        + "or the token provider whose code it is, o.SignIn.Passwords(secondFactor: true).SecondFactorBy(TokenOptions.DefaultAuthenticatorProvider).");
 
     public static readonly StartupCheck ProviderWithoutSecondFactor = new(Area,
         "The Host's sign-in names the token provider {0} for a password's second factor (SecondFactorBy) and declares no second factor, "

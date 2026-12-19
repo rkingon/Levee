@@ -103,7 +103,11 @@ internal sealed partial class SignInCodeStore(
     /// count holds it; its tries, its life and its single use are a code's.
     /// </summary>
     public async Task<Guid> ChallengeAsync(string account, CancellationToken ct) =>
-        (await IssueAsync(CodeChannel.Authenticator, account, CodePurpose.SecondFactor, null, int.MaxValue, int.MaxValue, ct)).Code!.Challenge;
+        (await IssueAsync(CodeChannel.Authenticator, Account(account), CodePurpose.SecondFactor, null, int.MaxValue, int.MaxValue, ct)).Code!.Challenge;
+
+    // Never an address a code is sent to, whatever an account's id is (an adopted one's may be an email): every Host counts an
+    // address's codes by it alone.
+    private static string Account(string account) => "account:" + account;
 
     /// <summary>
     /// As <see cref="IssueAsync(CodeChannel, string, CodePurpose, string?, int, int, CancellationToken)"/>, within
@@ -289,7 +293,7 @@ internal sealed partial class SignInCodeStore(
             where c.id = $5 and c.address = $1 and c.purpose = $2 and {Live}
             """))
         {
-            attempt.Parameters.Add(new() { Value = account });
+            attempt.Parameters.Add(new() { Value = Account(account) });
             attempt.Parameters.Add(new() { Value = purpose });
             attempt.Parameters.Add(new() { Value = time.GetUtcNow() });
             attempt.Parameters.Add(new() { Value = Attempts });
@@ -306,15 +310,16 @@ internal sealed partial class SignInCodeStore(
         await using var spend = identity.CreateCommand($"""
             update identity.levee_sign_in_codes c set consumed_at = $3
             where c.id = $5 and c.address = $1 and c.purpose = $2 and {Live.Replace("c.attempts < $4", "c.attempts <= $4", StringComparison.Ordinal)}
-              and exists (select 1 from identity."AspNetUsers" u where u."Id" = $1 and u."SecurityStamp" = $6
+              and exists (select 1 from identity."AspNetUsers" u where u."Id" = $7 and u."SecurityStamp" = $6
                 and not (u."LockoutEnabled" and u."LockoutEnd" is not null and u."LockoutEnd" >= $3))
             """);
-        spend.Parameters.Add(new() { Value = account });
+        spend.Parameters.Add(new() { Value = Account(account) });
         spend.Parameters.Add(new() { Value = purpose });
         spend.Parameters.Add(new() { Value = time.GetUtcNow() });
         spend.Parameters.Add(new() { Value = Attempts });
         spend.Parameters.Add(new() { Value = challenge });
         spend.Parameters.Add(new() { Value = stamp });
+        spend.Parameters.Add(new() { Value = account });
         return await spend.ExecuteNonQueryAsync(ct) == 1 ? Redeemed.Yes : Redeemed.NoLiveCode;
     }
 

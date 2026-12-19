@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.EntityFrameworkCore;
 
 namespace Levee.Identity.Pages.Account;
 
@@ -149,7 +150,9 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         {
             holder = null;
         }
-        if (flow.Purpose == CodePurpose.SecondFactor && holder is null)
+        // A code sent before the account's authenticator became its second factor (a deploy that named the provider) is no way
+        // round it: the password is asked again.
+        if (flow.Purpose == CodePurpose.SecondFactor && (holder is null || await accounts.EnrolledAsync(holder)))
         {
             flow.End(HttpContext);
             return RedirectToPage("Login", new { returnUrl = flow.ReturnUrl });
@@ -251,7 +254,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
             return Page();
         }
         // Identity's own pages take its authenticator's code as a person may type it; an app's provider is given it as typed.
-        var typed = provider == TokenOptions.DefaultAuthenticatorProvider ? code.Replace(" ", "", StringComparison.Ordinal).Replace("-", "", StringComparison.Ordinal) : code;
+        var typed = Accounts.IdentitysAuthenticator(users.Options, provider) ? code.Replace(" ", "", StringComparison.Ordinal).Replace("-", "", StringComparison.Ordinal) : code;
         switch (await codes.RedeemAsync(flow.Challenge, holder.Id, flow.Stamp!, () => users.VerifyTwoFactorTokenAsync(holder, provider, typed), ct))
         {
             case Redeemed.Wrong:
@@ -265,7 +268,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         flow.End(HttpContext);
         // Spent while the account held the flow's stamp, unlocked: it's signed in as it is now, and only if it still is.
         await db.Entry(holder).ReloadAsync(ct);
-        if (holder.SecurityStamp != flow.Stamp || users.SupportsUserLockout && !(await users.ResetAccessFailedCountAsync(holder)).Succeeded)
+        if (db.Entry(holder).State == EntityState.Detached || holder.SecurityStamp != flow.Stamp || users.SupportsUserLockout && !(await users.ResetAccessFailedCountAsync(holder)).Succeeded)
         {
             Error = NoCode;
             return Page();
