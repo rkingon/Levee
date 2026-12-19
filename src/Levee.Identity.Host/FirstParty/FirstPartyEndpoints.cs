@@ -71,7 +71,7 @@ internal static class FirstPartyEndpoints
         var (asking, refused) = await clients.AuthenticateAsync(http, issuer, client, secret, evidence, FirstPartyStep.Send, hint);
         if (asking is null)
         {
-            return refused!.Answered();
+            return refused!.Answered(http);
         }
         if (Addresses.Classify(hint) is not var (channel, address) || (channel == CodeChannel.Email ? methods.Email : methods.Sms) is null)
         {
@@ -130,7 +130,7 @@ internal static class FirstPartyEndpoints
         var (asking, refused) = await clients.AuthenticateAsync(http, issuer, client, secret, evidence, FirstPartyStep.Verify, FirstPartyClients.Digest(session), code);
         if (asking is null)
         {
-            return refused!.Answered();
+            return refused!.Answered(http);
         }
         if (!SignInChallengeStore.WellFormed(session) || await challenges.FindAsync(asking, session, ct) is not { } challenge
             || (challenge.Channel == CodeChannel.Email ? methods.Email : methods.Sms) is null)

@@ -271,10 +271,30 @@ public sealed partial class IdentityHostTests
         var session = (await FirstSendAsync(api, address)).Body.GetProperty("auth_session").GetString()!;
         var wrong = Outbox.Last(address) == "000000" ? "111111" : "000000";
 
-        var answers = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => FirstVerifyAsync(Client(app), session, wrong)));
+        // The challenge's row held here until both tries wait on it, each holding one of the pool's two connections: the one
+        // that gets it next has none to borrow.
+        await using var owner = new NpgsqlConnection(db.Owner);
+        await owner.OpenAsync(Ct);
+        var answers = new List<Task<(HttpStatusCode Status, System.Text.Json.JsonElement Body)>>();
+        await using (var held = await owner.BeginTransactionAsync(Ct))
+        {
+            await using (var lockRow = new NpgsqlCommand("select 1 from identity.levee_sign_in_challenges for update", owner, held))
+            {
+                await lockRow.ExecuteNonQueryAsync(Ct);
+            }
+            answers.AddRange(Enumerable.Range(0, 2).Select(_ => FirstVerifyAsync(Client(app), session, wrong)));
+            for (var waiting = 0L; waiting < 2;)
+            {
+                await Task.Delay(50, Ct);
+                await using var count = new NpgsqlCommand("select count(*) from pg_stat_activity where datname = current_database() and usename = 'identity' and wait_event_type = 'Lock'", owner);
+                waiting = (long)(await count.ExecuteScalarAsync(Ct))!;
+            }
+            await held.CommitAsync(Ct);
+        }
+        var answered = await Task.WhenAll(answers);
 
-        Assert.All(answers, a => Assert.Equal((HttpStatusCode.BadRequest, "invalid_code"), (a.Status, Error(a.Body))));
-        Assert.Equal(4, (await FirstPartyHolderAsync(app, address))!.AccessFailedCount);
+        Assert.All(answered, a => Assert.Equal((HttpStatusCode.BadRequest, "invalid_code"), (a.Status, Error(a.Body))));
+        Assert.Equal(2, (await FirstPartyHolderAsync(app, address))!.AccessFailedCount);
     }
 
     [Fact]
@@ -295,10 +315,13 @@ public sealed partial class IdentityHostTests
             return (response.StatusCode, await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(Ct));
         }
 
+        // A client that waits to be asked: the endpoint's 401 names Basic, and the same request with it goes through.
+        using var unasked = await api.PostAsync("connect/challenge", new FormUrlEncodedContent(new Dictionary<string, string> { ["login_hint"] = address }), Ct);
         var (sent, challenge) = await BasicAsync(("login_hint", address), ("levee_address", "203.0.113.40"));
         var (verified, _) = await BasicAsync(("auth_session", challenge.GetProperty("auth_session").GetString()!), ("code", Outbox.Last(address)));
         var (twice, twiceBody) = await BasicAsync(("client_secret", "first-secret"), ("login_hint", Address()));
 
+        Assert.Equal((HttpStatusCode.Unauthorized, "Basic"), (unasked.StatusCode, unasked.Headers.WwwAuthenticate.Single().Scheme));
         Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK), (sent, verified));
         Assert.Equal((HttpStatusCode.BadRequest, "invalid_request"), (twice, Error(twiceBody)));
     }
