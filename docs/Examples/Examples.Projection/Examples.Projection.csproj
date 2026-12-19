@@ -7,4 +7,7 @@
     <ProjectReference Include="../Examples.Contracts/Examples.Contracts.csproj" />
     <ProjectReference Include="../../../src/Levee.AspNetCore/Levee.AspNetCore.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="ModelContextProtocol.AspNetCore" />
+  </ItemGroup>
 </Project>

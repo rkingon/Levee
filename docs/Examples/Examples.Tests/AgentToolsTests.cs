@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Examples.Adapters;
 using Examples.Host;
+using Examples.Projection;
 using Levee;
 using Levee.EntityFrameworkCore;
 using Levee.Generated;
@@ -47,36 +48,7 @@ public sealed class AgentToolsTests : IAsyncLifetime
     [Fact]
     public async Task A_read_is_answered_as_the_sessions_agent()
     {
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["Agent:Name"] = "ops-agent",
-            ["Providers:ShippingRates"] = "fixed",
-            ["Providers:Payments"] = "acme",
-            ["Providers:Mail"] = "acme",
-            ["AcmeMail:Key"] = "mail-key-1",
-            ["AcmeTexts:Key"] = "texts-key-1",
-            ["AcmePay:Url"] = "https://pay.acme.test/",
-            ["AcmePay:Key"] = "key-1",
-            ["Trials:Days"] = "14",
-            ["AcmeLedger:Url"] = "https://ledger.acme.test/",
-            ["AcmeLedger:TokenUrl"] = "https://auth.acme.test/oauth/token",
-            ["AcmeLedger:ClientId"] = "client-1",
-            ["AcmeLedger:ClientSecret"] = "secret-1",
-            ["AcmeDrive:Url"] = "https://drive.acme.test/",
-            ["AcmeDrive:AuthorizeUrl"] = "https://auth.acme.test/oauth/authorize",
-            ["AcmeDrive:TokenUrl"] = "https://auth.acme.test/oauth/token",
-            ["AcmeDrive:ClientId"] = "client-1",
-            ["AcmeDrive:ClientSecret"] = "secret-1",
-            ["AcmeDrive:RedirectUrl"] = "https://app.acme.test/drive/callback",
-            ["AcmeChat:Gateway"] = "wss://chat.acme.test/socket",
-        }).Build();
-        var logs = new Logs();
-        var services = new ServiceCollection().AddLogging(b => b.AddProvider(logs));
-        services.AddSingleton(_ => NpgsqlDataSource.Create(_postgres.App));
-        services.AddDbContext<AppDbContext>((s, o) => o.UseNpgsql(s.GetRequiredService<NpgsqlDataSource>()));
-        services.AddLeveeOperations(configuration);
-        services.AddLeveePostgres<AppDbContext>();
-        services.AddSingleton<IAccessPolicy, AgentsRead>();
+        var (services, configuration, logs) = Services();
         services.AddMcpServer().WithAgentTools(configuration);
         await using var provider = services.BuildServiceProvider();
 
@@ -104,6 +76,78 @@ public sealed class AgentToolsTests : IAsyncLifetime
         Assert.Equal(id.ToString(), result.GetProperty("structuredContent").GetProperty("id").GetString());
         await toServer.Writer.CompleteAsync();
         await running;
+    }
+
+    /// <summary>
+    /// The product's own tool is listed beside Levee's asking only for its own argument, and answers a refusal with the problem
+    /// /ops answers, through the same pipeline.
+    /// </summary>
+    [Fact]
+    public async Task A_public_tool_asks_only_its_argument_and_answers_a_refusal_as_a_problem()
+    {
+        var (services, configuration, _) = Services();
+        services.AddMcpServer().WithAgentTools(configuration).WithNotesTools(_ => new Agent("ops-agent"));
+        await using var provider = services.BuildServiceProvider();
+
+        var toServer = new Pipe();
+        var toClient = new Pipe();
+        await using var server = McpServer.Create(new StreamServerTransport(toServer.Reader.AsStream(), toClient.Writer.AsStream()),
+            provider.GetRequiredService<IOptions<McpServerOptions>>().Value, NullLoggerFactory.Instance, provider);
+        var running = server.RunAsync(Ct);
+        var send = toServer.Writer.AsStream();
+        var answers = new StreamReader(toClient.Reader.AsStream(), Encoding.UTF8);
+
+        await Line(send, """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}""");
+        await Answer(answers, 1);
+        await Line(send, """{"jsonrpc":"2.0","method":"notifications/initialized"}""");
+        await Line(send, """{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}""");
+        var tool = (await Answer(answers, 2)).GetProperty("result").GetProperty("tools").EnumerateArray().Single(t => t.GetProperty("name").GetString() == "note_count");
+        await Line(send, """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"note_count","arguments":{"tenant":"acme"}}}""");
+        var result = (await Answer(answers, 3)).GetProperty("result");
+
+        Assert.Equal(["tenant"], tool.GetProperty("inputSchema").GetProperty("required").EnumerateArray().Select(r => r.GetString()));
+        Assert.True(result.GetProperty("isError").GetBoolean());
+        var problem = JsonDocument.Parse(result.GetProperty("content")[0].GetProperty("text").GetString()!).RootElement;
+        Assert.Equal("access.denied", problem.GetProperty("code").GetString());
+        Assert.Equal(403, problem.GetProperty("status").GetInt32());
+        await toServer.Writer.CompleteAsync();
+        await running;
+    }
+
+    private (ServiceCollection Services, IConfiguration Configuration, Logs Logs) Services()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Agent:Name"] = "ops-agent",
+            ["Providers:ShippingRates"] = "fixed",
+            ["Providers:Payments"] = "acme",
+            ["Providers:Mail"] = "acme",
+            ["AcmeMail:Key"] = "mail-key-1",
+            ["AcmeTexts:Key"] = "texts-key-1",
+            ["AcmePay:Url"] = "https://pay.acme.test/",
+            ["AcmePay:Key"] = "key-1",
+            ["Trials:Days"] = "14",
+            ["AcmeLedger:Url"] = "https://ledger.acme.test/",
+            ["AcmeLedger:TokenUrl"] = "https://auth.acme.test/oauth/token",
+            ["AcmeLedger:ClientId"] = "client-1",
+            ["AcmeLedger:ClientSecret"] = "secret-1",
+            ["AcmeDrive:Url"] = "https://drive.acme.test/",
+            ["AcmeDrive:AuthorizeUrl"] = "https://auth.acme.test/oauth/authorize",
+            ["AcmeDrive:TokenUrl"] = "https://auth.acme.test/oauth/token",
+            ["AcmeDrive:ClientId"] = "client-1",
+            ["AcmeDrive:ClientSecret"] = "secret-1",
+            ["AcmeDrive:RedirectUrl"] = "https://app.acme.test/drive/callback",
+            ["AcmeChat:Gateway"] = "wss://chat.acme.test/socket",
+        }).Build();
+        var logs = new Logs();
+        var services = new ServiceCollection();
+        services.AddLogging(b => b.AddProvider(logs));
+        services.AddSingleton(_ => NpgsqlDataSource.Create(_postgres.App));
+        services.AddDbContext<AppDbContext>((s, o) => o.UseNpgsql(s.GetRequiredService<NpgsqlDataSource>()));
+        services.AddLeveeOperations(configuration);
+        services.AddLeveePostgres<AppDbContext>();
+        services.AddSingleton<IAccessPolicy, AgentsRead>();
+        return (services, configuration, logs);
     }
 
     private static async Task Line(Stream to, string json)
