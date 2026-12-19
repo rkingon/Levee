@@ -1244,7 +1244,7 @@ public static partial class LeveeSignIn
         Uri.TryCreate(request.Headers.Referer.ToString(), UriKind.Absolute, out var referer) && SameOrigin(referer, request) ? referer.PathAndQuery : null;
 
     /// <summary>Where a request whose session ended goes back to once it's signed in again: itself, when that's a path of this web's.</summary>
-    private static bool SameOrigin(Uri page, HttpRequest request) =>
+    internal static bool SameOrigin(Uri page, HttpRequest request) =>
         string.Equals(page.Scheme, request.Scheme, StringComparison.OrdinalIgnoreCase)
         && string.Equals(page.IdnHost, new Uri($"{request.Scheme}://{request.Host.Value}").IdnHost, StringComparison.OrdinalIgnoreCase)
         && page.Port == (request.Host.Port ?? (request.IsHttps ? 443 : 80));
@@ -1253,6 +1253,9 @@ public static partial class LeveeSignIn
 
     /// <summary>Where this web signs a browser in (<see cref="LeveeWebPaths.SignIn"/>), its provider's or Development's; null for a web that names none.</summary>
     internal static string? SignInPathOf(IServiceProvider services) => services.GetService<IOptions<LeveeWebOptions>>()?.Value.Paths.SignIn;
+
+    /// <summary>The address of the app's own sign-in page under the request's path base, escaped as a header carries it.</summary>
+    internal static string SignInAgainAt(HttpRequest request, string again) => request.PathBase.Add(new PathString(again)).ToUriComponent();
 
     /// <summary>The app's own sign-in page (<see cref="LeveeWebPaths.SignInAgain"/>), where the web signs in through a provider; null otherwise.</summary>
     internal static string? SignInAgainOf(IServiceProvider services) =>
@@ -1352,7 +1355,7 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
         {
             return false;
         }
-        var signIn = request.PathBase.Add(new PathString(again ?? paths.SignIn)).ToUriComponent();
+        var signIn = again is null ? $"{request.PathBase}{paths.SignIn}" : LeveeSignIn.SignInAgainAt(request, again);
         // A live page's recheck, on whichever replica it lands: the browser leaves the page to sign in, rather than its stream
         // opening again as no one.
         if (request.Path == paths.LiveRecheck)
@@ -1426,7 +1429,8 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
     /// <summary>Whether an htmx request came from the app's own sign-in page (<see cref="LeveeWebPaths.SignInAgain"/>).</summary>
     internal static bool OnSignInAgain(HttpRequest request) =>
         LeveeSignIn.SignInAgainOf(request.HttpContext.RequestServices) is { } again
-        && PathString.FromUriComponent(Page(request).Split('?')[0]).Equals(request.PathBase.Add(new PathString(again)), StringComparison.OrdinalIgnoreCase);
+        && Uri.TryCreate(request.Headers["HX-Current-URL"].ToString(), UriKind.Absolute, out var page) && LeveeSignIn.SameOrigin(page, request)
+        && PathString.FromUriComponent(page.AbsolutePath).Equals(request.PathBase.Add(new PathString(again)), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The page an htmx request came from (<c>HX-Current-URL</c>), when it's this web's; its root otherwise.</summary>
     internal static string Page(HttpRequest request) =>

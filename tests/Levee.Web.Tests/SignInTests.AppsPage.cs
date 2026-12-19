@@ -270,13 +270,24 @@ public sealed partial class SignInTests
         // The page's own region, as it loads under the ended cookie, then as no one past the moment it's read as ended.
         using var ended = await SendWithAsync("/app/anyone", cookie, ("HX-Request", "true"), ("HX-Current-URL", onPage));
         _time.Advance(WebSessions.EndedFor);
-        using var refused = await SendWithAsync("/app/unauthenticated", cookie, ("HX-Request", "true"), ("HX-Current-URL", onPage));
+        using var refused = await SendWithAsync("/app/unauthenticated", cookie, ("HX-Request", "true"), ("HX-Current-URL", onPage.Replace("web.test", "web.test:443", StringComparison.Ordinal)));
         using var elsewhere = await SendWithAsync("/app/unauthenticated", cookie, ("HX-Request", "true"), ("HX-Current-URL", "https://web.test/app/orders"));
 
         Assert.Equal((HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized), (ended.StatusCode, refused.StatusCode));
         Assert.All(new[] { ended, refused }, r => Assert.False(r.Headers.Contains("HX-Redirect") || r.Headers.Contains("HX-Refresh")));
         Assert.Equal("/app/again?returnUrl=%2Fapp%2Forders", elsewhere.Headers.GetValues("HX-Redirect").Single());
         Assert.Equal(0, _ran);
+    }
+
+    [Fact]
+    public async Task A_fragment_of_the_apps_own_page_the_platform_refuses_for_someone_signed_in_reloads_it_as_ever()
+    {
+        await AppsPageWebAsync();
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+
+        using var refused = await SendWithAsync("/unauthenticated", cookie, ("HX-Request", "true"), ("HX-Current-URL", "https://web.test:443/again?returnUrl=%2Forders"));
+
+        Assert.Equal("true", refused.Headers.GetValues("HX-Refresh").Single());
     }
 
     [Fact]

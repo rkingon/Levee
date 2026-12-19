@@ -95,8 +95,8 @@ public static partial class LeveeResults
                 return;
             }
             // Already on the app's own sign-in page, a fragment of it refused as no one: sent there again, or reloaded, the page
-            // would lose where it goes back to, and be refused again as it loads.
-            if (!(error.Kind == ErrorKind.Unauthenticated && SessionGuard.OnSignInAgain(httpContext.Request)))
+            // would lose where it goes back to, and be refused again as it loads. Someone signed in reloads as ever.
+            if (!(error.Kind == ErrorKind.Unauthenticated && !httpContext.User.SignedIn() && SessionGuard.OnSignInAgain(httpContext.Request)))
             {
                 Navigate(httpContext);
             }
@@ -116,8 +116,10 @@ public static partial class LeveeResults
             // form again, empty. Signed in, the session's own sign-in (its refresh, its guard) takes over as the page reloads.
             else if (error.Kind == ErrorKind.Unauthenticated && !http.User.SignedIn() && SignInMapped(http))
             {
-                var to = LeveeSignIn.SignInAgainOf(http.RequestServices) ?? LeveeSignIn.SignInPathOf(http.RequestServices)!;
-                response.HxRedirect($"{http.Request.PathBase.Add(new PathString(to)).ToUriComponent()}?returnUrl={Uri.EscapeDataString(SessionGuard.Page(http.Request))}");
+                var to = LeveeSignIn.SignInAgainOf(http.RequestServices) is { } again
+                    ? LeveeSignIn.SignInAgainAt(http.Request, again)
+                    : $"{http.Request.PathBase}{LeveeSignIn.SignInPathOf(http.RequestServices)}";
+                response.HxRedirect($"{to}?returnUrl={Uri.EscapeDataString(SessionGuard.Page(http.Request))}");
             }
             // Signed in, the reload is bounded: refused again as it loads, the platform refuses what the web forwards.
             else if (error.Kind == ErrorKind.Unauthenticated && http.User.SignedIn())
