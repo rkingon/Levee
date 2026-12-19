@@ -13,9 +13,9 @@ internal sealed class ApiAccessSchema : ModuleSchema
 
     /// <summary>
     /// The module's schema's version, as its package declares it: raised whenever its install makes something new. 3 names a
-    /// credential's target from the platform, and keeps a receipt for one.
+    /// credential's target from the platform, and keeps a receipt for one; 4 revokes a parent's clients as it's ended.
     /// </summary>
-    public const int Version = 3;
+    public const int Version = 4;
 
     /// <summary>What raises a request asked again for another credential, classified as <see cref="LeveeErrors.IdempotencyMismatch"/>.</summary>
     public const string ReceiptMismatchState = "LV010";
@@ -55,5 +55,29 @@ public static partial class LeveeSchema
         {CredentialLeadsTable(schema)}
         {RegisteredClients(schema)}
         {NamedCredentials(schema)}
+        {ParentClientsEnd(schema)}
+        """;
+
+    /// <summary>
+    /// A parent's clients revoked as it's ended (version 4), by core's <c>levee_parent_end</c> alone, so granted to no one;
+    /// refused while a receipt for a client at it is still open, which only the staff who asked may cancel. The receipts are held
+    /// first in exclusive mode, which a redemption's lock on its receipt waits for too, so a redemption under way, lapsing or
+    /// not, commits its client before the revoke reads them, and a receipt and a client one write made are both seen or neither.
+    /// </summary>
+    private static string ParentClientsEnd(string schema) => $$"""
+        create or replace function {{schema}}.levee_parent_clients_end(p_parent text) returns void language plpgsql volatile
+          set search_path = {{schema}}, pg_temp
+          as $$
+          declare v_open integer;
+          begin
+            lock table {{schema}}.{{CredentialReceiptTable}} in exclusive mode;
+            update {{schema}}.{{RegisteredClientTable}} c set revoked_at = now() where c.parent = p_parent and c.revoked_at is null;
+            select count(*)::integer into v_open from {{schema}}.{{CredentialReceiptTable}} r
+              where r.parent = p_parent and r.ended is null and r.redeem_by > clock_timestamp();
+            if v_open > 0 then
+              raise exception 'receipts' using errcode = '{{ParentHeldState}}', detail = v_open::text;
+            end if;
+          end $$;
+        revoke all on function {{schema}}.levee_parent_clients_end(text) from public;
         """;
 }

@@ -1,1 +1,3 @@
 #nullable enable
+const Levee.LeveeErrors.ParentHeld = "scope.parent_held" -> string!
+Levee.IMemberships.EndParentAsync(string! parent, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!
