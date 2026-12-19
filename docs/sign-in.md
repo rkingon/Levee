@@ -1257,9 +1257,10 @@ Three steps, each callable alone: every step Levee takes is checked against the 
    it (confirmed, as a code's sign-in on the provider's pages makes one), refuses a guest's account, one holding the
    address spelled otherwise, one locked out or unable to sign in (`access_denied`), asks the app's decision (`Decides`,
    its `SignInAttempt.FirstParty` true, and again at every refresh), and issues the person's tokens: signed in for this
-   very challenge (`levee_login_here`, in the access token alone, which a guest's merge asks of it; `auth_time` the
-   verification's, in both), a session (`sid`) of its own, and `levee_first_party` naming the client in the identity
-   token through every refresh. Staff grants, verified addresses, invitations and the sweep hold as for any sign-in.
+   very challenge (`levee_login_here`: the first access token carries it, which a guest's merge asks of, the ID token
+   omits it, and the first refresh token carries it encrypted; `auth_time` the verification's, in the access and ID
+   tokens), a session (`sid`) of its own, and `levee_first_party` naming the client in the identity token through every
+   refresh. Staff grants, verified addresses, invitations and the sweep hold as for any sign-in.
 
 An address an external login holds (`RoutesAddresses`) is answered `redirect_to_web` at the send and the verification (403)
 and `invalid_grant` with `levee_reason=redirect_to_web` at the grant, nothing spent: the browser goes to the web's

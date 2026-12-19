@@ -181,8 +181,9 @@ public sealed partial class SignInTests
         // The Host rolls to a release whose discovery names it; the web, never restarted, asks again past its refresh interval.
         _challengeDiscovered = true;
         await Task.Delay(TimeSpan.FromSeconds(1.5), Ct);
+        // Read again in the background: asked until it lands, within a bound no refresh interval comes near.
         HttpStatusCode? after = null;
-        for (var i = 0; i < 3 && after != HttpStatusCode.OK; i++)
+        for (var deadline = DateTime.UtcNow.AddSeconds(15); after != HttpStatusCode.OK && DateTime.UtcNow < deadline; await Task.Delay(100, Ct))
         {
             using var again = await SendAsync("/start/send", Browser, htmx: true, method: HttpMethod.Post);
             after = again.StatusCode;
