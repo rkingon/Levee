@@ -151,7 +151,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                 // A wrong code for an account counts towards its lockout, as a wrong password does.
                 if (holder is not null && users.SupportsUserLockout)
                 {
-                    await accounts.FailedGuessAsync(holder, ct);
+                    await accounts.FailedGuessAsync(holder, flow.Channel, ct);
                 }
                 Error = "That code isn't right.";
                 return Page();

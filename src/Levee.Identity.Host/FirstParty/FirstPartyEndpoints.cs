@@ -139,7 +139,7 @@ internal static class FirstPartyEndpoints
         // A wrong guess at a live code counts against the account holding the address, read only then, in the try's own
         // transaction, as the Code page counts one; nothing in the answer says whether one does.
         var verified = await challenges.VerifyAsync(challenge, SignInCodeStore.Typed(code) ? code : null,
-            token => accounts.GuessedAtAsync(challenge.Channel, challenge.Address, token), ct);
+            (connection, transaction, token) => accounts.GuessedAtAsync(connection, transaction, challenge.Channel, challenge.Address, token), ct);
         switch (verified.Outcome)
         {
             case Verified.Yes:

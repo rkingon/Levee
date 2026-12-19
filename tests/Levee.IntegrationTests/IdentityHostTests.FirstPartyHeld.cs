@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using Levee.EntityFrameworkCore;
 using Levee.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
@@ -253,6 +254,27 @@ public sealed partial class IdentityHostTests
         Assert.All(tries, t => Assert.Equal("invalid_code", t));
         // The five that landed each counted: the account's lockout reached.
         Assert.NotNull((await FirstPartyHolderAsync(app, address))!.LockoutEnd);
+    }
+
+    [Fact]
+    public async Task Wrong_guesses_at_once_on_the_smallest_pool_each_answer_and_count()
+    {
+        var db = await DatabaseAsync();
+        // Two connections, the least sign-in starts with, and a short wait for one: a try that took a second while holding the
+        // challenge's lock would wait on the other's, and time out.
+        await using var app = await HostAsync(db, Codes, services: s => s.AddKeyedSingleton(IdentitySchema.Login, (sp, _) => LeveeDataSource.Create(
+            sp.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>(), sp.GetRequiredService<Microsoft.Extensions.Hosting.IHostEnvironment>(),
+            IdentitySchema.Login, o => o.Builder = b => (b.ConnectionStringBuilder.MaxPoolSize, b.ConnectionStringBuilder.Timeout) = (2, 3))));
+        using var api = Client(app);
+        var address = Address();
+        await CodeSignInAsync(Client(app), address);
+        var session = (await FirstSendAsync(api, address)).Body.GetProperty("auth_session").GetString()!;
+        var wrong = Outbox.Last(address) == "000000" ? "111111" : "000000";
+
+        var answers = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => FirstVerifyAsync(Client(app), session, wrong)));
+
+        Assert.All(answers, a => Assert.Equal((HttpStatusCode.BadRequest, "invalid_code"), (a.Status, Error(a.Body))));
+        Assert.Equal(4, (await FirstPartyHolderAsync(app, address))!.AccessFailedCount);
     }
 
     [Fact]
