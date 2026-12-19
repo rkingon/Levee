@@ -349,9 +349,9 @@ public sealed partial class ParentAdministrationTests
             await held.RunAsync(AsPlatform);
             Assert.Equal("25001", (await Assert.ThrowsAsync<PostgresException>(() => held.RunAsync(Ending))).SqlState);
         }
-        await OwnerAsync(db.Owner, $"update levee_parent_invitation set expires_at = now() + interval '1 second' where parent = '{Acme}' and address = 'cy@example.test'");
         await using var ending = await BeginAsync(db, AsPlatform);
-        await Task.Delay(TimeSpan.FromSeconds(1.5), Ct);
+        // Expired after the ending's transaction began, so its start time still reads it live.
+        await OwnerAsync(db.Owner, $"update levee_parent_invitation set expires_at = clock_timestamp() where parent = '{Acme}' and address = 'cy@example.test'");
 
         Assert.Equal("members=2 clients=1 invitations=0 rows=1", await EndedStateAsync(db, Acme));
         Assert.Equal("ended", await ending.RunAsync(Ending));
