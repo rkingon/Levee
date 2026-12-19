@@ -57,7 +57,7 @@ internal static class Roles
         [Role.Web] = ImmutableHashSet.Create(Role.Kernel, Role.Contracts, Role.Client, Role.Web),
         // An app's own public API: it sees the contract and reaches the application only through the dispatcher.
         [Role.Projection] = ImmutableHashSet.Create(Role.Kernel, Role.Contracts, Role.Projection),
-        // A process run as the database's owner (migrations, role bootstrap): it sees what a Host does, nothing sees it.
+        // A process run as the database's owner (migrations, role bootstrap): it sees what a Host does, and nothing that ships sees it.
         [Role.Tool] = ImmutableHashSet.Create(Role.Kernel, Role.Contracts, Role.Domain, Role.Application, Role.Adapter, Role.Infrastructure, Role.Composition),
         // Pure code, run before every commit: what composes the app (and reaches its database) is the pipeline test's.
         [Role.UnitTest] = ImmutableHashSet.Create(Role.Kernel, Role.Contracts, Role.Domain, Role.Application, Role.Adapter, Role.Infrastructure, Role.HostPart,
