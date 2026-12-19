@@ -2479,7 +2479,7 @@ marked a resource after `UseAuthentication`:
 ```csharp
 // MCP over HTTP: each call as its request's own caller, made from its token as /ops makes it (a member's consented app's
 // delegate among them), through the pipeline.
-builder.Services.AddMcpServer().WithHttpTransport()
+var mcp = builder.Services.AddMcpServer().WithHttpTransport()
     .WithLeveeOperations(request => ValueTask.FromResult(request.User is { } user ? LeveeSignIn.Principal(user) : null));
 ```
 <!-- end-snippet -->
@@ -3436,8 +3436,8 @@ leads are later; it's pending until its first token, as any client is, and read 
 - [`levee new` that scaffolds sign-in](decisions/levee-new-with-sign-in.md): the steps [from the scaffold](#from-the-scaffold).
 - [A `Levee.Testing` helper proving a staff grant matches at sign-in](decisions/a-staff-match-proved-in-a-pipeline-test.md): the
   decision's operation sent with `Staff` true and false.
-- [A development stand-in that delivers sign-in codes](decisions/a-development-mailer-for-sign-in-codes.md): held; the
-  app's own mail port, its vendor's send captured in `dotnet levee dev`'s inbox.
+- [A person signed in to a Host that declares no sign-in method](decisions/a-host-that-declares-no-sign-in-method.md):
+  declined; declare one, and a command line signs its person in by the device grant.
 - [A command-line sign-in as a person in development, on Levee.Identity](decisions/a-command-line-person-in-development-on-levee-identity.md):
   held; the device grant, as any command line signs a person in.
 - [`AddLeveeDevelopment()` forwarding other bearers to Levee.Identity](decisions/development-authentication-beside-levee-identity.md):

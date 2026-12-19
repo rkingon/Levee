@@ -58,11 +58,13 @@ public sealed class PlanRuleTests
     [InlineData("plans.IsOnAsync<CsvExports>(ct)", null)]
     [InlineData("plans.SettingsAsync<Branding>(ct)", null)]
     [InlineData("plans.SetSettingsAsync(\"acme\", new Branding(), ct)", null)]
+    [InlineData("flags.IsOnAsync<CsvExports>(ct)", null)]
     [InlineData("plans.IsOnAsync<Unmarked>(ct)", "IPlans.IsOnAsync<Unmarked> names Unmarked, which isn't a [Flag] record")]
+    [InlineData("flags.IsOnAsync<Unmarked>(ct)", "IFlags.IsOnAsync<Unmarked> names Unmarked, which isn't a [Flag] record")]
     [InlineData("plans.IsOnAsync<Branding>(ct)", "IPlans.IsOnAsync<Branding> names Branding, which isn't a [Flag] record")]
     [InlineData("plans.SettingsAsync<Unmarked>(ct)", "IPlans.SettingsAsync<Unmarked> names Unmarked, which isn't a [TenantSettings] record")]
     [InlineData("plans.SetSettingsAsync(\"acme\", new Unmarked(), ct)", "IPlans.SetSettingsAsync<Unmarked> names Unmarked, which isn't a [TenantSettings] record")]
-    public async Task IPlans_reads_and_writes_a_declared_record_by_its_type(string call, string? refused)
+    public async Task IPlans_and_IFlags_read_and_write_a_declared_record_by_its_type(string call, string? refused)
     {
         var contracts = await Compile("Contracts", Declared);
         Assert.Empty(contracts.Errors);
@@ -71,7 +73,7 @@ public sealed class PlanRuleTests
             namespace App.Application;
             internal static class Reads
             {
-                public static Task Read(IPlans plans, CancellationToken ct) => {{call}};
+                public static Task Read(IPlans plans, IFlags flags, CancellationToken ct) => {{call}};
             }
             """, contracts.Reference());
 

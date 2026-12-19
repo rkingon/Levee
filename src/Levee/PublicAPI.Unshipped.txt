@@ -1,1 +1,5 @@
 #nullable enable
+Levee.IFlagSource
+Levee.IFlagSource.IsOnAsync(string! flag, string! partition, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<bool?>
+Levee.IFlags
+Levee.IFlags.IsOnAsync<TFlag>(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!

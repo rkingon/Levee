@@ -905,7 +905,10 @@ A sealed credential opens only as it's sent: before the billed send's record, an
 A stand-in for the vendor on a developer's machine is https too, so a credential sent to it takes the path production's
 does: its certificate issued by a development CA that the provider's own `SocketsHttpHandler` trusts, named in
 `appsettings.Development.json` alone, and the provider registered at the stand-in's https address there. A faked wire
-(`AddLeveeVendorWire`) replaces the transport, so a test needs no stand-in.
+(`AddLeveeVendorWire`) replaces the transport, so a test needs no stand-in. An authorization-code provider's token
+endpoint is the exception: Levee reaches it on a transport of its own, never the provider's handler, so the development
+CA that handler trusts doesn't reach it, and a stand-in for that endpoint needs a certificate the machine trusts
+(`dotnet dev-certs https --trust`, or a CA added to the system's store).
 
 <!-- snippet: connection-stand-in -->
 ```csharp

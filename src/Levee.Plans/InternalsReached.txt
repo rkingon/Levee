@@ -6,6 +6,18 @@ Levee.AmbientOperation
 Levee.AmbientOperation.Current
 Levee.CurrentOperation
 Levee.CurrentOperation.Context
+Levee.FlagDeclarations
+Levee.FlagDeclarations.Declared(Levee.OperationCatalog)
+Levee.FlagDeclarations.FlagDeclarations(System.Collections.Generic.IReadOnlyList<Levee.OperationDescriptor>, System.Collections.Generic.IEnumerable<System.Type>)
+Levee.FlagDeclarations.IsFlag(string)
+Levee.FlagDeclarations.Name(System.Type)
+Levee.FlagDeclarations.Named()
+Levee.FlagDeclarations.Problems
+Levee.FlagGate
+Levee.Flags
+Levee.Flags.IsOnAsync(string, string, Levee.OperationContext, System.Threading.CancellationToken)
+Levee.IModuleFlags
+Levee.IModuleFlags.IsOnAsync(string, string, System.Threading.CancellationToken)
 Levee.IQuotaLimits
 Levee.IQuotaLimits.LimitAsync(Levee.QuotaAttribute, Levee.OperationContext, System.Threading.CancellationToken)
 Levee.LeveeJson.FindSecret(System.Type, System.Text.Json.JsonSerializerOptions)
@@ -13,6 +25,11 @@ Levee.LeveeModule.LeveeModule()
 Levee.LeveeModule.Register(Microsoft.Extensions.DependencyInjection.IServiceCollection, Microsoft.Extensions.Configuration.IConfiguration, Levee.LeveeOptions)
 Levee.OperationContext.DeclaresWrite
 Levee.OperationDescriptor.Quota
+Levee.PlanChecks
+Levee.PlanChecks.NoFlag
+Levee.PlanChecks.NotDeclared
+Levee.PlanChecks.Twice
+Levee.PlanChecks.Unnamed
 Levee.RunTimeCheck
 Levee.RunTimeCheck.Format(params object[])
 Levee.RunTimeCheck.RunTimeCheck(string, string)

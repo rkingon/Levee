@@ -106,15 +106,29 @@ function write(slug, fields, body) {
 
 const edit = (source) => `${repo}/edit/main/${source}`;
 
+// Each decision page renders every decision against the same list: its anchors are read once.
+const anchored = new WeakMap();
+const anchorsOf = (list) => anchored.get(list) ?? anchored.set(list, decisionAnchors(list)).get(list);
+
 export function decision(d, list) {
 	const superseded = d.supersedes && list.find((x) => x.slug === d.supersedes);
 	if (d.supersedes && !superseded) throw new Error(`docs/decisions/${d.file} supersedes ${d.supersedes}, which isn't a decision.`);
-	const at = superseded && decisionAnchors(list).ids.get(superseded.slug);
-	const meta = [`*${d.status}*`, d.release, d.from && `from ${d.from}`, superseded && `supersedes [${superseded.title}](#${at})`];
+	const { ids } = anchorsOf(list);
+	// Only the later file names the link, so the earlier one is told of it here: read alone, it would answer as if it still held.
+	const later = list.filter((x) => x.supersedes === d.slug).map((x) => `[${x.title}](#${ids.get(x.slug)})`);
+	const partly = d.body.startsWith('Partly superseded by ') ? 'partly ' : '';
+	const meta = [
+		`*${d.status}*`,
+		d.release,
+		d.from && `from ${d.from}`,
+		superseded && `supersedes [${superseded.title}](#${ids.get(superseded.slug)})`,
+		later.length && `${partly}superseded by ${later.join(', ')}`,
+	];
 	return `### ${d.title}\n\n${meta.filter(Boolean).join(' · ')}\n\n${d.body}`;
 }
 
-function decisionPages(list, relink) {
+/** The decisions page and the why-not page, as their text: what `decisionPages` writes. */
+export function decisionPageTexts(list, relink) {
 	const by = (status) => list.filter((d) => d.status === status);
 	for (const d of list) {
 		if (!statuses.includes(d.status)) throw new Error(`docs/decisions/${d.file} has status "${d.status}", not one of ${statuses.join(', ')}.`);
@@ -124,22 +138,29 @@ function decisionPages(list, relink) {
 			.filter((s) => by(s).length)
 			.map((s) => `## ${label[s]}\n\n` + by(s).map(render).join('\n\n'))
 			.join('\n\n');
-	// The answer alone, its why a link away: the combined download carries each decision's whole text once, on Decisions.
-	const { ids } = decisionAnchors(list);
+	// The answer alone, its why a link away: the combined download carries each decision's whole text once, on Decisions. A
+	// superseded decision's answer is its lead naming what superseded it.
+	const { ids } = anchorsOf(list);
 	const linked = (d) =>
 		`### ${d.title}\n\n` + relink(d.body.split(/\n\s*\n/)[0], `docs/decisions/${d.file}`) + ` [Why →](${base}decisions/#${ids.get(d.slug)})`;
 	const counts = statuses.map((s) => `${by(s).length} ${s}`).join(', ');
-	write(
-		'decisions/index',
-		{ title: 'Decisions', description: 'Every request and fork Levee answered: built, held, declined or open, and why.', editUrl: false },
-		`What apps, audits and trials asked of Levee, and the forks in its design: what it does, and why. A request Levee doesn't take stays here, so the next app that asks reads the reason instead of rediscovering it. ${counts}; each is a file in [docs/decisions](${repo}/tree/${ref}/docs/decisions).\n\n` +
+	return {
+		index:
+			`What apps, audits and trials asked of Levee, and the forks in its design: what it does, and why. A request Levee doesn't take stays here, so the next app that asks reads the reason instead of rediscovering it. ${counts}; each is a file in [docs/decisions](${repo}/tree/${ref}/docs/decisions).\n\n` +
 			sections(statuses),
-	);
+		whyNot:
+			"Levee is opinionated on purpose: these are the requests it answered by keeping its shape. Each says what to write instead; its link has why.\n\n" +
+			sections(['declined', 'held'], linked),
+	};
+}
+
+function decisionPages(list, relink) {
+	const { index, whyNot } = decisionPageTexts(list, relink);
+	write('decisions/index', { title: 'Decisions', description: 'Every request and fork Levee answered: built, held, declined or open, and why.', editUrl: false }, index);
 	write(
 		'decisions/why-not',
 		{ title: "Why doesn't Levee…?", description: "What Levee declined, or holds while the consumer changes its side, and why.", editUrl: false },
-		"Levee is opinionated on purpose: these are the requests it answered by keeping its shape. Each says what to write instead; its link has why.\n\n" +
-			sections(['declined', 'held'], linked),
+		whyNot,
 	);
 }
 

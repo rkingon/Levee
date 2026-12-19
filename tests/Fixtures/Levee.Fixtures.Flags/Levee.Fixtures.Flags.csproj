@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Flags and the operations behind them, in an app that answers its flags with its own source and composes no Levee.Plans:
+    no role, the generator and the analyzers not run, so a test composes them as a part of its own catalog.
+  -->
+  <ItemGroup>
+    <ProjectReference Remove="$(MSBuildThisFileDirectory)../../../src/Levee.Analyzers/Levee.Analyzers.csproj" />
+    <ProjectReference Include="../../../src/Levee/Levee.csproj" />
+  </ItemGroup>
+</Project>

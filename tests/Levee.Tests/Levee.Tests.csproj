@@ -14,6 +14,7 @@
     <!-- A web signing in for development, end to end against a Host (DevelopmentSignInTests). -->
     <ProjectReference Include="../../src/Levee.Web/Levee.Web.csproj" />
     <!-- What only Levee.Plans holds, declared where no root composes it (PlanCompositionTests). -->
+    <ProjectReference Include="../Fixtures/Levee.Fixtures.Flags/Levee.Fixtures.Flags.csproj" />
     <ProjectReference Include="../Fixtures/Levee.Fixtures.Plans/Levee.Fixtures.Plans.csproj" />
     <!-- A module's contracts referenced without its module (ModuleOperationsTests): a root that serves none of it. -->
     <ProjectReference Include="../Fixtures/Levee.Fixtures.Tally.Contracts/Levee.Fixtures.Tally.Contracts.csproj" />

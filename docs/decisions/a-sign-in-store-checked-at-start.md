@@ -2,6 +2,7 @@
 status: built
 release: next
 from: an audit
+supersedes: start-refusals-of-one-cause-as-one-fix
 ---
 
 # A Host refused on a sign-in store its Tool hasn't migrated
@@ -15,4 +16,5 @@ refused saying so, apart from a missing migration. What the role may do with eac
 
 **Why:** core's own schema is refused at start, but a Host whose Tool skipped sign-in's migrations started and failed at
 the first sign-in that needed them, or wherever an app mapped no readiness probe, never said why. Each check still names
-one cause with one fix ([start refusals of one cause](start-refusals-of-one-cause-as-one-fix.md)).
+one cause with one fix; folding those one upgrade answers stays held
+([every start refusal a schema upgrade answers](every-start-refusal-a-schema-upgrade-answers-as-one-fix.md)).
