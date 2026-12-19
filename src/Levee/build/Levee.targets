@@ -122,18 +122,16 @@
   </Target>
 
   <!--
-    Each .editorconfig handed to the compiler relative to the project, as its sources are: the compiler resolves both from
-    its working directory, which the OS names by its real path, while MSBuild found the configs through the path the build
-    was given. Built through a symlinked path (macOS's /tmp), an absolute config's directory would match no source, and
-    every section of it would be skipped (the one marking dotnet ef's migrations generated among them). A global config
-    (the SDK's generated one) applies whatever a source's path, so it's left as it is.
+    Each source handed to the compiler by its full path, as MSBuild names it, never relative: the compiler resolves a relative
+    one from its working directory, which the OS names by its real path, while MSBuild names the .editorconfig files above it
+    by the path the build was given. Built through a symlinked path (macOS's /tmp), a config's directory would then match no
+    source, and every section of it would be skipped (the one marking dotnet ef's migrations generated among them).
   -->
-  <Target Name="_LeveeEditorConfigsBesideSources" BeforeTargets="CoreCompile">
+  <Target Name="_LeveeSourcesByFullPath" BeforeTargets="CoreCompile">
     <ItemGroup>
-      <_LeveeEditorConfig Include="@(EditorConfigFiles)" Condition="'%(Filename)%(Extension)' == '.editorconfig'"
-                          Relative="$([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)/', '%(FullPath)'))" />
-      <EditorConfigFiles Remove="@(_LeveeEditorConfig)" />
-      <EditorConfigFiles Include="@(_LeveeEditorConfig->'%(Relative)')" />
+      <_LeveeCompile Include="@(Compile->'%(FullPath)')" />
+      <Compile Remove="@(Compile)" />
+      <Compile Include="@(_LeveeCompile)" />
     </ItemGroup>
   </Target>
 </Project>

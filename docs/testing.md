@@ -517,7 +517,7 @@ needs the name, its roles to itself, or its image's database leaves `Shared` off
 
 A verb of the Tool's (`first-member`, `persona`, [Postgres](postgres.md#a-tenant-the-platform-seeds)) is tested by
 running the Tool's own code in process, from a pipeline test that references the Tool, on a database the test owns:
-nothing that ships references a Tool ([LEVEE017](rules.md#levee017-a-tool-is-a-process)), and a test may. Its owner work
+nothing that ships references a Tool, and a test may ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)). Its owner work
 is a method the Tool's `Program.cs` calls (`OwnerWork.RunAsync`, [the Tool, whole](postgres.md#the-tool-whole)), so the
 test runs the deploy's every step and then the verb, as a deploy does, and again, as every deploy reruns it:
 
