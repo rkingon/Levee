@@ -18,7 +18,7 @@ namespace Levee.Identity;
 internal static class FirstPartyEndpoints
 {
     public static async Task<IResult> ChallengeAsync(HttpContext http, SignInMethods methods, FirstPartyClients clients, SignInChallengeStore challenges,
-        CodeDeliveries deliveries, AddressRoutes routes, Accounts accounts, UserManager<IdentityUser> users, LeveeIdentityOptions options,
+        CodeDeliveries deliveries, AddressRoutes routes, Accounts accounts, LeveeIdentityOptions options,
         IHostEnvironment environment, IOptionsMonitor<OpenIddictServerOptions> server)
     {
         http.Response.Headers.CacheControl = "no-store";
@@ -43,7 +43,7 @@ internal static class FirstPartyEndpoints
         var (client, secret, evidence) = (form[Parameters.ClientId].ToString(), form[Parameters.ClientSecret].ToString(), form[FirstPartyClients.Attestation].ToString());
         if (form.ContainsKey("auth_session"))
         {
-            return await VerifyAsync(http, form, issuer, client, secret, evidence, methods, clients, challenges, routes, accounts, users, server.CurrentValue);
+            return await VerifyAsync(http, form, issuer, client, secret, evidence, methods, clients, challenges, routes, accounts, server.CurrentValue);
         }
         if (form.ContainsKey(Parameters.LoginHint))
         {
@@ -111,7 +111,7 @@ internal static class FirstPartyEndpoints
     }
 
     private static async Task<IResult> VerifyAsync(HttpContext http, IFormCollection form, string issuer, string client, string secret, string evidence,
-        SignInMethods methods, FirstPartyClients clients, SignInChallengeStore challenges, AddressRoutes routes, Accounts accounts, UserManager<IdentityUser> users,
+        SignInMethods methods, FirstPartyClients clients, SignInChallengeStore challenges, AddressRoutes routes, Accounts accounts,
         OpenIddictServerOptions server)
     {
         var ct = http.RequestAborted;
@@ -136,7 +136,10 @@ internal static class FirstPartyEndpoints
         }
         // One no code could be is a try all the same, held to the challenge's state and tries as any wrong one is, and compared
         // with nothing: never a guess at the account's code.
-        var verified = await challenges.VerifyAsync(challenge, SignInCodeStore.Typed(code) ? code : null, ct);
+        // A wrong guess at a live code counts against the account holding the address, read only then, in the try's own
+        // transaction, as the Code page counts one; nothing in the answer says whether one does.
+        var verified = await challenges.VerifyAsync(challenge, SignInCodeStore.Typed(code) ? code : null,
+            token => accounts.GuessedAtAsync(challenge.Channel, challenge.Address, token), ct);
         switch (verified.Outcome)
         {
             case Verified.Yes:
@@ -149,13 +152,6 @@ internal static class FirstPartyEndpoints
                     ["levee_verified_at"] = verified.At.ToUnixTimeSeconds(),
                 });
             case Verified.Wrong:
-                // A wrong guess at a live code counts towards the lockout of the account holding the address as it was written, as the
-                // Code page counts one; nothing in the answer says whether one does.
-                if (verified.Counted && users.SupportsUserLockout && await accounts.HolderAsync(challenge.Channel, challenge.Address, ct) is { } holder
-                    && Accounts.HeldAs(holder, challenge.Channel, challenge.Address) && !await accounts.GuestAccountAsync(holder.Id, ct))
-                {
-                    await accounts.FailedGuessAsync(holder, ct);
-                }
                 return InvalidCode();
             case Verified.Exhausted:
                 return FirstPartyClients.Answer(StatusCodes.Status429TooManyRequests, "too_many_attempts", "This code's tries are spent; send a new one.");

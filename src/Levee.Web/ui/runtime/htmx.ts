@@ -84,7 +84,8 @@ interface RequestDetail {
 
 /**
  * The page's token, on every request htmx sends that isn't a GET; replaced when a sign-in mid-page rotates it, in the meta and in
- * the field of every form that posts to this web, since a plain form posts its field, never htmx's header.
+ * the hidden field of every form whose every submission posts to this web, since a plain form posts its field, never htmx's
+ * header. A form that can submit elsewhere, or by GET, keeps its own: the token never leaves this web or lands in a URL.
  */
 function sendAntiforgery(): void {
   const meta = (): HTMLMetaElement | null => document.querySelector<HTMLMetaElement>('meta[name="levee-antiforgery"]');
@@ -98,30 +99,55 @@ function sendAntiforgery(): void {
   document.addEventListener('levee:antiforgery', (event) => {
     const detail = (event as CustomEvent<{ token?: string; field?: string }>).detail;
     const token = detail?.token;
-    if (typeof token !== 'string') return;
     const held = meta();
-    if (held !== null) held.content = token;
+    if (typeof token !== 'string' || held === null) return;
+    held.content = token;
     const field = detail?.field;
-    if (typeof field !== 'string') return;
-    for (const form of document.forms) {
-      if (!postsHere(form)) continue;
-      for (const input of form.querySelectorAll<HTMLInputElement>('input[type="hidden"]')) {
-        if (input.name === field) input.value = token;
-      }
+    const base = held.dataset['base'];
+    if (typeof field !== 'string' || base === undefined) return;
+    const posts = new Map<HTMLFormElement, boolean>();
+    // By owner, not ancestry: a field or button outside its form (`form=`) is the form's all the same.
+    for (const input of document.querySelectorAll<HTMLInputElement>('input[type="hidden"]')) {
+      const form = input.form;
+      if (input.name !== field || form === null) continue;
+      if (!posts.has(form)) posts.set(form, postsHere(form, base));
+      if (posts.get(form)) input.value = token;
     }
   });
 }
 
-/** Whether every way `form` submits (its action, each submitter's formaction) is this web's: another service's field keeps its own. */
-function postsHere(form: HTMLFormElement): boolean {
+/** Whether every submission `form` can make (its own, and each submitter's overrides) is a POST to this web, beneath `base`. */
+function postsHere(form: HTMLFormElement, base: string): boolean {
+  // The form's own action and method, never a control named `action` or `method` that shadows them.
+  const own = (name: 'action' | 'method'): string => Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, name)!.get!.call(form) as string;
+  const within = unreserved(base);
   const here = (url: string): boolean => {
     try {
-      return new URL(url, document.baseURI).origin === location.origin;
+      const to = new URL(url, document.baseURI);
+      const path = unreserved(to.pathname);
+      return to.origin === location.origin && (path.startsWith(within) || path === within.replace(/\/$/, ''));
     } catch {
       return false;
     }
   };
-  return here(form.action) && [...form.querySelectorAll<HTMLElement>('[formaction]')].every((submitter) => here(submitter.getAttribute('formaction') ?? ''));
+  const submissions = [{ action: own('action'), method: own('method') }];
+  // By owner, not ancestry or `elements` (which leaves out an image button): one outside the form (`form=`) submits it too.
+  for (const control of document.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button, input[type="submit"], input[type="image"]')) {
+    if (control.form !== form || !(control.type === 'submit' || control.type === 'image')) continue;
+    submissions.push({
+      action: control.hasAttribute('formaction') ? control.formAction : own('action'),
+      method: control.hasAttribute('formmethod') ? control.formMethod : own('method'),
+    });
+  }
+  return submissions.every((submission) => submission.method.toLowerCase() === 'post' && here(submission.action));
+}
+
+/** A path with its percent-encoded unreserved characters decoded (RFC 3986 2.3), so two spellings of one path compare alike. */
+function unreserved(path: string): string {
+  return path.replace(/%([0-9A-Fa-f]{2})/g, (escaped, hex: string) => {
+    const character = String.fromCharCode(parseInt(hex, 16));
+    return /[A-Za-z0-9\-._~]/.test(character) ? character : escaped.toUpperCase();
+  });
 }
 
 /** The position each live stream's URL last read from a run, sent back as its stream is opened anew (`levee-after`). */

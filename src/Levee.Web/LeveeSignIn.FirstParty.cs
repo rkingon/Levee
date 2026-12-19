@@ -103,7 +103,8 @@ public static partial class LeveeSignIn
                 return Error.Validation(LeveeErrors.SignInAddressInvalid, "That isn't an email address or a phone number we can send a code to.");
             case { Status: StatusCodes.Status403Forbidden, Error: "redirect_to_web" }:
                 return Error.Forbidden(LeveeErrors.SignInElsewhere, "This address signs in at its own provider.");
-            case { Status: StatusCodes.Status429TooManyRequests }:
+            // The provider's own answer of the visitor's rate: any other 429 (a proxy's, a limiter in front) says nothing of it.
+            case { Status: StatusCodes.Status429TooManyRequests, Error: "slow_down" }:
                 return Error.Unavailable(LeveeErrors.SignInTooMany, "Too many codes asked for from here this hour: try again later.", asked.RetryAfter ?? TimeSpan.FromMinutes(1));
             case { Error: "unauthorized_client" or "invalid_client" } or { Status: StatusCodes.Status404NotFound }:
                 LogFirstPartyRefused(log, asked.Status, asked.Error);
