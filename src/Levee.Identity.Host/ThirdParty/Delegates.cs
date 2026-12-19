@@ -65,7 +65,9 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
         {
             return IdentityEndpoints.Refused(Errors.AccessDenied, "You're a member of no partition a client could act in.");
         }
-        var id = await store.AskAsync(subject, clientId, original, [.. partitions.Select(p => p.Partition)], ct);
+        var subscopes = options.ThirdParty?.SubscopesOffered ?? [];
+        var id = await store.AskAsync(subject, clientId, original,
+            [.. partitions.SelectMany(p => subscopes.Select(s => WorkScope.Partitioned(p.Partition, s)).Prepend(p.Partition))], ct);
         return Results.Redirect(http.Request.PathBase + SignInPages.Of(http).Consent + QueryString.Create("id", id.ToString()));
     }
 
