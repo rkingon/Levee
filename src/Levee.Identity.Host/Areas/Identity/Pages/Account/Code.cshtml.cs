@@ -96,7 +96,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
             ? registrant : null;
         // A code sent again is this flow's next: the one it supersedes goes with its cookie.
         kept?.End(HttpContext);
-        var challenge = issued?.Challenge ?? Guid.NewGuid();
+        var challenge = issued?.Challenge ?? SignInCodeStore.Unissued();
         new CodeFlow(via, address, CodePurpose.SignIn, challenge, Addresses.Local(HttpContext, ReturnUrl), registering).Keep(HttpContext);
         if (issued is not null)
         {
@@ -258,7 +258,8 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         switch (await codes.RedeemAsync(flow.Challenge, holder.Id, flow.Stamp!, () => users.VerifyTwoFactorTokenAsync(holder, provider, typed), ct))
         {
             case Redeemed.Wrong:
-                await accounts.FailedGuessAsync(holder, CodeChannel.Authenticator, ct, flow.Stamp);
+                // Counted whether or not the browser waits for the answer: a try it gave up on was still judged.
+                await accounts.FailedGuessAsync(holder, CodeChannel.Authenticator, CancellationToken.None, flow.Stamp);
                 Error = "That code isn't right.";
                 return Page();
             case not Redeemed.Yes:

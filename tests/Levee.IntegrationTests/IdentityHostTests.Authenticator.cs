@@ -383,6 +383,49 @@ public sealed partial class IdentityHostTests
         Assert.Equal("any thing-1", held.Typed);
     }
 
+    /// <summary>The app's own authenticator, derived from Identity's: it takes a code only as typed, punctuation and all.</summary>
+    private sealed class Punctuated : AuthenticatorTokenProvider<IdentityUser>
+    {
+        public override Task<bool> ValidateAsync(string purpose, string token, UserManager<IdentityUser> manager, IdentityUser user) =>
+            Task.FromResult(token == "12 34-56");
+    }
+
+    /// <summary>What only disposes asynchronously, held by a provider the Host makes per scope.</summary>
+    private sealed class AsyncOnly : IAsyncDisposable
+    {
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class Scoped(AsyncOnly held) : IUserTwoFactorTokenProvider<IdentityUser>
+    {
+        public AsyncOnly Held { get; } = held;
+
+        public Task<bool> CanGenerateTwoFactorTokenAsync(UserManager<IdentityUser> manager, IdentityUser user) => Task.FromResult(true);
+
+        public Task<string> GenerateAsync(string purpose, UserManager<IdentityUser> manager, IdentityUser user) => Task.FromResult("");
+
+        public Task<bool> ValidateAsync(string purpose, string token, UserManager<IdentityUser> manager, IdentityUser user) => Task.FromResult(false);
+    }
+
+    [Fact]
+    public async Task An_authenticator_derived_from_Identitys_is_handed_the_code_as_typed_and_a_provider_holding_async_disposables_starts()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => ByAuthenticator(m).Passkeys(),
+            identity: o => o.Identity = i => i.Tokens.ProviderMap[TokenOptions.DefaultAuthenticatorProvider] = new TokenProviderDescriptor(typeof(Punctuated)),
+            services: s => s.AddTransient<Punctuated>());
+        await ProvisionedAsync(app, "pia", "Correct-horse-5");
+        using var http = Client(app);
+        await PasswordAtAsync(http, "pia", "Correct-horse-5");
+        using var signed = await EnterAsync(http, "12 34-56");
+
+        await using var scoped = await HostAsync(db, m => m.Passwords(secondFactor: true).SecondFactorBy("Scoped").Passkeys(),
+            identity: o => o.Identity = i => i.Tokens.ProviderMap["Scoped"] = new TokenProviderDescriptor(typeof(Scoped)),
+            services: s => s.AddScoped<AsyncOnly>().AddScoped<Scoped>());
+
+        Assert.Equal(HttpStatusCode.Redirect, signed.StatusCode);
+    }
+
     [Fact]
     public async Task A_password_with_an_authenticator_set_up_is_a_way_in_and_without_one_or_without_a_password_isnt()
     {

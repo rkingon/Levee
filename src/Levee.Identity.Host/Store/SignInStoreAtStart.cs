@@ -15,7 +15,8 @@ internal sealed class SignInStoreAtStart : ILeveeStartCheck
 
     /// <summary>
     /// The newest migration of each of sign-in's contexts, what it made, and a catalog query answering whether that's there. The
-    /// next migration of a context moves its line here.
+    /// next migration of a context moves its line here, and keeps what an earlier release's line reads (a name renamed would
+    /// refuse that release's Hosts on the newer store).
     /// </summary>
     internal static readonly (Type Context, string Migration, string Made, string Present)[] Newest =
     [

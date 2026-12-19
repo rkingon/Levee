@@ -386,7 +386,9 @@ account by a password. The code is checked through the same challenge a sent cod
 security stamp the password proved, five tries, each wrong one counted towards the account's lockout (and none once its
 stamp has moved), spent once while the account still holds that stamp unlocked, so two right tries at once sign in once.
 The sign-in is `pwd+otp`. Identity's authenticator keeps no record of a code once used, so within its window the same code
-completes another password's challenge, as it does in Identity's own pages.
+completes another password's challenge, as it does in Identity's own pages. It's the password's second factor alone: where
+codes are declared, a code to the account's address is still a sign-in of its own (`otp`), which the app's decision can
+refuse a client.
 
 Setting one up is the app's own page in the Host, over Identity's store: the key shown (and drawn as a QR code from its
 `otpauth:` URI) until the first code it shows confirms it. Enabling moves the account's stamp, so every sign-in of it ends

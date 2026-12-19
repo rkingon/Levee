@@ -105,12 +105,12 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
 
     /// <summary>
     /// Whether the provider mapped under <paramref name="name"/> is Identity's own authenticator, which takes its code as a person
-    /// types it (spaces, a hyphen) and keeps its key among the account's tokens: an app's own provider under the name is neither.
+    /// types it (spaces, a hyphen) and keeps its key among the account's tokens: an app's own provider under the name, one derived
+    /// from it included, is neither.
     /// </summary>
     public static bool IdentitysAuthenticator(IdentityOptions options, string name) =>
         options.Tokens.ProviderMap.TryGetValue(name, out var mapped)
-        && (mapped.ProviderInstance is AuthenticatorTokenProvider<IdentityUser>
-            || mapped.ProviderInstance is null && typeof(AuthenticatorTokenProvider<IdentityUser>).IsAssignableFrom(mapped.ProviderType));
+        && (mapped.ProviderInstance?.GetType() ?? mapped.ProviderType) == typeof(AuthenticatorTokenProvider<IdentityUser>);
 
     /// <summary>What the Logins and Passkeys pages say when the way in asked to go is the last that works (<see cref="Removal.Kept"/>).</summary>
     public const string LastWayIn = "This is the only way you have to sign in, so it stays.";

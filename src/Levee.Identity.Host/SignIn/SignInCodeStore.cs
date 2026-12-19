@@ -105,6 +105,9 @@ internal sealed partial class SignInCodeStore(
     public async Task<Guid> ChallengeAsync(string account, CancellationToken ct) =>
         (await IssueAsync(CodeChannel.Authenticator, Account(account), CodePurpose.SecondFactor, null, int.MaxValue, int.MaxValue, ct)).Code!.Challenge;
 
+    /// <summary>A challenge for a code no one was sent, made as an issued one's is, so the flow it names says nothing of which.</summary>
+    public static Guid Unissued() => Guid.CreateVersion7();
+
     // Never an address a code is sent to, whatever an account's id is (an adopted one's may be an email): every Host counts an
     // address's codes by it alone.
     private static string Account(string account) => "account:" + account;

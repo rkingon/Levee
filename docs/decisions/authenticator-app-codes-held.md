@@ -22,7 +22,8 @@ the only way to finish a Levee sign-in is its own, so a page of the app's over I
 session, its proof for `prompt=login` and `max_age`, and the staff pages. Naming the provider is the seam: Identity's
 provider and the app's enrollment page do the rest, and passkeys and declared codes stay the ways Levee offers first.
 
-**Stated limits:** Identity's authenticator keeps no record of a code once used, so within its window a code seen with the
+**Stated limits:** it's the password's second factor: a declared code is still a sign-in of its own (`otp`), which the
+app's decision can refuse. Identity's authenticator keeps no record of a code once used, so within its window a code seen with the
 password completes another challenge, as in Identity's own pages. Levee redeems no recovery code; an app wanting them maps
 a provider of its own that also takes Identity's. A Host before this release can't check the flow: declare
 `SecondFactorBy` once every replica runs it.

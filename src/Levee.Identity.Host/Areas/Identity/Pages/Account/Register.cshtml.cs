@@ -79,7 +79,7 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         {
             var issued = (await codes.IssueAsync(send, address!, CodePurpose.SignIn, IdentityEndpoints.Visitor(HttpContext),
                 methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct)).Code;
-            var challenge = issued?.Challenge ?? Guid.NewGuid();
+            var challenge = issued?.Challenge ?? SignInCodeStore.Unissued();
             new CodeFlow(send, address!, CodePurpose.SignIn, challenge, ReturnUrl, user.Id).Keep(HttpContext);
             if (issued is not null)
             {

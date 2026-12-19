@@ -124,7 +124,7 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
             var stamp = await users.GetSecurityStampAsync(user);
             var issued = (await codes.IssueAsync(channel, address, CodePurpose.SecondFactor, IdentityEndpoints.Visitor(HttpContext),
                 methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct)).Code;
-            var challenge = issued?.Challenge ?? Guid.NewGuid();
+            var challenge = issued?.Challenge ?? SignInCodeStore.Unissued();
             new CodeFlow(channel, address, CodePurpose.SecondFactor, challenge, Addresses.Local(HttpContext, ReturnUrl), user.Id, stamp).Keep(HttpContext);
             if (issued is not null)
             {
