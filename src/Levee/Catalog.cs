@@ -56,7 +56,7 @@ internal sealed record Sender(string Name, Effects Effects, bool MayRunAgain, Se
         Ended,
     }
 
-    public static Sender Check { get; } = new("a check (an access policy, a module's grant or an admission)", Effects.Read, MayRunAgain: true, Kind.Check);
+    public static Sender Check { get; } = new("a check (an access policy, a module's grant, an admission or a flag source)", Effects.Read, MayRunAgain: true, Kind.Check);
 
     public static Sender Process { get; } = new("a process's run", Effects.Read | Effects.Write | Effects.External, MayRunAgain: true, Kind.Process);
 

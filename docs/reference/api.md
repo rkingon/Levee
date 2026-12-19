@@ -323,12 +323,12 @@ there to write it with.
 - `Pending { get; init; } -> bool`
 - `Rows { get; init; } -> System.Collections.Generic.IReadOnlyList<T>!`
 
-**`Levee.FlagAttribute`**: A flag, on or off for each partition: on where its plan turns it on (`PlanAttribute.Flags`) unless the platform set it otherwise for the partition (`IPlans.SetFlagAsync`). A public sealed record in Contracts, named by its argument, referenced by its type (LEVEE240): an operation behind it is `GatedAttribute`, a handler asks `IPlans.IsOnAsync`.
+**`Levee.FlagAttribute`**: A flag, on or off for each partition: as the app's own flag service answers it (`IFlagSource`), else on where its plan turns it on (`PlanAttribute.Flags`) unless the platform set it otherwise for the partition (`IPlans.SetFlagAsync`). A public sealed record in Contracts, named by its argument, referenced by its type (LEVEE240): an operation behind it is `GatedAttribute`, a handler asks `IFlags.IsOnAsync`.
 
 - `FlagAttribute(string! name) -> void`
 - `Name { get; } -> string!`
 
-**`Levee.GatedAttribute`**: An operation behind a `FlagAttribute`: where the flag is off for the partition it runs in, it's refused `LeveeErrors.FlagOff` before its handler, and a listing at that partition leaves it out. Only on an operation that runs in a partition's scope, in a Host composing `Levee.Plans`, which refuses to start otherwise.
+**`Levee.GatedAttribute`**: An operation behind a `FlagAttribute`: where the flag is off for the partition it runs in, it's refused `LeveeErrors.FlagOff` before its handler, and a listing at that partition leaves it out. Only on an operation that runs in a partition's scope, in a Host where `Levee.Plans` or the app's `IFlagSource` answers it, which refuses to start otherwise.
 
 - `Flag { get; } -> System.Type!`
 - `GatedAttribute(System.Type! flag) -> void`
@@ -432,6 +432,14 @@ there to write it with.
 - `OnceAsync(string! effect, string! key, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!>! act, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<Levee.Landing<Levee.Unit>!>>!>? landed, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Runs `act` once for `key`: a marker of `effect` under the key commits before it runs, and ends landed once it succeeds. A run that finds the marker landed answers success and runs nothing; one that finds it in flight (another run holds it) answers `LeveeErrors.EffectInFlight`; one that finds an earlier run may have acted runs `landed`, acting again only when it answers `Landing.Absent`, and answers `LeveeErrors.EffectMayHaveActed` when it answers `Landing.Unknown` or there's none. A failure `act` answers leaves the marker pending, as it may have acted. `act` runs under a token cancelled at its lease, five minutes.
 - `PendingAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.PendingEffect!>!>!`: Every marker still pending, every scope's, oldest first: from a platform operation.
 - `SettleAsync(System.Guid marker, bool landed, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Settles a pending marker no run holds, as the operator found it at the vendor: landed, so the next run does nothing, or not, so it acts. Written in the operation's own transaction, from a platform operation declaring `Effects.Write`: audited, and rolled back with it. False when no pending marker free of a run has that id.
+
+**`Levee.IFlagSource`**: The app's own flag service (Microsoft.FeatureManagement, OpenFeature, its own) answering whether a `FlagAttribute` is on for a partition. What it answers is the flag's answer everywhere: an operation `GatedAttribute` behind it is refused or admitted and listed by it, and `IFlags.IsOnAsync` reads it. Null leaves the flag to `Levee.Plans` where the app composes it (the platform's setting for the partition, else its plan's `PlanAttribute.Flags`), and off where it doesn't; one that throws fails the call or the listing that asked, never falls back. Registered where the app's composition registers its admissions, so every process that dispatches has it, and asked as a check is: it decides, and sends, writes or calls nothing for the call.
+
+- `IsOnAsync(string! flag, string! partition, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<bool?>`: Whether `flag`, the name its `FlagAttribute` declares (`exports.csv`), is on for `partition`, the partition the call or the listing is in (its scope key before the first `:`, so every subscope's); null where it's not this source's to say.
+
+**`Levee.IFlags`**: Whether a `FlagAttribute` is on for the operation's partition, as a `GatedAttribute` gate reads it: the app's `IFlagSource` where it answers, else `Levee.Plans`. Read from an operation in a partition, its handler or one of its admissions.
+
+- `IsOnAsync<TFlag>(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`
 
 **`Levee.IFlush`**: Sends the operation's pending writes to the store inside its open transaction, so a query or a set-based statement after them sees them, and a handler answering what the save writes (a root's new version) reads it. It never commits: the dispatcher commits once, and outside an operation this refuses. What a handler or an adapter calls instead of saving. A flush that fails fails the operation, however it's caught: every later flush, and the commit, throws the same failure, so nothing the operation wrote commits.
 
@@ -539,7 +547,7 @@ there to write it with.
 
 - `IsOnAsync<TFlag>(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`
 - `PlanAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<string?>!`: The operation's partition's plan, as its `PlanAttribute` names it: the one the platform set, else the `PlanAttribute.Default`; null where no plan is declared. From an operation in a partition.
-- `SetFlagAsync(string! partition, string! flag, bool? on, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Turns `flag` on or off for `partition` whatever its plan says, or back to its plan's with null: from a platform write's handler. One no `FlagAttribute` declares is `LeveeErrors.InvalidInput`.
+- `SetFlagAsync(string! partition, string! flag, bool? on, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Turns `flag` on or off for `partition` whatever its plan says, or back to its plan's with null: from a platform write's handler. One no `FlagAttribute` declares is `LeveeErrors.InvalidInput`. Where the app's `IFlagSource` answers the flag, its answer stands: this holds where it answers null.
 - `SetPlanAsync(string! partition, string! plan, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Puts `partition` on `plan` from a platform write's handler, committing with it; one no `PlanAttribute` declares is `LeveeErrors.InvalidInput`. Set after the partition is founded: a founding write takes a partition with none of the platform's rows.
 - `SetSettingsAsync<TSettings>(string! partition, TSettings settings, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`
 - `SettingsAsync<TSettings>(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<TSettings>!`
@@ -2087,7 +2095,7 @@ there to write it with.
 
 ## Levee.Plans
 
-**`Levee.Plans.PlansModule`**: Levee's module of what the platform decides for each tenant: the plan it's on, the flags that turns on and the quota limits it allows, the platform's own setting of a flag for it, and its settings. Kept in three tables each partition reads its own rows of and only a platform operation writes; read in the operation's own transaction. In every process that composes it: `IPlans`, an admission refusing an operation behind a flag that's off, and each scope-counted quota's limit by the partition's plan. Composed by referencing it from the project that declares the app's context; an app never names it.
+**`Levee.Plans.PlansModule`**: Levee's module of what the platform decides for each tenant: the plan it's on, the flags that turns on and the quota limits it allows, the platform's own setting of a flag for it, and its settings. Kept in three tables each partition reads its own rows of and only a platform operation writes; read in the operation's own transaction. In every process that composes it: `IPlans`, its answer to a flag the app's own source leaves to it, the gate refusing an operation behind a flag that's off, and each scope-counted quota's limit by the partition's plan. Composed by referencing it from the project that declares the app's context; an app never names it.
 
 - `PlansModule() -> void`
 
