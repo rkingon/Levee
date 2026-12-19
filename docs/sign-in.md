@@ -1273,8 +1273,8 @@ The web's side is Levee.Web's `SendSignInCodeAsync`, `VerifySignInCodeAsync` and
 code was sent, so a proof is redeemed only in the browser that verified it and only while that session holds
 (`sign_in.session_changed` otherwise: nothing redeemed where the change is seen before the grant; seen only as the session
 is written, a sign-in or sign-out in the same moment, the verification is spent and the provider asked to revoke the tokens
-it issued, so a new code either way), and signing in merges the browser's guest through
-`connect/guest/merge` as the sign-in callback does, then writes the web's session. Its sign-out ends a first-party session
+it issued, so a new code either way; a request that stops before the session holds them asks it too), and signing in
+merges the browser's guest through `connect/guest/merge` as the sign-in callback does, then writes the web's session. Its sign-out ends a first-party session
 server-to-server, over Levee.Identity's store in the very write that clears it, recorded as the sign-out the person asked
 for (the app's `SignsOut` told, by the sweep if not at once), and the browser goes straight back: it has no session at the
 provider. Over a store of the web's own, the provider's end (`connect/guest/end`, which ends a first-party session too) is
