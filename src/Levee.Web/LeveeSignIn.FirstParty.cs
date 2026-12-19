@@ -266,7 +266,7 @@ public static partial class LeveeSignIn
         {
             return await InstallAsync(http, flow, answer, checkedEpoch, options, log, ct);
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested || http.RequestAborted.IsCancellationRequested)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             await OrphanedAsync(http, Text(answer, "refresh_token"));
             throw;

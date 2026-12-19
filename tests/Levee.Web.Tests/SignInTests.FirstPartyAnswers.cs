@@ -107,9 +107,41 @@ public sealed partial class SignInTests
         };
 
         var signing = PostCancellableAsync("/start/code", jar.Header, gone.Token);
-        await UntilAsync(() => Task.FromResult(RevokedAny("person-refresh")));
-
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => signing);
+        var ended = await _handled.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+        Assert.EndsWith("CanceledException", ended, StringComparison.Ordinal);
+        Assert.Single(Asked, a => a.Contains("token=person-refresh", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_first_party_sign_in_passed_no_token_whose_request_stops_before_its_session_is_written_answers_unavailable_and_revokes()
+    {
+        _time.SetUtcNow(DateTimeOffset.UtcNow);
+        var granted = false;
+        var guests = Guests;
+        var steps = FirstPartySteps(() => Volatile.Write(ref granted, true));
+        _provider = form => form.Contains("grant_type=urn%3Alevee%3Aparams%3Aoauth%3Agrant-type%3Aguest", StringComparison.Ordinal) ? guests(form)
+            : form.Contains("person_token=", StringComparison.Ordinal) ? Merged(() => { })
+            : steps(form);
+        await FirstPartyWebAsync();
+        var (jar, guestToken) = await GuestCodeSentAsync();
+        using var gone = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        _sessions!.ObservesCancellation = true;
+        // The person's tokens issued, the browser leaves as the guest it carries is read, before any session holds them.
+        _sessions.BeforeRead = () =>
+        {
+            if (Volatile.Read(ref granted))
+            {
+                gone.Cancel();
+            }
+        };
+
+        var signing = PostCancellableAsync("/start/code-untokened", jar.Header, gone.Token, guestToken);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => signing);
+        var ended = await _handled.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+        Assert.Equal(LeveeErrors.SignInUnavailable, ended);
         Assert.Single(Asked, a => a.Contains("token=person-refresh", StringComparison.Ordinal));
     }
 
@@ -136,19 +168,7 @@ public sealed partial class SignInTests
             : form.Contains("person_token=", StringComparison.Ordinal) ? Merged(() => Volatile.Write(ref merged, true))
             : steps(form);
         await FirstPartyWebAsync(services: s => s.AddSingleton<IDataProtectionProvider>(keys));
-        var jar = new Jar();
-        jar.Put(Browser);
-        string guestToken;
-        using (var started = await SendAsync("/start", Browser, htmx: true, method: HttpMethod.Post))
-        {
-            jar.Apply(started);
-            // The guest's own antiforgery token, as the page that made it is handed it.
-            guestToken = System.Text.Json.JsonDocument.Parse(Assert.Single(started.Headers.GetValues("HX-Trigger"))).RootElement
-                .GetProperty("levee:antiforgery").GetProperty("token").GetString()!;
-        }
-        using var sent = await PostCancellableAsync("/start/send", jar.Header, Ct, guestToken);
-        Assert.Equal(HttpStatusCode.OK, sent.StatusCode);
-        jar.Apply(sent);
+        var (jar, guestToken) = await GuestCodeSentAsync();
         using var gone = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         _sessions!.ObservesCancellation = true;
         var once = 0;
@@ -187,13 +207,22 @@ public sealed partial class SignInTests
         {
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => signing);
         }
-        await _handled.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        var ended = await _handled.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
 
         Assert.Equal(1, once);
+        if (ends is "cookie-unsealed" or "read-back-unreadable")
+        {
+            Assert.Equal(LeveeErrors.SignInUnavailable, ended);
+        }
+        else
+        {
+            Assert.EndsWith("CanceledException", ended, StringComparison.Ordinal);
+        }
         Assert.False(RevokedAny("person-refresh"));
     }
 
-    private TaskCompletionSource _handled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    /// <summary>What the sign-in's endpoint answered, or the exception it ended with: set as it ends, however the client stopped waiting.</summary>
+    private readonly TaskCompletionSource<string> _handled = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private Task<WebApplication> FirstPartyWebAsync(Action<IServiceCollection>? services = null) => WebAsync(
         services: services,
@@ -204,18 +233,43 @@ public sealed partial class SignInTests
                 await http.SendSignInCodeAsync("person@example.test", ct) is { IsSuccess: false } failed ? LeveeResults.Failure(failed.Error!) : Results.Ok());
             web.MapPost("/start/check", async (HttpContext http, CancellationToken ct) =>
                 await http.VerifySignInCodeAsync("123456", ct: ct) is { IsSuccess: false } failed ? LeveeResults.Failure(failed.Error!) : Results.Ok());
-            web.MapPost("/start/code", async (HttpContext http, CancellationToken ct) =>
-            {
-                try
-                {
-                    return await http.SignInWithCodeAsync("123456", ct: ct) is { IsSuccess: false } failed ? LeveeResults.Failure(failed.Error!) : Results.Ok();
-                }
-                finally
-                {
-                    _handled.TrySetResult();
-                }
-            });
+            web.MapPost("/start/code", (HttpContext http, CancellationToken ct) => SignInHandledAsync(http, ct));
+            // An app's endpoint passing no token of its own: the request's end is the helper's to answer.
+            web.MapPost("/start/code-untokened", (Delegate)((HttpContext http) => SignInHandledAsync(http, CancellationToken.None)));
         });
+
+    /// <summary>The browser made a guest, then sent a code as that guest: its cookies, and the guest's antiforgery token its page holds.</summary>
+    private async Task<(Jar Jar, string GuestToken)> GuestCodeSentAsync()
+    {
+        var jar = new Jar();
+        jar.Put(Browser);
+        string guestToken;
+        using (var started = await SendAsync("/start", Browser, htmx: true, method: HttpMethod.Post))
+        {
+            jar.Apply(started);
+            guestToken = System.Text.Json.JsonDocument.Parse(Assert.Single(started.Headers.GetValues("HX-Trigger"))).RootElement
+                .GetProperty("levee:antiforgery").GetProperty("token").GetString()!;
+        }
+        using var sent = await PostCancellableAsync("/start/send", jar.Header, Ct, guestToken);
+        Assert.Equal(HttpStatusCode.OK, sent.StatusCode);
+        jar.Apply(sent);
+        return (jar, guestToken);
+    }
+
+    private async Task<IResult> SignInHandledAsync(HttpContext http, CancellationToken ct)
+    {
+        try
+        {
+            var signedIn = await http.SignInWithCodeAsync("123456", ct: ct);
+            _handled.TrySetResult(signedIn.IsSuccess ? "signed-in" : signedIn.Error!.Code);
+            return signedIn.IsSuccess ? Results.Ok() : LeveeResults.Failure(signedIn.Error!);
+        }
+        catch (Exception e)
+        {
+            _handled.TrySetResult(e.GetType().Name);
+            throw;
+        }
+    }
 
     /// <summary>The provider's first-party steps: the code sent, then verified, the person signed in by its verification, and a revocation.</summary>
     private Func<string, Task<HttpResponseMessage>> FirstPartySteps(Action granted) => form =>
