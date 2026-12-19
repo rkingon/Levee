@@ -70,6 +70,33 @@ public sealed class DocsCommandTests
     }
 
     /// <summary>
+    /// Only the later decision's file names what it supersedes, so the earlier one, read or listed, is told of it here: whole,
+    /// or partly where its own lead says what still holds.
+    /// </summary>
+    [Theory]
+    [InlineData("a-vendors-held-connection", "Held, 0.8.0; superseded by `decisions/a-vendors-socket-held-for-a-term.md`",
+        "held; superseded by `decisions/a-vendors-socket-held-for-a-term.md`")]
+    [InlineData("oauth-refresh-is-two-sends", "Held, 0.0.1-alpha.6.1; partly superseded by `decisions/provider-client-credentials.md`",
+        "held; partly superseded by `decisions/provider-client-credentials.md`")]
+    public void A_superseded_decision_says_what_superseded_it_read_and_in_both_listings(string file, string meta, string listed)
+    {
+        var decision = Assert.Single(Docs.Decisions, d => d.File == file);
+        var row = $"\n- `decisions/{file}.md`: {decision.Title} ({listed})\n";
+
+        Assert.Contains($"\n\n_{meta}._\n\n", Docs.Read($"decisions/{file}.md"), StringComparison.Ordinal);
+        Assert.Contains(row, Docs.Read("decisions"), StringComparison.Ordinal);
+        Assert.Contains(row, Docs.Read("decisions/why-not"), StringComparison.Ordinal);
+        Assert.Contains(row, Docs.Read("decisions#held-the-consumer-changes"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_decision_that_moved_out_of_the_decisions_says_where_by_its_file()
+    {
+        Assert.Contains("moved outside the docs, to https://github.com/rkingon/Levee/blob/main/RELEASING.md#the-account-outside-any-release",
+            Assert.Throws<CliException>(() => Docs.Read("decisions/levee-package-prefix-reservation.md")).Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// A link a release published to what has since moved opens where the site sends it (docs/sidebar.json's <c>moved</c>):
     /// every fragment it maps within the docs, and a page that's gone.
     /// </summary>
@@ -141,7 +168,7 @@ public sealed class DocsCommandTests
         var listed = Docs.Read("decisions/why-not").Split('\n').Where(l => l.StartsWith("- ", StringComparison.Ordinal)).ToList();
 
         Assert.Equal(Docs.Decisions.Count(d => d.Status is "held" or "declined"), listed.Count);
-        Assert.All(listed, l => Assert.True(l.EndsWith("(held)", StringComparison.Ordinal) || l.EndsWith("(declined)", StringComparison.Ordinal), l));
+        Assert.All(listed, l => Assert.Matches(@"\((held|declined)(; (partly )?superseded by `decisions/[a-z0-9-]+\.md`)?\)$", l));
     }
 
     [Fact]
@@ -151,7 +178,7 @@ public sealed class DocsCommandTests
         var list = Docs.Read("decisions");
 
         Assert.Equal(files, Docs.Decisions.Select(d => d.File));
-        Assert.All(Docs.Decisions, d => Assert.Contains($"\n- `decisions/{d.File}.md`: {d.Title} ({d.Status})\n", list, StringComparison.Ordinal));
+        Assert.All(Docs.Decisions, d => Assert.Contains($"\n- `decisions/{d.File}.md`: {d.Title} ({d.Status}{d.Superseded})\n", list, StringComparison.Ordinal));
         var sibling = System.Text.RegularExpressions.Regex.Match(Docs.Read("decisions/per-call-credentials.md"), @"\]\((decisions/a-vendor-key-in-the-urls-path\.md)\)");
         Assert.True(sibling.Success);
         Assert.StartsWith("# ", Docs.Read(sibling.Groups[1].Value), StringComparison.Ordinal);

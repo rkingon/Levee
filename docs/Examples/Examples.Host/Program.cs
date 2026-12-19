@@ -68,8 +68,11 @@ if (builder.Configuration["DataProtection:Keys"] is { Length: > 0 } keys)
 // begin-snippet: mcp-http-server
 // MCP over HTTP: each call as its request's own caller, made from its token as /ops makes it (a member's consented app's
 // delegate among them), through the pipeline.
-builder.Services.AddMcpServer().WithHttpTransport()
+var mcp = builder.Services.AddMcpServer().WithHttpTransport()
     .WithLeveeOperations(request => ValueTask.FromResult(request.User is { } user ? LeveeSignIn.Principal(user) : null));
+// end-snippet
+// begin-snippet: public-mcp-tools-host
+mcp.WithNotesTools(user => user is not null ? LeveeSignIn.Principal(user) : null); // the product's named tools, beside Levee's
 // end-snippet
 
 // begin-snippet: host

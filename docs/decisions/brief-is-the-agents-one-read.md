@@ -7,6 +7,10 @@ supersedes: docs-for-agents-llms-txt
 
 # The brief is an agent's one read; the docs are its sections (`dotnet levee docs`), not `llms-full.txt`
 
+Partly superseded by [The brief grows without a ceiling](the-brief-grows-without-a-ceiling.md): since 0.15.0 the brief
+prints an index and each need's entry by `--need`; what remains is the brief as an agent's one read, and the pinned docs
+as its sections.
+
 `dotnet levee brief` carries what every need sits in, inlined from the pages that say it (the shape of an app, an
 operation's path through the pipeline, every kind of failure, Levee's error codes), and each need's entry names the
 section to read before writing it as `dotnet levee docs <page>#<heading>`. The tool ships every page an app reads as

@@ -401,6 +401,10 @@ read wrongly; each is development's alone, and no Host deployed as it always is 
   compose, or the `DOTNET_ENVIRONMENT` and `ASPNETCORE_ENVIRONMENT` it's handed differ (an empty one too), pass
   `--client`.
 - **A model saved by a 0.16 prerelease:** regenerate it; `v: 1` now carries `inventories`.
+- **A Composition change needs a restart:** hot reload applies a change to a registration in a Composition file (a
+  polled child's `where`) and says so, but a Host reads its sources' options once, as it starts, so it keeps the old one
+  until it restarts: stop `dotnet levee dev` and run it again
+  ([the decision](decisions/a-registration-changed-under-hot-reload.md)).
 
 ## What holds it
 

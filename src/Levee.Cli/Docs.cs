@@ -28,7 +28,8 @@ internal static partial class Docs
     public static IReadOnlyList<Page> Pages { get; } = Load();
 
     /// <param name="File">Its file's name without <c>.md</c>, as a page's link names it.</param>
-    public sealed record Decision(string File, string Title, string Status, string Markdown);
+    /// <param name="Superseded">What a later decision's <c>supersedes:</c> makes of it, as its listing says it; empty for none.</param>
+    public sealed record Decision(string File, string Title, string Status, string Markdown, string Superseded = "");
 
     /// <summary>Every decision, as <c>docs/decisions/</c> has it: a page's link to one opens it here as on the site.</summary>
     public static IReadOnlyList<Decision> Decisions { get; } = LoadDecisions();
@@ -195,7 +196,7 @@ internal static partial class Docs
         }
         var listed = Decisions.Where(d => status is not null ? d.Status == status : !whyNot || d.Status is "held" or "declined");
         return Files.Lf($"# Decisions\n\nEach is read with `dotnet levee docs decisions/<file>.md`.\n\n"
-            + string.Concat(listed.Select(d => $"- `decisions/{d.File}.md`: {d.Title} ({d.Status})\n")));
+            + string.Concat(listed.Select(d => $"- `decisions/{d.File}.md`: {d.Title} ({d.Status}{d.Superseded})\n")));
     }
 
     /// <summary>The order the site's decisions page lists the statuses in, each a heading of its own.</summary>
@@ -244,6 +245,11 @@ internal static partial class Docs
     /// </summary>
     private static string? Moved(string slug, string? heading)
     {
+        // A decision's file is no page of the site's, so one that's gone is mapped on the decisions page by its file's name.
+        if (heading is null && slug.StartsWith("decisions/", StringComparison.Ordinal))
+        {
+            (slug, heading) = ("decisions", slug["decisions/".Length..]);
+        }
         using var sidebar = JsonDocument.Parse(Resource(typeof(Docs).Assembly, "Levee.Cli.sidebar.json"));
         if (!sidebar.RootElement.GetProperty("moved").TryGetProperty(slug, out var moved))
         {
@@ -308,7 +314,7 @@ internal static partial class Docs
     {
         const string Prefix = "Levee.Cli.decisions/";
         var assembly = typeof(Docs).Assembly;
-        return [.. assembly.GetManifestResourceNames()
+        var read = assembly.GetManifestResourceNames()
             .Where(n => n.StartsWith(Prefix, StringComparison.Ordinal))
             .Order(StringComparer.Ordinal)
             .Select(name =>
@@ -320,14 +326,25 @@ internal static partial class Docs
                     throw new InvalidOperationException($"docs/decisions/{file}.md isn't front matter, a \"# \" title, then its answer.");
                 }
                 var fields = match.Groups[1].Value.Split('\n').Select(l => l.Split(": ", 2)).Where(f => f.Length == 2).ToDictionary(f => f[0], f => f[1]);
-                var (status, release) = (fields.GetValueOrDefault("status", "open"), fields.GetValueOrDefault("release", "next"));
-                // A decision links its siblings by file alone; read here, each names where it is, as a page's link does.
-                var body = Sibling().Replace(match.Groups[3].Value.TrimEnd(), "](decisions/$1)");
-                var when = release == "next" ? "the next release" : release;
-                var supersedes = fields.TryGetValue("supersedes", out var earlier) ? $"; supersedes `decisions/{earlier}.md`" : "";
-                return new Decision(file, match.Groups[2].Value, status,
-                    $"# {match.Groups[2].Value}\n\n_{Capitalized(status)}, {when}{supersedes}._\n\n{body}\n");
-            })];
+                return (File: file, Title: match.Groups[2].Value, Fields: fields, Body: match.Groups[3].Value.TrimEnd());
+            })
+            .ToList();
+        // Only the later file names the link, so the earlier one is told of it here: read alone, it would answer as if it still held.
+        var supersededBy = read.Where(d => d.Fields.ContainsKey("supersedes")).ToLookup(d => d.Fields["supersedes"], d => d.File);
+        return [.. read.Select(d =>
+        {
+            var (status, release) = (d.Fields.GetValueOrDefault("status", "open"), d.Fields.GetValueOrDefault("release", "next"));
+            // A decision links its siblings by file alone; read here, each names where it is, as a page's link does.
+            var body = Sibling().Replace(d.Body, "](decisions/$1)");
+            var when = release == "next" ? "the next release" : release;
+            var supersedes = d.Fields.TryGetValue("supersedes", out var earlier) ? $"; supersedes `decisions/{earlier}.md`" : "";
+            var superseded = supersededBy[d.File].Any()
+                ? $"; {(d.Body.StartsWith("Partly superseded by ", StringComparison.Ordinal) ? "partly " : "")}superseded by "
+                    + string.Join(", ", supersededBy[d.File].Select(later => $"`decisions/{later}.md`"))
+                : "";
+            return new Decision(d.File, d.Title, status,
+                $"# {d.Title}\n\n_{Capitalized(status)}, {when}{supersedes}{superseded}._\n\n{body}\n", superseded);
+        })];
 
         static string Capitalized(string status) => string.Concat(status[..1].ToUpperInvariant(), status[1..]);
     }

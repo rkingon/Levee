@@ -6,6 +6,11 @@ from: the maintainer
 
 # Positioning
 
+Partly superseded by [Positioning: say which decisions are Levee's and which are the
+app's](positioning-the-architecture-decided.md): the README and the site no longer open with the tagline alone; what
+remains is the one `LeveeTagline` every package's description leads with, whose words [the front page's
+decision](the-docs-front-page-says-who-it-is-for.md) changed in 0.15.0.
+
 "The .NET framework that keeps your AI in check": wrong code fails the build with the fix in the error, and what the
 build can't see, Postgres refuses. Every package's description leads with it from one property (`LeveeTagline` in
 `Directory.Build.props`), so they can't drift. Through alpha.4 the README and the site opened with it alone; alpha.5's
