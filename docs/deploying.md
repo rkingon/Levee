@@ -146,7 +146,16 @@ To sign people in from the app's own pages ([first-party sign-in](sign-in.md#fir
 4. **The app's decision**, where it decides by how a person signed in, reads `SignInAttempt.FirstParty`, asked at the
    sign-in and at every refresh.
 
-What changes at run time for every web, first-party or not:
+A challenge whose code's tries are spent answers `sign_in.code_expired`: the page sends a new code, never a wait
+([the codes](reference/errors.md)). A database a pre-release build of 0.19 migrated (one from `main` before 0.19.0) has
+an earlier `SignInChallenges`, with no `registration` column: a development or trial database is made again; one 0.18.2
+migrated never ran it.
+
+What changes at run time for every Host and web, first-party or not:
+
+- **`connect/guest/end` answers on every Host:** 0.18.2 answered it 404, unread, wherever guests weren't declared; 0.19.0
+  authenticates a web there on every Host, since it ends a first-party session too, and a session made before the Host
+  stopped declaring guests or codes still ends. A proxy or WAF rule that expected 404 there lets it through to the Host.
 
 - **A guest start that reserves its guest's credential answers `307`, not `503`:** from a browser holding a session that
   isn't live (its person signed out, say), `SignInAsGuestAsync`'s `guest.unavailable` answered through
