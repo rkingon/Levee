@@ -24,6 +24,8 @@ bump: minor
   tokens issued. Every step is authenticated against the client's registration as it is now, a challenge held to the
   registration that began it; a third party's client never reaches one ([First-party sign-in](docs/sign-in.md#first-party-sign-in-server-to-server),
   [the decision](docs/decisions/a-first-party-web-signs-a-person-in-server-to-server.md)).
+- **`connect/challenge` takes a web's credentials by HTTP Basic too,** as the token endpoint does, or in the body: one way.
+  Its 401 names Basic (`WWW-Authenticate`), so a client that waits to be asked sends them then.
 - **`IFirstPartyAttestation`:** a native first-party app's every step attested against the digest of that very request
   (`FirstPartyAttempt.Request`), its instance bound to the challenge; a public client is refused while none is registered.
 - **`SignInAttempt.FirstParty`:** the app's decision told a sign-in was a first-party client's own, at the sign-in and at
@@ -34,6 +36,10 @@ bump: minor
   the session.
 
 ## Levee.Web
+- **A web reads the provider's discovery again when an endpoint of Levee.Identity's is missing,** at most every 30 seconds
+  (`OpenIdConnectOptions.RefreshInterval`, which `AddLeveeSignIn` now sets, also the wait before an unknown signing key
+  asks again): a web started beside a 0.18 Host signs people in from its own pages a moment after the Host is on 0.19,
+  with no restart.
 - **`SendSignInCodeAsync(address)`, `VerifySignInCodeAsync(code)`, `SignInWithProofAsync(proof)`, and
   `SignInWithCodeAsync(code)` for the last two:** a person signed in from the web's own pages, each step a `Result`,
   never an exception; the browser's guest merged and the web's session written in the same request, a flow redeemed only in

@@ -36,7 +36,18 @@ internal sealed partial class FirstPartyClients([FromKeyedServices(IdentitySchem
     /// <summary>What refused a step: answered as the challenge endpoint's JSON, or as the token endpoint's error.</summary>
     public sealed record Refusal(int Status, string Error, string Description)
     {
-        public IResult Answered() => Answer(Status, Error, Description);
+        /// <summary>
+        /// The refusal as the challenge endpoint answers it: a 401 names Basic as the scheme it takes (RFC 9110 §15.5.2), so a
+        /// client that waits to be asked sends its credentials then.
+        /// </summary>
+        public IResult Answered(HttpContext http)
+        {
+            if (Status == StatusCodes.Status401Unauthorized)
+            {
+                http.Response.Headers.WWWAuthenticate = "Basic realm=\"Levee\"";
+            }
+            return Answer(Status, Error, Description);
+        }
     }
 
     /// <summary>

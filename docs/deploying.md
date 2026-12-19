@@ -137,7 +137,9 @@ To sign people in from the app's own pages ([first-party sign-in](sign-in.md#fir
 1. **The Host and every replica of the web, on 0.19.0.** The web's helpers ask the provider's `levee_challenge_endpoint`,
    which a 0.18.2 Host's discovery doesn't name: against one, a send or a check answers `sign_in.unavailable`; mid-roll, a
    step a 0.18.2 replica answers (404 at the challenge endpoint, `unsupported_grant_type` at the grant) is
-   `sign_in.refused`.
+   `sign_in.refused`. A web that read discovery while its Host was still 0.18.2 reads it again as it finds the endpoint
+   missing, at most every 30 seconds (`RefreshInterval`), in the background: the request that finds it missing may still
+   answer `sign_in.unavailable`, and one a moment later, once discovery is read, signs people in, with no restart.
 2. **The Tool registers the web first-party:** `WebClientAsync(..., guests, firstParty: true, ct)` (a native app,
    `NativeClientAsync(..., firstParty: true, ct)`), and a code method the address needs is declared (`EmailCodes`,
    `SmsCodes`). Registering first-party is the app's own clients alone: never a third party's.
@@ -146,7 +148,8 @@ To sign people in from the app's own pages ([first-party sign-in](sign-in.md#fir
 4. **The app's decision**, where it decides by how a person signed in, reads `SignInAttempt.FirstParty`, asked at the
    sign-in and at every refresh.
 
-A challenge whose code's tries are spent answers `sign_in.code_expired`: the page sends a new code, never a wait
+`connect/challenge` takes the web's credentials by HTTP Basic, as the token endpoint does, or in the body, one way; its 401
+names Basic (`WWW-Authenticate`), so a client that waits to be asked sends them then. A challenge whose code's tries are spent answers `sign_in.code_expired`: the page sends a new code, never a wait
 ([the codes](reference/errors.md)). A database a pre-release build of 0.19 migrated (one from `main` before 0.19.0) has
 an earlier `SignInChallenges`, with no `registration` column: a development or trial database is made again; one 0.18.2
 migrated never ran it.
@@ -155,8 +158,11 @@ What changes at run time for every Host and web, first-party or not:
 
 - **`connect/guest/end` answers on every Host:** 0.18.2 answered it 404, unread, wherever guests weren't declared; 0.19.0
   authenticates a web there on every Host, since it ends a first-party session too, and a session made before the Host
-  stopped declaring guests or codes still ends. A proxy or WAF rule that expected 404 there lets it through to the Host.
-
+  stopped declaring guests or codes still ends (a web over its own session store asks it as it signs out). A proxy or WAF
+  rule that expected 404 there lets it through to the Host.
+- **A web reads the provider's discovery again sooner:** `AddLeveeSignIn` sets `OpenIdConnectOptions.RefreshInterval` to
+  30 seconds, the wait before an endpoint found missing or a signing key not known asks for discovery again (the handler's
+  default is 5 minutes).
 - **A guest start that reserves its guest's credential answers `307`, not `503`:** from a browser holding a session that
   isn't live (its person signed out, say), `SignInAsGuestAsync`'s `guest.unavailable` answered through
   `LeveeResults.Failure` or a fragment's failure is a `307` to the same address, `levee_reserved=1` added to its query,

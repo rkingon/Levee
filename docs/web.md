@@ -1925,7 +1925,9 @@ plain form's post, the status alone, its body the app's status page's.
 
 - **A sign-in mid-page** hands the page a token for its new caller: `HttpContext.RotateAntiforgery(user)` in the
   endpoint that signed in, so the next request isn't refused. The runtime puts it in htmx's header and in the field of
-  every form on the page that posts to this web (never another's), so a plain form posted next carries it too.
+  every form on the page whose every submission is a POST to this origin beneath the web's path base (never another
+  origin's, a path outside the base, nor a GET's, which would put it in a URL), so a plain form posted next carries it too.
+  At the base `/`, that's every path of the origin: a web sharing its origin with another app mounts beneath a base.
 - **A post from elsewhere** (a payment provider's return) is an endpoint that says so, `DisableAntiforgery()`.
 - **Each web's cookie is its own,** `.Levee.Antiforgery.<ApplicationName>` (`IHostEnvironment.ApplicationName`), so two
   webs on localhost, whose key rings differ, never read each other's token. A web that names the cookie itself

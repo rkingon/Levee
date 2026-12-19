@@ -1306,7 +1306,15 @@ internal sealed partial class Provider
     {
         try
         {
-            if (Endpoint(await options.ConfigurationManager!.GetConfigurationAsync(ct), endpoint) is not { } uri)
+            var configuration = await options.ConfigurationManager!.GetConfigurationAsync(ct);
+            if (endpoint(configuration) is null)
+            {
+                // A provider that named none when this web read its discovery may have rolled forward since (a web started
+                // beside an older Host): read again, no oftener than the handler's RefreshInterval allows.
+                options.ConfigurationManager.RequestRefresh();
+                configuration = await options.ConfigurationManager.GetConfigurationAsync(ct);
+            }
+            if (Endpoint(configuration, endpoint) is not { } uri)
             {
                 return new(0, null, null);
             }

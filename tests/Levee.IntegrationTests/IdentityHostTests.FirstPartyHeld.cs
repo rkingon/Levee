@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using Levee.EntityFrameworkCore;
 using Levee.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
@@ -216,6 +217,113 @@ public sealed partial class IdentityHostTests
         var (typed, _) = await FirstVerifyAsync(api, challenge.GetProperty("auth_session").GetString()!, $"{code[..3]} - {code[3..]}");
 
         Assert.Equal(HttpStatusCode.OK, typed);
+    }
+
+    [Fact]
+    public async Task A_wrong_guess_whose_account_cant_be_counted_spends_none_of_its_challenges_tries()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, Codes);
+        using var api = Client(app);
+        var address = Address();
+        await CodeSignInAsync(Client(app), address);
+        var (_, challenge) = await FirstSendAsync(api, address);
+        var session = challenge.GetProperty("auth_session").GetString()!;
+        var wrong = Outbox.Last(address) == "000000" ? "111111" : "000000";
+
+        // The account's count can't be written: the guess and its try land together, or neither does.
+        await PostgresFixture.ExecuteOnAsync(db.Owner, "revoke update on identity.\"AspNetUsers\" from identity");
+        HttpStatusCode? failed;
+        try
+        {
+            failed = (await FirstVerifyAsync(api, session, wrong)).Status;
+        }
+        catch (Npgsql.PostgresException e) when (e.SqlState == "42501" && e.MessageText.Contains("AspNetUsers", StringComparison.Ordinal))
+        {
+            // The test server hands the Host's failure to its caller.
+            failed = null;
+        }
+        await PostgresFixture.ExecuteOnAsync(db.Owner, "grant update on identity.\"AspNetUsers\" to identity");
+        var tries = new List<string>();
+        for (var i = 0; i < 5; i++)
+        {
+            tries.Add(Error((await FirstVerifyAsync(api, session, wrong)).Body));
+        }
+
+        Assert.NotEqual(HttpStatusCode.BadRequest, failed);
+        Assert.All(tries, t => Assert.Equal("invalid_code", t));
+        // The five that landed each counted: the account's lockout reached.
+        Assert.NotNull((await FirstPartyHolderAsync(app, address))!.LockoutEnd);
+    }
+
+    [Fact]
+    public async Task Wrong_guesses_at_once_on_the_smallest_pool_each_answer_and_count()
+    {
+        var db = await DatabaseAsync();
+        // Two connections, the least sign-in starts with, and a short wait for one: a try that took a second while holding the
+        // challenge's lock would wait on the other's, and time out.
+        await using var app = await HostAsync(db, Codes, services: s => s.AddKeyedSingleton(IdentitySchema.Login, (sp, _) => LeveeDataSource.Create(
+            sp.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>(), sp.GetRequiredService<Microsoft.Extensions.Hosting.IHostEnvironment>(),
+            IdentitySchema.Login, o => o.Builder = b => (b.ConnectionStringBuilder.MaxPoolSize, b.ConnectionStringBuilder.Timeout) = (2, 3))));
+        using var api = Client(app);
+        var address = Address();
+        await CodeSignInAsync(Client(app), address);
+        var session = (await FirstSendAsync(api, address)).Body.GetProperty("auth_session").GetString()!;
+        var wrong = Outbox.Last(address) == "000000" ? "111111" : "000000";
+
+        // The challenge's row held here until both tries wait on it, each holding one of the pool's two connections: the one
+        // that gets it next has none to borrow.
+        await using var owner = new NpgsqlConnection(db.Owner);
+        await owner.OpenAsync(Ct);
+        var answers = new List<Task<(HttpStatusCode Status, System.Text.Json.JsonElement Body)>>();
+        await using (var held = await owner.BeginTransactionAsync(Ct))
+        {
+            await using (var lockRow = new NpgsqlCommand("select 1 from identity.levee_sign_in_challenges for update", owner, held))
+            {
+                await lockRow.ExecuteNonQueryAsync(Ct);
+            }
+            answers.AddRange(Enumerable.Range(0, 2).Select(_ => FirstVerifyAsync(Client(app), session, wrong)));
+            for (var waiting = 0L; waiting < 2;)
+            {
+                await Task.Delay(50, Ct);
+                await using var count = new NpgsqlCommand("select count(*) from pg_stat_activity where datname = current_database() and usename = 'identity' and wait_event_type = 'Lock'", owner);
+                waiting = (long)(await count.ExecuteScalarAsync(Ct))!;
+            }
+            await held.CommitAsync(Ct);
+        }
+        var answered = await Task.WhenAll(answers);
+
+        Assert.All(answered, a => Assert.Equal((HttpStatusCode.BadRequest, "invalid_code"), (a.Status, Error(a.Body))));
+        Assert.Equal(2, (await FirstPartyHolderAsync(app, address))!.AccessFailedCount);
+    }
+
+    [Fact]
+    public async Task A_web_names_its_credentials_by_http_basic_as_at_the_token_endpoint_or_in_the_body_never_both()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, Codes);
+        using var api = Client(app);
+        var address = Address();
+        async Task<(HttpStatusCode Status, System.Text.Json.JsonElement Body)> BasicAsync(params (string Key, string Value)[] fields)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "connect/challenge")
+            {
+                Content = new FormUrlEncodedContent(fields.Select(f => KeyValuePair.Create(f.Key, f.Value))),
+                Headers = { Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Basic", Convert.ToBase64String("first:first-secret"u8.ToArray())) },
+            };
+            using var response = await api.SendAsync(request, Ct);
+            return (response.StatusCode, await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(Ct));
+        }
+
+        // A client that waits to be asked: the endpoint's 401 names Basic, and the same request with it goes through.
+        using var unasked = await api.PostAsync("connect/challenge", new FormUrlEncodedContent(new Dictionary<string, string> { ["login_hint"] = address }), Ct);
+        var (sent, challenge) = await BasicAsync(("login_hint", address), ("levee_address", "203.0.113.40"));
+        var (verified, _) = await BasicAsync(("auth_session", challenge.GetProperty("auth_session").GetString()!), ("code", Outbox.Last(address)));
+        var (twice, twiceBody) = await BasicAsync(("client_secret", "first-secret"), ("login_hint", Address()));
+
+        Assert.Equal((HttpStatusCode.Unauthorized, "Basic"), (unasked.StatusCode, unasked.Headers.WwwAuthenticate.Single().Scheme));
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK), (sent, verified));
+        Assert.Equal((HttpStatusCode.BadRequest, "invalid_request"), (twice, Error(twiceBody)));
     }
 
     [Fact]

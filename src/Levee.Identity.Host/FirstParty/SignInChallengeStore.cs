@@ -23,7 +23,7 @@ internal enum Verified
 {
     Yes,
 
-    /// <summary>Not the code. <see cref="Verification.Counted"/> where it was a wrong guess at a live code, which counts towards lockout.</summary>
+    /// <summary>Not the code.</summary>
     Wrong,
 
     /// <summary>The challenge's tries are spent.</summary>
@@ -36,7 +36,7 @@ internal enum Verified
     Unknown,
 }
 
-internal readonly record struct Verification(Verified Outcome, bool Counted = false, DateTimeOffset At = default, DateTimeOffset Until = default);
+internal readonly record struct Verification(Verified Outcome, DateTimeOffset At = default, DateTimeOffset Until = default);
 
 /// <summary>A verification redeemed: the address it proved, and when.</summary>
 internal sealed record RedeemedVerification(CodeChannel Channel, string Address, DateTimeOffset VerifiedAt);
@@ -135,10 +135,12 @@ internal sealed class SignInChallengeStore([FromKeyedServices(IdentitySchema.Log
     /// <summary>
     /// A try at <paramref name="challenge"/>'s code: the code spent and the challenge verified in one transaction, or neither. What
     /// the client is told is the challenge's own count, so a challenge whose code the caps held back, or a newer send superseded,
-    /// answers as one whose code is live; only a wrong guess at a live code is <see cref="Verification.Counted"/>. A
-    /// <paramref name="code"/> of null, one no code could be, is a wrong try compared with nothing.
+    /// answers as one whose code is live. A wrong guess at a live code counts against the account <paramref name="guessedAt"/>
+    /// finds then, in the transaction that counts the challenge's try, so the two land together or neither does. A
+    /// <paramref name="code"/> of null, one no code could be, is a wrong try compared with nothing, counted against no account.
     /// </summary>
-    public async Task<Verification> VerifyAsync(SignInChallenge challenge, string? code, CancellationToken ct)
+    public async Task<Verification> VerifyAsync(SignInChallenge challenge, string? code,
+        Func<NpgsqlConnection, NpgsqlTransaction, CancellationToken, Task<FailedGuess?>> guessedAt, CancellationToken ct)
     {
         var now = time.GetUtcNow();
         await using var connection = await identity.OpenConnectionAsync(ct);
@@ -187,8 +189,12 @@ internal sealed class SignInChallengeStore([FromKeyedServices(IdentitySchema.Log
             count.Parameters.Add(new() { Value = challenge.Id });
             await count.ExecuteNonQueryAsync(ct);
         }
+        if (redeemed == Redeemed.Wrong && await guessedAt(connection, transaction, ct) is { } guess)
+        {
+            await guess.CountAsync(connection, transaction, now, ct);
+        }
         await transaction.CommitAsync(ct);
-        return new(Verified.Wrong, Counted: redeemed == Redeemed.Wrong);
+        return new(Verified.Wrong);
     }
 
     /// <summary>
