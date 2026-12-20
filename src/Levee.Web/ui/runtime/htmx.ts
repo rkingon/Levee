@@ -215,7 +215,8 @@ function signInAgain(source: EventSource, path: string): void {
   source.close();
   // On the sign-in page already (the app's own, at the address Levee sent it to): going there again would lose where it goes back to.
   if (to.pathname === location.pathname) return;
-  to.searchParams.set('returnUrl', location.pathname + location.search);
+  // A path that reads as another host's (`//host/…`) goes back nowhere: the sign-in falls back to the web's root.
+  if (!location.pathname.startsWith('//')) to.searchParams.set('returnUrl', location.pathname + location.search);
   location.assign(to.href);
 }
 
