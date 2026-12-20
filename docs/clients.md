@@ -766,9 +766,9 @@ metadata, and is the only one a token is issued for. All of it is [Sign-in](sign
 
 <!-- snippet: mcp-remote-server -->
 ```csharp
-// A server beside the agent, with no dispatcher of its own: each call and each listing goes to the platform's /ops
-// (operations: where the platform maps it, its path base included) on the client the agent's key was set on, and a
-// failure comes back as the platform's own error, internal and its trace too.
+// A server beside the agent, with no dispatcher of its own: each call and each listing goes to the platform's /ops on
+// the client the agent's key was set on, and a failure comes back as the platform's own error, internal and its trace
+// too. operations is absolute, where the platform maps /ops, its path base included (https://platform.example/api/ops).
 public static IMcpServerBuilder WithPlatformTools(this IMcpServerBuilder mcp, HttpClient platform, Uri operations) =>
     mcp.WithLeveeOperations(o =>
     {

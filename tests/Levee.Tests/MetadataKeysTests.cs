@@ -19,14 +19,30 @@ public sealed class MetadataKeysTests
             Written(new TurnAttribute(Reach.Outside) { Pinned = true }, new LabelAttribute("once"), new KindAttribute("suffixed")));
     }
 
+    private static Attribute Emitted(string assembly, string type)
+    {
+        var module = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName(assembly), AssemblyBuilderAccess.Run).DefineDynamicModule(assembly);
+        var built = module.DefineType(type, TypeAttributes.Public | TypeAttributes.Sealed, typeof(Attribute));
+        built.DefineDefaultConstructor(MethodAttributes.Public);
+        return (Attribute)Activator.CreateInstance(built.CreateType())!;
+    }
+
+    [Fact]
+    public void Two_assemblies_types_of_one_full_name_are_each_keyed_by_its_assembly()
+    {
+        var one = Emitted("One", "Acme.LabelAttribute");
+        var two = Emitted("Two", "Acme.LabelAttribute");
+
+        var written = LeveeEndpointRouteBuilderExtensions.Metadata([new LabelAttribute("ours"), one, two], LeveeJson.Options);
+
+        Assert.Equal(["Levee.Tests.LabelAttribute", one.GetType().AssemblyQualifiedName!, two.GetType().AssemblyQualifiedName!], written.Keys);
+    }
+
     [Fact]
     public void A_name_another_language_allows_takes_no_key_a_repeat_has()
     {
         // Label#1Attribute: no C# name, but a CLR one (F#'s ``Label#1Attribute``).
-        var module = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("Elsewhere"), AssemblyBuilderAccess.Run).DefineDynamicModule("Elsewhere");
-        var type = module.DefineType("Label#1Attribute", TypeAttributes.Public | TypeAttributes.Sealed, typeof(Attribute));
-        type.DefineDefaultConstructor(MethodAttributes.Public);
-        var odd = (Attribute)Activator.CreateInstance(type.CreateType())!;
+        var odd = Emitted("Elsewhere", "Label#1Attribute");
 
         var written = LeveeEndpointRouteBuilderExtensions.Metadata([new LabelAttribute("first"), new LabelAttribute("second"), odd], LeveeJson.Options);
 

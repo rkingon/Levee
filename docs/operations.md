@@ -264,7 +264,7 @@ An attribute of the app's marked `[OperationMetadata]`, put on an operation, is 
 back as `descriptor.Get<T>()` wherever a descriptor is (the access policy's `AccessRequest.Operation`, `ListsAsync`'s
 operation, an outcome's), and shown by `GET /ops` beside the operation's input and result schemas, under `metadata`: each
 attribute an object of its properties, keyed by its name without `Attribute` (`Feature`), or by its full name where
-another on the operation shares that name; one put on more than once (`AllowMultiple`) is `Feature#1`, `Feature#2`, in
+another on the operation shares that name (its assembly-qualified name where two assemblies' types share that); one put on more than once (`AllowMultiple`) is `Feature#1`, `Feature#2`, in
 the order it's declared; a key still taken (by a name another .NET language allows) gains `~2`, `~3`.
 
 <!-- snippet: operation-metadata -->

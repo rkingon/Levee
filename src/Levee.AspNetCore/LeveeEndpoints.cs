@@ -589,7 +589,8 @@ public static class LeveeEndpointRouteBuilderExtensions
 
     /// <summary>
     /// Each metadata attribute under a key of its own, every value an object as readers since the first release take it: its
-    /// short name where no other type on the operation shares it, else its full name; a type used more than once is
+    /// short name where no other type on the operation shares it, else its full name (its assembly-qualified one where two
+    /// assemblies' types share that); a type used more than once is
     /// <c>key#1</c>, <c>key#2</c>, in the order it's declared; a key still taken (names another language allows) gains
     /// <c>~2</c>, <c>~3</c>.
     /// </summary>
@@ -597,6 +598,8 @@ public static class LeveeEndpointRouteBuilderExtensions
     {
         var used = metadata.GroupBy(m => m.GetType()).Select(g => (Type: g.Key, Each: g.ToList())).ToList();
         var shared = used.GroupBy(u => Short(u.Type)).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
+        // An attribute's type is always a closed, named one, so it has a full name.
+        var sharedFull = used.GroupBy(u => u.Type.FullName!).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
         bool Kept((Type Type, List<Attribute> Each) u) => u.Each.Count == 1 && !shared.Contains(Short(u.Type));
         // The keys every listing that answered before has: reserved first, so nothing placed after takes one.
         var taken = used.Where(Kept).Select(u => Short(u.Type)).ToHashSet(StringComparer.Ordinal);
@@ -608,8 +611,8 @@ public static class LeveeEndpointRouteBuilderExtensions
                 written.Add(Short(u.Type), Values(u.Each[0], json));
                 continue;
             }
-            // An attribute's type is always a closed, named one, so it has a full name.
-            var name = shared.Contains(Short(u.Type)) ? u.Type.FullName! : Short(u.Type);
+            var name = !shared.Contains(Short(u.Type)) ? Short(u.Type)
+                : sharedFull.Contains(u.Type.FullName!) ? u.Type.AssemblyQualifiedName! : u.Type.FullName!;
             for (var i = 0; i < u.Each.Count; i++)
             {
                 var preferred = u.Each.Count == 1 ? name : $"{name}#{i + 1}";
