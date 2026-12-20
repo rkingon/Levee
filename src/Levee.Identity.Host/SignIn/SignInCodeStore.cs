@@ -215,23 +215,32 @@ internal sealed partial class SignInCodeStore(
 
     /// <summary>
     /// Whether <paramref name="code"/> is the address's latest for the purpose, unexpired, unused and within its tries: true
-    /// spends it. Every try is counted before it's compared, so tries sent at once can't outnumber the limit.
+    /// spends it, and only as <paramref name="proved"/> says (<see cref="RedeemAsync(NpgsqlConnection, NpgsqlTransaction, Guid, CodeChannel, string, CodePurpose, string, CancellationToken, ValueTuple{string, string}?)"/>).
+    /// Every try is counted before it's compared, so tries sent at once can't outnumber the limit, and a wrong one against
+    /// <paramref name="guess"/> with it. Once begun, a try isn't the browser's to stop: one it gave up on is judged and counted all
+    /// the same.
     /// </summary>
-    public async Task<Redeemed> RedeemAsync(Guid challenge, CodeChannel channel, string address, CodePurpose purpose, string code, CancellationToken ct)
+    public async Task<Redeemed> RedeemAsync(Guid challenge, CodeChannel channel, string address, CodePurpose purpose, string code, CancellationToken ct,
+        FailedGuess? guess = null, (string Account, string Stamp)? proved = null)
     {
         await using var connection = await identity.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
-        var redeemed = await RedeemAsync(connection, transaction, challenge, channel, address, purpose, code, ct);
-        await transaction.CommitAsync(ct);
+        var redeemed = await RedeemAsync(connection, transaction, challenge, channel, address, purpose, code, CancellationToken.None, proved);
+        if (redeemed == Redeemed.Wrong && guess is not null)
+        {
+            await guess.CountAsync(connection, transaction, time.GetUtcNow(), CancellationToken.None);
+        }
+        await transaction.CommitAsync(CancellationToken.None);
         return redeemed;
     }
 
     /// <summary>
-    /// As <see cref="RedeemAsync(Guid, CodeChannel, string, CodePurpose, string, CancellationToken)"/>, within
-    /// <paramref name="transaction"/>, so what a spent code proves is written with its spending or not at all.
+    /// As <see cref="RedeemAsync(Guid, CodeChannel, string, CodePurpose, string, CancellationToken, FailedGuess?, ValueTuple{string, string}?)"/>, within
+    /// <paramref name="transaction"/>, so what a spent code proves is written with its spending or not at all. With
+    /// <paramref name="proved"/>, it's spent only while that account still holds that stamp and isn't locked out.
     /// </summary>
     public async Task<Redeemed> RedeemAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid challenge, CodeChannel channel, string address,
-        CodePurpose purpose, string code, CancellationToken ct)
+        CodePurpose purpose, string code, CancellationToken ct, (string Account, string Stamp)? proved = null)
     {
         Guid id;
         byte[] key, hash;
@@ -268,17 +277,7 @@ internal sealed partial class SignInCodeStore(
         {
             return Redeemed.Wrong;
         }
-        // Spent only if it's still the live one: not expired, not superseded by a newer code, since it was tried.
-        await using var spend = new NpgsqlCommand($"""
-            update identity.levee_sign_in_codes c set consumed_at = $3
-            where c.id = $5 and c.address = $1 and c.purpose = $2 and {Live.Replace("c.attempts < $4", "c.attempts <= $4", StringComparison.Ordinal)}
-            """, connection, transaction);
-        spend.Parameters.Add(new() { Value = address });
-        spend.Parameters.Add(new() { Value = Purpose(channel, purpose) });
-        spend.Parameters.Add(new() { Value = time.GetUtcNow() });
-        spend.Parameters.Add(new() { Value = Attempts });
-        spend.Parameters.Add(new() { Value = id });
-        return await spend.ExecuteNonQueryAsync(ct) == 1 ? Redeemed.Yes : Redeemed.NoLiveCode;
+        return await SpendAsync(connection, transaction, id, address, Purpose(channel, purpose), proved, ct);
     }
 
     /// <summary>
@@ -310,19 +309,36 @@ internal sealed partial class SignInCodeStore(
         {
             return Redeemed.Wrong;
         }
-        await using var spend = identity.CreateCommand($"""
+        await using var connection = await identity.OpenConnectionAsync(ct);
+        return await SpendAsync(connection, null, challenge, Account(account), purpose, (account, stamp), ct);
+    }
+
+    /// <summary>
+    /// Spends the code <paramref name="id"/> whose try was counted, only if it's still the live one (not expired, not superseded by
+    /// a newer code, since it was tried) and, with <paramref name="proved"/>, while that account still holds that stamp and isn't
+    /// locked out, all in one statement: of two right tries at once, or a try the account changed under, one completes at most.
+    /// </summary>
+    private async Task<Redeemed> SpendAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, Guid id, string address, string purpose,
+        (string Account, string Stamp)? proved, CancellationToken ct)
+    {
+        await using var spend = new NpgsqlCommand($"""
             update identity.levee_sign_in_codes c set consumed_at = $3
             where c.id = $5 and c.address = $1 and c.purpose = $2 and {Live.Replace("c.attempts < $4", "c.attempts <= $4", StringComparison.Ordinal)}
+            {(proved is null ? "" : """
               and exists (select 1 from identity."AspNetUsers" u where u."Id" = $7 and u."SecurityStamp" = $6
                 and not (u."LockoutEnabled" and u."LockoutEnd" is not null and u."LockoutEnd" >= $3))
-            """);
-        spend.Parameters.Add(new() { Value = Account(account) });
+            """)}
+            """, connection, transaction);
+        spend.Parameters.Add(new() { Value = address });
         spend.Parameters.Add(new() { Value = purpose });
         spend.Parameters.Add(new() { Value = time.GetUtcNow() });
         spend.Parameters.Add(new() { Value = Attempts });
-        spend.Parameters.Add(new() { Value = challenge });
-        spend.Parameters.Add(new() { Value = stamp });
-        spend.Parameters.Add(new() { Value = account });
+        spend.Parameters.Add(new() { Value = id });
+        if (proved is var (account, stamp))
+        {
+            spend.Parameters.Add(new() { Value = stamp });
+            spend.Parameters.Add(new() { Value = account });
+        }
         return await spend.ExecuteNonQueryAsync(ct) == 1 ? Redeemed.Yes : Redeemed.NoLiveCode;
     }
 

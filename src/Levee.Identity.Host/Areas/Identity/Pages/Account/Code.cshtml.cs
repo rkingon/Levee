@@ -178,14 +178,14 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
             Error = NoCode;
             return Page();
         }
-        switch (await codes.RedeemAsync(flow.Challenge, flow.Channel, flow.Address, flow.Purpose, code, ct))
+        // A wrong code for an account counts towards its lockout, as a wrong password does; a second factor's, at the account as
+        // its password proved it, and spent only while it still is.
+        var secondFactor = flow.Purpose == CodePurpose.SecondFactor;
+        switch (await codes.RedeemAsync(flow.Challenge, flow.Channel, flow.Address, flow.Purpose, code, ct,
+            holder is null ? null : secondFactor ? accounts.GuessAtProved(holder, flow.Stamp) : accounts.GuessAt(holder, flow.Channel),
+            secondFactor ? (holder!.Id, flow.Stamp!) : null))
         {
             case Redeemed.Wrong:
-                // A wrong code for an account counts towards its lockout, as a wrong password does.
-                if (holder is not null && users.SupportsUserLockout)
-                {
-                    await accounts.FailedGuessAsync(holder, flow.Channel, ct);
-                }
                 Error = "That code isn't right.";
                 return Page();
             case not Redeemed.Yes:
@@ -194,6 +194,10 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         }
         // Spent: a flow's code signs in once.
         flow.End(HttpContext);
+        if (secondFactor)
+        {
+            return await SecondFactorDoneAsync(holder!, flow, ct);
+        }
         if (otherwise)
         {
             return await NotHereAsync(registering, ct);
@@ -206,7 +210,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                 await registrations.DiscardAsync(registering, ct);
             }
             await users.ResetAccessFailedCountAsync(holder);
-            return Done(await accounts.SignInAsync(HttpContext, holder, flow.Purpose == CodePurpose.SecondFactor ? "pwd+otp" : "otp", ct, existing: true), flow);
+            return Done(await accounts.SignInAsync(HttpContext, holder, "otp", ct, existing: true), flow);
         }
         // A registration's account goes on only while it's still a registration: removed since, or anyone else by now, it's no one's to confirm.
         var registered = registering is not null && await registrations.PendingAsync(registering, ct) ? await users.FindByIdAsync(registering) : null;
@@ -258,8 +262,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         switch (await codes.RedeemAsync(flow.Challenge, holder.Id, flow.Stamp!, () => users.VerifyTwoFactorTokenAsync(holder, provider, typed), ct))
         {
             case Redeemed.Wrong:
-                // Counted whether or not the browser waits for the answer: a try it gave up on was still judged.
-                await accounts.FailedGuessAsync(holder, CodeChannel.Authenticator, CancellationToken.None, flow.Stamp);
+                await accounts.CountAsync(accounts.GuessAtProved(holder, flow.Stamp));
                 Error = "That code isn't right.";
                 return Page();
             case not Redeemed.Yes:
@@ -267,7 +270,15 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                 return Page();
         }
         flow.End(HttpContext);
-        // Spent while the account held the flow's stamp, unlocked: it's signed in as it is now, and only if it still is.
+        return await SecondFactorDoneAsync(holder, flow, ct);
+    }
+
+    /// <summary>
+    /// A password's second factor spent while the account held the flow's stamp, unlocked: it's signed in as it is now, and only
+    /// if it still is. The count of wrong passwords and codes before it ends here, with the sign-in they were tries at.
+    /// </summary>
+    private async Task<IActionResult> SecondFactorDoneAsync(IdentityUser holder, CodeFlow flow, CancellationToken ct)
+    {
         await db.Entry(holder).ReloadAsync(ct);
         if (db.Entry(holder).State == EntityState.Detached || holder.SecurityStamp != flow.Stamp || users.SupportsUserLockout && !(await users.ResetAccessFailedCountAsync(holder)).Succeeded)
         {
