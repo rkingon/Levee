@@ -529,6 +529,27 @@ public sealed partial class ClientTests : IAsyncDisposable
         Assert.Equal(LeveeErrors.Unreachable, read.Error!.Code);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_failures_body_is_read_no_further_than_a_failure_is_read(bool subscribing)
+    {
+        var body = new CountedBody(4L * ProblemResponse.MaxBody);
+        var huge = new Rewrite(answer =>
+        {
+            answer.Dispose();
+            var rewritten = new HttpResponseMessage(HttpStatusCode.BadGateway) { Content = new StreamContent(body) };
+            rewritten.Content.Headers.ContentType = new("application/problem+json");
+            return rewritten;
+        });
+        var client = Client(retries: 0, between: huge);
+
+        var read = subscribing ? (await client.SubscribeAsync(new Ticks(1), Ct)).Error : (await client.SendAsync(new Echo("hi"), Ct)).Error;
+
+        Assert.Equal(LeveeErrors.Unreachable, read!.Code);
+        Assert.InRange(body.Taken, ProblemResponse.MaxBody, ProblemResponse.MaxBody + 128L * 1024);
+    }
+
     [Fact]
     public async Task A_problem_that_disagrees_with_its_status_isnt_the_platforms()
     {
