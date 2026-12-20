@@ -19,9 +19,19 @@ public sealed class LeveeWebPaths
 
     /// <summary>
     /// Where a browser signs in (<c>?returnUrl=</c> a path of the web's, back to it once signed in), and where Levee sends one
-    /// whose session ended, a live page's included: the provider's sign-in, or Development's form. <c>/sign-in</c> unless the app moves it.
+    /// whose session ended, a live page's included, unless the app names its own page (<see cref="SignInAgain"/>): the
+    /// provider's sign-in, or Development's form. <c>/sign-in</c> unless the app moves it.
     /// </summary>
     public string SignIn { get; set; } = "/sign-in";
+
+    /// <summary>
+    /// The app's own sign-in page, where Levee sends a browser whose session ended, or htmx refused as no one (<c>?returnUrl=</c>
+    /// the page it was on, its path base and query with it), in place of the provider's sign-in at <see cref="SignIn"/>, which
+    /// stays mapped for the page to link to. A browser whose session just ended is no one at it, its GET and its POST: the page's
+    /// steps post to the page itself, never beneath it. Null, the default, sends the browser to the provider. Read only where the
+    /// web signs in through a provider (<c>AddLeveeSignIn</c>).
+    /// </summary>
+    public string? SignInAgain { get; set; }
 
     /// <summary>
     /// Where a web's sign-out posts (the session ended, its tokens revoked, the provider's session ended), and the page whose
@@ -74,6 +84,7 @@ public sealed class LeveeWebPaths
         var served = all.Where(p => p.Name switch
         {
             nameof(SignIn) or nameof(SignOut) => signIn || LeveeDevelopmentSignIn.Registered(services),
+            nameof(SignInAgain) => signIn && p.Path is not null,
             nameof(Continue) or nameof(Guest) => signIn,
             nameof(LiveRecheck) => web,
             nameof(Assets) => web && !development,
@@ -142,7 +153,7 @@ public sealed class LeveeWebPaths
 
     private static (string Name, string? Path)[] All(LeveeWebPaths paths) =>
     [
-        (nameof(SignIn), paths.SignIn), (nameof(SignOut), paths.SignOut), (nameof(Continue), paths.Continue),
+        (nameof(SignIn), paths.SignIn), (nameof(SignInAgain), paths.SignInAgain), (nameof(SignOut), paths.SignOut), (nameof(Continue), paths.Continue),
         (nameof(Guest), paths.Guest), (nameof(LiveRecheck), paths.LiveRecheck), (nameof(Assets), paths.Assets),
         (nameof(DevelopmentAssets), paths.DevelopmentAssets),
     ];

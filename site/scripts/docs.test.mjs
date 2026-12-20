@@ -7,7 +7,7 @@ import { decisions, front, manifest, pages, parseDecision, read, repo, root } fr
 import { leaks, quoted } from './leaks.mjs';
 import { expand, regions, snippets, uncompiled, unbuilt } from '../src/lib/snippets.mjs';
 import { ref, tool, versioned } from '../src/lib/llms.mjs';
-import { decision, linkTargets, relinker } from '../src/lib/sync.mjs';
+import { decision, decisionAnchors, decisionPageTexts, linkTargets, relinker } from '../src/lib/sync.mjs';
 import { lands, published, reaches, releasedTags } from './moved.mjs';
 import { brokenLinks, decisionProblems, guideProblems, linkedFiles, siteAnchors, staleSnippets, startPages } from './docs.mjs';
 
@@ -142,6 +142,34 @@ test("two decisions of one title are each linked at the anchor the decisions pag
 	assert.equal(relink(`[it](${built.file})`, `docs/decisions/${held}.md`), `[it](${at})`);
 	assert.match(decision(built, list), /supersedes \[A vendor's connection held open, by one node at a time\]\(#a-vendors-connection-held-open-by-one-node-at-a-time-1\)/);
 	assert.ok(siteAnchors().get('decisions').has('a-vendors-connection-held-open-by-one-node-at-a-time-1'));
+});
+
+test('a superseded decision says what superseded it, whole or in part, on the decisions page and as why-not answers it', () => {
+	const list = decisions();
+	const relink = relinker(linkTargets(pages(), list));
+	const { ids } = decisionAnchors(list);
+	const { index, whyNot } = decisionPageTexts(list, relink);
+	const section = (page, title) => {
+		const at = page.indexOf(`### ${title}\n`);
+		assert.ok(at >= 0, title);
+		const end = page.slice(at + 1).search(/\n##+ /);
+		return end < 0 ? page.slice(at) : page.slice(at, at + 1 + end);
+	};
+	for (const [old, later, partly] of [
+		['a-vendors-held-connection', 'a-vendors-socket-held-for-a-term', false],
+		['oauth-refresh-is-two-sends', 'provider-client-credentials', true],
+	]) {
+		const [d, successor] = [old, later].map((slug) => list.find((x) => x.slug === slug));
+		assert.equal(successor.supersedes, old);
+		const meta = `${partly ? 'partly ' : ''}superseded by [${successor.title}](#${ids.get(later)})`;
+		assert.ok(decision(d, list).split('\n')[2].endsWith(` · ${meta}`), old);
+		assert.ok(index.includes(relink(decision(d, list), `docs/decisions/${d.file}`)), old);
+		const answer = section(whyNot, d.title);
+		assert.ok(answer.startsWith(`### ${d.title}\n\n${partly ? 'Partly superseded' : 'Superseded'} by [`), old);
+		assert.ok(answer.includes(`](/Levee/decisions/#${ids.get(later)})`), old);
+		assert.ok(answer.includes(`[Why →](/Levee/decisions/#${ids.get(old)})`), old);
+	}
+	assert.equal(ids.get('a-vendors-held-connection'), `${ids.get('a-vendors-socket-held-for-a-term')}-1`);
 });
 
 test("a rule's link to another rule's section is to that rule's page, as every page's is", () => {

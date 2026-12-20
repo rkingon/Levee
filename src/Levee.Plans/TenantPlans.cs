@@ -54,15 +54,12 @@ internal sealed class PlanReader(DbContext db, PlanDeclarations declared)
 /// <see cref="IPlans"/> over the module's tables: a partition's reads from its operations, the platform's writes from its
 /// writes' handlers, each in the operation's own transaction.
 /// </summary>
-internal sealed class TenantPlans(DbContext db, PlanReader reader, PlanDeclarations declared, CurrentOperation current) : IPlans
+internal sealed class TenantPlans(DbContext db, PlanReader reader, PlanDeclarations declared, CurrentOperation current, Flags flags) : IPlans
 {
     public async Task<string?> PlanAsync(CancellationToken ct) => (await reader.ReadAsync(Partition(nameof(PlanAsync)), ct)).Plan?.Name;
 
-    public async Task<bool> IsOnAsync<TFlag>(CancellationToken ct)
-    {
-        var flag = declared.Flag(typeof(TFlag));
-        return (await reader.ReadAsync(Partition(nameof(IsOnAsync)), ct)).IsOn(flag);
-    }
+    public async Task<bool> IsOnAsync<TFlag>(CancellationToken ct) =>
+        await flags.IsOnAsync(declared.Flag(typeof(TFlag)), Partition(nameof(IsOnAsync)), current.Context, ct);
 
     public async Task<TSettings> SettingsAsync<TSettings>(CancellationToken ct)
     {
@@ -149,32 +146,10 @@ internal sealed class TenantPlans(DbContext db, PlanReader reader, PlanDeclarati
     }
 }
 
-/// <summary>An operation behind a flag, refused before its handler where the flag is off for its partition, and left out of that partition's listings.</summary>
-internal sealed class GatedAdmission(PlanReader reader, PlanDeclarations declared) : IAdmission
+/// <summary>A flag for a partition as the platform decided it: its own setting there, else its plan's.</summary>
+internal sealed class PlanFlags(PlanReader reader) : IModuleFlags
 {
-    public async Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct)
-    {
-        if (context.Descriptor.Get<GatedAttribute>() is not { } gated)
-        {
-            return null;
-        }
-        var flag = declared.Flag(gated.Flag);
-        // The start refuses a gate outside a partition; were one reached, it's off, never open.
-        return context.Scope.Partition is { } partition && (await reader.ReadAsync(partition, ct)).IsOn(flag)
-            ? null
-            : Error.Forbidden(LeveeErrors.FlagOff, $"{context.Descriptor.Name} is behind the flag {flag}, which is off for this tenant.");
-    }
-
-    public async ValueTask<IEnumerable<OperationDescriptor>> ListsAsync(IReadOnlyList<OperationDescriptor> operations, ListingContext context, CancellationToken ct)
-    {
-        // A listing in no partition can't say whose flag: each call there is still judged as it's sent.
-        if (context.Scope.Partition is not { } partition || !operations.Any(o => o.Get<GatedAttribute>() is not null))
-        {
-            return operations;
-        }
-        var read = await reader.ReadAsync(partition, ct);
-        return operations.Where(o => o.Get<GatedAttribute>() is not { } gated || read.IsOn(declared.Flag(gated.Flag)));
-    }
+    public async Task<bool> IsOnAsync(string flag, string partition, CancellationToken ct) => (await reader.ReadAsync(partition, ct)).IsOn(flag);
 }
 
 /// <summary>A quota counted by scope held to its partition's plan's limit, where the plan sets one.</summary>

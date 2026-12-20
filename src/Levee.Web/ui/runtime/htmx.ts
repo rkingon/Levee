@@ -213,6 +213,8 @@ function signInAgain(source: EventSource, path: string): void {
   const to = new URL(path, document.baseURI);
   if (to.origin !== location.origin) return;
   source.close();
+  // On the sign-in page already (the app's own, at the address Levee sent it to): going there again would lose where it goes back to.
+  if (to.pathname === location.pathname) return;
   to.searchParams.set('returnUrl', location.pathname + location.search);
   location.assign(to.href);
 }

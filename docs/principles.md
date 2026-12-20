@@ -22,6 +22,10 @@ Levee doesn't hold every pattern. It holds enough that the correct patterns foll
   to read). All of it works under a path base, behind a reverse proxy. Every page Levee.Web's sign-in answers with is the web's own component (`o.Pages`), and every
   page Levee.Identity renders (Login, Code, Consent, ...) is the provider Host's, named where it composes sign-in, Levee's
   plain page where it names none ([its decision](decisions/sign-in-pages-are-the-apps-components.md)).
+- **A sign-in feature is a port an external provider can satisfy, or says it's Levee.Identity's alone.** Levee.Identity
+  composes sign-in for an app that takes it, but an app on another identity provider is still Levee's: a feature resting
+  on who signed in, and how, lands as a port that provider can answer, or its decision and its guide say plainly that it
+  needs Levee.Identity, so no app builds on it and finds itself shut out.
 
 [The decisions](decisions/) record each request against these: built, held, declined or open, with why.
 

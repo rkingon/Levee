@@ -6,6 +6,10 @@ from: app-b
 
 # MCP tool names chosen per tool, for names outside clients already call
 
-Those tools are a public API: a `Projection`, the app's own.
+Held: a tool whose name outside clients already call is a public API, the app's own `Projection`: a tool of the MCP
+SDK's, named as the product names it, that sends its operation through the `Dispatcher` and answers a failure with
+`ProblemView.From`, registered beside Levee's tools where the Host composes MCP
+([Public MCP tools](../clients.md#public-mcp-tools)).
 
-**Why:** `Levee.Mcp` names by a fixed rule because it's internal; a public tool name is a product's contract.
+**Why:** `Levee.Mcp` names each operation's tool by one fixed rule, a projection of the catalog that moves with it; a
+public tool name is a product's contract, kept as the catalog changes under it.

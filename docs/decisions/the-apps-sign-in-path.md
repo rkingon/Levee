@@ -6,6 +6,9 @@ from: a consumer
 
 # Where Levee sends a browser to sign in, at a path the app owns
 
+Superseded by [An app's routes are its own](an-apps-routes-are-its-own.md): since 0.15.0 the path is `o.Paths.SignIn`
+where the web composes (`/sign-in` unless moved), and `LeveeSignInOptions.SignInPath` is gone.
+
 Built: `LeveeSignInOptions.SignInPath` (`/_levee/sign-in` unless the app names one): SessionGuard's `HX-Redirect`, a live
 page's `levee:sign-in` and its recheck's header, the failure page's fallback and `LeveeResults.Failure`'s redirect all read
 it, under the web's path base, and `MapLeveeSignIn` maps Levee's sign-in there, so the path is answered by construction. A

@@ -26,6 +26,7 @@ public sealed class BriefTests
         ["Levee.IVerifiedAddresses"] = "Levee.IInvitations",
         ["Levee.IPlans"] = "Levee.PlanAttribute",
         ["Levee.GatedAttribute"] = "Levee.FlagAttribute",
+        ["Levee.IFlags"] = "Levee.FlagAttribute",
         ["Levee.IInboundHook<TRecord>"] = "Levee.IInboundPoll<TRecord>",
         ["Levee.Identity.IGuestAttestation"] = "Levee.Identity.LeveeIdentitySetup",
         ["Levee.Identity.IFirstPartyAttestation"] = "Levee.Identity.LeveeIdentitySetup",

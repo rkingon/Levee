@@ -8,7 +8,7 @@ namespace Levee.Analyzers;
 
 /// <summary>
 /// LEVEE240: a plan, a flag and a tenant's settings are records the app declares, never names it improvises. What names one
-/// (a gate, a plan's flags, <c>IPlans</c>' reads and writes) names a type that's declared as one; and each is a public sealed
+/// (a gate, a plan's flags, <c>IPlans</c>' reads and writes, <c>IFlags</c>' read) names a type that's declared as one; and each is a public sealed
 /// record in a project that declares an operation, so the Host finds it where it finds the operations, and nowhere else.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -19,7 +19,7 @@ public sealed class PlanAnalyzer : DiagnosticAnalyzer
     private const string Settings = "Levee.TenantSettingsAttribute";
     private const string Gated = "Levee.GatedAttribute";
 
-    // Each read or write of IPlans by type, and the kind of record its type argument is.
+    // Each read or write of IPlans or IFlags by type, and the kind of record its type argument is.
     private static readonly ImmutableDictionary<string, string> ByType = ImmutableDictionary.CreateRange(new Dictionary<string, string>
     {
         ["IsOnAsync"] = Flag,
@@ -41,6 +41,7 @@ public sealed class PlanAnalyzer : DiagnosticAnalyzer
             {
                 return;
             }
+            var flags = start.Compilation.GetTypeByMetadataName("Levee.IFlags");
             var declared = new ConcurrentQueue<(INamedTypeSymbol Type, string Kind)>();
             var operations = 0;
             start.RegisterSymbolAction(c =>
@@ -83,13 +84,13 @@ public sealed class PlanAnalyzer : DiagnosticAnalyzer
             {
                 var invocation = (IInvocationOperation)c.Operation;
                 if (invocation.TargetMethod is { TypeArguments.Length: 1 } method && ByType.TryGetValue(method.Name, out var kind)
-                    && SymbolEqualityComparer.Default.Equals(method.ContainingType, plans))
+                    && (SymbolEqualityComparer.Default.Equals(method.ContainingType, plans) || SymbolEqualityComparer.Default.Equals(method.ContainingType, flags)))
                 {
                     var argument = method.TypeArguments[0];
                     if (argument.TypeKind != TypeKind.Error && !Declares(argument, kind))
                     {
                         c.ReportDiagnostic(Diagnostic.Create(Descriptors.PlanUndeclared, invocation.Syntax.GetLocation(),
-                            $"IPlans.{method.Name}<{argument.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}>", Shown(argument), Kind(kind),
+                            $"{method.ContainingType.Name}.{method.Name}<{argument.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}>", Shown(argument), Kind(kind),
                             argument is ITypeParameterSymbol ? "a type parameter, which the build can't follow to what it is" : $"which isn't a [{Kind(kind)}] record",
                             Placeholder(Kind(kind))));
                     }

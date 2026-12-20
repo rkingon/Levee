@@ -1,1 +1,3 @@
 #nullable enable
+Levee.Web.LeveeWebPaths.SignInAgain.get -> string?
+Levee.Web.LeveeWebPaths.SignInAgain.set -> void
