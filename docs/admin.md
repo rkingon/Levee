@@ -197,7 +197,9 @@ does.
 - **A secret only the person sees.** No credential exists before its receipt is redeemed; the redemption is sent in-process
   by the Host's Credentials page alone, as the staff person who asked, freshly signed in under a live grant: no client, and no
   other caller app code sends it as, staff included, sees, takes or declines a receipt (`levee.credentials.*` are internal,
-  never at `/ops` or over MCP), and a key or client is never issued a `levee.` word (`access.reserved`).
+  never at `/ops` or over MCP), and a key or client is never issued a `levee.` word (`access.reserved`). App code that sends
+  one anyway, as a caller the policy lets through, is answered as for no receipt of its own: `levee.credentials.cancel`
+  `false`, `.redeem` `credential.receipt_unavailable`, `.pending` none; the receipt is untouched.
 - **What the database refuses.** The directory, receipts and named credentials reach the tables through Levee's functions
   alone, refused outside the platform's transaction and a change in a read; the queue's, deliveries' and drains' admin
   functions refuse any transaction but the platform's that Levee's own port marks for its one call. The app's SQL calls none

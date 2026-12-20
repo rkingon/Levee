@@ -124,6 +124,22 @@ public sealed class VendorAnswersTests : IAsyncDisposable
         Assert.Equal((ErrorKind.Validation, "parts.discontinued"), (discontinued.Error?.Kind, discontinued.Error?.Code));
     }
 
+    [Fact]
+    public async Task A_parts_drawing_is_read_as_the_pdf_acme_sent_and_anything_else_is_unexpected()
+    {
+        byte[] drawing = [.. "%PDF-1.7\n%"u8, 0xE2, 0xE3, 0xCF, 0xD3, .. "\n%%EOF\n"u8];
+        _parts.AnswersBody(HttpStatusCode.OK, "application/pdf", drawing)
+            .AnswersJson(HttpStatusCode.OK, """{"number":"p-1"}""");
+        var parts = Client<AcmePartsApi>();
+
+        var read = await parts.DrawingAsync("p-1", Ct);
+        var json = await parts.DrawingAsync("p-1", Ct);
+
+        Assert.Equal(drawing, read.Value);
+        Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, json.Error?.Code);
+        Assert.Equal("application/pdf", _parts.Sent[0].Header("Accept"));
+    }
+
     /// <summary>A letter is sent once under its reference: a resend reads it back, and one Acme never received is sent again.</summary>
     [Fact]
     public async Task A_letter_is_sent_once_and_a_resend_reads_it_back_or_sends_one_acme_never_had()

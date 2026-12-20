@@ -70,6 +70,8 @@ internal enum SignedIn
     /// </summary>
     Unadmitted,
 
+    /// <summary>The account changed as its sign-in completed, so the count of wrong tries it would end wasn't ended: no one was signed in.</summary>
+    Changed,
 }
 
 /// <summary>
@@ -79,7 +81,7 @@ internal enum SignedIn
 /// </summary>
 internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, GuestStore guests, TimeProvider time,
     SignInMethods methods, Registrations registrations, LeveeUsersDb db, ExternalSchemes schemes, LoginEvidence evidence, AddressRoutes routes,
-    Provisionings provisionings, HeldConnections held, SessionEnds ends)
+    Provisionings provisionings, HeldConnections held, SessionEnds ends, IUserConfirmation<IdentityUser> confirmation)
 {
     /// <summary>When the cookie's sign-in was proved, kept in its ticket, so a renewed ticket keeps it.</summary>
     public const string AuthTime = "levee.auth_time";
@@ -95,6 +97,23 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
 
     public const string GuestMethod = "guest";
 
+    /// <summary>
+    /// Whether <paramref name="user"/>'s password is followed by the code its token provider makes (<see cref="SignInMethods.SecondFactorBy"/>):
+    /// two-factor enabled, and the provider able to make one for it (an authenticator's key set).
+    /// </summary>
+    public async Task<bool> EnrolledAsync(IdentityUser user) =>
+        methods.SecondFactor && methods.SecondFactorProvider is { } provider && await users.GetTwoFactorEnabledAsync(user)
+        && (await users.GetValidTwoFactorProvidersAsync(user)).Contains(provider, StringComparer.Ordinal);
+
+    /// <summary>
+    /// Whether the provider mapped under <paramref name="name"/> is Identity's own authenticator, which takes its code as a person
+    /// types it (spaces, a hyphen) and keeps its key among the account's tokens: an app's own provider under the name, or registered
+    /// in its type's place, one derived from it included, is neither.
+    /// </summary>
+    public static bool IdentitysAuthenticator(IdentityOptions options, IServiceProvider services, string name) =>
+        options.Tokens.ProviderMap.TryGetValue(name, out var mapped)
+        && (mapped.ProviderInstance ?? services.GetService(mapped.ProviderType))?.GetType() == typeof(AuthenticatorTokenProvider<IdentityUser>);
+
     /// <summary>What the Logins and Passkeys pages say when the way in asked to go is the last that works (<see cref="Removal.Kept"/>).</summary>
     public const string LastWayIn = "This is the only way you have to sign in, so it stays.";
 
@@ -102,16 +121,34 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     public static readonly TimeSpan FreshFor = TimeSpan.FromMinutes(10);
 
     /// <summary>
-    /// A wrong guess at <paramref name="holder"/>'s code sent to its <paramref name="channel"/>, counted towards its lockout
-    /// (<see cref="FailedGuess"/>).
+    /// A wrong guess at <paramref name="holder"/>'s code sent to its <paramref name="channel"/>, as the account holds it confirmed
+    /// (<see cref="FailedGuess.At"/>); null where the store keeps no lockout.
     /// </summary>
-    public async Task FailedGuessAsync(IdentityUser holder, CodeChannel channel, CancellationToken ct)
+    public FailedGuess? GuessAt(IdentityUser holder, CodeChannel channel) => users.SupportsUserLockout
+        ? FailedGuess.At(holder.Id, channel, (channel == CodeChannel.Email ? holder.Email : holder.PhoneNumber) ?? "", users.Options.Lockout)
+        : null;
+
+    /// <summary>
+    /// A wrong password, or a wrong second factor after a right one, at <paramref name="holder"/> as it was under
+    /// <paramref name="stamp"/> (<see cref="FailedGuess.Proved"/>); null where the store keeps no lockout.
+    /// </summary>
+    public FailedGuess? GuessAtProved(IdentityUser holder, string? stamp) =>
+        users.SupportsUserLockout ? FailedGuess.Proved(holder.Id, stamp, users.Options.Lockout) : null;
+
+    /// <summary>
+    /// <paramref name="guess"/> counted on a connection of its own, whether or not the browser waits for the answer (a try it
+    /// gave up on was still judged): whether it locked the account out.
+    /// </summary>
+    public async Task<bool> CountAsync(FailedGuess? guess)
     {
-        await db.Database.OpenConnectionAsync(ct);
+        if (guess is null)
+        {
+            return false;
+        }
+        await db.Database.OpenConnectionAsync(CancellationToken.None);
         try
         {
-            await new FailedGuess(holder.Id, channel, (channel == CodeChannel.Email ? holder.Email : holder.PhoneNumber) ?? "", users.Options.Lockout)
-                .CountAsync((NpgsqlConnection)db.Database.GetDbConnection(), null, time.GetUtcNow(), ct);
+            return await guess.CountAsync((NpgsqlConnection)db.Database.GetDbConnection(), null, time.GetUtcNow(), CancellationToken.None);
         }
         finally
         {
@@ -147,7 +184,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
             return null;
         }
         var (id, held) = (reader.GetString(0), reader.GetString(1));
-        return channel != CodeChannel.Email || Levee.Addresses.Email(held) == address ? new FailedGuess(id, channel, held, users.Options.Lockout) : null;
+        return channel != CodeChannel.Email || Levee.Addresses.Email(held) == address ? FailedGuess.At(id, channel, held, users.Options.Lockout) : null;
     }
 
     /// <summary>
@@ -181,10 +218,13 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// Signs <paramref name="user"/> in, proved by <paramref name="method"/>, as themselves: a guest the browser holds is left as
     /// it is, its session going on for the web that holds it, which merges it at its own sign-in. <paramref name="existing"/>
     /// says the branch proved an account that was there before: only that sign-in, of an established person, takes a login this
-    /// browser chose to link (<see cref="PendingLogin"/>); any other ends it.
+    /// browser chose to link (<see cref="PendingLogin"/>); any other ends it. <paramref name="endsTries"/> ends the account's
+    /// count of wrong passwords and codes, once nothing else can refuse the sign-in they were tries at: a reset that writes holds
+    /// to the account as it was read (its concurrency stamp unchanged). <paramref name="spentAt"/>, the channel of a code already
+    /// spent at the account's address, ends it as <see cref="EndTriesAsync"/> does.
     /// </summary>
     public async Task<SignedIn> SignInAsync(HttpContext http, IdentityUser user, string method, CancellationToken ct, bool existing = false,
-        string? login = null, UserLoginInfo? provisions = null)
+        string? login = null, UserLoginInfo? provisions = null, bool endsTries = false, CodeChannel? spentAt = null)
     {
         // A guest is never the account a sign-in proves, whatever credential names it.
         if (await GuestAccountAsync(user.Id, ct))
@@ -203,6 +243,14 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         {
             return unsent == ProvisionSent.Refused ? SignedIn.Unadmitted : SignedIn.Unprovisioned;
         }
+        if (endsTries && users.SupportsUserLockout && !(await users.ResetAccessFailedCountAsync(user)).Succeeded)
+        {
+            return SignedIn.Changed;
+        }
+        if (spentAt is { } channel && !await EndTriesAsync(user, channel, ct))
+        {
+            return SignedIn.Changed;
+        }
         var signedIn = await CookieAsync(http, user, method, login: login);
         LoginProofs.Note(http, user.Id, signedIn);
         if (existing && await EstablishedAsync(user, ct) && PendingLogin.Read(http) is { Subject: null } pending
@@ -215,6 +263,39 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
             PendingLogin.End(http);
         }
         return SignedIn.Yes;
+    }
+
+    /// <summary>
+    /// Ends <paramref name="user"/>'s count of wrong passwords and codes once a code already spent at its address on
+    /// <paramref name="channel"/> proved it and nothing else refuses the sign-in: in one statement over the row, while the account
+    /// still holds that address confirmed, holds every confirmation Identity's options require of it, isn't locked out and keeps the
+    /// security stamp it was read with; false, ending nothing, once it doesn't. Not held to its concurrency stamp, which a wrong
+    /// guess counted meanwhile moves: a spent code is never refused for one that doesn't lock the account. A count it ends moves
+    /// that stamp, as a counted guess does, so a write of the account as read can't put the count back.
+    /// </summary>
+    public async Task<bool> EndTriesAsync(IdentityUser user, CodeChannel channel, CancellationToken ct)
+    {
+        if (!users.SupportsUserLockout)
+        {
+            return true;
+        }
+        // No sign-in is made of an account with no stamp: Identity refuses to write one into its cookie or token.
+        if (user.SecurityStamp is not { } stamp)
+        {
+            return false;
+        }
+        var (now, moved, required) = (time.GetUtcNow(), Guid.NewGuid().ToString(), users.Options.SignIn);
+        // Identity's own confirmation of an account is its email's; an app's own, one derived from Identity's included, stays
+        // judged by CanSignInAsync as read.
+        var email = required.RequireConfirmedEmail || required.RequireConfirmedAccount && confirmation.GetType() == typeof(DefaultUserConfirmation<IdentityUser>);
+        var holding = db.Users.Where(u => u.Id == user.Id && u.SecurityStamp == stamp && !(u.LockoutEnabled && u.LockoutEnd != null && u.LockoutEnd >= now)
+            && (!email || u.EmailConfirmed) && (!required.RequireConfirmedPhoneNumber || u.PhoneNumberConfirmed));
+        holding = channel == CodeChannel.Email
+            ? holding.Where(u => u.EmailConfirmed && u.Email == user.Email)
+            : holding.Where(u => u.PhoneNumberConfirmed && u.PhoneNumber == user.PhoneNumber);
+        return await holding.ExecuteUpdateAsync(set => set
+            .SetProperty(u => u.ConcurrencyStamp, u => u.AccessFailedCount > 0 ? moved : u.ConcurrencyStamp)
+            .SetProperty(u => u.AccessFailedCount, 0), ct) == 1;
     }
 
     /// <summary>
@@ -291,7 +372,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// <summary>
     /// Takes <paramref name="way"/> off <paramref name="user"/> unless it's the last way in that still works (a declared method,
     /// a scheme still offered whose login's provisioning isn't waiting, a confirmed address no provider is routed for, a
-    /// password a declared second factor can follow):
+    /// password a declared second factor can follow, its code or its enrolled token provider):
     /// the count and the removal under one lock per account, so two pages removing the last two at once leave one. A way the
     /// account doesn't hold (the same removal sent again) is gone already, and nothing moves.
     /// </summary>
@@ -338,7 +419,9 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
             // A phone number held in another form than a code's is no code's way in: the code finds its account by that form.
             || methods.Sms is not null && user.PhoneNumberConfirmed && Addresses.Normalize(CodeChannel.Sms, user.PhoneNumber) == user.PhoneNumber
                 && await routes.AskAsync(CodeChannel.Sms, user.PhoneNumber, ct) is AddressRoute.None;
-        var password = methods.PasswordsDeclared && await users.HasPasswordAsync(user) && (!methods.SecondFactor || addressed);
+        // A password is a way in where nothing follows it, or what follows it can: a code to an address it holds, or the token
+        // provider it enrolled.
+        var password = methods.PasswordsDeclared && await users.HasPasswordAsync(user) && (!methods.SecondFactor || addressed || await EnrolledAsync(user));
         if (passkeys + standing == 0 && !addressed && !password)
         {
             return Removal.Kept;
@@ -556,34 +639,54 @@ internal sealed record PresentedCookie(ClaimsPrincipal Principal, Authentication
 }
 
 /// <summary>
-/// A wrong guess at account <see cref="Holder"/>'s code sent to its <see cref="Channel"/>, counted towards its lockout as Identity's
-/// <c>AccessFailedAsync</c> counts one (at the limit its lockout's end set and its count begun again, whether or not its lockout is
-/// enabled), in one statement over the row as it is, in whatever transaction the guess is recorded in: two guesses at once both
-/// count, where Identity's read-then-write loses one to the other's version. Nothing for an account locked out now, as
-/// Identity's callers check first, nor for one that no longer holds the guessed address confirmed: the guess was at that.
+/// A wrong guess at an account's code or password, counted towards its lockout as Identity's <c>AccessFailedAsync</c> counts one
+/// (at the limit its lockout's end set and its count begun again, whether or not its lockout is enabled), in one statement over
+/// the row as it is, in whatever transaction the guess is recorded in: two guesses at once both count, where Identity's
+/// read-then-write loses one to the other's version. Nothing for an account locked out now, as Identity's callers check first,
+/// nor for one no longer as the guess found it: holding the guessed address confirmed (<see cref="At"/>), or the stamp it was
+/// guessed at under (<see cref="Proved"/>).
 /// </summary>
-internal sealed class FailedGuess(string holder, CodeChannel channel, string held, LockoutOptions lockout)
+internal sealed class FailedGuess
 {
-    public string Holder { get; } = holder;
+    private readonly string _holder;
+    private readonly string _condition;
+    private readonly string? _held;
+    private readonly LockoutOptions _lockout;
 
-    public CodeChannel Channel { get; } = channel;
+    private FailedGuess(string holder, string condition, string? held, LockoutOptions lockout) =>
+        (_holder, _condition, _held, _lockout) = (holder, condition, held, lockout);
 
-    public async Task CountAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, DateTimeOffset now, CancellationToken ct)
+    /// <summary>At the code sent to <paramref name="held"/>, an address <paramref name="holder"/> holds confirmed.</summary>
+    public static FailedGuess At(string holder, CodeChannel channel, string held, LockoutOptions lockout) => new(holder, channel switch
+    {
+        CodeChannel.Email => "\"Email\" = $6 and \"EmailConfirmed\"",
+        CodeChannel.Sms => "\"PhoneNumber\" = $6 and \"PhoneNumberConfirmed\"",
+        _ => throw new ArgumentOutOfRangeException(nameof(channel)),
+    }, held, lockout);
+
+    /// <summary>
+    /// At the account as it was under <paramref name="stamp"/>: its password, or the second factor its password was proved under
+    /// it. A password or an address changed since moves the stamp, and the guess was at no one.
+    /// </summary>
+    public static FailedGuess Proved(string holder, string? stamp, LockoutOptions lockout) => new(holder, "\"SecurityStamp\" is not distinct from $6", stamp, lockout);
+
+    /// <summary>Counts the guess: true when the account is locked out now, by this guess (nothing is counted for one already locked).</summary>
+    public async Task<bool> CountAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, DateTimeOffset now, CancellationToken ct)
     {
         await using var command = new NpgsqlCommand($"""
             update identity."AspNetUsers" set
               "LockoutEnd" = case when "AccessFailedCount" + 1 >= $2 then $3 else "LockoutEnd" end,
               "AccessFailedCount" = case when "AccessFailedCount" + 1 >= $2 then 0 else "AccessFailedCount" + 1 end,
               "ConcurrencyStamp" = $4
-            where "Id" = $1 and not ("LockoutEnabled" and "LockoutEnd" is not null and "LockoutEnd" >= $5)
-              and {(Channel == CodeChannel.Email ? "\"Email\" = $6 and \"EmailConfirmed\"" : "\"PhoneNumber\" = $6 and \"PhoneNumberConfirmed\"")}
+            where "Id" = $1 and not ("LockoutEnabled" and "LockoutEnd" is not null and "LockoutEnd" >= $5) and {_condition}
+            returning "LockoutEnabled" and "LockoutEnd" is not null and "LockoutEnd" >= $5
             """, connection, transaction);
-        command.Parameters.Add(new() { Value = Holder });
-        command.Parameters.Add(new() { Value = lockout.MaxFailedAccessAttempts });
-        command.Parameters.Add(new() { Value = now + lockout.DefaultLockoutTimeSpan });
+        command.Parameters.Add(new() { Value = _holder });
+        command.Parameters.Add(new() { Value = _lockout.MaxFailedAccessAttempts });
+        command.Parameters.Add(new() { Value = now + _lockout.DefaultLockoutTimeSpan });
         command.Parameters.Add(new() { Value = Guid.NewGuid().ToString() });
         command.Parameters.Add(new() { Value = now });
-        command.Parameters.Add(new() { Value = held });
-        await command.ExecuteNonQueryAsync(ct);
+        command.Parameters.Add(new() { Value = (object?)_held ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
+        return await command.ExecuteScalarAsync(ct) is true;
     }
 }

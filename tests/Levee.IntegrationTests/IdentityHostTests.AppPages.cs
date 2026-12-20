@@ -69,7 +69,7 @@ public sealed partial class IdentityHostTests
         protected override void BuildRenderTree(RenderTreeBuilder builder) =>
             AppLayout(builder, "App consent", Said(State.Refused) + $"<p>{WebUtility.HtmlEncode(State.ClientName)} on {WebUtility.HtmlEncode(State.ResourceName)}: "
                 + string.Join(", ", State.Words.Select(w => w.Word)) + "</p>", b => Form(b, State.Answer, "answer",
-                string.Concat(State.Partitions.Select(p => $"""<input type="radio" name="{ConsentState.PartitionField}" value="{p.Key}" />"""))
+                string.Concat(State.Partitions.Select(p => $"""<input type="radio" name="{ConsentState.PartitionField}" value="{WebUtility.HtmlEncode(p.Key)}" /> {WebUtility.HtmlEncode(p.Name)}"""))
                 + $"""<button name="{ConsentState.DecisionField}" value="{ConsentState.Deny}">No</button>"""));
     }
 
@@ -173,7 +173,8 @@ public sealed partial class IdentityHostTests
     public async Task A_member_signs_in_and_consents_through_the_apps_own_pages_under_a_mount_and_the_client_redeems_its_code()
     {
         var db = await DatabaseAsync();
-        await using var app = await ThirdPartyHostAsync(db, issuer: Site + "/auth/", front: BehindTheProxy, identity: o =>
+        await using var app = await ThirdPartyHostAsync(db, issuer: Site + "/auth/", front: BehindTheProxy,
+            clients: t => t.Subscopes("live").PartitionNames(partition => new NamePartition(partition)), identity: o =>
         {
             o.Paths.Authorize = "/oauth/authorize";
             o.Paths.Pages.Login = "/sign-in";
@@ -221,9 +222,11 @@ public sealed partial class IdentityHostTests
         Assert.Equal("no-referrer", consentPage.Headers.GetValues("Referrer-Policy").Single());
         var answer = RenderedForm(consentHtml, "id", "answer");
         Assert.Equal("/auth/oauth/authorize", answer.Action);
-        Assert.Contains($"name=\"{ConsentState.PartitionField}\" value=\"acme\"", consentHtml, StringComparison.Ordinal);
+        Assert.Contains($"name=\"{ConsentState.PartitionField}\" value=\"acme\" /> Acme Corporation", consentHtml, StringComparison.Ordinal);
+        Assert.Contains($"name=\"{ConsentState.PartitionField}\" value=\"acme:live\" /> Acme Corporation (live)", consentHtml, StringComparison.Ordinal);
 
-        using var answered = await SubmitAsync(http, answer, Site, (ConsentState.PartitionField, "acme"), (ConsentState.DecisionField, ConsentState.Allow));
+        // The exact key the app's page posts is the one the delegate acts at.
+        using var answered = await SubmitAsync(http, answer, Site, (ConsentState.PartitionField, "acme:live"), (ConsentState.DecisionField, ConsentState.Allow));
         var returned = Returned(answered);
         Assert.Equal("s1", returned["state"]);
         using var exchanged = await http.PostAsync("/auth/connect/token", new FormUrlEncodedContent(new Dictionary<string, string>
@@ -233,6 +236,8 @@ public sealed partial class IdentityHostTests
         }), Ct);
         var tokens = JsonDocument.Parse(await exchanged.Content.ReadAsStringAsync(Ct)).RootElement;
         Assert.True(tokens.TryGetProperty("access_token", out _), tokens.ToString());
+        var live = await McpAsync(http, "tools/call", Call("identity_tenant_read", new { scope = "acme:live" }), tokens.GetProperty("access_token").GetString(), path: "auth/mcp");
+        Assert.False(live.Body.GetProperty("result").TryGetProperty("isError", out var failed) && failed.GetBoolean(), live.Body.ToString());
     }
 
     [Fact]

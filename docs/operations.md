@@ -262,7 +262,10 @@ sends: made of what durably names the write (the id it picks), never a new one p
 
 An attribute of the app's marked `[OperationMetadata]`, put on an operation, is captured into the catalog with it: read
 back as `descriptor.Get<T>()` wherever a descriptor is (the access policy's `AccessRequest.Operation`, `ListsAsync`'s
-operation, an outcome's), and shown by `GET /ops` beside the operation's input and result schemas.
+operation, an outcome's), and shown by `GET /ops` beside the operation's input and result schemas, under `metadata`: each
+attribute an object of its properties, keyed by its name without `Attribute` (`Feature`), or by its full name where
+another on the operation shares that name (its assembly-qualified name where two assemblies' types share that); one put on more than once (`AllowMultiple`) is `Feature#1`, `Feature#2`, in
+the order it's declared; a key still taken (by a name another .NET language allows) gains `~2`, `~3`.
 
 <!-- snippet: operation-metadata -->
 ```csharp
@@ -607,5 +610,5 @@ and whether a read whose count can't be taken runs, are the app's. Everything el
   `Join.Invited` on the generated write.
 - [A `Guid` scope key from `generate operation`](decisions/generate-operation-a-guid-scope-key.md): held; change the
   generated `string` to `Guid` and its key to `.ToString()`.
-- [A quota's limit changed at run time](decisions/a-quotas-limit-changed-at-run-time.md): per client, the app's policy,
+- [A quota's limit changed at run time, per client](decisions/a-quotas-limit-changed-at-run-time.md): the app's policy,
   under the declared limit; per plan, [`[PlanLimit]`](plans.md#a-quotas-limit-per-plan).

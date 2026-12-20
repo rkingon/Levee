@@ -134,6 +134,9 @@ public static partial class LeveeSchema
                 if nullif(p_parent, '') is not null then
                   v_parent := {{schema}}.levee_parent_key(p_parent);
                 end if;
+                -- The issued leads before the client's row, as an ending takes them: a write revoking, then issuing, at a parent as
+                -- it's ended waits for the ending, or the ending for it, never each for the other.
+                perform from {{schema}}.{{CredentialLeadTable}} l where l.kind = '{{Levee.CredentialLeads.RegisteredClient}}' and l.issued for share;
                 update {{schema}}.{{RegisteredClientTable}} c set revoked_at = now()
                   where c.id = p_id and c.scope_key is not distinct from nullif(p_scope_key, '') and c.parent is not distinct from v_parent
                     and c.revoked_at is null;

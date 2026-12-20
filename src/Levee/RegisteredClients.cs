@@ -139,7 +139,7 @@ public enum RegisteredClientState
 public sealed record ParentClientAdmitter : Principal, IParentScopedPrincipal
 {
     internal ParentClientAdmitter(string parent)
-        : base("levee.identity")
+        : base(IdentitySender.Subject)
     {
         Parent = parent;
     }

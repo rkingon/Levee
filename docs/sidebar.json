@@ -134,7 +134,10 @@
         "planned-001-alpha6": "decisions/#built",
         "open": "decisions/#built",
         "keep-a-value-derived-from-an-aggregate-its-stamp-when-its-stale-and-its-recompute-a-households-forecast": "decisions/#keep-a-value-derived-from-an-aggregate-its-stamp-when-its-stale-and-its-recompute-a-teams-forecast",
-        "a-sign-in-page-of-leveeidentitys-the-apps-own-component": "decisions/#sign-ins-pages-are-the-apps-own-components"
+        "a-sign-in-page-of-leveeidentitys-the-apps-own-component": "decisions/#sign-ins-pages-are-the-apps-own-components",
+        "reserving-the-levee-package-prefix-on-nugetorg": "https://github.com/rkingon/Levee/blob/main/RELEASING.md#the-account-outside-any-release",
+        "levee-package-prefix-reservation": "https://github.com/rkingon/Levee/blob/main/RELEASING.md#the-account-outside-any-release",
+        "a-quotas-limit-changed-at-run-time-per-client-or-per-plan": "decisions/#a-quotas-limit-changed-at-run-time-per-client"
       }
     },
     "reference/startup-checks": {
@@ -289,13 +292,27 @@
     },
     "decisions/why-not": {
       "fragments": {
+        "a-third-party-client-acting-in-a-partitions-sub-scopes-acmelive": "decisions/#a-third-party-client-acting-in-a-partitions-sub-scopes-acmelive",
         "consentrefusedyourconsentrefusedpage-reads-as-doubled-brackets": "decisions/#consentrefusedyourconsentrefusedpage-a-type-argument-the-app-names-is-written-as-a-name",
         "keep-a-value-derived-from-an-aggregate-its-stamp-when-its-stale-and-its-recompute-a-households-forecast": "decisions/why-not/#keep-a-value-derived-from-an-aggregate-its-stamp-when-its-stale-and-its-recompute-a-teams-forecast",
         "a-unit-on-a-lists-numeric-items": "decisions/#a-unit-on-a-lists-numeric-items",
+        "an-organization-wound-down-its-last-member-removed": "decisions/#an-organization-wound-down-its-last-member-removed",
         "a-quota-counted-by-an-inputs-member-sign-ups-per-address": "decisions/#a-quota-counted-by-an-inputs-member-sign-ups-per-address",
         "a-child-its-converter-cant-read-holding-back-its-siblings-poll": "decisions/#a-child-its-converter-cant-read-holding-back-its-siblings-poll",
         "a-signed-in-webs-session-cookie-under-a-proxys-default-header-limit": "decisions/#a-signed-in-webs-session-cookie-under-a-proxys-default-header-limit",
-        "an-operation-held-to-a-parent-an-organizations-own-writes": "decisions/#an-operation-held-to-a-parent-an-organizations-own-writes"
+        "an-operation-held-to-a-parent-an-organizations-own-writes": "decisions/#an-operation-held-to-a-parent-an-organizations-own-writes",
+        "a-tools-verb-tested": "decisions/#a-tools-verb-tested",
+        "an-upgraded-apps-agentsmd-as-the-version-it-moved-to-writes-it": "decisions/#an-upgraded-apps-agentsmd-as-the-version-it-moved-to-writes-it",
+        "leveeidentitys-own-operations-subject-named-by-a-constant": "decisions/#leveeidentitys-own-operations-subject-named-by-a-constant",
+        "the-scaffolds-editorconfig-section-for-migrations-built-through-a-symlinked-path": "decisions/#the-scaffolds-editorconfig-section-for-migrations-built-through-a-symlinked-path",
+        "reserving-the-levee-package-prefix-on-nugetorg": "https://github.com/rkingon/Levee/blob/main/RELEASING.md#the-account-outside-any-release",
+        "a-development-stand-in-that-delivers-sign-in-codes-under-dotnet-levee-dev": "decisions/#a-development-stand-in-that-delivers-sign-in-codes-under-dotnet-levee-dev",
+        "a-person-signed-in-from-a-command-line-in-an-app-with-no-web": "decisions/#a-person-signed-in-from-a-command-line-in-an-app-with-no-web",
+        "several-webs-registered-by-the-tool": "decisions/#several-webs-registered-by-the-tool",
+        "a-quotas-limit-changed-at-run-time-per-client-or-per-plan": "decisions/why-not/#a-quotas-limit-changed-at-run-time-per-client",
+        "dotnet-levee-new-that-scaffolds-sign-in-with-leveeidentity": "decisions/#dotnet-levee-new-that-scaffolds-sign-in-with-leveeidentity",
+        "authenticator-app-codes-totp-as-a-second-factor": "decisions/#authenticator-app-codes-totp-as-a-second-factor",
+        "a-vendors-answer-read-as-its-bytes": "decisions/#a-vendors-answer-read-as-its-bytes"
       }
     },
     "reference/options": {

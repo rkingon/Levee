@@ -1,0 +1,39 @@
+using Levee.Web;
+using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.Mvc;
+
+namespace Examples.Web;
+
+/// <summary>A web whose own page is where a browser whose session ended signs in again, in place of the provider's.</summary>
+internal static class SignInAgainPage
+{
+    public static WebApplication Compose(WebApplicationBuilder builder)
+    {
+        // begin-snippet: web-sign-in-again
+        // A browser whose session ended goes to the app's own page, ?returnUrl= the page it was on, never the provider's.
+        builder.Services.AddLeveeWeb(o => o.Paths.SignInAgain = "/log-in");
+        var app = builder.Build();
+        // The page itself, at each step: where to go back to, and once a code is sent its flow, carried in the address.
+        app.MapGet("/log-in", (string? returnUrl, string? flow) => new RazorComponentResult<Components.LogIn>(new { ReturnUrl = returnUrl, Flow = flow }));
+        // Both steps post to the page itself: beneath it, a browser still sending the ended session's cookie is answered as ended.
+        app.MapPost("/log-in", async ([FromForm] string? phone, [FromForm] string? code, [FromForm] string? flow, [FromForm] string? returnUrl,
+            HttpContext http, CancellationToken ct) =>
+        {
+            var back = QueryString.Create("returnUrl", returnUrl ?? "");
+            if (code is null)
+            {
+                return await http.SendSignInCodeAsync(phone ?? "", ct) switch
+                {
+                    { IsSuccess: false } refused => LeveeResults.Failure(refused.Error!),
+                    var sent => Results.LocalRedirect($"~/log-in{back.Add("flow", sent.Value.Flow)}"),
+                };
+            }
+            // Signed in, the guest's work merged: the web's sign-in sends the person straight back, the address held to the web's own.
+            return await http.SignInWithCodeAsync(code, flow, ct) is { IsSuccess: false } failed
+                ? LeveeResults.Failure(failed.Error!)
+                : Results.LocalRedirect($"~/sign-in{back}");
+        });
+        // end-snippet
+        return app;
+    }
+}

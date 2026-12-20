@@ -240,7 +240,8 @@ put into a path (`Uri.EscapeDataString`).
 A body, sent or read, is a record class of the vendor's that the wire writes as an object, or `Unit` for none: never
 text, a `JsonElement`, a collection, an enumerable record, a record with its own `[JsonConverter]`, a class with settable
 members or a record struct, none of which holds the vendor to members of its own. One predicate decides, compiled into
-both LEVEE023 and the client.
+both LEVEE023 and the client. A document that's no record (a PDF, an image) is read as its bytes, held to its media type
+([below](#a-document-read-as-its-bytes)).
 
 A typed client several adapters share (one vendor's transport behind two ports) lives in an Infrastructure project.
 `[AdapterSetup]` is an Adapter project's alone, so the shared client's registration is a public `IServiceCollection`
@@ -730,7 +731,7 @@ public Task<Result<AcmePart?>> FindAsync(string number, CancellationToken ct) =>
 <!-- end-snippet -->
 
 The read is handed whatever Levee doesn't answer itself ([Failures](#failures)): `reply.Read<T>()` reads the body into a
-vendor's record, `reply.Header(name)` a header, `reply.CredentialRefused(why)` the vendor refusing the call's credential
+vendor's record, `reply.Bytes(expectedMediaType)` a document as its bytes, `reply.Header(name)` a header, `reply.CredentialRefused(why)` the vendor refusing the call's credential
 (the status its documentation gives for a key it doesn't know or a client it disabled), and `reply.Unexpected(why)` an
 answer the action doesn't read.
 
@@ -742,6 +743,38 @@ one missing.
 A value the app's type refuses (a rate of zero) is the vendor breaking its contract, answered
 `Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, ...)` from the adapter, not the domain's validation error, which
 would tell the caller their input was wrong. A refusal's text for people isn't the app's to repeat: map its code.
+
+### A document, read as its bytes
+
+A body that's no record (an invoice's PDF, a scan, a tenant's export) is read whole as the bytes the vendor sent, by the
+action's own read:
+
+<!-- snippet: provider-bytes -->
+```csharp
+// A part's drawing is a PDF, no record: read as the bytes Acme sent, held to the media type asked for.
+[ProviderAction("parts.drawing", Acts.Reads)]
+public Task<Result<byte[]>> DrawingAsync(string number, CancellationToken ct) =>
+    acme.SendAsync(ProviderRequest.Get($"parts/{Uri.EscapeDataString(number)}/drawing").WithHeader("Accept", "application/pdf"), reply => reply.Status switch
+    {
+        HttpStatusCode.OK => reply.Bytes("application/pdf"),
+        _ => reply.Unexpected(),
+    }, ct);
+```
+<!-- end-snippet -->
+
+`reply.Bytes(expectedMediaType)` takes one media type, `type/subtype` (a wildcard or a parameter is thrown): an answer
+whose `Content-Type` is another, none, or more than one is `provider.unexpected_response`, its parameters (a `charset`)
+aside. The body is the one Levee already read, within
+`MaxAnswerBytes` (4 MiB unless the deployment raises it, up to 256 MiB): past it, the send is unexpected before the read
+runs. A request asks for JSON (`Accept: application/json`) unless the action names its own `Accept`, which is then the
+only one sent. A JSON body the app reads is one of the vendor's records, `Read<T>()`; bytes are for one it keeps as sent.
+
+Only an `Acts.Reads` action sent whole reads bytes: one that changes the vendor answers what it did, a record the app is
+held to, and a streamed send is read as it arrives. Either is answered `provider.unexpected_response` with its fix, never
+sent again ([run-time checks](reference/run-time-checks.md#vendor-calls)). In Development, a stand-in answers a document
+with `StandInAnswer.Body(HttpStatusCode.OK, "application/pdf", <yourBytes>)`, and a recording run passes it through unkept;
+a test answers it on the provider's wire, `<yourWire>.AnswersBody(HttpStatusCode.OK, "application/pdf", <yourBytes>)`
+([its decision](decisions/a-vendors-body-read-as-bytes.md)).
 
 ## A streamed answer
 
@@ -797,7 +830,7 @@ internal sealed class AcmeReplies(AcmeChatApi acme) : IReplies
 ```
 <!-- end-snippet -->
 
-The request asks for `text/event-stream`, and is sent again only before its answer's first byte; after it, nothing is
+The request asks for `text/event-stream` unless the action names its own `Accept`, and is sent again only before its answer's first byte; after it, nothing is
 (Levee's retries, a handler of the provider's, a credential had again for a read that answers it refused), since what the
 vendor did can't be undone. A failure past the first event is thrown from the enumeration as
 `OperationFailedException` with Levee's code, and a handler that lets it go answers that error, rolled back, as if it had
@@ -1320,6 +1353,8 @@ internal sealed class AcmePartsStandIn : IAcmePartsApiStandIn
         "parts/NONE" => Vendor.NotFound(),
         var path => StandInAnswer.Json(HttpStatusCode.OK, new AcmePart(path["parts/".Length..], "Gasket")),
     };
+
+    public StandInAnswer Drawing(StandInRequest request) => StandInAnswer.Body(HttpStatusCode.OK, "application/pdf", "%PDF-1.7\n"u8.ToArray());
 }
 ```
 <!-- end-snippet -->
@@ -1430,7 +1465,8 @@ public AcmePaymentsTests()
 
 Each send takes the next answer queued, in order: `Answers(status, record)`, one of the vendor's records as the
 provider's wire writes it; `AnswersJson(status, json)`, the vendor's JSON as its documentation shows it, for records the
-test can't name; `Answers(status)`, no body; the last two with a `retryAfter` or other headers; `Unreachable()`, the
+test can't name; `Answers(status)`, no body; the last two with a `retryAfter` or other headers;
+`AnswersBody(status, contentType, bytes)`, a document that's no record, read as its bytes; `Unreachable()`, the
 connection failing; `TimesOut()`, never answered, until the attempt's timeout (set `Calls:AttemptTimeout` short);
 `Streams(status, events => ...)`, server-sent events, each `Event(record, name)` or `EventData(json, name)`, then
 `BreaksOff()` or `GoesIdle()` where the stream doesn't end. A
@@ -1625,4 +1661,3 @@ logged, and how a client-credentials token is had, kept and had again, is Levee'
   on each member a record sends.
 - [`generate adapter` for a port that both sends and reads, or takes a sealed credential](decisions/generate-adapter-acts-per-method-and-a-sealed-port.md):
   held; generate it for a port of one kind, or write the adapter by hand.
-- [A vendor's answer read as bytes](decisions/a-vendors-body-read-as-bytes.md): one of its records.

@@ -76,13 +76,18 @@ public static partial class IdentityEndpoints
         {
             return Refused(Errors.AccessDenied, "This account doesn't sign in here.");
         }
-        if (users.SupportsUserLockout)
-        {
-            await users.ResetAccessFailedCountAsync(user);
-        }
         var proof = new Proof(Guid.NewGuid().ToString("N"), "otp", null, redeemed.VerifiedAt, Here: true);
         var decided = await decisions.DecideAsync(proof.Attempt(user.Id, asking.Client) with { FirstParty = true }, ct);
-        return Refusal(decided) ?? await CallerAsync(users, identity, options, user, decided.Kind!.Value, proof, request.GetScopes(), decided.StaffGrant,
+        if (Refusal(decided) is { } undecided)
+        {
+            return undecided;
+        }
+        // The count of wrong tries ends only with the sign-in they were tries at, once the app's decision admits it.
+        if (!await accounts.EndTriesAsync(user, redeemed.Channel, ct))
+        {
+            return Refused(Errors.AccessDenied, "This account doesn't sign in here.");
+        }
+        return await CallerAsync(users, identity, options, user, decided.Kind!.Value, proof, request.GetScopes(), decided.StaffGrant,
             firstParty: asking.Client);
     }
 }

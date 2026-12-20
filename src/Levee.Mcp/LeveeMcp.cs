@@ -14,8 +14,9 @@ public sealed class LeveeMcpOptions
 {
     /// <summary>
     /// Who a call runs as, in-process (the request's user, a turn's agent), or null for no one. Required unless <see cref="Send"/>
-    /// is set. Where the access policy or an admission answers listing (<see cref="IAccessPolicy.ListsAsync"/>), it's who a
-    /// <c>tools/list</c> is for too, asked with that request and no <see cref="RequestContext{TParams}.Params"/>.
+    /// is set. It's who a <c>tools/list</c> is for too, asked with that request and no <see cref="RequestContext{TParams}.Params"/>,
+    /// and listed as <c>GET /ops</c> lists them: what the access policy and the admissions list (<see cref="IAccessPolicy.ListsAsync"/>),
+    /// within their credential's access words.
     /// </summary>
     public Func<RequestContext<CallToolRequestParams>, ValueTask<Principal?>>? Principal { get; set; }
 
@@ -37,10 +38,17 @@ public sealed class LeveeMcpOptions
     /// <summary>
     /// How a call is sent when this process has no dispatcher: to the app over the wire (its <c>/ops</c>), for an MCP server
     /// that runs beside the client. The default sends in-process through the <see cref="Dispatcher"/>'s client path. Such a
-    /// server projects no operation a module of Levee's own contributes for staff alone: it can't judge who lists it, so
-    /// those are the Host's own MCP server's, in-process.
+    /// server projects no operation a module of Levee's own contributes for staff alone: those are the Host's own MCP server's,
+    /// in-process, where the staff it serves are judged.
     /// </summary>
     public Func<RequestContext<CallToolRequestParams>, string, JsonElement, CancellationToken, Task<Result<JsonElement>>>? Send { get; set; }
+
+    /// <summary>
+    /// How a <c>tools/list</c> asks the app what its caller is shown, required with <see cref="Send"/>: the app's <c>GET /ops</c>
+    /// answer, over the same wire, for the same request a call's <see cref="Send"/> is handed (with no
+    /// <see cref="RequestContext{TParams}.Params"/>). The tools it doesn't name are left out; its failure fails the listing.
+    /// </summary>
+    public Func<RequestContext<CallToolRequestParams>, CancellationToken, Task<Result<JsonElement>>>? List { get; set; }
 
     /// <summary>The catalog to project, when the process has none of its own (a remote server: a Contracts project's <c>LeveeCatalog</c>).</summary>
     public OperationCatalog? Catalog { get; set; }
@@ -83,6 +91,15 @@ public static class LeveeMcpBuilderExtensions
         if (mcp.BoundInputs.Count > 0 && mcp.Bind is null)
         {
             throw new InvalidOperationException("BoundInputs are filled by Bind: set it.");
+        }
+        if (mcp.List is not null && mcp.Send is null)
+        {
+            throw new InvalidOperationException("List asks the app over the wire Send sends on, and there's no Send. Fix: set Send beside it, or leave List unset to list in-process.");
+        }
+        if (mcp.Send is not null && mcp.List is null)
+        {
+            throw new InvalidOperationException(
+                "A server that sends each call to the app's /ops lists by it too: Send needs List, so tools/list shows each caller only what the app's GET /ops lists them. Fix: o.List = (request, ct) => <GET /ops over Send's wire, as the same caller, its answer handed back as it came>.");
         }
         builder.Services.AddSingleton<IProjectedTools>(services => new ProjectedTools(
             OperationTool.For(mcp.Catalog ?? services.GetRequiredService<OperationCatalog>(), mcp, services.GetService<OperationCatalog>())
@@ -130,8 +147,7 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
     /// <param name="serving">The catalog of the dispatcher this process sends through, where it has one.</param>
     public static List<OperationTool> For(OperationCatalog catalog, LeveeMcpOptions mcp, OperationCatalog? serving = null)
     {
-        // Over the wire there's no dispatcher to judge who lists it, so what only staff are shown is left to the Host's own server;
-        // in-process, it's what the serving catalog holds, as it describes it: a module it doesn't compose has none.
+        // Over the wire, what only staff are shown is left to the Host's own server; in-process, it's what the serving catalog holds, as it describes it: a module it doesn't compose has none.
         var tools = catalog.All.Select(d => d.StaffOnly && mcp.Send is null ? serving?.Find(d.Name) is { StaffOnly: true } held ? held : null : d)
             .OfType<OperationDescriptor>()
             .Where(d => !d.Internal && !d.Streams && !(d.StaffOnly && mcp.Send is not null) && (mcp.Include?.Invoke(d) ?? true))
@@ -223,36 +239,38 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
     }
 
     /// <summary>
-    /// <paramref name="listed"/> as the access policy and the admissions list it to the caller, when either answers listing
-    /// (<see cref="IAccessPolicy.ListsAsync"/>, <see cref="IAdmission.ListsAsync"/>); as it is otherwise, asking no one. Only
-    /// this projection's tools are judged.
+    /// <paramref name="listed"/> as <c>GET /ops</c> lists it to the caller: in-process, by the same listing (the access policy, the
+    /// admissions, the credential's access words); over the wire, as the app's own answers (<see cref="LeveeMcpOptions.List"/>).
+    /// Only this projection's tools are judged.
     /// </summary>
     internal static async ValueTask<ListToolsResult> ListAsync(ListToolsResult listed, RequestContext<ListToolsRequestParams> request,
         IReadOnlyDictionary<string, OperationTool> tools, LeveeMcpOptions mcp, IServiceProvider root, CancellationToken ct)
     {
         var services = request.Services ?? root;
         var ours = listed.Tools.Where(t => tools.ContainsKey(t.Name)).Select(t => tools[t.Name].Descriptor).ToList();
+        // A remote projection's platform lists by caller itself, asked through List; an in-process one asks its own listing.
         await using var listing = ours.Count > 0 && mcp.Send is null ? services.GetService<Dispatcher>()?.Listing() : null;
-        // A remote projection's platform lists by caller itself; only an in-process one asks its own access policy.
-        var byCaller = listing is { ByCaller: true } ? listing : null;
+        var remote = mcp.List;
         // A credential presented and refused, or one that can't be attributed, is no one, as a call's and GET /ops' are, never
         // the anonymous caller it would resolve to.
         var credential = request.Services?.GetService<IRequestCredential>();
-        if (ours.Count == 0 || (byCaller is null && credential is null))
+        if (ours.Count == 0 || (listing is null && remote is null && credential is null))
         {
             return listed;
         }
         var log = services.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()?.CreateLogger("Levee.Mcp");
         EvidenceSelection? selection = null;
         Principal? caller = null;
+        Projected? projected = null;
         try
         {
             selection = credential is null ? null : await credential.SelectAsync(services, request.User is not null);
-            if (selection is not { Stops: true } && byCaller is not null)
+            if (selection is not { Stops: true } && (listing is not null || remote is not null))
             {
                 // The delegate a call runs as, asked with no tool's parameters: its request is tools/list, its user the selection's.
                 var asked = new RequestContext<CallToolRequestParams>(request.Server, request.JsonRpcRequest, null!) { Services = request.Services };
-                caller = await Projected.Of(asked, selection).MapAsync(mcp.Principal!);
+                projected = Projected.Of(asked, selection);
+                caller = listing is null ? null : await projected.MapAsync(mcp.Principal!);
             }
         }
         catch (BlankSubjectException e)
@@ -276,16 +294,29 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
         {
             throw Refused(Error.Unauthenticated(stopped.Why!));
         }
-        if (byCaller is null)
+        if (listing is null && remote is null)
         {
             return listed;
         }
         HashSet<OperationDescriptor> shown = [];
-        // Without a caller none of them is shown: each call would answer unauthenticated.
-        if (caller is not null)
+        if (remote is not null)
         {
-            var result = await byCaller.ListedAsync(caller, ours, ct);
+            var answered = await remote(projected!.View, ct);
+            var names = answered.IsSuccess ? Listed(answered.Value) : throw Refused(answered.Error);
+            shown = [.. ours.Where(d => names.Contains(d.Name))];
+        }
+        else if (caller is not null)
+        {
+            var result = await listing!.ListedAsync(caller, ours, ct);
             shown = result.IsSuccess ? [.. result.Value] : throw Refused(result.Error);
+        }
+        // No one, from a request that presented nothing and carries no signed-in user, where nothing lists by caller: every
+        // tool, as it always was. Otherwise, a credential or a user mapped to no one included, none: each call would answer
+        // unauthenticated.
+        else if (listing is { ByCaller: false } && selection is not { Outcome: SelectionOutcome.Proven or SelectionOutcome.App }
+            && request.User?.Identities.Any(i => i.IsAuthenticated) != true)
+        {
+            shown = [.. ours];
         }
         listed.Tools = [.. listed.Tools.Where(t => !tools.TryGetValue(t.Name, out var tool) || shown.Contains(tool.Descriptor))];
         // Absent, a scope reads as public, which a shared gateway may answer to every caller.
@@ -293,8 +324,27 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
         return listed;
     }
 
-    private static McpException Refused(Error error) =>
-        new(JsonSerializer.Serialize(ProblemView.From(error, Activity.Current?.TraceId.ToHexString() ?? ActivityTraceId.CreateRandom().ToHexString()), LeveeJson.Options));
+    /// <summary>The operations a <c>GET /ops</c> answer names: the name alone, which every Host version answers alike.</summary>
+    private static HashSet<string> Listed(JsonElement answer)
+    {
+        if (answer.ValueKind == JsonValueKind.Array && answer.EnumerateArray().All(o =>
+                o.ValueKind == JsonValueKind.Object && o.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String))
+        {
+            return answer.EnumerateArray().Select(o => o.GetProperty("name").GetString()!).ToHashSet(StringComparer.Ordinal);
+        }
+        // The app's own List answering something else: never read as every tool, nor as none.
+        throw new InvalidOperationException("LeveeMcpOptions.List answered something other than GET /ops' answer. Fix: hand back its body as it came, an array of operations, each with its name.");
+    }
+
+    /// <summary>
+    /// A listing refused as a JSON-RPC error. The caller's own refusal is coded as its HTTP status, an application-defined code
+    /// clear of the range JSON-RPC and MCP reserve; the server's failure is an internal error.
+    /// </summary>
+    private static McpProtocolException Refused(Error error)
+    {
+        var problem = ProblemView.From(error, Activity.Current?.TraceId.ToHexString() ?? ActivityTraceId.CreateRandom().ToHexString());
+        return new(JsonSerializer.Serialize(problem, LeveeJson.Options), problem.Status < 500 ? (McpErrorCode)problem.Status : McpErrorCode.InternalError);
+    }
 
     private static readonly Action<Microsoft.Extensions.Logging.ILogger, string, Exception?> RenderFailedMessage =
         Microsoft.Extensions.Logging.LoggerMessage.Define<string>(Microsoft.Extensions.Logging.LogLevel.Error, new(1, "RenderFailed"),

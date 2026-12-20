@@ -182,7 +182,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor ToolProcess = Rule(
         "LEVEE017", "A Tool is a process",
-        "This Tool project builds a library, but a Tool is a process, run as the database's owner, that nothing references. Fix: set <OutputType>Exe</OutputType>; code a Host or Composition needs belongs in another role",
+        "This Tool project builds a library, but a Tool is a process, run as the database's owner, that nothing that ships references; a pipeline test may, to run its verbs in process. Fix: set <OutputType>Exe</OutputType>; code a Host or Composition needs belongs in another role",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor SideConnection = Rule(
@@ -363,7 +363,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor CheckActs = Rule(
         "LEVEE117", "A check decides, it doesn't act",
-        "{0} is {1}, and it holds {2} ({3}): an access policy, a module's grant or an admission decides whether a call runs, and what it would send, enqueue, cancel or call at a vendor runs for a call that may be refused, retried as a read, or never run, where the operation that does it declares those effects. Fix: decide from the request and what its ports read; send, enqueue, cancel jobs and call vendors from the handler of the operation that does it");
+        "{0} is {1}, and it holds {2} ({3}): an access policy, a module's grant, an admission or a flag source decides whether a call runs, and what it would send, enqueue, cancel or call at a vendor runs for a call that may be refused, retried as a read, or never run, where the operation that does it declares those effects. Fix: decide from the request and what its ports read; send, enqueue, cancel jobs and call vendors from the handler of the operation that does it");
 
     public static readonly DiagnosticDescriptor CheckLooksUp = Rule(
         "LEVEE117", "A check decides, it doesn't act",
@@ -372,7 +372,7 @@ internal static class Descriptors
     /// <summary>At a composition root, for a check of a project it references, reached through an adapter only the root sees.</summary>
     public static readonly DiagnosticDescriptor CheckActsThrough = Rule(
         "LEVEE117", "A check decides, it doesn't act",
-        "{0} is {1}, and what it holds as {2} reaches, through a port's adapter its own project doesn't see, what acts or resolves services ({3}): an access policy, a module's grant or an admission decides whether a call runs, and what it would do runs for a call that may be refused, retried as a read, or never run. Fix: the port's adapter reads, holding nothing that sends, enqueues or resolves services; what acts goes in the handler of the operation that does it",
+        "{0} is {1}, and what it holds as {2} reaches, through a port's adapter its own project doesn't see, what acts or resolves services ({3}): an access policy, a module's grant, an admission or a flag source decides whether a call runs, and what it would do runs for a call that may be refused, retried as a read, or never run. Fix: the port's adapter reads, holding nothing that sends, enqueues or resolves services; what acts goes in the handler of the operation that does it",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor ScopeUndeclared = Rule(
@@ -722,7 +722,7 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor OutcomeUnanswered = Rule(
         "LEVEE127", "What the catalog declares, a test asserts",
         "{0}'s {1} reads its answer by {2}, and no test here answers it on {0}'s wire, so what the adapter makes of it is held to nothing. "
-        + "Fix: answer it on the wire AddLeveeVendorWire(\"{0}\") returned, kept in a field, property or local, before what sends {1}: <yourWire>.Answers({3}); or, with the body it reads, <yourWire>.AnswersJson({3}, <yourJson>);",
+        + "Fix: answer it on the wire AddLeveeVendorWire(\"{0}\") returned, kept in a field, property or local, before what sends {1}: <yourWire>.Answers({3}); or, with the body it reads, <yourWire>.AnswersJson({3}, <yourJson>), or, for a document it reads as its bytes, <yourWire>.AnswersBody({3}, \"<your/media-type>\", <yourBytes>);",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor OutcomeUntraced = Rule(

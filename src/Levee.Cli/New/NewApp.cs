@@ -431,7 +431,7 @@ internal static partial class NewApp
                     <!-- Levee's packages and tool move together. -->
                     <PackageVersion Include="Levee" Version="{{version}}" />
                     <PackageVersion Include="Levee.EntityFrameworkCore" Version="{{version}}" />
-                    <PackageVersion Include="Levee.ApiAccess" Version="{{version}}" />
+                    <PackageVersion Include="Levee.ApiAccess" Version="{{version}}" />{{(shape.SignIn ? $"\n    <PackageVersion Include=\"Levee.Identity\" Version=\"{version}\" />\n    <PackageVersion Include=\"Levee.Identity.Host\" Version=\"{version}\" />" : "")}}
                     <PackageVersion Include="Levee.Oxbow" Version="{{version}}" />
                     <PackageVersion Include="Levee.AspNetCore" Version="{{version}}" />
                     <PackageVersion Include="Levee.Mcp" Version="{{version}}" />
@@ -516,17 +516,14 @@ internal static partial class NewApp
                 A Levee app: the platform is a catalog of operations, and every call goes through one pipeline. Wrong code
                 fails the build (LEVEE rules) or fails at the database; fix the code, never the rule.
 
-                **Before designing anything, run `dotnet levee brief`.** It prints an index of every need an app meets (an edit
-                two people make, work after a commit, a nightly run, a live screen, ...), a line each: its name and what to write
-                for it; `dotnet levee brief --need <name>` prints its entry. Read what every need sits in first, as it says.
-                Before writing a need, print its entry: each shape for it, Levee's and this app's own (a `[Brief]` in its code,
-                each marked with its project), and read the section each names: Levee's with `dotnet levee docs <page>#<heading>`,
-                read from the pinned tool, so Levee {{version}}'s; the app's, the file it names, from the app's root. Each rule
-                the build holds says its fix in its message.
-
-                {{Brief.Unlisted}}
-
-                {{Brief.Idiomatic("`dotnet levee docs api`")}}
+                **Before designing anything, run `dotnet levee brief`.** It's the pinned tool's, so it's the Levee this app
+                builds with, and it moves with every upgrade. It prints an index of every need an app meets (an edit two people
+                make, work after a commit, a nightly run, a live screen, ...), a line each: its name and what to write for it;
+                `dotnet levee brief --need <name>` prints its entry. Read what it says above its index first, and do as it says:
+                what every need sits in, a need it doesn't list, the shape each is written in. Before writing a need, print its
+                entry: each shape for it, Levee's and this app's own (a `[Brief]` in its code, each marked with its project), and
+                read the section each names: Levee's with `dotnet levee docs <page>#<heading>`, read from the pinned tool; the
+                app's, the file it names, from the app's root. Each rule the build holds says its fix in its message.
 
                 - **This app's own:** the access policy is `{{policy}}`; the published catalog is
                   `src/{{name}}.Host/catalog.json`, which `dotnet levee diff` (and `check`) holds the build to, merged entry by
@@ -540,8 +537,8 @@ internal static partial class NewApp
                   its pages. The build refuses a test in the wrong one, and says where it goes.
                 - **Webs** (`dotnet levee generate web <Name>`, `src/{{name}}.<Name>`) serve pages and reach the platform only
                   through its typed client; what they share (the theme, the page-wide elements, elements more than one web
-                  shows) is `src/{{name}}.Web`. `dotnet levee dev` runs every Host and web at once under `dotnet watch`.
-                - **Levee is pinned** at {{version}}, the tool (the tool manifest, `dotnet-tools.json`) and the packages
+                  shows) is `src/{{name}}.Web`. `dotnet levee dev` runs every Host and web at once under `dotnet watch`.{{(shape.SignIn ? "\n" + SignInAgents(name) : "")}}
+                - **Levee is pinned**, the tool (the tool manifest, `dotnet-tools.json`) and the packages
                   (`Directory.Packages.props`) alike: move them together, to a version named exactly
                   (`dotnet tool update Levee.Cli --version <version>`), and the brief moves with them. Just after a
                   release, `--prerelease` can still resolve the version before it, from NuGet's local cache:
@@ -581,7 +578,8 @@ internal static partial class NewApp
                 """,
 
             [$"src/{name}.Adapters/{name}.Adapters.csproj"] = Project("Adapter", references: [$"../{name}.Application/{name}.Application.csproj"],
-                packages: ["Levee.EntityFrameworkCore", .. shape.ApiAccess ? ["Levee.ApiAccess"] : Array.Empty<string>()], tools: ["Microsoft.EntityFrameworkCore.Design"]),
+                packages: ["Levee.EntityFrameworkCore", .. shape.ApiAccess ? ["Levee.ApiAccess"] : Array.Empty<string>(), .. shape.SignIn ? ["Levee.Identity"] : Array.Empty<string>()],
+                tools: ["Microsoft.EntityFrameworkCore.Design"]),
             [$"src/{name}.Adapters/AppDbContext.cs"] = $$"""
                 using Levee.EntityFrameworkCore;
                 using Microsoft.EntityFrameworkCore;
@@ -610,7 +608,7 @@ internal static partial class NewApp
                 public sealed class Entry;
 
                 """,
-            [$"src/{name}.Host/{CatalogFile.Name}"] = Placeholders[^1](name),
+            [$"src/{name}.Host/{CatalogFile.Name}"] = shape.SignIn ? SignInCatalog(name) : Placeholders[^1](name),
             [$"src/{name}.Host/appsettings.json"] = $$"""
                 {
                   "Postgres": {
@@ -654,7 +652,7 @@ internal static partial class NewApp
             [$"tests/{name}.PipelineTests/PipelineFixture.cs"] = $$"""
                 using Levee;
                 using Levee.EntityFrameworkCore;
-                using Levee.Generated;
+                using Levee.Generated;{{(shape.SignIn ? "\nusing Levee.Identity;" : "")}}
                 using Levee.Testing;
                 using Microsoft.AspNetCore.Hosting;
                 using Microsoft.AspNetCore.Mvc.Testing;
@@ -718,14 +716,14 @@ internal static partial class NewApp
                             },
                             // The modules of Levee's own the app composes, as the owner's deploy step installs them.
                             Modules = LeveeComposition.Modules,{{(shape.Composition ? $"\n            // The drains the app declares, read from its registration over the settings the test's Host reads (its\n            // appsettings, user secrets and environment, in Development): each made a role and granted, its login in the settings\n            // the Host is given. None until the app declares one.\n            Plan = LeveeHostPlan.Of<Entry>((services, configuration, environment) => services.{Register(name)}(configuration, environment))," : "")}}{{(shape.ApiAccess ? $"\n            // The app's credential leads, as its Tool writes them after the modules: the declaration the Host composes with.\n            CredentialLeads = {Credentials(name)}.Leads," : "")}}{{(shape.Jobs ? "\n            // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.\n            Jobs = true," : "")}}
-                        }, TestContext.Current.CancellationToken);
+                        }, TestContext.Current.CancellationToken);{{(shape.SignIn ? FixtureSignInStore : "")}}
                         // The database's settings, as a deployment's environment sets them: verified TLS, against the container's own CA.
                         Host = _app.WithWebHostBuilder(host =>
                         {
                             foreach (var (key, value) in _postgres.Settings)
                             {
                                 host.UseSetting(key, value);
-                            }
+                            }{{(shape.SignIn ? "\n            host.UseSetting(\"Postgres:Logins:identity:Username\", \"identity\").UseSetting(\"Postgres:Logins:identity:Password\", \"identity\");" : "")}}
                             // A test sees a failure as a client does, internal and a trace to quote: what threw is in the Host's
                             // logs, written here to the output of the test whose call logged it.
                             host.ConfigureLogging(logs => logs.AddProvider(new TestOutputLogs(line => TestContext.Current.TestOutputHelper?.WriteLine(line))));
@@ -806,6 +804,10 @@ internal static partial class NewApp
         }
         Migrations(files, name);
         Processes(files, name, shape);
+        if (shape.SignIn)
+        {
+            SignIn(files, name, shape);
+        }
         if (packageSource is not null)
         {
             // Written as XML, so a path's & or < is the path's.
@@ -936,7 +938,7 @@ internal static partial class NewApp
     /// </summary>
     internal static bool Scaffolded(string text) =>
         PingType().Match(text) is { Success: true } ping
-        && Placeholders.Any(p => Files.Lf(p(ping.Groups[1].Value)) == Files.Lf(text));
+        && Placeholders.Append(SignInCatalog).Any(p => Files.Lf(p(ping.Groups[1].Value)) == Files.Lf(text));
 
     [GeneratedRegex("""
         "type": "([^"]+)\.Contracts\.Health\.Ping"

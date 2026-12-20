@@ -18,6 +18,12 @@ internal static class Connectors
         o.ThirdPartyClients(t => t.PartitionNames(tenant => new NameTenant(tenant)).TakeStaffConnections(), localhost: builder.Environment.IsDevelopment());
     // end-snippet
 
+    // begin-snippet: third-party-clients-subscopes
+    // A client acting at one of a tenant's modes: consent offers acme, acme:live and acme:test, the member choosing one key.
+    public static LeveeIdentityOptions TakeConnectorsInModes(this LeveeIdentityOptions o) =>
+        o.ThirdPartyClients(t => t.Subscopes("live", "test").PartitionNames(tenant => new NameTenant(tenant)));
+    // end-snippet
+
     // begin-snippet: staff-connections
     // The platform's staff connecting a client of their own (any MCP client), for the words the resource offers staff: each
     // connection begun by a sign-in of its own, under their staff grant. An hour and no refresh unless set otherwise, as here

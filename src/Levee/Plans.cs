@@ -1,3 +1,5 @@
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Levee;
 
 /// <summary>
@@ -43,15 +45,15 @@ public sealed class PlanLimitAttribute(string quota, int limit) : Attribute
 }
 
 /// <summary>
-/// A flag, on or off for each partition: on where its plan turns it on (<see cref="PlanAttribute.Flags"/>) unless the platform
-/// set it otherwise for the partition (<see cref="IPlans.SetFlagAsync"/>). A public sealed record in Contracts, named by its
-/// argument, referenced by its type (LEVEE240): an operation behind it is <see cref="GatedAttribute"/>, a handler asks
-/// <see cref="IPlans.IsOnAsync{TFlag}"/>.
+/// A flag, on or off for each partition: as the app's own flag service answers it (<see cref="IFlagSource"/>), else on where
+/// its plan turns it on (<see cref="PlanAttribute.Flags"/>) unless the platform set it otherwise for the partition
+/// (<see cref="IPlans.SetFlagAsync"/>). A public sealed record in Contracts, named by its argument, referenced by its type
+/// (LEVEE240): an operation behind it is <see cref="GatedAttribute"/>, a handler asks <see cref="IFlags.IsOnAsync{TFlag}"/>.
 /// </summary>
 /// <param name="name">Lowercase and dotted (<c>exports.csv</c>): what the platform sets it by, so never renamed.</param>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [Brief("A feature on for some tenants (a plan's feature, a beta)",
-    Shape = "A [Flag(\"<your.flag>\")] public sealed record in Contracts; [Gated(typeof(<YourFlag>))] on an operation behind it, refused flag.off and unlisted where it's off; await plans.IsOnAsync<YourFlag>(ct) in a handler that only varies. Never a flag read by its name, nor a setting of the deployment's.",
+    Shape = "A [Flag(\"<your.flag>\")] public sealed record in Contracts; [Gated(typeof(<YourFlag>))] on an operation behind it, refused flag.off and unlisted where it's off; await flags.IsOnAsync<YourFlag>(ct) (IFlags) in a handler that only varies. Never a flag read by its name, nor a setting of the deployment's.",
     Index = "a `[Flag(name)]` record, `[Gated(typeof(...))]` on an operation",
     Doc = "docs/plans.md#A flag")]
 public sealed class FlagAttribute(string name) : Attribute
@@ -62,7 +64,8 @@ public sealed class FlagAttribute(string name) : Attribute
 /// <summary>
 /// An operation behind a <see cref="FlagAttribute"/>: where the flag is off for the partition it runs in, it's refused
 /// <see cref="LeveeErrors.FlagOff"/> before its handler, and a listing at that partition leaves it out. Only on an operation
-/// that runs in a partition's scope, in a Host composing <c>Levee.Plans</c>, which refuses to start otherwise.
+/// that runs in a partition's scope, in a Host where <c>Levee.Plans</c> or the app's <see cref="IFlagSource"/> answers it, which
+/// refuses to start otherwise.
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [OperationMetadata]
@@ -103,7 +106,10 @@ public interface IPlans
     /// </summary>
     Task<string?> PlanAsync(CancellationToken ct);
 
-    /// <summary>Whether <typeparamref name="TFlag"/> is on for the operation's partition. From an operation in a partition.</summary>
+    /// <summary>
+    /// Whether <typeparamref name="TFlag"/> is on for the operation's partition, as <see cref="IFlags.IsOnAsync{TFlag}"/> answers
+    /// it, which a handler asks. From an operation in a partition.
+    /// </summary>
     Task<bool> IsOnAsync<TFlag>(CancellationToken ct);
 
     /// <summary>
@@ -122,6 +128,7 @@ public interface IPlans
     /// <summary>
     /// Turns <paramref name="flag"/> on or off for <paramref name="partition"/> whatever its plan says, or back to its plan's
     /// with null: from a platform write's handler. One no <see cref="FlagAttribute"/> declares is <see cref="LeveeErrors.InvalidInput"/>.
+    /// Where the app's <see cref="IFlagSource"/> answers the flag, its answer stands: this holds where it answers null.
     /// </summary>
     Task<Result<Unit>> SetFlagAsync(string partition, string flag, bool? on, CancellationToken ct);
 
@@ -129,7 +136,10 @@ public interface IPlans
     Task SetSettingsAsync<TSettings>(string partition, TSettings settings, CancellationToken ct);
 }
 
-/// <summary>What core holds of plans, flags and settings where the app doesn't compose Levee.Plans.</summary>
+/// <summary>
+/// What core holds of plans and flags: a gate needs something to answer it (the app's <see cref="IFlagSource"/> or
+/// Levee.Plans), a plan's limit needs Levee.Plans, and how a flag is declared holds whichever answers it.
+/// </summary>
 internal static class PlanChecks
 {
     private const string Area = "Plans";
@@ -138,23 +148,49 @@ internal static class PlanChecks
         "{0} declares {1}, and the app doesn't compose Levee.Plans, which keeps it: {2}. "
         + "Fix: reference Levee.Plans from the Adapter project that declares the app's context (<PackageReference Include=\"Levee.Plans\" />).");
 
+    public static readonly StartupCheck Unanswered = new(Area,
+        "{0} declares [Gated(typeof({1}))], and the app doesn't compose Levee.Plans nor register an IFlagSource, either of which answers its flag: "
+        + "it would run for every tenant, whatever its flag. Fix: reference Levee.Plans from the Adapter project that declares the app's context "
+        + "(<PackageReference Include=\"Levee.Plans\" />), or register the app's own flag service in Composition, services.AddSingleton<IFlagSource, YourFlagSource>().");
+
+    public static readonly StartupCheck Unnamed = new(Area,
+        "{0}'s [{1}(\"{2}\")] isn't lowercase and dotted, and it's what the platform sets it by. Fix: [{1}(\"<your.name>\")], named once and never renamed.");
+
+    public static readonly StartupCheck Twice = new(Area,
+        "{0} are each [{1}(\"{2}\")], and a name is what one of them is kept by. Fix: give each a name of its own.");
+
+    public static readonly StartupCheck NoFlag = new(Area,
+        "{0}'s {1} names {2}, which isn't a [Flag] record, so nothing turns it on. Fix: [Flag(\"<your.flag>\")] public sealed record {2}; in Contracts.");
+
+    public static readonly StartupCheck GatedOutside = new(Area,
+        "{0} is [Gated(typeof({1}))], but {2}, and a flag is on or off for a partition. Fix: gate an operation that runs in a partition's scope "
+        + "(IScopedOperation), or take [Gated] off and decide it in the platform's own policy.");
+
+    public static readonly RunTimeCheck NotDeclared = new(Area,
+        "{0} isn't a [{1}] record, so it names nothing to read. Fix: [{1}(\"{2}\")] public sealed record {0}; in Contracts (LEVEE240).");
+
+    /// <summary>As <see cref="Problems(OperationCatalog, bool, bool)"/>, for the process <paramref name="services"/> is: never making its source.</summary>
+    public static IReadOnlyList<string> Problems(IServiceProvider services) =>
+        PlanChecks.Problems(services.GetRequiredService<OperationCatalog>(), services.GetService<ComposedModules>()?.Provides<IPlans>() == true, Flags.Sourced(services));
+
     /// <summary>
-    /// Each operation behind a flag, and each plan limiting a quota, where the app doesn't compose Levee.Plans: neither would be
-    /// held, the operation running for every tenant and the quota at its declared limit.
+    /// Each operation behind a flag nothing answers, and each plan limiting a quota where the app doesn't compose Levee.Plans:
+    /// neither would be held, the operation running for every tenant and the quota at its declared limit. Where the app's
+    /// source answers flags without Levee.Plans, how they're declared too, which Levee.Plans' own check says otherwise.
     /// </summary>
-    public static IReadOnlyList<string> Problems(OperationCatalog catalog, bool composed)
+    public static IReadOnlyList<string> Problems(OperationCatalog catalog, bool composed, bool sourced)
     {
         if (composed)
         {
             return [];
         }
-        var gated = catalog.All.Where(o => o.Get<GatedAttribute>() is not null)
-            .Select(o => PlanChecks.Uncomposed.Format(o.Name, $"[Gated(typeof({o.Get<GatedAttribute>()!.Flag.Name}))]", "it would run for every tenant, whatever its flag"));
-        // A Contracts assembly that loads only in part throws here: a plan it couldn't load is a limit nothing would hold.
-        var limited = catalog.All.Select(o => o.InputType.Assembly).Distinct().SelectMany(a => a.GetTypes())
-            .Where(t => Attribute.IsDefined(t, typeof(PlanAttribute)) && Attribute.IsDefined(t, typeof(PlanLimitAttribute)))
+        var gated = sourced ? []
+            : catalog.All.Where(o => o.Get<GatedAttribute>() is not null).Select(o => PlanChecks.Unanswered.Format(o.Name, o.Get<GatedAttribute>()!.Flag.Name));
+        var declared = FlagDeclarations.Declared(catalog).ToList();
+        var limited = declared.Where(t => Attribute.IsDefined(t, typeof(PlanAttribute)) && Attribute.IsDefined(t, typeof(PlanLimitAttribute)))
             .Select(t => PlanChecks.Uncomposed.Format(t.Name, "[PlanLimit(...)]", "its quotas would be held to their declared limits on every plan"));
-        return [.. gated.Concat(limited)];
+        var flags = sourced ? new FlagDeclarations(catalog.All, declared).Problems : [];
+        return [.. gated.Concat(limited).Concat(flags)];
     }
 }
 

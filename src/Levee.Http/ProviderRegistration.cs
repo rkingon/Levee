@@ -182,6 +182,14 @@ internal static class ProviderChecks
         "{0} {1} acts once, and was sent from {2}'s handler where nothing keeps its marker: Levee.EntityFrameworkCore isn't composed. "
         + "Fix: compose the app's database with AddLeveePostgres<TContext>(); a test of the adapter alone registers services.AddLeveeOnceRecorder() (Levee.Testing).");
 
+    public static readonly RunTimeCheck BytesOfAChange = new("Vendor calls",
+        "{0} {1} acts {2}, and its read took the answer as bytes: what an action that changes the vendor answers is what it did, which the app is held to as one of the vendor's records. "
+        + "Fix: read it as one, reply.Read<YourVendorRecord>(); a document the vendor keeps is fetched by an action of its own, [ProviderAction(\"<your-action>\", Acts.Reads)].");
+
+    public static readonly RunTimeCheck BytesOfAStream = new("Vendor calls",
+        "{0} {1} is streamed, and its read took the answer as bytes, which are read whole within the provider's cap. "
+        + "Fix: send it whole, SendAsync(<yourRequest>, reply => reply.Bytes(\"<your/media-type>\"), ct).");
+
     public static readonly StartupCheck KeyPlacedTwice = new("Vendor calls",
         "{0}.{1} names its key in more than one place, {2}: a key goes where the vendor reads it, once. "
         + "Fix: keep the one the vendor's reference documents for this endpoint, [ProviderAction(..., Acts.ByKey, KeyHeader = \"<Your-Key-Header>\")], "

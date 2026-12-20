@@ -63,15 +63,43 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
             await ShowAsync("That username or password isn't right.");
             return Page();
         }
-        var checkedPassword = await signIn.CheckPasswordSignInAsync(user, password, lockoutOnFailure: true);
-        if (checkedPassword.IsLockedOut)
-        {
-            return RedirectToPage("Lockout");
-        }
-        if (!checkedPassword.Succeeded)
+        // Checked as Identity's sign-in checks a password, but a wrong one is counted in one statement whether or not the browser
+        // waits (two at once both count), and a right one clears nothing: the count ends only with the sign-in it was tries at.
+        if (!await signIn.CanSignInAsync(user))
         {
             await ShowAsync("That username or password isn't right.");
             return Page();
+        }
+        if (users.SupportsUserLockout && await users.IsLockedOutAsync(user))
+        {
+            return RedirectToPage("Lockout");
+        }
+        var checkedAs = user.SecurityStamp;
+        if (!await users.CheckPasswordAsync(user, password))
+        {
+            if (await accounts.CountAsync(accounts.GuessAtProved(user, checkedAs)))
+            {
+                return RedirectToPage("Lockout");
+            }
+            await ShowAsync("That username or password isn't right.");
+            return Page();
+        }
+        if (methods.SecondFactor && methods.SecondFactorProvider is { } provider)
+        {
+            // Once the account enrolled the provider, its code is the second factor, and only it: an address's code would be a
+            // way round it.
+            if (await accounts.EnrolledAsync(user))
+            {
+                var asked = await codes.ChallengeAsync(user.Id, ct);
+                new CodeFlow(CodeChannel.Authenticator, user.Id, CodePurpose.SecondFactor, asked, Addresses.Local(HttpContext, ReturnUrl), user.Id,
+                    await users.GetSecurityStampAsync(user)) { Provider = provider }.Keep(HttpContext);
+                return RedirectToPage("Code", new { flow = asked });
+            }
+            if (!methods.Codes)
+            {
+                await ShowAsync(Unenrolled);
+                return Page();
+            }
         }
         if (methods.SecondFactor)
         {
@@ -105,9 +133,15 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
                 return Page();
             }
             var stamp = await users.GetSecurityStampAsync(user);
-            var issued = await codes.IssueAsync(channel, address, CodePurpose.SecondFactor, IdentityEndpoints.Visitor(HttpContext),
+            var issue = await codes.IssueAsync(channel, address, CodePurpose.SecondFactor, IdentityEndpoints.Visitor(HttpContext),
                 methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct);
-            var challenge = issued?.Challenge ?? Guid.NewGuid();
+            if (issue.VisitorRefused)
+            {
+                await ShowAsync(CodeModel.VisitorOut);
+                return Page();
+            }
+            var issued = issue.Code;
+            var challenge = issued?.Challenge ?? SignInCodeStore.Unissued();
             new CodeFlow(channel, address, CodePurpose.SecondFactor, challenge, Addresses.Local(HttpContext, ReturnUrl), user.Id, stamp).Keep(HttpContext);
             if (issued is not null)
             {
@@ -115,7 +149,7 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
             }
             return RedirectToPage("Code", new { flow = challenge });
         }
-        return await DoneAsync(await accounts.SignInAsync(HttpContext, user, "pwd", ct, existing: true));
+        return await DoneAsync(await accounts.SignInAsync(HttpContext, user, "pwd", ct, existing: true, endsTries: true));
     }
 
     public async Task<IActionResult> OnPostPasskeyOptionsAsync() =>
@@ -146,6 +180,9 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
     /// <summary>A sign-in the app refused.</summary>
     public const string Unadmitted = "That sign-in isn't admitted here, so you weren't signed in.";
 
+    /// <summary>A password whose second factor is an authenticator the account hasn't set up, and no code to send instead.</summary>
+    public const string Unenrolled = "This account has no authenticator app set up, so its password can't sign it in yet. Sign in another way, then set one up.";
+
     private async Task<IActionResult> DoneAsync(SignedIn outcome)
     {
         switch (outcome)
@@ -156,6 +193,9 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
                 return RedirectToPage("Lockout");
             case SignedIn.Unadmitted:
                 await ShowAsync(Unadmitted);
+                return Page();
+            case SignedIn.Changed:
+                await ShowAsync("That username or password isn't right.");
                 return Page();
             default:
                 await ShowAsync("This account can't sign in yet.");
@@ -196,5 +236,5 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
         methods.Sms is not null ? AppPages.Form(HttpContext, Url.Page("Code", "Send"), ("Via", "sms"), ("ReturnUrl", ReturnUrl)) : null, PhoneHint,
         methods.PasswordsDeclared ? AppPages.Form(HttpContext, Url.Page("Login", "Password"), ("ReturnUrl", ReturnUrl)) : null,
         [.. External.Select(s => new ProviderForm(s.DisplayName, AppPages.Form(HttpContext, Url.Page("ExternalLogin"), ("Provider", s.Name), ("ReturnUrl", ReturnUrl))))],
-        methods.PasswordsDeclared || methods.PasskeysDeclared ? Url.Page("Register", new { returnUrl = ReturnUrl }) : null);
+        methods.PasswordsRegister || methods.PasskeysDeclared ? Url.Page("Register", new { returnUrl = ReturnUrl }) : null);
 }

@@ -69,10 +69,10 @@ name:
 <!-- snippet: plan-reads -->
 ```csharp
 // What the platform decided for the tenant, read in this operation's own transaction: its plan, a flag, its settings.
-internal sealed class TenantPlanHandler(IPlans plans) : IOperationHandler<TenantPlan, TenantPlanView>
+internal sealed class TenantPlanHandler(IPlans plans, IFlags flags) : IOperationHandler<TenantPlan, TenantPlanView>
 {
     public async Task<Result<TenantPlanView>> HandleAsync(TenantPlan operation, OperationContext context, CancellationToken ct) =>
-        new TenantPlanView(await plans.PlanAsync(ct), await plans.IsOnAsync<CsvExports>(ct), (await plans.SettingsAsync<Retention>(ct)).Days);
+        new TenantPlanView(await plans.PlanAsync(ct), await flags.IsOnAsync<CsvExports>(ct), (await plans.SettingsAsync<Retention>(ct)).Days);
 }
 ```
 <!-- end-snippet -->
@@ -111,15 +111,58 @@ public sealed record ExportNotes(string Tenant) : IOperation<string>, IScopedOpe
 ```
 <!-- end-snippet -->
 
-A handler that only varies asks `await plans.IsOnAsync<CsvExports>(ct)`. A listing in no partition (an unscoped
-caller's) shows a gated operation: each call is still judged where it's sent.
+A handler that only varies asks `await flags.IsOnAsync<CsvExports>(ct)` (`IFlags`, answered as the gate is;
+`IPlans.IsOnAsync` answers it too). A listing in no partition (an unscoped caller's) shows a gated operation: each call is
+still judged where it's sent.
 
 **Held:** `IsOnAsync`, `[Gated]` and a plan's `Flags` name a `[Flag]` record by its type
-([LEVEE240](rules.md#levee240-a-plan-a-flag-and-a-tenants-settings-are-declared-records)); the gate is the module's
-`IAdmission`, asked in the operation's transaction; a gate on an operation that runs in no partition, or in a Host that
-doesn't compose `Levee.Plans`, refuses the start ([startup checks](reference/startup-checks.md#plans)), so a gate is
-never open by omission; `levee_tenant_flag` is held as the plan's table is. **You decide:** the flags, which plans turn
-each on, and which tenants the platform sets apart.
+([LEVEE240](rules.md#levee240-a-plan-a-flag-and-a-tenants-settings-are-declared-records)); the gate is Levee's
+`IAdmission`, asked in the operation's transaction; a gate on an operation that runs in no partition, or in a Host where
+neither `Levee.Plans` nor [the app's own flag service](#a-flag-from-the-apps-own-flag-service) answers it, refuses the
+start ([startup checks](reference/startup-checks.md#plans)), so a gate is never open by omission; `levee_tenant_flag`
+is held as the plan's table is. **You decide:** the flags, which plans turn each on, and which tenants the platform sets
+apart.
+
+## A flag from the app's own flag service
+
+Where the app already runs a flag service (Microsoft.FeatureManagement, OpenFeature, its own), it answers Levee's flags
+through one `IFlagSource`, registered where the app's composition registers its admissions, so every process that
+dispatches has it. Asked a flag's `[Flag]` name and the partition of the call or the listing, it answers on, off, or
+null: not its to say.
+
+<!-- snippet: flag-source -->
+```csharp
+// The app's own flag service (here its configuration, Rollouts:<flag> naming the tenants it's on for; FeatureManagement's
+// IFeatureManager or OpenFeature's client fits the same way): a flag it names it decides, one it doesn't it leaves to Levee.Plans.
+internal sealed class RolloutFlags(IReadOnlyDictionary<string, string[]> rollouts) : IFlagSource
+{
+    public ValueTask<bool?> IsOnAsync(string flag, string partition, CancellationToken ct) =>
+        ValueTask.FromResult(rollouts.TryGetValue(flag, out var tenants) ? tenants.Contains(partition, StringComparer.Ordinal) : (bool?)null);
+}
+
+public static class FlagComposition
+{
+    public static IServiceCollection AddRolloutFlags(this IServiceCollection services, IConfiguration configuration) =>
+        services.AddSingleton<IFlagSource>(new RolloutFlags(configuration.GetSection("Rollouts").GetChildren()
+            .ToDictionary(c => c.Key, c => (c.Value ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal)));
+}
+```
+<!-- end-snippet -->
+
+What it answers is the flag's answer everywhere: `[Gated]` admits, refuses `flag.off` and lists by it, and `IFlags`
+reads it. Where it answers null, `Levee.Plans` answers (the platform's setting for the partition, else its plan's
+`Flags`), so a plan's entitlements and the app's rollouts sit side by side; without `Levee.Plans`, null is off. A plan's
+`Flags` and `SetFlagAsync` hold only where the source answers null. An app with no plans needs no `Levee.Plans` for its
+flags: the source alone answers its gates, and `IFlags` builds without it (`IPlans` doesn't). A `[PlanLimit]` still
+needs `Levee.Plans`.
+
+**Held:** the source is asked as a check is (LEVEE117 holds what it takes, and it sends, writes or calls nothing for
+the call); one that throws fails the call or the listing, never falls back to `Levee.Plans` or opens the gate; it's asked
+again at each decision (a gate, a handler's read, a stream's recheck), so what it changes holds from the next one; a
+listing asks it once per flag, and a listing in no partition doesn't ask it. Where it answers without `Levee.Plans`, how
+the flags and gates are declared is held as `Levee.Plans` holds it ([startup checks](reference/startup-checks.md#plans)).
+**You decide:** the flag service, which flags it answers, and for which tenants. Moving a flag to it across replicas,
+have it answer null (or what `Levee.Plans` answers) until every process that dispatches has it.
 
 ## A quota's limit per plan
 
@@ -175,8 +218,8 @@ records, their defaults, and who may set them.
 - **Declared, never improvised:** [LEVEE240](rules.md#levee240-a-plan-a-flag-and-a-tenants-settings-are-declared-records)
   holds every name to a public sealed record in a project that declares an operation, so the Host finds each where it
   finds the operations.
-- **Never open by omission:** a gate or a plan's limit in a Host that doesn't compose `Levee.Plans` refuses the start;
-  `IPlans` there throws, with the reference to add.
+- **Never open by omission:** a gate nothing answers, or a plan's limit in a Host that doesn't compose `Levee.Plans`,
+  refuses the start; `IPlans` there throws, with the reference to add; a flag no source answers is off.
 - **The pipeline's guarantees stay the pipeline's:** the gate is an admission, the limit is the quota's, counted where
   Levee counts it.
 

@@ -7,7 +7,7 @@ namespace Levee;
 /// that grants it.
 /// </summary>
 [Brief("Who may do what",
-    Shape = "IMemberships in the partition's write: GrantAsync(subject, role), RevokeAsync(subject) (scope.last_owner), at an organization too (Level = ScopeLevel.Parent); MineAsync() in an unscoped read; a platform write names an organization: FoundParentAsync(parent, subject), GrantAsync(parent, subject, role); a platform read lists them, ParentsAsync(after, limit).",
+    Shape = "IMemberships in the partition's write: GrantAsync(subject, role), RevokeAsync(subject) (scope.last_owner), at an organization too (Level = ScopeLevel.Parent); MineAsync() in an unscoped read; a platform write names an organization: FoundParentAsync(parent, subject), GrantAsync(parent, subject, role); a platform read lists them, ParentsAsync(after, limit); a platform write ends one, EndParentAsync(parent), retiring the app's rows of it in the same write (scope.parent_held).",
     Index = "`IMemberships` in the partition's write",
     Doc = "docs/security.md#A subject in many scopes")]
 public interface IMemberships
@@ -80,6 +80,18 @@ public interface IMemberships
     /// </summary>
     Task<ParentsPage> ParentsAsync(string? after, int limit, CancellationToken ct) =>
         throw new NotSupportedException(MembershipChecks.Unimplemented.Format(GetType().Name, nameof(ParentsAsync)));
+
+    /// <summary>
+    /// Ends <paramref name="parent"/>, an organization wound down: every member removed, the top role's last holder included,
+    /// every client registered at it revoked and (Levee.Invitations installed) every pending invitation to it revoked, at once,
+    /// from a platform write (<c>Platform = true</c>), never one sent from inside another operation. The app retires its own
+    /// rows of it in the same write, so both commit or neither does. Refused with <see cref="LeveeErrors.ParentHeld"/>,
+    /// changing nothing, while a partition under it would be left with no holder of the top role (its only ones the
+    /// parent's), or a credential receipt for a client at it is still open. It ends what's there once: a later founding,
+    /// owner's grant, invitation or client makes the parent again.
+    /// </summary>
+    Task<Result<Unit>> EndParentAsync(string parent, CancellationToken ct) =>
+        throw new NotSupportedException(MembershipChecks.Unimplemented.Format(GetType().Name, nameof(EndParentAsync)));
 }
 
 /// <summary>A parent in the membership directory (<see cref="IMemberships.ParentsAsync"/>), as Levee holds it.</summary>

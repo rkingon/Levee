@@ -1,13 +1,17 @@
 ---
-status: held
-release: 0.12.1
+status: built
+release: 0.20.0
 from: a trial
 ---
 
 # A Tool's verb, tested
 
-Held for 0.13: a test of a verb of the Tool's (`first-member`) runs the Tool's code in process, and the roles page lets a Test
-project reference a Tool while LEVEE017 says nothing references one; no page shows the shape.
+Built: a verb of the Tool's (`first-member`) is tested by running the Tool's own code in process, from a pipeline test
+that references the Tool, on the test's database ([Testing](../testing.md#a-tools-verb-tested)). LEVEE017 says what the
+roles hold: nothing that ships references a Tool, and a pipeline test may, to run its verbs in process (a browser test and
+TestSupport may too, LEVEE002).
 
-**Why:** the docs' own test runs `OwnerWork.RunAsync` from a test that references the Tool; whether that is the shape, and
-LEVEE017 says so, or the Tool is run as a process, is a decision of the rules'.
+**Why:** the roles already let a test reference a Tool, and the docs' own test did, while LEVEE017's message said nothing
+references one: a rule's message that contradicts the build breaks "the build is the instructions". Calling the Tool's owner
+work directly exercises the verb, and every deploy step before it, with no process started for it; how the Tool's
+`Program.cs` reads its arguments and settings is a test of its own where an app wants one.

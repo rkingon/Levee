@@ -1169,10 +1169,11 @@ whether a job's operation declares a discard and what it writes, and whether job
 
 ## Not here
 
-- [Oxbow's client-only mode](decisions/oxbow-client-only-mode.md) and [its control messages held to the
-  queue](decisions/oxbow-control-messages-held-to-the-queue.md): Oxbow's to change.
-- [`StartAsync` answering a `Result`](decisions/start-answers-the-job-not-a-result.md): a start is never refused; each
-  step is authorized as it's sent.
+- [Oxbow's client-only mode](decisions/oxbow-client-only-mode.md): a Host starts once its database is reachable, queue or
+  none.
+- [Oxbow's control messages held to the queue](decisions/oxbow-control-messages-held-to-the-queue.md): Oxbow's to change.
+- [`StartAsync` answering a `Result`](decisions/start-answers-the-job-not-a-result.md): the policy isn't asked at the
+  start, each step authorized as it's sent; its one refusal, a staff connection's, is thrown.
 - [Hand a secret to a vendor before the operation commits](decisions/secret-handover-as-a-job.md): enqueue the handover as
   a job.
 - [Skip Oxbow's unknown-kind check where a process works some queues](decisions/every-worker-registered-in-every-process.md):

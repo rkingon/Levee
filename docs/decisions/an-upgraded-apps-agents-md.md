@@ -1,13 +1,15 @@
 ---
-status: held
-release: 0.12.1
+status: built
+release: 0.20.0
 from: a trial
 ---
 
 # An upgraded app's `AGENTS.md`, as the version it moved to writes it
 
-Held for 0.13: `dotnet levee new` writes an app's `AGENTS.md` for the version that ran, and an upgrade leaves it as it was,
-so it names the earlier version and what that version's said (0.12.0's sent an agent to Levee's repository).
+Built: `dotnet levee new` writes nothing into an app's `AGENTS.md` that an upgrade makes stale: no version, and none of the
+brief's own text. It sends an agent to `dotnet levee brief`, which the pinned tool prints, so what it reads is always the
+Levee the app builds with, and keeps what's the app's own (its policy, its catalog, its tests, its webs).
 
-**Why:** the file is the app's once written, edited as the team likes; rewriting its Levee part needs a marked block and a
-command that writes only that, a shape of the scaffold's.
+**Why:** the file is the app's once written, so an upgrade never rewrites it, and a marked block a command rewrites would
+be a second copy of the brief to keep in step. What goes stale is what was copied; pointing at the pinned tool instead
+leaves nothing to rewrite. An app scaffolded before 0.20 still names its version there until it edits the file.

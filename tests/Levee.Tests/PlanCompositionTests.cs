@@ -4,8 +4,8 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Levee.Tests;
 
 /// <summary>
-/// What only Levee.Plans holds, declared in an app that doesn't compose it: an operation behind a flag would run for every
-/// tenant, and a plan's limit would leave its quota at the declared one, so the dispatcher refuses to be made.
+/// What only Levee.Plans holds, declared in an app that doesn't compose it: an operation behind a flag nothing answers would
+/// run for every tenant, and a plan's limit would leave its quota at the declared one, so the dispatcher refuses to be made.
 /// </summary>
 public sealed class PlanCompositionTests
 {
@@ -18,12 +18,24 @@ public sealed class PlanCompositionTests
     {
         var catalog = new OperationCatalog([Of<Fixture.Export>("probe.export"), Of<Fixture.Lookup>("probe.lookup")]);
 
-        var refused = PlanChecks.Problems(catalog, composed: false);
+        var refused = PlanChecks.Problems(catalog, composed: false, sourced: false);
 
         Assert.Contains(refused, p => p.StartsWith("probe.export declares [Gated(typeof(CsvExports))], and the app doesn't compose Levee.Plans", StringComparison.Ordinal));
         Assert.Contains(refused, p => p.StartsWith("Free declares [PlanLimit(...)], and the app doesn't compose Levee.Plans", StringComparison.Ordinal));
         Assert.All(refused, p => Assert.Contains("Fix: reference Levee.Plans from the Adapter project that declares the app's context", p, StringComparison.Ordinal));
-        Assert.Empty(PlanChecks.Problems(catalog, composed: true));
+        Assert.Empty(PlanChecks.Problems(catalog, composed: true, sourced: false));
+        Assert.Empty(PlanChecks.Problems(catalog, composed: true, sourced: true));
+    }
+
+    [Fact]
+    public void The_apps_flag_source_answers_a_gate_and_never_a_plans_limit()
+    {
+        var catalog = new OperationCatalog([Of<Fixture.Export>("probe.export"), Of<Fixture.Lookup>("probe.lookup")]);
+
+        var refused = PlanChecks.Problems(catalog, composed: false, sourced: true);
+
+        Assert.DoesNotContain(refused, p => p.Contains("[Gated(typeof(CsvExports))], and the app doesn't compose", StringComparison.Ordinal));
+        Assert.Contains(refused, p => p.StartsWith("Free declares [PlanLimit(...)], and the app doesn't compose Levee.Plans", StringComparison.Ordinal));
     }
 
     [Fact]

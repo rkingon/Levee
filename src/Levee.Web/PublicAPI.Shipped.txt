@@ -444,3 +444,5 @@ static Levee.Web.LeveeSignIn.SignInWithProofAsync(this Microsoft.AspNetCore.Http
 static Levee.Web.LeveeSignIn.VerifySignInCodeAsync(this Microsoft.AspNetCore.Http.HttpContext! http, string! code, string? flow = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Levee.Result<Levee.Web.AddressProof!>>!
 static Levee.Web.SignInCodeSent.operator !=(Levee.Web.SignInCodeSent? left, Levee.Web.SignInCodeSent? right) -> bool
 static Levee.Web.SignInCodeSent.operator ==(Levee.Web.SignInCodeSent? left, Levee.Web.SignInCodeSent? right) -> bool
+Levee.Web.LeveeWebPaths.SignInAgain.get -> string?
+Levee.Web.LeveeWebPaths.SignInAgain.set -> void

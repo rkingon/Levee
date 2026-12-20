@@ -85,8 +85,8 @@ internal sealed class SignInPages(LeveeIdentityPaths paths)
     public static IReadOnlyList<(string Page, Func<SignInMethods, bool> Routed)> All { get; } =
     [
         ("/Account/Login", m => m.Any),
-        ("/Account/Code", m => m.Codes),
-        ("/Account/Register", m => m.PasswordsDeclared || m.PasskeysDeclared),
+        ("/Account/Code", m => m.Codes || m.SecondFactorProvider is not null),
+        ("/Account/Register", m => m.PasswordsRegister || m.PasskeysDeclared),
         ("/Account/Passkeys", m => m.PasskeysDeclared),
         ("/Account/Password", m => m.PasswordsDeclared),
         ("/Account/ExternalLogin", m => m.ExternalDeclared),

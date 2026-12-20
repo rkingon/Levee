@@ -67,6 +67,14 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public void A_Tool_is_referenced_by_nothing_that_ships_and_a_pipeline_test_may_run_its_verbs()
+    {
+        var message = Rules.Single(r => r.Id == "LEVEE017").MessageFormat.ToString(CultureInfo.InvariantCulture);
+
+        Assert.Contains("that nothing that ships references; a pipeline test may, to run its verbs in process.", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_Projections_caller_and_a_Tools_composition_name_their_conventional_shapes()
     {
         var messages = Rules.Select(r => r.MessageFormat.ToString(CultureInfo.InvariantCulture)).ToList();
@@ -1186,7 +1194,7 @@ public sealed class MessageTests
             Fix("LEVEE127", "no test here sends it"), StringComparison.Ordinal);
         Assert.Contains("Outcomes.Failed(await <yourDispatcher>.SendAsync(new {2}(<YourArguments>), <YourPrincipal>, <yourCancellationToken>), ErrorKind.<YourKind>, \"{1}\");",
             Fix("LEVEE127", "asserts it by its kind and code"), StringComparison.Ordinal);
-        Assert.Contains("on the wire AddLeveeVendorWire(\"{0}\") returned, kept in a field, property or local, before what sends {1}: <yourWire>.Answers({3}); or, with the body it reads, <yourWire>.AnswersJson({3}, <yourJson>);",
+        Assert.Contains("on the wire AddLeveeVendorWire(\"{0}\") returned, kept in a field, property or local, before what sends {1}: <yourWire>.Answers({3}); or, with the body it reads, <yourWire>.AnswersJson({3}, <yourJson>), or, for a document it reads as its bytes, <yourWire>.AnswersBody({3}, \"<your/media-type>\", <yourBytes>);",
             Fix("LEVEE127", "on {0}'s wire"), StringComparison.Ordinal);
     }
 

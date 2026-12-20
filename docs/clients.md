@@ -661,7 +661,7 @@ third-party MCP client (a connector) reaches it as a member who consented to it,
 ```csharp
 // MCP over HTTP: each call as its request's own caller, made from its token as /ops makes it (a member's consented app's
 // delegate among them), through the pipeline.
-builder.Services.AddMcpServer().WithHttpTransport()
+var mcp = builder.Services.AddMcpServer().WithHttpTransport()
     .WithLeveeOperations(request => ValueTask.FromResult(request.User is { } user ? LeveeSignIn.Principal(user) : null));
 ```
 <!-- end-snippet -->
@@ -678,16 +678,69 @@ builder.Services.AddMcpServer().WithHttpTransport()
   internal operation. Over stdio that's the session's one caller (above); over HTTP, each request's own, made from its
   token as `/ops` makes it ([Sign-in](sign-in.md#third-party-clients) has the server). A failure answers as a tool error holding the problem body HTTP sends.
 - **Listed by the caller's grants**: `tools/list` shows each caller the tools the access policy's `ListsAsync` lists to
-  them, less what the app's admissions would refuse them whatever the input, so an agent holding one narrow grant isn't
+  them, within their credential's access words, less what the app's admissions would refuse them whatever the input, so an agent holding one narrow grant isn't
   handed every tool it can never call. It only hides: a hidden tool called anyway is judged as before
   ([Security](security.md#what-a-caller-is-shown)). `GET /ops` lists the same way;
-  the catalog a developer reads whole is the published `catalog.json`.
+  the catalog a developer reads whole is the published `catalog.json`. A listing refused is a JSON-RPC error whose message
+  is the problem body: coded as its HTTP status where the caller is refused (`401` unauthenticated, `403`), `-32603` where
+  the server failed (`caller.unconfirmed`).
 
 **Held:** every call goes through the dispatcher's client path, authorized, scoped and audited, never to an internal
 operation; two operations that would share a tool's name, or one over 64 characters, refuse the start. Every call is
 still `AuthorizeAsync`'s, listed or hidden ([Security](security.md#what-a-caller-is-shown)). **You decide:** the
 transport, the `Principal` each session or request runs as, `Include`, and what the policy's `ListsAsync` shows each
 caller.
+
+### Public MCP tools
+
+A tool whose name clients outside the platform already call is a public API, the product's contract like a public route,
+so it's a `Projection`'s, named there and kept when the operation behind it is renamed. It's a tool of the MCP SDK's
+own, beside Levee's, that sends its operation through the `Dispatcher` as the request's caller and answers a failure as
+the problem body `ProblemView.From` makes, the one Levee's own tools and `/ops` answer:
+
+<!-- snippet: public-mcp-tools -->
+```csharp
+// A tool outside clients already call by name is the product's contract, so the Projection names it and keeps it named
+// however the operation behind it is renamed. It sends that operation through the pipeline as the request's caller.
+public static class NotesTools
+{
+    public static IMcpServerBuilder WithNotesTools(this IMcpServerBuilder mcp, Func<ClaimsPrincipal?, Principal?> caller)
+    {
+        // Made with the Host's services, so the dispatcher is injected, never an argument the client is asked for.
+        mcp.Services.AddSingleton(services => McpServerTool.Create(
+            async (RequestContext<CallToolRequestParams> request, Dispatcher dispatcher, [Description("The tenant's key.")] string tenant,
+                CancellationToken ct) => Answer(caller(request.User) is { } principal
+                    ? await dispatcher.SendAsync(new CountNotes(tenant), principal, ct)
+                    : Error.Unauthenticated("Sign in first.")),
+            new McpServerToolCreateOptions { Name = "note_count", Description = "How many notes the tenant has.", Services = services }));
+        return mcp;
+    }
+
+    // A failure is the problem /ops and Levee's own tools answer, so a client reads one shape whichever it called.
+    private static CallToolResult Answer<T>(Result<T> result) => result.Error is { } error
+        ? new()
+        {
+            IsError = true,
+            Content = [new TextContentBlock { Text = JsonSerializer.Serialize(
+                ProblemView.From(error, Activity.Current?.TraceId.ToHexString() ?? ActivityTraceId.CreateRandom().ToHexString()), LeveeJson.Options) }],
+        }
+        : new() { Content = [new TextContentBlock { Text = JsonSerializer.Serialize(result.Value, LeveeJson.Options) }] };
+}
+```
+<!-- end-snippet -->
+
+The Host adds it to the server it serves Levee's tools from, with the caller it makes for them:
+
+<!-- snippet: public-mcp-tools-host -->
+```csharp
+mcp.WithNotesTools(user => user is not null ? LeveeSignIn.Principal(user) : null); // the product's named tools, beside Levee's
+```
+<!-- end-snippet -->
+
+It's the app's own beside Levee's, so only what the pipeline holds holds it: the policy decides each call, but its
+listing doesn't ask the policy's `ListsAsync`, and its caller is what the Host's mapping makes of the request's claims
+alone, where Levee's own tools also map a staff connection's credential. A tool a staff connection must reach stays an
+operation, named by `Levee.Mcp`.
 
 ### Third-party clients
 
@@ -704,10 +757,52 @@ metadata, and is the only one a token is issued for. All of it is [Sign-in](sign
 - **`BoundInputs` and `Bind`**: inputs the server supplies rather than the model (a turn's id), taken out of every schema;
   anything the model sends for them, in any casing, is dropped, and `Bind` supplies each, or the call fails.
 - **`Render`**: a result as content other than its JSON, such as an image the model should see.
-- **`Send` and `Catalog`**: a server with no dispatcher of its own, beside the client (stdio), sending each call to the
-  app's `/ops`, with the Contracts project's `LeveeCatalog` as its catalog. It projects no module of Levee's own's
-  operation, the platform's staff's: it can't judge who lists it, so those are the Host's own server's. A server in the
-  Host handed a `Catalog` projects one only where the Host's own catalog holds it.
+- **`Send`, `List` and `Catalog`**: a server with no dispatcher of its own, beside the client (stdio), sending each call to
+  the app's `/ops`, with the Contracts project's `LeveeCatalog` as its catalog. `List`, required beside `Send`, asks the
+  app's `GET /ops` over the same wire as the same caller and hands its answer back as it came: `tools/list` shows only the
+  tools it names (the platform's policy, admissions and flag gates decided them), and fails where it fails. It projects
+  no module of Levee's own's operation, the platform's staff's: those are the Host's own server's. A server in the Host
+  handed a `Catalog` projects one only where the Host's own catalog holds it. A failure the platform answers is read back
+  with `Error.FromResponseAsync`, as `Levee.Client` reads it: its own kind, code and trace, `internal` too; a 401 or 403
+  with no body (the Host's authentication refusing an expired key) `unauthenticated` or `access.not_granted`; and anything
+  else that isn't its problem (a proxy's page, a body past 1 MiB) `platform.unreachable`.
+
+<!-- snippet: mcp-remote-server -->
+```csharp
+// A server beside the agent, with no dispatcher of its own: each call and each listing goes to the platform's /ops on
+// the client the agent's key was set on, and a failure comes back as the platform's own error, internal and its trace
+// too. operations is absolute, where the platform maps /ops, its path base included (https://platform.example/api/ops).
+public static IMcpServerBuilder WithPlatformTools(this IMcpServerBuilder mcp, HttpClient platform, Uri operations) =>
+    mcp.WithLeveeOperations(o =>
+    {
+        o.Catalog = Examples.Contracts.LeveeCatalog.Catalog;
+        o.Send = async (request, name, input, ct) =>
+        {
+            using var post = new HttpRequestMessage(HttpMethod.Post, new Uri($"{operations.AbsoluteUri.TrimEnd('/')}/{name}"))
+            {
+                Content = JsonContent.Create(input),
+            };
+            return await SendAsync(platform, post, ct);
+        };
+        o.List = async (request, ct) =>
+        {
+            using var get = new HttpRequestMessage(HttpMethod.Get, operations);
+            return await SendAsync(platform, get, ct);
+        };
+    });
+
+private static async Task<Result<JsonElement>> SendAsync(HttpClient platform, HttpRequestMessage request, CancellationToken ct)
+{
+    // Headers first: a failure's body is read by Error.FromResponseAsync, which keeps its Retry-After if the body breaks off.
+    using var response = await platform.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+    if (!response.IsSuccessStatusCode)
+    {
+        return await Error.FromResponseAsync(response, ct);
+    }
+    return await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+}
+```
+<!-- end-snippet -->
 
 ## What holds it
 

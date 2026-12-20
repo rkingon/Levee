@@ -54,7 +54,7 @@ public sealed class LeveeSignInOptions
 /// Host's <c>LeveeSignIn</c>, which makes the caller from that token, is generated in <c>Levee.Generated</c>.
 /// </summary>
 [Brief("Signing people in, in production (a password, a passkey, an external login)",
-    Shape = "builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration) (Identity:Authority, ClientId, ClientSecret), app.MapLeveeSignIn() with the web's own pages, AddLeveeWeb(o => { o.Pages.SignOut<YourSignOutPage>(); o.Pages.SignInFailed<YourSignInFailedPage>(); o.Pages.SessionUnavailable<YourSessionUnavailablePage>(); }), each page @inherits LeveePage<SignOutState> (its form <PostForm To=\"@State.SignOut\">) in the web's own layout, at /sign-in, /sign-out, /sign-in/continue and /guest unless o.Paths moves them; User.LeveeCaller(): Guest, Person or Staff; a visitor's guest made on its first write, await HttpContext.SignInAsGuestAsync(ct), from a form carrying <GuestKey />; a person signed in from the web's own pages, its client registered firstParty: true, await http.SendSignInCodeAsync(address, ct), then await http.SignInWithCodeAsync(code, ct: ct) (or VerifySignInCodeAsync for an AddressProof alone, then SignInWithProofAsync(proof, ct)), each a Result; an endpoint signing its caller out returns LeveeSignIn.SignOut(returnUrl); a test signs in with LeveeWebSession.CookieAsync.",
+    Shape = "builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration) (Identity:Authority, ClientId, ClientSecret), app.MapLeveeSignIn() with the web's own pages, AddLeveeWeb(o => { o.Pages.SignOut<YourSignOutPage>(); o.Pages.SignInFailed<YourSignInFailedPage>(); o.Pages.SessionUnavailable<YourSessionUnavailablePage>(); }), each page @inherits LeveePage<SignOutState> (its form <PostForm To=\"@State.SignOut\">) in the web's own layout, at /sign-in, /sign-out, /sign-in/continue and /guest unless o.Paths moves them; a session that ended sent to the web's own sign-in page where it names one (o.Paths.SignInAgain = \"/log-in\", its steps posted to the page itself); User.LeveeCaller(): Guest, Person or Staff; a visitor's guest made on its first write, await HttpContext.SignInAsGuestAsync(ct), from a form carrying <GuestKey />; a person signed in from the web's own pages, its client registered firstParty: true, await http.SendSignInCodeAsync(address, ct), then await http.SignInWithCodeAsync(code, ct: ct) (or VerifySignInCodeAsync for an AddressProof alone, then SignInWithProofAsync(proof, ct)), each a Result; an endpoint signing its caller out returns LeveeSignIn.SignOut(returnUrl); a test signs in with LeveeWebSession.CookieAsync.",
     Index = "`AddLeveeSignIn`, `MapLeveeSignIn` in a web",
     Doc = "docs/web.md#In production")]
 public static partial class LeveeSignIn
@@ -266,8 +266,10 @@ public static partial class LeveeSignIn
     {
         ArgumentNullException.ThrowIfNull(endpoints);
         var services = endpoints.ServiceProvider;
-        LeveeWebPaths.Require(services, nameof(MapLeveeSignIn),
-            nameof(LeveeWebPaths.SignIn), nameof(LeveeWebPaths.SignOut), nameof(LeveeWebPaths.Continue), nameof(LeveeWebPaths.Guest));
+        // The app's own page first: one meeting Levee's paths is the one to move.
+        LeveeWebPaths.Require(services, nameof(MapLeveeSignIn), [
+            .. LeveeWebPaths.Of(services).SignInAgain is null ? Array.Empty<string>() : [nameof(LeveeWebPaths.SignInAgain)],
+            nameof(LeveeWebPaths.SignIn), nameof(LeveeWebPaths.SignOut), nameof(LeveeWebPaths.Continue), nameof(LeveeWebPaths.Guest)]);
         LeveeWebPages.Require(services, nameof(MapLeveeSignIn),
             (nameof(LeveeWebPages.SignOut), p => p.SignOutPage, nameof(SignOutState)),
             (nameof(LeveeWebPages.SignInFailed), p => p.SignInFailedPage, nameof(SignInFailedState)),
@@ -1242,15 +1244,24 @@ public static partial class LeveeSignIn
         Uri.TryCreate(request.Headers.Referer.ToString(), UriKind.Absolute, out var referer) && SameOrigin(referer, request) ? referer.PathAndQuery : null;
 
     /// <summary>Where a request whose session ended goes back to once it's signed in again: itself, when that's a path of this web's.</summary>
-    private static bool SameOrigin(Uri page, HttpRequest request) =>
+    internal static bool SameOrigin(Uri page, HttpRequest request) =>
         string.Equals(page.Scheme, request.Scheme, StringComparison.OrdinalIgnoreCase)
-        && string.Equals(page.IdnHost, new Uri($"{request.Scheme}://{request.Host.Value}").IdnHost, StringComparison.OrdinalIgnoreCase)
+        // HTTP/1.0 may send no Host: no origin to be the same as.
+        && Uri.TryCreate($"{request.Scheme}://{request.Host.Value}", UriKind.Absolute, out var origin)
+        && string.Equals(page.IdnHost, origin.IdnHost, StringComparison.OrdinalIgnoreCase)
         && page.Port == (request.Host.Port ?? (request.IsHttps ? 443 : 80));
 
     internal static string Back(HttpRequest request) => Local(request.PathBase + request.Path + request.QueryString, request);
 
     /// <summary>Where this web signs a browser in (<see cref="LeveeWebPaths.SignIn"/>), its provider's or Development's; null for a web that names none.</summary>
     internal static string? SignInPathOf(IServiceProvider services) => services.GetService<IOptions<LeveeWebOptions>>()?.Value.Paths.SignIn;
+
+    /// <summary>The address of the app's own sign-in page under the request's path base, escaped as a header carries it.</summary>
+    internal static string SignInAgainAt(HttpRequest request, string again) => request.PathBase.Add(new PathString(again)).ToUriComponent();
+
+    /// <summary>The app's own sign-in page (<see cref="LeveeWebPaths.SignInAgain"/>), where the web signs in through a provider; null otherwise.</summary>
+    internal static string? SignInAgainOf(IServiceProvider services) =>
+        services.GetService<LeveeSignInOptions>() is null ? null : services.GetService<IOptions<LeveeWebOptions>>()?.Value.Paths.SignInAgain;
 
     private static DateTimeOffset Now(HttpContext http) => http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
 
@@ -1270,8 +1281,10 @@ public static partial class LeveeSignIn
 /// A request whose session ended as it was authenticated is answered as signed out before any endpoint runs, so nothing it
 /// would have sent goes to the platform as no one, and the browser is sent to sign in again and back to its page, as a
 /// page's own request is: a page by the challenge, htmx by <c>HX-Redirect</c> to the web's sign-in (<see cref="LeveeWebPaths.SignIn"/>), a live
-/// page's stream by <c>levee:sign-in</c>; anything else is 401. Runs in <c>UseAuthentication</c>, as OpenID Connect's
-/// callbacks do.
+/// page's stream by <c>levee:sign-in</c>; anything else is 401. Where the app names its own sign-in page
+/// (<see cref="LeveeWebPaths.SignInAgain"/>), each goes there instead, a page by a redirect, and the page itself, and the web's
+/// sign-in, guest start and same-site step a link reaches, run as no one. Runs in <c>UseAuthentication</c>, as OpenID
+/// Connect's callbacks do.
 /// </summary>
 internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provider) : IAuthenticationRequestHandler
 {
@@ -1292,8 +1305,9 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
         }
         var oidc = provider.Get(OpenIdConnectDefaults.AuthenticationScheme);
         var paths = LeveeWebPaths.Of(_http.RequestServices);
+        // Only the methods Levee maps at the sign-out path: an app's own endpoint on another method there is guarded as any.
         if (request.Path == oidc.CallbackPath || request.Path == oidc.SignedOutCallbackPath || request.Path == oidc.RemoteSignOutPath
-            || request.Path == paths.SignOut)
+            || request.Path == paths.SignOut && (HttpMethods.IsGet(request.Method) || HttpMethods.IsPost(request.Method)))
         {
             return false;
         }
@@ -1301,12 +1315,17 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
         var session = await _http.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme);
         if (LeveeSignIn.UnrefreshedThisRequest(_http))
         {
-            // The cookie is still the session's, which a later request refreshes: nothing runs as no one, and nothing signs it
-            // out. The web's sign-in goes on, so a sign-in carrying a guest's merge still to be answered finishes from it; a
+            // The cookie is still the session's, which a later request refreshes: nothing signs it out, and only the pages a
+            // browser signs in from run as no one. The web's sign-in goes on, so a sign-in carrying a guest's merge still to be answered finishes from it; a
             // guest's with no merge to finish waits, since a sign-in begun now couldn't carry it and would come back to it refused.
             // A refresh answered late leaves the session whole for the next request, which binds its guest to the sign-in as ever.
             if (HttpMethods.IsGet(request.Method) && request.Path == paths.SignIn && !LeveeSignIn.AnsweredLateThisRequest(_http)
                 && !(GuestMerge.IsGuest((await WebSessions.Of(_http).LoadAsync(_http)).Ticket?.Principal) && await WebSessions.Of(_http).ReferenceAsync(_http) is null))
+            {
+                return false;
+            }
+            // The app's own sign-in page renders meanwhile: it's where a browser goes to sign in, and it links to the web's sign-in.
+            if (HttpMethods.IsGet(request.Method) && AtSignInAgain(request, paths))
             {
                 return false;
             }
@@ -1330,7 +1349,16 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
             // The browser signed out meanwhile: no one, as it asked, and no sign-in started on its behalf.
             return false;
         }
-        var signIn = $"{request.PathBase}{paths.SignIn}";
+        var again = paths.SignInAgain;
+        // The app's own page, and Levee's starts it links to, answer as no one while the ended cookie is still sent: a browser
+        // there is signing in again. Its handlers run as they would for anyone (a guest's start, a sign-in back to its returnUrl).
+        var leveesStart = HttpMethods.IsGet(request.Method) && !request.IsHtmx() && !IsStream(request)
+            && (request.Path == paths.SignIn || request.Path == paths.Guest || request.Path == paths.Continue);
+        if (again is not null && leveesStart || AtSignInAgain(request, paths))
+        {
+            return false;
+        }
+        var signIn = again is null ? $"{request.PathBase}{paths.SignIn}" : LeveeSignIn.SignInAgainAt(request, again);
         // A live page's recheck, on whichever replica it lands: the browser leaves the page to sign in, rather than its stream
         // opening again as no one.
         if (request.Path == paths.LiveRecheck)
@@ -1349,6 +1377,11 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
         if (request.IsHtmx())
         {
             await LeveeResults.SignInAgain(LeveeSignIn.SessionEnded, $"{signIn}?returnUrl={Uri.EscapeDataString(Page(request))}").ExecuteAsync(_http);
+            return true;
+        }
+        if (HttpMethods.IsGet(request.Method) && again is not null)
+        {
+            _http.Response.Redirect(signIn + QueryString.Create("returnUrl", LeveeSignIn.Back(request)));
             return true;
         }
         if (HttpMethods.IsGet(request.Method))
@@ -1387,16 +1420,26 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
         }
     }
 
+    /// <summary>The app's own sign-in page (<see cref="LeveeWebPaths.SignInAgain"/>), rendered or posted to: its steps post to the page itself.</summary>
+    private static bool AtSignInAgain(HttpRequest request, LeveeWebPaths paths) =>
+        paths.SignInAgain is { } again && request.Path == again && (HttpMethods.IsGet(request.Method) || HttpMethods.IsPost(request.Method));
+
     /// <summary>An EventSource's request: a live page's stream.</summary>
     private static bool IsStream(HttpRequest request) =>
         Microsoft.Net.Http.Headers.MediaTypeHeaderValue.TryParseList(request.Headers.Accept, out var accepts)
         && accepts.Any(a => a.MediaType.Equals("text/event-stream", StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>Whether an htmx request came from the app's own sign-in page (<see cref="LeveeWebPaths.SignInAgain"/>).</summary>
+    internal static bool OnSignInAgain(HttpRequest request) =>
+        LeveeSignIn.SignInAgainOf(request.HttpContext.RequestServices) is { } again
+        && Uri.TryCreate(request.Headers["HX-Current-URL"].ToString(), UriKind.Absolute, out var page) && LeveeSignIn.SameOrigin(page, request)
+        // The mount by case, as the proxy forwarded it; the page beneath it as routing reads it.
+        && PathString.FromUriComponent(page.AbsolutePath).StartsWithSegments(request.PathBase, StringComparison.Ordinal, out var route)
+        && route.Equals(again, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>The page an htmx request came from (<c>HX-Current-URL</c>), when it's this web's; its root otherwise.</summary>
     internal static string Page(HttpRequest request) =>
-        Uri.TryCreate(request.Headers["HX-Current-URL"].ToString(), UriKind.Absolute, out var page)
-        && string.Equals(page.Scheme, request.Scheme, StringComparison.OrdinalIgnoreCase)
-        && string.Equals(page.Authority, request.Host.Value, StringComparison.OrdinalIgnoreCase)
+        Uri.TryCreate(request.Headers["HX-Current-URL"].ToString(), UriKind.Absolute, out var page) && LeveeSignIn.SameOrigin(page, request)
             ? LeveeSignIn.Local(page.PathAndQuery, request)
             : $"{request.PathBase}/";
 

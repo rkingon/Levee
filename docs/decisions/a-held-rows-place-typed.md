@@ -6,8 +6,9 @@ from: an audit
 
 # A held child row's place, typed across the adapter
 
-Held for 0.13: a polled child's rows, held for share as a page is kept, are named by their place (`tableoid`, `ctid`)
-written as text and compared as text, and no test moves a row to another partition at the same `ctid`.
+Held: a polled child's rows, held for share as a page is kept, are named by their place (`tableoid`, `ctid`) written as
+text and compared as text. The text is the pair, so two places compare equal only when both halves do: a row in another
+partition at the same `ctid` differs by its `tableoid` either way. Nothing an app writes or reads sees it.
 
-**Why:** Npgsql writes no `tid` parameter by default, so typing the pair means a type mapping of its own or keeping the held
-places in the database; with the test of a namesake at the same place, a change of its own.
+**Why:** typing the pair means `tid` parameters written as Npgsql's `NpgsqlTid` explicitly, since none is inferred, or
+keeping the held places in the database, for a comparison text already makes exactly.

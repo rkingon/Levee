@@ -53,8 +53,6 @@ public static class LeveeServiceCollectionExtensions
         {
             module.Register(services, configuration, options);
         }
-        // The collection itself, read once the provider is built: what the Host registers after composing is the container's too.
-        services.AddSingleton(new ComposedRegistrations(services));
         // What the owner grants for it, for a Tool that calls the same registration to read.
         // In place of an earlier AddLevee's plan of no drain; a second composition is refused above, so it's the only declaration.
         services.RemoveAll<LeveeOwnerPlan>();
@@ -86,12 +84,14 @@ public static class LeveeServiceCollectionExtensions
             return new OperationCatalog(parts.SelectMany(p => p.Operations), parts.SelectMany(p => p.Refusals), parts.SelectMany(p => p.Words));
         });
         services.AddSingleton(options);
+        // The collection itself, read once the provider is built: what the Host registers after composing is the container's too.
+        services.TryAddSingleton(new ComposedRegistrations(services));
         services.TryAddSingleton(TimeProvider.System);
         // Every port's setting and settings record before the first operation, however the process began: a host's start checks
         // them too where the unit of work registers that check, and a Tool checks each only as it resolves.
         // And what a module would hold that the app doesn't compose: an operation behind a flag would run for every tenant.
         services.AddSingleton(provider => Configured.Problems(provider, System.Reflection.Assembly.GetEntryAssembly())
-                .Concat(PlanChecks.Problems(provider.GetRequiredService<OperationCatalog>(), provider.GetService<ComposedModules>()?.Provides<IPlans>() == true))
+                .Concat(PlanChecks.Problems(provider))
                 .Concat(StaffCallers.Problems(provider.GetRequiredService<OperationCatalog>(), options))
                 .Concat(ModuleOperations.Problems(provider.GetRequiredService<OperationCatalog>(), provider.GetService<ComposedModules>(),
                     provider.GetService<ComposedRegistrations>()))
@@ -107,6 +107,11 @@ public static class LeveeServiceCollectionExtensions
         services.AddScoped<CurrentSubscription>();
         services.TryAddScoped<ICallerAddresses, CallerAddresses>();
         services.TryAddScoped<IPlans, UncomposedPlans>();
+        services.TryAddSingleton<FlagDeclarations>();
+        services.TryAddScoped<Flags>();
+        services.TryAddScoped<IFlags>(provider => provider.GetRequiredService<Flags>());
+        StartChecks.Add(services, new FlagsAtStart());
+        Gated(services, catalog.All);
         // Levee.Identity's Host side's where the process activates it (AddLeveeIdentity), whichever is registered first.
         services.TryAddScoped<IConsents, UnservedConsents>();
         services.TryAddScoped<IAddressHolders, UnservedAddressHolders>();
@@ -139,6 +144,20 @@ public static class LeveeServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(operations);
         ArgumentNullException.ThrowIfNull(words);
-        return services.AddSingleton(new OperationCatalogPart([.. operations], null, [.. words]));
+        List<OperationDescriptor> part = [.. operations];
+        Gated(services, part);
+        return services.AddSingleton(new OperationCatalogPart(part, null, [.. words]));
+    }
+
+    /// <summary>
+    /// The gate, where an operation is behind a flag: an admission that answers listing makes every listing the caller's, so
+    /// it's registered only where there's one to hold. Levee.Plans registers it whatever its catalog.
+    /// </summary>
+    private static void Gated(IServiceCollection services, IEnumerable<OperationDescriptor> operations)
+    {
+        if (operations.Any(o => o.Get<GatedAttribute>() is not null))
+        {
+            services.TryAddEnumerable(ServiceDescriptor.Scoped<IAdmission, FlagGate>());
+        }
     }
 }

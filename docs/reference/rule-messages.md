@@ -172,7 +172,7 @@ ProcessContext sends a process's operations through the dispatcher, taken in a �
 ## LEVEE017: A Tool is a process
 
 ```text wrap
-This Tool project builds a library, but a Tool is a process, run as the database's owner, that nothing references. Fix: set <OutputType>Exe</OutputType>; code a Host or Composition needs belongs in another role
+This Tool project builds a library, but a Tool is a process, run as the database's owner, that nothing that ships references; a pipeline test may, to run its verbs in process. Fix: set <OutputType>Exe</OutputType>; code a Host or Composition needs belongs in another role
 ```
 
 ## LEVEE018: Data is reached only through the operation's unit of work
@@ -676,7 +676,7 @@ Process input … is run by … processes (…), and a queued job names only its
 ## LEVEE117: A check decides, it doesn't act
 
 ```text wrap
-… is …, and it holds … (…): an access policy, a module's grant or an admission decides whether a call runs, and what it would send, enqueue, cancel or call at a vendor runs for a call that may be refused, retried as a read, or never run, where the operation that does it declares those effects. Fix: decide from the request and what its ports read; send, enqueue, cancel jobs and call vendors from the handler of the operation that does it
+… is …, and it holds … (…): an access policy, a module's grant, an admission or a flag source decides whether a call runs, and what it would send, enqueue, cancel or call at a vendor runs for a call that may be refused, retried as a read, or never run, where the operation that does it declares those effects. Fix: decide from the request and what its ports read; send, enqueue, cancel jobs and call vendors from the handler of the operation that does it
 ```
 
 ```text wrap
@@ -684,7 +684,7 @@ Process input … is run by … processes (…), and a queued job names only its
 ```
 
 ```text wrap
-… is …, and what it holds as … reaches, through a port's adapter its own project doesn't see, what acts or resolves services (…): an access policy, a module's grant or an admission decides whether a call runs, and what it would do runs for a call that may be refused, retried as a read, or never run. Fix: the port's adapter reads, holding nothing that sends, enqueues or resolves services; what acts goes in the handler of the operation that does it
+… is …, and what it holds as … reaches, through a port's adapter its own project doesn't see, what acts or resolves services (…): an access policy, a module's grant, an admission or a flag source decides whether a call runs, and what it would do runs for a call that may be refused, retried as a read, or never run. Fix: the port's adapter reads, holding nothing that sends, enqueues or resolves services; what acts goes in the handler of the operation that does it
 ```
 
 ## LEVEE118: An adapter's setup is its registration's to call
@@ -788,7 +788,7 @@ ProductEvent.… is compared to "…", a kind written by hand: a typo compiles, 
 ```
 
 ```text wrap
-…'s … reads its answer by …, and no test here answers it on …'s wire, so what the adapter makes of it is held to nothing. Fix: answer it on the wire AddLeveeVendorWire("…") returned, kept in a field, property or local, before what sends …: <yourWire>.Answers(…); or, with the body it reads, <yourWire>.AnswersJson(…, <yourJson>);
+…'s … reads its answer by …, and no test here answers it on …'s wire, so what the adapter makes of it is held to nothing. Fix: answer it on the wire AddLeveeVendorWire("…") returned, kept in a field, property or local, before what sends …: <yourWire>.Answers(…); or, with the body it reads, <yourWire>.AnswersJson(…, <yourJson>), or, for a document it reads as its bytes, <yourWire>.AnswersBody(…, "<your/media-type>", <yourBytes>);
 ```
 
 ## LEVEE128: A code is asserted on the send that answered it

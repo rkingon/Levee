@@ -90,7 +90,7 @@ internal sealed class SignInChallengeStore([FromKeyedServices(IdentitySchema.Log
             }
         }
         // Issued in the challenge's own transaction: a code is never issued (counted, superseding the last) for no challenge.
-        var issued = await codes.IssueAsync(connection, transaction, channel, address, CodePurpose.SignIn, visitor, perAddress, perClientAddress, ct);
+        var issued = (await codes.IssueAsync(connection, transaction, channel, address, CodePurpose.SignIn, visitor, perAddress, perClientAddress, ct)).Code;
         var session = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         var expires = issued?.Code.Expires ?? now + SignInCodeStore.Lifetime;
         await using (var insert = new NpgsqlCommand("""
@@ -187,16 +187,17 @@ internal sealed class SignInChallengeStore([FromKeyedServices(IdentitySchema.Log
             await transaction.CommitAsync(ct);
             return new(Verified.Yes, At: now, Until: until);
         }
+        // Judged wrong: the try counts whether or not the client waits for the answer.
         await using (var count = new NpgsqlCommand("update identity.levee_sign_in_challenges set attempts = attempts + 1 where id = $1", connection, transaction))
         {
             count.Parameters.Add(new() { Value = challenge.Id });
-            await count.ExecuteNonQueryAsync(ct);
+            await count.ExecuteNonQueryAsync(CancellationToken.None);
         }
-        if (redeemed == Redeemed.Wrong && await guessedAt(connection, transaction, ct) is { } guess)
+        if (redeemed == Redeemed.Wrong && await guessedAt(connection, transaction, CancellationToken.None) is { } guess)
         {
-            await guess.CountAsync(connection, transaction, now, ct);
+            await guess.CountAsync(connection, transaction, now, CancellationToken.None);
         }
-        await transaction.CommitAsync(ct);
+        await transaction.CommitAsync(CancellationToken.None);
         return new(Verified.Wrong);
     }
 

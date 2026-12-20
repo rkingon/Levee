@@ -74,6 +74,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         StartChecks.Add(services, SchemeSecretsAtStart.Instance);
         StartChecks.Add(services, IdentityCeilingAtStart.Instance);
         StartChecks.Add(services, IdentityPoolAtStart.Instance);
+        StartChecks.Add(services, SignInStoreAtStart.Instance);
         RouteClashes.Register(services);
         if (options.ThirdParty is { Registers: true })
         {
@@ -107,6 +108,13 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         {
             // A reset is a token Identity issues and checks itself, after a fresh code proved who asks.
             identity.AddTokenProvider<DataProtectorTokenProvider<IdentityUser>>(TokenOptions.DefaultProvider);
+            if (methods.SecondFactorProvider == TokenOptions.DefaultAuthenticatorProvider)
+            {
+                // Identity's own, unless the app mapped one of its own under the name: its options were configured first.
+                services.TryAddTransient<AuthenticatorTokenProvider<IdentityUser>>();
+                services.Configure<IdentityOptions>(o => o.Tokens.ProviderMap.TryAdd(TokenOptions.DefaultAuthenticatorProvider,
+                    new TokenProviderDescriptor(typeof(AuthenticatorTokenProvider<IdentityUser>))));
+            }
         }
         else
         {

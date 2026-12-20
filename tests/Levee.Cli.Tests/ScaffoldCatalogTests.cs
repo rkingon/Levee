@@ -8,16 +8,20 @@ namespace Levee.Cli.Tests;
 /// </summary>
 public sealed class ScaffoldCatalogTests
 {
-    [Fact]
-    public void The_catalog_new_publishes_is_the_one_its_build_serves()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_catalog_new_publishes_is_the_one_its_build_serves(bool signIn)
     {
-        var files = NewApp.Templates("Acme.Billing", global::Levee.Cli.Cli.Version, packageSource: null);
+        var files = NewApp.Templates("Acme.Billing", global::Levee.Cli.Cli.Version, packageSource: null, new NewAppShape(Tool: signIn, SignIn: signIn));
+        string[] Sources(params string[] paths) => [Generated.Usings, .. paths.Where(files.ContainsKey).Select(p => files[p])];
         using var build = new Generated();
         var levee = build.Levee();
         var framework = Generated.Framework(Generated.Runtime).ToList();
-        var contracts = build.Compile("Contracts", "Acme.Billing.Contracts", [.. framework, .. levee], Generated.Usings, files["src/Acme.Billing.Contracts/Health/Ping.cs"]);
+        var contracts = build.Compile("Contracts", "Acme.Billing.Contracts", [.. framework, .. levee],
+            Sources("src/Acme.Billing.Contracts/Health/Ping.cs", "src/Acme.Billing.Contracts/SignIn/SignIn.cs"));
         var application = build.Compile("Application", "Acme.Billing.Application", [.. framework, .. levee, MetadataReference.CreateFromFile(contracts)],
-            Generated.Usings, files["src/Acme.Billing.Application/Health/PingHandler.cs"]);
+            Sources("src/Acme.Billing.Application/Health/PingHandler.cs", "src/Acme.Billing.Application/SignIn/SignInHandlers.cs"));
         // A web host: ASP.NET's shared framework carries what Levee brings, so only Levee itself is added to it.
         var web = Path.Combine(Generated.Runtime, "..", "..", "Microsoft.AspNetCore.App", Path.GetFileName(Generated.Runtime));
         build.Compile("Host", "Acme.Billing.Host", [.. framework, .. Generated.Framework(web), levee[0], MetadataReference.CreateFromFile(contracts),
@@ -28,7 +32,7 @@ public sealed class ScaffoldCatalogTests
         var tests = build.Compile("PipelineTest", "Acme.Billing.PipelineTests", [.. framework, .. levee, MetadataReference.CreateFromFile(contracts), MetadataReference.CreateFromFile(application),
             MetadataReference.CreateFromFile(typeof(FactAttribute).Assembly.Location), MetadataReference.CreateFromFile(typeof(TestContext).Assembly.Location),
             MetadataReference.CreateFromFile(typeof(Assert).Assembly.Location)],
-            Generated.Usings + " global using Xunit;", files["tests/Acme.Billing.PipelineTests/Health/PingTests.cs"], """
+            [Generated.Usings + " global using Xunit;", .. Sources("tests/Acme.Billing.PipelineTests/Health/PingTests.cs", "tests/Acme.Billing.PipelineTests/SignIn/SignInTests.cs")[1..], """
                 namespace Acme.Billing.PipelineTests;
                 public sealed class PipelineFixture
                 {
@@ -36,9 +40,13 @@ public sealed class ScaffoldCatalogTests
                     public Stand Host { get; } = new();
                     public sealed class Stand { public IServiceProvider Services => null!; }
                 }
-                """);
+                """, """
+                namespace Levee.Testing;
+                public static class Outcomes { public static Levee.Error Failed<T>(Levee.Result<T> result, Levee.ErrorKind kind, string code) => null!; }
+                """]);
 
-        // Failing, the scaffold's catalog changed: add what its build serves now to NewApp.Placeholders, keeping the ones before.
+        // Failing, the scaffold's catalog changed: add what its build serves now to NewApp.Placeholders, keeping the ones before
+        // (with sign-in, NewApp.SignInCatalog).
         Assert.Equal(files["src/Acme.Billing.Host/catalog.json"],
             CatalogFile.Serialize(served with { Tested = CatalogCommand.Tested(served, CatalogCommand.Assertions(new(tests, null))) }));
     }
@@ -47,6 +55,7 @@ public sealed class ScaffoldCatalogTests
     public void Every_catalog_a_releases_scaffold_wrote_is_known_as_a_placeholder_and_nothing_else_is()
     {
         Assert.All(NewApp.Placeholders, p => Assert.True(NewApp.Scaffolded(p("Acme.Billing"))));
+        Assert.True(NewApp.Scaffolded(NewApp.SignInCatalog("Acme.Billing")));
         Assert.True(NewApp.Scaffolded(NewApp.Placeholders[0]("Acme").ReplaceLineEndings("\r\n")));
         // Each a release's own: one derived from another that no longer matches what it replaced would be a copy.
         Assert.Equal(NewApp.Placeholders.Count, NewApp.Placeholders.Select(p => p("Acme")).Distinct(StringComparer.Ordinal).Count());

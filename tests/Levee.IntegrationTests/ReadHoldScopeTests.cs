@@ -75,7 +75,9 @@ public sealed class ReadHoldScopeTests(PostgresFixture postgres) : IClassFixture
             builder.Logging.AddProvider(logs);
         }
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(db.App));
-        builder.Services.AddDbContext<HeldRootsDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        // Levee's own queries name what they read in a determined order: a query EF warns may pick any row fails here instead.
+        builder.Services.AddDbContext<HeldRootsDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>())
+            .ConfigureWarnings(w => w.Throw(Microsoft.EntityFrameworkCore.Diagnostics.CoreEventId.FirstWithoutOrderByAndFilterWarning)));
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<HeldRootsDb>();
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();

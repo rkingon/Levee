@@ -13,6 +13,12 @@ internal enum CodeChannel
 {
     Email,
     Sms,
+
+    /// <summary>
+    /// Nothing is sent: the code is one the account's own token provider makes (an authenticator app), and the challenge's
+    /// "address" is the account.
+    /// </summary>
+    Authenticator,
 }
 
 /// <summary>What a code proves once it's verified: the address it was sent to, for one purpose.</summary>
@@ -28,6 +34,12 @@ internal enum CodePurpose
 /// <summary>A code issued: the challenge its flow redeems it by, and what's sent.</summary>
 internal sealed record IssuedCode(Guid Challenge, SignInCode Code);
 
+/// <summary>
+/// What asking for a code came to: the code, or none, and whether it was the visitor's hour's count that refused it. An address's
+/// count refusing it is told no one: it answers as a code sent.
+/// </summary>
+internal sealed record CodeIssue(IssuedCode? Code, bool VisitorRefused = false);
+
 /// <summary>What a try at a code came to. Its default spends nothing.</summary>
 internal enum Redeemed
 {
@@ -39,6 +51,9 @@ internal enum Redeemed
 
     /// <summary>A live code, and not this one: a failed try, counted.</summary>
     Wrong,
+
+    /// <summary>As <see cref="Wrong"/>, and the try counted against the account is the one that locked it.</summary>
+    Locked,
 }
 
 /// <summary>
@@ -54,35 +69,57 @@ internal sealed partial class SignInCodeStore(
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(10);
 
+    /// <summary>The purpose, and the start of the address, of a client's request for a code: counted, never a code.</summary>
+    private const string Requests = "client-request:";
+
     public const int Attempts = 5;
 
     // Never the address: the page answers the same either way, and the log says which limit to look at.
     [LoggerMessage(LogLevel.Warning, "A sign-in code wasn't sent: {Whose} has had its {Count} codes this hour ({Setting}).")]
     private static partial void LogLimited(ILogger logger, string whose, string setting, int count);
 
+    [LoggerMessage(LogLevel.Warning, "A sign-in code was tried whose key this Host's Data Protection key ring can't open, so it signed no one in: "
+        + "the Host that issued it seals under another key ring or another application name, and every code it sends fails here. "
+        + "Fix: one key ring every replica shares, under one application name, services.AddDataProtection().SetApplicationName(\"<your-app>\").PersistKeysTo...(...).")]
+    private static partial void LogUnopened(ILogger logger);
+
     private readonly IDataProtector _keys = protection.CreateProtector("Levee.Identity.SignInCodes");
 
     /// <summary>
-    /// A new code for <paramref name="address"/>, or null when the address or the client has had its hour's codes: the caller
-    /// answers the same either way, and the operator reads which in the log.
+    /// A new code for <paramref name="address"/>, or none when the client or the address has had its hour's codes: the operator
+    /// reads which in the log, and only the client's is the caller's to tell.
     /// </summary>
-    public async Task<IssuedCode?> IssueAsync(CodeChannel channel, string address, CodePurpose purpose, string? client, int perAddress, int perClient, CancellationToken ct)
+    public async Task<CodeIssue> IssueAsync(CodeChannel channel, string address, CodePurpose purpose, string? client, int perAddress, int perClient, CancellationToken ct)
     {
         await using var connection = await identity.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
-        var issued = await IssueAsync(connection, transaction, channel, address, purpose, client, perAddress, perClient, ct);
-        if (issued is not null)
+        var issue = await IssueAsync(connection, transaction, channel, address, purpose, client, perAddress, perClient, ct);
+        if (!issue.VisitorRefused)
         {
             await transaction.CommitAsync(ct);
         }
-        return issued;
+        return issue;
     }
+
+    /// <summary>
+    /// A challenge for the second factor <paramref name="account"/>'s own token provider answers: nothing is sent, so no hour's
+    /// count holds it; its tries, its life and its single use are a code's.
+    /// </summary>
+    public async Task<Guid> ChallengeAsync(string account, CancellationToken ct) =>
+        (await IssueAsync(CodeChannel.Authenticator, Account(account), CodePurpose.SecondFactor, null, int.MaxValue, int.MaxValue, ct)).Code!.Challenge;
+
+    /// <summary>A challenge for a code no one was sent, made as an issued one's is, so the flow it names says nothing of which.</summary>
+    public static Guid Unissued() => Guid.CreateVersion7();
+
+    // Never an address a code is sent to, whatever an account's id is (an adopted one's may be an email): every Host counts an
+    // address's codes by it alone.
+    private static string Account(string account) => "account:" + account;
 
     /// <summary>
     /// As <see cref="IssueAsync(CodeChannel, string, CodePurpose, string?, int, int, CancellationToken)"/>, within
     /// <paramref name="transaction"/>, which the caller commits: what the code is issued for is written with it or not at all.
     /// </summary>
-    public async Task<IssuedCode?> IssueAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CodeChannel channel, string address, CodePurpose purpose,
+    public async Task<CodeIssue> IssueAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CodeChannel channel, string address, CodePurpose purpose,
         string? client, int perAddress, int perClient, CancellationToken ct)
     {
         var code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6", System.Globalization.CultureInfo.InvariantCulture);
@@ -96,6 +133,32 @@ internal sealed partial class SignInCodeStore(
         }
         // Read in its turn: a count that waited for it counts what was issued meanwhile, as of then.
         var now = time.GetUtcNow();
+        if (client is not null)
+        {
+            // What a page may tell the client of its own count is read from its requests alone, each recorded whatever came of it:
+            // never from what was sent, which an address's count (or a Host before 0.20, recording none of its refusals) decides.
+            await using var requests = new NpgsqlCommand("""
+                select count(*) from identity.levee_sign_in_codes where address = $1 and purpose = $2 and created_at > $3
+                """, connection, transaction);
+            requests.Parameters.Add(new() { Value = Requests + client });
+            requests.Parameters.Add(new() { Value = Requests });
+            requests.Parameters.Add(new() { Value = now.AddHours(-1) });
+            if ((long)(await requests.ExecuteScalarAsync(ct))! >= perClient)
+            {
+                LogLimited(log, "the client address", nameof(SignInMethods.CodesPerClientPerHour), perClient);
+                return new(null, VisitorRefused: true);
+            }
+            // No client of its own, so a Host's count of codes sent to a client never counts it; already expired, it's no code.
+            await using var request = new NpgsqlCommand("""
+                insert into identity.levee_sign_in_codes (id, address, purpose, client, key, hash, created_at, expires_at)
+                values ($1, $2, $3, null, '\x00', '\x00', $4, $4)
+                """, connection, transaction);
+            request.Parameters.Add(new() { Value = Guid.CreateVersion7() });
+            request.Parameters.Add(new() { Value = Requests + client });
+            request.Parameters.Add(new() { Value = Requests });
+            request.Parameters.Add(new() { Value = now });
+            await request.ExecuteNonQueryAsync(ct);
+        }
         // The newest stamp for an address and purpose is its one live code (Live), on every replica, whatever its clock reads. So a
         // code is stamped after the last one, by a microsecond (Postgres's resolution) at least, even where that one came from a
         // replica whose clock runs ahead: the code issued last is the live one, and never two.
@@ -124,12 +187,13 @@ internal sealed partial class SignInCodeStore(
             if (reader.GetInt64(0) >= perAddress)
             {
                 LogLimited(log, "the address", nameof(SignInMethods.CodesPerAddressPerHour), perAddress);
-                return null;
+                return new(null);
             }
+            // Codes sent to the client, counted as a Host before 0.20 counts them too, answered as a code sent.
             if (client is not null && reader.GetInt64(1) >= perClient)
             {
                 LogLimited(log, "the client address", nameof(SignInMethods.CodesPerClientPerHour), perClient);
-                return null;
+                return new(null);
             }
         }
         var expires = now + Lifetime;
@@ -149,28 +213,38 @@ internal sealed partial class SignInCodeStore(
             insert.Parameters.Add(new() { Value = expires });
             await insert.ExecuteNonQueryAsync(ct);
         }
-        return new IssuedCode(challenge, new SignInCode(address, code, expires));
+        return new(new IssuedCode(challenge, new SignInCode(address, code, expires)));
     }
 
     /// <summary>
     /// Whether <paramref name="code"/> is the address's latest for the purpose, unexpired, unused and within its tries: true
-    /// spends it. Every try is counted before it's compared, so tries sent at once can't outnumber the limit.
+    /// spends it, and only as <paramref name="proved"/> says (<see cref="RedeemAsync(NpgsqlConnection, NpgsqlTransaction, Guid, CodeChannel, string, CodePurpose, string, CancellationToken, ValueTuple{string, string}?)"/>).
+    /// Every try is counted before it's compared, so tries sent at once can't outnumber the limit, and a wrong one against
+    /// <paramref name="guess"/> with it. A try judged wrong isn't the browser's to stop: one it gave up on is counted all the same.
     /// </summary>
-    public async Task<Redeemed> RedeemAsync(Guid challenge, CodeChannel channel, string address, CodePurpose purpose, string code, CancellationToken ct)
+    public async Task<Redeemed> RedeemAsync(Guid challenge, CodeChannel channel, string address, CodePurpose purpose, string code, CancellationToken ct,
+        FailedGuess? guess = null, (string Account, string Stamp)? proved = null)
     {
         await using var connection = await identity.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
-        var redeemed = await RedeemAsync(connection, transaction, challenge, channel, address, purpose, code, ct);
-        await transaction.CommitAsync(ct);
-        return redeemed;
+        var redeemed = await RedeemAsync(connection, transaction, challenge, channel, address, purpose, code, ct, proved);
+        if (redeemed != Redeemed.Wrong)
+        {
+            await transaction.CommitAsync(ct);
+            return redeemed;
+        }
+        var locked = guess is not null && await guess.CountAsync(connection, transaction, time.GetUtcNow(), CancellationToken.None);
+        await transaction.CommitAsync(CancellationToken.None);
+        return locked ? Redeemed.Locked : redeemed;
     }
 
     /// <summary>
-    /// As <see cref="RedeemAsync(Guid, CodeChannel, string, CodePurpose, string, CancellationToken)"/>, within
-    /// <paramref name="transaction"/>, so what a spent code proves is written with its spending or not at all.
+    /// As <see cref="RedeemAsync(Guid, CodeChannel, string, CodePurpose, string, CancellationToken, FailedGuess?, ValueTuple{string, string}?)"/>, within
+    /// <paramref name="transaction"/>, so what a spent code proves is written with its spending or not at all. With
+    /// <paramref name="proved"/>, it's spent only while that account still holds that stamp and isn't locked out.
     /// </summary>
     public async Task<Redeemed> RedeemAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid challenge, CodeChannel channel, string address,
-        CodePurpose purpose, string code, CancellationToken ct)
+        CodePurpose purpose, string code, CancellationToken ct, (string Account, string Stamp)? proved = null)
     {
         Guid id;
         byte[] key, hash;
@@ -200,22 +274,76 @@ internal sealed partial class SignInCodeStore(
         catch (CryptographicException)
         {
             // A key ring that lost the key: the code can't be checked, so it's spent, never guessed at.
+            LogUnopened(log);
             return Redeemed.NoLiveCode;
         }
         if (!CryptographicOperations.FixedTimeEquals(Hash(opened, Normalized(code)), hash))
         {
             return Redeemed.Wrong;
         }
-        // Spent only if it's still the live one: not expired, not superseded by a newer code, since it was tried.
+        return await SpendAsync(connection, transaction, id, address, Purpose(channel, purpose), proved, ct);
+    }
+
+    /// <summary>
+    /// A try at <paramref name="account"/>'s second-factor challenge (<see cref="ChallengeAsync"/>), its code judged by
+    /// <paramref name="matches"/> (the account's token provider). Counted before it's judged, as a code's try is, and judged with
+    /// no connection held, since the provider reads the account on one of its own. Spent only while the challenge is still the
+    /// live one and the account still holds <paramref name="stamp"/> and isn't locked out, all in one statement: of two right
+    /// tries at once, or a try the account changed under, one completes at most.
+    /// </summary>
+    public async Task<Redeemed> RedeemAsync(Guid challenge, string account, string stamp, Func<Task<bool>> matches, CancellationToken ct)
+    {
+        var purpose = Purpose(CodeChannel.Authenticator, CodePurpose.SecondFactor);
+        await using (var attempt = identity.CreateCommand($"""
+            update identity.levee_sign_in_codes c set attempts = c.attempts + 1
+            where c.id = $5 and c.address = $1 and c.purpose = $2 and {Live}
+            """))
+        {
+            attempt.Parameters.Add(new() { Value = Account(account) });
+            attempt.Parameters.Add(new() { Value = purpose });
+            attempt.Parameters.Add(new() { Value = time.GetUtcNow() });
+            attempt.Parameters.Add(new() { Value = Attempts });
+            attempt.Parameters.Add(new() { Value = challenge });
+            if (await attempt.ExecuteNonQueryAsync(ct) != 1)
+            {
+                return Redeemed.NoLiveCode;
+            }
+        }
+        if (!await matches())
+        {
+            return Redeemed.Wrong;
+        }
+        await using var connection = await identity.OpenConnectionAsync(ct);
+        return await SpendAsync(connection, null, challenge, Account(account), purpose, (account, stamp), ct);
+    }
+
+    /// <summary>
+    /// Spends the code <paramref name="id"/> whose try was counted, only if it's still the live one (not expired, not superseded by
+    /// a newer code, since it was tried) and, with <paramref name="proved"/>, while that account still holds that stamp and isn't
+    /// locked out, all in one statement: of two right tries at once, or a try the account changed under, one completes at most.
+    /// The account's row is read locked, so a change to it in flight is waited for and read as it committed.
+    /// </summary>
+    private async Task<Redeemed> SpendAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, Guid id, string address, string purpose,
+        (string Account, string Stamp)? proved, CancellationToken ct)
+    {
         await using var spend = new NpgsqlCommand($"""
             update identity.levee_sign_in_codes c set consumed_at = $3
             where c.id = $5 and c.address = $1 and c.purpose = $2 and {Live.Replace("c.attempts < $4", "c.attempts <= $4", StringComparison.Ordinal)}
+            {(proved is null ? "" : """
+              and exists (select 1 from identity."AspNetUsers" u where u."Id" = $7 and u."SecurityStamp" = $6
+                and not (u."LockoutEnabled" and u."LockoutEnd" is not null and u."LockoutEnd" >= $3) for share)
+            """)}
             """, connection, transaction);
         spend.Parameters.Add(new() { Value = address });
-        spend.Parameters.Add(new() { Value = Purpose(channel, purpose) });
+        spend.Parameters.Add(new() { Value = purpose });
         spend.Parameters.Add(new() { Value = time.GetUtcNow() });
         spend.Parameters.Add(new() { Value = Attempts });
         spend.Parameters.Add(new() { Value = id });
+        if (proved is var (account, stamp))
+        {
+            spend.Parameters.Add(new() { Value = stamp });
+            spend.Parameters.Add(new() { Value = account });
+        }
         return await spend.ExecuteNonQueryAsync(ct) == 1 ? Redeemed.Yes : Redeemed.NoLiveCode;
     }
 
@@ -232,7 +360,13 @@ internal sealed partial class SignInCodeStore(
 
     private static byte[] Hash(byte[] key, string code) => HMACSHA256.HashData(key, Encoding.ASCII.GetBytes(code));
 
-    private static string Purpose(CodeChannel channel, CodePurpose purpose) => (channel == CodeChannel.Email ? "email:" : "sms:") + purpose switch
+    private static string Purpose(CodeChannel channel, CodePurpose purpose) => channel switch
+    {
+        CodeChannel.Email => "email:",
+        CodeChannel.Sms => "sms:",
+        CodeChannel.Authenticator => "authenticator:",
+        _ => throw new ArgumentOutOfRangeException(nameof(channel)),
+    } + purpose switch
     {
         CodePurpose.SignIn => "sign-in",
         CodePurpose.SecondFactor => "second-factor",

@@ -18,3 +18,5 @@ Levee.Mcp.LeveeMcpOptions.Send.get -> System.Func<ModelContextProtocol.Server.Re
 Levee.Mcp.LeveeMcpOptions.Send.set -> void
 static Levee.Mcp.LeveeMcpBuilderExtensions.WithLeveeOperations(this Microsoft.Extensions.DependencyInjection.IMcpServerBuilder! builder, System.Action<Levee.Mcp.LeveeMcpOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IMcpServerBuilder!
 static Levee.Mcp.LeveeMcpBuilderExtensions.WithLeveeOperations(this Microsoft.Extensions.DependencyInjection.IMcpServerBuilder! builder, System.Func<ModelContextProtocol.Server.RequestContext<ModelContextProtocol.Protocol.CallToolRequestParams!>!, System.Threading.Tasks.ValueTask<Levee.Principal?>>! principal, System.Func<Levee.OperationDescriptor!, bool>? include = null) -> Microsoft.Extensions.DependencyInjection.IMcpServerBuilder!
+Levee.Mcp.LeveeMcpOptions.List.get -> System.Func<ModelContextProtocol.Server.RequestContext<ModelContextProtocol.Protocol.CallToolRequestParams!>!, System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<System.Text.Json.JsonElement>>!>?
+Levee.Mcp.LeveeMcpOptions.List.set -> void

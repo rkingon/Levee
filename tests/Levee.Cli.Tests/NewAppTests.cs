@@ -35,12 +35,12 @@ public sealed class NewAppTests : IDisposable
     public async Task On_a_terminal_a_missing_name_asks_each_choice_with_its_flag_then_prints_the_command_that_says_it_all()
     {
         // A name refused, then taken; a web refused, then taken; Enter for the defaults it keeps.
-        var answers = string.Join('\n', "acme", "Acme.Billing", "both", "n", "y", "", "", "site", "Site", "", "", "n") + "\n";
+        var answers = string.Join('\n', "acme", "Acme.Billing", "both", "n", "y", "", "", "", "site", "Site", "", "", "n") + "\n";
 
         var (code, output, error) = await Run(new StringReader(answers), "new");
 
         Assert.Equal((0, ""), (code, error));
-        foreach (var asked in new[] { "(<Name>)", "(--surface) [http]", "(--jobs | --no-jobs) [Y/n]", "(--composition) [y/N]", "(--api-access) [y/N]", "(--tool) [y/N]",
+        foreach (var asked in new[] { "(<Name>)", "(--surface) [http]", "(--jobs | --no-jobs) [Y/n]", "(--composition) [y/N]", "(--api-access) [y/N]", "(--sign-in) [y/N]", "(--tool) [y/N]",
             "(--web) [none]", "Expected none, or PascalCase names", $"(--output) [.{Path.DirectorySeparatorChar}Acme.Billing]", "(--package-source) [none]", "(--no-build skips) [Y/n]", "Expected PascalCase segments" })
         {
             Assert.Contains(asked, output, StringComparison.Ordinal);
@@ -60,7 +60,7 @@ public sealed class NewAppTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(_dir, "Ledger"), "mine", TestContext.Current.CancellationToken);
 
         // The default is a file, no directory at all, so it's asked again.
-        var (code, output, _) = await Run(new StringReader(string.Join('\n', "", "", "", "", "", "Elsewhere", "", "n") + "\n"),
+        var (code, output, _) = await Run(new StringReader(string.Join('\n', "", "", "", "", "", "", "Elsewhere", "", "n") + "\n"),
             "new", "Ledger", "--ask", "--surface", "mcp", "--tool");
 
         Assert.Equal(0, code);
@@ -197,6 +197,96 @@ public sealed class NewAppTests : IDisposable
         Assert.Contains("src/Full.Tool/Full.Tool.csproj", solution, StringComparison.Ordinal);
     }
 
+    /// <summary>Each of <paramref name="lines"/> in <paramref name="text"/>, in that order.</summary>
+    private static void InOrder(string text, params string[] lines)
+    {
+        var at = -1;
+        foreach (var line in lines)
+        {
+            var found = text.IndexOf(line, at + 1, StringComparison.Ordinal);
+            Assert.True(found > at, $"'{line}' isn't after what comes before it:\n{text}");
+            at = found;
+        }
+    }
+
+    [Fact]
+    public async Task Sign_in_writes_its_wiring_and_leaves_the_apps_two_choices_stubs_that_refuse()
+    {
+        Assert.Equal(0, (await Run(null, "new", "Kept", "--surface", "mcp", "--no-build", "--sign-in")).Code);
+        Assert.Equal(0, (await Run(null, "new", "Shared", "--composition", "--surface", "both", "--web", "Portal", "--no-build", "--sign-in")).Code);
+
+        foreach (var (app, composes) in new[] { ("Kept", "Host"), ("Shared", "Composition") })
+        {
+            // The module where the context is, its Host side where sign-in is served and where the store is set up; the Tool implied.
+            Assert.Contains("<PackageReference Include=\"Levee.Identity\" />", Read(app, "src", $"{app}.Adapters", $"{app}.Adapters.csproj"), StringComparison.Ordinal);
+            Assert.Contains("<PackageReference Include=\"Levee.Identity.Host\" />", Read(app, "src", $"{app}.Host", $"{app}.Host.csproj"), StringComparison.Ordinal);
+            Assert.Contains("<PackageReference Include=\"Levee.Identity.Host\" />", Read(app, "src", $"{app}.Tool", $"{app}.Tool.csproj"), StringComparison.Ordinal);
+            Assert.Contains($"<PackageVersion Include=\"Levee.Identity.Host\" Version=\"{Version}\" />", Read(app, "Directory.Packages.props"), StringComparison.Ordinal);
+            // The Host signs people in itself, Development's stand-in gone; the caller is the generated mapping of its token.
+            var host = Read(app, "src", $"{app}.Host", "Program.cs");
+            Assert.Contains("builder.AddLeveeHost(host => host.Identity(o => o.SignIn", host, StringComparison.Ordinal);
+            Assert.Contains(".EmailCodes(code => new SendSignInCode(code.Address, code.Code, code.Expires,", host, StringComparison.Ordinal);
+            Assert.Contains(".Decides(attempt => new DecideSignIn(attempt.Subject, attempt.Client, attempt.Guest))));", host, StringComparison.Ordinal);
+            InOrder(host, "app.UseAuthentication();", "app.UseAuthorization();", "app.MapLeveeHost();");
+            Assert.DoesNotContain("AddLeveeDevelopment", host, StringComparison.Ordinal);
+            Assert.DoesNotContain("Authentication.Principal", host, StringComparison.Ordinal);
+            Assert.False(File.Exists(Path.Combine(_dir, app, "src", $"{app}.Host", "Authentication.cs")));
+            // The two choices, stubs: a code sent nowhere, refused with what sends it; no one admitted. Each tested as it refuses.
+            var stubs = Read(app, "src", $"{app}.Application", "SignIn", "SignInHandlers.cs");
+            Assert.Contains("Error.Unavailable(\"sign_in.delivery_unwired\", \"Sign-in sends no code yet", stubs, StringComparison.Ordinal);
+            Assert.Contains("Fix: send it through the app's mail port", stubs, StringComparison.Ordinal);
+            Assert.Contains("Task.FromResult<Result<SignInAs>>(SignInAs.Refused)", stubs, StringComparison.Ordinal);
+            Assert.Contains("\"No one signs into {Client}: DecideSignInHandler is the scaffold's stub, which refuses everyone. \"", stubs, StringComparison.Ordinal);
+            Assert.Contains("Fix: answer who signs into which web and as what", stubs, StringComparison.Ordinal);
+            Assert.Contains("then drop \\\"sign_in.delivery_unwired\\\" from SendSignInCode's Errors and its test's Outcomes.Failed", stubs, StringComparison.Ordinal);
+            Assert.Contains("Outcomes.Failed(sent, ErrorKind.Unavailable, \"sign_in.delivery_unwired\");", Read(app, "tests", $"{app}.PipelineTests", "SignIn", "SignInTests.cs"),
+                StringComparison.Ordinal);
+            // Sign-in's operations granted to what Levee.Identity sends as, and nothing else of the app's; its tests say so.
+            Assert.Contains("(\"sign-in\", SystemPrincipal { Subject: IdentitySender.Subject }) => null,", Read(app, "src", $"{app}.{composes}", "AccessPolicy.cs"), StringComparison.Ordinal);
+            Assert.Contains("new SystemPrincipal(InvitationSender.Subject)", Read(app, "tests", $"{app}.PipelineTests", "AccessPolicyTests.cs"), StringComparison.Ordinal);
+            // The store as the Tool sets it up every deploy, in the owner's order, and the fixture's the same.
+            var tool = Read(app, "src", $"{app}.Tool", "Program.cs");
+            InOrder(tool, "LeveeIdentitySetup.CheckUpgradeAsync(owner", "db.Database.MigrateAsync()", "{LeveeSchema.Grants(app)}", "LeveeIdentitySetup.MigrateAsync(owner",
+                "LeveeIdentitySetup.Grants(identity)", "LeveeIdentitySetup.WebClientAsync(owner, web.Id!, web.Secret!,");
+            Assert.Contains("name one client, {shared.Key}", tool, StringComparison.Ordinal);
+            InOrder(tool, "name one client, {shared.Key}", "names no ClientId or no Secret", "LeveeIdentitySetup.CheckUpgradeAsync(owner");
+            Assert.Contains("(\"identity\", identity)", tool, StringComparison.Ordinal);
+            var fixture = Read(app, "tests", $"{app}.PipelineTests", "PipelineFixture.cs");
+            Assert.Contains("await LeveeIdentitySetup.MigrateAsync(owner, TestContext.Current.CancellationToken);", fixture, StringComparison.Ordinal);
+            Assert.Contains("host.UseSetting(\"Postgres:Logins:identity:Username\", \"identity\")", fixture, StringComparison.Ordinal);
+            Assert.Equal(NewApp.SignInCatalog(app), Read(app, "src", $"{app}.Host", "catalog.json"));
+            Assert.Contains("- **Sign-in** is the Host's, Levee.Identity", Read(app, "AGENTS.md"), StringComparison.Ordinal);
+        }
+        // HTTP: the catalog at /ops as the token's caller, MCP's tools the same. MCP alone: sign-in's pages and its tools, no /ops.
+        var both = Read("Shared", "src", "Shared.Host", "Program.cs");
+        Assert.Contains("app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User));", both, StringComparison.Ordinal);
+        Assert.Contains("WithLeveeOperations(request => ValueTask.FromResult(request.User is { } user ? LeveeSignIn.Principal(user) : null));", both, StringComparison.Ordinal);
+        Assert.Contains("using Levee.Generated;", both, StringComparison.Ordinal);
+        var mcp = Read("Kept", "src", "Kept.Host", "Program.cs");
+        Assert.DoesNotContain("MapLeveeOperations", mcp, StringComparison.Ordinal);
+        Assert.Contains("app.MapLeveeHost();", mcp, StringComparison.Ordinal);
+        // A web new writes signs in through the Host, its client the Tool's to register, the same id and secret on both sides.
+        Assert.Equal(WebClients.With(WebClients.Empty, "Portal"), Read("Shared", "src", "Shared.Tool", "appsettings.Development.json"));
+        Assert.Equal(WebClients.Web("Portal"), Read("Shared", "src", "Shared.Portal", "appsettings.Development.json"));
+        Assert.Contains("AddLeveeSignIn(builder.Configuration)", Read("Shared", "src", "Shared.Portal", "Program.cs"), StringComparison.Ordinal);
+        Assert.Equal(WebClients.Empty, Read("Kept", "src", "Kept.Tool", "appsettings.Development.json"));
+        // A web generated after it is written the same way; a public one signs no one in, so it's no client.
+        foreach (var web in new[] { new[] { "generate", "web", "Admin" }, ["generate", "web", "Site", "--public"] })
+        {
+            using var said = new StringWriter();
+            Assert.True(await global::Levee.Cli.Cli.RunAsync(web, said, said, Path.Combine(_dir, "Shared"), ct: TestContext.Current.CancellationToken) == 0, said.ToString());
+        }
+        Assert.Equal(WebClients.With(WebClients.With(WebClients.Empty, "Portal")!, "Admin"), Read("Shared", "src", "Shared.Tool", "appsettings.Development.json"));
+        Assert.Equal(WebClients.Web("Admin"), Read("Shared", "src", "Shared.Admin", "appsettings.Development.json"));
+        Assert.False(File.Exists(Path.Combine(_dir, "Shared", "src", "Shared.Site", "appsettings.Development.json")));
+        // A client the app set already, however its keys are cased, is kept, and the web given it.
+        var kept = """{ "identity": { "webs": { "admin": { "ClientId": "back-office", "Secret": "theirs" } } } }""";
+        Assert.Equal((kept, "back-office", "theirs"), WebClients.Of(kept, "Admin"));
+        Assert.Null(WebClients.Of("""{ "Identity": { "Webs": { "Admin:ClientId": "back-office" } } }""", "Admin"));
+        Assert.Contains("\"ClientId\": \"portal\"", WebClients.With(WebClients.Empty, "Portal"), StringComparison.Ordinal);
+        Assert.Null(WebClients.With("{ \"Identity\": { \"Web\": { } } }", "Portal"));
+    }
+
     [Theory]
     [InlineData("Plain", "src/Plain.Host/AccessPolicy.cs", "Plain.Host")]
     [InlineData("Full", "src/Full.Composition/AccessPolicy.cs", "Full.Composition")]
@@ -246,7 +336,7 @@ public sealed class NewAppTests : IDisposable
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "POSIX shells are Unix's.");
         var feed = "/feeds/a&b feed's [x]";
-        var command = new NewAppChoices("Acme.Billing", "both", false, true, true, "build here/folder[x]", feed, false).Command(powerShell: false);
+        var command = new NewAppChoices("Acme.Billing", "both", false, true, true, "build here/folder[x]", feed, false, SignIn: true).Command(powerShell: false);
 
         // The tool's own source before new, so the tool resolves from the feed with nothing cached.
         Assert.StartsWith($"dotnet tool exec Levee.Cli@{Version} --add-source ", command, StringComparison.Ordinal);
@@ -254,7 +344,7 @@ public sealed class NewAppTests : IDisposable
         {
             var words = await InShell(shell, "printf '%s\\n' " + command["dotnet tool exec ".Length..]);
 
-            Assert.Equal([$"Levee.Cli@{Version}", "--add-source", feed, "new", "Acme.Billing", "--surface", "both", "--no-jobs", "--composition", "--tool",
+            Assert.Equal([$"Levee.Cli@{Version}", "--add-source", feed, "new", "Acme.Billing", "--surface", "both", "--no-jobs", "--composition", "--tool", "--sign-in",
                 "--output", "build here/folder[x]", "--package-source", feed, "--no-build"], words.ReplaceLineEndings("\n").TrimEnd('\n').Split('\n'));
         }
     }

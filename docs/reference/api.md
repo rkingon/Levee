@@ -172,7 +172,7 @@ there to write it with.
 - `GrantedAt { get; init; } -> System.DateTimeOffset`: When the person consented.
 - `Id { get; init; } -> System.Guid`: The consent's id, which revokes it.
 - `Resource { get; init; } -> string!`: The resource its tokens are for.
-- `Scope { get; init; } -> string!`: The partition it acts in; empty for a staff connection.
+- `Scope { get; init; } -> string!`: The scope key it acts at: a partition, or one of its sub-scopes where the app offers them (`acme:live`); empty for a staff connection.
 - `Staff { get; init; } -> bool`: A connection the person made as the platform's staff, in no partition (`Consent.Scope` is empty), under their staff grant.
 
 **`Levee.CredentialAttribute`**: A vendor credential an entity keeps (a tenant's own key, its OAuth client): a sealed partial record whose every member is text, its secrets `SecretAttribute`. The build writes how it prints with the secrets left out, and holds its shape (LEVEE125). Kept on an entity as `Sealed`, never as its members.
@@ -273,6 +273,7 @@ there to write it with.
 - `static Conflict(string! code, string! message) -> Levee.Error!`
 - `Fields { get; init; } -> System.Collections.Generic.IReadOnlyDictionary<string!, System.Collections.Generic.IReadOnlyList<string!>!>?`: A validation error's detail: what's wrong with each field, by its path in the input (`$.lines[2].amount`).
 - `static Forbidden(string! code, string! message) -> Levee.Error!`
+- `static FromResponseAsync(System.Net.Http.HttpResponseMessage! response, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Error!>!`: A platform's failure answer, read back as Levee.Client reads it, for a sender of the app's own (a remote MCP server's `Send` and `List`): a problem (`application/problem+json`) agreeing with the response's status is the platform's error, `ErrorKind.Internal` and its trace included; anything else (a proxy's page, a body that breaks off or runs past 1 MiB, the most taken to parse, a problem that disagrees with its status) is `LeveeErrors.Unreachable`, an `ErrorKind.Unavailable` failure, but for a 401 or 403 with no body, a credential refused before any operation read it: `LeveeErrors.Unauthenticated`, or `LeveeErrors.AccessNotGranted`. Each keeps the response's `Retry-After`. A success has no failure to read, and is refused.
 - `static InvalidInput(System.Text.Json.JsonException! exception, string? operation = null) -> Levee.Error!`: Input that isn't the operation's wire shape, with the field it broke on.
 - `Kind { get; } -> Levee.ErrorKind`: How every projection maps it: a status, whether to retry.
 - `Message { get; init; } -> string!`: For a person, never parsed.
@@ -323,12 +324,12 @@ there to write it with.
 - `Pending { get; init; } -> bool`
 - `Rows { get; init; } -> System.Collections.Generic.IReadOnlyList<T>!`
 
-**`Levee.FlagAttribute`**: A flag, on or off for each partition: on where its plan turns it on (`PlanAttribute.Flags`) unless the platform set it otherwise for the partition (`IPlans.SetFlagAsync`). A public sealed record in Contracts, named by its argument, referenced by its type (LEVEE240): an operation behind it is `GatedAttribute`, a handler asks `IPlans.IsOnAsync`.
+**`Levee.FlagAttribute`**: A flag, on or off for each partition: as the app's own flag service answers it (`IFlagSource`), else on where its plan turns it on (`PlanAttribute.Flags`) unless the platform set it otherwise for the partition (`IPlans.SetFlagAsync`). A public sealed record in Contracts, named by its argument, referenced by its type (LEVEE240): an operation behind it is `GatedAttribute`, a handler asks `IFlags.IsOnAsync`.
 
 - `FlagAttribute(string! name) -> void`
 - `Name { get; } -> string!`
 
-**`Levee.GatedAttribute`**: An operation behind a `FlagAttribute`: where the flag is off for the partition it runs in, it's refused `LeveeErrors.FlagOff` before its handler, and a listing at that partition leaves it out. Only on an operation that runs in a partition's scope, in a Host composing `Levee.Plans`, which refuses to start otherwise.
+**`Levee.GatedAttribute`**: An operation behind a `FlagAttribute`: where the flag is off for the partition it runs in, it's refused `LeveeErrors.FlagOff` before its handler, and a listing at that partition leaves it out. Only on an operation that runs in a partition's scope, in a Host where `Levee.Plans` or the app's `IFlagSource` answers it, which refuses to start otherwise.
 
 - `Flag { get; } -> System.Type!`
 - `GatedAttribute(System.Type! flag) -> void`
@@ -433,6 +434,14 @@ there to write it with.
 - `PendingAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.PendingEffect!>!>!`: Every marker still pending, every scope's, oldest first: from a platform operation.
 - `SettleAsync(System.Guid marker, bool landed, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Settles a pending marker no run holds, as the operator found it at the vendor: landed, so the next run does nothing, or not, so it acts. Written in the operation's own transaction, from a platform operation declaring `Effects.Write`: audited, and rolled back with it. False when no pending marker free of a run has that id.
 
+**`Levee.IFlagSource`**: The app's own flag service (Microsoft.FeatureManagement, OpenFeature, its own) answering whether a `FlagAttribute` is on for a partition. What it answers is the flag's answer everywhere: an operation `GatedAttribute` behind it is refused or admitted and listed by it, and `IFlags.IsOnAsync` reads it. Null leaves the flag to `Levee.Plans` where the app composes it (the platform's setting for the partition, else its plan's `PlanAttribute.Flags`), and off where it doesn't; one that throws fails the call or the listing that asked, never falls back. Registered where the app's composition registers its admissions, so every process that dispatches has it, and asked as a check is: it decides, and sends, writes or calls nothing for the call.
+
+- `IsOnAsync(string! flag, string! partition, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<bool?>`: Whether `flag`, the name its `FlagAttribute` declares (`exports.csv`), is on for `partition`, the partition the call or the listing is in (its scope key before the first `:`, so every subscope's); null where it's not this source's to say.
+
+**`Levee.IFlags`**: Whether a `FlagAttribute` is on for the operation's partition, as a `GatedAttribute` gate reads it: the app's `IFlagSource` where it answers, else `Levee.Plans`. Read from an operation in a partition, its handler or one of its admissions.
+
+- `IsOnAsync<TFlag>(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`
+
 **`Levee.IFlush`**: Sends the operation's pending writes to the store inside its open transaction, so a query or a set-based statement after them sees them, and a handler answering what the save writes (a root's new version) reads it. It never commits: the dispatcher commits once, and outside an operation this refuses. What a handler or an adapter calls instead of saving. A flush that fails fails the operation, however it's caught: every later flush, and the commit, throws the same failure, so nothing the operation wrote commits.
 
 - `FlushAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`
@@ -494,6 +503,7 @@ there to write it with.
 
 **`Levee.IMemberships`**: Who belongs to the operation's partition, or at a parent's level to its parent, with which role: Levee's tables, read by the dispatcher and by row-level security, so a partition's operation admits only its members, its parent's included, with no admission of the app's. Changed in the operation's own transaction, so a membership commits or rolls back with the write that grants it.
 
+- `EndParentAsync(string! parent, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Ends `parent`, an organization wound down: every member removed, the top role's last holder included, every client registered at it revoked and (Levee.Invitations installed) every pending invitation to it revoked, at once, from a platform write (`Platform = true`), never one sent from inside another operation. The app retires its own rows of it in the same write, so both commit or neither does. Refused with `LeveeErrors.ParentHeld`, changing nothing, while a partition under it would be left with no holder of the top role (its only ones the parent's), or a credential receipt for a client at it is still open. It ends what's there once: a later founding, owner's grant, invitation or client makes the parent again.
 - `FoundParentAsync(string! parent, string! subject, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: Makes `subject` the first member of `parent` (an organization), as the top role: from the platform's write that makes the parent's row (`Platform = true`), so its first owner commits with it. A parent with a member already fails the operation with `LeveeErrors.Taken`; a caller whose credential doesn't hold every word the top role grants, or is bound to a scope key, fails it with `LeveeErrors.AccessBeyondIssuer`, as a grant of that role does.
 - `GrantAsync(string! parent, string! subject, string! role, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Makes `subject` a member of `parent` with `role`, or changes their role: from a platform write, never one sent from inside another operation. Leaving the parent with no holder of the top role, its last one revoked included, fails the operation with `LeveeErrors.LastOwner`; a parent with none may be granted its top role. Refused with `LeveeErrors.AccessBeyondIssuer` for a role granting what the caller's credential doesn't hold.
 - `GrantAsync(string! subject, string! role, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: Makes `subject` a member of the operation's partition with `role`, or changes their role: from a partition's write, or at a parent's level from a member's write there, of the parent. Leaving no holder of the top role fails the operation with `LeveeErrors.LastOwner`: in a partition, none of its own and none through its parent.
@@ -539,7 +549,7 @@ there to write it with.
 
 - `IsOnAsync<TFlag>(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`
 - `PlanAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<string?>!`: The operation's partition's plan, as its `PlanAttribute` names it: the one the platform set, else the `PlanAttribute.Default`; null where no plan is declared. From an operation in a partition.
-- `SetFlagAsync(string! partition, string! flag, bool? on, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Turns `flag` on or off for `partition` whatever its plan says, or back to its plan's with null: from a platform write's handler. One no `FlagAttribute` declares is `LeveeErrors.InvalidInput`.
+- `SetFlagAsync(string! partition, string! flag, bool? on, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Turns `flag` on or off for `partition` whatever its plan says, or back to its plan's with null: from a platform write's handler. One no `FlagAttribute` declares is `LeveeErrors.InvalidInput`. Where the app's `IFlagSource` answers the flag, its answer stands: this holds where it answers null.
 - `SetPlanAsync(string! partition, string! plan, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Puts `partition` on `plan` from a platform write's handler, committing with it; one no `PlanAttribute` declares is `LeveeErrors.InvalidInput`. Set after the partition is founded: a founding write takes a partition with none of the platform's rows.
 - `SetSettingsAsync<TSettings>(string! partition, TSettings settings, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`
 - `SettingsAsync<TSettings>(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<TSettings>!`
@@ -630,6 +640,10 @@ there to write it with.
 - `Idempotent = 1 -> Levee.Idempotency`: Repeating it leaves the same state.
 - `None = 3 -> Levee.Idempotency`
 - `Safe = 0 -> Levee.Idempotency`: No effects: retry freely.
+
+**`Levee.IdentitySender`**: Who Levee.Identity sends the app's operations as (a code's delivery, a guest's work kept, the app's sign-in decision): the platform, named so the access policy grants it sign-in's operations alone.
+
+- `const Subject = "levee.identity" -> string!`: The subject of the `SystemPrincipal` each of sign-in's sends is made as.
 
 **`Levee.InboundBinding`**: Where a connection's deliveries are processed, decided as each is accepted and required again as it's processed: a connection reassigned or moved since isn't processed as whoever holds it now.
 
@@ -992,6 +1006,7 @@ there to write it with.
 - `const NotAMember = "scope.member" -> string!`: An `IMemberPrincipal`'s work for a partition it isn't a member of as the unit of work opened: nothing was read.
 - `const NotImplemented = "not_implemented" -> string!`: A generated handler not written yet.
 - `const ParentElsewhere = "scope.parent" -> string!`: An `IParentScopedPrincipal`'s work for a partition not under its parent as the unit of work opened, or where no parent holds it: nothing was read. Or a call counted by its parent's quota (`QuotaBy.Parent`) where it runs under none: nothing was counted, and its handler didn't run.
+- `const ParentHeld = "scope.parent_held" -> string!`: A parent's ending (`IMemberships.EndParentAsync`) refused while something Levee can't end with it still holds it: a partition under it whose only holder of the top role is the parent's, or a credential receipt still open for a client at it. Nothing was changed.
 - `const ProviderConsentRequired = "provider.consent_required" -> string!`: The connection's OAuth grant can't be sent with: never consented to, disconnected, or spent (the vendor refused its refresh token, or a refresh may have reached it with no answer that could be kept). Nothing was sent, and nothing helps until the user consents again.
 - `const ProviderConsentSuperseded = "provider.consent_superseded" -> string!`: A consent overtaken: its code delivered before (a callback twice), or the connection's consent changed while it, or a send under the one before, was under way. Nothing was exchanged or sent under the other; what stands is the other's.
 - `const ProviderConsentUnknown = "provider.consent_unknown" -> string!`: No attempt of the caller's, begun in this scope for this provider, waits for that consent's callback: never begun, finished already, ended, begun again since, disconnected, or another's. Nothing was spent; the user begins again.
@@ -2087,7 +2102,7 @@ there to write it with.
 
 ## Levee.Plans
 
-**`Levee.Plans.PlansModule`**: Levee's module of what the platform decides for each tenant: the plan it's on, the flags that turns on and the quota limits it allows, the platform's own setting of a flag for it, and its settings. Kept in three tables each partition reads its own rows of and only a platform operation writes; read in the operation's own transaction. In every process that composes it: `IPlans`, an admission refusing an operation behind a flag that's off, and each scope-counted quota's limit by the partition's plan. Composed by referencing it from the project that declares the app's context; an app never names it.
+**`Levee.Plans.PlansModule`**: Levee's module of what the platform decides for each tenant: the plan it's on, the flags that turns on and the quota limits it allows, the platform's own setting of a flag for it, and its settings. Kept in three tables each partition reads its own rows of and only a platform operation writes; read in the operation's own transaction. In every process that composes it: `IPlans`, its answer to a flag the app's own source leaves to it, the gate refusing an operation behind a flag that's off, and each scope-counted quota's limit by the partition's plan. Composed by referencing it from the project that declares the app's context; an app never names it.
 
 - `PlansModule() -> void`
 
@@ -2157,12 +2172,13 @@ there to write it with.
 - `ClientAttempt(string! Client, string! ScopeKey, System.Collections.Generic.IReadOnlySet<string!>! Access) -> void`
 - `ScopeKey { get; init; } -> string!`
 
-**`Levee.Identity.CodeState`**: A one-time code sent to an address: entered here, or sent again. With no form, the page offers `CodeState.SignIn`: `CodeState.Refused`, the address can't sign in here; otherwise the code's sign-in ended.
+**`Levee.Identity.CodeState`**: A one-time code sent to an address: entered here, or sent again. With no form, the page offers `CodeState.SignIn`: `CodeState.Refused`, the address can't sign in here (or this visitor has asked for its hour's codes); otherwise the code's sign-in ended.
 
 - `Address { get; } -> string?`: The address a code was sent to if it can sign in here: said the same whether it has an account, so never "sent". Null where there's no code's sign-in.
-- `Error { get; } -> string?`: Why the code didn't sign in, or why the address can't; null otherwise.
+- `Authenticator { get; } -> bool`: The code asked for is the one the person's own authenticator app (the token provider a password's second factor names) shows: nothing was sent, so there's no `CodeState.Address` and nothing to send again, and it may be longer than six digits where the app's provider takes more.
+- `Error { get; } -> string?`: Why the code didn't sign in, why the address can't, or why no new code was sent; null otherwise.
 - `PerHour { get; } -> int`: How many codes an address is sent in an hour at most.
-- `Refused { get; } -> bool`: The address can't sign in here: `CodeState.Error` says why, and `CodeState.SignIn` is the way on.
+- `Refused { get; } -> bool`: The address can't sign in here, or no code was sent for this visitor's count and there's no earlier code to enter: `CodeState.Error` says why, and `CodeState.SignIn` is the way on.
 - `SendAgain { get; } -> Levee.Web.PostTarget?`: A new code to the same address, a button alone; null where none is sent from here (a second factor's).
 - `SignIn { get; } -> string!`: Back to sign-in, where the person was going.
 - `Verify { get; } -> Levee.Web.PostTarget?`: The code: an input named `Code`. Null where there's no code to enter.
@@ -2171,12 +2187,12 @@ there to write it with.
 
 - `Consent { get; } -> Levee.Consent!`: The client, the resource, the words and when it was given.
 - `Revoke { get; } -> Levee.Web.PostTarget!`: Revokes it, a button alone.
-- `Where { get; } -> string!`: What its partition is called, its key where the app names none.
+- `Where { get; } -> string!`: What its scope key is called, its key where the app names none; a sub-scope by its partition's name, `Acme (live)`.
 
-**`Levee.Identity.ConsentPartition`**: A partition a consent could be given in.
+**`Levee.Identity.ConsentPartition`**: A scope key a consent could be given at: a partition, or one of its sub-scopes the app offers.
 
 - `Key { get; } -> string!`: Its key, what's posted.
-- `Name { get; } -> string!`: What it's called, its key where the app names none.
+- `Name { get; } -> string!`: What it's called, its key where the app names none; a sub-scope by its partition's name, `Acme (live)`.
 
 **`Levee.Identity.ConsentState`**: A member's answer to a third-party client: the client by the name it gave and the host it's known by (neither verified), where it returns, what it would be allowed and where. `ConsentState.Refused` where the request isn't one waiting for them.
 
@@ -2442,6 +2458,7 @@ there to write it with.
 - `PartitionNames<TOperation>(System.Func<string!, TOperation>! name) -> Levee.Identity.LeveeThirdPartyClients!`
 - `RegistrationsPerAddressPerHour { get; set; } -> int`: How many clients a client address registers in an hour, where `LeveeThirdPartyClients.DynamicRegistration` allows it.
 - `Staff(System.Action<Levee.Identity.LeveeStaffConnections!>? configure = null) -> Levee.Identity.LeveeThirdPartyClients!`: Lets the platform's staff connect a client too (any client a member could), for the access words a resource offers staff (`.LeveeStaffAccess(...)`): each connection begun by a fresh sign-in, under a platform staff grant (`o.Staff()`), held to the words the staff selected, to that grant and to the connection as each token is used. Its lifetime and whether it refreshes are `configure`'s: an hour, with no refresh, by default.
+- `Subscopes(params string![]! names) -> Levee.Identity.LeveeThirdPartyClients!`: The sub-scopes of each partition a consent offers beside the partition itself (`live`, `test`): the member chooses one key, `acme` or `acme:live`, and the delegate acts at that key alone, compared exactly; a consent in `acme` reaches none of its sub-scopes. Each consent's offer is kept as it's asked.
 - `UnusedClientLifetime { get; set; } -> System.TimeSpan`: How long a client no one uses is kept, its consents and tokens with it.
 
 **`Levee.Identity.LockoutState`**: An account locked for a while after too many tries.
@@ -2578,10 +2595,11 @@ there to write it with.
 - `GuestsPerAddressPerHour { get; set; } -> int`: How many guests one client address may start in an hour: for a web's server, the visitor's address it names.
 - `GuestsPerDevicePerHour { get; set; } -> int`: How many guests one device a native app's attestation vouched for may start in an hour (`IGuestAttestation`), counted in place of its client address, which a carrier shares among many phones.
 - `Passkeys() -> Levee.Identity.SignInMethods!`: Passkeys (WebAuthn): registered on the Register and Passkeys pages, offered first on the sign-in page.
-- `Passwords(bool secondFactor = false) -> Levee.Identity.SignInMethods!`: Passwords, hashed by Identity and every wrong one counted towards lockout. With `secondFactor`, a correct password is followed by a code the app's declared code method sends, so a password is never the only factor. A forgotten password is a code's sign-in and a new password set: there's no reset link.
+- `Passwords(bool secondFactor = false) -> Levee.Identity.SignInMethods!`: Passwords, hashed by Identity and every wrong one counted towards lockout. With `secondFactor`, a correct password is followed by a code the app's declared code method sends, or the account's token provider makes (`SignInMethods.SecondFactorBy`), so a password is never the only factor. A forgotten password is a code's sign-in and a new password set: there's no reset link.
 - `Provisions<TOperation>(System.Func<Levee.Identity.FirstSignIn!, TOperation>! provision) -> Levee.Identity.SignInMethods!`
 - `ReachesLocalhost(bool localhost) -> Levee.Identity.SignInMethods!`: Whether a supplied provider whose authority is on this machine is reached (a provider run beside the app as it's developed), at that authority alone: `ReachesLocalhost(builder.Environment.IsDevelopment())`, refused at start anywhere but Development.
 - `RoutesAddresses<TRoute>(System.Func<string!, TRoute>! route) -> Levee.Identity.SignInMethods!`
+- `SecondFactorBy(string! tokenProvider) -> Levee.Identity.SignInMethods!`: A password's second factor (`SignInMethods.Passwords` with `secondFactor: true`) is the code `tokenProvider` makes, for an account that has enrolled it: Identity's own authenticator app (`TokenOptions.DefaultAuthenticatorProvider`, which Levee registers), or the app's own `IUserTwoFactorTokenProvider<IdentityUser>` mapped under that name on `o.Identity`'s `Tokens.ProviderMap`. An account that has enrolled it is asked for it after the password, and only for it; one that hasn't is sent the declared code, and with none declared its password doesn't sign it in. Enrolling (the shared key, its QR code, recovery) is the app's own page in the Host.
 - `SignsOut<TOperation>(System.Func<Levee.Identity.SessionEnded!, TOperation>! signedOut) -> Levee.Identity.SignInMethods!`
 - `SmsCodes<TOperation>(System.Func<Levee.Identity.SignInCode!, TOperation>! send) -> Levee.Identity.SignInMethods!`
 
@@ -3451,8 +3469,9 @@ there to write it with.
 - `TotalTimeout { get; set; } -> System.TimeSpan`: A call's whole time, every attempt and the waits between them included, to its answer's last byte.
 - `UnscopedKeys { get; set; } -> bool`: Whether a keyed action's key goes to the vendor as the send id itself, as before 0.11.0, rather than made of it and its scope. For the deploy that upgrades alone: a send made before it and sent again after would otherwise carry a new key, a new act at the vendor. Set off once nothing sent under the send id can be sent again (docs/providers.md).
 
-**`Levee.Http.ProviderReply`**: A vendor's answer, handed to its action to read: whatever Levee doesn't answer itself (a rate limit, a refusal for now, a 5xx). Its body is read only into one of the vendor's records, never as text, so the record is what the vendor is held to.
+**`Levee.Http.ProviderReply`**: A vendor's answer, handed to its action to read: whatever Levee doesn't answer itself (a rate limit, a refusal for now, a 5xx). Its body is read into one of the vendor's records, never as text, so the record is what the vendor is held to; a document that's no record (a PDF, an image) is read as its bytes, held to its media type.
 
+- `Bytes(string! expectedMediaType) -> Levee.Result<byte[]!>`: The body as the vendor sent it, a document or an image that's no record, held to `expectedMediaType` (a bare `type/subtype`, `application/pdf`): an answer of another media type, or none, is `LeveeErrors.ProviderUnexpectedResponse`. Read whole within `ProviderOptions.MaxAnswerBytes`, only by an `Acts.Reads` action sent whole: read by another, it's `LeveeErrors.ProviderUnexpectedResponse` with its fix, the action's own misuse. An `expectedMediaType` that isn't one type and subtype (a wildcard, a parameter) is thrown. A JSON body the app reads is one of the vendor's records, `ProviderReply.Read`; bytes are for one it keeps as sent.
 - `CredentialRefused(string? why = null) -> Levee.Error!`: The vendor refused the credential the call was sent with (a 401 for a key it doesn't know, a 403 for a client it disabled, as its documentation says): `LeveeErrors.ProviderCredentialRefused`, never transient, the call's span and its billed send's record saying so. Where the request's credential is had by an exchange (`ProviderRequest.WithCredential`), it's had again and the request sent once more, which this read then reads.
 - `Events<TEvent>() -> Levee.Result<Levee.Http.ProviderStream<TEvent>!>`
 - `Events<TEvent>(System.Func<Levee.Http.ProviderEvent!, Levee.Http.EventRead<TEvent>>! read, bool endsWithEvent = false) -> Levee.Result<Levee.Http.ProviderStream<TEvent>!>`
@@ -3552,9 +3571,10 @@ there to write it with.
 - `Catalog { get; set; } -> Levee.OperationCatalog?`: The catalog to project, when the process has none of its own (a remote server: a Contracts project's `LeveeCatalog`).
 - `Include { get; set; } -> System.Func<Levee.OperationDescriptor!, bool>?`: Narrows the tools further, by an operation's metadata, say.
 - `LeveeMcpOptions() -> void`
-- `Principal { get; set; } -> System.Func<ModelContextProtocol.Server.RequestContext<ModelContextProtocol.Protocol.CallToolRequestParams!>!, System.Threading.Tasks.ValueTask<Levee.Principal?>>?`: Who a call runs as, in-process (the request's user, a turn's agent), or null for no one. Required unless `LeveeMcpOptions.Send` is set. Where the access policy or an admission answers listing (`IAccessPolicy.ListsAsync`), it's who a `tools/list` is for too, asked with that request and no `RequestContext.Params`.
+- `List { get; set; } -> System.Func<ModelContextProtocol.Server.RequestContext<ModelContextProtocol.Protocol.CallToolRequestParams!>!, System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<System.Text.Json.JsonElement>>!>?`: How a `tools/list` asks the app what its caller is shown, required with `LeveeMcpOptions.Send`: the app's `GET /ops` answer, over the same wire, for the same request a call's `LeveeMcpOptions.Send` is handed (with no `RequestContext.Params`). The tools it doesn't name are left out; its failure fails the listing.
+- `Principal { get; set; } -> System.Func<ModelContextProtocol.Server.RequestContext<ModelContextProtocol.Protocol.CallToolRequestParams!>!, System.Threading.Tasks.ValueTask<Levee.Principal?>>?`: Who a call runs as, in-process (the request's user, a turn's agent), or null for no one. Required unless `LeveeMcpOptions.Send` is set. It's who a `tools/list` is for too, asked with that request and no `RequestContext.Params`, and listed as `GET /ops` lists them: what the access policy and the admissions list (`IAccessPolicy.ListsAsync`), within their credential's access words.
 - `Render { get; set; } -> System.Func<Levee.OperationDescriptor!, System.Text.Json.JsonElement, System.Collections.Generic.IList<ModelContextProtocol.Protocol.ContentBlock!>?>?`: A result as content other than its JSON (an image the model should see), or null for the JSON.
-- `Send { get; set; } -> System.Func<ModelContextProtocol.Server.RequestContext<ModelContextProtocol.Protocol.CallToolRequestParams!>!, string!, System.Text.Json.JsonElement, System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<System.Text.Json.JsonElement>>!>?`: How a call is sent when this process has no dispatcher: to the app over the wire (its `/ops`), for an MCP server that runs beside the client. The default sends in-process through the `Dispatcher`'s client path. Such a server projects no operation a module of Levee's own contributes for staff alone: it can't judge who lists it, so those are the Host's own MCP server's, in-process.
+- `Send { get; set; } -> System.Func<ModelContextProtocol.Server.RequestContext<ModelContextProtocol.Protocol.CallToolRequestParams!>!, string!, System.Text.Json.JsonElement, System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<System.Text.Json.JsonElement>>!>?`: How a call is sent when this process has no dispatcher: to the app over the wire (its `/ops`), for an MCP server that runs beside the client. The default sends in-process through the `Dispatcher`'s client path. Such a server projects no operation a module of Levee's own contributes for staff alone: those are the Host's own MCP server's, in-process, where the staff it serves are judged.
 
 ## Levee.Oxbow
 
@@ -3806,6 +3826,7 @@ there to write it with.
 
 - `Answers(System.Net.HttpStatusCode status, System.TimeSpan? retryAfter = null, System.Collections.Generic.IReadOnlyDictionary<string!, string!>? headers = null) -> Levee.Testing.VendorWire!`: The next send is answered `status` with no body (a 5xx, a 429, a 204), `retryAfter` as its `Retry-After` in seconds, and any other headers the vendor answers with.
 - `Answers<TRecord>(System.Net.HttpStatusCode status, TRecord! record) -> Levee.Testing.VendorWire!`
+- `AnswersBody(System.Net.HttpStatusCode status, string! contentType, byte[]! body) -> Levee.Testing.VendorWire!`: The next send is answered `status` with `body` under `contentType`: a document that's no record (a PDF, an image), which its action reads as bytes, as a stand-in's `StandInAnswer.Body` answers one. The array is the answer, read at each send: left unchanged while queued.
 - `AnswersJson(System.Net.HttpStatusCode status, string! json, System.TimeSpan? retryAfter = null, System.Collections.Generic.IReadOnlyDictionary<string!, string!>? headers = null) -> Levee.Testing.VendorWire!`: The next send is answered `status` with `json` as it's written: the vendor's answer as its documentation shows it, for an adapter whose records the test can't name, or one its records wouldn't read.
 - `EveryTime() -> Levee.Testing.VendorWire!`: The answer queued last answers every send after it too, however many attempts the provider's retries make: a vendor down for the whole call (`Answers(HttpStatusCode.ServiceUnavailable).EveryTime()`) without the test counting them. It's the last answer the wire gives, so nothing is queued after it.
 - `PollAsync(string! source, System.Guid connection, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Testing.InboundPollEnd>!`: One poll of `connection` by `source`, now: its lease, the vendor's read as the connection (answered as this test queued it), and its page kept with its cursor. What it keeps is processed on the Host's worker as a webhook's delivery is, so the test waits for what that commits. A Host with a faked wire polls only when a test says so.
@@ -4115,7 +4136,8 @@ there to write it with.
 - `DevelopmentAssets { get; set; } -> string!`: Where pages reach Vite's dev server in Development, its HMR websocket included, every path beneath it Vite's. `/_vite` unless the app moves it.
 - `Guest { get; set; } -> string!`: Where a page links to start a guest (`?returnUrl=` a path of the web's): the provider makes one, with no page. `/guest` unless the app moves it.
 - `LiveRecheck { get; set; } -> string!`: Where a live page's browser answers who it's signed in as now. `/live/recheck` unless the app moves it.
-- `SignIn { get; set; } -> string!`: Where a browser signs in (`?returnUrl=` a path of the web's, back to it once signed in), and where Levee sends one whose session ended, a live page's included: the provider's sign-in, or Development's form. `/sign-in` unless the app moves it.
+- `SignIn { get; set; } -> string!`: Where a browser signs in (`?returnUrl=` a path of the web's, back to it once signed in), and where Levee sends one whose session ended, a live page's included, unless the app names its own page (`LeveeWebPaths.SignInAgain`): the provider's sign-in, or Development's form. `/sign-in` unless the app moves it.
+- `SignInAgain { get; set; } -> string?`: The app's own sign-in page, where Levee sends a browser whose session ended, or htmx refused as no one (`?returnUrl=` the page it was on, its path base and query with it), in place of the provider's sign-in at `LeveeWebPaths.SignIn`, which stays mapped for the page to link to. A browser whose session just ended is no one at it, its GET and its POST: the page's steps post to the page itself, never beneath it. Null, the default, sends the browser to the provider. Read only where the web signs in through a provider (`AddLeveeSignIn`).
 - `SignOut { get; set; } -> string!`: Where a web's sign-out posts (the session ended, its tokens revoked, the provider's session ended), and the page whose form posts it, the app's `LeveeWebPages.SignOut`, for a link to reach. `/sign-out` unless the app moves it.
 
 **`Levee.Web.LeveeWebServiceCollectionExtensions`**

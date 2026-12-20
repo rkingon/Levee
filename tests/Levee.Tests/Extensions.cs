@@ -19,6 +19,11 @@ public sealed class TurnAttribute(Reach reach) : Attribute
 
 [Operation("probe.speak", "member", Effects = Effects.External, Idempotency = Idempotency.Idempotent, Platform = true)]
 [Turn(Reach.Outside, Pinned = true)]
+[Label("first")]
+[@Kind("bare")]
+[Label("second")]
+[KindAttribute("suffixed")]
+[Elsewhere.Kind("elsewhere")]
 public sealed record Speak(string Text) : IOperation<Unit>;
 
 /// <summary>The platform's own: dispatched in-process, never projected.</summary>

@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using Levee.Identity;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -104,6 +105,24 @@ public sealed partial class IdentityHostTests
     {
         using var scope = app.Services.CreateScope();
         return (await scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>().FindByEmailAsync(address))!.Id;
+    }
+
+    [Fact]
+    public async Task The_sign_in_page_and_a_login_read_the_schemes_and_holders_by_their_keys_never_whichever_row_comes_first()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => Codes(m.ExternalLogins()), services: s =>
+        {
+            TestProviderAdded(s);
+            s.ConfigureDbContext<LeveeUsersDb>(o => o.ConfigureWarnings(w => w.Throw(Microsoft.EntityFrameworkCore.Diagnostics.CoreEventId.FirstWithoutOrderByAndFilterWarning)));
+        });
+        using var http = ExternalClient(app, Guid.NewGuid().ToString("N"), "Ada");
+
+        using var page = await http.GetAsync("Identity/Account/Login", Ct);
+        using var asked = await ExternalAsync(http);
+
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Contains("No account here uses this Test login yet.", await asked.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
     }
 
     [Fact]
