@@ -10,7 +10,7 @@ namespace Levee.Identity;
 /// <summary>Who Levee's sign-in sends the app's operations as: the system, so the access policy grants it by name.</summary>
 internal static class SignInCaller
 {
-    public const string Subject = "levee.identity";
+    public const string Subject = IdentitySender.Subject;
 
     public static SystemPrincipal Principal { get; } = new(Subject);
 

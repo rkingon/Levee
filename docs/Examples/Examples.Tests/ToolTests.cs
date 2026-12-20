@@ -211,6 +211,9 @@ public sealed class ToolTests
 
         await using (var source = Owner(owner))
         {
+            // begin-snippet: tool-verb-test
+            // The Tool's own code, run in process as a deploy runs it (this project references the Tool): the deploy's every
+            // step, then the verb, twice, as every deploy reruns it.
             await OwnerWork.RunAsync(source, "app", "jobs", "identity", [], null, null, ["first-member", "acme", "ada"], Ct);
             await OwnerWork.RunAsync(source, "app", "jobs", "identity", [], null, null, ["first-member", "acme", "ada"], Ct);
             await using (var connection = await source.OpenConnectionAsync(Ct))
@@ -224,6 +227,7 @@ public sealed class ToolTests
             // A tenant with a member gets no second owner from the Tool, and a verb short of its subject runs nothing.
             await Assert.ThrowsAsync<InvalidOperationException>(() => OwnerWork.RunAsync(source, "app", "jobs", "identity", [], null, null, ["first-member", "acme", "cy"], Ct));
             await Assert.ThrowsAsync<ArgumentException>(() => OwnerWork.RunAsync(source, "app", "jobs", "identity", [], null, null, ["first-member", "initech"], Ct));
+            // end-snippet
             // Nor does a partition whose members are its parent's.
             await using (var connection = await source.OpenConnectionAsync(Ct))
             await using (var parent = new NpgsqlCommand("insert into levee_scope_parent (partition, parent) values ('hooli', 'org-1')", connection))

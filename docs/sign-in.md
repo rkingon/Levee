@@ -137,8 +137,8 @@ there; `AddLeveeHost(host => host.Identity(...))`, `UseAuthentication`, `UseAuth
 `app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User))` in the Host, which sees Composition's internals
 (`InternalsVisibleTo`), as above. An app with no Composition keeps all of it in the Host, the records public for its tests.
 
-What sign-in sends is the app's own operations, internal ones, sent by Levee as the system (`levee.identity`, which the
-access policy grants them): a code's delivery, through the app's port to its vendor, the code a secret the audit never keeps;
+What sign-in sends is the app's own operations, internal ones, sent by Levee as the system (`levee.identity`, named
+`IdentitySender.Subject`, which the access policy grants them): a code's delivery, through the app's port to its vendor, the code a secret the audit never keeps;
 and, for guests, the one write that moves what a guest made to the member it became:
 
 <!-- snippet: sign-in-operations -->
@@ -2974,9 +2974,9 @@ steps, in this order, each building and its tests passing:
    with its capture (`AddLeveeDelivery<TClient, TBody, TAnswer>`, where the action reads the vendor's record) and the
    stand-in it wrote removed, since a provider whose every action delivers needs none, so under `dotnet levee dev` a code
    lands in the inbox ([In development](#in-development)); and the policy's grants: sign-in's access to the
-   system that sends it (`SystemPrincipal { Subject: "levee.identity" }`, [Security](security.md#you-write)) and the
+   system that sends it (`SystemPrincipal { Subject: IdentitySender.Subject }`, [Security](security.md#you-write)) and the
    records the app adds, beside the scaffold's grants to `Member`. Their tests come with them: each operation sent
-   through the dispatcher as `new SystemPrincipal("levee.identity")`, since an operation no test sends doesn't build
+   through the dispatcher as `new SystemPrincipal(IdentitySender.Subject)`, since an operation no test sends doesn't build
    ([LEVEE127](rules.md#levee127-what-the-catalog-declares-a-test-asserts)), and the policy's own, what it grants and
    what it refuses, a member sending sign-in's among them, refused with the code the app's policy gives
    ([Testing](testing.md#the-access-policys-own-tests)). The Host is still on the stand-in, so they run on the

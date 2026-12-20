@@ -19,7 +19,7 @@ public sealed class ConnectorsTests(PipelineFixture pipeline)
         var (tenant, ada) = ($"initech-{Guid.NewGuid():N}", new Person($"ada-{Guid.NewGuid():N}"));
         Assert.True((await Dispatcher.SendAsync(new FoundTenant(tenant, "Core"), ada, Ct)).IsSuccess);
 
-        var named = await Dispatcher.SendAsync(new NameTenant(tenant), new SystemPrincipal("levee.identity"), Ct);
+        var named = await Dispatcher.SendAsync(new NameTenant(tenant), new SystemPrincipal(IdentitySender.Subject), Ct);
         var byMember = await Dispatcher.SendAsync(new NameTenant(tenant), ada, Ct);
 
         Assert.Equal("Core", named.Value);

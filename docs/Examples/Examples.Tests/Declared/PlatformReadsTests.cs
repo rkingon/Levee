@@ -135,7 +135,7 @@ public sealed class PlatformReadsTests(PipelineFixture pipeline)
     public async Task A_tenants_client_is_admitted_in_its_live_mode_alone()
     {
         var tenant = $"acme-{Guid.NewGuid():N}";
-        var signIn = new SystemPrincipal("levee.identity");
+        var signIn = new SystemPrincipal(IdentitySender.Subject);
 
         var live = await Dispatcher.SendAsync(new AdmitClient($"{tenant}:live"), signIn, Ct);
         var test = await Dispatcher.SendAsync(new AdmitClient($"{tenant}:test"), signIn, Ct);
