@@ -49,7 +49,7 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("acme-events", ConnectionInScope { Source: "acme-events" or "acme-statements" or "acme-chat" or "acme-mail" or "acme-statuses" } c) when request.Scope.Key == c.Scope => null, // a tenant's connection, in its own scope
             ("acme-payments", ConnectionInScope { Source: "acme-payments" } c) when request.Scope.Partition == c.Scope => null, // a tenant's connection, in any of its modes
             ("system", SystemPrincipal) => null, // the platform's own work, sent only by code where the app composes
-            ("sign-in", SystemPrincipal { Subject: "levee.identity" }) => null, // the codes sign-in sends, and a guest's work it keeps
+            ("sign-in", SystemPrincipal { Subject: IdentitySender.Subject }) => null, // the codes sign-in sends, and a guest's work it keeps
             ("sign-in", ParentClientAdmitter) => null, // whether an organization's client gets a token, asked at that organization alone
             ("member", Guest) => null, // a guest: the dispatcher holds it to its own partition
             ("member", ConnectedApp) => null, // a member's consented app: the dispatcher holds it to its tenant and its words, and the member's role

@@ -640,6 +640,10 @@ there to write it with.
 - `None = 3 -> Levee.Idempotency`
 - `Safe = 0 -> Levee.Idempotency`: No effects: retry freely.
 
+**`Levee.IdentitySender`**: Who Levee.Identity sends the app's operations as (a code's delivery, a guest's work kept, the app's sign-in decision): the platform, named so the access policy grants it sign-in's operations alone.
+
+- `const Subject = "levee.identity" -> string!`: The subject of the `SystemPrincipal` each of sign-in's sends is made as.
+
 **`Levee.InboundBinding`**: Where a connection's deliveries are processed, decided as each is accepted and required again as it's processed: a connection reassigned or moved since isn't processed as whoever holds it now.
 
 - `static InScope(string! namespace, string! scope) -> Levee.InboundBinding!`: Processed in `scope`, as the caller its principal is.
@@ -4126,7 +4130,8 @@ there to write it with.
 - `DevelopmentAssets { get; set; } -> string!`: Where pages reach Vite's dev server in Development, its HMR websocket included, every path beneath it Vite's. `/_vite` unless the app moves it.
 - `Guest { get; set; } -> string!`: Where a page links to start a guest (`?returnUrl=` a path of the web's): the provider makes one, with no page. `/guest` unless the app moves it.
 - `LiveRecheck { get; set; } -> string!`: Where a live page's browser answers who it's signed in as now. `/live/recheck` unless the app moves it.
-- `SignIn { get; set; } -> string!`: Where a browser signs in (`?returnUrl=` a path of the web's, back to it once signed in), and where Levee sends one whose session ended, a live page's included: the provider's sign-in, or Development's form. `/sign-in` unless the app moves it.
+- `SignIn { get; set; } -> string!`: Where a browser signs in (`?returnUrl=` a path of the web's, back to it once signed in), and where Levee sends one whose session ended, a live page's included, unless the app names its own page (`LeveeWebPaths.SignInAgain`): the provider's sign-in, or Development's form. `/sign-in` unless the app moves it.
+- `SignInAgain { get; set; } -> string?`: The app's own sign-in page, where Levee sends a browser whose session ended, or htmx refused as no one (`?returnUrl=` the page it was on, its path base and query with it), in place of the provider's sign-in at `LeveeWebPaths.SignIn`, which stays mapped for the page to link to. A browser whose session just ended is no one at it, its GET and its POST: the page's steps post to the page itself, never beneath it. Null, the default, sends the browser to the provider. Read only where the web signs in through a provider (`AddLeveeSignIn`).
 - `SignOut { get; set; } -> string!`: Where a web's sign-out posts (the session ended, its tokens revoked, the provider's session ended), and the page whose form posts it, the app's `LeveeWebPages.SignOut`, for a link to reach. `/sign-out` unless the app moves it.
 
 **`Levee.Web.LeveeWebServiceCollectionExtensions`**
