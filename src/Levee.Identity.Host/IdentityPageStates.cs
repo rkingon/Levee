@@ -405,7 +405,7 @@ public sealed class ConsentWord
     public bool Selected => !Mutates;
 }
 
-/// <summary>A partition a consent could be given in.</summary>
+/// <summary>A scope key a consent could be given at: a partition, or one of its sub-scopes the app offers.</summary>
 public sealed class ConsentPartition
 {
     internal ConsentPartition(string key, string name) => (Key, Name) = (key, name);
@@ -413,7 +413,7 @@ public sealed class ConsentPartition
     /// <summary>Its key, what's posted.</summary>
     public string Key { get; }
 
-    /// <summary>What it's called, its key where the app names none.</summary>
+    /// <summary>What it's called, its key where the app names none; a sub-scope by its partition's name, <c>Acme (live)</c>.</summary>
     public string Name { get; }
 }
 
@@ -512,7 +512,7 @@ public sealed class ConsentForm
     /// <summary>The client, the resource, the words and when it was given.</summary>
     public Consent Consent { get; }
 
-    /// <summary>What its partition is called, its key where the app names none.</summary>
+    /// <summary>What its scope key is called, its key where the app names none; a sub-scope by its partition's name, <c>Acme (live)</c>.</summary>
     public string Where { get; }
 
     /// <summary>Revokes it, a button alone.</summary>

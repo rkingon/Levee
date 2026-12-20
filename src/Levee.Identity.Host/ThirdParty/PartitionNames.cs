@@ -4,7 +4,8 @@ namespace Levee.Identity;
 
 /// <summary>
 /// The names a member's partitions go by on the consent page and Connected apps: the app's read, sent in each partition the
-/// member belongs to now, never one they've left; the key wherever it isn't answered.
+/// member belongs to now, never one they've left; the key wherever it isn't answered. A sub-scope's key is its partition's
+/// name and the sub-scope, <c>Acme (live)</c>, where its partition is named.
 /// </summary>
 internal sealed partial class PartitionNames(LeveeIdentityOptions options, Dispatcher dispatcher, ILogger<PartitionNames> log)
 {
@@ -15,6 +16,21 @@ internal sealed partial class PartitionNames(LeveeIdentityOptions options, Dispa
         {
             return names;
         }
+        var named = await NamedAsync(namer, subject, names.Keys.Select(k => new WorkScope(k, ReadOnly: true).Partition!).ToHashSet(StringComparer.Ordinal), ct);
+        foreach (var key in names.Keys.ToList())
+        {
+            var scope = new WorkScope(key, ReadOnly: true);
+            if (named.TryGetValue(scope.Partition!, out var name))
+            {
+                names[key] = scope.Subscope is { } subscope ? $"{name} ({subscope})" : name;
+            }
+        }
+        return names;
+    }
+
+    private async Task<Dictionary<string, string>> NamedAsync(LeveeThirdPartyClients.PartitionNamer namer, string subject, HashSet<string> partitions, CancellationToken ct)
+    {
+        Dictionary<string, string> names = new(StringComparer.Ordinal);
         HashSet<string> mine;
         try
         {
@@ -25,7 +41,7 @@ internal sealed partial class PartitionNames(LeveeIdentityOptions options, Dispa
             LogUnread(log, e);
             return names;
         }
-        foreach (var partition in names.Keys.Where(mine.Contains).ToList())
+        foreach (var partition in partitions.Where(mine.Contains))
         {
             var operation = namer.Make(partition);
             // Sent as the system: only ever the declared read, in the partition it names.

@@ -1570,7 +1570,8 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   is sent there itself; htmx is answered 401 `unauthenticated` with `HX-Redirect` to the web's sign-in,
   `/sign-in?returnUrl=<the page>` (`o.Paths.SignIn`, which `MapLeveeSignIn` maps: the provider's sign-in, then back); a
   live page's stream is answered `levee:sign-in`, and its recheck 401 saying where, on whichever replica it lands;
-  anything else is 401. A fragment is never sent on to the platform as no one, nor its page reloaded as no one.
+  anything else is 401. A web that signs people in from its own page names it, and each of those goes there instead
+  (the app's own sign-in page, below). A fragment is never sent on to the platform as no one, nor its page reloaded as no one.
 - **A session that's over is no one, its cookie kept.** Neither an end nor a sign-out deletes the credential cookie: the
   session it names stays in the store, ended, so the browser's next sign-in is ordered after it, and a sign-in's answer
   arriving late writes nothing over it (a credential cookie no key ring opens is the one deleted, answered as ended). Past
@@ -1579,7 +1580,8 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   anyone signed in. A page renders for anyone; one that requires sign-in (`[Authorize]`, `RequireAuthorization()`)
   challenges, the provider's sign-in and back to it; an operation is refused as it is for anyone who never signed in (one
   that needs its caller 401 `unauthenticated`, which sends htmx to the web's sign-in and back; one the app's policy
-  refuses no one, as the policy answers); and an app's page offers its sign-in as it does to anyone (`o.Paths.SignIn`).
+  refuses no one, as the policy answers, and htmx goes to the app's own sign-in page where it names one); and an app's
+  page offers its sign-in as it does to anyone (`o.Paths.SignIn`).
 - **Every path is the app's, and so is every page.** Levee's defaults are plain paths of the web's, never a Levee-branded
   one, each the app's to move where the web composes, `AddLeveeWeb(o => o.Paths.SignIn = "/login")`, under its path base:
   the sign-in at `/sign-in`, its sign-out at `/sign-out`, its same-site step at `/sign-in/continue`, a guest's start at
@@ -1708,6 +1710,51 @@ app.MapPost("/start/code", async ([FromForm] string code, [FromForm] string? flo
     await http.SignInWithCodeAsync(code, flow, ct) is { IsSuccess: false } refused
         ? LeveeResults.Failure(refused.Error!)
         : Results.LocalRedirect("~/welcome"));
+```
+<!-- end-snippet -->
+
+- **The app's own sign-in page.** A web that signs people in from its own page
+  names it, `o.Paths.SignInAgain` (null unless named), and Levee sends a browser whose session ended there rather than to
+  the provider, `?returnUrl=` the page it was on (its path base and query with it): a page by a redirect, htmx by
+  `HX-Redirect`, a live page by `levee:sign-in` and its recheck's header, and an htmx request the platform refuses as no
+  one. Levee's sign-in stays mapped at `o.Paths.SignIn`, and the page links to it for what only the provider's pages do (a
+  passkey, an external login): a plain link, never boosted, to the path base and `o.Paths.SignIn` with `?returnUrl=` the
+  address it was given. For thirty seconds after a session ends,
+  the browser's cookie is read as ended, so nothing it sends runs as no one: except the page itself, its GET and its POST,
+  and Levee's sign-in, guest start and same-site step as a link reaches them, each of which answers as for anyone. The
+  page's steps post to the page itself; one posted beneath it is answered as ended. A fragment of the page refused as no one
+  leaves the browser on it, and where it goes back to with it, rather than sending it there again. A guest's work moves with the
+  sign-in from the page, first-party or through the link, as from any: a guest still signed in is that guest there, and
+  a guest whose session ended with a sign-in carrying it still to be answered is carried by the next one. Signed in, the
+  page sends the person on through the same address, which, for someone signed in, goes straight back to the address
+  held to the web's own (another app's path on the same host is the web's root). `MapLeveeSignIn` refuses to start where
+  it isn't a literal path of the web's own, or where it's one of Levee's paths or the provider's callbacks
+  ([the decision](decisions/the-apps-own-page-signs-in-again.md)). Unchanged: a page that requires sign-in
+  (`[Authorize]`) challenges the provider, ASP.NET's default challenge; an app sending it elsewhere names its own.
+
+<!-- snippet: web-sign-in-again -->
+```csharp
+// A browser whose session ended goes to the app's own page, ?returnUrl= the page it was on, never the provider's.
+builder.Services.AddLeveeWeb(o => o.Paths.SignInAgain = "/log-in");
+var app = builder.Build();
+// Both steps post to the page itself: beneath it, a browser still sending the ended session's cookie is answered as ended.
+app.MapPost("/log-in", async ([FromForm] string? phone, [FromForm] string? code, [FromForm] string? flow, [FromForm] string? returnUrl,
+    HttpContext http, CancellationToken ct) =>
+{
+    var back = QueryString.Create("returnUrl", returnUrl ?? "");
+    if (code is null)
+    {
+        return await http.SendSignInCodeAsync(phone ?? "", ct) switch
+        {
+            { IsSuccess: false } refused => LeveeResults.Failure(refused.Error!),
+            var sent => Results.LocalRedirect($"~/log-in{back.Add("flow", sent.Value.Flow)}"),
+        };
+    }
+    // Signed in, the guest's work merged: the web's sign-in sends the person straight back, the address held to the web's own.
+    return await http.SignInWithCodeAsync(code, flow, ct) is { IsSuccess: false } failed
+        ? LeveeResults.Failure(failed.Error!)
+        : Results.LocalRedirect($"~/sign-in{back}");
+});
 ```
 <!-- end-snippet -->
 
@@ -2143,4 +2190,4 @@ export default class XEditor extends LeveeElement {
 - [Shadows' dark values and spacing by width](decisions/theme-shadows-and-spacing-in-dark-mode-and-by-width.md): the
   web's `main.css`.
 - [Font preloads written by `<ViteAssets>`](decisions/font-preloads-in-vite-assets.md): the layout's own, from
-  `ui/public/` under `/_vite/` in Development and `/dist/` published.
+  `ui/public/` under the web's asset paths (`LeveeWebPaths.Assets`, `DevelopmentAssets` in Development).

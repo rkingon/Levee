@@ -63,6 +63,17 @@ public sealed class CheckTests
     }
 
     [Fact]
+    public async Task A_flag_source_decides_as_a_check_does_holding_nothing_that_acts()
+    {
+        const string answers = "public ValueTask<bool?> IsOnAsync(string flag, string partition, CancellationToken ct) => ValueTask.FromResult<bool?>(null);";
+        var acting = await Compile("Adapter", "internal sealed class Flags(IJobs jobs) : IFlagSource { " + answers + " }");
+        var reading = await Compile("Adapter", "internal sealed class Flags(IMembers members) : IFlagSource { " + answers + " }");
+
+        Assert.StartsWith("Flags is a flag source, and it holds jobs (IJobs)", Assert.Single(Checks(acting)), StringComparison.Ordinal);
+        Assert.Empty(Checks(reading));
+    }
+
+    [Fact]
     public async Task What_a_check_holds_is_followed_into_the_apps_own_classes()
     {
         var output = await Compile("Application", "internal sealed class Ledger(Ledgers ledgers) { } internal sealed class Ledgers(IJobs jobs) { } "

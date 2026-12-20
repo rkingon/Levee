@@ -6,6 +6,10 @@ from: a trial
 
 # Guests declared with no record for their tokens to become
 
+Superseded by [Guests declared whose mapping can never make a guest, refused however the mapping is
+shared](guests-mapped-to-no-record-refused-whatever-the-fixture.md): since 0.14.0 LEVEE178 judges a mapping by what it
+can hand back, wherever it's written.
+
 Built: LEVEE178. A Host, or a test that composes one, that declares guests (`o.SignIn.Guests(...)`) is refused at build
 when the app maps its tokens by its `[SignedIn]` records, its own or its Composition's, and none is a guest's. Its Fix is
 the guest's record, beside the others in the assembly that marks them; where an `IGuestPrincipal` record is there unmarked,

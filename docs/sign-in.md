@@ -2393,7 +2393,7 @@ marked a resource after `UseAuthentication`:
 ```csharp
 // MCP over HTTP: each call as its request's own caller, made from its token as /ops makes it (a member's consented app's
 // delegate among them), through the pipeline.
-builder.Services.AddMcpServer().WithHttpTransport()
+var mcp = builder.Services.AddMcpServer().WithHttpTransport()
     .WithLeveeOperations(request => ValueTask.FromResult(request.User is { } user ? LeveeSignIn.Principal(user) : null));
 ```
 <!-- end-snippet -->
@@ -2480,9 +2480,10 @@ internal sealed class RevokeConnectedAppHandler(IConsents consents) : IOperation
   held to the consented words as a key is (`access.not_granted`), never in no scope or joining one (`scope.violation`),
   and still to their membership. With `openid` granted, the client is given an ID token too, naming the member by `sub`
   alone, with `auth_time` and the consent as its `sid` (so, as a sign-out's hint, it signs no browser out unasked);
-  `profile` adds nothing. Its scope key is the partition's own, compared exactly: a delegate consented in `acme`
+  `profile` adds nothing. Its scope key is the one the member chose, compared exactly: a delegate consented in `acme`
   reaches none of its sub-scopes (`acme:live`), whatever the member does there
-  ([held](decisions/a-delegate-in-a-sub-scope.md)). The audit names the member and, in `client`, the client. An MCP tool it
+  ([held](decisions/a-consent-reaching-its-partitions-subscopes.md)); one consented at `acme:live`, where the app offers it
+  ([below](#a-sub-scope)), reaches only that. The audit names the member and, in `client`, the client. An MCP tool it
   wasn't consented to is 403 `insufficient_scope`, naming the word.
 - **Consents:** kept and revoked at once, on the Connected apps page (`/Identity/Account/Consents`) or by the person's own
   unscoped operations through `IConsents` (`MineAsync()` from a read, `RevokeAsync(id)` from a write, `Effects.Write`): its tokens are
@@ -2510,7 +2511,7 @@ operation declares or none are taken for don't start ([startup checks](reference
 dispatcher holds a delegate to its one partition, the words consented and the member's membership there
 (`access.not_granted`, `scope.violation`), and a consent grants only words the member's role there grants.
 **You decide:** whether to take them, the resources marked and their words, dynamic registration, what a partition is
-called on the consent page, and their limits and lifetime.
+called on the consent page, the sub-scopes consent offers, and their limits and lifetime.
 
 ### A partition's name
 
@@ -2545,6 +2546,32 @@ for a partition the member has left, which is never asked; whatever is shown, th
 **Held:** a naming read that isn't an internal read in the partition it names doesn't start
 ([startup checks](reference/startup-checks.md#security)), and one made for another partition is never sent. **You decide:**
 whether to name partitions, and what a partition is called.
+
+### A sub-scope
+
+Where a tenant's work runs in its sub-scopes (`acme:live`, `acme:test`), a client can act at one: `t.Subscopes(...)`
+names them, and consent offers each beside the partition, the member choosing one key:
+
+<!-- snippet: third-party-clients-subscopes -->
+```csharp
+// A client acting at one of a tenant's modes: consent offers acme, acme:live and acme:test, the member choosing one key.
+public static LeveeIdentityOptions TakeConnectorsInModes(this LeveeIdentityOptions o) =>
+    o.ThirdPartyClients(t => t.Subscopes("live", "test").PartitionNames(tenant => new NameTenant(tenant)));
+```
+<!-- end-snippet -->
+
+The page shows `acme`, `acme:live` and `acme:test`, a sub-scope by its partition's name where the app names partitions,
+`Acme Corporation (live)`; the partition itself stays offered, and is the one Levee's page has chosen until the member
+picks another (an app's own consent page may ask for an explicit choice). The member's role in the partition must grant the words asked, and the delegate is held to the
+one key chosen, compared exactly: a consent at `acme:live` reaches neither `acme` nor `acme:test`, and its consent's
+`Scope` (`IConsents`) is that key. The offer is kept with each request as it's asked: a name taken out later is offered by
+no request made from then on, a request already waiting still offers it until it expires (10 minutes), and a consent given
+at it holds as any consent does, until it's revoked or its member leaves.
+
+**Held:** the key is exact; a consent in `acme` reaching its sub-scopes
+([held](decisions/a-consent-reaching-its-partitions-subscopes.md)). **You decide:** the sub-scopes offered, the same for every
+partition. Offering one says nothing of whether a tenant has that mode: at a key where it has none, now or later, the
+app's access policy decides, as it does for any caller there.
 
 ### Staff through any MCP client
 
@@ -3298,7 +3325,8 @@ leads are later; it's pending until its first token, as any client is, and read 
 - **Which tenant's clients are issued a token:** `o.SignIn.AdmitsClients(...)`, the app's read in the client's scope (a
   tenant suspended, a mode not served).
 - **Third-party clients:** whether to take them, the resources marked and their words, dynamic registration, what a
-  partition is called (`PartitionNames`), documents on this machine in Development (`localhost`), and their limits and
+  partition is called (`PartitionNames`), the sub-scopes consent offers (`Subscopes`), documents on this machine in
+  Development (`localhost`), and their limits and
   lifetime (`LeveeThirdPartyClients`).
 - **The quotas and lifetimes:** `CodesPerAddressPerHour`, `CodesPerClientPerHour`, `GuestsPerAddressPerHour`,
   `GuestsPerDevicePerHour`, `GuestLifetime`.
@@ -3330,12 +3358,12 @@ leads are later; it's pending until its first token, as any client is, and read 
   password, or a passkey.
 - [An MCP server on a Host apart from the identity provider](decisions/an-mcp-server-apart-from-the-identity-provider.md):
   mark it on the Host that runs Levee.Identity.
-- [A third-party client acting in a partition's sub-scopes](decisions/a-delegate-in-a-sub-scope.md): consented in the key it
-  acts in.
+- [A consent in a partition reaching its sub-scopes](decisions/a-consent-reaching-its-partitions-subscopes.md): consented at
+  the sub-scope's own key, where the app offers it.
 - [A `Levee.Testing` helper proving a staff grant matches at sign-in](decisions/a-staff-match-proved-in-a-pipeline-test.md): the
   decision's operation sent with `Staff` true and false.
-- [A development stand-in that delivers sign-in codes](decisions/a-development-mailer-for-sign-in-codes.md): held; the
-  app's own mail port, its vendor's send captured in `dotnet levee dev`'s inbox.
+- [A person signed in to a Host that declares no sign-in method](decisions/a-host-that-declares-no-sign-in-method.md):
+  declined; declare one, and a command line signs its person in by the device grant.
 - [A command-line sign-in as a person in development, on Levee.Identity](decisions/a-command-line-person-in-development-on-levee-identity.md):
   held; the device grant, as any command line signs a person in.
 - [`AddLeveeDevelopment()` forwarding other bearers to Levee.Identity](decisions/development-authentication-beside-levee-identity.md):

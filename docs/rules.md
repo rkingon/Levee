@@ -2404,7 +2404,7 @@ The catalog holds the same where it's made, so one built from an assembly the bu
 
 ## LEVEE117: A check decides, it doesn't act
 
-An access policy, a module's grant (`IAccessGrants`) or an admission decides whether a call runs. It runs for calls that are refused, for a read retried
+An access policy, a module's grant (`IAccessGrants`), an admission or a flag source (`IFlagSource`) decides whether a call runs. It runs for calls that are refused, for a read retried
 freely, for every recheck of a stream, and for a write whose own transaction may roll back: what it sent, enqueued or
 asked a vendor for would be done for a call that never ran, or done again. So it holds nothing that acts: the
 dispatcher, `IJobs` (a job or a process started, or one cancelled), Oxbow's client, or a vendor's typed provider client, in its
@@ -4582,8 +4582,9 @@ reads it, and turn nothing on.
 So the build holds two things:
 
 - **What names one names a declared record, by its type**: `[Gated(typeof(...))]` and a plan's `Flags = [typeof(...)]`
-  a `[Flag]` record, `IPlans.IsOnAsync<...>` one too, and `IPlans.SettingsAsync<...>` and `SetSettingsAsync` a
-  `[TenantSettings]` record. A type parameter, which the build can't follow to what it is, is refused as well.
+  a `[Flag]` record, `IFlags.IsOnAsync<...>` and `IPlans.IsOnAsync<...>` one too, and `IPlans.SettingsAsync<...>` and
+  `SetSettingsAsync` a `[TenantSettings]` record. A type parameter, which the build can't follow to what it is, is
+  refused as well.
 - **A declaration is a public sealed record, top-level and not generic, in a project that declares an operation**:
   Contracts, or a test's own project. The Host finds plans, flags and settings where it finds the operations, so one
   declared anywhere else would be a plan whose limits hold no quota, and a Host without `Levee.Plans` would start

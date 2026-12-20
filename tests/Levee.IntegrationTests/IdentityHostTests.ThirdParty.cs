@@ -574,22 +574,7 @@ public sealed partial class IdentityHostTests
         await using var app = await ThirdPartyHostAsync(db);
         using var http = Connector(app);
         var ivy = await UserAsync(app, "ivy@example.test", "Correct-horse-23");
-        await using (var owner = new NpgsqlConnection(db.Owner))
-        {
-            await owner.OpenAsync(Ct);
-            await using var transaction = await owner.BeginTransactionAsync(Ct);
-            await using var setup = new NpgsqlCommand($"""
-                create table projects (id text primary key, organization_id text not null);
-                {LeveeSchema.ParentIsolation("projects", "organization_id")}
-                {LeveeSchema.ScopeParents("projects", "id", "organization_id")}
-                {LeveeSchema.Grants("app")}
-                select set_config('levee.platform', 'on', true);
-                insert into projects values ('rocket', 'acme-org');
-                insert into levee_parent_membership (parent, subject, role) values ('acme-org', '{ivy}', 'owner');
-                """, owner, transaction);
-            await setup.ExecuteNonQueryAsync(Ct);
-            await transaction.CommitAsync(Ct);
-        }
+        await OrganizationOwnerAsync(db, ivy);
         // A viewer in the project, whose role there grants no keys; the organization's owner role does.
         await MemberAsync(db, "rocket", ivy, "viewer");
 
@@ -609,6 +594,25 @@ public sealed partial class IdentityHostTests
             await remove.ExecuteNonQueryAsync(Ct);
         }
         Assert.Equal("invalid_grant", (await RenewAsync(http, renewed)).GetProperty("error").GetString());
+    }
+
+    /// <summary>The project <c>rocket</c> under the organization <c>acme-org</c>, <paramref name="subject"/> the organization's owner.</summary>
+    private async Task OrganizationOwnerAsync(Database db, string subject)
+    {
+        await using var owner = new NpgsqlConnection(db.Owner);
+        await owner.OpenAsync(Ct);
+        await using var transaction = await owner.BeginTransactionAsync(Ct);
+        await using var setup = new NpgsqlCommand($"""
+            create table projects (id text primary key, organization_id text not null);
+            {LeveeSchema.ParentIsolation("projects", "organization_id")}
+            {LeveeSchema.ScopeParents("projects", "id", "organization_id")}
+            {LeveeSchema.Grants("app")}
+            select set_config('levee.platform', 'on', true);
+            insert into projects values ('rocket', 'acme-org');
+            insert into levee_parent_membership (parent, subject, role) values ('acme-org', '{subject}', 'owner');
+            """, owner, transaction);
+        await setup.ExecuteNonQueryAsync(Ct);
+        await transaction.CommitAsync(Ct);
     }
 
     [Fact]

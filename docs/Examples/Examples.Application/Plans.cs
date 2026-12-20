@@ -10,10 +10,10 @@ internal sealed class ExportNotesHandler : IOperationHandler<ExportNotes, string
 
 // begin-snippet: plan-reads
 // What the platform decided for the tenant, read in this operation's own transaction: its plan, a flag, its settings.
-internal sealed class TenantPlanHandler(IPlans plans) : IOperationHandler<TenantPlan, TenantPlanView>
+internal sealed class TenantPlanHandler(IPlans plans, IFlags flags) : IOperationHandler<TenantPlan, TenantPlanView>
 {
     public async Task<Result<TenantPlanView>> HandleAsync(TenantPlan operation, OperationContext context, CancellationToken ct) =>
-        new TenantPlanView(await plans.PlanAsync(ct), await plans.IsOnAsync<CsvExports>(ct), (await plans.SettingsAsync<Retention>(ct)).Days);
+        new TenantPlanView(await plans.PlanAsync(ct), await flags.IsOnAsync<CsvExports>(ct), (await plans.SettingsAsync<Retention>(ct)).Days);
 }
 // end-snippet
 

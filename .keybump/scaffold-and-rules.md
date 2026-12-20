@@ -13,8 +13,8 @@ bump: minor
   `SystemPrincipal { Subject: IdentitySender.Subject }` and a typo no longer compiles
   ([the decision](docs/decisions/levee-identitys-own-subject-named.md)).
 - **An app built through a symlinked path** (macOS's `/tmp`) has its `.editorconfig` applied as through its real path:
-  Levee's build hands it to the compiler relative to the project, as its sources are, so a `dotnet ef` migration is
-  generated code there too ([the decision](docs/decisions/the-scaffolds-migrations-glob-through-a-symlink.md)).
+  Levee's build hands the compiler each `.editorconfig` by its real path too, as the compiler names the sources, so a
+  `dotnet ef` migration is generated code there too ([the decision](docs/decisions/the-scaffolds-migrations-glob-through-a-symlink.md)).
 
 ## Levee.Cli
 - **`dotnet levee new` writes nothing version-bound into `AGENTS.md`:** no version and none of the brief's own text; it

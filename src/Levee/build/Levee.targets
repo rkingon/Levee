@@ -122,18 +122,24 @@
   </Target>
 
   <!--
-    Each .editorconfig handed to the compiler relative to the project, as its sources are: the compiler resolves both from
-    its working directory, which the OS names by its real path, while MSBuild found the configs through the path the build
-    was given. Built through a symlinked path (macOS's /tmp), an absolute config's directory would match no source, and
-    every section of it would be skipped (the one marking dotnet ef's migrations generated among them). A global config
-    (the SDK's generated one) applies whatever a source's path, so it's left as it is.
+    Each .editorconfig handed to the compiler by its real path too, where the build found it through a symlink (macOS's
+    /tmp): the compiler resolves a relative source from its working directory, which the OS names by its real path, so the
+    path MSBuild found a config by alone would match none of its sources, and every section of it would be skipped (the one
+    marking dotnet ef's migrations generated among them). A source given by the symlinked path still matches the config as
+    MSBuild found it; a build through no symlink adds nothing.
   -->
-  <Target Name="_LeveeEditorConfigsBesideSources" BeforeTargets="CoreCompile">
+  <UsingTask TaskName="LeveeEditorConfigsByRealPath" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <Task>
+      <Code Type="Class" Language="cs" Source="$(MSBuildThisFileDirectory)LeveeEditorConfigsByRealPath.cs" />
+    </Task>
+  </UsingTask>
+
+  <Target Name="_LeveeEditorConfigsByRealPath" BeforeTargets="CoreCompile">
     <ItemGroup>
-      <_LeveeEditorConfig Include="@(EditorConfigFiles)" Condition="'%(Filename)%(Extension)' == '.editorconfig'"
-                          Relative="$([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)/', '%(FullPath)'))" />
-      <EditorConfigFiles Remove="@(_LeveeEditorConfig)" />
-      <EditorConfigFiles Include="@(_LeveeEditorConfig->'%(Relative)')" />
+      <_LeveeEditorConfig Include="@(EditorConfigFiles)" Condition="'%(Filename)%(Extension)' == '.editorconfig'" />
     </ItemGroup>
+    <LeveeEditorConfigsByRealPath Configs="@(_LeveeEditorConfig)" Given="@(EditorConfigFiles)" Condition="'@(_LeveeEditorConfig)' != ''">
+      <Output TaskParameter="Real" ItemName="EditorConfigFiles" />
+    </LeveeEditorConfigsByRealPath>
   </Target>
 </Project>

@@ -240,6 +240,40 @@ public sealed class LeveeModuleTests
         Assert.DoesNotContain(with.Errors, d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("IWebhooks", StringComparison.Ordinal));
     }
 
+    /// <summary>A flag is read where no module answers it, since the app's own source may: only IPlans needs Levee.Plans.</summary>
+    [Fact]
+    public async Task A_handler_reading_a_flag_composes_without_Levee_Plans_and_one_taking_IPlans_doesnt()
+    {
+        var contracts = await Compile("Contracts", "Acme.Contracts", """
+            namespace Acme.Contracts;
+            [Flag("reports.beta")] public sealed record BetaReports;
+            [Operation("reports.flagged", "member")]
+            public sealed record Flagged(string Workspace) : IOperation<bool>, IScopedOperation { string IScopedOperation.ScopeKey => Workspace; }
+            [Operation("reports.planned", "member")]
+            public sealed record Planned(string Workspace) : IOperation<bool>, IScopedOperation { string IScopedOperation.ScopeKey => Workspace; }
+            """);
+        var application = await Compile("Application", "Acme.Application", """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Acme.Contracts;
+            namespace Acme.Application;
+            internal sealed class FlaggedHandler(IFlags flags) : IOperationHandler<Flagged, bool>
+            {
+                public async Task<Result<bool>> HandleAsync(Flagged operation, OperationContext context, CancellationToken ct) => await flags.IsOnAsync<BetaReports>(ct);
+            }
+            internal sealed class PlannedHandler(IPlans plans) : IOperationHandler<Planned, bool>
+            {
+                public async Task<Result<bool>> HandleAsync(Planned operation, OperationContext context, CancellationToken ct) => await plans.IsOnAsync<BetaReports>(ct);
+            }
+            """, contracts.Reference());
+        Assert.DoesNotContain(application.Errors, e => e.Id == "LEVEE240");
+
+        var composition = await Compile("Composition", "Acme.Composition", Root, contracts.Reference(), Interface(application));
+
+        var refused = Assert.Single(composition.Errors, d => d.Id == "LEVEE235").GetMessage(System.Globalization.CultureInfo.InvariantCulture);
+        Assert.StartsWith("Acme.Composition composes what takes IPlans (Acme.Application.PlannedHandler)", refused, StringComparison.Ordinal);
+    }
+
     /// <summary>An adapter registered whatever the settings say is held to its port; one a setting chooses is left to its stand-in.</summary>
     [Theory]
     [InlineData("[Port]", "", true)]
