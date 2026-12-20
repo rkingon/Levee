@@ -81,11 +81,32 @@ public interface IOrganizationProfiles
 {
     /// <summary>How many of the organization's profiles it renamed: none of another organization's, whatever it names.</summary>
     Task<int> RenameAsync(string organization, string name, CancellationToken ct);
+
+    /// <summary>Removes the organization's profile, from the platform's write that closes it.</summary>
+    Task RetireAsync(string organization, CancellationToken ct);
 }
 
 internal sealed class RenameOrganizationHandler(IOrganizationProfiles profiles) : IOperationHandler<RenameOrganization, int>
 {
     public async Task<Result<int>> HandleAsync(RenameOrganization operation, OperationContext context, CancellationToken ct) =>
         await profiles.RenameAsync(operation.Organization, operation.Name, ct);
+}
+// end-snippet
+
+// begin-snippet: organization-close-handler
+internal sealed class CloseOrganizationHandler(IMemberships memberships, IOrganizationProfiles profiles) : IOperationHandler<CloseOrganization, Unit>
+{
+    // Levee's first, as a member's write at its level takes the organization's turn before its profile row; refused
+    // (scope.parent_held), nothing of either is ended.
+    public async Task<Result<Unit>> HandleAsync(CloseOrganization operation, OperationContext context, CancellationToken ct)
+    {
+        var ended = await memberships.EndParentAsync(operation.Organization, ct);
+        if (!ended.IsSuccess)
+        {
+            return ended.Error;
+        }
+        await profiles.RetireAsync(operation.Organization, ct);
+        return Unit.Value;
+    }
 }
 // end-snippet

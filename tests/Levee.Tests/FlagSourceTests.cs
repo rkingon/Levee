@@ -41,7 +41,7 @@ public sealed class FlagSourceTests
         OperationDescriptor.Create<TOperation, TResult>(name, "", "member", Effects.Read, Idempotency.Safe, platform: false,
             metadata: [.. typeof(TOperation).GetCustomAttributes(inherit: false).OfType<Attribute>()], unscoped: unscoped);
 
-    private static readonly OperationDescriptor[] Part =
+    internal static readonly OperationDescriptor[] Part =
     [
         Of<Fixture.Report, int>("flags.report"), Of<Fixture.Export, int>("flags.export"), Of<Fixture.Search, int>("flags.search"),
         Of<Fixture.ReadBeta, bool>("flags.read"),

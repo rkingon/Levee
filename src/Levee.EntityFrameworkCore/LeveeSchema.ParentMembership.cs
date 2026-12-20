@@ -296,6 +296,72 @@ public static partial class LeveeSchema
               begin
                 return {{schema}}.levee_parent_membership_unset({{schema}}.levee_parent_admin(p_parent, true), p_subject, p_top);
               end $$;
+            -- p_parent ended by the platform's write naming it (0.20.0): every member removed, the top role's last holder included,
+            -- then its clients revoked and its pending invitations ended where the modules keeping them are installed. Refused,
+            -- changing nothing, with what refused it: 'receipts', a credential receipt for a client at it still open; 'partitions',
+            -- a partition under it whose only holders of p_top were the parent's. The members go first, waiting for each write a
+            -- member of it is pinned to (which holds their row for share, then may change its partition's members): nothing it
+            -- takes after could be what such a write waits on. Then the mapping and every partition's members are held from
+            -- change (share mode, which a pin's own lock passes), so what's looked at stays as committed until this commits: a
+            -- partition moved, or its last direct owner removed counting the parent's, either committed before or waits.
+            create or replace function {{schema}}.levee_parent_end(p_parent text, p_top text) returns table (o_refused text, o_detail text)
+              language plpgsql volatile security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              declare v_parent text := {{schema}}.levee_parent_admin(p_parent, true);
+              declare v_owners integer;
+              declare v_unowned text;
+              declare v_refused text;
+              declare v_detail text;
+              declare v_stale text;
+              begin
+                if coalesce(p_top, '') = '' then
+                  raise exception 'A parent is ended naming the top role' using errcode = '22023';
+                end if;
+                -- Each look after a lock reads what committed while it waited, which a transaction's one snapshot wouldn't.
+                if current_setting('transaction_isolation') <> 'read committed' then
+                  raise exception 'A parent is ended in a transaction at read committed' using errcode = '25001';
+                end if;
+                -- By what's installed, never by what a Host composes: a module's rows of the parent outlive it where its part isn't.
+                -- levee_parent_invitation is Levee.Invitations' table of a parent's invitations.
+                select string_agg(m.module, ' and ') into v_stale from (values
+                    ('api_access', to_regclass('{{schema}}.{{RegisteredClientTable}}') is not null and to_regprocedure('{{schema}}.levee_parent_clients_end(text)') is null),
+                    ('invitations', to_regclass('{{schema}}.levee_parent_invitation') is not null and to_regprocedure('{{schema}}.levee_parent_invitations_end(text)') is null)
+                  ) m(module, stale) where m.stale;
+                if v_stale is not null then
+                  raise exception 'Levee''s module % keeps rows of the parent % and is installed from before its version 4, so they would outlive it', v_stale, v_parent
+                    using errcode = '0A000', hint = 'Fix: as the schema''s owner, run this release''s LeveeSchema.Modules with ' || v_stale
+                      || ' among the modules (the Tool of a Host that composes it), then the runtime role''s grants (LeveeSchema.Grants).';
+                end if;
+                -- A block of its own, so a refusal takes back everything it changed and leaves the write's transaction usable.
+                begin
+                  with ended as (delete from {{schema}}.{{ParentMembershipTable}} g where g.parent = v_parent returning g.role)
+                    select count(*) filter (where e.role = p_top) into v_owners from ended e;
+                  lock table {{schema}}.{{ScopeParentTable}}, {{schema}}.{{MembershipTable}} in share mode;
+                  if to_regprocedure('{{schema}}.levee_parent_clients_end(text)') is not null then
+                    perform {{schema}}.levee_parent_clients_end(v_parent);
+                  end if;
+                  if to_regprocedure('{{schema}}.levee_parent_invitations_end(text)') is not null then
+                    perform {{schema}}.levee_parent_invitations_end(v_parent);
+                  end if;
+                  -- A partition already without a holder through the parent loses none to this.
+                  if v_owners > 0 then
+                    select string_agg(t.partition, ', ' order by t.partition) into v_unowned from (
+                      select p.partition from {{schema}}.{{ScopeParentTable}} p
+                        where p.parent = v_parent
+                          and not exists (select 1 from {{schema}}.{{MembershipTable}} m where m.partition = p.partition and m.role = p_top)
+                        order by p.partition limit {{EndedUnowned}}) t;
+                    if v_unowned is not null then
+                      raise exception 'partitions' using errcode = '{{ParentHeldState}}', detail = v_unowned;
+                    end if;
+                  end if;
+                exception when sqlstate '{{ParentHeldState}}' then
+                  get stacked diagnostics v_refused = message_text, v_detail = pg_exception_detail;
+                  return query select v_refused, v_detail;
+                  return;
+                end;
+                return query select null::text, null::text;
+              end $$;
             -- The directory (0.18.0): the parents Levee holds a member or a partition of, past p_after in key order, p_limit of them;
             -- and each named parent's members, its first holders of p_top, and its partitions. The platform's to read alone.
             create index if not exists {{ScopeParentTable}}_parent on {{schema}}.{{ScopeParentTable}} (parent);
@@ -338,11 +404,11 @@ public static partial class LeveeSchema
             revoke all on function {{schema}}.levee_parent_membership_set(text, text, text, text) from public;
             revoke all on function {{schema}}.levee_parent_membership_unset(text, text, text) from public;
             revoke all on function {{schema}}.levee_parent_admin(text, boolean) from public;
-            {{string.Join("\n", ParentAdminFunctions(schema).Concat(ParentDirectoryFunctions(schema)).Select(f => $"revoke all on function {f} from public;"))}}
+            {{string.Join("\n", ParentAdminFunctions(schema).Concat(ParentDirectoryFunctions(schema)).Concat(ParentEndFunctions(schema)).Select(f => $"revoke all on function {f} from public;"))}}
             do $levee$
             begin
               if to_regprocedure('{{schema}}.levee_runtime()') is not null then
-                execute format('grant execute on function {{string.Join(", ", ParentMembershipFunctions(schema).Concat(ParentAdminFunctions(schema)).Concat(ParentDirectoryFunctions(schema)))}} to %I', {{schema}}.levee_runtime());
+                execute format('grant execute on function {{string.Join(", ", ParentMembershipFunctions(schema).Concat(ParentAdminFunctions(schema)).Concat(ParentDirectoryFunctions(schema)).Concat(ParentEndFunctions(schema)))}} to %I', {{schema}}.levee_runtime());
               end if;
             end $levee$;
             """;
@@ -367,6 +433,18 @@ public static partial class LeveeSchema
     [
         $"{schema}.levee_parent_directory_keys(text, integer)", $"{schema}.levee_parent_directory(text[], text)",
     ];
+
+    /// <summary>The function the runtime role ends a parent through, named by the platform (0.20.0).</summary>
+    internal static string[] ParentEndFunctions(string schema) => [$"{schema}.levee_parent_end(text, text)"];
+
+    /// <summary>
+    /// What raises a parent's ending refused while something it can't end holds the parent, classified as
+    /// <see cref="LeveeErrors.ParentHeld"/>: raised and caught inside <c>levee_parent_end</c>, which answers it.
+    /// </summary>
+    internal const string ParentHeldState = "LVP02";
+
+    /// <summary>The most partitions a refused ending names.</summary>
+    internal const int EndedUnowned = 10;
 
     /// <summary>The functions Levee.Invitations (its schema's version 3) lists the parents with a pending invitation through.</summary>
     internal static string[] InvitationDirectoryFunctions(string schema) =>

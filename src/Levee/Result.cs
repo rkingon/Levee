@@ -198,6 +198,14 @@ public static class LeveeErrors
     public const string Taken = "scope.taken";
 
     /// <summary>
+    /// A parent's ending (<c>IMemberships.EndParentAsync</c>) refused while something Levee can't end with it still holds it:
+    /// a partition under it whose only holder of the top role is the parent's, or a credential receipt still open for a client
+    /// at it. Nothing was changed.
+    /// </summary>
+    [LeveeCode(ErrorKind.Conflict)]
+    public const string ParentHeld = "scope.parent_held";
+
+    /// <summary>
     /// An acceptance (<c>Joins = Join.Invited</c>) no pending invitation to the person's verified addresses matches (none,
     /// expired, revoked, declined, accepted): nothing was read.
     /// </summary>
@@ -598,7 +606,7 @@ public static class LeveeErrors
 
     public static IReadOnlySet<string> All { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
-        Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, HolderElsewhere, RoleRefused, LastOwner, Taken, Uninvited, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, AccessReserved, ReceiptUnavailable, StaffConnectionQueued, Cancelled, NotImplemented,
+        Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, HolderElsewhere, RoleRefused, LastOwner, Taken, ParentHeld, Uninvited, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, AccessReserved, ReceiptUnavailable, StaffConnectionQueued, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed, ViewChanged,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
         ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderConsentRequired, ProviderConsentSuperseded, ProviderConsentUnknown, ProviderEndpointRefused, ProviderDestinationRefused, WebhookEventUnknown, JobDeadlinePassed, EffectInFlight, EffectMayHaveActed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundHandedElsewhere, InboundAttemptsSpent,

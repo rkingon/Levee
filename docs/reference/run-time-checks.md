@@ -1127,6 +1127,12 @@ The app's DbContext ran a command outside an operation's unit of work (…), so 
 … asked … to … the parent …, and …'s Levee schema can't do it for the platform (an installation from before 0.12.0), or the runtime role isn't granted what does (an earlier release's grants rerun since), so nothing is changed. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
 ```
 
+### Parent end not installed
+
+```text wrap
+… asked IMemberships to end the parent …, and …'s Levee schema can't end one (an installation from before 0.20.0), or the runtime role isn't granted what does (an earlier release's grants rerun since), so nothing is changed. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration) and LeveeSchema.Modules(LeveeComposition.Modules), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
+```
+
 ### Parent hold not installed
 
 ```text wrap

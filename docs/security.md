@@ -482,8 +482,10 @@ one as unknown would protect nothing, and would make the listing a second policy
   catalog's tools (every call would answer `unauthenticated`); `GET /ops` answers 401, as before.
 - **A failure fails the listing.** Where the policy or an admission answers `ListsAsync`, a lookup, a policy or an
   admission that throws answers an error (`caller.unconfirmed`, `internal`), never every operation.
-- **In the app's process.** An MCP server with no dispatcher (`Send`) has no policy to ask, so it lists what `Include`
-  leaves, less a module of Levee's own's operations, the staff's, which it can't judge who's shown.
+- **Beside the client, by the platform.** An MCP server with no dispatcher (`Send`) asks the platform's `GET /ops` as its
+  caller (`List`) and shows what that lists, of what `Include` leaves (a caller it refuses, its 401, is refused the
+  listing), less a module of Levee's own's operations, the
+  staff's, which are the Host's own server's.
 - **The platform's staff's, to staff.** A module's operation ([A module's operations](modules.md#a-modules-operations)) is
   shown only to staff, and to whom the app opened it, whatever the policy and admissions answer of listing: a catalog
   holding one lists by caller, and a policy answering nothing of listing still hides it from everyone else.
@@ -1453,6 +1455,70 @@ and invites only a role whose every word it holds (`access.beyond_issuer`); no c
 (`scope.last_owner`). **You decide:** who the policy lets send the platform's operation, the words a back office's
 client is registered for, and the email `DeliverToParents` delivers.
 
+### An organization ended
+
+Offboarding, an erasure request, staff closing an account: the platform's write that ends the organization ends Levee's rows
+of it, and the app's, together. `IMemberships.EndParentAsync(organization)`, from a platform write naming it:
+
+<!-- snippet: organization-close-contract -->
+```csharp
+// The platform's write that closes an organization: Levee's rows of it and the app's end together, or neither does.
+[Operation("organizations.close", "platform-admin", Summary = "Closes an organization: its members, clients and invitations ended, its profile removed.",
+    Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record CloseOrganization(string Organization) : IOperation<Unit>;
+```
+<!-- end-snippet -->
+
+<!-- snippet: organization-close-handler -->
+```csharp
+internal sealed class CloseOrganizationHandler(IMemberships memberships, IOrganizationProfiles profiles) : IOperationHandler<CloseOrganization, Unit>
+{
+    // Levee's first, as a member's write at its level takes the organization's turn before its profile row; refused
+    // (scope.parent_held), nothing of either is ended.
+    public async Task<Result<Unit>> HandleAsync(CloseOrganization operation, OperationContext context, CancellationToken ct)
+    {
+        var ended = await memberships.EndParentAsync(operation.Organization, ct);
+        if (!ended.IsSuccess)
+        {
+            return ended.Error;
+        }
+        await profiles.RetireAsync(operation.Organization, ct);
+        return Unit.Value;
+    }
+}
+```
+<!-- end-snippet -->
+
+- **All of Levee's, at once.** Every member removed, the last owner included (the one change `scope.last_owner` lets take
+  them all); every client registered at the organization revoked; with Levee.Invitations installed, every pending
+  invitation to it ended. What the app keeps of it (its profile, its plan) the same handler retires, so both commit or
+  neither does, and the write's audit is the record of who ended it.
+- **Refused, nothing changed (`scope.parent_held`).** While a project under it would be left with no owner, the
+  organization's having been its only ones: retire or move it in the same write, before the call (the mapping follows the
+  app's rows as they're written, so flush tracked changes first, `IFlush`), or grant it an owner of its own. While a credential
+  receipt for a client at it is open: only the staff who asked may cancel it, or end the organization once it lapses. An
+  organization with no owner left takes none from its projects, and is ended whatever they hold. An expired invitation
+  stays as it's listed, expired.
+- **Ended once, never retired.** A later founding, owner's grant, invitation or client makes the organization again; whether
+  one may is the app's to decide, from its own row.
+- **Held still while it commits.** Until its write commits, the ending holds every project's membership change, every
+  project's move, every credential receipt and every registered client's change across the app, a token issued to one
+  included (not reads, not a member's work pinned to its membership), so what it looked at stays as it was: keep what
+  follows it in the write short, as the example's one delete. A project's last owner of its own removed as it runs either
+  commits first, and the ending refuses, or waits and is refused `scope.last_owner`; a client issued or rotated at the
+  organization as it runs either commits first, and is revoked, or waits and is made after. A write that holds one of
+  these and then waits on the organization's turn is a lock cycle Postgres breaks: one of the two answers
+  `store.contention`, to try again.
+- **Upgrading.** The call is this release's (0.20.0): Levee's schema, then its modules (Levee.Invitations' and API
+  access' version 4), as the Tool deploys them. On a schema not yet upgraded the call is refused with the fix; a module
+  installed before its version 4 refuses it too, rather than leave its rows of the organization live, whether or not the
+  Host composes it. A 0.19 Host runs beside it unchanged.
+
+**Held:** the ending is the platform's write's alone, and ends every member, client and pending invitation of the
+organization together, or refuses while a project would be left with no owner or a receipt to it is open
+(`scope.parent_held`). **You decide:** when an organization is ended, what of the app's goes with it, and whether it may
+be made again.
+
 ### An organization's own rows
 
 Its profile, its settings, the name its projects go by: rows the organization's members change, at its level, as their role
@@ -1490,6 +1556,9 @@ public interface IOrganizationProfiles
 {
     /// <summary>How many of the organization's profiles it renamed: none of another organization's, whatever it names.</summary>
     Task<int> RenameAsync(string organization, string name, CancellationToken ct);
+
+    /// <summary>Removes the organization's profile, from the platform's write that closes it.</summary>
+    Task RetireAsync(string organization, CancellationToken ct);
 }
 
 internal sealed class RenameOrganizationHandler(IOrganizationProfiles profiles) : IOperationHandler<RenameOrganization, int>
