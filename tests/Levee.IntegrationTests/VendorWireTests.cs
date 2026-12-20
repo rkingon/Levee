@@ -59,6 +59,10 @@ internal sealed class PartsApi(ProviderClient<PartsApi> parts)
         parts.SendAsync<PartRecord>(ProviderRequest.Post("orders", order).WithIdempotencyKey(sendId), _ => throw new InvalidOperationException("The read's bug."),
             c => OrderedAsync(sendId, c), ct);
 
+    [ProviderAction("parts.drawing", Acts.Reads)]
+    public Task<Result<byte[]>> DrawingAsync(CancellationToken ct) =>
+        parts.SendAsync(ProviderRequest.Get("parts/p-1/drawing").WithHeader("Accept", "image/png"), reply => reply.Bytes("image/png"), ct);
+
     [ProviderAction("parts.feed", Acts.Reads)]
     public Task<Result<ProviderStream<PartRecord>>> FeedAsync(CancellationToken ct) => parts.StreamAsync<PartRecord>(ProviderRequest.Get("parts/feed"), ct);
 
@@ -446,6 +450,36 @@ public sealed class VendorWireTests
             Assert.Contains(refused, thrown.Message, StringComparison.Ordinal);
         }
         Assert.Empty(wire.Sent);
+    }
+
+    [Fact]
+    public async Task A_document_is_answered_as_its_bytes_under_its_media_type_every_time_it_repeats()
+    {
+        var (services, wire) = Compose();
+        await using var _ = services;
+        byte[] png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0xFF, 0xFE, 0x80];
+        wire.AnswersBody(HttpStatusCode.OK, "image/png", png).EveryTime();
+        var parts = services.GetRequiredService<PartsApi>();
+
+        var first = await parts.DrawingAsync(Ct);
+        var second = await parts.DrawingAsync(Ct);
+
+        Assert.Equal(png, first.Value);
+        Assert.Equal(png, second.Value);
+        Assert.Equal("image/png", wire.Sent[0].Header("Accept"));
+    }
+
+    [Fact]
+    public async Task A_document_answered_under_another_media_type_is_unexpected()
+    {
+        var (services, wire) = Compose();
+        await using var _ = services;
+        wire.AnswersBody(HttpStatusCode.OK, "image/jpeg; quality=high", [0xFF, 0xD8, 0xFF]);
+
+        var drawing = await services.GetRequiredService<PartsApi>().DrawingAsync(Ct);
+
+        Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, drawing.Error!.Code);
+        Assert.Contains("image/jpeg, not image/png", drawing.Error.Message, StringComparison.Ordinal);
     }
 
     [Fact]
