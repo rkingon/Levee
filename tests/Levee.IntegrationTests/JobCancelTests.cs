@@ -244,7 +244,7 @@ public sealed class JobCancelTests(PostgresFixture postgres) : IClassFixture<Pos
             await notify.ExecuteNonQueryAsync(Ct);
         }
 
-        // Well before Oxbow's minute-long poll: the node heard it, and acted on each row as it reads.
+        // Well before Oxbow's minute-long poll, so read for this notification: each job as its row says.
         await StepHosts.EventuallyAsync(async () => await StateAsync(markedJob) == "cancelled");
         Assert.True(Cancellable.Cancelled.ContainsKey(marked));
         Assert.False(Cancellable.Cancelled.ContainsKey(forged), "A notification the app's role sent cancelled a run no write cancelled.");

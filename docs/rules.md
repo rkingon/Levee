@@ -844,8 +844,8 @@ isn't seen, and is the trust model's to answer.
 Oxbow's channels (`oxbow_control`, `oxbow_insert`, `oxbow_leadership`, `oxbow_sequence`) are its workers': a
 notification can prompt them to read another tenant's jobs or queue, and a listener hears every tenant's queue.
 Postgres holds no privilege on a channel, so SQL of the app's own that notifies or listens on one fails the build the
-same way; `IJobs` notifies Oxbow with the operation's transaction. Since Oxbow 1.2.1 a control message only has a node
-read the row it names ([the decision](decisions/oxbow-control-messages-held-to-the-queue.md)).
+same way; `IJobs` notifies Oxbow with the operation's transaction. Since Oxbow 1.2.1 a cancel, pause or resume
+notification only has a node read the rows it names ([the decision](decisions/oxbow-control-messages-held-to-the-queue.md)).
 
 ```csharp
 // Wrong: Oxbow's control channel, notified by hand

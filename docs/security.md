@@ -253,9 +253,9 @@ Three limits, each the same trust the rest of this page rests on:
   running: its own process, by its own keys.
 
 Postgres grants no privilege on a channel, so the app's role can notify Oxbow's; SQL of the app's that does fails the
-build (LEVEE022), and since Oxbow 1.2.1 (Levee 0.20.1) a control message only has a node read the job's or queue's row
-and act on what it says, which the app's role can't write: a node on Oxbow 1.2.0 (a 0.20.0 Host) still acts on the
-message alone ([the decision](decisions/oxbow-control-messages-held-to-the-queue.md)). Separating tenants against
+build (LEVEE022), and since Oxbow 1.2.1 (Levee 0.20.1) a cancel, pause or resume notification only has a node read the
+rows it names and act on what they say, which the app's role writes only through Levee's cancel functions: a node on
+Oxbow 1.2.0 (a 0.20.0 Host) still acts on the notification alone ([the decision](decisions/oxbow-control-messages-held-to-the-queue.md)). Separating tenants against
 hostile code is the database's roles (a role per tenant, a database per service), not Levee's.
 
 The audit is the dispatcher's record of each write operation, not a log of the database: a write inside an operation
