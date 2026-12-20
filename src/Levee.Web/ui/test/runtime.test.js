@@ -792,6 +792,11 @@ describe("a live page's stream", () => {
       assert.equal(location.pathname, '//elsewhere.test/orders');
       opened().dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/log-in' }));
       assert.equal(went[2], new URL('/app/log-in', document.baseURI).href);
+
+      // A dotless i is no i to the server's match: another page, which goes to sign in.
+      history.replaceState(null, '', '/app/log-%C4%B1n');
+      opened().dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/log-in' }));
+      assert.equal(went.length, 4);
     } finally {
       globalThis.fetch = fetch;
       location.assign = assign;

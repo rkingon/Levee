@@ -4,10 +4,10 @@ bump: patch
 
 ## Upgrading
 - **An in-process MCP server's `tools/list` asks `Principal` who's listing, every time:** where neither the access policy
-  nor an admission answers listing, it used to list every tool asking no one. A `Principal` that throws for a
+  nor an admission answers listing and no operation is listed to staff alone, it used to list every tool asking no one. A `Principal` that throws for a
   `tools/list` request (no tool's parameters) now fails the listing with `caller.unconfirmed`, as a call does; one that
   maps a presented credential or a signed-in user to no one lists none. There, a request that presented nothing and maps
-  no one is still listed every tool; where the policy or an admission answers listing, it's listed none, as before.
+  no one is still listed every tool; elsewhere it's listed none, as before.
 - **The count of wrong tries is ended by each serving Host as it runs:** until every replica runs 0.20, a code-only
   sign-in or a first-party grant answered by a 0.19 replica ends the count before the app's checks, as 0.19 did. No
   schema change.

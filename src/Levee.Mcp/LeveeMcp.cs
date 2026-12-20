@@ -314,7 +314,7 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
         // tool, as it always was. Otherwise, a credential or a user mapped to no one included, none: each call would answer
         // unauthenticated.
         else if (listing is { ByCaller: false } && selection is not { Outcome: SelectionOutcome.Proven or SelectionOutcome.App }
-            && request.User?.Identity?.IsAuthenticated != true)
+            && request.User?.Identities.Any(i => i.IsAuthenticated) != true)
         {
             shown = [.. ours];
         }

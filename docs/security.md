@@ -451,8 +451,8 @@ would grant the operation to them, by the same access words `AuthorizeAsync` gra
 out what they'd refuse the caller whatever the input ([below](#through-the-apps-admissions)). A credential's access words
 narrow a listing as they narrow a call, whatever the policy answers. `Levee.Mcp`'s in-process `tools/list` is the same
 listing, of the caller its `Principal` maps for that request: one that presented nothing and maps no one is listed every
-tool where neither the policy nor an admission answers listing, and a credential or a signed-in user that maps no one is
-listed none.
+tool where neither the policy nor an admission answers listing and no operation is listed to staff alone, and a credential
+or a signed-in user that maps no one is listed none.
 
 <!-- snippet: access-policy-lists -->
 ```csharp

@@ -220,7 +220,9 @@ public sealed class McpListingTests
         await using var signedIn = Provider(new GrantingAccess(), _ => ValueTask.FromResult<Principal?>(null),
             options => options.Filters.Message.IncomingFilters.Add(next => async (context, ct) =>
             {
-                context.User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity([new("sub", "someone")], "test"));
+                // Signed in by an identity that isn't the first.
+                context.User = new System.Security.Claims.ClaimsPrincipal([new System.Security.Claims.ClaimsIdentity(),
+                    new System.Security.Claims.ClaimsIdentity([new("sub", "someone")], "test")]);
                 await next(context, ct);
             }));
         var (userOfNoOne, _) = await Session(signedIn, "client", List());

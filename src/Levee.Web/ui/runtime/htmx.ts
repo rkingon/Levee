@@ -210,7 +210,7 @@ function readRun(source: EventSource, message: MessageEvent<string>): void {
 
 /**
  * Whether two paths reach the same page as the server matches them (ordinal, ignoring case): unescaped, each character
- * upper-cased alone, kept where its upper case is longer (`ß`), as .NET's simple mapping keeps it.
+ * upper-cased alone, kept where its upper case is longer (`ß`) and where .NET's ordinal casing keeps it (`ı`, `ſ`).
  */
 function samePath(a: string, b: string): boolean {
   const folded = (path: string) => {
@@ -222,7 +222,7 @@ function samePath(a: string, b: string): boolean {
     }
     return Array.from(unescaped, (c) => {
       const upper = c.toUpperCase();
-      return upper.length === c.length ? upper : c;
+      return upper.length === c.length && c !== '\u0131' && c !== '\u017f' ? upper : c;
     }).join('');
   };
   return folded(a) === folded(b);

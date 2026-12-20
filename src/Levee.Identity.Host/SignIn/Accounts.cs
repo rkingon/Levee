@@ -81,7 +81,7 @@ internal enum SignedIn
 /// </summary>
 internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, GuestStore guests, TimeProvider time,
     SignInMethods methods, Registrations registrations, LeveeUsersDb db, ExternalSchemes schemes, LoginEvidence evidence, AddressRoutes routes,
-    Provisionings provisionings, HeldConnections held, SessionEnds ends)
+    Provisionings provisionings, HeldConnections held, SessionEnds ends, IUserConfirmation<IdentityUser> confirmation)
 {
     /// <summary>When the cookie's sign-in was proved, kept in its ticket, so a renewed ticket keeps it.</summary>
     public const string AuthTime = "levee.auth_time";
@@ -268,7 +268,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// <summary>
     /// Ends <paramref name="user"/>'s count of wrong passwords and codes once a code already spent at its address on
     /// <paramref name="channel"/> proved it and nothing else refuses the sign-in: in one statement over the row, while the account
-    /// still holds that address confirmed, holds every confirmation Identity's options require, isn't locked out and keeps the
+    /// still holds that address confirmed, holds every confirmation Identity's options require of it, isn't locked out and keeps the
     /// security stamp it was read with; false, ending nothing, once it doesn't. Not held to its concurrency stamp, which a wrong
     /// guess counted meanwhile moves: a spent code is never refused for one that doesn't lock the account. A count it ends moves
     /// that stamp, as a counted guess does, so a write of the account as read can't put the count back.
@@ -285,8 +285,10 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
             return false;
         }
         var (now, moved, required) = (time.GetUtcNow(), Guid.NewGuid().ToString(), users.Options.SignIn);
+        // Identity's own confirmation of an account is its email's; an app's own stays judged by CanSignInAsync as read.
+        var email = required.RequireConfirmedEmail || required.RequireConfirmedAccount && confirmation is DefaultUserConfirmation<IdentityUser>;
         var holding = db.Users.Where(u => u.Id == user.Id && u.SecurityStamp == stamp && !(u.LockoutEnabled && u.LockoutEnd != null && u.LockoutEnd >= now)
-            && (!required.RequireConfirmedEmail || u.EmailConfirmed) && (!required.RequireConfirmedPhoneNumber || u.PhoneNumberConfirmed));
+            && (!email || u.EmailConfirmed) && (!required.RequireConfirmedPhoneNumber || u.PhoneNumberConfirmed));
         holding = channel == CodeChannel.Email
             ? holding.Where(u => u.EmailConfirmed && u.Email == user.Email)
             : holding.Where(u => u.PhoneNumberConfirmed && u.PhoneNumber == user.PhoneNumber);

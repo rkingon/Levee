@@ -52,22 +52,33 @@ public sealed partial class IdentityHostTests
         Assert.Equal(0, await FailedCountAsync(app, id));
     }
 
-    [Fact]
-    public async Task A_right_code_for_an_account_that_lost_a_required_confirmation_as_it_was_spent_signs_no_one_in_and_ends_no_count()
+    /// <summary>
+    /// The confirmation Identity's options require, of the address the code wasn't sent to, withdrawn as the page spends the
+    /// code, the account's security stamp as it was: the phone <c>RequireConfirmedPhoneNumber</c> asks, or the email Identity's
+    /// own account confirmation (<c>RequireConfirmedAccount</c>) is.
+    /// </summary>
+    [Theory]
+    [InlineData("email")]
+    [InlineData("sms")]
+    public async Task A_right_code_for_an_account_that_lost_a_required_confirmation_as_it_was_spent_signs_no_one_in_and_ends_no_count(string via)
     {
         var db = await DatabaseAsync();
-        await using var app = await HostAsync(db, Codes, identity: o => o.Identity = i => i.SignIn.RequireConfirmedPhoneNumber = true);
-        var address = Address();
-        var id = await PersonAsync(db, address);
-        await OwnerAsync(db, $"update identity.\"AspNetUsers\" set \"PhoneNumber\" = '{Phone()}', \"PhoneNumberConfirmed\" = true where \"Id\" = '{id}'");
+        await using var app = await HostAsync(db, Seeded, identity: o => o.Identity = i =>
+        {
+            i.SignIn.RequireConfirmedPhoneNumber = via == "email";
+            i.SignIn.RequireConfirmedAccount = via == "sms";
+        });
+        var (email, phone) = (Address(), Levee.Identity.Addresses.Classify(Phone())!.Value.Address);
+        var id = await PersonAsync(db, email);
+        await OwnerAsync(db, $"update identity.\"AspNetUsers\" set \"PhoneNumber\" = '{phone}', \"PhoneNumberConfirmed\" = true where \"Id\" = '{id}'");
         await FailedOnceAsync(db, id);
+        var (address, withdrawn) = via == "email" ? (email, "PhoneNumberConfirmed") : (phone, "EmailConfirmed");
         using var http = Client(app);
-        using var sent = await SendCodeAsync(http, address);
+        using var sent = await PostAsync(http, "Identity/Account/Code", "Send", ("Via", via), ("Address", address), ("ReturnUrl", "/"));
         var code = Outbox.Last(address);
 
-        // The phone the options require unconfirmed as the page spends the email's code, its security stamp as it was.
-        using var refused = await MeanwhileAsync(db, SignInCodes, () => VerifyAsync(http, address, code),
-            () => OwnerAsync(db, $"update identity.\"AspNetUsers\" set \"PhoneNumberConfirmed\" = false where \"Id\" = '{id}'"));
+        using var refused = await MeanwhileAsync(db, $"select 1 from identity.levee_sign_in_codes where purpose = '{via}:sign-in' for update",
+            () => VerifyAsync(http, address, code), () => OwnerAsync(db, $"update identity.\"AspNetUsers\" set \"{withdrawn}\" = false where \"Id\" = '{id}'"));
 
         Assert.False(WritesIdentitysCookie(refused));
         Assert.Equal(1, await FailedCountAsync(app, id));
