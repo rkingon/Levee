@@ -312,7 +312,6 @@
         "a-quotas-limit-changed-at-run-time-per-client-or-per-plan": "decisions/why-not/#a-quotas-limit-changed-at-run-time-per-client",
         "dotnet-levee-new-that-scaffolds-sign-in-with-leveeidentity": "decisions/#dotnet-levee-new-that-scaffolds-sign-in-with-leveeidentity",
         "authenticator-app-codes-totp-as-a-second-factor": "decisions/#authenticator-app-codes-totp-as-a-second-factor",
-        "authenticator-app-codes-totp-as-a-second-factor": "decisions/#authenticator-app-codes-totp-as-a-second-factor",
         "a-vendors-answer-read-as-its-bytes": "decisions/#a-vendors-answer-read-as-its-bytes"
       }
     },
