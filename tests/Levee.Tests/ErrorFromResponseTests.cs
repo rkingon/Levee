@@ -163,6 +163,46 @@ public sealed class ErrorFromResponseTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_body_declared_past_a_problems_size_is_refused_unread()
+    {
+        using var declared = new HttpResponseMessage(HttpStatusCode.BadGateway) { Content = new StreamContent(new BreaksOff()) };
+        declared.Content.Headers.ContentType = new("application/problem+json");
+        declared.Content.Headers.ContentLength = ProblemResponse.MaxBody + 1L;
+        declared.Headers.RetryAfter = new(TimeSpan.FromSeconds(30));
+
+        var down = await Error.FromResponseAsync(declared, Ct);
+
+        Assert.Equal((LeveeErrors.Unreachable, TimeSpan.FromSeconds(30)), (down.Code, down.RetryAfter));
+        Assert.Contains("more than", down.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_body_of_no_declared_length_is_read_no_further_than_a_problems_size()
+    {
+        var endless = new Endless();
+        using var streamed = new HttpResponseMessage(HttpStatusCode.BadGateway) { Content = new StreamContent(endless) };
+        streamed.Content.Headers.ContentType = new("application/problem+json");
+        streamed.Headers.RetryAfter = new(TimeSpan.FromSeconds(30));
+
+        var down = await Error.FromResponseAsync(streamed, Ct);
+
+        Assert.Equal((LeveeErrors.Unreachable, TimeSpan.FromSeconds(30)), (down.Code, down.RetryAfter));
+        Assert.InRange(endless.Taken, ProblemResponse.MaxBody, 2L * ProblemResponse.MaxBody);
+    }
+
+    [Fact]
+    public async Task A_body_already_held_past_a_problems_size_is_refused()
+    {
+        using var held = Answer(HttpStatusCode.NotFound, new string(' ', ProblemResponse.MaxBody) + Problem(Error.NotFound("note.missing", "No such note.")),
+            "application/problem+json");
+        await held.Content.LoadIntoBufferAsync(Ct);
+
+        var down = await Error.FromResponseAsync(held, Ct);
+
+        Assert.Equal(LeveeErrors.Unreachable, down.Code);
+    }
+
+    [Fact]
     public async Task A_problem_led_by_a_byte_order_mark_is_read()
     {
         using var marked = new HttpResponseMessage(HttpStatusCode.NotFound)
@@ -217,6 +257,34 @@ public sealed class ErrorFromResponseTests : IAsyncDisposable
     {
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
             ValueTask.FromException<int>(new TaskCanceledException("The read timed out."));
+    }
+
+    /// <summary>A body that never ends and has no length, counting what was read of it.</summary>
+    private sealed class Endless : Stream
+    {
+        public long Taken { get; private set; }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+        public override int Read(Span<byte> buffer)
+        {
+            buffer.Fill((byte)' ');
+            Taken += buffer.Length;
+            return buffer.Length;
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) => ValueTask.FromResult(Read(buffer.Span));
+
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     /// <summary>A body cut off as it's read.</summary>

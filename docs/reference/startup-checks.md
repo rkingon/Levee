@@ -786,7 +786,7 @@ The plan … limits the quota …, but …. Fix: [PlanLimit("<your.quota>", <You
 ### Unanswered
 
 ```text wrap
-… declares [Gated(typeof(…))], and the app doesn't compose Levee.Plans nor register an IFlagSource, either of which answers its flag: it would run for every tenant, whatever its flag. Fix: reference Levee.Plans from the Adapter project that declares the app's context (<PackageReference Include="Levee.Plans" />), or register the app's own flag service in Composition, services.AddScoped<IFlagSource, <YourFlagSource>>().
+… declares [Gated(typeof(…))], and the app doesn't compose Levee.Plans nor register an IFlagSource, either of which answers its flag: it would run for every tenant, whatever its flag. Fix: reference Levee.Plans from the Adapter project that declares the app's context (<PackageReference Include="Levee.Plans" />), or register the app's own flag service in Composition, services.AddScoped<IFlagSource, YourFlagSource>().
 ```
 
 ### Uncomposed

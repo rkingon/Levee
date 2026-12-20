@@ -81,7 +81,7 @@ public sealed class FlagSourceTests
         var atStart = await Assert.ThrowsAsync<InvalidOperationException>(() => StartChecks.RunAsync(Services(asks: null), Ct));
 
         Assert.Contains("flags.report declares [Gated(typeof(BetaReports))], and the app doesn't compose Levee.Plans nor register an IFlagSource", refused.Message, StringComparison.Ordinal);
-        Assert.Contains("services.AddScoped<IFlagSource, <YourFlagSource>>()", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("services.AddScoped<IFlagSource, YourFlagSource>()", refused.Message, StringComparison.Ordinal);
         Assert.Contains("flags.report declares [Gated(typeof(BetaReports))]", atStart.Message, StringComparison.Ordinal);
         Assert.NotNull(Dispatcher(new FlagAsks()));
         await StartChecks.RunAsync(Services(new FlagAsks()), Ct);
@@ -197,7 +197,8 @@ public sealed class FlagSourceTests
     [InlineData(false, true)]
     public async Task In_a_container_that_cant_say_what_it_registers_the_compositions_registrations_say_whether_a_source_answers(bool registered, bool keyed)
     {
-        var services = new ServiceCollection().AddSingleton<IModuleFlags, PlansSayOn>();
+        // An app of no Levee module, as its generated AddLeveeOperations composes it.
+        var services = new ServiceCollection().AddLevee(new OperationCatalog([])).AddSingleton<IModuleFlags, PlansSayOn>();
         if (registered)
         {
             services.AddScoped<IFlagSource>(_ => null!);
@@ -206,7 +207,6 @@ public sealed class FlagSourceTests
         {
             services.AddKeyedScoped<IFlagSource>("elsewhere", (_, _) => null!);
         }
-        services.AddSingleton(new ComposedRegistrations(services));
         using var scope = services.BuildServiceProvider().CreateScope();
         var flags = new Flags(new Unprobed(scope.ServiceProvider), new FlagDeclarations([], [typeof(Fixture.BetaReports)]), new CurrentOperation());
 

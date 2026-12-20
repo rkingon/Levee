@@ -7,8 +7,8 @@ bump: minor
   A remote MCP server's `Send` and `List` (or any sender over the app's own `HttpClient`) had only `Error.Of`, which
   refuses `internal`, so a Host's bug reached the agent as another kind, or a throw, its trace lost. It's the reader
   `Levee.Client` uses: a problem agreeing with its status is the platform's kind, code, fields and trace, `internal`
-  included; anything else (a proxy's page, a body that breaks off) is `platform.unreachable`; either keeps `Retry-After`
-  ([MCP options](docs/clients.md#options)).
+  included; anything else (a proxy's page, a body that breaks off, one past 1 MiB, never read further) is
+  `platform.unreachable`; either keeps `Retry-After` ([MCP options](docs/clients.md#options)).
 
 ## Levee.AspNetCore
 - **`GET /ops` lists an operation whose metadata repeats or shares a name:** an `AllowMultiple` metadata attribute put on

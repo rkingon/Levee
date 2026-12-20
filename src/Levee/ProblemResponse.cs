@@ -17,10 +17,20 @@ internal static class ProblemResponse
         ct.ThrowIfCancellationRequested();
         // Read whole before anything is judged: a body that breaks off is the platform out of reach whatever it claimed to be,
         // and a wait given as a time is measured from when the answer finished arriving. From the buffer where the response
-        // holds one, however much of its stream was read before.
+        // holds one, however much of its stream was read before. No problem runs to MaxBody, so a body past it is something
+        // else answering, and isn't held: refused by its declared length before a byte is read, or as the buffer reaches it.
         byte[] body;
         try
         {
+            if (response.Content.Headers.ContentLength > MaxBody)
+            {
+                return TooLarge(response, time);
+            }
+            await response.Content.LoadIntoBufferAsync(MaxBody, ct);
+            if (response.Content.Headers.ContentLength > MaxBody)
+            {
+                return TooLarge(response, time);
+            }
             body = await response.Content.ReadAsByteArrayAsync(ct);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -52,6 +62,13 @@ internal static class ProblemResponse
         }
         return Unreachable($"The platform answered {(int)response.StatusCode} with no problem of its own.", retryAfter);
     }
+
+    /// <summary>The most of a failure's body read: a problem is a few fields, a field's errors among them.</summary>
+    internal const int MaxBody = 1024 * 1024;
+
+    private static Error TooLarge(HttpResponseMessage response, TimeProvider time) =>
+        Unreachable($"The platform answered {(int)response.StatusCode} with more than {MaxBody} bytes, which no problem of its own runs to.",
+            RetryAfter(response.Headers.RetryAfter, time));
 
     /// <summary>When the platform says to come back: after a delay, or at a time, which is a delay from now.</summary>
     public static TimeSpan? RetryAfter(RetryConditionHeaderValue? header, TimeProvider time) =>
