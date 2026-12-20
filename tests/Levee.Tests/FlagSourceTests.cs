@@ -81,7 +81,7 @@ public sealed class FlagSourceTests
         var atStart = await Assert.ThrowsAsync<InvalidOperationException>(() => StartChecks.RunAsync(Services(asks: null), Ct));
 
         Assert.Contains("flags.report declares [Gated(typeof(BetaReports))], and the app doesn't compose Levee.Plans nor register an IFlagSource", refused.Message, StringComparison.Ordinal);
-        Assert.Contains("services.AddScoped<IFlagSource, <YourFlagSource>>()", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("services.AddSingleton<IFlagSource, <YourFlagSource>>()", refused.Message, StringComparison.Ordinal);
         Assert.Contains("flags.report declares [Gated(typeof(BetaReports))]", atStart.Message, StringComparison.Ordinal);
         Assert.NotNull(Dispatcher(new FlagAsks()));
         await StartChecks.RunAsync(Services(new FlagAsks()), Ct);

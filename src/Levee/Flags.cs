@@ -50,7 +50,7 @@ internal sealed class Flags(IServiceProvider services, FlagDeclarations declared
 {
     public static readonly RunTimeCheck Unanswered = new("Plans",
         "IFlags was asked whether {0} is on, and nothing answers it: the app neither registers an IFlagSource nor composes Levee.Plans. "
-        + "Fix: register the app's own flag service in Composition, services.AddScoped<IFlagSource, <YourFlagSource>>(), "
+        + "Fix: register the app's own flag service in Composition, services.AddSingleton<IFlagSource, <YourFlagSource>>(), "
         + "or reference Levee.Plans from the Adapter project that declares the app's context (<PackageReference Include=\"Levee.Plans\" />).");
 
     public static readonly RunTimeCheck ReadOutsidePartition = new("Plans",

@@ -1730,7 +1730,10 @@ app.MapPost("/start/code", async ([FromForm] string code, [FromForm] string? flo
   held to the web's own (another app's path on the same host is the web's root). `MapLeveeSignIn` refuses to start where
   it isn't a literal path of the web's own, or where it's one of Levee's paths or the provider's callbacks
   ([the decision](decisions/the-apps-own-page-signs-in-again.md)). Unchanged: a page that requires sign-in
-  (`[Authorize]`) challenges the provider, ASP.NET's default challenge; an app sending it elsewhere names its own.
+  (`[Authorize]`) challenges the provider, ASP.NET's default challenge; an app sending it elsewhere names its own. What
+  sends a browser to the page is a session Levee finds ended as the browser uses it (its refresh refused, or ended
+  elsewhere). The web's own `HttpContext.SignOutAsync` sends it nowhere: the session ends and the next request is no one,
+  but what this one answers is the app's; `LeveeSignIn.SignOut(returnUrl)`, below, is the sign-out that redirects.
 
 <!-- snippet: web-sign-in-again -->
 ```csharp
@@ -1756,6 +1759,11 @@ app.MapPost("/log-in", async ([FromForm] string? phone, [FromForm] string? code,
         : Results.LocalRedirect($"~/sign-in{back}");
 });
 ```
+<!-- end-snippet -->
+
+The page's GET renders its form, a step at a time, the link to Levee's sign-in beside it:
+
+<!-- snippet: web-sign-in-again-form -->
 <!-- end-snippet -->
 
 - **An endpoint signs its caller out** by returning `LeveeSignIn.SignOut(returnUrl)`: the acts of the sign-out's post

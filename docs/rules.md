@@ -1543,7 +1543,10 @@ there is refused outright (the core's reach into the environment is LEVEE012's t
 (`configuration["Key"] = ...`) and watching for a change (`GetReloadToken`) read nothing. A Web, a Client and a
 Projection have no settings records to read from yet (a Web and a Client compose without Levee's generated
 registration, and a Projection's records would be bound only where a Composition references it), so they aren't held
-to it; a test builds the configuration it composes with. A read through `dynamic` isn't seen.
+to it; a test builds the configuration it composes with. A read through `dynamic` isn't seen. A feature filter's own parameters
+(Microsoft.FeatureManagement's `context.Parameters` in the method implementing the filter's `EvaluateAsync`, and the
+configuration its `BindParameters` is handed) are its feature's definition, not a setting of the app's, so reading them
+is the filter's idiom; the same filter reading the app's configuration is held as any code is.
 
 Wrong: a handler reading its setting by name.
 
@@ -2947,7 +2950,7 @@ vendor's wire. Each one no test asserts is named, with its Fix.
 
 What counts is what a test runs, never a label: a send is `dispatcher.SendAsync(new <YourOperation>(...), ...)` (or
 `SubscribeAsync`), the operation written at the send; a code is `Outcomes.Failed(result, kind, code)` on that send's result
-([LEVEE128](#levee128-a-code-is-asserted-on-the-send-that-answered-it)); a status is `Answers` or `AnswersJson` on the
+([LEVEE128](#levee128-a-code-is-asserted-on-the-send-that-answered-it)); a status is `Answers`, `AnswersJson` or `AnswersBody` on the
 wire `AddLeveeVendorWire("<provider>")` returned, kept in a field, property or local that holds nothing else. Only code a
 test method runs counts (a `[Fact]`, `[Theory]`, `[Test]` or `[TestMethod]` not skipped, and the project's own methods it
 calls): a helper a deleted test left behind counts for nothing.

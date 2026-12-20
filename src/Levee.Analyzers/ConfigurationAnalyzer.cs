@@ -45,7 +45,8 @@ public sealed class ConfigurationAnalyzer : DiagnosticAnalyzer
 
     private static void OnRead(OperationAnalysisContext context, Role role)
     {
-        if (!Reads(context.Operation, out _) || Outer(context.Operation) || Composing(context.Operation, context.ContainingSymbol, role) is not { } where)
+        if (!Reads(context.Operation, out _) || Outer(context.Operation) || FilterParameters(Root(context.Operation), context.ContainingSymbol)
+            || Composing(context.Operation, context.ContainingSymbol, role) is not { } where)
         {
             return;
         }
@@ -230,6 +231,50 @@ public sealed class ConfigurationAnalyzer : DiagnosticAnalyzer
             _ => null,
         };
     }
+
+    /// <summary>The configuration a read starts from: its section's, its value's or its binder's source, followed back.</summary>
+    private static IOperation? Root(IOperation? operation) => operation switch
+    {
+        IPropertyReferenceOperation { Instance: { } instance } property when IsConfiguration(property.Property.ContainingType) => Root(instance),
+        IInvocationOperation { Instance: { } instance } invocation when IsConfiguration(invocation.TargetMethod.ContainingType) => Root(instance),
+        IInvocationOperation { TargetMethod.IsExtensionMethod: true } extension => Root(extension.Arguments.FirstOrDefault()?.Value),
+        IConversionOperation conversion => Root(conversion.Operand),
+        IArgumentOperation argument => Root(argument.Value),
+        _ => operation,
+    };
+
+    private const string FeatureManagement = "Microsoft.FeatureManagement";
+
+    /// <summary>
+    /// A feature filter's own parameters, from its feature's definition rather than any setting of the app's: the evaluation
+    /// context's <c>Parameters</c> in the method that implements the filter's <c>EvaluateAsync</c>, or the configuration a
+    /// filter's <c>BindParameters</c> is handed. Each matched by the interface member it implements, whatever it's named.
+    /// </summary>
+    private static bool FilterParameters(IOperation? root, ISymbol member)
+    {
+        while (member is IMethodSymbol { MethodKind: MethodKind.AnonymousFunction or MethodKind.LocalFunction } && member.ContainingSymbol is { } outer)
+        {
+            member = outer;
+        }
+        if (member is not IMethodSymbol method)
+        {
+            return false;
+        }
+        return root switch
+        {
+            IPropertyReferenceOperation { Property.Name: "Parameters", Instance: IParameterReferenceOperation context }
+                when context.Parameter.Type.ToDisplayString() == $"{FeatureManagement}.FeatureFilterEvaluationContext" && SymbolEqualityComparer.Default.Equals(context.Parameter.ContainingSymbol, method)
+                => Implements(method, "EvaluateAsync", i => i.ToDisplayString() == $"{FeatureManagement}.IFeatureFilter"
+                    || i.OriginalDefinition.ToDisplayString() == $"{FeatureManagement}.IContextualFeatureFilter<TContext>"),
+            IParameterReferenceOperation { Parameter.Ordinal: 0 } parameters when SymbolEqualityComparer.Default.Equals(parameters.Parameter.ContainingSymbol, method)
+                => Implements(method, "BindParameters", i => i.ToDisplayString() == $"{FeatureManagement}.IFilterParametersBinder"),
+            _ => false,
+        };
+    }
+
+    private static bool Implements(IMethodSymbol method, string name, Func<INamedTypeSymbol, bool> isInterface) =>
+        method.ContainingType.AllInterfaces.Where(isInterface).SelectMany(i => i.GetMembers(name))
+            .Any(m => SymbolEqualityComparer.Default.Equals(method.ContainingType.FindImplementationForInterfaceMember(m), method));
 
     private static bool Environmental(IMethodSymbol method) =>
         method.ContainingType.ToDisplayString() == "System.Environment" && method.Name is "GetEnvironmentVariable" or "GetEnvironmentVariables" or "ExpandEnvironmentVariables";

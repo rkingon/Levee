@@ -185,7 +185,11 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         (string, string)? bound = secondFactor ? (holder!.Id, flow.Stamp!) : null;
         switch (await codes.RedeemAsync(flow.Challenge, flow.Channel, flow.Address, flow.Purpose, code, ct, guess, bound))
         {
-            case Redeemed.Wrong:
+            // The password proved whose account it is, so its lockout is no secret; an address's code answers as any other.
+            case Redeemed.Locked when secondFactor:
+                flow.End(HttpContext);
+                return RedirectToPage("Lockout");
+            case Redeemed.Wrong or Redeemed.Locked:
                 Error = "That code isn't right.";
                 return Page();
             case not Redeemed.Yes:
@@ -262,7 +266,11 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         switch (await codes.RedeemAsync(flow.Challenge, holder.Id, flow.Stamp!, () => users.VerifyTwoFactorTokenAsync(holder, provider, typed), ct))
         {
             case Redeemed.Wrong:
-                await accounts.CountAsync(accounts.GuessAtProved(holder, flow.Stamp));
+                if (await accounts.CountAsync(accounts.GuessAtProved(holder, flow.Stamp)))
+                {
+                    flow.End(HttpContext);
+                    return RedirectToPage("Lockout");
+                }
                 Error = "That code isn't right.";
                 return Page();
             case not Redeemed.Yes:

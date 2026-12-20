@@ -387,7 +387,10 @@ sent the declared code as before; with no code declared, its password doesn't si
 account by a password. The code is checked through the same challenge a sent code's flow has: bound to the account and the
 security stamp the password proved, five tries, each wrong one counted towards the account's lockout (and none once its
 stamp has moved), spent once while the account still holds that stamp unlocked, so two right tries at once sign in once.
-The sign-in is `pwd+otp`. Identity's authenticator keeps no record of a code once used, so within its window the same code
+A correct password whose challenge is issued (an authenticator's, or a code sent) ends the one an earlier password left
+open for the same authenticator or address: of two tabs or browsers at the code, only the later one's signs in. One whose
+code the hour's limit held back leaves the earlier one live. The code that locks the account sends the person to the Lockout page,
+as the password that locks it does. The sign-in is `pwd+otp`. Identity's authenticator keeps no record of a code once used, so within its window the same code
 completes another password's challenge, as it does in Identity's own pages. It's the password's second factor alone: where
 codes are declared, a code to the account's address is still a sign-in of its own (`otp`), which the app's decision can
 refuse a client.
@@ -436,6 +439,13 @@ internal sealed class AuthenticatorEnrollment(UserManager<IdentityUser> users, I
         && (await users.SetTwoFactorEnabledAsync(user, true)).Succeeded;
 }
 ```
+<!-- end-snippet -->
+
+The page's routes name `LeveeIdentitySession.Scheme`, the person signed in on the provider's pages, held as their sign-in
+is; its principal carries Identity's user id claim beside `sub`, so Identity finds the account as on any of its pages,
+`UserManager.GetUserAsync(User)`:
+
+<!-- snippet: authenticator-enrollment-routes -->
 <!-- end-snippet -->
 
 Where no code is declared, a first password is the app's to set (`UserManager.AddPasswordAsync` on its own page), since
@@ -3052,7 +3062,7 @@ clients (each from `Identity:Webs:<Web>`, its `ClientId` and `Secret`, once `Lev
 that signs people in (not a `--public` one, nor one `new` writes for a Host serving no HTTP) signing in through the Host,
 its Development client in its own settings and the Tool's alike (`--web`, or `generate web` after). What's the app's it writes as stubs that refuse until they're written, never a default that ships: the code's
 delivery, `SendSignInCodeHandler`, which sends nothing and answers `sign_in.delivery_unwired`, and who signs into which web,
-`DecideSignInHandler`, which admits no one. Both are tested as they refuse, so the tests change with them.
+`DecideSignInHandler`, which admits no one and logs a warning saying so, with its `Fix:`. Both are tested as they refuse, so the tests change with them.
 
 ```sh
 dotnet levee new Acme.Billing --composition --sign-in --web Portal

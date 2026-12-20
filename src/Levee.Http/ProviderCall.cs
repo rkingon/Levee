@@ -462,7 +462,7 @@ internal sealed partial class ProviderCall
         OnceClaimLostException => OnceAnswers.InFlight(Named),
         ConsentUnheldException e => e.Answer(Named),
         ReachUnmarkedException => Unavailable(LeveeErrors.StoreUnavailable, $"{Named} wasn't sent: its job's mark that it may reach {Provider.Name} couldn't be kept.", null),
-        AnswerTooLargeException e => TooLarge(e.Max),
+        AnswerTooLargeException e => TooLarge(e.Max, e.Streamed),
         StreamRefusedException e => e.Error,
         _ when DestinationRefusedException.In(exception) is { } refused => Error.Forbidden(LeveeErrors.ProviderDestinationRefused,
             $"{Named} wasn't sent: the tenant's endpoint, {Request.Endpoint?.Origin}, resolved to an address that's {refused.Why}, which the platform doesn't send to."),
@@ -473,8 +473,13 @@ internal sealed partial class ProviderCall
     };
 
     /// <summary>An answer whose body runs past what its provider reads: never read whole, and repeating it can't help.</summary>
-    public Error TooLarge(long max) =>
-        Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, $"{Named}'s answer is over {max} bytes, more than {Provider.Name}'s answers are read to, which isn't its contract.");
+    public Error TooLarge(long max, bool streamed = false)
+    {
+        var (setting, most) = streamed ? (nameof(ProviderOptions.MaxStreamBytes), "1 GiB") : (nameof(ProviderOptions.MaxAnswerBytes), "256 MiB");
+        return Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, $"{Named}'s answer is over {max} bytes, more than {Provider.Name}'s answers are read to "
+            + $"(ProviderOptions.{setting}), which isn't its contract. Fix: where {Provider.Name}'s contract answers this much, raise {setting} where its "
+            + $"ProviderOptions are set (to at most {most}); past that, ask {Provider.Name} for less at a time (a page, a range).");
+    }
 
     /// <summary>A streamed answer's event its read refused, past its 2xx.</summary>
     public Error UnexpectedEvent(string why) =>

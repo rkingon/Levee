@@ -1,6 +1,8 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Web;
+using System.Text.Json;
+using Examples.Host;
 using Levee.Identity;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
@@ -22,47 +24,39 @@ public sealed partial class IdentityHostTests
 
     private static readonly AuthorizeAttribute SignedInHere = new() { AuthenticationSchemes = IdentityConstants.ApplicationScheme };
 
-    /// <summary>The app's enrollment page, as docs/Examples' AuthenticatorEnrollment is, mapped where a Host maps its own.</summary>
+    /// <summary>docs/Examples' enrollment page, as written, mapped where a Host maps its own.</summary>
     private static void Enrolling(WebApplication app)
     {
         app.MapGet("/test/signed-in", () => Results.Ok()).RequireAuthorization(SignedInHere);
-        app.MapGet("/test/authenticator", async (HttpContext http, UserManager<IdentityUser> users, IUserStore<IdentityUser> store) =>
-            await users.GetUserAsync(http.User) is { } user && await new Enrollment(users, store).ShowAsync(user) is { } shown
-                ? Results.Text(shown.Key)
-                : Results.NotFound()).RequireAuthorization(SignedInHere);
-        app.MapPost("/test/authenticator", async (HttpContext http, string code, UserManager<IdentityUser> users, IUserStore<IdentityUser> store) =>
-            await users.GetUserAsync(http.User) is { } user && await new Enrollment(users, store).ConfirmAsync(user, code)
-                ? Results.Ok()
-                : Results.BadRequest()).RequireAuthorization(SignedInHere).DisableAntiforgery();
+        app.MapAuthenticatorEnrollment("/test/authenticator");
     }
 
-    private sealed class Enrollment(UserManager<IdentityUser> users, IUserStore<IdentityUser> store)
+    private static void Enrollments(IServiceCollection services) => services.AddScoped<AuthenticatorEnrollment>();
+
+    /// <summary>The page's GET: what it shows (null for none), the token its confirmation carries, and whether a cache may keep it.</summary>
+    private static async Task<(string? Key, string? Uri, string? Token, bool Kept)> ShownAsync(HttpClient http)
     {
-        public async Task<(string Key, Uri Uri)?> ShowAsync(IdentityUser user)
+        using var shown = await http.GetAsync("test/authenticator", Ct);
+        var kept = shown.Headers.CacheControl?.NoStore != true;
+        if (shown.StatusCode != HttpStatusCode.OK)
         {
-            if (await users.GetTwoFactorEnabledAsync(user))
-            {
-                return null;
-            }
-            if (await users.GetAuthenticatorKeyAsync(user) is not { Length: > 0 } key)
-            {
-                key = users.GenerateNewAuthenticatorKey();
-                await ((IUserAuthenticatorKeyStore<IdentityUser>)store).SetAuthenticatorKeyAsync(user, key, CancellationToken.None);
-            }
-            if (!(await users.UpdateAsync(user)).Succeeded)
-            {
-                return null;
-            }
-            return (key, new Uri($"otpauth://totp/Test:{Uri.EscapeDataString(user.UserName ?? user.Id)}?secret={key}&issuer=Test&digits=6"));
+            return (null, null, null, kept);
         }
-
-        public async Task<bool> ConfirmAsync(IdentityUser user, string code) =>
-            !await users.GetTwoFactorEnabledAsync(user)
-            && await users.VerifyTwoFactorTokenAsync(user, TokenOptions.DefaultAuthenticatorProvider, code.Replace(" ", "", StringComparison.Ordinal))
-            && (await users.SetTwoFactorEnabledAsync(user, true)).Succeeded;
+        using var body = JsonDocument.Parse(await shown.Content.ReadAsStringAsync(Ct));
+        return (body.RootElement.GetProperty("key").GetString(), body.RootElement.GetProperty("uri").GetString(), body.RootElement.GetProperty("requestToken").GetString(), kept);
     }
 
-    /// <summary>The code an authenticator app shows now for <paramref name="key"/> (RFC 6238: SHA-1, 30 seconds, six digits).</summary>
+    /// <summary>The page's confirmation, posted as its form posts it: the code, with the page's antiforgery token unless it's null.</summary>
+    private static async Task<HttpResponseMessage> ConfirmAsync(HttpClient http, string? token, string code)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "test/authenticator") { Content = new FormUrlEncodedContent([KeyValuePair.Create("code", code)]) };
+        if (token is not null)
+        {
+            request.Headers.Add("RequestVerificationToken", token);
+        }
+        return await http.SendAsync(request, Ct);
+    }
+
     private static string Totp(string key)
     {
         const string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -117,7 +111,7 @@ public sealed partial class IdentityHostTests
         {
             Codes(ByAuthenticator(m));
             Decided(m);
-        }, map: Enrolling);
+        }, services: Enrollments, map: Enrolling);
         using var http = Client(app);
         var address = Address();
 
@@ -133,10 +127,11 @@ public sealed partial class IdentityHostTests
             Assert.DoesNotContain(Authenticator, await before.GetStringAsync(At(asked).PathAndQuery.TrimStart('/'), Ct), StringComparison.Ordinal);
         }
         // The app's page: the key shown, the same again for a page left half-way, a wrong first code refused, the right one sets it up.
-        var key = await http.GetStringAsync("test/authenticator", Ct);
-        var again = await http.GetStringAsync("test/authenticator", Ct);
-        using var wrongFirst = await http.PostAsync("test/authenticator?code=not-a-code", null, Ct);
-        using var setUp = await http.PostAsync($"test/authenticator?code={Totp(key)}", null, Ct);
+        var (key, uri, token, kept) = await ShownAsync(http);
+        var again = await ShownAsync(http);
+        using var unforged = await ConfirmAsync(http, null, Totp(key!));
+        using var wrongFirst = await ConfirmAsync(http, token, "not-a-code");
+        using var setUp = await ConfirmAsync(http, token, Totp(key!));
         // Setting it up moved the stamp: this browser's sign-in ended with every other.
         using var ended = await http.GetAsync("test/signed-in", Ct);
 
@@ -147,17 +142,22 @@ public sealed partial class IdentityHostTests
         using var password = await PasswordAtAsync(http, address, "Correct-horse-5", back);
         var asking = await http.GetStringAsync(At(password).PathAndQuery.TrimStart('/'), Ct);
         using var wrong = await EnterAsync(http, "not-a-code");
-        using var right = await EnterAsync(http, Totp(key));
+        using var right = await EnterAsync(http, Totp(key!));
         using var coded = await http.GetAsync(right.Headers.Location!.ToString().TrimStart('/'), Ct);
         // Signed in with it, the key is never shown again, nor set up afresh.
         using var signedIn = await http.GetAsync("test/signed-in", Ct);
-        using var shownAgain = await http.GetAsync("test/authenticator", Ct);
-        using var setUpAgain = await http.PostAsync($"test/authenticator?code={Totp(key)}", null, Ct);
+        var shownAgain = await ShownAsync(http);
+        using var setUpAgain = await ConfirmAsync(http, token, Totp(key!));
 
         Assert.Equal(HttpStatusCode.Redirect, confirmed.StatusCode);
-        Assert.Equal(key, again);
+        Assert.Equal(key, again.Key);
+        // Labelled with the address the person knows, not the account's id; a key no cache keeps; a post without the page's token refused.
+        Assert.Equal($"otpauth://totp/Examples:{address}?secret={key}&issuer=Examples&digits=6", System.Uri.UnescapeDataString(uri!));
+        Assert.DoesNotContain(id, uri!, StringComparison.Ordinal);
+        Assert.False(kept);
+        Assert.Equal(HttpStatusCode.BadRequest, unforged.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, wrongFirst.StatusCode);
-        Assert.Equal(HttpStatusCode.OK, setUp.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, setUp.StatusCode);
         Assert.NotEqual(HttpStatusCode.OK, ended.StatusCode);
         Assert.Equal("/Identity/Account/Code", At(password).AbsolutePath);
         Assert.Contains(Authenticator, WebUtility.HtmlDecode(asking), StringComparison.Ordinal);
@@ -166,7 +166,7 @@ public sealed partial class IdentityHostTests
         Assert.Contains("That code isn't right.", await TextAsync(wrong), StringComparison.Ordinal);
         Assert.True((await RedeemAsync(http, authorization, coded)).TryGetProperty("access_token", out _));
         Assert.Equal("pwd+otp", LastAsked(id, "web").Method);
-        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.NotFound, HttpStatusCode.BadRequest), (signedIn.StatusCode, shownAgain.StatusCode, setUpAgain.StatusCode));
+        Assert.Equal((HttpStatusCode.OK, null, HttpStatusCode.BadRequest), (signedIn.StatusCode, shownAgain.Key, setUpAgain.StatusCode));
     }
 
     [Fact]
@@ -217,7 +217,7 @@ public sealed partial class IdentityHostTests
         {
             ByAuthenticator(m).ExternalLogins();
             Decided(m);
-        }, services: TestProviderAdded, map: Enrolling);
+        }, services: s => { TestProviderAdded(s); Enrollments(s); }, map: Enrolling);
         var key = Guid.NewGuid().ToString("N");
         using var http = ExternalClient(app, key, "Ada");
 
@@ -241,23 +241,46 @@ public sealed partial class IdentityHostTests
         }
         // The password moved the stamp: signed in by the provider again, then the authenticator set up on the app's page.
         using var again = await ExternalAsync(http);
-        var shown = await http.GetStringAsync("test/authenticator", Ct);
-        using var setUp = await http.PostAsync($"test/authenticator?code={Totp(shown)}", null, Ct);
+        var shown = await ShownAsync(http);
+        using var setUp = await ConfirmAsync(http, shown.Token, Totp(shown.Key!));
 
         using var browser = Client(app);
         var authorization = Authorization.New();
         using var first = await browser.GetAsync(authorization.Url, Ct);
         var back = HttpUtility.ParseQueryString(At(first).Query)["ReturnUrl"]!;
         using var password = await PasswordAtAsync(browser, id, "Correct-horse-5", back);
-        using var right = await EnterAsync(browser, Totp(shown));
+        using var right = await EnterAsync(browser, Totp(shown.Key!));
         using var coded = await browser.GetAsync(right.Headers.Location!.ToString().TrimStart('/'), Ct);
 
         Assert.Equal(HttpStatusCode.NotFound, register.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, registering.StatusCode);
-        Assert.Equal(HttpStatusCode.OK, setUp.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, setUp.StatusCode);
         Assert.Equal("/Identity/Account/Code", At(password).AbsolutePath);
         Assert.True((await RedeemAsync(browser, authorization, coded)).TryGetProperty("access_token", out _));
         Assert.Equal("pwd+otp", LastAsked(id, "web").Method);
+    }
+
+    [Fact]
+    public async Task Where_Identitys_user_id_claim_is_sub_the_session_carries_one_sub_and_the_page_still_finds_its_account()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => Codes(ByAuthenticator(m)), identity: o => o.Identity = i => i.ClaimsIdentity.UserIdClaimType = "sub",
+            services: Enrollments, map: a =>
+            {
+                Enrolling(a);
+                a.MapGet("/test/subjects", (HttpContext http) => http.User.FindAll("sub").Count())
+                    .RequireAuthorization(new AuthorizeAttribute { AuthenticationSchemes = LeveeIdentitySession.Scheme });
+            });
+        using var http = Client(app);
+        var address = Address();
+        using var registered = await PostAsync(http, "Identity/Account/Register", "Password", ("Name", address), ("Password", "Correct-horse-5"), ("ReturnUrl", "/"));
+        using var confirmed = await VerifyAsync(http, address);
+
+        var shown = await ShownAsync(http);
+        var subjects = await http.GetStringAsync("test/subjects", Ct);
+
+        Assert.NotNull(shown.Key);
+        Assert.Equal("1", subjects);
     }
 
     [Fact]
@@ -273,15 +296,15 @@ public sealed partial class IdentityHostTests
         using (var confirming = app.Services.CreateScope())
         {
             var others = confirming.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
-            Assert.True(await new Enrollment(others, confirming.ServiceProvider.GetRequiredService<IUserStore<IdentityUser>>())
+            Assert.True(await new AuthenticatorEnrollment(others, confirming.ServiceProvider.GetRequiredService<IUserStore<IdentityUser>>())
                 .ConfirmAsync((await others.FindByIdAsync(id))!, Totp(key)));
         }
 
-        Assert.Null(await new Enrollment(users, showing.ServiceProvider.GetRequiredService<IUserStore<IdentityUser>>()).ShowAsync(stale));
+        Assert.Null(await new AuthenticatorEnrollment(users, showing.ServiceProvider.GetRequiredService<IUserStore<IdentityUser>>()).ShowAsync(stale));
     }
 
     [Fact]
-    public async Task Wrong_authenticator_codes_lock_the_account_out_and_a_right_one_then_signs_no_one_in()
+    public async Task Wrong_authenticator_codes_lock_the_account_out_the_one_that_locks_it_saying_so()
     {
         var db = await DatabaseAsync();
         await using var app = await HostAsync(db, m => ByAuthenticator(m).Passkeys(), identity: o => o.Identity = i => i.Lockout.MaxFailedAccessAttempts = 2);
@@ -292,10 +315,12 @@ public sealed partial class IdentityHostTests
         using var once = await EnterAsync(http, "not-a-code");
         using var twice = await EnterAsync(http, "not-a-code");
         using var right = await EnterAsync(http, Totp(key));
+        using var again = await PasswordAtAsync(http, "lou", "Correct-horse-5");
 
         Assert.Contains("That code isn't right.", await TextAsync(once), StringComparison.Ordinal);
-        Assert.Equal(HttpStatusCode.OK, right.StatusCode);
-        Assert.Contains("this account is locked for a while", await TextAsync(right), StringComparison.Ordinal);
+        Assert.Equal("/Identity/Account/Lockout", At(twice).AbsolutePath);
+        Assert.False(WritesIdentitysCookie(right));
+        Assert.Equal("/Identity/Account/Lockout", At(again).AbsolutePath);
         Assert.True((await FindAsync(app, id))!.LockoutEnd > DateTimeOffset.UtcNow);
     }
 

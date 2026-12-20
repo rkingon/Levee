@@ -107,6 +107,52 @@ public sealed class ConfigurationTests
             error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
+    private const string FeatureManagement = """
+        namespace Microsoft.FeatureManagement
+        {
+            public sealed class FeatureFilterEvaluationContext { public IConfiguration Parameters { get; set; } = null!; }
+            public interface IFeatureFilterMetadata { }
+            public interface IFeatureFilter : IFeatureFilterMetadata { System.Threading.Tasks.Task<bool> EvaluateAsync(FeatureFilterEvaluationContext context); }
+            public interface IContextualFeatureFilter<TContext> : IFeatureFilterMetadata
+            {
+                System.Threading.Tasks.Task<bool> EvaluateAsync(FeatureFilterEvaluationContext featureFilterContext, TContext appContext);
+            }
+            public interface IFilterParametersBinder { object BindParameters(IConfiguration parameters); }
+        }
+        """;
+
+    [Fact]
+    public async Task A_feature_filters_own_parameters_are_its_definition_and_the_apps_settings_still_its_record()
+    {
+        var output = await Compile("Infrastructure", FeatureManagement + """
+            namespace App
+            {
+                using System.Linq;
+                using System.Threading.Tasks;
+                using Microsoft.FeatureManagement;
+                public sealed class TenantFilter(IConfiguration configuration) : IContextualFeatureFilter<string>, IFilterParametersBinder
+                {
+                    public Task<bool> EvaluateAsync(FeatureFilterEvaluationContext context, string tenant) =>
+                        Task.FromResult(context.Parameters.GetSection("Tenants").Get<string[]>()?.Contains(tenant) == true && configuration["Rollout:Open"] == "yes");
+
+                    public object BindParameters(IConfiguration settings) => settings.Get<string[]>() ?? [];
+
+                    // Not the filter's evaluation: the context it's handed is anyone's.
+                    public bool Other(FeatureFilterEvaluationContext context) => context.Parameters["On"] == "true";
+                }
+                public sealed class OnFilter : IFeatureFilter
+                {
+                    public Task<bool> EvaluateAsync(FeatureFilterEvaluationContext c) => Task.FromResult(c.Parameters["On"] == "true");
+                }
+            }
+            """);
+
+        var refused = output.Errors.Where(e => e.Id == "LEVEE039").Select(e => e.GetMessage(CultureInfo.InvariantCulture)).Order(StringComparer.Ordinal).ToList();
+        Assert.Collection(refused,
+            m => Assert.Matches(@"TenantFilter\.EvaluateAsync\(.*\) reads configuration\[""Rollout:Open""\] by name", m),
+            m => Assert.Matches(@"TenantFilter\.Other\(.*\) reads context\.Parameters\[""On""\] by name", m));
+    }
+
     private const string Routes = """
         namespace Microsoft.AspNetCore.Routing
         {
