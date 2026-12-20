@@ -1305,8 +1305,9 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
         }
         var oidc = provider.Get(OpenIdConnectDefaults.AuthenticationScheme);
         var paths = LeveeWebPaths.Of(_http.RequestServices);
+        // Only the methods Levee maps at the sign-out path: an app's own endpoint on another method there is guarded as any.
         if (request.Path == oidc.CallbackPath || request.Path == oidc.SignedOutCallbackPath || request.Path == oidc.RemoteSignOutPath
-            || request.Path == paths.SignOut)
+            || request.Path == paths.SignOut && (HttpMethods.IsGet(request.Method) || HttpMethods.IsPost(request.Method)))
         {
             return false;
         }

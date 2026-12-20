@@ -413,6 +413,24 @@ public sealed partial class SignInTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task An_apps_own_endpoint_at_the_sign_out_path_on_a_method_levee_doesnt_map_there_never_runs_as_no_one()
+    {
+        _provider = _ => Task.FromResult(Refused());
+        await WebAsync(recheck: TimeSpan.Zero, map: web => web.MapPut("/sign-out", () =>
+        {
+            Interlocked.Increment(ref _ran);
+            return Results.Ok();
+        }));
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+
+        using var ended = await WhileTimePassesAsync(SendAsync("/anyone", cookie, htmx: true));
+        using var put = await SendAsync("/sign-out", cookie, method: HttpMethod.Put);
+
+        Assert.Equal((HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized), (ended.StatusCode, put.StatusCode));
+        Assert.Equal(0, _ran);
+    }
+
+    [Fact]
     public async Task A_refresh_answered_after_the_session_ended_ends_it()
     {
         _provider = _ =>

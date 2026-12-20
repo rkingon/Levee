@@ -10,7 +10,8 @@ bump: minor
   included; a 401 or 403 with no body (the Host's authentication refusing an expired key before any operation reads it)
   is `unauthenticated` or `access.not_granted`, the caller's to fix, never something to try again; anything else (a
   proxy's page, a body that breaks off, one past 1 MiB, the most taken to parse) is `platform.unreachable`; each keeps
-  `Retry-After` ([MCP options](docs/clients.md#options)).
+  `Retry-After` ([MCP options](docs/clients.md#options)). A read broken off as the caller's token is cancelled throws
+  that cancellation.
 
 ## Levee.Client
 - **A 401 or 403 with no body is `unauthenticated` or `access.not_granted`,** where it was `platform.unreachable`, and a

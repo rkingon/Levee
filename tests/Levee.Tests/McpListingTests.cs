@@ -80,6 +80,13 @@ internal sealed record PresentedCredential(bool Refused) : IRequestCredential
         Task.FromResult(Refused ? EvidenceSelection.Refused("The credential presented isn't one the platform accepts.") : null);
 }
 
+/// <summary>The app's own authentication, its user signed in.</summary>
+internal sealed class AppsCredential : IRequestCredential
+{
+    public Task<EvidenceSelection?> SelectAsync(IServiceProvider services, bool carriesUser) =>
+        Task.FromResult<EvidenceSelection?>(EvidenceSelection.App(new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity([new("sub", "someone")], "app"))));
+}
+
 /// <summary>tools/list over a real MCP session: what the caller's grants list, and nothing a listing could leak to another.</summary>
 public sealed class McpListingTests
 {
@@ -95,16 +102,6 @@ public sealed class McpListingTests
         var listed = answers[0].GetProperty("result");
         Assert.Equal(["probe_echo"], Names(listed).Where(Ours.Contains));
         Assert.Equal("private", listed.GetProperty("cacheScope").GetString());
-    }
-
-    [Fact]
-    public async Task An_app_whose_policy_doesnt_list_lists_every_tool_as_before_asking_no_one()
-    {
-        var answers = await Exchange(new GrantingAccess(), _ => throw new InvalidOperationException("Nobody is asked who lists."), List());
-
-        var listed = answers[0].GetProperty("result");
-        Assert.Equal(Ours.Order(), Names(listed).Where(Ours.Contains).Order());
-        Assert.False(listed.TryGetProperty("cacheScope", out _));
     }
 
     [Fact]
@@ -204,6 +201,39 @@ public sealed class McpListingTests
         var (answers, _) = await Session(provider, "client", List());
 
         Assert.Equal(["probe_echo"], Names(answers[0].GetProperty("result")).Where(Ours.Contains));
+    }
+
+    /// <summary>
+    /// Where the app's policy lists no one by caller, a caller's credential's access words still narrow its listing, as GET /ops'
+    /// do, over stdio as over HTTP; a caller of no limited credential, or no one who presented nothing, is listed every tool as
+    /// before, and a credential or a signed-in user that maps to no one none.
+    /// </summary>
+    [Fact]
+    public async Task A_credentials_access_words_narrow_its_listing_whatever_the_policy_lists()
+    {
+        var limited = await Exchange(new GrantingAccess(), _ => ValueTask.FromResult<Principal?>(new BackOffice("ops", new HashSet<string> { "platform" })), List());
+        var whole = await Exchange(new GrantingAccess(), _ => ValueTask.FromResult<Principal?>(new Granted("agent", "probe.echo")), List());
+        var anonymous = await Exchange(new GrantingAccess(), _ => ValueTask.FromResult<Principal?>(null), List());
+        await using var unmapped = Provider(new GrantingAccess(), _ => ValueTask.FromResult<Principal?>(null),
+            more: services => services.AddScoped<IRequestCredential>(_ => new AppsCredential()));
+        var (noOne, _) = await Session(unmapped, "client", List());
+        await using var signedIn = Provider(new GrantingAccess(), _ => ValueTask.FromResult<Principal?>(null),
+            options => options.Filters.Message.IncomingFilters.Add(next => async (context, ct) =>
+            {
+                // Signed in by an identity that isn't the first.
+                context.User = new System.Security.Claims.ClaimsPrincipal([new System.Security.Claims.ClaimsIdentity(),
+                    new System.Security.Claims.ClaimsIdentity([new("sub", "someone")], "test")]);
+                await next(context, ct);
+            }));
+        var (userOfNoOne, _) = await Session(signedIn, "client", List());
+
+        var narrowed = limited[0].GetProperty("result");
+        Assert.Equal(["platform_reset"], Names(narrowed).Where(Ours.Contains));
+        Assert.Equal("private", narrowed.GetProperty("cacheScope").GetString());
+        Assert.Equal(Ours.Order(), Names(whole[0].GetProperty("result")).Where(Ours.Contains).Order());
+        Assert.Equal(Ours.Order(), Names(anonymous[0].GetProperty("result")).Where(Ours.Contains).Order());
+        Assert.DoesNotContain(Names(noOne[0].GetProperty("result")), Ours.Contains);
+        Assert.DoesNotContain(Names(userOfNoOne[0].GetProperty("result")), Ours.Contains);
     }
 
     [Fact]

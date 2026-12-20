@@ -216,8 +216,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                 // A registration whose address an account already confirmed: that account is who proved it; the registration goes.
                 await registrations.DiscardAsync(registering, ct);
             }
-            await users.ResetAccessFailedCountAsync(holder);
-            return Done(await accounts.SignInAsync(HttpContext, holder, "otp", ct, existing: true), flow);
+            return Done(await accounts.SignInAsync(HttpContext, holder, "otp", ct, existing: true, spentAt: flow.Channel), flow);
         }
         // A registration's account goes on only while it's still a registration: removed since, or anyone else by now, it's no one's to confirm.
         var registered = registering is not null && await registrations.PendingAsync(registering, ct) ? await users.FindByIdAsync(registering) : null;
@@ -233,7 +232,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                 {
                     await registrations.EndAsync(made.Id, ct);
                 }
-                return Done(await accounts.SignInAsync(HttpContext, made, "otp", ct), flow);
+                return Done(await accounts.SignInAsync(HttpContext, made, "otp", ct, spentAt: flow.Channel), flow);
             case { Outcome: ClaimOutcome.Held, User: { } held } when !Accounts.HeldAs(held, flow.Channel, flow.Address):
                 return await NotHereAsync(registering, ct);
             case { Outcome: ClaimOutcome.Held, User: { } held }:
@@ -242,7 +241,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                 {
                     await registrations.DiscardAsync(registering, ct);
                 }
-                return Done(await accounts.SignInAsync(HttpContext, held, "otp", ct, existing: true), flow);
+                return Done(await accounts.SignInAsync(HttpContext, held, "otp", ct, existing: true, spentAt: flow.Channel), flow);
             default:
                 return Done(SignedIn.NotAllowed, flow);
         }

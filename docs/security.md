@@ -448,8 +448,11 @@ key's lifetime.
 A listing (MCP's `tools/list`, `GET /ops`) shows each caller what the policy's `ListsAsync` lists to them. A listing has no
 input and no scope to judge, so it's asked by the principal and the operation alone, and answers true when some scope
 would grant the operation to them, by the same access words `AuthorizeAsync` grants. Then the app's admissions leave
-out what they'd refuse the caller whatever the input ([below](#through-the-apps-admissions)). Where neither answers,
-every operation is listed, as before, and `Levee.Mcp` asks no one who's listing.
+out what they'd refuse the caller whatever the input ([below](#through-the-apps-admissions)). A credential's access words
+narrow a listing as they narrow a call, whatever the policy answers. `Levee.Mcp`'s in-process `tools/list` is the same
+listing, of the caller its `Principal` maps for that request: one that presented nothing and maps no one is listed every
+tool where neither the policy nor an admission answers listing and no operation is listed to staff alone, and a credential
+or a signed-in user that maps no one is listed none.
 
 <!-- snippet: access-policy-lists -->
 ```csharp
@@ -471,17 +474,18 @@ in the scope the call names answers their refusal, and one hidden and called any
 listed (run, if they allow it), never answered as an unknown operation. The catalog is published beside the Host and the tool names follow a fixed rule, so answering a hidden
 one as unknown would protect nothing, and would make the listing a second policy to keep in step with the first.
 
-- **Each caller's own.** Where the policy or an admission answers `ListsAsync`, `tools/list` asks the `Principal` delegate on each
-  request, with no tool's parameters, keeps nothing per session, and answers `cacheScope: private`, so a shared gateway
+- **Each caller's own.** An in-process `tools/list` asks the `Principal` delegate on each request, with no tool's
+  parameters, keeps nothing per session, and answers `cacheScope: private`, so a shared gateway
   doesn't answer it to another caller. `GET /ops` always answers `Cache-Control: private`, keeping any stricter
   directive the host set (`no-store`). The server's tools stay the same for every session, so one caller's listing
   never sends another a `list_changed`.
 - **As of the listing.** A grant revoked mid-session shows until the client lists again, and a call is refused; a grant
   added shows at the next listing.
-- **No caller, no tools.** Where the policy or an admission answers `ListsAsync`, a `Principal` that answers null is shown none of the
-  catalog's tools (every call would answer `unauthenticated`); `GET /ops` answers 401, as before.
-- **A failure fails the listing.** Where the policy or an admission answers `ListsAsync`, a lookup, a policy or an
-  admission that throws answers an error (`caller.unconfirmed`, `internal`), never every operation.
+- **No caller, no tools.** A `Principal` that answers null is shown none of the catalog's tools (every call would answer
+  `unauthenticated`), save a request that presented nothing where neither the policy nor an admission answers `ListsAsync`
+  and no operation is listed to staff alone, listed every tool as before; `GET /ops` answers 401, as before.
+- **A failure fails the listing.** A lookup, a policy or an admission that throws answers an error (`caller.unconfirmed`,
+  `internal`), never every operation.
 - **Beside the client, by the platform.** An MCP server with no dispatcher (`Send`) asks the platform's `GET /ops` as its
   caller (`List`) and shows what that lists, of what `Include` leaves (a caller it refuses, its 401, is refused the
   listing), less a module of Levee's own's operations, the

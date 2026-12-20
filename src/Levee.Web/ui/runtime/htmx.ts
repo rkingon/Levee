@@ -208,13 +208,37 @@ function readRun(source: EventSource, message: MessageEvent<string>): void {
   }
 }
 
+/**
+ * Whether two paths reach the same page as the server matches them: unescaped as its path is, every escape but `%2F`; then
+ * ordinal, ignoring case, each character cased alone, by its upper case where that's one character, else its lower (`ᾈ` is
+ * `ᾀ`'s); `ı` and `ſ` kept, as .NET's ordinal casing keeps them.
+ */
+function samePath(a: string, b: string): boolean {
+  const folded = (path: string) => {
+    let unescaped = path;
+    try {
+      unescaped = path.split(/%2F/i).map(decodeURIComponent).join('%2F');
+    } catch {
+      // Malformed escapes: compared as they're written.
+    }
+    return Array.from(unescaped, (c) => {
+      if (c === '\u0131' || c === '\u017f') return c;
+      const upper = c.toUpperCase();
+      if (upper.length === c.length) return upper;
+      const lower = c.toLowerCase();
+      return lower.length === c.length ? lower : c;
+    }).join('');
+  };
+  return folded(a) === folded(b);
+}
+
 /** The session ended: to the web's sign-in, which comes back to this page once signed in again. */
 function signInAgain(source: EventSource, path: string): void {
   const to = new URL(path, document.baseURI);
   if (to.origin !== location.origin) return;
   source.close();
   // On the sign-in page already (the app's own, at the address Levee sent it to): going there again would lose where it goes back to.
-  if (to.pathname === location.pathname) return;
+  if (samePath(to.pathname, location.pathname)) return;
   // A path that reads as another host's (`//host/…`) goes back nowhere: the sign-in falls back to the web's root.
   if (!location.pathname.startsWith('//')) to.searchParams.set('returnUrl', location.pathname + location.search);
   location.assign(to.href);
