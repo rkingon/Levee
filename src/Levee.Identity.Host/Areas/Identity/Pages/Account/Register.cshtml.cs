@@ -41,7 +41,7 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
 
     public async Task<IActionResult> OnPostPasswordAsync()
     {
-        if (!methods.PasswordsDeclared)
+        if (!methods.PasswordsRegister)
         {
             return NotFound();
         }
@@ -77,9 +77,9 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         }
         if (channel is { } send)
         {
-            var issued = await codes.IssueAsync(send, address!, CodePurpose.SignIn, IdentityEndpoints.Visitor(HttpContext),
-                methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct);
-            var challenge = issued?.Challenge ?? Guid.NewGuid();
+            var issued = (await codes.IssueAsync(send, address!, CodePurpose.SignIn, IdentityEndpoints.Visitor(HttpContext),
+                methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct)).Code;
+            var challenge = issued?.Challenge ?? SignInCodeStore.Unissued();
             new CodeFlow(send, address!, CodePurpose.SignIn, challenge, ReturnUrl, user.Id).Keep(HttpContext);
             if (issued is not null)
             {
@@ -165,7 +165,7 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         methods.PasskeysDeclared && !methods.Codes
             ? AppPages.Passkey(HttpContext, Url.Page("Register", "Passkey"), "create", Url.Page("Register", "PasskeyOptions"), ("ReturnUrl", ReturnUrl))
             : null,
-        methods.PasswordsDeclared ? AppPages.Form(HttpContext, Url.Page("Register", "Password"), ("ReturnUrl", ReturnUrl)) : null,
+        methods.PasswordsRegister ? AppPages.Form(HttpContext, Url.Page("Register", "Password"), ("ReturnUrl", ReturnUrl)) : null,
         methods.Email is not null ? AccountName.Email : methods.Sms is not null ? AccountName.Phone : AccountName.Username,
         Url.Page("Login", new { returnUrl = ReturnUrl })!);
 
