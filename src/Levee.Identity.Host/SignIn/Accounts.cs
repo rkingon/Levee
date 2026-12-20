@@ -624,7 +624,7 @@ internal sealed class FailedGuess
     /// </summary>
     public static FailedGuess Proved(string holder, string? stamp, LockoutOptions lockout) => new(holder, "\"SecurityStamp\" is not distinct from $6", stamp, lockout);
 
-    /// <summary>Counts the guess: whether the account is locked out by it.</summary>
+    /// <summary>Counts the guess: true when the account is locked out now, by this guess (nothing is counted for one already locked).</summary>
     public async Task<bool> CountAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, DateTimeOffset now, CancellationToken ct)
     {
         await using var command = new NpgsqlCommand($"""

@@ -217,16 +217,20 @@ internal sealed partial class SignInCodeStore(
     /// Whether <paramref name="code"/> is the address's latest for the purpose, unexpired, unused and within its tries: true
     /// spends it, and only as <paramref name="proved"/> says (<see cref="RedeemAsync(NpgsqlConnection, NpgsqlTransaction, Guid, CodeChannel, string, CodePurpose, string, CancellationToken, ValueTuple{string, string}?)"/>).
     /// Every try is counted before it's compared, so tries sent at once can't outnumber the limit, and a wrong one against
-    /// <paramref name="guess"/> with it. Once begun, a try isn't the browser's to stop: one it gave up on is judged and counted all
-    /// the same.
+    /// <paramref name="guess"/> with it. A try judged wrong isn't the browser's to stop: one it gave up on is counted all the same.
     /// </summary>
     public async Task<Redeemed> RedeemAsync(Guid challenge, CodeChannel channel, string address, CodePurpose purpose, string code, CancellationToken ct,
         FailedGuess? guess = null, (string Account, string Stamp)? proved = null)
     {
         await using var connection = await identity.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
-        var redeemed = await RedeemAsync(connection, transaction, challenge, channel, address, purpose, code, CancellationToken.None, proved);
-        if (redeemed == Redeemed.Wrong && guess is not null)
+        var redeemed = await RedeemAsync(connection, transaction, challenge, channel, address, purpose, code, ct, proved);
+        if (redeemed != Redeemed.Wrong)
+        {
+            await transaction.CommitAsync(ct);
+            return redeemed;
+        }
+        if (guess is not null)
         {
             await guess.CountAsync(connection, transaction, time.GetUtcNow(), CancellationToken.None);
         }
@@ -317,6 +321,7 @@ internal sealed partial class SignInCodeStore(
     /// Spends the code <paramref name="id"/> whose try was counted, only if it's still the live one (not expired, not superseded by
     /// a newer code, since it was tried) and, with <paramref name="proved"/>, while that account still holds that stamp and isn't
     /// locked out, all in one statement: of two right tries at once, or a try the account changed under, one completes at most.
+    /// The account's row is read locked, so a change to it in flight is waited for and read as it committed.
     /// </summary>
     private async Task<Redeemed> SpendAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, Guid id, string address, string purpose,
         (string Account, string Stamp)? proved, CancellationToken ct)
@@ -326,7 +331,7 @@ internal sealed partial class SignInCodeStore(
             where c.id = $5 and c.address = $1 and c.purpose = $2 and {Live.Replace("c.attempts < $4", "c.attempts <= $4", StringComparison.Ordinal)}
             {(proved is null ? "" : """
               and exists (select 1 from identity."AspNetUsers" u where u."Id" = $7 and u."SecurityStamp" = $6
-                and not (u."LockoutEnabled" and u."LockoutEnd" is not null and u."LockoutEnd" >= $3))
+                and not (u."LockoutEnabled" and u."LockoutEnd" is not null and u."LockoutEnd" >= $3) for share)
             """)}
             """, connection, transaction);
         spend.Parameters.Add(new() { Value = address });

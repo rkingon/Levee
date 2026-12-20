@@ -271,7 +271,7 @@ and a tenant's providers and what their first sign-in makes ([below](#a-first-si
 - **Identity's users:** `IdentityUser`, the same in every app (users are global; what the app keeps about a person is its
   own table, keyed by their subject), with only the methods the app declares (below). Lockout on, and every wrong password
   or code counts towards it, in one statement whether or not the browser waits for the answer, so tries at once all count;
-  the count ends only with a sign-in every factor proved, never at a right password a code still follows; passkeys' storage
+  the count ends once every factor a sign-in asks is proved, never at a right password a code still follows; passkeys' storage
   (Identity's schema version 3); external logins, each a scheme the app adds to its authentication in `host.Identity(o => ..., auth => auth.AddGoogle(...))`. An address (an email, a phone number) is kept only once a
   code confirmed it, and one account holds a confirmed address. No Identity roles: membership's roles are the roles.
 - **OpenIddict's server:** the authorization code flow with PKCE and refresh tokens for a web or a native app, client

@@ -181,9 +181,9 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         // A wrong code for an account counts towards its lockout, as a wrong password does; a second factor's, at the account as
         // its password proved it, and spent only while it still is.
         var secondFactor = flow.Purpose == CodePurpose.SecondFactor;
-        switch (await codes.RedeemAsync(flow.Challenge, flow.Channel, flow.Address, flow.Purpose, code, ct,
-            holder is null ? null : secondFactor ? accounts.GuessAtProved(holder, flow.Stamp) : accounts.GuessAt(holder, flow.Channel),
-            secondFactor ? (holder!.Id, flow.Stamp!) : null))
+        var guess = holder is null ? null : secondFactor ? accounts.GuessAtProved(holder, flow.Stamp) : accounts.GuessAt(holder, flow.Channel);
+        (string, string)? bound = secondFactor ? (holder!.Id, flow.Stamp!) : null;
+        switch (await codes.RedeemAsync(flow.Challenge, flow.Channel, flow.Address, flow.Purpose, code, ct, guess, bound))
         {
             case Redeemed.Wrong:
                 Error = "That code isn't right.";

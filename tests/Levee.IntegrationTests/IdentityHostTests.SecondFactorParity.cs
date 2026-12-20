@@ -66,9 +66,11 @@ public sealed partial class IdentityHostTests
 
         // Neither signed in nor spent: the code was never the account's as it is now.
         Assert.Equal(HttpStatusCode.OK, afterMove.StatusCode);
+        Assert.False(WritesIdentitysCookie(afterMove));
         Assert.Contains("didn't sign you in", await TextAsync(afterMove), StringComparison.Ordinal);
         Assert.Equal(1L, await CountAsync(db, $"select count(*) from identity.levee_sign_in_codes where id = '{FlowOf(movedAsked)}' and consumed_at is null"));
         Assert.Equal(HttpStatusCode.OK, afterLock.StatusCode);
+        Assert.False(WritesIdentitysCookie(afterLock));
         Assert.Contains("didn't sign you in", await TextAsync(afterLock), StringComparison.Ordinal);
         Assert.Equal(1L, await CountAsync(db, $"select count(*) from identity.levee_sign_in_codes where id = '{FlowOf(lockedAsked)}' and consumed_at is null"));
     }
@@ -155,7 +157,6 @@ public sealed partial class IdentityHostTests
         var (id, address) = await SecondFactoredAsync(app, "ike");
         var (done, doneAddress) = await SecondFactoredAsync(app, "una");
 
-        // Two wrong codes, the password again for a new one, and a third wrong: the account is locked, its right code no way in.
         using var http = Client(app);
         await PasswordAtAsync(http, "ike", "Correct-horse-5");
         await EnterAsync(http, "not-a-code");
@@ -164,7 +165,6 @@ public sealed partial class IdentityHostTests
         var kept = await FailedCountAsync(app, id);
         await EnterAsync(http, "not-a-code");
         using var right = await VerifyAsync(http, address);
-        // A wrong password, then the password and its code: the sign-in completed ends the count.
         using var completing = Client(app);
         await PasswordAtAsync(completing, "una", "Wrong-horse-1");
         await PasswordAtAsync(completing, "una", "Correct-horse-5");
@@ -176,7 +176,7 @@ public sealed partial class IdentityHostTests
         Assert.Contains("didn't sign you in", await TextAsync(right), StringComparison.Ordinal);
         Assert.True((await FindAsync(app, id))!.LockoutEnd > DateTimeOffset.UtcNow);
         Assert.Equal(1, beforeCode);
-        Assert.Equal(HttpStatusCode.Redirect, completed.StatusCode);
+        Assert.Equal(("/", true), (completed.Headers.Location?.ToString(), WritesIdentitysCookie(completed)));
         Assert.Equal(0, await FailedCountAsync(app, done));
     }
 
@@ -208,7 +208,7 @@ public sealed partial class IdentityHostTests
 
         Assert.Equal(HttpStatusCode.OK, wrong.StatusCode);
         Assert.Equal((1, 2), (counted, added));
-        Assert.Equal(HttpStatusCode.Redirect, signed.StatusCode);
+        Assert.Equal(("/", true), (signed.Headers.Location?.ToString(), WritesIdentitysCookie(signed)));
         Assert.Equal(0, await FailedCountAsync(app, id));
     }
 
@@ -231,7 +231,8 @@ public sealed partial class IdentityHostTests
         await OwnerAsync(db, $"update identity.\"AspNetUsers\" set \"LockoutEnd\" = now() + interval '1 hour' where \"Id\" = '{id}'");
         using var right = await PasswordAtAsync(http, "uma", "Correct-horse-5");
 
-        Assert.All([wrong, right], a => Assert.Contains("That username or password isn't right.", TextAsync(a).Result, StringComparison.Ordinal));
+        Assert.Contains("That username or password isn't right.", await TextAsync(wrong), StringComparison.Ordinal);
+        Assert.Contains("That username or password isn't right.", await TextAsync(right), StringComparison.Ordinal);
         Assert.Equal(0, await FailedCountAsync(app, id));
     }
 }
