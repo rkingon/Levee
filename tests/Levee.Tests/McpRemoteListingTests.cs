@@ -234,6 +234,7 @@ public sealed class McpRemoteListingTests
         var refused = await Listed(() => Task.FromResult<Result<JsonElement>>(Error.Unavailable("platform.down", "Try again.")));
         var unauthenticated = await Listed(() => Task.FromResult<Result<JsonElement>>(Error.Unauthenticated("The key has expired.")));
         var forbidden = await Listed(() => Task.FromResult<Result<JsonElement>>(Error.Forbidden("access.tenant", "Not this tenant's.")));
+        var quota = await Listed(() => Task.FromResult<Result<JsonElement>>(Error.Unavailable(LeveeErrors.QuotaExceeded, "Try again later.")));
         var other = await Listed(() => Task.FromResult<Result<JsonElement>>(JsonSerializer.SerializeToElement(new { name = "probe.echo" })));
         var nameless = await Listed(() => Task.FromResult<Result<JsonElement>>(JsonSerializer.SerializeToElement(new object[] { new { name = "probe.echo" }, new { title = "x" } })));
         var unreached = await Listed(() => throw new HttpRequestException("The platform is unreachable."));
@@ -244,7 +245,8 @@ public sealed class McpRemoteListingTests
         // The platform's refusal of the caller is the caller's, as the platform answered it.
         Assert.Contains("\"code\":\"unauthenticated\"", unauthenticated.GetProperty("error").GetProperty("message").GetString(), StringComparison.Ordinal);
         Assert.Contains("\"code\":\"access.tenant\"", forbidden.GetProperty("error").GetProperty("message").GetString(), StringComparison.Ordinal);
-        Assert.Equal((401, 403), (unauthenticated.GetProperty("error").GetProperty("code").GetInt32(), forbidden.GetProperty("error").GetProperty("code").GetInt32()));
+        Assert.Equal((401, 403, 429), (unauthenticated.GetProperty("error").GetProperty("code").GetInt32(), forbidden.GetProperty("error").GetProperty("code").GetInt32(),
+            quota.GetProperty("error").GetProperty("code").GetInt32()));
         Assert.True(other.TryGetProperty("error", out _), other.ToString());
         Assert.True(nameless.TryGetProperty("error", out _), nameless.ToString());
         Assert.True(unreached.TryGetProperty("error", out _), unreached.ToString());

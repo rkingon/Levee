@@ -171,6 +171,7 @@ public sealed partial class IdentityHostTests
         Assert.True((await RedeemAsync(http, authorization, coded)).TryGetProperty("access_token", out _));
         Assert.Equal("pwd+otp", LastAsked(id, "web").Method);
         Assert.Equal((HttpStatusCode.OK, null, HttpStatusCode.BadRequest), (signedIn.StatusCode, shownAgain.Key, setUpAgain.StatusCode));
+        Assert.False(again.Kept || shownAgain.Kept);
     }
 
     [Fact]

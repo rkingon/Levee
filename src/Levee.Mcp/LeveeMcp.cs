@@ -342,9 +342,8 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
     /// </summary>
     private static McpProtocolException Refused(Error error)
     {
-        var status = ProblemView.StatusOf(error.Code, error.Kind);
-        return new(JsonSerializer.Serialize(ProblemView.From(error, Activity.Current?.TraceId.ToHexString() ?? ActivityTraceId.CreateRandom().ToHexString()), LeveeJson.Options),
-            status < 500 ? (McpErrorCode)status : McpErrorCode.InternalError);
+        var problem = ProblemView.From(error, Activity.Current?.TraceId.ToHexString() ?? ActivityTraceId.CreateRandom().ToHexString());
+        return new(JsonSerializer.Serialize(problem, LeveeJson.Options), problem.Status < 500 ? (McpErrorCode)problem.Status : McpErrorCode.InternalError);
     }
 
     private static readonly Action<Microsoft.Extensions.Logging.ILogger, string, Exception?> RenderFailedMessage =
