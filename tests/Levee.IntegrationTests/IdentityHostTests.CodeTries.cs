@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Levee.IntegrationTests;
 
@@ -97,8 +98,36 @@ public sealed partial class IdentityHostTests
         using var sent = await SendCodeAsync(http, address);
         using var refused = await VerifyAsync(http, address);
 
+        Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
+        Assert.Contains("didn't sign you in", await TextAsync(refused), StringComparison.Ordinal);
         Assert.False(WritesIdentitysCookie(refused));
         Assert.Equal(1, await FailedCountAsync(app, id));
+    }
+
+    /// <summary>An app's own account confirmation, derived from Identity's, taking a confirmed phone: judged as the app says.</summary>
+    private sealed class PhoneConfirms : Microsoft.AspNetCore.Identity.DefaultUserConfirmation<Microsoft.AspNetCore.Identity.IdentityUser>
+    {
+        public override async Task<bool> IsConfirmedAsync(Microsoft.AspNetCore.Identity.UserManager<Microsoft.AspNetCore.Identity.IdentityUser> manager,
+            Microsoft.AspNetCore.Identity.IdentityUser user) => await manager.IsPhoneNumberConfirmedAsync(user);
+    }
+
+    [Fact]
+    public async Task A_right_text_code_signs_in_an_account_an_apps_own_confirmation_takes_without_a_confirmed_email()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, Seeded, identity: o => o.Identity = i => i.SignIn.RequireConfirmedAccount = true,
+            services: s => s.AddScoped<Microsoft.AspNetCore.Identity.IUserConfirmation<Microsoft.AspNetCore.Identity.IdentityUser>, PhoneConfirms>());
+        var phone = Levee.Identity.Addresses.Classify(Phone())!.Value.Address;
+        var id = await PersonAsync(db, Address());
+        await OwnerAsync(db, $"update identity.\"AspNetUsers\" set \"EmailConfirmed\" = false, \"PhoneNumber\" = '{phone}', \"PhoneNumberConfirmed\" = true where \"Id\" = '{id}'");
+        await FailedOnceAsync(db, id);
+        using var http = Client(app);
+
+        using var sent = await PostAsync(http, "Identity/Account/Code", "Send", ("Via", "sms"), ("Address", phone), ("ReturnUrl", "/"));
+        using var verified = await VerifyAsync(http, phone);
+
+        Assert.True(WritesIdentitysCookie(verified));
+        Assert.Equal(0, await FailedCountAsync(app, id));
     }
 
     [Fact]

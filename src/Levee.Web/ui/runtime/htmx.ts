@@ -209,20 +209,24 @@ function readRun(source: EventSource, message: MessageEvent<string>): void {
 }
 
 /**
- * Whether two paths reach the same page as the server matches them (ordinal, ignoring case): unescaped, each character
- * upper-cased alone, kept where its upper case is longer (`ß`) and where .NET's ordinal casing keeps it (`ı`, `ſ`).
+ * Whether two paths reach the same page as the server matches them: unescaped as its path is, every escape but `%2F`; then
+ * ordinal, ignoring case, each character cased alone, by its upper case where that's one character, else its lower (`ᾈ` is
+ * `ᾀ`'s); `ı` and `ſ` kept, as .NET's ordinal casing keeps them.
  */
 function samePath(a: string, b: string): boolean {
   const folded = (path: string) => {
     let unescaped = path;
     try {
-      unescaped = decodeURI(path);
+      unescaped = path.split(/%2F/i).map(decodeURIComponent).join('%2F');
     } catch {
       // Malformed escapes: compared as they're written.
     }
     return Array.from(unescaped, (c) => {
+      if (c === '\u0131' || c === '\u017f') return c;
       const upper = c.toUpperCase();
-      return upper.length === c.length && c !== '\u0131' && c !== '\u017f' ? upper : c;
+      if (upper.length === c.length) return upper;
+      const lower = c.toLowerCase();
+      return lower.length === c.length ? lower : c;
     }).join('');
   };
   return folded(a) === folded(b);

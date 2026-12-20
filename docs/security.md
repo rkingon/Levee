@@ -474,8 +474,8 @@ in the scope the call names answers their refusal, and one hidden and called any
 listed (run, if they allow it), never answered as an unknown operation. The catalog is published beside the Host and the tool names follow a fixed rule, so answering a hidden
 one as unknown would protect nothing, and would make the listing a second policy to keep in step with the first.
 
-- **Each caller's own.** Where the policy or an admission answers `ListsAsync`, `tools/list` asks the `Principal` delegate on each
-  request, with no tool's parameters, keeps nothing per session, and answers `cacheScope: private`, so a shared gateway
+- **Each caller's own.** An in-process `tools/list` asks the `Principal` delegate on each request, with no tool's
+  parameters, keeps nothing per session, and answers `cacheScope: private`, so a shared gateway
   doesn't answer it to another caller. `GET /ops` always answers `Cache-Control: private`, keeping any stricter
   directive the host set (`no-store`). The server's tools stay the same for every session, so one caller's listing
   never sends another a `list_changed`.

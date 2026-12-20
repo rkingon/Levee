@@ -279,14 +279,15 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         {
             return true;
         }
-        // No sign-in is made of an account with no stamp: Identity refuses to write one into its cookie or token.
-        if (user.SecurityStamp is not { } stamp)
+        // No sign-in is made of an account with no stamp or user name: Identity refuses to write either into its cookie or token.
+        if (user.SecurityStamp is not { } stamp || user.UserName is null)
         {
             return false;
         }
         var (now, moved, required) = (time.GetUtcNow(), Guid.NewGuid().ToString(), users.Options.SignIn);
-        // Identity's own confirmation of an account is its email's; an app's own stays judged by CanSignInAsync as read.
-        var email = required.RequireConfirmedEmail || required.RequireConfirmedAccount && confirmation is DefaultUserConfirmation<IdentityUser>;
+        // Identity's own confirmation of an account is its email's; an app's own, one derived from Identity's included, stays
+        // judged by CanSignInAsync as read.
+        var email = required.RequireConfirmedEmail || required.RequireConfirmedAccount && confirmation.GetType() == typeof(DefaultUserConfirmation<IdentityUser>);
         var holding = db.Users.Where(u => u.Id == user.Id && u.SecurityStamp == stamp && !(u.LockoutEnabled && u.LockoutEnd != null && u.LockoutEnd >= now)
             && (!email || u.EmailConfirmed) && (!required.RequireConfirmedPhoneNumber || u.PhoneNumberConfirmed));
         holding = channel == CodeChannel.Email

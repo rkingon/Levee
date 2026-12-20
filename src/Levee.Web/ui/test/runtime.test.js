@@ -786,6 +786,11 @@ describe("a live page's stream", () => {
       const sigma = opened();
       sigma.dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/%CE%A3' }));
       assert.deepEqual([went.length, sigma.closed], [2, true]);
+      // An escape the server's path unescapes, and a character whose upper case is two.
+      history.replaceState(null, '', '/app/sign%40in/%E1%BE%80');
+      const unescaped = opened();
+      unescaped.dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/sign@in/%E1%BE%88' }));
+      assert.deepEqual([went.length, unescaped.closed], [2, true]);
 
       // A page whose path reads as another host's: signed in again with no way back to it.
       history.replaceState(null, '', `${location.origin}//elsewhere.test/orders?tab=2`);
@@ -793,10 +798,12 @@ describe("a live page's stream", () => {
       opened().dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/log-in' }));
       assert.equal(went[2], new URL('/app/log-in', document.baseURI).href);
 
-      // A dotless i is no i to the server's match: another page, which goes to sign in.
+      // A dotless i is no i to the server's match, nor an escaped slash a slash: other pages, which go to sign in.
       history.replaceState(null, '', '/app/log-%C4%B1n');
       opened().dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/log-in' }));
-      assert.equal(went.length, 4);
+      history.replaceState(null, '', '/app/log%2Fin');
+      opened().dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/log/in' }));
+      assert.equal(went.length, 5);
     } finally {
       globalThis.fetch = fetch;
       location.assign = assign;

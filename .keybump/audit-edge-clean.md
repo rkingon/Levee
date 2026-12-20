@@ -1,9 +1,9 @@
 ---
-bump: patch
+bump: major
 ---
 
 ## Upgrading
-- **An in-process MCP server's `tools/list` asks `Principal` who's listing, every time:** where neither the access policy
+- **An in-process MCP server's `tools/list` asks `Principal` who's listing whenever it lists a tool of Levee's:** where neither the access policy
   nor an admission answers listing and no operation is listed to staff alone, it used to list every tool asking no one. A `Principal` that throws for a
   `tools/list` request (no tool's parameters) now fails the listing with `caller.unconfirmed`, as a call does; one that
   maps a presented credential or a signed-in user to no one lists none. There, a request that presented nothing and maps
