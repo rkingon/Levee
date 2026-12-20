@@ -67,6 +67,9 @@ upgraded database; the order to roll it is [From 0.19 to 0.20](docs/deploying.md
 - **`CodesPerClientPerHour` counts a client address's requests:** each request for a code counts, whatever came of it,
   where it counted the codes sent, so a visitor asking for addresses past their own hour's codes reaches it sooner. A 0.19
   Host's requests aren't among them during the rollout.
+- **An MCP client that reads a refused `tools/list` by its JSON-RPC code:** a caller's refusal is now coded as its HTTP
+  status (`401` unauthenticated, `403` access not granted, `429` too many), no longer `-32603`; a server's failure
+  (`caller.unconfirmed`) stays `-32603`. The message is Levee's problem body, as before.
 - **A right password no longer ends the count of wrong tries before its code:** where a code follows the password
   (`Passwords(secondFactor: true)`), the wrong passwords and codes before it count towards lockout until the code is
   proved. Until every replica runs 0.20, what a step answered by a 0.19 replica checks is 0.19's: its password step ends
@@ -214,6 +217,9 @@ upgraded database; the order to roll it is [From 0.19 to 0.20](docs/deploying.md
   `List` is handed the request a call's `Send` is (the credential's user, the request's services); only the tools its
   answer names are listed, `cacheScope: private`; a refused credential is never listed, and a `List` that fails or answers
   something else fails the listing, never shows every tool.
+- **A refused `tools/list` says whose refusal it is:** every refusal answered JSON-RPC `-32603` (internal error), the
+  caller's own too. It's coded as its HTTP status where the caller is refused, `-32603` only where the server failed
+  ([Clients](docs/clients.md)).
 
 ### Levee.Plans
 - **A flag the app's source answers is its answer:** a plan's `Flags` and `SetFlagAsync` hold where it answers null.
@@ -259,6 +265,8 @@ upgraded database; the order to roll it is [From 0.19 to 0.20](docs/deploying.md
   ([Security](docs/security.md#an-organization-ended)).
 - **A Tool's verb, tested** ([Testing](docs/testing.md#a-tools-verb-tested)): the Tool's own code run in process from a
   pipeline test that references it.
+- **The authenticator enrollment page leaves its cache headers to antiforgery:** it set `Cache-Control: no-store`, which
+  the antiforgery token it hands out overrode with `no-cache, no-store`, logging a warning on every GET.
 - sign-in.md: the enrollment page's routes, under `LeveeIdentitySession.Scheme`, finding the account by its `sub`, its key
   labelled with the person's email; a later password's challenge ends an earlier one for the same authenticator or address.
 - web.md: the app's own sign-in page's GET, and which endings redirect (`SignOutAsync` doesn't).

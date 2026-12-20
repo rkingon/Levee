@@ -146,6 +146,9 @@ too: the Tool's `LeveeIdentitySetup.MigrateAsync` adds 0.19.1's constraints, whi
      `Principal` that throws for a `tools/list` request (no tool's parameters) fails the listing with
      `caller.unconfirmed`, as a call does, and one that maps a presented credential or a signed-in user to no one lists
      none. A request that presented nothing and maps no one is still listed every tool there.
+   - **An MCP client that reads a refused `tools/list` by its JSON-RPC code:** a caller's refusal is now coded as its HTTP
+     status (`401` unauthenticated, `403` access not granted, `429` too many), no longer `-32603`; a server's failure
+     (`caller.unconfirmed`) stays `-32603`. The message is Levee's problem body, as before.
    - **An action's own `Accept` is the only one sent:** `WithHeader("Accept", ...)` no longer also asks for
      `application/json` (`text/event-stream` for a streamed send). An action that relied on both names both:
      `WithHeader("Accept", "application/vnd.acme+json, application/json")`.
