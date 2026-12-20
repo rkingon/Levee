@@ -258,7 +258,7 @@ This SQL names levee_signals, the channel IChangeSignals raises change signals o
 ```
 
 ```text wrap
-This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, oxbow_leadership, oxbow_sequence), which its workers act on as they read them: a control message cancels, pauses or resumes any tenant's jobs, and a listener hears every tenant's queue, where IJobs notifies Oxbow with the operation's transaction. Fix: enqueue through IJobs; raise what changed for a subscription with IChangeSignals.RaiseAsync, watched with IChangeSignals.WatchAsync
+This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, oxbow_leadership, oxbow_sequence), which its workers act on: a notification can prompt them to read another tenant's jobs or queue, and a listener hears every tenant's queue, where IJobs notifies Oxbow with the operation's transaction. Fix: enqueue through IJobs; raise what changed for a subscription with IChangeSignals.RaiseAsync, watched with IChangeSignals.WatchAsync
 ```
 
 ```text wrap

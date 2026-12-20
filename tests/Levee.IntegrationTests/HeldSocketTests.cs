@@ -383,9 +383,11 @@ public sealed class HeldSocketTests(OwnPostgresFixture postgres) : IClassFixture
         Assert.Equal(Ack("e1"), await onA.ReceiveAsync(Ct).WaitAsync(TimeSpan.FromSeconds(30), Ct));
         Assert.NotNull(await ClaimAsync(db, line));
 
-        // Oxbow's cancel, as another node's operator sends it: the running node's token is signalled.
+        // Oxbow's cancel, as its client on another node sends it: the row marked, then the running node told to read it.
         await OwnerAsync(db.Owner, $"""
-            select pg_notify('public.oxbow_control', json_build_object('action', 'cancel', 'job_id', {job}, 'queue', 'sockets')::text);
+            with marked as (
+              update oxbow_job set metadata = jsonb_set(metadata, '{"{cancel_attempted_at}"}', to_jsonb(now()), true) where id = {job} returning id)
+            select pg_notify('public.oxbow_control', json_build_object('action', 'cancel', 'job_id', id, 'queue', 'sockets')::text) from marked;
             """);
 
         await ClosedUnacknowledgedAsync(onA);
