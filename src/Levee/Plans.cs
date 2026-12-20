@@ -151,7 +151,7 @@ internal static class PlanChecks
     public static readonly StartupCheck Unanswered = new(Area,
         "{0} declares [Gated(typeof({1}))], and the app doesn't compose Levee.Plans nor register an IFlagSource, either of which answers its flag: "
         + "it would run for every tenant, whatever its flag. Fix: reference Levee.Plans from the Adapter project that declares the app's context "
-        + "(<PackageReference Include=\"Levee.Plans\" />), or register the app's own flag service in Composition, services.AddScoped<IFlagSource, YourFlagSource>().");
+        + "(<PackageReference Include=\"Levee.Plans\" />), or register the app's own flag service in Composition, services.AddSingleton<IFlagSource, YourFlagSource>().");
 
     public static readonly StartupCheck Unnamed = new(Area,
         "{0}'s [{1}(\"{2}\")] isn't lowercase and dotted, and it's what the platform sets it by. Fix: [{1}(\"<your.name>\")], named once and never renamed.");

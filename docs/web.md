@@ -1731,13 +1731,18 @@ app.MapPost("/start/code", async ([FromForm] string code, [FromForm] string? flo
   held to the web's own (another app's path on the same host is the web's root). `MapLeveeSignIn` refuses to start where
   it isn't a literal path of the web's own, or where it's one of Levee's paths or the provider's callbacks
   ([the decision](decisions/the-apps-own-page-signs-in-again.md)). Unchanged: a page that requires sign-in
-  (`[Authorize]`) challenges the provider, ASP.NET's default challenge; an app sending it elsewhere names its own.
+  (`[Authorize]`) challenges the provider, ASP.NET's default challenge; an app sending it elsewhere names its own. What
+  sends a browser to the page is a session Levee finds ended as the browser uses it (its refresh refused, or ended
+  elsewhere). The web's own `HttpContext.SignOutAsync` sends it nowhere: the session ends and the next request is no one,
+  but what this one answers is the app's; `LeveeSignIn.SignOut(returnUrl)`, below, is the sign-out that redirects.
 
 <!-- snippet: web-sign-in-again -->
 ```csharp
 // A browser whose session ended goes to the app's own page, ?returnUrl= the page it was on, never the provider's.
 builder.Services.AddLeveeWeb(o => o.Paths.SignInAgain = "/log-in");
 var app = builder.Build();
+// The page itself, at each step: where to go back to, and once a code is sent its flow, carried in the address.
+app.MapGet("/log-in", (string? returnUrl, string? flow) => new RazorComponentResult<Components.LogIn>(new { ReturnUrl = returnUrl, Flow = flow }));
 // Both steps post to the page itself: beneath it, a browser still sending the ended session's cookie is answered as ended.
 app.MapPost("/log-in", async ([FromForm] string? phone, [FromForm] string? code, [FromForm] string? flow, [FromForm] string? returnUrl,
     HttpContext http, CancellationToken ct) =>
@@ -1756,6 +1761,45 @@ app.MapPost("/log-in", async ([FromForm] string? phone, [FromForm] string? code,
         ? LeveeResults.Failure(failed.Error!)
         : Results.LocalRedirect($"~/sign-in{back}");
 });
+```
+<!-- end-snippet -->
+
+The page's GET renders its form, a step at a time, the link to Levee's sign-in beside it:
+
+<!-- snippet: web-sign-in-again-form -->
+```razor
+@* The page: a phone number, then, once a code is sent, the code; each step posts to the page itself, carrying where to go back to. *@
+@using Microsoft.AspNetCore.Components.Forms
+<main class="mx-auto flex max-w-md flex-col gap-4 p-4">
+    <h1 class="font-heading text-2xl font-semibold">Sign in again</h1>
+    <form method="post" action="@($"{Http.Request.PathBase}/log-in")" class="flex flex-col gap-2">
+        <AntiforgeryToken />
+        <input type="hidden" name="returnUrl" value="@ReturnUrl" />
+        @if (Flow is null)
+        {
+            <label for="phone" class="text-sm font-medium">Your phone number</label>
+            <input id="phone" name="phone" type="tel" autocomplete="tel" class="rounded-control border border-input bg-background p-2" />
+            <button type="submit" class="rounded-control bg-primary p-2 text-primary-foreground">Text me a code</button>
+        }
+        else
+        {
+            <input type="hidden" name="flow" value="@Flow" />
+            <label for="code" class="text-sm font-medium">The code we texted you</label>
+            <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" class="rounded-control border border-input bg-background p-2" />
+            <button type="submit" class="rounded-control bg-primary p-2 text-primary-foreground">Sign in</button>
+        }
+    </form>
+    @* What only the provider's pages do (a passkey, an external login): a plain link to Levee's sign-in, never boosted. *@
+    <a href="@($"{Http.Request.PathBase}/sign-in{QueryString.Create("returnUrl", ReturnUrl ?? "")}")">Sign in another way</a>
+</main>
+
+@code {
+    [CascadingParameter] public HttpContext Http { get; set; } = null!;
+
+    [Parameter] public string? ReturnUrl { get; set; }
+
+    [Parameter] public string? Flow { get; set; }
+}
 ```
 <!-- end-snippet -->
 

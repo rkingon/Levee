@@ -1163,7 +1163,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 where p.polrelid = to_regclass({AuditedAggregate.RelationOf(root)}) and p.polname in ('levee_shared_read', 'levee_parent_read', 'levee_platform_only', 'levee_partition_read')
                   and not ({atParent} and p.polname = 'levee_parent_read' and exists (select 1 from pg_catalog.pg_policy w
                     where w.polrelid = p.polrelid and w.polname = 'levee_parent_member_write'))
-                """).FirstOrDefaultAsync(ct);
+                """).OrderBy(p => p).FirstOrDefaultAsync(ct);
             if (policy is not null)
             {
                 problems.Add(AggregateChecks.ReadHoldShared.Format(operation.InputType.Name, root.ClrType.Name, TableOf(root).Name,

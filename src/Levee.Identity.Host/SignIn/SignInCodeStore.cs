@@ -51,6 +51,9 @@ internal enum Redeemed
 
     /// <summary>A live code, and not this one: a failed try, counted.</summary>
     Wrong,
+
+    /// <summary>As <see cref="Wrong"/>, and the try counted against the account is the one that locked it.</summary>
+    Locked,
 }
 
 /// <summary>
@@ -230,12 +233,9 @@ internal sealed partial class SignInCodeStore(
             await transaction.CommitAsync(ct);
             return redeemed;
         }
-        if (guess is not null)
-        {
-            await guess.CountAsync(connection, transaction, time.GetUtcNow(), CancellationToken.None);
-        }
+        var locked = guess is not null && await guess.CountAsync(connection, transaction, time.GetUtcNow(), CancellationToken.None);
         await transaction.CommitAsync(CancellationToken.None);
-        return redeemed;
+        return locked ? Redeemed.Locked : redeemed;
     }
 
     /// <summary>

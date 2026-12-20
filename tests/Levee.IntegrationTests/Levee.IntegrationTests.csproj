@@ -8,6 +8,10 @@
     <LeveeDevPostgresImage>pgvector/pgvector:pg17</LeveeDevPostgresImage>
   </PropertyGroup>
   <ItemGroup>
+    <!-- The docs' enrollment page, tested as written: it reaches only Identity and Levee.Identity. -->
+    <Compile Include="../../docs/Examples/Examples.Host/AuthenticatorEnrollment.cs" Link="Examples/AuthenticatorEnrollment.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../Fixtures/Sample/Sample.Adapters/Sample.Adapters.csproj" />
     <ProjectReference Include="../../src/Levee.Oxbow/Levee.Oxbow.csproj" />
     <ProjectReference Include="../../src/Levee.AspNetCore/Levee.AspNetCore.csproj" />

@@ -163,7 +163,7 @@ public sealed partial class IdentityHostTests
         await EnterAsync(http, "not-a-code");
         using var again = await PasswordAtAsync(http, "ike", "Correct-horse-5");
         var kept = await FailedCountAsync(app, id);
-        await EnterAsync(http, "not-a-code");
+        using var locking = await EnterAsync(http, "not-a-code");
         using var right = await VerifyAsync(http, address);
         using var completing = Client(app);
         await PasswordAtAsync(completing, "una", "Wrong-horse-1");
@@ -173,7 +173,8 @@ public sealed partial class IdentityHostTests
 
         Assert.Equal("/Identity/Account/Code", At(again).AbsolutePath);
         Assert.Equal(2, kept);
-        Assert.Contains("didn't sign you in", await TextAsync(right), StringComparison.Ordinal);
+        Assert.Equal("/Identity/Account/Lockout", At(locking).AbsolutePath);
+        Assert.False(WritesIdentitysCookie(right));
         Assert.True((await FindAsync(app, id))!.LockoutEnd > DateTimeOffset.UtcNow);
         Assert.Equal(1, beforeCode);
         Assert.Equal(("/", true), (completed.Headers.Location?.ToString(), WritesIdentitysCookie(completed)));
