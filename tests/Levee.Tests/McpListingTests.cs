@@ -177,6 +177,7 @@ public sealed class McpListingTests
             {
                 o.Catalog = LeveeComposition.Catalog;
                 o.Send = (_, _, _, _) => throw new InvalidOperationException("Nothing is sent for a refused credential.");
+                o.List = (_, _) => throw new InvalidOperationException("Nothing is listed for a refused credential.");
             }
             else
             {
@@ -295,15 +296,15 @@ public sealed class McpListingTests
 
     private const string EchoCall = """{"method":"tools/call","params":{"name":"probe_echo","arguments":{"text":"hi"}}}""";
 
-    private static string List() => """{"method":"tools/list","params":{}}""";
+    internal static string List() => """{"method":"tools/list","params":{}}""";
 
     private static string Ping() => """{"method":"ping","params":{}}""";
 
     private static string Call(string tool) => """{"method":"tools/call","params":{"name":""" + JsonSerializer.Serialize(tool) + ""","arguments":{}}}""";
 
-    private static IEnumerable<string> Names(JsonElement listed) => listed.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()!);
+    internal static IEnumerable<string> Names(JsonElement listed) => listed.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()!);
 
-    private static string? Problem(JsonElement answer)
+    internal static string? Problem(JsonElement answer)
     {
         var result = answer.GetProperty("result");
         Assert.True(result.GetProperty("isError").GetBoolean());
@@ -332,7 +333,7 @@ public sealed class McpListingTests
     }
 
     /// <summary>Each request in one session of the provider's server, answered in order after the handshake, and every line it sent.</summary>
-    private static async Task<(List<JsonElement> Answers, List<string> Lines)> Session(IServiceProvider provider, string client, params string[] requests)
+    internal static async Task<(List<JsonElement> Answers, List<string> Lines)> Session(IServiceProvider provider, string client, params string[] requests)
     {
         var toServer = new Pipe();
         var toClient = new Pipe();
