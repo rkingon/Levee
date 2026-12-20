@@ -1502,17 +1502,23 @@ internal sealed class CloseOrganizationHandler(IMemberships memberships, IOrgani
 - **Ended once, never retired.** A later founding, owner's grant, invitation or client makes the organization again; whether
   one may is the app's to decide, from its own row.
 - **Held still while it commits.** Until its write commits, the ending holds every project's membership change, every
-  project's move, every credential receipt and every registered client's change across the app, a token issued to one
-  included (not reads, not a member's work pinned to its membership), so what it looked at stays as it was: keep what
-  follows it in the write short, as the example's one delete. A project's last owner of its own removed as it runs either
-  commits first, and the ending refuses, or waits and is refused `scope.last_owner`; a client issued or rotated at the
-  organization as it runs either commits first, and is revoked, or waits and is made after. A write that holds one of
-  these and then waits on the organization's turn is a lock cycle Postgres breaks: one of the two answers
-  `store.contention`, to try again.
-- **Upgrading.** The call is this release's (0.20.0): Levee's schema, then its modules (Levee.Invitations' and API
-  access' version 4), as the Tool deploys them. On a schema not yet upgraded the call is refused with the fix; a module
-  installed before its version 4 refuses it too, rather than leave its rows of the organization live, whether or not the
-  Host composes it. A 0.19 Host runs beside it unchanged.
+  project's move, every credential receipt, every client issued and, where the app issues clients, every one the
+  platform revokes across the app, and the organization's own clients, a token issued to one included (not reads, not a
+  member's work pinned to another organization's membership, and not by itself a token to another organization's client,
+  which only a write waiting on the ending and holding that client delays), so what it looked at stays as it was: keep
+  what follows it in the write short, as the example's one delete. A project's last owner of its own removed as it runs
+  either commits first, and the ending refuses, or waits and is refused `scope.last_owner`; a client the platform issues
+  or rotates at the organization as it runs either commits first, and is revoked, or waits and is made after, while a
+  member's write at it waits and finds them no longer a member. A token is ordered by its client's recording as active,
+  which the Host commits before it hands the token out: one whose client was recorded before the ending is refused at
+  its next use once the ending commits, one after finds the client revoked and is never issued. A write that holds one
+  of these and then waits on another the ending holds (the organization's turn, a receipt after a client's revoke) is a
+  lock cycle Postgres breaks: one of the two answers `store.contention`, to try again.
+- **Upgrading.** The call is this release's (0.20.0): Levee's schema, by a new migration of the app's whose `Up` is
+  `migrationBuilder.UpgradeLeveeSchema()` (`UpgradeLeveeSchema("<schema>")` where Levee is in a schema of the app's),
+  then its modules (Levee.Invitations' and API access' version 4), as the Tool deploys them. On a schema not yet
+  upgraded the call is refused with the fix; a module installed before its version 4 refuses it too, rather than leave
+  its rows of the organization live, whether or not the Host composes it. A 0.19 Host runs beside it unchanged.
 
 **Held:** the ending is the platform's write's alone, and ends every member, client and pending invitation of the
 organization together, or refuses while a project would be left with no owner or a receipt to it is open
