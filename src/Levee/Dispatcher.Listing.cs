@@ -79,9 +79,9 @@ public sealed partial class Dispatcher
         }
 
         /// <summary>
-        /// Whether it's by caller: the policy or an admission answers listing. A projection resolves a caller only then, so an
-        /// app answering neither lists as it always did. An admission that can't be resolved makes it by caller too, so its
-        /// failure is the listing's answer, never every operation.
+        /// Whether it's by caller: the policy or an admission answers listing. Where it isn't, a projection lists every operation
+        /// to a request that presented no one, as it always did. An admission that can't be resolved makes it by caller too, so
+        /// its failure is the listing's answer, never every operation.
         /// </summary>
         public bool ByCaller => dispatcher.PolicyLists || dispatcher.StaffOnlyListed || Admissions.Count > 0 || _unresolved is not null;
 

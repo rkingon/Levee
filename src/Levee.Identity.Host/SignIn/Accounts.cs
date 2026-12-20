@@ -220,10 +220,11 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// says the branch proved an account that was there before: only that sign-in, of an established person, takes a login this
     /// browser chose to link (<see cref="PendingLogin"/>); any other ends it. <paramref name="endsTries"/> ends the account's
     /// count of wrong passwords and codes, once nothing else can refuse the sign-in they were tries at: a reset that writes holds
-    /// to the account as it was read (its concurrency stamp unchanged).
+    /// to the account as it was read (its concurrency stamp unchanged). <paramref name="spentAt"/>, the channel of a code already
+    /// spent at the account's address, ends it as <see cref="EndTriesAsync"/> does.
     /// </summary>
     public async Task<SignedIn> SignInAsync(HttpContext http, IdentityUser user, string method, CancellationToken ct, bool existing = false,
-        string? login = null, UserLoginInfo? provisions = null, bool endsTries = false)
+        string? login = null, UserLoginInfo? provisions = null, bool endsTries = false, CodeChannel? spentAt = null)
     {
         // A guest is never the account a sign-in proves, whatever credential names it.
         if (await GuestAccountAsync(user.Id, ct))
@@ -246,6 +247,10 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         {
             return SignedIn.Changed;
         }
+        if (spentAt is { } channel && !await EndTriesAsync(user, channel, ct))
+        {
+            return SignedIn.Changed;
+        }
         var signedIn = await CookieAsync(http, user, method, login: login);
         LoginProofs.Note(http, user.Id, signedIn);
         if (existing && await EstablishedAsync(user, ct) && PendingLogin.Read(http) is { Subject: null } pending
@@ -258,6 +263,36 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
             PendingLogin.End(http);
         }
         return SignedIn.Yes;
+    }
+
+    /// <summary>
+    /// Ends <paramref name="user"/>'s count of wrong passwords and codes once a code already spent at its address on
+    /// <paramref name="channel"/> proved it and nothing else refuses the sign-in: in one statement over the row, while the account
+    /// still holds that address confirmed, holds every confirmation Identity's options require, isn't locked out and keeps the
+    /// security stamp it was read with; false, ending nothing, once it doesn't. Not held to its concurrency stamp, which a wrong
+    /// guess counted meanwhile moves: a spent code is never refused for one that doesn't lock the account. A count it ends moves
+    /// that stamp, as a counted guess does, so a write of the account as read can't put the count back.
+    /// </summary>
+    public async Task<bool> EndTriesAsync(IdentityUser user, CodeChannel channel, CancellationToken ct)
+    {
+        if (!users.SupportsUserLockout)
+        {
+            return true;
+        }
+        // No sign-in is made of an account with no stamp: Identity refuses to write one into its cookie or token.
+        if (user.SecurityStamp is not { } stamp)
+        {
+            return false;
+        }
+        var (now, moved, required) = (time.GetUtcNow(), Guid.NewGuid().ToString(), users.Options.SignIn);
+        var holding = db.Users.Where(u => u.Id == user.Id && u.SecurityStamp == stamp && !(u.LockoutEnabled && u.LockoutEnd != null && u.LockoutEnd >= now)
+            && (!required.RequireConfirmedEmail || u.EmailConfirmed) && (!required.RequireConfirmedPhoneNumber || u.PhoneNumberConfirmed));
+        holding = channel == CodeChannel.Email
+            ? holding.Where(u => u.EmailConfirmed && u.Email == user.Email)
+            : holding.Where(u => u.PhoneNumberConfirmed && u.PhoneNumber == user.PhoneNumber);
+        return await holding.ExecuteUpdateAsync(set => set
+            .SetProperty(u => u.ConcurrencyStamp, u => u.AccessFailedCount > 0 ? moved : u.ConcurrencyStamp)
+            .SetProperty(u => u.AccessFailedCount, 0), ct) == 1;
     }
 
     /// <summary>

@@ -206,6 +206,7 @@ public sealed partial class IdentityHostTests
         await using var app = await HostAsync(db, m => Codes(m.Passwords()));
         var address = Address();
         var other = await PersonAsync(db, Address());
+        await FailedOnceAsync(db, other);
         using var http = Client(app);
         using var registered = await PostAsync(http, "Identity/Account/Register", "Password", ("Name", address), ("Password", "Correct-horse-7"), ("ReturnUrl", "/"));
         var registering = (string)(await OwnerScalarAsync(db, "select subject from identity.levee_registrations order by started_at desc limit 1"))!;
@@ -232,6 +233,8 @@ public sealed partial class IdentityHostTests
 
         Assert.Equal("/", verified.Headers.Location?.ToString());
         Assert.Equal(other, signedIn);
+        // The person the code signed into, whichever lookup found them: their count ended with the sign-in.
+        Assert.Equal(0, await FailedCountAsync(app, other));
         Assert.Null(await FindAsync(app, registering));
         verified.Dispose();
     }

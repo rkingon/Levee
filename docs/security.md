@@ -448,8 +448,11 @@ key's lifetime.
 A listing (MCP's `tools/list`, `GET /ops`) shows each caller what the policy's `ListsAsync` lists to them. A listing has no
 input and no scope to judge, so it's asked by the principal and the operation alone, and answers true when some scope
 would grant the operation to them, by the same access words `AuthorizeAsync` grants. Then the app's admissions leave
-out what they'd refuse the caller whatever the input ([below](#through-the-apps-admissions)). Where neither answers,
-every operation is listed, as before, and `Levee.Mcp` asks no one who's listing.
+out what they'd refuse the caller whatever the input ([below](#through-the-apps-admissions)). A credential's access words
+narrow a listing as they narrow a call, whatever the policy answers. `Levee.Mcp`'s in-process `tools/list` is the same
+listing, of the caller its `Principal` maps for that request: one that presented nothing and maps no one is listed every
+tool where neither the policy nor an admission answers listing, and a credential or a signed-in user that maps no one is
+listed none.
 
 <!-- snippet: access-policy-lists -->
 ```csharp

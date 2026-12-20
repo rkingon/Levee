@@ -772,6 +772,21 @@ describe("a live page's stream", () => {
       onPage.dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/log-in' }));
       assert.deepEqual([went.length, onPage.closed], [2, true]);
 
+      // The same page spelled in another case, as the server matches it.
+      history.replaceState(null, '', '/app/LOG-IN?returnUrl=%2Fapp%2Forders');
+      const respelled = opened();
+      respelled.dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/log-in' }));
+      assert.deepEqual([went.length, respelled.closed], [2, true]);
+      history.replaceState(null, '', '/app/%C3%89TAPE');
+      const escaped = opened();
+      escaped.dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/%C3%A9tape' }));
+      assert.deepEqual([went.length, escaped.closed], [2, true]);
+      // A final sigma is a sigma to the server's match.
+      history.replaceState(null, '', '/app/%CF%82');
+      const sigma = opened();
+      sigma.dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/%CE%A3' }));
+      assert.deepEqual([went.length, sigma.closed], [2, true]);
+
       // A page whose path reads as another host's: signed in again with no way back to it.
       history.replaceState(null, '', `${location.origin}//elsewhere.test/orders?tab=2`);
       assert.equal(location.pathname, '//elsewhere.test/orders');

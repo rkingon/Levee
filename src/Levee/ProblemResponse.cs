@@ -36,8 +36,13 @@ internal static class ProblemResponse
         }
         // A body cut off is an IOException (HttpIOException) as it's read; one that won't decode as its encoding says, an
         // InvalidDataException.
-        catch (Exception e) when (e is HttpRequestException or IOException or InvalidDataException && !ct.IsCancellationRequested)
+        catch (Exception e) when (e is HttpRequestException or IOException or InvalidDataException)
         {
+            // A transport that breaks the read off as the caller cancels says so with its own exception.
+            if (ct.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(e.Message, e, ct);
+            }
             return Unreachable($"The platform's answer broke off: {e.Message}", RetryAfter(response.Headers.RetryAfter, time));
         }
         // Cancelled as the last of the body arrived: the caller's, whatever was read.

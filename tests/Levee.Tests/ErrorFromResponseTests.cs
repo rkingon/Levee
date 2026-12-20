@@ -201,6 +201,19 @@ public sealed class ErrorFromResponseTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_body_broken_off_as_the_caller_cancels_is_the_callers_cancellation()
+    {
+        using var cancelled = new CancellationTokenSource();
+        using var broken = new HttpResponseMessage(HttpStatusCode.BadGateway) { Content = new StreamContent(new BreaksOffCancelling(cancelled)) };
+        broken.Content.Headers.ContentType = new("application/problem+json");
+
+        var thrown = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Error.FromResponseAsync(broken, cancelled.Token));
+
+        Assert.Equal(cancelled.Token, thrown.CancellationToken);
+        Assert.True(thrown.InnerException is IOException or HttpRequestException, thrown.InnerException?.ToString());
+    }
+
+    [Fact]
     public async Task A_body_that_finishes_past_the_senders_deadline_is_the_platform_out_of_reach_not_its_refusal()
     {
         using var deadline = new CancellationTokenSource();
@@ -376,6 +389,22 @@ public sealed class ErrorFromResponseTests : IAsyncDisposable
             ValueTask.FromException<int>(new IOException("The connection was reset."));
 
         public override int Read(byte[] buffer, int offset, int count) => throw new IOException("The connection was reset.");
+    }
+
+    /// <summary>A body cut off as it's read, its transport aborted by the caller's cancellation.</summary>
+    private sealed class BreaksOffCancelling(CancellationTokenSource caller) : MemoryStream
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            caller.Cancel();
+            return ValueTask.FromException<int>(new IOException("The connection was aborted."));
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            caller.Cancel();
+            throw new IOException("The connection was aborted.");
+        }
     }
 }
 

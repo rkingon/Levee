@@ -208,13 +208,33 @@ function readRun(source: EventSource, message: MessageEvent<string>): void {
   }
 }
 
+/**
+ * Whether two paths reach the same page as the server matches them (ordinal, ignoring case): unescaped, each character
+ * upper-cased alone, kept where its upper case is longer (`ß`), as .NET's simple mapping keeps it.
+ */
+function samePath(a: string, b: string): boolean {
+  const folded = (path: string) => {
+    let unescaped = path;
+    try {
+      unescaped = decodeURI(path);
+    } catch {
+      // Malformed escapes: compared as they're written.
+    }
+    return Array.from(unescaped, (c) => {
+      const upper = c.toUpperCase();
+      return upper.length === c.length ? upper : c;
+    }).join('');
+  };
+  return folded(a) === folded(b);
+}
+
 /** The session ended: to the web's sign-in, which comes back to this page once signed in again. */
 function signInAgain(source: EventSource, path: string): void {
   const to = new URL(path, document.baseURI);
   if (to.origin !== location.origin) return;
   source.close();
   // On the sign-in page already (the app's own, at the address Levee sent it to): going there again would lose where it goes back to.
-  if (to.pathname === location.pathname) return;
+  if (samePath(to.pathname, location.pathname)) return;
   // A path that reads as another host's (`//host/…`) goes back nowhere: the sign-in falls back to the web's root.
   if (!location.pathname.startsWith('//')) to.searchParams.set('returnUrl', location.pathname + location.search);
   location.assign(to.href);
