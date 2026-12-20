@@ -201,6 +201,17 @@ public sealed class ErrorFromResponseTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_body_that_finishes_past_the_senders_deadline_is_the_platform_out_of_reach_not_its_refusal()
+    {
+        using var deadline = new CancellationTokenSource();
+        using var bare = new HttpResponseMessage(HttpStatusCode.Unauthorized) { Content = new EndsPastItsDeadline(deadline) };
+
+        var late = await ProblemResponse.ReadAsync(bare, TimeProvider.System, deadline.Token, Ct);
+
+        Assert.Equal(LeveeErrors.Unreachable, late.Code);
+    }
+
+    [Fact]
     public async Task A_body_declared_past_a_problems_size_is_refused_unread()
     {
         using var declared = new HttpResponseMessage(HttpStatusCode.BadGateway) { Content = new StreamContent(new BreaksOff()) };
@@ -339,6 +350,22 @@ public sealed class ErrorFromResponseTests : IAsyncDisposable
         {
             caller.Cancel();
             return 0;
+        }
+    }
+
+    /// <summary>An empty body whose serializer sees the sender's deadline pass, and ends without a write.</summary>
+    private sealed class EndsPastItsDeadline(CancellationTokenSource deadline) : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context)
+        {
+            deadline.Cancel();
+            return Task.CompletedTask;
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
         }
     }
 

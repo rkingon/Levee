@@ -96,6 +96,8 @@ internal static class ProblemResponse
         try
         {
             await content.CopyToAsync(copied, ct);
+            // A copy whose last write outran the deadline is still past it.
+            ct.ThrowIfCancellationRequested();
         }
         catch (PastCap)
         {
@@ -132,12 +134,14 @@ internal static class ProblemResponse
 
         public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             Write(buffer.AsSpan(offset, count));
             return Task.CompletedTask;
         }
 
         public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             Write(buffer.Span);
             return ValueTask.CompletedTask;
         }
