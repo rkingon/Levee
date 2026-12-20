@@ -533,7 +533,7 @@ internal sealed record AnswerRead(bool Streamed, long Cap, long WholeCap)
         }
         if (response.Content.Headers.ContentLength > Cap)
         {
-            throw new AnswerTooLargeException(Cap);
+            throw new AnswerTooLargeException(Cap, streamed: true);
         }
         response.Content = await CappedContent.PrimedAsync(response.Content, Cap, opened, ct);
         return true;
@@ -623,7 +623,7 @@ internal sealed class CappedContent : HttpContent
             {
                 opened();
             }
-            return length > cap ? throw new AnswerTooLargeException(cap) : new CappedContent(read, copied, first.AsMemory(0, length), cap, stop) { _counted = length };
+            return length > cap ? throw new AnswerTooLargeException(cap, streamed: true) : new CappedContent(read, copied, first.AsMemory(0, length), cap, stop) { _counted = length };
         }
         catch
         {
@@ -702,7 +702,7 @@ internal sealed class CappedContent : HttpContent
             End(new AnswerEnd());
             return 0;
         }
-        return Interlocked.Add(ref _counted, read) > _cap ? throw new AnswerTooLargeException(_cap) : read;
+        return Interlocked.Add(ref _counted, read) > _cap ? throw new AnswerTooLargeException(_cap, streamed: true) : read;
     }
 
     private Exception Failed(Exception e, CancellationToken ct)
@@ -827,9 +827,12 @@ internal sealed class CappedContent : HttpContent
 }
 
 /// <summary>An answer whose body runs past what its call reads (<see cref="AnswerRead.Cap"/>): its read stopped there.</summary>
-internal sealed class AnswerTooLargeException(long max) : Exception($"The answer's body is over {max} bytes.")
+/// <param name="streamed">A streamed 2xx's, capped by <see cref="ProviderOptions.MaxStreamBytes"/>; else <see cref="ProviderOptions.MaxAnswerBytes"/>.</param>
+internal sealed class AnswerTooLargeException(long max, bool streamed = false) : Exception($"The answer's body is over {max} bytes.")
 {
     public long Max { get; } = max;
+
+    public bool Streamed { get; } = streamed;
 }
 
 /// <summary>An answer's body, read only so far: an unbounded read is a bug against any vendor, trusted or not.</summary>

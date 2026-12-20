@@ -236,6 +236,9 @@ public sealed class NewAppTests : IDisposable
             Assert.Contains("Error.Unavailable(\"sign_in.delivery_unwired\", \"Sign-in sends no code yet", stubs, StringComparison.Ordinal);
             Assert.Contains("Fix: send it through the app's mail port", stubs, StringComparison.Ordinal);
             Assert.Contains("Task.FromResult<Result<SignInAs>>(SignInAs.Refused)", stubs, StringComparison.Ordinal);
+            Assert.Contains("\"No one signs into {Client}: DecideSignInHandler is the scaffold's stub, which refuses everyone. \"", stubs, StringComparison.Ordinal);
+            Assert.Contains("Fix: answer who signs into which web and as what", stubs, StringComparison.Ordinal);
+            Assert.Contains("then drop \\\"sign_in.delivery_unwired\\\" from SendSignInCode's Errors and its test's Outcomes.Failed", stubs, StringComparison.Ordinal);
             Assert.Contains("Outcomes.Failed(sent, ErrorKind.Unavailable, \"sign_in.delivery_unwired\");", Read(app, "tests", $"{app}.PipelineTests", "SignIn", "SignInTests.cs"),
                 StringComparison.Ordinal);
             // Sign-in's operations granted to what Levee.Identity sends as, and nothing else of the app's; its tests say so.

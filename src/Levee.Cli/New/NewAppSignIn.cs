@@ -35,6 +35,7 @@ internal static partial class NewApp
             """;
         files[$"src/{name}.Application/SignIn/SignInHandlers.cs"] = $$"""
             using Levee;
+            using Microsoft.Extensions.Logging;
             using {{name}}.Contracts.SignIn;
 
             namespace {{name}}.Application.SignIn;
@@ -46,15 +47,25 @@ internal static partial class NewApp
                     Task.FromResult<Result<Unit>>(Error.Unavailable("{{DeliveryUnwired}}", "Sign-in sends no code yet: SendSignInCodeHandler is the scaffold's stub. "
                         + "Fix: send it through the app's mail port (a [Port] whose send's key is its [SendId]) and its vendor's adapter (dotnet levee generate adapter "
                         + "<Vendor> --port <YourMailer> --transport http --acts bykey --write), the send marked [Delivers(DeliveryChannel.Email)] so dotnet levee dev's "
-                        + "inbox shows the code (dotnet levee docs sign-in.md#from-the-scaffold)."));
+                        + "inbox shows the code; then drop \"{{DeliveryUnwired}}\" from SendSignInCode's Errors and its test's Outcomes.Failed, which LEVEE127 then stops asking for "
+                        + "(dotnet levee docs sign-in.md#from-the-scaffold)."));
             }
 
             // A stub, refusing until it's written: no one signs into any web. Who does (a member, an invitee, anyone), into which
-            // web and as what, is the app's.
-            internal sealed class DecideSignInHandler : IOperationHandler<DecideSignIn, SignInAs>
+            // web and as what, is the app's. The browser is told only that sign-in didn't finish, so the log says why.
+            internal sealed class DecideSignInHandler(ILogger<DecideSignInHandler> log) : IOperationHandler<DecideSignIn, SignInAs>
             {
-                public Task<Result<SignInAs>> HandleAsync(DecideSignIn operation, OperationContext context, CancellationToken ct) =>
-                    Task.FromResult<Result<SignInAs>>(SignInAs.Refused);
+                private static readonly Action<ILogger, string, Exception?> Unwritten = LoggerMessage.Define<string>(LogLevel.Warning, new EventId(1, "SignInUnwritten"),
+                    "No one signs into {Client}: DecideSignInHandler is the scaffold's stub, which refuses everyone. "
+                    + "Fix: answer who signs into which web and as what, from the app's own data: SignInAs.Person for someone it admits there (a member, "
+                    + "an invitee), SignInAs.Guest for a guest of a web that takes them, SignInAs.Refused otherwise; then its test asserts that "
+                    + "(dotnet levee docs sign-in.md#staff-and-who-signs-into-which-web).");
+
+                public Task<Result<SignInAs>> HandleAsync(DecideSignIn operation, OperationContext context, CancellationToken ct)
+                {
+                    Unwritten(log, operation.Client, null);
+                    return Task.FromResult<Result<SignInAs>>(SignInAs.Refused);
+                }
             }
 
             """;

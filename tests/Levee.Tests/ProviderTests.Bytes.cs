@@ -97,6 +97,7 @@ public sealed partial class ProviderTests
 
         Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, pdf.Error!.Code);
         Assert.Contains("over 1024 bytes", pdf.Error.Message, StringComparison.Ordinal);
+        Assert.Contains("contract answers this much, raise MaxAnswerBytes where its ProviderOptions are set (to at most 256 MiB)", pdf.Error.Message, StringComparison.Ordinal);
     }
 
     [Fact]
