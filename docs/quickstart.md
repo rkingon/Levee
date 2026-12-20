@@ -17,7 +17,7 @@ while Levee has no stable one). Pinned to a release:
 dotnet tool exec levee.cli@<version> new Acme.Billing
 ```
 
-Or installed, in a tool manifest of the directory's own (`--version <version>` for a release of your choosing):
+Or installed, in a tool manifest of the directory's own (`--version <version>` in place of `--prerelease` for a release of your choosing):
 
 ```sh
 dotnet new tool-manifest
@@ -49,8 +49,8 @@ What the app is made of beyond a project per role is a flag each:
 
 ## One command to a signed-in page
 
-With Docker running, an app made with a web (`--web Portal`) is one command from a page. Made with `--sign-in` too, its
-web signs in through the Host's own pages once the app has written the stubs `new` leaves
+With Docker running, an app made with a web (`--web Portal`) is one command from a page. Made with `--sign-in` too (and
+an HTTP surface: an `mcp`-only app's webs are public), its web signs in through the Host's own pages once the app has written the stubs `new` leaves
 ([From the scaffold](sign-in.md#from-the-scaffold)); what follows is the scaffold without it:
 
 ```sh
