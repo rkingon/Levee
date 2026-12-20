@@ -64,7 +64,7 @@
         <button type="submit">Continue with @scheme.DisplayName</button>
     </form>
 }
-@if (Model.Methods.PasswordsDeclared || Model.Methods.PasskeysDeclared)
+@if (Model.Methods.PasswordsRegister || Model.Methods.PasskeysDeclared)
 {
     <p><a asp-page="Register" asp-route-returnUrl="@Model.ReturnUrl">Create an account</a></p>
 }

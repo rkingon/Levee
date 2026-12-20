@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.EntityFrameworkCore;
 
 namespace Levee.Identity.Pages.Account;
 
@@ -11,13 +12,15 @@ namespace Levee.Identity.Pages.Account;
 /// address, or makes one.
 /// </summary>
 internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, Accounts accounts,
-    SignInCodeStore codes, CodeDeliveries deliveries, Registrations registrations, AddressRoutes routes) : PageModel, IStatedPage
+    SignInCodeStore codes, CodeDeliveries deliveries, Registrations registrations, AddressRoutes routes, LeveeUsersDb db) : PageModel, IStatedPage
 {
     private const string NoCode = "That code didn't sign you in: it expired, was used, or this account is locked for a while. Send a new one later.";
 
     private const string NotHere = "This address can't sign you in here. Sign in another way, or with another address.";
 
     private const string Unrouted = "Signing in with this address isn't possible just now. Try again in a few minutes, or sign in another way.";
+
+    private const string VisitorCapped = "No new code was sent: codes were asked for here too many times this hour. Enter the code already sent, or try again later.";
 
     public CodeFlow? Flow { get; private set; }
 
@@ -72,15 +75,28 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                 (Error, Refused, Back) = (Unrouted, true, Addresses.Local(HttpContext, ReturnUrl));
                 return Page();
         }
-        var issued = await codes.IssueAsync(via, address, CodePurpose.SignIn, IdentityEndpoints.Visitor(HttpContext),
+        var issue = await codes.IssueAsync(via, address, CodePurpose.SignIn, IdentityEndpoints.Visitor(HttpContext),
             methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct);
+        if (issue.VisitorRefused)
+        {
+            // The visitor's own count, read before the address's, so saying so says nothing of the address; the flow it sent from
+            // goes on, its code still the live one.
+            if (kept is not null)
+            {
+                (Flow, Error) = (kept, VisitorCapped);
+                return Page();
+            }
+            (Error, Refused, Back) = (VisitorCapped, true, Addresses.Local(HttpContext, ReturnUrl));
+            return Page();
+        }
+        var issued = issue.Code;
         // The same flow whether a code went or not: what the page shows says nothing of the address. A registration's account
         // goes on only to a new code for its own address; a password's second factor never becomes a sign-in's.
         var registering = kept is { Purpose: CodePurpose.SignIn, Pending: { } registrant } && kept.Channel == via && kept.Address == address
             ? registrant : null;
         // A code sent again is this flow's next: the one it supersedes goes with its cookie.
         kept?.End(HttpContext);
-        var challenge = issued?.Challenge ?? Guid.NewGuid();
+        var challenge = issued?.Challenge ?? SignInCodeStore.Unissued();
         new CodeFlow(via, address, CodePurpose.SignIn, challenge, Addresses.Local(HttpContext, ReturnUrl), registering).Keep(HttpContext);
         if (issued is not null)
         {
@@ -91,7 +107,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
 
     public async Task<IActionResult> OnPostVerifyAsync()
     {
-        if (!methods.Codes)
+        if (!methods.Codes && methods.SecondFactorProvider is null)
         {
             return NotFound();
         }
@@ -100,7 +116,22 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         {
             return Page();
         }
+        // A flow of a way the Host no longer declares (its code sent, or its provider named, before a deploy) goes back to sign-in.
+        if (flow.Channel switch
+            {
+                CodeChannel.Email => methods.Email is null,
+                CodeChannel.Sms => methods.Sms is null,
+                _ => flow.Purpose != CodePurpose.SecondFactor || flow.Provider is null || flow.Provider != methods.SecondFactorProvider,
+            })
+        {
+            flow.End(HttpContext);
+            return RedirectToPage("Login", new { returnUrl = flow.ReturnUrl });
+        }
         var ct = HttpContext.RequestAborted;
+        if (flow.Channel == CodeChannel.Authenticator)
+        {
+            return await AuthenticatorAsync(flow, flow.Provider!, code, ct);
+        }
         var registering = flow.Purpose == CodePurpose.SignIn ? flow.Pending : null;
         // Who the address names: for a second factor, the account the password proved, its address unchanged since.
         var holder = flow.Purpose == CodePurpose.SecondFactor
@@ -119,7 +150,9 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         {
             holder = null;
         }
-        if (flow.Purpose == CodePurpose.SecondFactor && holder is null)
+        // A code sent before the account's authenticator became its second factor (a deploy that named the provider) is no way
+        // round it: the password is asked again.
+        if (flow.Purpose == CodePurpose.SecondFactor && (holder is null || await accounts.EnrolledAsync(holder)))
         {
             flow.End(HttpContext);
             return RedirectToPage("Login", new { returnUrl = flow.ReturnUrl });
@@ -204,6 +237,46 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         }
     }
 
+    /// <summary>
+    /// The second factor the account's token provider answers, for the account the password proved, its stamp unchanged since:
+    /// no address is asked of the router, since none was sent to.
+    /// </summary>
+    private async Task<IActionResult> AuthenticatorAsync(CodeFlow flow, string provider, string code, CancellationToken ct)
+    {
+        if (await users.FindByIdAsync(flow.Pending!) is not { } holder || await users.GetSecurityStampAsync(holder) != flow.Stamp)
+        {
+            flow.End(HttpContext);
+            return RedirectToPage("Login", new { returnUrl = flow.ReturnUrl });
+        }
+        if (users.SupportsUserLockout && await users.IsLockedOutAsync(holder))
+        {
+            Error = NoCode;
+            return Page();
+        }
+        // Identity's own pages take its authenticator's code as a person may type it; an app's provider is given it as typed.
+        var typed = Accounts.IdentitysAuthenticator(users.Options, HttpContext.RequestServices, provider) ? code.Replace(" ", "", StringComparison.Ordinal).Replace("-", "", StringComparison.Ordinal) : code;
+        switch (await codes.RedeemAsync(flow.Challenge, holder.Id, flow.Stamp!, () => users.VerifyTwoFactorTokenAsync(holder, provider, typed), ct))
+        {
+            case Redeemed.Wrong:
+                // Counted whether or not the browser waits for the answer: a try it gave up on was still judged.
+                await accounts.FailedGuessAsync(holder, CodeChannel.Authenticator, CancellationToken.None, flow.Stamp);
+                Error = "That code isn't right.";
+                return Page();
+            case not Redeemed.Yes:
+                Error = NoCode;
+                return Page();
+        }
+        flow.End(HttpContext);
+        // Spent while the account held the flow's stamp, unlocked: it's signed in as it is now, and only if it still is.
+        await db.Entry(holder).ReloadAsync(ct);
+        if (db.Entry(holder).State == EntityState.Detached || holder.SecurityStamp != flow.Stamp || users.SupportsUserLockout && !(await users.ResetAccessFailedCountAsync(holder)).Succeeded)
+        {
+            Error = NoCode;
+            return Page();
+        }
+        return Done(await accounts.SignInAsync(HttpContext, holder, "pwd+otp", ct, existing: true), flow);
+    }
+
     private async Task<IActionResult> NotHereAsync(string? registering, CancellationToken ct)
     {
         // No account will ever hold this spelling while the other does, so a registration waiting on it has nothing to confirm.
@@ -233,7 +306,8 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         }
     }
 
-    public object State() => new CodeState(Refused ? null : Flow?.Address, PerHour, Error, Refused,
+    public object State() => new CodeState(Refused || Flow?.Channel == CodeChannel.Authenticator ? null : Flow?.Address, PerHour, Error, Refused,
+        Flow?.Channel == CodeChannel.Authenticator && !Refused,
         Flow is { } flow && !Refused ? AppPages.Form(HttpContext, Url.Page("Code", "Verify"), ("flow", flow.Challenge.ToString())) : null,
         Flow is { Purpose: CodePurpose.SignIn } again && !Refused
             ? AppPages.Form(HttpContext, Url.Page("Code", "Send"), ("Via", again.Channel == CodeChannel.Email ? "email" : "sms"), ("Address", again.Address),

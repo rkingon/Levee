@@ -64,12 +64,20 @@ public sealed class ProviderForm
 
 /// <summary>
 /// A one-time code sent to an address: entered here, or sent again. With no form, the page offers <see cref="SignIn"/>:
-/// <see cref="Refused"/>, the address can't sign in here; otherwise the code's sign-in ended.
+/// <see cref="Refused"/>, the address can't sign in here (or this visitor has asked for its hour's codes); otherwise the code's
+/// sign-in ended.
 /// </summary>
 public sealed class CodeState
 {
-    internal CodeState(string? address, int perHour, string? error, bool refused, PostTarget? verify, PostTarget? sendAgain, string signIn) =>
-        (Address, PerHour, Error, Refused, Verify, SendAgain, SignIn) = (address, perHour, error, refused, verify, sendAgain, signIn);
+    internal CodeState(string? address, int perHour, string? error, bool refused, bool authenticator, PostTarget? verify, PostTarget? sendAgain, string signIn) =>
+        (Address, PerHour, Error, Refused, Authenticator, Verify, SendAgain, SignIn) = (address, perHour, error, refused, authenticator, verify, sendAgain, signIn);
+
+    /// <summary>
+    /// The code asked for is the one the person's own authenticator app (the token provider a password's second factor names)
+    /// shows: nothing was sent, so there's no <see cref="Address"/> and nothing to send again, and it may be longer than six
+    /// digits where the app's provider takes more.
+    /// </summary>
+    public bool Authenticator { get; }
 
     /// <summary>
     /// The address a code was sent to if it can sign in here: said the same whether it has an account, so never "sent". Null
@@ -80,10 +88,13 @@ public sealed class CodeState
     /// <summary>How many codes an address is sent in an hour at most.</summary>
     public int PerHour { get; }
 
-    /// <summary>Why the code didn't sign in, or why the address can't; null otherwise.</summary>
+    /// <summary>Why the code didn't sign in, why the address can't, or why no new code was sent; null otherwise.</summary>
     public string? Error { get; }
 
-    /// <summary>The address can't sign in here: <see cref="Error"/> says why, and <see cref="SignIn"/> is the way on.</summary>
+    /// <summary>
+    /// The address can't sign in here, or no code was sent for this visitor's count and there's no earlier code to enter:
+    /// <see cref="Error"/> says why, and <see cref="SignIn"/> is the way on.
+    /// </summary>
     public bool Refused { get; }
 
     /// <summary>The code: an input named <c>Code</c>. Null where there's no code to enter.</summary>

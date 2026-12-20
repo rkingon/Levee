@@ -814,10 +814,12 @@ starts on 0.12.
   credential but not its session's record can write over that session (one being signed out excepted), and a sign-out of
   a guest the browser holds by its claim alone, on a replica that opens the claim but not the guest's record, answers done
   while a replica that opens the record can give the guest back. With Levee.Identity, a sign-in code's key is sealed
-  under it too: a Host under another application name (or a ring of its own) can't open a code another Host sent and
-  answers the right one as wrong, logging nothing: a first-party check `invalid_code` ("That isn't the code sent"),
-  counted among the challenge's tries, never the account's lockout; the provider's Code page that the code didn't sign
-  in.
+  under it too, so every replica names the same application name, `services.AddDataProtection().SetApplicationName("<your-app>")`
+  beside the shared ring: a Host under another name (or a ring of its own) can't open a code another Host sent and answers
+  the right one as wrong, a first-party check `invalid_code` ("That isn't the code sent"), counted among the challenge's
+  tries, never the account's lockout; the provider's Code page that the code didn't sign in. Each such try at a code it
+  can't open logs a Warning naming the fix. A browser whose code's page another Host's ring sealed shows the code's
+  sign-in ended before any code is tried, and logs nothing.
 - **A proxy in front of a web passes its session.** A web signed in with `AddLeveeSignIn` keeps the session's tokens in
   its session store and the browser a small credential cookie ([Webs](web.md#in-production)). A web upgraded from 0.14
   still receives 0.14's whole cookie, about 10 KB in chunks of 4 KB (`<name>C1`, `<name>C2`, ...), until its first request

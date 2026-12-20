@@ -41,7 +41,7 @@
         <partial name="_Passkey" />
     }
 }
-@if (Model.Methods.PasswordsDeclared)
+@if (Model.Methods.PasswordsRegister)
 {
     <form method="post" asp-page-handler="Password">
         <input type="hidden" name="ReturnUrl" value="@Model.ReturnUrl" />

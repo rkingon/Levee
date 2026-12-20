@@ -309,7 +309,8 @@
         "a-person-signed-in-from-a-command-line-in-an-app-with-no-web": "decisions/#a-person-signed-in-from-a-command-line-in-an-app-with-no-web",
         "several-webs-registered-by-the-tool": "decisions/#several-webs-registered-by-the-tool",
         "a-quotas-limit-changed-at-run-time-per-client-or-per-plan": "decisions/why-not/#a-quotas-limit-changed-at-run-time-per-client",
-        "dotnet-levee-new-that-scaffolds-sign-in-with-leveeidentity": "decisions/#dotnet-levee-new-that-scaffolds-sign-in-with-leveeidentity"
+        "dotnet-levee-new-that-scaffolds-sign-in-with-leveeidentity": "decisions/#dotnet-levee-new-that-scaffolds-sign-in-with-leveeidentity",
+        "authenticator-app-codes-totp-as-a-second-factor": "decisions/#authenticator-app-codes-totp-as-a-second-factor"
       }
     },
     "reference/options": {
