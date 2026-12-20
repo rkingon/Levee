@@ -122,7 +122,7 @@ public sealed class VendorWire
     /// <summary>
     /// The next send is answered <paramref name="status"/> with <paramref name="body"/> under <paramref name="contentType"/>:
     /// a document that's no record (a PDF, an image), which its action reads as bytes, as a stand-in's
-    /// <see cref="StandInAnswer.Body"/> answers one.
+    /// <see cref="StandInAnswer.Body"/> answers one. The array is the answer, read at each send: left unchanged while queued.
     /// </summary>
     public VendorWire AnswersBody(HttpStatusCode status, string contentType, byte[] body)
     {

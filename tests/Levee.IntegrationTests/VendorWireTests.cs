@@ -470,6 +470,18 @@ public sealed class VendorWireTests
     }
 
     [Fact]
+    public async Task A_document_queued_under_what_isnt_a_media_type_is_refused_as_its_queued_and_queues_nothing()
+    {
+        var (services, wire) = Compose();
+        await using var _ = services;
+
+        Assert.Throws<FormatException>(() => wire.AnswersBody(HttpStatusCode.OK, "pdf", [0xFF]));
+        wire.AnswersBody(HttpStatusCode.OK, "image/png", [0x89]);
+
+        Assert.Equal([0x89], (await services.GetRequiredService<PartsApi>().DrawingAsync(Ct)).Value);
+    }
+
+    [Fact]
     public async Task A_document_answered_under_another_media_type_is_unexpected()
     {
         var (services, wire) = Compose();
