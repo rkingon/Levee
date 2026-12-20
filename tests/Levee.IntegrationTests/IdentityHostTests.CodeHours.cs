@@ -71,7 +71,8 @@ public sealed partial class IdentityHostTests
     public async Task A_visitor_past_its_hours_codes_is_told_so_by_a_passwords_second_factor_and_by_registering_and_no_registration_waits()
     {
         var db = await DatabaseAsync();
-        await using var app = await HostAsync(db, m => { Codes(m.Passwords(secondFactor: true)); m.CodesPerClientPerHour = 1; }, front: Visitors);
+        await using var app = await HostAsync(db, m => { Codes(m.Passwords(secondFactor: true)); m.CodesPerAddressPerHour = 1; m.CodesPerClientPerHour = 1; },
+            front: Visitors);
         var (_, address) = await SecondFactoredAsync(app, "vic");
         var registering = Address();
 
@@ -88,11 +89,22 @@ public sealed partial class IdentityHostTests
         using var registered = await PostAsync(VisitorClient(app, "198.51.100.21"), "Identity/Account/Register", "Password", ("Name", registering),
             ("Password", "Correct-horse-5"), ("ReturnUrl", "/"));
 
+        // An address at its own hour's codes, asked for by a visitor under its own: answered as a code sent, its registration kept.
+        using var addressCapped = await PasswordAtAsync(VisitorClient(app, "198.51.100.22"), "vic", "Correct-horse-5");
+        using (var other = VisitorClient(app, "198.51.100.23"))
+        {
+            await PostAsync(other, "Identity/Account/Register", "Password", ("Name", registering), ("Password", "Correct-horse-5"), ("ReturnUrl", "/"));
+        }
+        using var registeredCapped = await PostAsync(VisitorClient(app, "198.51.100.24"), "Identity/Account/Register", "Password", ("Name", registering),
+            ("Password", "Correct-horse-5"), ("ReturnUrl", "/"));
+
         Assert.Equal(HttpStatusCode.OK, again.StatusCode);
         Assert.Contains("No code was sent", await TextAsync(again), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.OK, registered.StatusCode);
         Assert.Contains("No code was sent", await TextAsync(registered), StringComparison.Ordinal);
-        Assert.Equal(0L, await CountAsync(db, "select count(*) from identity.levee_registrations"));
+        Assert.Equal("/Identity/Account/Code", At(addressCapped).AbsolutePath);
+        Assert.Equal("/Identity/Account/Code", At(registeredCapped).AbsolutePath);
+        Assert.Equal(2L, await CountAsync(db, "select count(*) from identity.levee_registrations"));
     }
 
     [Fact]

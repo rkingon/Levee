@@ -82,7 +82,7 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
             if (issue.VisitorRefused)
             {
                 // No code will come to confirm it, so the registration has nothing to wait on.
-                await registrations.DiscardAsync(user.Id, ct);
+                await registrations.DiscardAsync(user.Id, CancellationToken.None);
                 Error = CodeModel.VisitorOut;
                 return Page();
             }

@@ -271,8 +271,8 @@ and a tenant's providers and what their first sign-in makes ([below](#a-first-si
 - **Identity's users:** `IdentityUser`, the same in every app (users are global; what the app keeps about a person is its
   own table, keyed by their subject), with only the methods the app declares (below). Lockout on, and every wrong password
   or code counts towards it, in one statement whether or not the browser waits for the answer, so tries at once all count;
-  the count ends with the sign-in, once every factor it asks is proved and nothing else refuses it, never at a right password a
-  code still follows; passkeys' storage
+  a password's count ends with its sign-in, once every factor it asks is proved and nothing else refuses it, never at a right
+  password a code still follows; passkeys' storage
   (Identity's schema version 3); external logins, each a scheme the app adds to its authentication in `host.Identity(o => ..., auth => auth.AddGoogle(...))`. An address (an email, a phone number) is kept only once a
   code confirmed it, and one account holds a confirmed address. No Identity roles: membership's roles are the roles.
 - **OpenIddict's server:** the authorization code flow with PKCE and refresh tokens for a web or a native app, client
@@ -348,8 +348,8 @@ client address is one however the connection writes it (an IPv4 address mapped i
 provider's pages and at a first-party send alike. The page answers the same whether the address has an account, has had
 its hour's codes, or the send failed, so it says nothing of who's signed up, and it says the hourly cap to everyone; a
 failed send is logged and in the audit, and a send the cap refused is logged at Warning, naming which cap and never the
-address. A client address past its own twenty is told so wherever it asks for a code (the Code page, a password's second
-factor, registering, which then keeps no account waiting), and a Code page it sent again from keeps its code's flow, so
+address. A client address past its own twenty is told so wherever it asks for a code on the provider's pages (the Code
+page, a password's second factor, registering, which then keeps no account waiting), and a Code page it sent again from keeps its code's flow, so
 the code already sent still works: its count is of its requests, each counted whatever came of it, so when it's
 told says nothing of the addresses it asked for.
 
