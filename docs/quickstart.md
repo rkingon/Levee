@@ -17,6 +17,15 @@ while Levee has no stable one). Pinned to a release:
 dotnet tool exec levee.cli@<version> new Acme.Billing
 ```
 
+Or installed, in a tool manifest of the directory's own (`--version <version>` for a release of your choosing):
+
+```sh
+dotnet new tool-manifest
+dotnet tool install levee.cli --prerelease
+dotnet levee new Acme.Billing
+cd Acme.Billing
+```
+
 Either way, `new` pins the app's tool manifest and packages to the version that ran, then restores and builds, so from
 then on `dotnet levee` inside the app is the version it was made with. Just after a release, the newest can still
 resolve the one before it, from NuGet's local cache of the package's versions; `dotnet nuget locals http-cache --clear`
@@ -31,6 +40,7 @@ What the app is made of beyond a project per role is a flag each:
 | `--no-jobs` | No Oxbow: no queue worked, no `Levee.Oxbow`, the pipeline test's Postgres without Oxbow's tables. |
 | `--composition` | A Composition project: the registration every Host shares (`Add<Name>(services, configuration)`), the access policy in it. Without one, the Host is the root. |
 | `--tool` | A Tool project: the owner's work for a database, every deploy: its migrations, Oxbow's tables, the roles the Hosts connect as, the modules and the grants ([the Tool, whole](postgres.md#the-tool-whole)). |
+| `--sign-in` | Sign-in: people signing in through the Host (Levee.Identity), by an emailed code, its store set up by the Tool, which it adds. Its delivery and admission are stubs that refuse until the app writes them ([From the scaffold](sign-in.md#from-the-scaffold)). |
 | `--web NAME` | A web, `src/<Name>.<NAME>`, written as `dotnet levee generate web` writes one; once per web (`--web Site --web Admin`). The first also writes `src/<Name>.Web`, what the webs share, and the app's pnpm workspace (`pnpm-workspace.yaml`, and `package.json` pinning pnpm, at its root), which each web joins. A web needs Node.js 20.19 or 22.12 and later, and pnpm (or corepack), to run, not to build; where they're there, `new` installs its packages before it builds, so the build holds its scripts to the rules. |
 | `--output DIR` | Where, if not `./<Name>`: a new directory, or one in use, as a repository just made with its README, `.gitignore` and `nuget.config` is. Its `.gitignore` and `.gitattributes` gain the app's lines, its `nuget.config` the app's source and its tool manifest (`dotnet-tools.json` at the root, as `dotnet new tool-manifest` writes it, or in `.config`) the app's tools, beside its own; any other file the app writes that's already there, or another solution, is named and refused before anything is written. |
 | `--package-source SOURCE` | A feed beside nuget.org (a local one, as trials use), written to the app's `nuget.config`. |
@@ -39,7 +49,9 @@ What the app is made of beyond a project per role is a flag each:
 
 ## One command to a signed-in page
 
-With Docker running, an app made with a web (`--web Portal`) is one command from a page:
+With Docker running, an app made with a web (`--web Portal`) is one command from a page. Made with `--sign-in` too, its
+web signs in through the Host's own pages once the app has written the stubs `new` leaves
+([From the scaffold](sign-in.md#from-the-scaffold)); what follows is the scaffold without it:
 
 ```sh
 dotnet levee dev

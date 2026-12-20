@@ -160,7 +160,8 @@ too: the Tool's `LeveeIdentitySetup.MigrateAsync` adds 0.19.1's constraints, whi
 3. **The release's migration, required before the app ends an organization** (`IMemberships.EndParentAsync`,
    [An organization ended](security.md#an-organization-ended)), and harmless to every other: a new migration of the app's
    (`dotnet ef migrations add Levee020`) whose `Up` is `migrationBuilder.UpgradeLeveeSchema()`
-   (`UpgradeLeveeSchema("<schema>")` where Levee is in a schema of the app's), which installs `levee_parent_end`. Until it
+   (`UpgradeLeveeSchema("<schema>")` where Levee is in a schema of the app's), which installs `levee_parent_end`
+   (the file `dotnet ef` writes lacks `using Levee.EntityFrameworkCore;`: add it). Until it
    runs and Levee's grants follow, `EndParentAsync` refuses, changing nothing, with that fix; the modules install without
    it, and nothing else reads it.
 4. **The Tool, as the owner, before any Host rolls,** as every deploy runs it: the migrations, then

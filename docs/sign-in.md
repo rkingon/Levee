@@ -393,7 +393,7 @@ stamp has moved), spent once while the account still holds that stamp unlocked, 
 A correct password whose challenge is issued (an authenticator's, or a code sent) ends the one an earlier password left
 open for the same authenticator or address: of two tabs or browsers at the code, only the later one's signs in. One whose
 code the hour's limit held back leaves the earlier one live. The code that locks the account sends the person to the Lockout page,
-as the password that locks it does. The sign-in is `pwd+otp`. Identity's authenticator keeps no record of a code once used, so within its window the same code
+as the password that locks it does. The app's decision is asked it as `pwd+otp` (`SignInAttempt.Method`), not an `amr` claim on the token. Identity's authenticator keeps no record of a code once used, so within its window the same code
 completes another password's challenge, as it does in Identity's own pages. It's the password's second factor alone: where
 codes are declared, a code to the account's address is still a sign-in of its own (`otp`), which the app's decision can
 refuse a client.
@@ -1913,7 +1913,11 @@ The web names the same client and secret as its own `Identity:ClientId` and `Ide
 one at `/signout-callback-oidc`: `dev` gives the Tool and each Host every web's URL as `Levee:Webs:<Web>`, by the name
 it lists the web by (`Levee:Webs:Site`, [the CLI](reference/cli.md)), and a deploy sets the same key. Where `dev` knows
 no URL for the web (it never ran it, and its `launchSettings.json` names no port), it sets none, and the docs' Tool
-registers the web on a later run. A client registered by hand (a tenant's server) is a verb of the
+registers the web on a later run. Where every Host names a database of its own (`Postgres:Host`, or a login's own `Host`
+or `Port`), `dev` runs no Tool, and `dotnet levee dev tool` refuses, since it runs as the owner of dev's database alone:
+run the Tool yourself against the database the Hosts name, as a deploy does (the server, the owner's login and the
+Hosts' logins, as `Postgres__...`), in Development (`DOTNET_ENVIRONMENT=Development`, for the web's client in the Tool's
+own `appsettings.Development.json`), with each web's URL as `dev` lists it (`Levee__Webs__Portal`). A client registered by hand (a tenant's server) is a verb of the
 Tool's, run against dev's database with `dotnet levee dev tool -- <args>`.
 
 A credential's access words are held by the dispatcher, not the policy, once the policy has granted the call: an
