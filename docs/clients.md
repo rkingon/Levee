@@ -761,8 +761,9 @@ metadata, and is the only one a token is issued for. All of it is [Sign-in](sign
   tools it names (the platform's policy, admissions and flag gates decided them), and fails where it fails. It projects
   no module of Levee's own's operation, the platform's staff's: those are the Host's own server's. A server in the Host
   handed a `Catalog` projects one only where the Host's own catalog holds it. A failure the platform answers is read back
-  with `Error.FromResponseAsync`, as `Levee.Client` reads it: its own kind, code and trace, `internal` too, and anything
-  that isn't its problem (a proxy's page) `platform.unreachable`.
+  with `Error.FromResponseAsync`, as `Levee.Client` reads it: its own kind, code and trace, `internal` too; a 401 or 403
+  with no body (the Host's authentication refusing an expired key) `unauthenticated` or `access.not_granted`; and anything
+  else that isn't its problem (a proxy's page, a body past 1 MiB) `platform.unreachable`.
 
 <!-- snippet: mcp-remote-server -->
 ```csharp

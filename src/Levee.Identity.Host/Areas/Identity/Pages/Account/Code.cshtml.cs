@@ -22,6 +22,9 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
 
     private const string VisitorCapped = "No new code was sent: codes were asked for here too many times this hour. Enter the code already sent, or try again later.";
 
+    /// <summary>A first code asked for past the visitor's own hour's codes, from a page with no code's flow to keep.</summary>
+    internal const string VisitorOut = "No code was sent: codes were asked for here too many times this hour. Try again later.";
+
     public CodeFlow? Flow { get; private set; }
 
     public int PerHour => methods.CodesPerAddressPerHour;
@@ -283,17 +286,17 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
 
     /// <summary>
     /// A password's second factor spent while the account held the flow's stamp, unlocked: it's signed in as it is now, and only
-    /// if it still is. The count of wrong passwords and codes before it ends here, with the sign-in they were tries at.
+    /// if it still is. The count of wrong passwords and codes before it ends with the sign-in they were tries at.
     /// </summary>
     private async Task<IActionResult> SecondFactorDoneAsync(IdentityUser holder, CodeFlow flow, CancellationToken ct)
     {
         await db.Entry(holder).ReloadAsync(ct);
-        if (db.Entry(holder).State == EntityState.Detached || holder.SecurityStamp != flow.Stamp || users.SupportsUserLockout && !(await users.ResetAccessFailedCountAsync(holder)).Succeeded)
+        if (db.Entry(holder).State == EntityState.Detached || holder.SecurityStamp != flow.Stamp)
         {
             Error = NoCode;
             return Page();
         }
-        return Done(await accounts.SignInAsync(HttpContext, holder, "pwd+otp", ct, existing: true), flow);
+        return Done(await accounts.SignInAsync(HttpContext, holder, "pwd+otp", ct, existing: true, endsTries: true), flow);
     }
 
     private async Task<IActionResult> NotHereAsync(string? registering, CancellationToken ct)
@@ -313,7 +316,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         {
             case SignedIn.Yes:
                 return LocalRedirect(Accounts.Next(HttpContext, Addresses.Local(HttpContext, flow.ReturnUrl)));
-            case SignedIn.LockedOut:
+            case SignedIn.LockedOut or SignedIn.Changed:
                 Error = NoCode;
                 return Page();
             case SignedIn.Unadmitted:

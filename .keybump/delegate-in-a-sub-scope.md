@@ -13,7 +13,7 @@ bump: minor
   delegate is held to the one key the member chose, compared exactly: a consent at `acme:live` reaches neither `acme` nor
   `acme:test`, and one in `acme` still reaches none of its sub-scopes. The member's role in the partition grants the
   words, read again on every call; the consent page and Connected apps name a sub-scope by its partition's name,
-  `Acme (live)` ([A sub-scope](docs/sign-in.md#a-sub-scope),
+  `Acme (live)`, where the app names partitions, else by its key ([A sub-scope](docs/sign-in.md#a-sub-scope),
   [the decision](docs/decisions/a-delegate-in-a-sub-scope.md)).
 
 ## Levee

@@ -9,7 +9,7 @@ bump: minor
   `FirstOrDefault` without `OrderBy` as a Host with an external login serves its Login page.
 
 ## Levee
-- **A flag the app neither sources nor plans** names `services.AddSingleton<IFlagSource, <YourFlagSource>>()` in its `Fix:`,
+- **A flag the app neither sources nor plans** names `services.AddSingleton<IFlagSource, YourFlagSource>()` in its `Fix:`,
   as plans.md registers one.
 
 ## Levee.Http
