@@ -244,3 +244,4 @@ static Levee.Http.ProviderKey.Bearer<TKey>(System.Linq.Expressions.Expression<Sy
 static Levee.Http.ProviderKey.Header<TKey>(string! name, System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! value) -> Levee.Http.ProviderKey!
 static Levee.Http.ProviderKey.Headers<TKey>(params (string! Name, System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! Value)[]! parts) -> Levee.Http.ProviderKey!
 static Levee.Http.ProviderKey.Query<TKey>(string! name, System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! value) -> Levee.Http.ProviderKey!
+Levee.Http.ProviderReply.Bytes(string! expectedMediaType) -> Levee.Result<byte[]!>

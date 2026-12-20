@@ -1,6 +1,6 @@
 ---
 status: declined
-release: next
+release: 0.20.0
 from: a trial
 ---
 

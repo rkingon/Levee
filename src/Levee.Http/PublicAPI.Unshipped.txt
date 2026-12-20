@@ -1,2 +1,1 @@
 #nullable enable
-Levee.Http.ProviderReply.Bytes(string! expectedMediaType) -> Levee.Result<byte[]!>

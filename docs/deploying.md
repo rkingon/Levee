@@ -122,6 +122,76 @@ An upgrade is a release like any other, its Tool first. Each step, in order:
 6. **Then the Hosts**, as [the release](#the-release) rolls them, or, where the release's section below says so, started once
    the Tool is done, the old release stopped before it ran.
 
+### From 0.19 to 0.20
+
+0.20.0 brings Levee.Invitations' and API access' schemas to version 4 and adds one function to Levee's own,
+`levee_parent_end`, each a function added beside what 0.19 reads, so a 0.19.1 Host runs beside 0.20 ones on the upgraded
+database and the 0.19.1 image stays the rollback for the Hosts (its Tool refuses modules a newer release recorded, naming
+the fix). Sign-in's store gets no migration of its own. From 0.19.0, [From 0.19.0 to 0.19.1](#from-0190-to-0191) holds
+too: the Tool's `LeveeIdentitySetup.MigrateAsync` adds 0.19.1's constraints, which a 0.20 Host checks for. In order:
+
+1. **The tool and the packages, to 0.20.0**, as for any release ([Upgrading](#upgrading)).
+2. **What the build and the start now ask of the app,** each named where it fails:
+   - **An MCP server that sends over the wire (`LeveeMcpOptions.Send`) sets `List` too, or it refuses to start:**
+     `o.List = (request, ct) => ...` sends `GET /ops` over the same wire as `Send`, as the same caller, and hands back its
+     answer as it came (`Error.FromResponseAsync` reads a failure), and its `tools/list` shows each caller what the platform
+     lists them ([MCP options](clients.md#options)). Where the platform's Host serves a `[Gated]` operation, or one whose
+     `[OperationMetadata]` holds a type, roll that Host to 0.20 before the MCP server: a 0.19 Host's `GET /ops` fails
+     listing one, and the server's `tools/list` answers that error until it runs 0.20.
+   - **An action's own `Accept` is the only one sent:** `WithHeader("Accept", ...)` no longer also asks for
+     `application/json` (`text/event-stream` for a streamed send). An action that relied on both names both:
+     `WithHeader("Accept", "application/vnd.acme+json, application/json")`.
+   - **An app's own `IMemberships`** compiles as it is, and refuses `EndParentAsync` with the fix until it implements it.
+3. **The release's migration, only where the app ends an organization** (`IMemberships.EndParentAsync`,
+   [An organization ended](security.md#an-organization-ended)): a new migration of the app's
+   (`dotnet ef migrations add Levee020`) whose `Up` is `migrationBuilder.UpgradeLeveeSchema()`
+   (`UpgradeLeveeSchema("<schema>")` where Levee is in a schema of the app's), which installs `levee_parent_end`. Until it
+   runs and Levee's grants follow, `EndParentAsync` refuses, changing nothing, with that fix; nothing else reads it.
+4. **The Tool, as the owner, before any Host rolls,** as every deploy runs it: the migrations, then
+   `LeveeSchema.Modules(LeveeComposition.Modules)`, which brings Levee.Invitations and Levee.ApiAccess to 4 (an
+   organization's pending invitations and its clients ended with it), then Levee's grants, then sign-in's store
+   (`LeveeIdentitySetup.MigrateAsync`, then `LeveeIdentitySetup.Grants`). A 0.20 Host refuses to start on a module of an
+   earlier version, on a sign-in store short of its newest migration, and where its identity login can't reach the
+   database to check, each naming the fix.
+5. **Then the Hosts**, as [the release](#the-release) rolls them. Every replica, 0.19 and 0.20 alike, shares the Data
+   Protection key ring under one application name ([Every replica](#every-replica)); a 0.20 Host now logs a Warning naming
+   that fix where its key ring can't open a code another sealed.
+6. **Once every replica runs 0.20, a deploy of its own** for what a 0.19 replica can't answer:
+   - **An authenticator app as a password's second factor** (`SignInMethods.SecondFactorBy(...)`,
+     [An authenticator app as the second factor](sign-in.md#an-authenticator-app-as-the-second-factor)): a 0.19 Host
+     can't check an authenticator's code, so a flow it's handed answers as a code that didn't sign in, and its own password
+     sign-in follows what its own build declares.
+   - **Flags answered by the app's own flag service** (`IFlagSource`,
+     [A flag from the app's own flag service](plans.md#a-flag-from-the-apps-own-flag-service)), registered in every
+     process that dispatches: a 0.19 replica reads `Levee.Plans` alone. While it rolls out, by version or by
+     configuration, have it answer null (or what `Levee.Plans` answers) for each flag moving to it, until every process
+     has it. An app on `Levee.Plans` alone gates and lists as it did.
+
+What changes at run time with nothing the app wrote:
+
+- **Every wrong password and code counts towards lockout** where a code follows the password
+  (`Passwords(secondFactor: true)`), until the code is proved; a right password no longer ends the count before it. During
+  the rollout a 0.19 replica's password step still ends it, until every replica runs 0.20.
+- **`CodesPerClientPerHour` counts a client address's requests**, each one whatever came of it, where it counted the codes
+  sent, so a visitor asking for addresses past their own hour's codes reaches it sooner; a 0.19 Host's requests aren't
+  among them during the rollout. A visitor past it is told so on the Code page, and keeps the code already sent.
+- **Codes from a 0.19.0 Host during the rollout:** a 0.19.1 or 0.20 Host stamps a code after the address's last one, a
+  0.19.0 Host its own clock's time. Beside a 0.19.0 Host whose clock runs behind, the code it sends after a newer Host's
+  isn't the live one (the earlier is, on every Host), and one at the very same stamp leaves both live, until the last
+  0.19.0 Host stops: roll through 0.19.1, or keep the replicas' clocks together.
+- **A consent at a sub-scope, where the app offers them** (`t.Subscopes(...)`, [A sub-scope](sign-in.md#a-sub-scope)): a
+  0.19.1 replica answers and refreshes a consent a 0.20 replica offered at `acme:live`; a request started on a 0.19.1
+  replica offers the partitions alone.
+- **A `[Gated]` operation nothing answers refuses the Host's start** as it starts, not only when the dispatcher is first
+  made.
+- **`GET /ops` lists a `[Gated]` operation, and an operation whose metadata repeats or shares a name,** each of which
+  failed the whole listing; a type in metadata is written as its full name. Every listing that answered before answers
+  the same.
+
+An app's `AGENTS.md` from an earlier `dotnet levee new` still names the version it was scaffolded at and copies text of
+that version's brief: nothing reads it as Levee's, but an agent may. Delete the version and the two copied paragraphs, or
+leave the file as it is; `dotnet levee brief` is always the pinned version's.
+
 ### From 0.19.0 to 0.19.1
 
 0.19.1 gives the app no migration and changes Levee's own schema in nothing: the tool and the packages to 0.19.1, the

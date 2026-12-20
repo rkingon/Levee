@@ -2116,3 +2116,12 @@ const Levee.LeveeErrors.SignInSignedIn = "sign_in.signed_in" -> string!
 const Levee.LeveeErrors.SignInTooMany = "sign_in.too_many" -> string!
 const Levee.LeveeErrors.SignInUnavailable = "sign_in.unavailable" -> string!
 const Levee.LeveeErrors.SignInVerificationInvalid = "sign_in.verification_invalid" -> string!
+const Levee.LeveeErrors.ParentHeld = "scope.parent_held" -> string!
+Levee.IMemberships.EndParentAsync(string! parent, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!
+Levee.IdentitySender
+const Levee.IdentitySender.Subject = "levee.identity" -> string!
+Levee.IFlagSource
+Levee.IFlagSource.IsOnAsync(string! flag, string! partition, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<bool?>
+Levee.IFlags
+Levee.IFlags.IsOnAsync<TFlag>(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
+static Levee.Error.FromResponseAsync(System.Net.Http.HttpResponseMessage! response, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Error!>!
