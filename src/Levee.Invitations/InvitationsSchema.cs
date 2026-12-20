@@ -12,9 +12,9 @@ internal sealed class InvitationsSchema : ModuleSchema
 {
     /// <summary>
     /// The schema's version: 2 reads what's pending to a person through one function of a fixed shape; 3 lists the parents with a
-    /// pending invitation to the platform's directory.
+    /// pending invitation to the platform's directory; 4 ends a parent's pending invitations as it's ended.
     /// </summary>
-    public const int Version = 3;
+    public const int Version = 4;
 
     /// <summary>Invitations to each partition, by address.</summary>
     public const string Table = "levee_invitation";
@@ -505,6 +505,13 @@ internal sealed class InvitationsSchema : ModuleSchema
                     where i.parent = k.parent and i.state = 'pending' and i.expires_at > now())
                   from unnest(p_parents) k(parent);
               end $$;
+            -- A parent's pending invitations ended as it's ended (version 4), by core's levee_parent_end alone, so granted to no one.
+            -- One already expired stays as it's listed, expired.
+            create or replace function {{schema}}.levee_parent_invitations_end(p_parent text) returns void language sql volatile
+              set search_path = {{schema}}, pg_temp
+              as $$ update {{schema}}.{{ParentTable}} i set state = 'revoked', ended_at = clock_timestamp(), ended_by = coalesce(current_setting('levee.subject', true), '')
+                    where i.parent = p_parent and i.state = 'pending' and i.expires_at > clock_timestamp() $$;
+            revoke all on function {{schema}}.levee_parent_invitations_end(text) from public;
             revoke all on function {{schema}}.levee_parent_invitation_directory_keys(text, integer) from public;
             revoke all on function {{schema}}.levee_parent_invitation_directory(text[]) from public;
             """;

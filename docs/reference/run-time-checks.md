@@ -1127,6 +1127,12 @@ The app's DbContext ran a command outside an operation's unit of work (…), so 
 … asked … to … the parent …, and …'s Levee schema can't do it for the platform (an installation from before 0.12.0), or the runtime role isn't granted what does (an earlier release's grants rerun since), so nothing is changed. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
 ```
 
+### Parent end not installed
+
+```text wrap
+… asked IMemberships to end the parent …, and …'s Levee schema can't end one (an installation from before 0.20.0), or the runtime role isn't granted what does (an earlier release's grants rerun since), so nothing is changed. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration) and LeveeSchema.Modules(LeveeComposition.Modules), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
+```
+
 ### Parent hold not installed
 
 ```text wrap
@@ -1977,6 +1983,18 @@ A … written to the wire is default(…), never made by its own parse, and its 
 
 ```text wrap
 … … is billed, and was sent from … where nothing records it: Levee.EntityFrameworkCore isn't composed. Fix: compose the app's database with AddLeveePostgres<TContext>(), which records each billed send.
+```
+
+### Bytes of a change
+
+```text wrap
+… … acts …, and its read took the answer as bytes: what an action that changes the vendor answers is what it did, which the app is held to as one of the vendor's records. Fix: read it as one, reply.Read<YourVendorRecord>(); a document the vendor keeps is fetched by an action of its own, [ProviderAction("<your-action>", Acts.Reads)].
+```
+
+### Bytes of a stream
+
+```text wrap
+… … is streamed, and its read took the answer as bytes, which are read whole within the provider's cap. Fix: send it whole, SendAsync(<yourRequest>, reply => reply.Bytes("<your/media-type>"), ct).
 ```
 
 ### Call entered twice

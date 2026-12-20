@@ -77,4 +77,11 @@ public sealed record AdminOrganizationMembers(string Organization) : IOperation<
 public sealed record AdminInviteToOrganization(string Organization, [property: Personal] string Address, MemberRole Role) : IOperation<Guid>;
 // end-snippet
 
+// begin-snippet: organization-close-contract
+// The platform's write that closes an organization: Levee's rows of it and the app's end together, or neither does.
+[Operation("organizations.close", "platform-admin", Summary = "Closes an organization: its members, clients and invitations ended, its profile removed.",
+    Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record CloseOrganization(string Organization) : IOperation<Unit>;
+// end-snippet
+
 public sealed record OrganizationMember(string Subject, string Role);
