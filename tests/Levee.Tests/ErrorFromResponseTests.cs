@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Levee.Tests;
 
@@ -103,6 +104,22 @@ public sealed class ErrorFromResponseTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_wait_given_as_a_time_is_measured_from_when_the_body_finished_arriving()
+    {
+        var time = new FakeTimeProvider();
+        using var slow = new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+        {
+            Content = new StreamContent(new Slow(time, Encoding.UTF8.GetBytes(Problem(Error.Unavailable("probe.busy", "Busy."))))),
+        };
+        slow.Content.Headers.ContentType = new("application/problem+json");
+        slow.Headers.RetryAfter = new(time.GetUtcNow().AddSeconds(30));
+
+        var busy = await ProblemResponse.ReadAsync(slow, time, Ct);
+
+        Assert.Equal(("probe.busy", TimeSpan.FromSeconds(10)), (busy.Code, busy.RetryAfter));
+    }
+
+    [Fact]
     public async Task Anything_but_the_platforms_own_problem_is_the_platform_out_of_reach()
     {
         using var page = Answer(HttpStatusCode.BadGateway, "<html>a proxy's page</html>", "text/html");
@@ -120,14 +137,43 @@ public sealed class ErrorFromResponseTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task The_callers_cancellation_isnt_read_as_the_platform_out_of_reach()
+    public async Task The_callers_cancellation_is_thrown_whether_or_not_the_body_is_held()
     {
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
-        using var broken = new HttpResponseMessage(HttpStatusCode.InternalServerError) { Content = new StreamContent(new BreaksOff()) };
-        broken.Content.Headers.ContentType = new("application/problem+json");
+        using var held = Answer(HttpStatusCode.NotFound, Problem(Error.NotFound("note.missing", "No such note.")), "application/problem+json");
+        await held.Content.LoadIntoBufferAsync(Ct);
+        using var streamed = new HttpResponseMessage(HttpStatusCode.InternalServerError) { Content = new StreamContent(new Stalls()) };
+        streamed.Content.Headers.ContentType = new("application/problem+json");
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Error.FromResponseAsync(broken, cancelled.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Error.FromResponseAsync(held, cancelled.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Error.FromResponseAsync(streamed, cancelled.Token));
+    }
+
+    [Fact]
+    public async Task A_body_that_stops_arriving_while_the_caller_waits_on_is_the_platform_out_of_reach()
+    {
+        using var timedOut = new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Content = new StreamContent(new TimesOut()) };
+        timedOut.Content.Headers.ContentType = new("application/problem+json");
+        timedOut.Headers.RetryAfter = new(TimeSpan.FromSeconds(30));
+
+        var down = await Error.FromResponseAsync(timedOut, Ct);
+
+        Assert.Equal((LeveeErrors.Unreachable, TimeSpan.FromSeconds(30)), (down.Code, down.RetryAfter));
+    }
+
+    [Fact]
+    public async Task A_problem_led_by_a_byte_order_mark_is_read()
+    {
+        using var marked = new HttpResponseMessage(HttpStatusCode.NotFound)
+        {
+            Content = new ByteArrayContent([.. Encoding.UTF8.GetPreamble(), .. Encoding.UTF8.GetBytes(Problem(Error.NotFound("note.missing", "No such note.")))]),
+        };
+        marked.Content.Headers.ContentType = new("application/problem+json");
+
+        var missing = await Error.FromResponseAsync(marked, Ct);
+
+        Assert.Equal(("note.missing", "t-1"), (missing.Code, missing.Trace));
     }
 
     [Fact]
@@ -140,11 +186,44 @@ public sealed class ErrorFromResponseTests : IAsyncDisposable
         Assert.Contains("Fix:", refused.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>A body that takes 20 seconds to arrive.</summary>
+    private sealed class Slow(FakeTimeProvider time, byte[] body) : MemoryStream(body)
+    {
+        private bool _arriving = true;
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (_arriving)
+            {
+                _arriving = false;
+                time.Advance(TimeSpan.FromSeconds(20));
+            }
+            return base.ReadAsync(buffer, cancellationToken);
+        }
+    }
+
+    /// <summary>A body that waits on its reader's cancellation.</summary>
+    private sealed class Stalls : MemoryStream
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return 0;
+        }
+    }
+
+    /// <summary>A body whose own read times out (the transport's deadline), the caller still waiting.</summary>
+    private sealed class TimesOut : MemoryStream
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            ValueTask.FromException<int>(new TaskCanceledException("The read timed out."));
+    }
+
     /// <summary>A body cut off as it's read.</summary>
     private sealed class BreaksOff : MemoryStream
     {
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
-            cancellationToken.IsCancellationRequested ? ValueTask.FromCanceled<int>(cancellationToken) : throw new IOException("The connection was reset.");
+            ValueTask.FromException<int>(new IOException("The connection was reset."));
 
         public override int Read(byte[] buffer, int offset, int count) => throw new IOException("The connection was reset.");
     }

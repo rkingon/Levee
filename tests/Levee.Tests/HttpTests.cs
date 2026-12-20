@@ -73,7 +73,7 @@ public sealed class HttpTests : IAsyncDisposable
         var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         Assert.True(response.IsSuccessStatusCode, body);
 
-        var speak = JsonSerializer.Deserialize<EarlierOperation[]>(body, LeveeJson.Answers)!.Single(o => o.Name == "probe.speak").Metadata;
+        var speak = JsonSerializer.Deserialize<EarlierOperation[]>(body, LeveeJson.Options)!.Single(o => o.Name == "probe.speak").Metadata;
 
         Assert.Equal(["Turn", "Label#1", "Label#2", "Levee.Tests.Kind", "Levee.Tests.KindAttribute", "Levee.Tests.Elsewhere.KindAttribute"], speak.Keys);
         Assert.Equal(("outside", true), (speak["Turn"]["reach"]!.GetValue<string>(), speak["Turn"]["pinned"]!.GetValue<bool>()));
@@ -82,8 +82,10 @@ public sealed class HttpTests : IAsyncDisposable
                 speak["Levee.Tests.KindAttribute"]["of"]!.GetValue<string>(), speak["Levee.Tests.Elsewhere.KindAttribute"]["of"]!.GetValue<string>()]);
     }
 
-    /// <summary>GET /ops' answer as 0.19 read it: every metadata value an object.</summary>
-    private sealed record EarlierOperation(string Name, IReadOnlyDictionary<string, System.Text.Json.Nodes.JsonObject> Metadata);
+    /// <summary>GET /ops' answer as 0.19 wrote it, read strictly: every metadata value an object.</summary>
+    private sealed record EarlierOperation(string Name, string Summary, string Access, string Effects, string Idempotency, bool ReadOnly, bool Streams,
+        System.Text.Json.Nodes.JsonNode Input, System.Text.Json.Nodes.JsonNode Result, IReadOnlyList<string> Errors, IReadOnlyList<string> Refusals,
+        IReadOnlyDictionary<string, System.Text.Json.Nodes.JsonObject> Metadata);
 
     [Fact]
     public async Task The_catalog_shows_each_numbers_unit_in_its_input_and_result()
