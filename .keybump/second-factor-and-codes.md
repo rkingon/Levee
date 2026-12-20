@@ -11,8 +11,8 @@ bump: minor
   A Host whose identity login can't reach the database refuses to start too, saying so.
 - **A pipeline test's fixture for a Host on Levee.Identity sets up sign-in's store:** the `identity` role,
   `LeveeIdentitySetup.MigrateAsync`, its grants and the Host's `Postgres:Logins:identity`, as
-  [the fixture](docs/testing.md#you-write) does, before the Host is built. A fixture from before that doesn't now
-  fails the Host's start, as a deploy would.
+  [the fixture](docs/testing.md#you-write) does, before the Host is built. A fixture written before 0.20 that
+  skips these now fails the Host's start, as a deploy would.
 - **Codes from a 0.19.0 Host during the rollout:** a 0.19.1 or 0.20 Host stamps a code after the address's last one, a
   0.19.0 Host its own clock's time. Beside a 0.19.0 Host whose clock runs behind, the code it sends after a newer Host's is
   not the live one (the earlier is, on every Host), and one at the very same stamp leaves both live, until the last 0.19.0

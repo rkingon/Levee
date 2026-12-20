@@ -261,29 +261,6 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task Where_Identitys_user_id_claim_is_sub_the_session_carries_one_sub_and_the_page_still_finds_its_account()
-    {
-        var db = await DatabaseAsync();
-        await using var app = await HostAsync(db, m => Codes(ByAuthenticator(m)), identity: o => o.Identity = i => i.ClaimsIdentity.UserIdClaimType = "sub",
-            services: Enrollments, map: a =>
-            {
-                Enrolling(a);
-                a.MapGet("/test/subjects", (HttpContext http) => http.User.FindAll("sub").Count())
-                    .RequireAuthorization(new AuthorizeAttribute { AuthenticationSchemes = LeveeIdentitySession.Scheme });
-            });
-        using var http = Client(app);
-        var address = Address();
-        using var registered = await PostAsync(http, "Identity/Account/Register", "Password", ("Name", address), ("Password", "Correct-horse-5"), ("ReturnUrl", "/"));
-        using var confirmed = await VerifyAsync(http, address);
-
-        var shown = await ShownAsync(http);
-        var subjects = await http.GetStringAsync("test/subjects", Ct);
-
-        Assert.NotNull(shown.Key);
-        Assert.Equal("1", subjects);
-    }
-
-    [Fact]
     public async Task A_key_waiting_to_be_set_up_is_never_shown_once_another_request_set_it_up()
     {
         var db = await DatabaseAsync();

@@ -2417,7 +2417,7 @@ there to write it with.
 
 **`Levee.Identity.LeveeIdentitySession`**: A browser signed in on the provider's pages, as a route of the Host's own acts for it: what a consent in a Host names (`MapLeveeConsent<TPage>(..., LeveeIdentitySession.Scheme, LeveeSignIn.Principal)`), its form's page, begin and callback each the session's, so the antiforgery token the page renders is the one the begin checks.
 
-- `const Scheme = "Levee.Identity.Session" -> string!`: The scheme: Identity's cookie, held as a person's sign-in is held (its stamp as it is now, not locked out, not a guest's account), in a person's token's claims (`sub`, `levee_caller`, the sign-in's `sid`), so the app's generated `LeveeSignIn.Principal` makes its person from it, and in Identity's user id claim, so a page of the app's own in the Host finds the account by `UserManager.GetUserAsync(User)`. No one where none is; its challenge is the sign-in page. No route authenticates by it but one that names it.
+- `const Scheme = "Levee.Identity.Session" -> string!`: The scheme: Identity's cookie, held as a person's sign-in is held (its stamp as it is now, not locked out, not a guest's account), in a person's token's claims (`sub`, `levee_caller`, the sign-in's `sid`), so the app's generated `LeveeSignIn.Principal` makes its person from it. No one where none is; its challenge is the sign-in page. No route authenticates by it but one that names it.
 
 **`Levee.Identity.LeveeIdentitySetup`**: Sign-in's owner work, run by a Tool every deploy: the libraries' tables, migrated as Levee ships them, the identity role's grants, and the clients the provider issues tokens to. Each is safe to run again. A Tool's alone (LEVEE018).
 

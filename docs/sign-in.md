@@ -443,13 +443,14 @@ internal sealed class AuthenticatorEnrollment(UserManager<IdentityUser> users, I
 <!-- end-snippet -->
 
 The page's routes name `LeveeIdentitySession.Scheme`, the person signed in on the provider's pages, held as their sign-in
-is; its principal carries Identity's user id claim beside `sub`, so Identity finds the account as on any of its pages,
-`UserManager.GetUserAsync(User)`:
+is. Its principal is a person's token's claims, so the account is the one its `sub` names, `UserManager.FindByIdAsync`;
+Identity's `GetUserAsync(User)` reads a claim it doesn't carry, and finds no one:
 
 <!-- snippet: authenticator-enrollment-routes -->
 ```csharp
-// The page's two steps, as the browser's session on the provider's pages: its principal holds Identity's user id, so
-// GetUserAsync finds the account. The key goes to no cache; the confirmation carries the page's antiforgery token.
+// The page's two steps, as the browser's session on the provider's pages: its principal is the person's token's claims, the
+// account's id its sub (Identity's GetUserAsync reads a claim it doesn't carry). The key goes to no cache; the confirmation
+// carries the page's antiforgery token.
 internal static class AuthenticatorEnrollmentRoutes
 {
     public static IEndpointRouteBuilder MapAuthenticatorEnrollment(this IEndpointRouteBuilder app, string path)
@@ -458,17 +459,20 @@ internal static class AuthenticatorEnrollmentRoutes
         app.MapGet(path, async (HttpContext http, UserManager<IdentityUser> users, AuthenticatorEnrollment enrollment, IAntiforgery antiforgery) =>
         {
             http.Response.Headers.CacheControl = "no-store";
-            return await users.GetUserAsync(http.User) is { } user && await enrollment.ShowAsync(user) is { } shown
+            return await AccountAsync(http, users) is { } user && await enrollment.ShowAsync(user) is { } shown
                 ? Results.Ok(new { shown.Key, Uri = shown.Uri.AbsoluteUri, antiforgery.GetAndStoreTokens(http).RequestToken })
                 : Results.NotFound();
         }).RequireAuthorization(signedIn);
         app.MapPost(path, async (HttpContext http, UserManager<IdentityUser> users, AuthenticatorEnrollment enrollment, IAntiforgery antiforgery) =>
-            await antiforgery.IsRequestValidAsync(http) && await users.GetUserAsync(http.User) is { } user
+            http.Request.HasFormContentType && await antiforgery.IsRequestValidAsync(http) && await AccountAsync(http, users) is { } user
                 && await enrollment.ConfirmAsync(user, (await http.Request.ReadFormAsync(http.RequestAborted))["code"].ToString())
                 ? Results.NoContent()
                 : Results.BadRequest()).RequireAuthorization(signedIn);
         return app;
     }
+
+    private static async Task<IdentityUser?> AccountAsync(HttpContext http, UserManager<IdentityUser> users) =>
+        http.User.FindFirst(LeveeClaims.Subject)?.Value is { } subject ? await users.FindByIdAsync(subject) : null;
 }
 ```
 <!-- end-snippet -->

@@ -237,7 +237,8 @@ public sealed class ConfigurationAnalyzer : DiagnosticAnalyzer
     {
         IPropertyReferenceOperation { Instance: { } instance } property when IsConfiguration(property.Property.ContainingType) => Root(instance),
         IInvocationOperation { Instance: { } instance } invocation when IsConfiguration(invocation.TargetMethod.ContainingType) => Root(instance),
-        IInvocationOperation { TargetMethod.IsExtensionMethod: true } extension => Root(extension.Arguments.FirstOrDefault()?.Value),
+        IInvocationOperation { TargetMethod.IsExtensionMethod: true } extension when Readers.Contains(extension.TargetMethod.ContainingType.ToDisplayString())
+            => Root(extension.Arguments.FirstOrDefault()?.Value),
         IConversionOperation conversion => Root(conversion.Operand),
         IArgumentOperation argument => Root(argument.Value),
         _ => operation,
@@ -262,7 +263,7 @@ public sealed class ConfigurationAnalyzer : DiagnosticAnalyzer
         }
         return root switch
         {
-            IPropertyReferenceOperation { Property.Name: "Parameters", Instance: IParameterReferenceOperation context }
+            IPropertyReferenceOperation { Property.Name: "Parameters", Instance: IParameterReferenceOperation { Parameter.Ordinal: 0 } context }
                 when context.Parameter.Type.ToDisplayString() == $"{FeatureManagement}.FeatureFilterEvaluationContext" && SymbolEqualityComparer.Default.Equals(context.Parameter.ContainingSymbol, method)
                 => Implements(method, "EvaluateAsync", i => i.ToDisplayString() == $"{FeatureManagement}.IFeatureFilter"
                     || i.OriginalDefinition.ToDisplayString() == $"{FeatureManagement}.IContextualFeatureFilter<TContext>"),

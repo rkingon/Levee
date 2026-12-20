@@ -144,11 +144,28 @@ public sealed class ConfigurationTests
                 {
                     public Task<bool> EvaluateAsync(FeatureFilterEvaluationContext c) => Task.FromResult(c.Parameters["On"] == "true");
                 }
+                // A contextual filter whose app context is an evaluation context too: only the filter's own is its definition.
+                public sealed class NestedFilter : IContextualFeatureFilter<FeatureFilterEvaluationContext>
+                {
+                    public Task<bool> EvaluateAsync(FeatureFilterEvaluationContext context, FeatureFilterEvaluationContext app) =>
+                        Task.FromResult(context.Parameters["On"] == "true" && app.Parameters["Acme:Key"] == "yes");
+                }
+                // An extension that hands back some other configuration isn't the filter's parameters read on.
+                public static class Elsewhere
+                {
+                    public static IConfiguration Settings(this IConfiguration parameters) => parameters;
+                }
+                public sealed class SettingsFilter : IFeatureFilter
+                {
+                    public Task<bool> EvaluateAsync(FeatureFilterEvaluationContext context) => Task.FromResult(context.Parameters.Settings()["Acme:Key"] == "yes");
+                }
             }
             """);
 
         var refused = output.Errors.Where(e => e.Id == "LEVEE039").Select(e => e.GetMessage(CultureInfo.InvariantCulture)).Order(StringComparer.Ordinal).ToList();
         Assert.Collection(refused,
+            m => Assert.Matches(@"NestedFilter\.EvaluateAsync\(.*\) reads app\.Parameters\[""Acme:Key""\] by name", m),
+            m => Assert.Matches(@"SettingsFilter\.EvaluateAsync\(.*\) reads context\.Parameters\.Settings\(\)\[""Acme:Key""\] by name", m),
             m => Assert.Matches(@"TenantFilter\.EvaluateAsync\(.*\) reads configuration\[""Rollout:Open""\] by name", m),
             m => Assert.Matches(@"TenantFilter\.Other\(.*\) reads context\.Parameters\[""On""\] by name", m));
     }

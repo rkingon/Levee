@@ -17,8 +17,7 @@ public static class LeveeIdentitySession
     /// <summary>
     /// The scheme: Identity's cookie, held as a person's sign-in is held (its stamp as it is now, not locked out, not a guest's
     /// account), in a person's token's claims (<c>sub</c>, <c>levee_caller</c>, the sign-in's <c>sid</c>), so the app's generated
-    /// <c>LeveeSignIn.Principal</c> makes its person from it, and in Identity's user id claim, so a page of the app's own in the Host
-    /// finds the account by <c>UserManager.GetUserAsync(User)</c>. No one where none is; its challenge is the sign-in page. No route
+    /// <c>LeveeSignIn.Principal</c> makes its person from it. No one where none is; its challenge is the sign-in page. No route
     /// authenticates by it but one that names it.
     /// </summary>
     public const string Scheme = "Levee.Identity.Session";
@@ -45,12 +44,6 @@ internal sealed class IdentitySessionHandler(IOptionsMonitor<AuthenticationSchem
         if (properties.Items.TryGetValue(Accounts.SignInId, out var session) && session is { Length: > 0 })
         {
             claims.Add(new(LeveeClaims.SessionId, session));
-        }
-        // What Identity reads the account by (UserManager.GetUserAsync(User)) on the app's pages here; never a second of a claim
-        // above, which LeveeSignIn.Principal refuses.
-        if (claims.All(c => c.Type != users.Options.ClaimsIdentity.UserIdClaimType))
-        {
-            claims.Add(new(users.Options.ClaimsIdentity.UserIdClaimType, user.Id));
         }
         return AuthenticateResult.Success(new(new ClaimsPrincipal(new ClaimsIdentity(claims, Scheme.Name, LeveeClaims.Subject, null)), Scheme.Name));
     }
