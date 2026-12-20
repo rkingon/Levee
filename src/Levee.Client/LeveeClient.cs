@@ -292,26 +292,7 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
     }
 
     /// <summary>The platform's problem, read back into its error; anything else (a proxy's page) is the platform out of reach.</summary>
-    private async Task<Error> FailureAsync(HttpResponseMessage response, CancellationToken ct)
-    {
-        // Whoever answered (the platform, or a gateway in front of it) may say when to come back.
-        var retryAfter = RetryAfter(response.Headers.RetryAfter, _options.Time);
-        if (Is(response, "application/problem+json"))
-        {
-            try
-            {
-                await using var content = await response.Content.ReadAsStreamAsync(ct);
-                if (await JsonSerializer.DeserializeAsync<ProblemView>(content, LeveeJson.Answers, ct) is { } problem)
-                {
-                    return ContractWire.ReadProblem(problem, (int)response.StatusCode, retryAfter, message => Unreachable(message, retryAfter));
-                }
-            }
-            catch (JsonException)
-            {
-            }
-        }
-        return Unreachable($"The platform answered {(int)response.StatusCode} with no problem of its own.", retryAfter);
-    }
+    private Task<Error> FailureAsync(HttpResponseMessage response, CancellationToken ct) => ProblemResponse.ReadAsync(response, _options.Time, ct);
 
     /// <summary>One send's time, from before it's sent to the last byte of its answer: the client's own timeout.</summary>
     private CancellationTokenSource Deadline(CancellationToken ct)
@@ -344,12 +325,9 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
         }
     }
 
-    /// <summary>When the platform says to come back: after a delay, or at a time, which is a delay from now.</summary>
-    private static TimeSpan? RetryAfter(RetryConditionHeaderValue? header, TimeProvider time) =>
-        header?.Delta ?? (header?.Date is { } at ? (at - time.GetUtcNow() is { Ticks: > 0 } wait ? wait : TimeSpan.Zero) : null);
+    private static TimeSpan? RetryAfter(RetryConditionHeaderValue? header, TimeProvider time) => ProblemResponse.RetryAfter(header, time);
 
-    private static bool Is(HttpResponseMessage response, string mediaType) =>
-        string.Equals(response.Content.Headers.ContentType?.MediaType, mediaType, StringComparison.OrdinalIgnoreCase);
+    private static bool Is(HttpResponseMessage response, string mediaType) => ProblemResponse.Is(response, mediaType);
 
     /// <summary>An answer that isn't the platform's contract; whatever gave it may still say when to come back.</summary>
     private Error NotThePlatform(HttpResponseMessage response) =>
@@ -358,8 +336,7 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
 
     internal static Error Unreachable(string message) => Unreachable(message, retryAfter: null);
 
-    private static Error Unreachable(string message, TimeSpan? retryAfter) =>
-        retryAfter is { } wait ? Error.Unavailable(LeveeErrors.Unreachable, message, wait) : Error.Unavailable(LeveeErrors.Unreachable, message);
+    private static Error Unreachable(string message, TimeSpan? retryAfter) => ProblemResponse.Unreachable(message, retryAfter);
 }
 
 /// <summary>

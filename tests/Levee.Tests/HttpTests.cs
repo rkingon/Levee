@@ -67,6 +67,25 @@ public sealed class HttpTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task The_catalog_keys_each_metadata_attribute_apart_each_an_object_as_its_earlier_readers_read_it()
+    {
+        using var response = await _http.GetAsync(new Uri("/ops", UriKind.Relative), TestContext.Current.CancellationToken);
+        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        Assert.True(response.IsSuccessStatusCode, body);
+
+        var speak = JsonSerializer.Deserialize<EarlierOperation[]>(body, LeveeJson.Answers)!.Single(o => o.Name == "probe.speak").Metadata;
+
+        Assert.Equal(["Turn", "Label#1", "Label#2", "Levee.Tests.Kind", "Levee.Tests.KindAttribute", "Levee.Tests.Elsewhere.KindAttribute"], speak.Keys);
+        Assert.Equal(("outside", true), (speak["Turn"]["reach"]!.GetValue<string>(), speak["Turn"]["pinned"]!.GetValue<bool>()));
+        Assert.Equal(["first", "second", "bare", "suffixed", "elsewhere"],
+            [speak["Label#1"]["text"]!.GetValue<string>(), speak["Label#2"]["text"]!.GetValue<string>(), speak["Levee.Tests.Kind"]["of"]!.GetValue<string>(),
+                speak["Levee.Tests.KindAttribute"]["of"]!.GetValue<string>(), speak["Levee.Tests.Elsewhere.KindAttribute"]["of"]!.GetValue<string>()]);
+    }
+
+    /// <summary>GET /ops' answer as 0.19 read it: every metadata value an object.</summary>
+    private sealed record EarlierOperation(string Name, IReadOnlyDictionary<string, System.Text.Json.Nodes.JsonObject> Metadata);
+
+    [Fact]
     public async Task The_catalog_shows_each_numbers_unit_in_its_input_and_result()
     {
         using var response = await _http.GetAsync(new Uri("/ops", UriKind.Relative), TestContext.Current.CancellationToken);

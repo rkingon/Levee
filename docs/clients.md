@@ -760,7 +760,40 @@ metadata, and is the only one a token is issued for. All of it is [Sign-in](sign
   app's `GET /ops` over the same wire as the same caller and hands its answer back as it came: `tools/list` shows only the
   tools it names (the platform's policy, admissions and flag gates decided them), and fails where it fails. It projects
   no module of Levee's own's operation, the platform's staff's: those are the Host's own server's. A server in the Host
-  handed a `Catalog` projects one only where the Host's own catalog holds it.
+  handed a `Catalog` projects one only where the Host's own catalog holds it. A failure the platform answers is read back
+  with `Error.FromResponseAsync`, as `Levee.Client` reads it: its own kind, code and trace, `internal` too, and anything
+  that isn't its problem (a proxy's page) `platform.unreachable`.
+
+<!-- snippet: mcp-remote-server -->
+```csharp
+// A server beside the agent, with no dispatcher of its own: each call and each listing goes to the platform's /ops on
+// the client the agent's key was set on, and a failure comes back as the platform's own error, internal and its trace too.
+public static IMcpServerBuilder WithPlatformTools(this IMcpServerBuilder mcp, HttpClient platform) =>
+    mcp.WithLeveeOperations(o =>
+    {
+        o.Catalog = Examples.Contracts.LeveeCatalog.Catalog;
+        o.Send = async (request, name, input, ct) =>
+        {
+            using var response = await platform.PostAsJsonAsync(new Uri($"/ops/{name}", UriKind.Relative), input, ct);
+            return await ReadAsync(response, ct);
+        };
+        o.List = async (request, ct) =>
+        {
+            using var response = await platform.GetAsync(new Uri("/ops", UriKind.Relative), ct);
+            return await ReadAsync(response, ct);
+        };
+    });
+
+private static async Task<Result<JsonElement>> ReadAsync(HttpResponseMessage response, CancellationToken ct)
+{
+    if (!response.IsSuccessStatusCode)
+    {
+        return await Error.FromResponseAsync(response, ct);
+    }
+    return await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+}
+```
+<!-- end-snippet -->
 
 ## What holds it
 

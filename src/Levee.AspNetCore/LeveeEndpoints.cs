@@ -585,7 +585,48 @@ public static class LeveeEndpointRouteBuilderExtensions
     private static OperationView View(OperationDescriptor d, IReadOnlyList<string> refusals, JsonSerializerOptions json) => new(
         d.Name, d.Summary, d.Access, d.Effects, d.Idempotency, d.ReadOnly, d.Streams,
         LeveeJson.Schema(d.InputType, json), LeveeJson.AnswerSchema(d.ResultType, json, d.ResultNulls), d.Errors, refusals,
-        d.Metadata.ToDictionary(m => m.GetType().Name.EndsWith("Attribute", StringComparison.Ordinal) ? m.GetType().Name[..^"Attribute".Length] : m.GetType().Name, m => Values(m, json)));
+        Metadata(d.Metadata, json));
+
+    /// <summary>
+    /// Each metadata attribute under a key of its own, every value an object as readers since the first release take it: its
+    /// short name, or where another type on the operation shares that, its full name (then its assembly-qualified one, then
+    /// an ordinal); a type used more than once is <c>key#1</c>, <c>key#2</c>, in the order it's declared.
+    /// </summary>
+    private static Dictionary<string, JsonObject> Metadata(IReadOnlyList<Attribute> metadata, JsonSerializerOptions json)
+    {
+        var types = metadata.Select(m => m.GetType()).Distinct().ToList();
+        var shared = types.GroupBy(Short).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
+        var keys = new Dictionary<Type, string>();
+        var taken = new HashSet<string>(StringComparer.Ordinal);
+        // A short name no other type shares keeps the key it always had, before any longer name is placed.
+        foreach (var type in types.Where(t => !shared.Contains(Short(t))))
+        {
+            keys[type] = Short(type);
+            taken.Add(Short(type));
+        }
+        foreach (var type in types.Where(t => shared.Contains(Short(t))))
+        {
+            var key = new[] { type.FullName, type.AssemblyQualifiedName }.FirstOrDefault(k => k is not null && !taken.Contains(k)) ?? type.Name;
+            for (var n = 2; taken.Contains(key); n++)
+            {
+                key = $"{type.FullName ?? type.Name}~{n}";
+            }
+            keys[type] = key;
+            taken.Add(key);
+        }
+        var written = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        foreach (var group in metadata.GroupBy(m => m.GetType()))
+        {
+            var used = group.ToList();
+            for (var i = 0; i < used.Count; i++)
+            {
+                written[used.Count == 1 ? keys[group.Key] : $"{keys[group.Key]}#{i + 1}"] = Values(used[i], json);
+            }
+        }
+        return written;
+
+        static string Short(Type type) => type.Name.EndsWith("Attribute", StringComparison.Ordinal) ? type.Name[..^"Attribute".Length] : type.Name;
+    }
 
     private static JsonObject Values(Attribute metadata, JsonSerializerOptions json)
     {
