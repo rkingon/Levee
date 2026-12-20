@@ -3045,8 +3045,21 @@ Providers__Mail=outbox Outbox__Directory=obj/outbox dotnet run --project src/Acm
 
 ## From the scaffold
 
-`dotnet levee new` writes a Host that signs no one in but Development's stand-in. Moving it to Levee.Identity is these
-steps, in this order, each building and its tests passing:
+`dotnet levee new --sign-in` writes all of what follows that's the same in every app: the packages and their references,
+the Host signing people in by an emailed code (`o.SignIn.EmailCodes(...)`), the policy's grant of sign-in's access to
+`SystemPrincipal { Subject: IdentitySender.Subject }` and its tests, the fixture's store, the Tool's store and its webs'
+clients (each from `Identity:Webs:<Web>`, its `ClientId` and `Secret`, once `Levee:Webs:<Web>` names its URL), and each web
+that signs people in (not a `--public` one, nor one `new` writes for a Host serving no HTTP) signing in through the Host,
+its Development client in its own settings and the Tool's alike (`--web`, or `generate web` after). What's the app's it writes as stubs that refuse until they're written, never a default that ships: the code's
+delivery, `SendSignInCodeHandler`, which sends nothing and answers `sign_in.delivery_unwired`, and who signs into which web,
+`DecideSignInHandler`, which admits no one. Both are tested as they refuse, so the tests change with them.
+
+```sh
+dotnet levee new Acme.Billing --composition --sign-in --web Portal
+```
+
+Without `--sign-in`, `dotnet levee new` writes a Host that signs no one in but Development's stand-in. Moving it to
+Levee.Identity is these steps, in this order, each building and its tests passing:
 
 1. **The packages:** `Levee.Identity` and `Levee.Identity.Host` in `Directory.Packages.props`, at Levee's version; the
    module referenced by the Adapter project that declares the app's context, the Host side by the Host, the Tool and the
@@ -3435,7 +3448,6 @@ leads are later; it's pending until its first token, as any client is, and read 
   mark it on the Host that runs Levee.Identity.
 - [A consent in a partition reaching its sub-scopes](decisions/a-consent-reaching-its-partitions-subscopes.md): consented at
   the sub-scope's own key, where the app offers it.
-- [`levee new` that scaffolds sign-in](decisions/levee-new-with-sign-in.md): the steps [from the scaffold](#from-the-scaffold).
 - [A `Levee.Testing` helper proving a staff grant matches at sign-in](decisions/a-staff-match-proved-in-a-pipeline-test.md): the
   decision's operation sent with `Staff` true and false.
 - [A person signed in to a Host that declares no sign-in method](decisions/a-host-that-declares-no-sign-in-method.md):

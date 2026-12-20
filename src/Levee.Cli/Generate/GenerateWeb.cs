@@ -109,6 +109,22 @@ internal static partial class GenerateWeb
         {
             plan.Create(Path.Combine(app.Root, path), content);
         }
+        // Where the app's Tool registers its webs from its Development settings, as new --sign-in writes it: this web's client
+        // there, and the same in the web's own, so dev signs it in with no setting of anyone's.
+        if (signsIn && Files.ProjectsOf(app.Root, "Tool").Select(t => Path.Combine(Path.GetDirectoryName(t)!, NewApp.DevelopmentSettings))
+                .Select(f => (File: f, Client: File.Exists(f) ? WebClients.Of(File.ReadAllText(f), name) : null))
+                .FirstOrDefault(t => t.Client is not null) is { Client: var (settings, id, secret) } clients)
+        {
+            if (settings != File.ReadAllText(clients.File))
+            {
+                plan.Edit(clients.File, text => WebClients.With(text, name) ?? text);
+            }
+            // A client the app set there already is the web's as the app set it; one it set without an id or secret, its to finish.
+            if (id is { Length: > 0 } && secret is { Length: > 0 })
+            {
+                plan.Create(Path.Combine(app.Root, "src", $"{app.Name}.{name}", NewApp.DevelopmentSettings), WebClients.Web(id, secret));
+            }
+        }
         if (!app.Solution.EndsWith(".slnx", StringComparison.OrdinalIgnoreCase))
         {
             throw new CliException($"{Path.GetFileName(app.Solution)} is a .sln, and a web is added to the app's .slnx; nothing was written. "

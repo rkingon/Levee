@@ -269,6 +269,107 @@ public sealed class ScaffoldToolTests : IDisposable
         Assert.Contains("SSL", production.Output, StringComparison.Ordinal);
     }
 
+    internal const int SignInTimeout = 45 * 60_000;
+
+    internal static Steps SignInPlan() => new(SignInTimeout, ("pack", TimeSpan.FromMinutes(4)), ("build", TimeSpan.FromMinutes(12)),
+        ("pipeline tests", TimeSpan.FromMinutes(4)), ("web tests", TimeSpan.FromMinutes(3)), ("postgres", TimeSpan.FromMinutes(2)),
+        ("tool", TimeSpan.FromMinutes(2)), ("tool refused", TimeSpan.FromMinutes(2)), ("tool with the webs", TimeSpan.FromMinutes(2)), ("host", TimeSpan.FromMinutes(2)));
+
+    /// <summary>
+    /// The scaffold as <c>new --sign-in</c> writes it, a web with it and one generated after it (and a public one, which signs no
+    /// one in): built, its pipeline tests on the fixture's sign-in store, its webs' tests, then its Tool on an empty database as
+    /// a deploy runs it, before dev knows the webs' URLs and after, each web registered as the client it names, and the Host
+    /// ready on Levee.Identity on the logins the Tool made.
+    /// </summary>
+    [Fact(Timeout = SignInTimeout)]
+    public async Task A_scaffold_with_sign_in_builds_tests_and_sets_its_store_and_webs_up_with_its_Tool()
+    {
+        if (ScaffoldDevTests.Docker() is { } why)
+        {
+            Assert.Skip($"The database is Postgres in Docker: {why}.");
+        }
+        var steps = SignInPlan();
+        var (packages, version) = await LeveePackages.PackedAsync(steps.Next("pack"), Ct);
+        using (var said = new StringWriter())
+        {
+            Assert.True(await global::Levee.Cli.Cli.RunAsync(["new", "Acme.Billing", "--composition", "--web", "Portal", "--package-source", packages, "--no-build", "--sign-in"],
+                said, said, _dir, ct: Ct) == 0, said.ToString());
+        }
+        var app = Path.Combine(_dir, "Acme.Billing");
+        var src = Path.Combine(app, "src");
+        foreach (var web in new[] { new[] { "generate", "web", "Admin" }, ["generate", "web", "Site", "--public"] })
+        {
+            using var said = new StringWriter();
+            Assert.True(await global::Levee.Cli.Cli.RunAsync(web, said, said, app, ct: Ct) == 0, said.ToString());
+        }
+        // The webs that sign in, each its client in the Tool's settings and its own alike; the public one in neither.
+        var clients = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(src, "Acme.Billing.Tool", "appsettings.Development.json"), Ct))!["Identity"]!["Webs"]!.AsObject();
+        Assert.Equal(["Portal", "Admin"], clients.Select(c => c.Key));
+        foreach (var (web, client) in clients)
+        {
+            var own = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(src, $"Acme.Billing.{web}", "appsettings.Development.json"), Ct))!["Identity"]!;
+            Assert.Equal(((string?)client!["ClientId"], (string?)client["Secret"]), ((string?)own["ClientId"], (string?)own["ClientSecret"]));
+            Assert.Contains("AddLeveeSignIn(builder.Configuration)", await File.ReadAllTextAsync(Path.Combine(src, $"Acme.Billing.{web}", "Program.cs"), Ct), StringComparison.Ordinal);
+        }
+        Assert.False(File.Exists(Path.Combine(src, "Acme.Billing.Site", "appsettings.Development.json")));
+
+        var scaffolded = global::Levee.Cli.Cli.Version;
+        await Edit(Path.Combine(app, "Directory.Packages.props"), $"Version=\"{scaffolded}\"", $"Version=\"{version}\"");
+        var machine = Environment.GetEnvironmentVariable("NUGET_PACKAGES") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
+        await Edit(Path.Combine(app, "nuget.config"), "<packageSources>", $"""
+            <fallbackPackageFolders><add key="machine" value="{machine}" /></fallbackPackageFolders>
+              <packageSources>
+            """);
+        var restored = new Dictionary<string, string> { ["NUGET_PACKAGES"] = Path.Combine(_dir, "restored") };
+        var build = await Processes.DotnetAsync(app, ["build", "Acme.Billing.slnx", "-c", Configuration, "-nologo", "-v:q", .. Child.NoBuildServers], steps.Next("build"), Ct, restored);
+        Assert.True(build.Code == 0, build.Output);
+
+        // The fixture's Host on Levee.Identity, its store as the Tool sets it up: sign-in's two stubs refuse, its grant holds.
+        var pipeline = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.PipelineTests", "bin", Configuration, "net10.0", "Acme.Billing.PipelineTests.dll")],
+            steps.Next("pipeline tests"), Ct);
+        Assert.True(pipeline.Code == 0, pipeline.Output);
+        // The pages' tests, against the stubbed platform: a browser's are the web scaffold's own tests' to run.
+        var webs = await Processes.DotnetAsync(app, ["test", Path.Combine("tests", "Acme.Billing.BrowserTests"), "-c", Configuration, "--no-build", "--filter", "FullyQualifiedName~PagesTests"],
+            steps.Next("web tests"), Ct, restored);
+        Assert.True(webs.Code == 0, webs.Output);
+
+        var started = await Processes.RunAsync(new ProcessStartInfo("docker", ["run", "--detach", "--name", _container, "--env", $"POSTGRES_PASSWORD={Owner}",
+            "--publish", "127.0.0.1::5432", "postgres:17-alpine"]), steps.Next("postgres"), Ct);
+        Assert.True(started.Code == 0, started.Output);
+        var port = await PortAsync();
+        var owner = new NpgsqlConnectionStringBuilder { Host = "127.0.0.1", Port = port, Database = "postgres", Username = "postgres", Password = Owner, Pooling = false }.ConnectionString;
+        await ReadyAsync(owner);
+
+        // Run from its build, its Development settings beside it: before dev knows a web's URL, no client; once it does, each
+        // web's, its redirects under the URL's path.
+        var tool = Path.Combine(src, "Acme.Billing.Tool", "bin", Configuration, "net10.0", "Acme.Billing.Tool.dll");
+        var first = await RunAsync(tool, Logins(port, owner: true, AppPassword), steps.Next("tool"));
+        Assert.True(first.Code == 0, first.Output);
+        Assert.Equal(0L, await ScalarAsync(owner, "select count(*) from identity.\"OpenIddictApplications\""));
+        // Two webs naming one client, though dev knows one's URL alone: refused before anything changes.
+        var shared = Logins(port, owner: true, AppPassword);
+        shared["Levee__Webs__Portal"] = "http://localhost:5201/portal/";
+        shared["Identity__Webs__Admin__ClientId"] = "portal";
+        var refused = await RunAsync(tool, shared, steps.Next("tool refused"));
+        Assert.NotEqual(0, refused.Code);
+        Assert.Contains("Admin and Portal name one client, portal.", refused.Output, StringComparison.Ordinal);
+        Assert.Equal(0L, await ScalarAsync(owner, "select count(*) from identity.\"OpenIddictApplications\""));
+        var urls = Logins(port, owner: true, AppPassword);
+        urls["Levee__Webs__Portal"] = "http://localhost:5201/portal/";
+        urls["Levee__Webs__Admin"] = "http://localhost:5202";
+        var second = await RunAsync(tool, urls, steps.Next("tool with the webs"));
+        Assert.True(second.Code == 0, second.Output);
+        Assert.Equal("admin http://localhost:5202/signin-oidc http://localhost:5202/signout-callback-oidc;"
+            + "portal http://localhost:5201/portal/signin-oidc http://localhost:5201/portal/signout-callback-oidc",
+            await ScalarAsync(owner, """
+                select string_agg("ClientId" || ' ' || ("RedirectUris"::jsonb ->> 0) || ' ' || ("PostLogoutRedirectUris"::jsonb ->> 0), ';' order by "ClientId")
+                from identity."OpenIddictApplications"
+                """));
+        Assert.Equal(true, await ScalarAsync(owner, "select has_schema_privilege('identity', 'identity', 'usage') and not has_schema_privilege('app', 'identity', 'usage')"));
+
+        await HostReadyAsync(Path.Combine(src, "Acme.Billing.Host", "bin", Configuration, "net10.0"), port, steps.Next("host"));
+    }
+
     /// <summary>The settings a deployment gives the Tool (with the owner's login) or the Host (without), each login's password its own.</summary>
     private static Dictionary<string, string> Logins(int port, bool owner, string appPassword)
     {
@@ -287,6 +388,8 @@ public sealed class ScaffoldToolTests : IDisposable
             ["Postgres__Logins__jobs__Password"] = "jobs-password",
             ["Postgres__Logins__drain__Username"] = "drain",
             ["Postgres__Logins__drain__Password"] = "drain-password",
+            ["Postgres__Logins__identity__Username"] = "identity",
+            ["Postgres__Logins__identity__Password"] = "identity-password",
         };
         if (owner)
         {

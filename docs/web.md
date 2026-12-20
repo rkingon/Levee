@@ -1838,7 +1838,9 @@ public static async Task SignInAsync(HttpRequestMessage request, IServiceProvide
   Development, where `dotnet levee dev` sets it. Its test's
   factory sets the same three (`web.UseSetting("Identity:Authority", "https://identity.test/")`, a provider never asked),
   and the test that posted to `/sign-in` sends the cookie above instead, asserting the platform was sent
-  `Bearer the-callers-token`. A web generated after the Host references Levee.Identity.Host is written this way.
+  `Bearer the-callers-token`. A web generated after the Host references Levee.Identity.Host is written this way, and where
+  the Tool registers its webs from its Development settings (`Identity:Webs`, as `new --sign-in` writes it), with its
+  Development client there and in its own settings alike ([Sign-in](sign-in.md#from-the-scaffold)).
 - **No sign-in at all:** a `--public` web, and every web `new` writes for a Host that serves no HTTP, forwards no
   credentials and registers no sign-in.
 
