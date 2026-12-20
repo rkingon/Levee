@@ -1246,7 +1246,9 @@ public static partial class LeveeSignIn
     /// <summary>Where a request whose session ended goes back to once it's signed in again: itself, when that's a path of this web's.</summary>
     internal static bool SameOrigin(Uri page, HttpRequest request) =>
         string.Equals(page.Scheme, request.Scheme, StringComparison.OrdinalIgnoreCase)
-        && string.Equals(page.IdnHost, new Uri($"{request.Scheme}://{request.Host.Value}").IdnHost, StringComparison.OrdinalIgnoreCase)
+        // HTTP/1.0 may send no Host: no origin to be the same as.
+        && Uri.TryCreate($"{request.Scheme}://{request.Host.Value}", UriKind.Absolute, out var origin)
+        && string.Equals(page.IdnHost, origin.IdnHost, StringComparison.OrdinalIgnoreCase)
         && page.Port == (request.Host.Port ?? (request.IsHttps ? 443 : 80));
 
     internal static string Back(HttpRequest request) => Local(request.PathBase + request.Path + request.QueryString, request);
