@@ -771,6 +771,12 @@ describe("a live page's stream", () => {
       const onPage = opened();
       onPage.dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/log-in' }));
       assert.deepEqual([went.length, onPage.closed], [2, true]);
+
+      // A page whose path reads as another host's: signed in again with no way back to it.
+      history.replaceState(null, '', `${location.origin}//elsewhere.test/orders?tab=2`);
+      assert.equal(location.pathname, '//elsewhere.test/orders');
+      opened().dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/log-in' }));
+      assert.equal(went[2], new URL('/app/log-in', document.baseURI).href);
     } finally {
       globalThis.fetch = fetch;
       location.assign = assign;
