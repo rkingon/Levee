@@ -28,9 +28,13 @@ upgraded database; the order to roll it is [From 0.19 to 0.20](docs/deploying.md
   configuration, have it answer null (or what `Levee.Plans` answers) for each flag moving to it, until every process has
   it ([A flag from the app's own flag service](docs/plans.md#a-flag-from-the-apps-own-flag-service)).
 - **Levee.Invitations' and API access' schemas are at version 4, and Levee's has `levee_parent_end`:** run the 0.20 Tool's
-  upgrade, modules and grants, as every deploy does, before rolling 0.20 Hosts, which refuse to start on a module of an
-  earlier version; a 0.19 Host runs beside it unchanged. An app's own `IMemberships` compiles as it is, and refuses
-  `EndParentAsync` with the fix until it implements it.
+  migrations, modules and grants, as every deploy does, before rolling 0.20 Hosts, which refuse to start on a module of an
+  earlier version; a 0.19 Host runs beside it unchanged. To roll back, roll back the Hosts only: don't rerun the 0.19.1
+  Tool on the upgraded database, which refuses modules a newer release recorded. An app that ends an organization
+  (`EndParentAsync`) adds a migration whose `Up` is `migrationBuilder.UpgradeLeveeSchema()`, which installs
+  `levee_parent_end`; until it runs, `EndParentAsync` refuses with that fix. An app's own `IMemberships` compiles as it
+  is, and refuses `EndParentAsync` with the fix until it implements it
+  ([From 0.19 to 0.20](docs/deploying.md#from-019-to-020)).
 - **An app's `AGENTS.md` from an earlier `dotnet levee new`** still names the version it was scaffolded at, and copies text
   of that version's brief: nothing reads it as Levee's, but an agent may. Delete the version and the two copied paragraphs,
   or leave the file as it is; `dotnet levee brief` is always the pinned version's.

@@ -126,8 +126,8 @@ An upgrade is a release like any other, its Tool first. Each step, in order:
 
 0.20.0 brings Levee.Invitations' and API access' schemas to version 4 and adds one function to Levee's own,
 `levee_parent_end`, each a function added beside what 0.19 reads, so a 0.19.1 Host runs beside 0.20 ones on the upgraded
-database and the 0.19.1 image stays the rollback for the Hosts (its Tool refuses modules a newer release recorded, naming
-the fix). Sign-in's store gets no migration of its own. From 0.19.0, [From 0.19.0 to 0.19.1](#from-0190-to-0191) holds
+database and the 0.19.1 image stays the rollback: roll back the Hosts only, and don't rerun the 0.19.1 Tool on the
+upgraded database, which refuses modules a newer release recorded. Sign-in's store gets no migration of its own. From 0.19.0, [From 0.19.0 to 0.19.1](#from-0190-to-0191) holds
 too: the Tool's `LeveeIdentitySetup.MigrateAsync` adds 0.19.1's constraints, which a 0.20 Host checks for. In order:
 
 1. **The tool and the packages, to 0.20.0**, as for any release ([Upgrading](#upgrading)).
