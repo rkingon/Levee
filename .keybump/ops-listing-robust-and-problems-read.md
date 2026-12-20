@@ -9,12 +9,15 @@ bump: minor
   `Levee.Client` uses: a problem agreeing with its status is the platform's kind, code, fields and trace, `internal`
   included; a 401 or 403 with no body (the Host's authentication refusing an expired key before any operation reads it)
   is `unauthenticated` or `access.not_granted`, the caller's to fix, never something to try again; anything else (a
-  proxy's page, a body that breaks off, one past 1 MiB, never read further) is `platform.unreachable`; each keeps
+  proxy's page, a body that breaks off, one past 1 MiB, the most taken to parse) is `platform.unreachable`; each keeps
   `Retry-After` ([MCP options](docs/clients.md#options)).
 
 ## Levee.Client
 - **A 401 or 403 with no body is `unauthenticated` or `access.not_granted`,** where it was `platform.unreachable`, and a
-  failure's body is read no further than 1 MiB: the client reads a failure as `Error.FromResponseAsync` does.
+  failure's body past 1 MiB is `platform.unreachable`, held no further: the client reads a failure as
+  `Error.FromResponseAsync` does. So a web's htmx region whose platform refuses no one by its status alone (an `/ops`
+  marked `.LeveeResource(...)`) goes to sign in, the app's `SignInAgain` page where it names one, and back, where it showed
+  the platform unavailable.
 
 ## Levee.AspNetCore
 - **`GET /ops` lists an operation whose metadata repeats or shares a name:** an `AllowMultiple` metadata attribute put on

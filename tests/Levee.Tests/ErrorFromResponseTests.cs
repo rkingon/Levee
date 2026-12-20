@@ -179,6 +179,28 @@ public sealed class ErrorFromResponseTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_body_written_a_byte_at_a_time_is_taken_to_a_problems_size_and_no_further()
+    {
+        using var exact = new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new ByteAtATime(ProblemResponse.MaxBody) };
+        using var over = new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new ByteAtATime(ProblemResponse.MaxBody + 1) };
+
+        var atCap = await Error.FromResponseAsync(exact, Ct);
+        var pastCap = await Error.FromResponseAsync(over, Ct);
+
+        Assert.Contains("with no problem of its own", atCap.Message, StringComparison.Ordinal);
+        Assert.Contains("more than a failure is read to", pastCap.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_callers_cancellation_as_the_body_ends_is_thrown()
+    {
+        using var cancelled = new CancellationTokenSource();
+        using var bare = new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new StreamContent(new CancelsAtItsEnd(cancelled)) };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Error.FromResponseAsync(bare, cancelled.Token));
+    }
+
+    [Fact]
     public async Task A_body_declared_past_a_problems_size_is_refused_unread()
     {
         using var declared = new HttpResponseMessage(HttpStatusCode.BadGateway) { Content = new StreamContent(new BreaksOff()) };
@@ -203,6 +225,7 @@ public sealed class ErrorFromResponseTests : IAsyncDisposable
         var down = await Error.FromResponseAsync(streamed, Ct);
 
         Assert.Equal((LeveeErrors.Unreachable, TimeSpan.FromSeconds(30)), (down.Code, down.RetryAfter));
+        Assert.Contains("more than a failure is read to", down.Message, StringComparison.Ordinal);
         // No further than the copy's one read past it.
         Assert.InRange(body.Taken, ProblemResponse.MaxBody, ProblemResponse.MaxBody + 128L * 1024);
     }
@@ -282,6 +305,41 @@ public sealed class ErrorFromResponseTests : IAsyncDisposable
     {
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
             ValueTask.FromException<int>(new TaskCanceledException("The read timed out."));
+    }
+
+    /// <summary>A body of <paramref name="length"/> spaces, of no declared length, written to its reader a byte at a time.</summary>
+    private sealed class ByteAtATime(int length) : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context)
+        {
+            for (var i = 0; i < length; i++)
+            {
+                stream.WriteByte((byte)' ');
+            }
+            return Task.CompletedTask;
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
+    /// <summary>An empty body whose end cancels the caller as it's read.</summary>
+    private sealed class CancelsAtItsEnd(CancellationTokenSource caller) : MemoryStream
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            caller.Cancel();
+            return ValueTask.FromResult(0);
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            caller.Cancel();
+            return 0;
+        }
     }
 
     /// <summary>A body cut off as it's read.</summary>

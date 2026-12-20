@@ -530,6 +530,24 @@ public sealed partial class ClientTests : IAsyncDisposable
     }
 
     [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, ErrorKind.Unauthenticated)]
+    [InlineData(HttpStatusCode.Forbidden, ErrorKind.Forbidden)]
+    public async Task A_call_the_platform_refuses_by_its_status_alone_is_the_callers_to_fix(HttpStatusCode status, ErrorKind kind)
+    {
+        var bare = new Rewrite(answer =>
+        {
+            answer.Dispose();
+            var rewritten = new HttpResponseMessage(status) { Content = new ByteArrayContent([]) };
+            rewritten.Headers.RetryAfter = new(TimeSpan.FromSeconds(30));
+            return rewritten;
+        });
+
+        var refused = (await Client(retries: 0, between: bare).SendAsync(new Echo("hi"), Ct)).Error!;
+
+        Assert.Equal((kind, TimeSpan.FromSeconds(30)), (refused.Kind, refused.RetryAfter));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_failures_body_is_read_no_further_than_a_failure_is_read(bool subscribing)

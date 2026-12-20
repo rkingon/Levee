@@ -83,7 +83,7 @@ public sealed record Error
     /// A platform's failure answer, read back as Levee.Client reads it, for a sender of the app's own (a remote MCP server's
     /// <c>Send</c> and <c>List</c>): a problem (<c>application/problem+json</c>) agreeing with the response's status is the
     /// platform's error, <see cref="ErrorKind.Internal"/> and its trace included; anything else (a proxy's page, a body that
-    /// breaks off or runs past 1 MiB, the most read, a problem that disagrees with its status) is <see cref="LeveeErrors.Unreachable"/>, an <see cref="ErrorKind.Unavailable"/> failure,
+    /// breaks off or runs past 1 MiB, the most taken to parse, a problem that disagrees with its status) is <see cref="LeveeErrors.Unreachable"/>, an <see cref="ErrorKind.Unavailable"/> failure,
     /// but for a 401 or 403 with no body, a credential refused before any operation read it: <see cref="LeveeErrors.Unauthenticated"/>,
     /// or <see cref="LeveeErrors.AccessNotGranted"/>. Each keeps the response's <c>Retry-After</c>. A success has no failure to read, and is refused.
     /// </summary>

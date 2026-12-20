@@ -40,6 +40,8 @@ internal static class ProblemResponse
         {
             return Unreachable($"The platform's answer broke off: {e.Message}", RetryAfter(response.Headers.RetryAfter, time));
         }
+        // Cancelled as the last of the body arrived: the caller's, whatever was read.
+        ct.ThrowIfCancellationRequested();
         if (body is null)
         {
             return Unreachable($"The platform answered {(int)response.StatusCode} with more than {MaxBody} bytes, more than a failure is read to.",
@@ -102,17 +104,56 @@ internal static class ProblemResponse
         return copied.ToArray();
     }
 
-    /// <summary>What a body is copied into, refusing the write that would take it past <see cref="MaxBody"/>.</summary>
-    private sealed class Capped(int capacity) : MemoryStream(capacity)
+    /// <summary>What a body is copied into, refusing the write that would take it past <see cref="MaxBody"/>: written in order, never sought.</summary>
+    private sealed class Capped(int capacity) : Stream
     {
-        // A MemoryStream's own async writes and, for a type derived from it, its span write all come here.
-        public override void Write(byte[] buffer, int offset, int count)
+        private readonly MemoryStream _held = new(capacity);
+
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+        public byte[] ToArray() => _held.ToArray();
+
+        public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
+
+        public override void Write(ReadOnlySpan<byte> buffer)
         {
-            if (Length + count > MaxBody)
+            if (_held.Length + buffer.Length > MaxBody)
             {
                 throw new PastCap();
             }
-            base.Write(buffer, offset, count);
+            _held.Write(buffer);
+        }
+
+        public override void WriteByte(byte value) => Write([value]);
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            Write(buffer.AsSpan(offset, count));
+            return Task.CompletedTask;
+        }
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Write(buffer.Span);
+            return ValueTask.CompletedTask;
+        }
+
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _held.Dispose();
+            }
+            base.Dispose(disposing);
         }
     }
 
