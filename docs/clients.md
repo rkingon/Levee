@@ -682,8 +682,8 @@ var mcp = builder.Services.AddMcpServer().WithHttpTransport()
   handed every tool it can never call. It only hides: a hidden tool called anyway is judged as before
   ([Security](security.md#what-a-caller-is-shown)). `GET /ops` lists the same way;
   the catalog a developer reads whole is the published `catalog.json`. A listing refused is a JSON-RPC error whose message
-  is the problem body: coded as its HTTP status where the caller is refused (`401` unauthenticated, `403`), `-32603` where
-  the server failed (`caller.unconfirmed`).
+  is the problem body: coded as its HTTP status where the caller is refused (any under 500: `401` unauthenticated, `403`,
+  `429 quota.exceeded`), `-32603` where the server failed (`caller.unconfirmed`, or a platform out of reach).
 
 **Held:** every call goes through the dispatcher's client path, authorized, scoped and audited, never to an internal
 operation; two operations that would share a tool's name, or one over 64 characters, refuse the start. Every call is
@@ -765,7 +765,8 @@ metadata, and is the only one a token is issued for. All of it is [Sign-in](sign
   handed a `Catalog` projects one only where the Host's own catalog holds it. A failure the platform answers is read back
   with `Error.FromResponseAsync`, as `Levee.Client` reads it: its own kind, code and trace, `internal` too; a 401 or 403
   with no body (the Host's authentication refusing an expired key) `unauthenticated` or `access.not_granted`; and anything
-  else that isn't its problem (a proxy's page, a body past 1 MiB) `platform.unreachable`.
+  else that isn't its problem (a proxy's page, a bare 429 from a gateway, a body past 1 MiB, a problem whose `kind` isn't
+  one of Levee's) `platform.unreachable`.
 
 <!-- snippet: mcp-remote-server -->
 ```csharp

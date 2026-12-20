@@ -154,8 +154,8 @@ internal static partial class GenerateAdapter
             var members = port.Methods.Select(m =>
             {
                 var member = m.Name.EndsWith("Async", StringComparison.Ordinal) ? m.Name[..^"Async".Length] : m.Name;
-                var typed = $"        public {answer}<{Answer(m)}> {member}({request} request) => {vendor}.Recorded();\n";
-                return acts == Acting.Once ? typed + $"\n        public {answer} {Verb(m)}Landed({request} request) => {vendor}.NotFound();\n" : typed;
+                var typed = $"    public {answer}<{Answer(m)}> {member}({request} request) => {vendor}.Recorded();\n";
+                return acts == Acting.Once ? typed + $"\n    public {answer} {Verb(m)}Landed({request} request) => {vendor}.NotFound();\n" : typed;
             });
             return $$"""
                 /// <summary>
