@@ -11,3 +11,6 @@ bump: minor
   the page's link to the provider, and refuses to start with a page that isn't a literal path of the web's own or is one
   of Levee's paths. Unset, nothing changes ([Webs](docs/web.md#in-production),
   [the decision](docs/decisions/the-apps-own-page-signs-in-again.md)).
+- **An htmx request whose session ended goes back to its page behind a proxy that names the default port** (`Host:
+  web.test:443`), where it went back to the web's root; and a live page whose path reads as another host's (`//host/…`)
+  signs in again with no `returnUrl`, rather than one the app's page would have to refuse.

@@ -1563,7 +1563,8 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   refused 503 `session.unavailable` (a page of the web's own; htmx the problem; a live page's recheck an empty 503) and
   the cookie kept, never cleared, so the next request asks again, until the session's own end. The web's sign-in (its
   GET) goes on as no one meanwhile, so a sign-in carrying a guest's merge still to be settled starts from it, and the
-  page offers it: "Finish signing in", back to the page. A refresh
+  page offers it: "Finish signing in", back to the page. The app's own sign-in page, where it names one, renders as no
+  one too (its GET; a post to it is refused 503 as the rest are). A refresh
   the provider refuses ends the session, and so do a session past its own end and one that holds no access token: that request,
   and any sent with the same cookie in the thirty seconds after (another tab's at once), is answered before anything of
   the app's runs, the browser sent to sign in again and back to the page it was on, as the page's own request is. A page
