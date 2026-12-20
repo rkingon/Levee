@@ -4,8 +4,8 @@ bump: patch
 
 ## Upgrading
 - **Oxbow 1.2.1:** an app that pins `Oxbow`, `Oxbow.EntityFrameworkCore` or `Oxbow.DataProtection` pins 1.2.1, which
-  `Levee.Oxbow`, `Levee.Inbound` and `Levee.Testing` take. Neither Oxbow's schema nor Levee's changes: no migration, and a
-  0.20.0 Host runs beside 0.20.1 on one database. A role that can't write the job's or queue's row (the app's runtime
+  `Levee.Oxbow`, `Levee.Inbound` and `Levee.Testing` take. Neither Oxbow's schema nor Levee's changes: no migration, and
+  a 0.20.0 Host runs beside 0.20.1 on one database. A role that can't write the job's or queue's row (the app's runtime
   role) can't cancel a job, or pause or resume a queue, by a control message alone once every Host that works the queue
   runs 0.20.1; a 0.20.0 Host still acts on the message alone.
 
