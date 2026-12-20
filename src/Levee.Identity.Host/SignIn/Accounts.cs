@@ -279,8 +279,8 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         {
             return true;
         }
-        // No sign-in is made of an account with no stamp or user name: Identity refuses to write either into its cookie or token.
-        if (user.SecurityStamp is not { } stamp || user.UserName is null)
+        // No sign-in is made of an account with no stamp: Identity refuses to write one into its cookie or token.
+        if (user.SecurityStamp is not { } stamp)
         {
             return false;
         }

@@ -481,10 +481,11 @@ one as unknown would protect nothing, and would make the listing a second policy
   never sends another a `list_changed`.
 - **As of the listing.** A grant revoked mid-session shows until the client lists again, and a call is refused; a grant
   added shows at the next listing.
-- **No caller, no tools.** Where the policy or an admission answers `ListsAsync`, a `Principal` that answers null is shown none of the
-  catalog's tools (every call would answer `unauthenticated`); `GET /ops` answers 401, as before.
-- **A failure fails the listing.** Where the policy or an admission answers `ListsAsync`, a lookup, a policy or an
-  admission that throws answers an error (`caller.unconfirmed`, `internal`), never every operation.
+- **No caller, no tools.** A `Principal` that answers null is shown none of the catalog's tools (every call would answer
+  `unauthenticated`), save a request that presented nothing where neither the policy nor an admission answers `ListsAsync`
+  and no operation is listed to staff alone, listed every tool as before; `GET /ops` answers 401, as before.
+- **A failure fails the listing.** A lookup, a policy or an admission that throws answers an error (`caller.unconfirmed`,
+  `internal`), never every operation.
 - **Beside the client, by the platform.** An MCP server with no dispatcher (`Send`) asks the platform's `GET /ops` as its
   caller (`List`) and shows what that lists, of what `Include` leaves (a caller it refuses, its 401, is refused the
   listing), less a module of Levee's own's operations, the
