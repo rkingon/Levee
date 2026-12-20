@@ -328,7 +328,9 @@ public sealed class ScaffoldToolTests : IDisposable
         var pipeline = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.PipelineTests", "bin", Configuration, "net10.0", "Acme.Billing.PipelineTests.dll")],
             steps.Next("pipeline tests"), Ct);
         Assert.True(pipeline.Code == 0, pipeline.Output);
-        var webs = await Processes.DotnetAsync(app, ["test", Path.Combine("tests", "Acme.Billing.BrowserTests"), "-c", Configuration, "--no-build"], steps.Next("web tests"), Ct, restored);
+        // The pages' tests, against the stubbed platform: a browser's are the web scaffold's own tests' to run.
+        var webs = await Processes.DotnetAsync(app, ["test", Path.Combine("tests", "Acme.Billing.BrowserTests"), "-c", Configuration, "--no-build", "--filter", "FullyQualifiedName~PagesTests"],
+            steps.Next("web tests"), Ct, restored);
         Assert.True(webs.Code == 0, webs.Output);
 
         var started = await Processes.RunAsync(new ProcessStartInfo("docker", ["run", "--detach", "--name", _container, "--env", $"POSTGRES_PASSWORD={Owner}",
