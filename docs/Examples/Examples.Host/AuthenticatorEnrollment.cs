@@ -52,20 +52,17 @@ internal sealed class AuthenticatorEnrollment(UserManager<IdentityUser> users, I
 
 // begin-snippet: authenticator-enrollment-routes
 // The page's two steps, as the browser's session on the provider's pages: its principal is the person's token's claims, the
-// account's id its sub (Identity's GetUserAsync reads a claim it doesn't carry). The key goes to no cache; the confirmation
-// carries the page's antiforgery token.
+// account's id its sub (Identity's GetUserAsync reads a claim it doesn't carry). The key goes out with the antiforgery token
+// the confirmation carries, which marks the response no-cache, no-store itself.
 internal static class AuthenticatorEnrollmentRoutes
 {
     public static IEndpointRouteBuilder MapAuthenticatorEnrollment(this IEndpointRouteBuilder app, string path)
     {
         var signedIn = new AuthorizeAttribute { AuthenticationSchemes = LeveeIdentitySession.Scheme };
         app.MapGet(path, async (HttpContext http, UserManager<IdentityUser> users, AuthenticatorEnrollment enrollment, IAntiforgery antiforgery) =>
-        {
-            http.Response.Headers.CacheControl = "no-store";
-            return await AccountAsync(http, users) is { } user && await enrollment.ShowAsync(user) is { } shown
+            await AccountAsync(http, users) is { } user && await enrollment.ShowAsync(user) is { } shown
                 ? Results.Ok(new { shown.Key, Uri = shown.Uri.AbsoluteUri, antiforgery.GetAndStoreTokens(http).RequestToken })
-                : Results.NotFound();
-        }).RequireAuthorization(signedIn);
+                : Results.NotFound()).RequireAuthorization(signedIn);
         app.MapPost(path, async (HttpContext http, UserManager<IdentityUser> users, AuthenticatorEnrollment enrollment, IAntiforgery antiforgery) =>
             http.Request.HasFormContentType && await antiforgery.IsRequestValidAsync(http) && await AccountAsync(http, users) is { } user
                 && await enrollment.ConfirmAsync(user, (await http.Request.ReadFormAsync(http.RequestAborted))["code"].ToString())

@@ -681,7 +681,9 @@ var mcp = builder.Services.AddMcpServer().WithHttpTransport()
   them, within their credential's access words, less what the app's admissions would refuse them whatever the input, so an agent holding one narrow grant isn't
   handed every tool it can never call. It only hides: a hidden tool called anyway is judged as before
   ([Security](security.md#what-a-caller-is-shown)). `GET /ops` lists the same way;
-  the catalog a developer reads whole is the published `catalog.json`.
+  the catalog a developer reads whole is the published `catalog.json`. A listing refused is a JSON-RPC error whose message
+  is the problem body: coded as its HTTP status where the caller is refused (`401` unauthenticated, `403`), `-32603` where
+  the server failed (`caller.unconfirmed`).
 
 **Held:** every call goes through the dispatcher's client path, authorized, scoped and audited, never to an internal
 operation; two operations that would share a tool's name, or one over 64 characters, refuse the start. Every call is

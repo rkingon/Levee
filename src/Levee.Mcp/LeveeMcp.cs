@@ -336,8 +336,16 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
         throw new InvalidOperationException("LeveeMcpOptions.List answered something other than GET /ops' answer. Fix: hand back its body as it came, an array of operations, each with its name.");
     }
 
-    private static McpException Refused(Error error) =>
-        new(JsonSerializer.Serialize(ProblemView.From(error, Activity.Current?.TraceId.ToHexString() ?? ActivityTraceId.CreateRandom().ToHexString()), LeveeJson.Options));
+    /// <summary>
+    /// A listing refused as a JSON-RPC error. The caller's own refusal is coded as its HTTP status, an application-defined code
+    /// clear of the range JSON-RPC and MCP reserve; the server's failure is an internal error.
+    /// </summary>
+    private static McpProtocolException Refused(Error error)
+    {
+        var status = ProblemView.StatusOf(error.Code, error.Kind);
+        return new(JsonSerializer.Serialize(ProblemView.From(error, Activity.Current?.TraceId.ToHexString() ?? ActivityTraceId.CreateRandom().ToHexString()), LeveeJson.Options),
+            status < 500 ? (McpErrorCode)status : McpErrorCode.InternalError);
+    }
 
     private static readonly Action<Microsoft.Extensions.Logging.ILogger, string, Exception?> RenderFailedMessage =
         Microsoft.Extensions.Logging.LoggerMessage.Define<string>(Microsoft.Extensions.Logging.LogLevel.Error, new(1, "RenderFailed"),
