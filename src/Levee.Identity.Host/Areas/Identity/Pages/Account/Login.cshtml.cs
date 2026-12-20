@@ -63,13 +63,24 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
             await ShowAsync("That username or password isn't right.");
             return Page();
         }
-        var checkedPassword = await signIn.CheckPasswordSignInAsync(user, password, lockoutOnFailure: true);
-        if (checkedPassword.IsLockedOut)
+        // Checked as Identity's sign-in checks a password, but a wrong one is counted in one statement whether or not the browser
+        // waits (two at once both count), and a right one clears nothing: the count ends only with the sign-in it was tries at.
+        if (!await signIn.CanSignInAsync(user))
+        {
+            await ShowAsync("That username or password isn't right.");
+            return Page();
+        }
+        if (users.SupportsUserLockout && await users.IsLockedOutAsync(user))
         {
             return RedirectToPage("Lockout");
         }
-        if (!checkedPassword.Succeeded)
+        var checkedAs = user.SecurityStamp;
+        if (!await users.CheckPasswordAsync(user, password))
         {
+            if (await accounts.CountAsync(accounts.GuessAtProved(user, checkedAs)))
+            {
+                return RedirectToPage("Lockout");
+            }
             await ShowAsync("That username or password isn't right.");
             return Page();
         }
@@ -131,6 +142,11 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
                 await deliveries.SendAsync(channel, issued.Code, ct);
             }
             return RedirectToPage("Code", new { flow = challenge });
+        }
+        if (users.SupportsUserLockout && !(await users.ResetAccessFailedCountAsync(user)).Succeeded)
+        {
+            await ShowAsync("That username or password isn't right.");
+            return Page();
         }
         return await DoneAsync(await accounts.SignInAsync(HttpContext, user, "pwd", ct, existing: true));
     }

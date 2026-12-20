@@ -270,8 +270,9 @@ and a tenant's providers and what their first sign-in makes ([below](#a-first-si
 
 - **Identity's users:** `IdentityUser`, the same in every app (users are global; what the app keeps about a person is its
   own table, keyed by their subject), with only the methods the app declares (below). Lockout on, and every wrong password
-  or code counts towards it; passkeys' storage (Identity's schema version 3); external logins, each a scheme the app adds to
-  its authentication in `host.Identity(o => ..., auth => auth.AddGoogle(...))`. An address (an email, a phone number) is kept only once a
+  or code counts towards it, in one statement whether or not the browser waits for the answer, so tries at once all count;
+  the count ends once every factor a sign-in asks is proved, never at a right password a code still follows; passkeys' storage
+  (Identity's schema version 3); external logins, each a scheme the app adds to its authentication in `host.Identity(o => ..., auth => auth.AddGoogle(...))`. An address (an email, a phone number) is kept only once a
   code confirmed it, and one account holds a confirmed address. No Identity roles: membership's roles are the roles.
 - **OpenIddict's server:** the authorization code flow with PKCE and refresh tokens for a web or a native app, client
   credentials for a server, the device authorization grant for a CLI or a TV, a guest grant for a native app's guest, ending a session, revoking a token and introspecting one.
@@ -352,8 +353,9 @@ told says nothing of the addresses it asked for.
 
 A code is redeemed only in the browser that asked for it (its challenge kept in a short-lived cookie of the provider's), once
 (its flow ends as it's spent, so the same code entered again is no live code), and a second factor's code only for the
-password it follows. It signs into the account holding the address as it was
-written: Identity finds an account by an email's normalized form, under which two mailboxes a mail server delivers apart
+password it follows: bound to the account and the security stamp the password proved, each wrong one counted towards that
+account's lockout (and none once its stamp has moved), spent only while the account still holds that stamp unlocked. It
+signs into the account holding the address as it was written: Identity finds an account by an email's normalized form, under which two mailboxes a mail server delivers apart
 (`ς` and `σ`) are one, so a code to one spelling never signs into the account holding the other. Until the code proves the mailbox, that address answers as one with no account; once it has, the page says the address
 can't sign in here and links back to signing in. A case is no spelling: sign-in keeps an email lower-cased, and compares the
 one an account holds so too. The operation that sends it is the app's: the code in a
