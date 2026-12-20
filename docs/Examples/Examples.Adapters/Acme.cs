@@ -96,6 +96,17 @@ internal sealed class AcmePartsApi(ProviderClient<AcmePartsApi> acme)
             _ => reply.Unexpected(),
         }, ct);
     // end-snippet
+
+    // begin-snippet: provider-bytes
+    // A part's drawing is a PDF, no record: read as the bytes Acme sent, held to the media type asked for.
+    [ProviderAction("parts.drawing", Acts.Reads)]
+    public Task<Result<byte[]>> DrawingAsync(string number, CancellationToken ct) =>
+        acme.SendAsync(ProviderRequest.Get($"parts/{Uri.EscapeDataString(number)}/drawing").WithHeader("Accept", "application/pdf"), reply => reply.Status switch
+        {
+            HttpStatusCode.OK => reply.Bytes("application/pdf"),
+            _ => reply.Unexpected(),
+        }, ct);
+    // end-snippet
 }
 
 [Provider("acme_quotes", Naming = JsonKnownNamingPolicy.SnakeCaseLower, Dev = DevUses.Sandbox)]
@@ -130,6 +141,8 @@ internal sealed class AcmePartsStandIn : IAcmePartsApiStandIn
         "parts/NONE" => Vendor.NotFound(),
         var path => StandInAnswer.Json(HttpStatusCode.OK, new AcmePart(path["parts/".Length..], "Gasket")),
     };
+
+    public StandInAnswer Drawing(StandInRequest request) => StandInAnswer.Body(HttpStatusCode.OK, "application/pdf", "%PDF-1.7\n"u8.ToArray());
 }
 // end-snippet
 

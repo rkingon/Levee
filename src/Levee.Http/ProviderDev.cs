@@ -315,7 +315,15 @@ internal sealed partial class ProviderDev
         }
         // Read once, as the edge's own hold reads it: past the cap what was read is gone from the wire, so it fails here as it would there.
         var body = await call.Answer.ReadAsync(response.Content, ct) ?? throw new AnswerTooLargeException(call.Answer.WholeCap);
-        var kept = Answered(response.StatusCode, body, response.Content.Headers.ContentType?.ToString(), retryAfter, attempt.Request);
+        var kept = Answered(response.StatusCode, body, null, retryAfter, attempt.Request);
+        // Every Content-Type as sent, raw: one parsed of several would let a read held to one media type take it.
+        if (response.Content.Headers.NonValidated.TryGetValues("Content-Type", out var types))
+        {
+            foreach (var type in types)
+            {
+                kept.Content.Headers.TryAddWithoutValidation("Content-Type", type);
+            }
+        }
         foreach (var (name, values) in response.Headers.Where(h => !h.Key.Equals("Retry-After", StringComparison.OrdinalIgnoreCase)))
         {
             kept.Headers.TryAddWithoutValidation(name, values);

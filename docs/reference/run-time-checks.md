@@ -1985,6 +1985,18 @@ A … written to the wire is default(…), never made by its own parse, and its 
 … … is billed, and was sent from … where nothing records it: Levee.EntityFrameworkCore isn't composed. Fix: compose the app's database with AddLeveePostgres<TContext>(), which records each billed send.
 ```
 
+### Bytes of a change
+
+```text wrap
+… … acts …, and its read took the answer as bytes: what an action that changes the vendor answers is what it did, which the app is held to as one of the vendor's records. Fix: read it as one, reply.Read<YourVendorRecord>(); a document the vendor keeps is fetched by an action of its own, [ProviderAction("<your-action>", Acts.Reads)].
+```
+
+### Bytes of a stream
+
+```text wrap
+… … is streamed, and its read took the answer as bytes, which are read whole within the provider's cap. Fix: send it whole, SendAsync(<yourRequest>, reply => reply.Bytes("<your/media-type>"), ct).
+```
+
 ### Call entered twice
 
 ```text wrap

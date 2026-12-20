@@ -78,8 +78,9 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
             message.Version = taken.Version;
             message.VersionPolicy = taken.VersionPolicy;
         }
-        else
+        else if (!headers.Any(h => string.Equals(h.Key, "Accept", StringComparison.OrdinalIgnoreCase)))
         {
+            // An action's own Accept (a document it reads as bytes) stands alone: beside the default, a vendor that negotiates could pick JSON.
             message.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(Streamed ? "text/event-stream" : "application/json"));
         }
         foreach (var (name, value) in headers)
