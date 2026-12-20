@@ -425,7 +425,8 @@ internal sealed class AuthenticatorEnrollment(UserManager<IdentityUser> users, I
         {
             return null;
         }
-        var account = Uri.EscapeDataString(await users.GetUserNameAsync(user) ?? user.Id);
+        // Labelled as the person knows the account, its email; its user name may be an id no one reads.
+        var account = Uri.EscapeDataString(await users.GetEmailAsync(user) ?? await users.GetUserNameAsync(user) ?? user.Id);
         return (key, new Uri($"otpauth://totp/Examples:{account}?secret={key}&issuer=Examples&digits=6"));
     }
 
@@ -446,6 +447,30 @@ is; its principal carries Identity's user id claim beside `sub`, so Identity fin
 `UserManager.GetUserAsync(User)`:
 
 <!-- snippet: authenticator-enrollment-routes -->
+```csharp
+// The page's two steps, as the browser's session on the provider's pages: its principal holds Identity's user id, so
+// GetUserAsync finds the account. The key goes to no cache; the confirmation carries the page's antiforgery token.
+internal static class AuthenticatorEnrollmentRoutes
+{
+    public static IEndpointRouteBuilder MapAuthenticatorEnrollment(this IEndpointRouteBuilder app, string path)
+    {
+        var signedIn = new AuthorizeAttribute { AuthenticationSchemes = LeveeIdentitySession.Scheme };
+        app.MapGet(path, async (HttpContext http, UserManager<IdentityUser> users, AuthenticatorEnrollment enrollment, IAntiforgery antiforgery) =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            return await users.GetUserAsync(http.User) is { } user && await enrollment.ShowAsync(user) is { } shown
+                ? Results.Ok(new { shown.Key, Uri = shown.Uri.AbsoluteUri, antiforgery.GetAndStoreTokens(http).RequestToken })
+                : Results.NotFound();
+        }).RequireAuthorization(signedIn);
+        app.MapPost(path, async (HttpContext http, UserManager<IdentityUser> users, AuthenticatorEnrollment enrollment, IAntiforgery antiforgery) =>
+            await antiforgery.IsRequestValidAsync(http) && await users.GetUserAsync(http.User) is { } user
+                && await enrollment.ConfirmAsync(user, (await http.Request.ReadFormAsync(http.RequestAborted))["code"].ToString())
+                ? Results.NoContent()
+                : Results.BadRequest()).RequireAuthorization(signedIn);
+        return app;
+    }
+}
+```
 <!-- end-snippet -->
 
 Where no code is declared, a first password is the app's to set (`UserManager.AddPasswordAsync` on its own page), since
