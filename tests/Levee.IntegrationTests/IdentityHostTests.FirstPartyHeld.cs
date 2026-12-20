@@ -148,6 +148,41 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task A_wrong_guess_counts_towards_the_accounts_lockout_whether_or_not_the_client_waits_for_the_answer()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, Codes);
+        var address = Address();
+        await CodeSignInAsync(Client(app), address);
+        var id = (await FirstPartyHolderAsync(app, address))!.Id;
+        var session = (await FirstSendAsync(Client(app), address)).Body.GetProperty("auth_session").GetString()!;
+        var wrong = Outbox.Last(address) == "000000" ? "111111" : "000000";
+
+        using var gone = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        await using (var held = await Held.TakeAsync(db, AccountRow(id)))
+        {
+            var abandoned = Task.Run(async () =>
+            {
+                using var response = await Client(app).PostAsync("connect/challenge", new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["client_id"] = "first", ["client_secret"] = "first-secret", ["auth_session"] = session, ["code"] = wrong,
+                }), gone.Token);
+            }, Ct);
+            await held.WaitedOnByAsync(1);
+            await gone.CancelAsync();
+            await held.ReleaseAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => abandoned);
+        }
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(10);
+        while ((await FirstPartyHolderAsync(app, address))!.AccessFailedCount == 0 && DateTimeOffset.UtcNow < deadline)
+        {
+            await Task.Delay(50, Ct);
+        }
+
+        Assert.Equal(1, (await FirstPartyHolderAsync(app, address))!.AccessFailedCount);
+    }
+
+    [Fact]
     public async Task Wrong_guesses_at_once_each_count_towards_the_accounts_lockout()
     {
         var db = await DatabaseAsync();

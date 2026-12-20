@@ -22,6 +22,9 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
 
     private const string VisitorCapped = "No new code was sent: codes were asked for here too many times this hour. Enter the code already sent, or try again later.";
 
+    /// <summary>A first code asked for past the visitor's own hour's codes, from a page with no code's flow to keep.</summary>
+    internal const string VisitorOut = "No code was sent: codes were asked for here too many times this hour. Try again later.";
+
     public CodeFlow? Flow { get; private set; }
 
     public int PerHour => methods.CodesPerAddressPerHour;
@@ -185,7 +188,11 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         (string, string)? bound = secondFactor ? (holder!.Id, flow.Stamp!) : null;
         switch (await codes.RedeemAsync(flow.Challenge, flow.Channel, flow.Address, flow.Purpose, code, ct, guess, bound))
         {
-            case Redeemed.Wrong:
+            // The password proved whose account it is, so its lockout is no secret; an address's code answers as any other.
+            case Redeemed.Locked when secondFactor:
+                flow.End(HttpContext);
+                return RedirectToPage("Lockout");
+            case Redeemed.Wrong or Redeemed.Locked:
                 Error = "That code isn't right.";
                 return Page();
             case not Redeemed.Yes:
@@ -209,8 +216,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                 // A registration whose address an account already confirmed: that account is who proved it; the registration goes.
                 await registrations.DiscardAsync(registering, ct);
             }
-            await users.ResetAccessFailedCountAsync(holder);
-            return Done(await accounts.SignInAsync(HttpContext, holder, "otp", ct, existing: true), flow);
+            return Done(await accounts.SignInAsync(HttpContext, holder, "otp", ct, existing: true, spentAt: flow.Channel), flow);
         }
         // A registration's account goes on only while it's still a registration: removed since, or anyone else by now, it's no one's to confirm.
         var registered = registering is not null && await registrations.PendingAsync(registering, ct) ? await users.FindByIdAsync(registering) : null;
@@ -226,7 +232,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                 {
                     await registrations.EndAsync(made.Id, ct);
                 }
-                return Done(await accounts.SignInAsync(HttpContext, made, "otp", ct), flow);
+                return Done(await accounts.SignInAsync(HttpContext, made, "otp", ct, spentAt: flow.Channel), flow);
             case { Outcome: ClaimOutcome.Held, User: { } held } when !Accounts.HeldAs(held, flow.Channel, flow.Address):
                 return await NotHereAsync(registering, ct);
             case { Outcome: ClaimOutcome.Held, User: { } held }:
@@ -235,7 +241,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                 {
                     await registrations.DiscardAsync(registering, ct);
                 }
-                return Done(await accounts.SignInAsync(HttpContext, held, "otp", ct, existing: true), flow);
+                return Done(await accounts.SignInAsync(HttpContext, held, "otp", ct, existing: true, spentAt: flow.Channel), flow);
             default:
                 return Done(SignedIn.NotAllowed, flow);
         }
@@ -262,7 +268,11 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         switch (await codes.RedeemAsync(flow.Challenge, holder.Id, flow.Stamp!, () => users.VerifyTwoFactorTokenAsync(holder, provider, typed), ct))
         {
             case Redeemed.Wrong:
-                await accounts.CountAsync(accounts.GuessAtProved(holder, flow.Stamp));
+                if (await accounts.CountAsync(accounts.GuessAtProved(holder, flow.Stamp)))
+                {
+                    flow.End(HttpContext);
+                    return RedirectToPage("Lockout");
+                }
                 Error = "That code isn't right.";
                 return Page();
             case not Redeemed.Yes:
@@ -275,17 +285,17 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
 
     /// <summary>
     /// A password's second factor spent while the account held the flow's stamp, unlocked: it's signed in as it is now, and only
-    /// if it still is. The count of wrong passwords and codes before it ends here, with the sign-in they were tries at.
+    /// if it still is. The count of wrong passwords and codes before it ends with the sign-in they were tries at.
     /// </summary>
     private async Task<IActionResult> SecondFactorDoneAsync(IdentityUser holder, CodeFlow flow, CancellationToken ct)
     {
         await db.Entry(holder).ReloadAsync(ct);
-        if (db.Entry(holder).State == EntityState.Detached || holder.SecurityStamp != flow.Stamp || users.SupportsUserLockout && !(await users.ResetAccessFailedCountAsync(holder)).Succeeded)
+        if (db.Entry(holder).State == EntityState.Detached || holder.SecurityStamp != flow.Stamp)
         {
             Error = NoCode;
             return Page();
         }
-        return Done(await accounts.SignInAsync(HttpContext, holder, "pwd+otp", ct, existing: true), flow);
+        return Done(await accounts.SignInAsync(HttpContext, holder, "pwd+otp", ct, existing: true, endsTries: true), flow);
     }
 
     private async Task<IActionResult> NotHereAsync(string? registering, CancellationToken ct)
@@ -305,7 +315,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         {
             case SignedIn.Yes:
                 return LocalRedirect(Accounts.Next(HttpContext, Addresses.Local(HttpContext, flow.ReturnUrl)));
-            case SignedIn.LockedOut:
+            case SignedIn.LockedOut or SignedIn.Changed:
                 Error = NoCode;
                 return Page();
             case SignedIn.Unadmitted:

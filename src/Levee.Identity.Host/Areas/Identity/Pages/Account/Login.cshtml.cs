@@ -133,8 +133,14 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
                 return Page();
             }
             var stamp = await users.GetSecurityStampAsync(user);
-            var issued = (await codes.IssueAsync(channel, address, CodePurpose.SecondFactor, IdentityEndpoints.Visitor(HttpContext),
-                methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct)).Code;
+            var issue = await codes.IssueAsync(channel, address, CodePurpose.SecondFactor, IdentityEndpoints.Visitor(HttpContext),
+                methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct);
+            if (issue.VisitorRefused)
+            {
+                await ShowAsync(CodeModel.VisitorOut);
+                return Page();
+            }
+            var issued = issue.Code;
             var challenge = issued?.Challenge ?? SignInCodeStore.Unissued();
             new CodeFlow(channel, address, CodePurpose.SecondFactor, challenge, Addresses.Local(HttpContext, ReturnUrl), user.Id, stamp).Keep(HttpContext);
             if (issued is not null)
@@ -143,12 +149,7 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
             }
             return RedirectToPage("Code", new { flow = challenge });
         }
-        if (users.SupportsUserLockout && !(await users.ResetAccessFailedCountAsync(user)).Succeeded)
-        {
-            await ShowAsync("That username or password isn't right.");
-            return Page();
-        }
-        return await DoneAsync(await accounts.SignInAsync(HttpContext, user, "pwd", ct, existing: true));
+        return await DoneAsync(await accounts.SignInAsync(HttpContext, user, "pwd", ct, existing: true, endsTries: true));
     }
 
     public async Task<IActionResult> OnPostPasskeyOptionsAsync() =>
@@ -192,6 +193,9 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
                 return RedirectToPage("Lockout");
             case SignedIn.Unadmitted:
                 await ShowAsync(Unadmitted);
+                return Page();
+            case SignedIn.Changed:
+                await ShowAsync("That username or password isn't right.");
                 return Page();
             default:
                 await ShowAsync("This account can't sign in yet.");

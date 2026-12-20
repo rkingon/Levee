@@ -14,8 +14,9 @@ public sealed class LeveeMcpOptions
 {
     /// <summary>
     /// Who a call runs as, in-process (the request's user, a turn's agent), or null for no one. Required unless <see cref="Send"/>
-    /// is set. Where the access policy or an admission answers listing (<see cref="IAccessPolicy.ListsAsync"/>), it's who a
-    /// <c>tools/list</c> is for too, asked with that request and no <see cref="RequestContext{TParams}.Params"/>.
+    /// is set. It's who a <c>tools/list</c> is for too, asked with that request and no <see cref="RequestContext{TParams}.Params"/>,
+    /// and listed as <c>GET /ops</c> lists them: what the access policy and the admissions list (<see cref="IAccessPolicy.ListsAsync"/>),
+    /// within their credential's access words.
     /// </summary>
     public Func<RequestContext<CallToolRequestParams>, ValueTask<Principal?>>? Principal { get; set; }
 
@@ -238,23 +239,22 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
     }
 
     /// <summary>
-    /// <paramref name="listed"/> as the access policy and the admissions list it to the caller, when either answers listing
-    /// (<see cref="IAccessPolicy.ListsAsync"/>, <see cref="IAdmission.ListsAsync"/>); as it is otherwise, asking no one. Over
-    /// the wire, as the app's <c>GET /ops</c> lists it (<see cref="LeveeMcpOptions.List"/>). Only this projection's tools are judged.
+    /// <paramref name="listed"/> as <c>GET /ops</c> lists it to the caller: in-process, by the same listing (the access policy, the
+    /// admissions, the credential's access words); over the wire, as the app's own answers (<see cref="LeveeMcpOptions.List"/>).
+    /// Only this projection's tools are judged.
     /// </summary>
     internal static async ValueTask<ListToolsResult> ListAsync(ListToolsResult listed, RequestContext<ListToolsRequestParams> request,
         IReadOnlyDictionary<string, OperationTool> tools, LeveeMcpOptions mcp, IServiceProvider root, CancellationToken ct)
     {
         var services = request.Services ?? root;
         var ours = listed.Tools.Where(t => tools.ContainsKey(t.Name)).Select(t => tools[t.Name].Descriptor).ToList();
+        // A remote projection's platform lists by caller itself, asked through List; an in-process one asks its own listing.
         await using var listing = ours.Count > 0 && mcp.Send is null ? services.GetService<Dispatcher>()?.Listing() : null;
-        // A remote projection's platform lists by caller itself, asked through List; an in-process one asks its own access policy.
-        var byCaller = listing is { ByCaller: true } ? listing : null;
         var remote = mcp.List;
         // A credential presented and refused, or one that can't be attributed, is no one, as a call's and GET /ops' are, never
         // the anonymous caller it would resolve to.
         var credential = request.Services?.GetService<IRequestCredential>();
-        if (ours.Count == 0 || (byCaller is null && remote is null && credential is null))
+        if (ours.Count == 0 || (listing is null && remote is null && credential is null))
         {
             return listed;
         }
@@ -265,12 +265,12 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
         try
         {
             selection = credential is null ? null : await credential.SelectAsync(services, request.User is not null);
-            if (selection is not { Stops: true } && (byCaller is not null || remote is not null))
+            if (selection is not { Stops: true } && (listing is not null || remote is not null))
             {
                 // The delegate a call runs as, asked with no tool's parameters: its request is tools/list, its user the selection's.
                 var asked = new RequestContext<CallToolRequestParams>(request.Server, request.JsonRpcRequest, null!) { Services = request.Services };
                 projected = Projected.Of(asked, selection);
-                caller = byCaller is null ? null : await projected.MapAsync(mcp.Principal!);
+                caller = listing is null ? null : await projected.MapAsync(mcp.Principal!);
             }
         }
         catch (BlankSubjectException e)
@@ -294,7 +294,7 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
         {
             throw Refused(Error.Unauthenticated(stopped.Why!));
         }
-        if (byCaller is null && remote is null)
+        if (listing is null && remote is null)
         {
             return listed;
         }
@@ -305,11 +305,18 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
             var names = answered.IsSuccess ? Listed(answered.Value) : throw Refused(answered.Error);
             shown = [.. ours.Where(d => names.Contains(d.Name))];
         }
-        // Without a caller none of them is shown: each call would answer unauthenticated.
-        else if (caller is not null && byCaller is not null)
+        else if (caller is not null)
         {
-            var result = await byCaller.ListedAsync(caller, ours, ct);
+            var result = await listing!.ListedAsync(caller, ours, ct);
             shown = result.IsSuccess ? [.. result.Value] : throw Refused(result.Error);
+        }
+        // No one, from a request that presented nothing and carries no signed-in user, where nothing lists by caller: every
+        // tool, as it always was. Otherwise, a credential or a user mapped to no one included, none: each call would answer
+        // unauthenticated.
+        else if (listing is { ByCaller: false } && selection is not { Outcome: SelectionOutcome.Proven or SelectionOutcome.App }
+            && request.User?.Identities.Any(i => i.IsAuthenticated) != true)
+        {
+            shown = [.. ours];
         }
         listed.Tools = [.. listed.Tools.Where(t => !tools.TryGetValue(t.Name, out var tool) || shown.Contains(tool.Descriptor))];
         // Absent, a scope reads as public, which a shared gateway may answer to every caller.

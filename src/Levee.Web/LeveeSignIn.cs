@@ -1246,7 +1246,9 @@ public static partial class LeveeSignIn
     /// <summary>Where a request whose session ended goes back to once it's signed in again: itself, when that's a path of this web's.</summary>
     internal static bool SameOrigin(Uri page, HttpRequest request) =>
         string.Equals(page.Scheme, request.Scheme, StringComparison.OrdinalIgnoreCase)
-        && string.Equals(page.IdnHost, new Uri($"{request.Scheme}://{request.Host.Value}").IdnHost, StringComparison.OrdinalIgnoreCase)
+        // HTTP/1.0 may send no Host: no origin to be the same as.
+        && Uri.TryCreate($"{request.Scheme}://{request.Host.Value}", UriKind.Absolute, out var origin)
+        && string.Equals(page.IdnHost, origin.IdnHost, StringComparison.OrdinalIgnoreCase)
         && page.Port == (request.Host.Port ?? (request.IsHttps ? 443 : 80));
 
     internal static string Back(HttpRequest request) => Local(request.PathBase + request.Path + request.QueryString, request);
@@ -1303,8 +1305,9 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
         }
         var oidc = provider.Get(OpenIdConnectDefaults.AuthenticationScheme);
         var paths = LeveeWebPaths.Of(_http.RequestServices);
+        // Only the methods Levee maps at the sign-out path: an app's own endpoint on another method there is guarded as any.
         if (request.Path == oidc.CallbackPath || request.Path == oidc.SignedOutCallbackPath || request.Path == oidc.RemoteSignOutPath
-            || request.Path == paths.SignOut)
+            || request.Path == paths.SignOut && (HttpMethods.IsGet(request.Method) || HttpMethods.IsPost(request.Method)))
         {
             return false;
         }
@@ -1312,8 +1315,8 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
         var session = await _http.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme);
         if (LeveeSignIn.UnrefreshedThisRequest(_http))
         {
-            // The cookie is still the session's, which a later request refreshes: nothing runs as no one, and nothing signs it
-            // out. The web's sign-in goes on, so a sign-in carrying a guest's merge still to be answered finishes from it; a
+            // The cookie is still the session's, which a later request refreshes: nothing signs it out, and only the pages a
+            // browser signs in from run as no one. The web's sign-in goes on, so a sign-in carrying a guest's merge still to be answered finishes from it; a
             // guest's with no merge to finish waits, since a sign-in begun now couldn't carry it and would come back to it refused.
             // A refresh answered late leaves the session whole for the next request, which binds its guest to the sign-in as ever.
             if (HttpMethods.IsGet(request.Method) && request.Path == paths.SignIn && !LeveeSignIn.AnsweredLateThisRequest(_http)
@@ -1436,9 +1439,7 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
 
     /// <summary>The page an htmx request came from (<c>HX-Current-URL</c>), when it's this web's; its root otherwise.</summary>
     internal static string Page(HttpRequest request) =>
-        Uri.TryCreate(request.Headers["HX-Current-URL"].ToString(), UriKind.Absolute, out var page)
-        && string.Equals(page.Scheme, request.Scheme, StringComparison.OrdinalIgnoreCase)
-        && string.Equals(page.Authority, request.Host.Value, StringComparison.OrdinalIgnoreCase)
+        Uri.TryCreate(request.Headers["HX-Current-URL"].ToString(), UriKind.Absolute, out var page) && LeveeSignIn.SameOrigin(page, request)
             ? LeveeSignIn.Local(page.PathAndQuery, request)
             : $"{request.PathBase}/";
 

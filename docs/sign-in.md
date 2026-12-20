@@ -271,7 +271,9 @@ and a tenant's providers and what their first sign-in makes ([below](#a-first-si
 - **Identity's users:** `IdentityUser`, the same in every app (users are global; what the app keeps about a person is its
   own table, keyed by their subject), with only the methods the app declares (below). Lockout on, and every wrong password
   or code counts towards it, in one statement whether or not the browser waits for the answer, so tries at once all count;
-  the count ends once every factor a sign-in asks is proved, never at a right password a code still follows; passkeys' storage
+  the count ends with the sign-in its tries were at, once every factor it asks is proved and nothing else refuses it (the app's
+  decision at a first-party grant included), never at a right password a code still follows; a code that signs in alone,
+  already spent, is never refused for a wrong guess counted meanwhile that doesn't lock the account; passkeys' storage
   (Identity's schema version 3); external logins, each a scheme the app adds to its authentication in `host.Identity(o => ..., auth => auth.AddGoogle(...))`. An address (an email, a phone number) is kept only once a
   code confirmed it, and one account holds a confirmed address. No Identity roles: membership's roles are the roles.
 - **OpenIddict's server:** the authorization code flow with PKCE and refresh tokens for a web or a native app, client
@@ -347,8 +349,9 @@ client address is one however the connection writes it (an IPv4 address mapped i
 provider's pages and at a first-party send alike. The page answers the same whether the address has an account, has had
 its hour's codes, or the send failed, so it says nothing of who's signed up, and it says the hourly cap to everyone; a
 failed send is logged and in the audit, and a send the cap refused is logged at Warning, naming which cap and never the
-address. A client address past its own twenty is told so on the Code page, and a page it sent again from keeps its code's
-flow, so the code already sent still works: its count is of its requests, each counted whatever came of it, so when it's
+address. A client address past its own twenty is told so wherever it asks for a code on the provider's pages (the Code
+page, a password's second factor, registering, which then keeps no account waiting), and a Code page it sent again from keeps its code's flow, so
+the code already sent still works: its count is of its requests, each counted whatever came of it, so when it's
 told says nothing of the addresses it asked for.
 
 A code is redeemed only in the browser that asked for it (its challenge kept in a short-lived cookie of the provider's), once
@@ -387,7 +390,10 @@ sent the declared code as before; with no code declared, its password doesn't si
 account by a password. The code is checked through the same challenge a sent code's flow has: bound to the account and the
 security stamp the password proved, five tries, each wrong one counted towards the account's lockout (and none once its
 stamp has moved), spent once while the account still holds that stamp unlocked, so two right tries at once sign in once.
-The sign-in is `pwd+otp`. Identity's authenticator keeps no record of a code once used, so within its window the same code
+A correct password whose challenge is issued (an authenticator's, or a code sent) ends the one an earlier password left
+open for the same authenticator or address: of two tabs or browsers at the code, only the later one's signs in. One whose
+code the hour's limit held back leaves the earlier one live. The code that locks the account sends the person to the Lockout page,
+as the password that locks it does. The sign-in is `pwd+otp`. Identity's authenticator keeps no record of a code once used, so within its window the same code
 completes another password's challenge, as it does in Identity's own pages. It's the password's second factor alone: where
 codes are declared, a code to the account's address is still a sign-in of its own (`otp`), which the app's decision can
 refuse a client.
@@ -422,7 +428,8 @@ internal sealed class AuthenticatorEnrollment(UserManager<IdentityUser> users, I
         {
             return null;
         }
-        var account = Uri.EscapeDataString(await users.GetUserNameAsync(user) ?? user.Id);
+        // Labelled as the person knows the account, its email; its user name may be an id no one reads.
+        var account = Uri.EscapeDataString(await users.GetEmailAsync(user) ?? await users.GetUserNameAsync(user) ?? user.Id);
         return (key, new Uri($"otpauth://totp/Examples:{account}?secret={key}&issuer=Examples&digits=6"));
     }
 
@@ -434,6 +441,41 @@ internal sealed class AuthenticatorEnrollment(UserManager<IdentityUser> users, I
         !await users.GetTwoFactorEnabledAsync(user)
         && await users.VerifyTwoFactorTokenAsync(user, TokenOptions.DefaultAuthenticatorProvider, code.Replace(" ", "", StringComparison.Ordinal))
         && (await users.SetTwoFactorEnabledAsync(user, true)).Succeeded;
+}
+```
+<!-- end-snippet -->
+
+The page's routes name `LeveeIdentitySession.Scheme`, the person signed in on the provider's pages, held as their sign-in
+is. Its principal is a person's token's claims, so the account is the one its `sub` names, `UserManager.FindByIdAsync`;
+Identity's `GetUserAsync(User)` reads a claim it doesn't carry, and finds no one:
+
+<!-- snippet: authenticator-enrollment-routes -->
+```csharp
+// The page's two steps, as the browser's session on the provider's pages: its principal is the person's token's claims, the
+// account's id its sub (Identity's GetUserAsync reads a claim it doesn't carry). The key goes to no cache; the confirmation
+// carries the page's antiforgery token.
+internal static class AuthenticatorEnrollmentRoutes
+{
+    public static IEndpointRouteBuilder MapAuthenticatorEnrollment(this IEndpointRouteBuilder app, string path)
+    {
+        var signedIn = new AuthorizeAttribute { AuthenticationSchemes = LeveeIdentitySession.Scheme };
+        app.MapGet(path, async (HttpContext http, UserManager<IdentityUser> users, AuthenticatorEnrollment enrollment, IAntiforgery antiforgery) =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            return await AccountAsync(http, users) is { } user && await enrollment.ShowAsync(user) is { } shown
+                ? Results.Ok(new { shown.Key, Uri = shown.Uri.AbsoluteUri, antiforgery.GetAndStoreTokens(http).RequestToken })
+                : Results.NotFound();
+        }).RequireAuthorization(signedIn);
+        app.MapPost(path, async (HttpContext http, UserManager<IdentityUser> users, AuthenticatorEnrollment enrollment, IAntiforgery antiforgery) =>
+            http.Request.HasFormContentType && await antiforgery.IsRequestValidAsync(http) && await AccountAsync(http, users) is { } user
+                && await enrollment.ConfirmAsync(user, (await http.Request.ReadFormAsync(http.RequestAborted))["code"].ToString())
+                ? Results.NoContent()
+                : Results.BadRequest()).RequireAuthorization(signedIn);
+        return app;
+    }
+
+    private static async Task<IdentityUser?> AccountAsync(HttpContext http, UserManager<IdentityUser> users) =>
+        http.User.FindFirst(LeveeClaims.Subject)?.Value is { } subject ? await users.FindByIdAsync(subject) : null;
 }
 ```
 <!-- end-snippet -->
@@ -1335,7 +1377,7 @@ Three steps, each callable alone: every step Levee takes is checked against the 
    `too_many_attempts`, a challenge past its time or verified already `expired_code`, a session that isn't this client's
    `invalid_session`; a challenge whose code a cap held back, or a newer send superseded, answers as one whose code is
    live. A wrong guess at a live code counts towards the lockout of the account holding the address, as the Code page's
-   does. Verified, the client is answered `verification`, signed by the provider for it (`typ: levee-verification+jwt`,
+   does, whether or not the client waits for the answer. Verified, the client is answered `verification`, signed by the provider for it (`typ: levee-verification+jwt`,
    the address in its `levee_address`), with `expires_in` (its ten minutes), `levee_address` and `levee_channel` (the
    address proved and its kind) and `levee_verified_at` (Unix seconds); no account is made, no one is signed in. A web
    verifies a phone in onboarding, or before a credit pull, with no account ever existing; it leaves the challenge's row
@@ -3052,7 +3094,7 @@ clients (each from `Identity:Webs:<Web>`, its `ClientId` and `Secret`, once `Lev
 that signs people in (not a `--public` one, nor one `new` writes for a Host serving no HTTP) signing in through the Host,
 its Development client in its own settings and the Tool's alike (`--web`, or `generate web` after). What's the app's it writes as stubs that refuse until they're written, never a default that ships: the code's
 delivery, `SendSignInCodeHandler`, which sends nothing and answers `sign_in.delivery_unwired`, and who signs into which web,
-`DecideSignInHandler`, which admits no one. Both are tested as they refuse, so the tests change with them.
+`DecideSignInHandler`, which admits no one and logs a warning saying so, with its `Fix:`. Both are tested as they refuse, so the tests change with them.
 
 ```sh
 dotnet levee new Acme.Billing --composition --sign-in --web Portal

@@ -448,8 +448,11 @@ key's lifetime.
 A listing (MCP's `tools/list`, `GET /ops`) shows each caller what the policy's `ListsAsync` lists to them. A listing has no
 input and no scope to judge, so it's asked by the principal and the operation alone, and answers true when some scope
 would grant the operation to them, by the same access words `AuthorizeAsync` grants. Then the app's admissions leave
-out what they'd refuse the caller whatever the input ([below](#through-the-apps-admissions)). Where neither answers,
-every operation is listed, as before, and `Levee.Mcp` asks no one who's listing.
+out what they'd refuse the caller whatever the input ([below](#through-the-apps-admissions)). A credential's access words
+narrow a listing as they narrow a call, whatever the policy answers. `Levee.Mcp`'s in-process `tools/list` is the same
+listing, of the caller its `Principal` maps for that request: one that presented nothing and maps no one is listed every
+tool where neither the policy nor an admission answers listing and no operation is listed to staff alone, and a credential
+or a signed-in user that maps no one is listed none.
 
 <!-- snippet: access-policy-lists -->
 ```csharp
@@ -471,17 +474,18 @@ in the scope the call names answers their refusal, and one hidden and called any
 listed (run, if they allow it), never answered as an unknown operation. The catalog is published beside the Host and the tool names follow a fixed rule, so answering a hidden
 one as unknown would protect nothing, and would make the listing a second policy to keep in step with the first.
 
-- **Each caller's own.** Where the policy or an admission answers `ListsAsync`, `tools/list` asks the `Principal` delegate on each
-  request, with no tool's parameters, keeps nothing per session, and answers `cacheScope: private`, so a shared gateway
+- **Each caller's own.** An in-process `tools/list` asks the `Principal` delegate on each request, with no tool's
+  parameters, keeps nothing per session, and answers `cacheScope: private`, so a shared gateway
   doesn't answer it to another caller. `GET /ops` always answers `Cache-Control: private`, keeping any stricter
   directive the host set (`no-store`). The server's tools stay the same for every session, so one caller's listing
   never sends another a `list_changed`.
 - **As of the listing.** A grant revoked mid-session shows until the client lists again, and a call is refused; a grant
   added shows at the next listing.
-- **No caller, no tools.** Where the policy or an admission answers `ListsAsync`, a `Principal` that answers null is shown none of the
-  catalog's tools (every call would answer `unauthenticated`); `GET /ops` answers 401, as before.
-- **A failure fails the listing.** Where the policy or an admission answers `ListsAsync`, a lookup, a policy or an
-  admission that throws answers an error (`caller.unconfirmed`, `internal`), never every operation.
+- **No caller, no tools.** A `Principal` that answers null is shown none of the catalog's tools (every call would answer
+  `unauthenticated`), save a request that presented nothing where neither the policy nor an admission answers `ListsAsync`
+  and no operation is listed to staff alone, listed every tool as before; `GET /ops` answers 401, as before.
+- **A failure fails the listing.** A lookup, a policy or an admission that throws answers an error (`caller.unconfirmed`,
+  `internal`), never every operation.
 - **Beside the client, by the platform.** An MCP server with no dispatcher (`Send`) asks the platform's `GET /ops` as its
   caller (`List`) and shows what that lists, of what `Include` leaves (a caller it refuses, its 401, is refused the
   listing), less a module of Levee's own's operations, the
@@ -1502,17 +1506,23 @@ internal sealed class CloseOrganizationHandler(IMemberships memberships, IOrgani
 - **Ended once, never retired.** A later founding, owner's grant, invitation or client makes the organization again; whether
   one may is the app's to decide, from its own row.
 - **Held still while it commits.** Until its write commits, the ending holds every project's membership change, every
-  project's move, every credential receipt and every registered client's change across the app, a token issued to one
-  included (not reads, not a member's work pinned to its membership), so what it looked at stays as it was: keep what
-  follows it in the write short, as the example's one delete. A project's last owner of its own removed as it runs either
-  commits first, and the ending refuses, or waits and is refused `scope.last_owner`; a client issued or rotated at the
-  organization as it runs either commits first, and is revoked, or waits and is made after. A write that holds one of
-  these and then waits on the organization's turn is a lock cycle Postgres breaks: one of the two answers
-  `store.contention`, to try again.
-- **Upgrading.** The call is this release's (0.20.0): Levee's schema, then its modules (Levee.Invitations' and API
-  access' version 4), as the Tool deploys them. On a schema not yet upgraded the call is refused with the fix; a module
-  installed before its version 4 refuses it too, rather than leave its rows of the organization live, whether or not the
-  Host composes it. A 0.19 Host runs beside it unchanged.
+  project's move, every credential receipt, every client issued and, where the app issues clients, every one the
+  platform revokes across the app, and the organization's own clients, a token issued to one included (not reads, not a
+  member's work pinned to another organization's membership, and not by itself a token to another organization's client,
+  which only a write waiting on the ending and holding that client delays), so what it looked at stays as it was: keep
+  what follows it in the write short, as the example's one delete. A project's last owner of its own removed as it runs
+  either commits first, and the ending refuses, or waits and is refused `scope.last_owner`; a client the platform issues
+  or rotates at the organization as it runs either commits first, and is revoked, or waits and is made after, while a
+  member's write at it waits and finds them no longer a member. A token is ordered by its client's recording as active,
+  which the Host commits before it hands the token out: one whose client was recorded before the ending is refused at
+  its next use once the ending commits, one after finds the client revoked and is never issued. A write that holds one
+  of these and then waits on another the ending holds (the organization's turn, a receipt after a client's revoke) is a
+  lock cycle Postgres breaks: one of the two answers `store.contention`, to try again.
+- **Upgrading.** The call is this release's (0.20.0): Levee's schema, by a new migration of the app's whose `Up` is
+  `migrationBuilder.UpgradeLeveeSchema()` (`UpgradeLeveeSchema("<schema>")` where Levee is in a schema of the app's),
+  then its modules (Levee.Invitations' and API access' version 4), as the Tool deploys them. On a schema not yet
+  upgraded the call is refused with the fix; a module installed before its version 4 refuses it too, rather than leave
+  its rows of the organization live, whether or not the Host composes it. A 0.19 Host runs beside it unchanged.
 
 **Held:** the ending is the platform's write's alone, and ends every member, client and pending invitation of the
 organization together, or refuses while a project would be left with no owner or a receipt to it is open

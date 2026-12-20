@@ -678,7 +678,7 @@ var mcp = builder.Services.AddMcpServer().WithHttpTransport()
   internal operation. Over stdio that's the session's one caller (above); over HTTP, each request's own, made from its
   token as `/ops` makes it ([Sign-in](sign-in.md#third-party-clients) has the server). A failure answers as a tool error holding the problem body HTTP sends.
 - **Listed by the caller's grants**: `tools/list` shows each caller the tools the access policy's `ListsAsync` lists to
-  them, less what the app's admissions would refuse them whatever the input, so an agent holding one narrow grant isn't
+  them, within their credential's access words, less what the app's admissions would refuse them whatever the input, so an agent holding one narrow grant isn't
   handed every tool it can never call. It only hides: a hidden tool called anyway is judged as before
   ([Security](security.md#what-a-caller-is-shown)). `GET /ops` lists the same way;
   the catalog a developer reads whole is the published `catalog.json`.
@@ -761,8 +761,9 @@ metadata, and is the only one a token is issued for. All of it is [Sign-in](sign
   tools it names (the platform's policy, admissions and flag gates decided them), and fails where it fails. It projects
   no module of Levee's own's operation, the platform's staff's: those are the Host's own server's. A server in the Host
   handed a `Catalog` projects one only where the Host's own catalog holds it. A failure the platform answers is read back
-  with `Error.FromResponseAsync`, as `Levee.Client` reads it: its own kind, code and trace, `internal` too, and anything
-  that isn't its problem (a proxy's page) `platform.unreachable`.
+  with `Error.FromResponseAsync`, as `Levee.Client` reads it: its own kind, code and trace, `internal` too; a 401 or 403
+  with no body (the Host's authentication refusing an expired key) `unauthenticated` or `access.not_granted`; and anything
+  else that isn't its problem (a proxy's page, a body past 1 MiB) `platform.unreachable`.
 
 <!-- snippet: mcp-remote-server -->
 ```csharp

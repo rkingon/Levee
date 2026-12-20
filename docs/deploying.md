@@ -135,18 +135,31 @@ too: the Tool's `LeveeIdentitySetup.MigrateAsync` adds 0.19.1's constraints, whi
    - **An MCP server that sends over the wire (`LeveeMcpOptions.Send`) sets `List` too, or it refuses to start:**
      `o.List = (request, ct) => ...` sends `GET /ops` over the same wire as `Send`, as the same caller, and hands back its
      answer as it came (`Error.FromResponseAsync` reads a failure), and its `tools/list` shows each caller what the platform
-     lists them ([MCP options](clients.md#options)). Where the platform's Host serves a `[Gated]` operation, or one whose
-     `[OperationMetadata]` holds a type, roll that Host to 0.20 before the MCP server: a 0.19 Host's `GET /ops` fails
-     listing one, and the server's `tools/list` answers that error until it runs 0.20.
+     lists them ([MCP options](clients.md#options)). Where the platform's Host serves a `[Gated]` operation, one whose
+     `[OperationMetadata]` holds a type, one with a metadata attribute put on twice, or one with two whose names differ
+     only by namespace or the `Attribute` suffix, roll that Host to 0.20 before the MCP server: a 0.19 Host's `GET /ops`
+     fails listing one, and the server's `tools/list` answers that error until it runs 0.20.
+   - **An in-process MCP server's `tools/list` asks `Principal` who's listing** whenever it lists a tool of Levee's, and
+     lists as `GET /ops` does, within the credential's access words
+     ([What a caller is shown](security.md#what-a-caller-is-shown)). Where neither the access policy nor an admission
+     answers listing and no operation is listed to staff alone, it used to list every tool asking no one: now a
+     `Principal` that throws for a `tools/list` request (no tool's parameters) fails the listing with
+     `caller.unconfirmed`, as a call does, and one that maps a presented credential or a signed-in user to no one lists
+     none. A request that presented nothing and maps no one is still listed every tool there.
    - **An action's own `Accept` is the only one sent:** `WithHeader("Accept", ...)` no longer also asks for
      `application/json` (`text/event-stream` for a streamed send). An action that relied on both names both:
      `WithHeader("Accept", "application/vnd.acme+json, application/json")`.
    - **An app's own `IMemberships`** compiles as it is, and refuses `EndParentAsync` with the fix until it implements it.
-3. **The release's migration, only where the app ends an organization** (`IMemberships.EndParentAsync`,
-   [An organization ended](security.md#an-organization-ended)): a new migration of the app's
+   - **A pipeline test's fixture for a Host on Levee.Identity sets up sign-in's store:** the `identity` role,
+     `LeveeIdentitySetup.MigrateAsync`, its grants and the Host's `Postgres:Logins:identity`, as
+     [the fixture](testing.md#you-write) does, before the Host is built. A fixture written before 0.20 that skips them
+     fails the Host's start, as a deploy would.
+3. **The release's migration, required before the app ends an organization** (`IMemberships.EndParentAsync`,
+   [An organization ended](security.md#an-organization-ended)), and harmless to every other: a new migration of the app's
    (`dotnet ef migrations add Levee020`) whose `Up` is `migrationBuilder.UpgradeLeveeSchema()`
    (`UpgradeLeveeSchema("<schema>")` where Levee is in a schema of the app's), which installs `levee_parent_end`. Until it
-   runs and Levee's grants follow, `EndParentAsync` refuses, changing nothing, with that fix; nothing else reads it.
+   runs and Levee's grants follow, `EndParentAsync` refuses, changing nothing, with that fix; the modules install without
+   it, and nothing else reads it.
 4. **The Tool, as the owner, before any Host rolls,** as every deploy runs it: the migrations, then
    `LeveeSchema.Modules(LeveeComposition.Modules)`, which brings Levee.Invitations and Levee.ApiAccess to 4 (an
    organization's pending invitations and its clients ended with it), then Levee's grants, then sign-in's store
@@ -169,12 +182,21 @@ too: the Tool's `LeveeIdentitySetup.MigrateAsync` adds 0.19.1's constraints, whi
 
 What changes at run time with nothing the app wrote:
 
-- **Every wrong password and code counts towards lockout** where a code follows the password
-  (`Passwords(secondFactor: true)`), until the code is proved; a right password no longer ends the count before it. During
-  the rollout a 0.19 replica's password step still ends it, until every replica runs 0.20.
+- **The count of wrong tries ends only with the sign-in:** where a code follows the password
+  (`Passwords(secondFactor: true)`), every wrong password and code counts towards lockout until the code is proved, and a
+  code-only sign-in or a first-party grant ends the count only once nothing else refuses it (lockout, `CanSignInAsync`,
+  the app's sign-in decision). Each serving Host ends it as it runs: until every replica runs 0.20, a step a 0.19 replica
+  answers ends it as 0.19 did (its password step, a code before the app's checks), and a code it redeems is checked
+  against the account as the page found it, its wrong guess counted only if the browser waits.
 - **`CodesPerClientPerHour` counts a client address's requests**, each one whatever came of it, where it counted the codes
   sent, so a visitor asking for addresses past their own hour's codes reaches it sooner; a 0.19 Host's requests aren't
-  among them during the rollout. A visitor past it is told so on the Code page, and keeps the code already sent.
+  among them during the rollout. A visitor past it is told so, on the Code, second-factor and Register pages, and keeps
+  the code already sent.
+- **A bare 401 or 403 from the platform is the caller's:** `Levee.Client` and `Error.FromResponseAsync` read one with no
+  body (the Host's authentication refusing an expired key before any operation reads it) as `unauthenticated` or
+  `access.not_granted`, where `Levee.Client` read `platform.unreachable`; a failure's body past 1 MiB is
+  `platform.unreachable`. An app that answered `platform.unreachable` there (a retry, an "unavailable" page) sees the
+  caller's kind instead, and a web's htmx region the platform refuses so goes to sign in, and back.
 - **Codes from a 0.19.0 Host during the rollout:** a 0.19.1 or 0.20 Host stamps a code after the address's last one, a
   0.19.0 Host its own clock's time. Beside a 0.19.0 Host whose clock runs behind, the code it sends after a newer Host's
   isn't the live one (the earlier is, on every Host), and one at the very same stamp leaves both live, until the last

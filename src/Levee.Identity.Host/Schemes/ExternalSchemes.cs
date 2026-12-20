@@ -148,12 +148,12 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
             select l."UserId" as "Value" from identity."AspNetUserLogins" l
             where l."LoginProvider" = {scheme.Name} and l."ProviderKey" = {key}
               and exists (select 1 from identity.levee_external_schemes s where s.name = {scheme.Name} and s.issuer = {issuer})
-            """).FirstOrDefaultAsync(ct)
+            """).SingleOrDefaultAsync(ct)
         : db.Database.SqlQuery<string?>($"""
             select l."UserId" as "Value" from identity."AspNetUserLogins" l
             where l."LoginProvider" = {scheme.Name} and l."ProviderKey" = {key}
               and not exists (select 1 from identity.levee_external_schemes s where s.name = {scheme.Name})
-            """).FirstOrDefaultAsync(ct);
+            """).SingleOrDefaultAsync(ct);
 
     /// <summary>
     /// Holds <paramref name="scheme"/>'s name for a login about to be added, in the caller's transaction, under a lock per name
@@ -178,7 +178,7 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
     }
 
     private Task<string?> BoundAsync(string name, CancellationToken ct) =>
-        db.Database.SqlQuery<string?>($"""select issuer as "Value" from identity.levee_external_schemes where name = {name}""").FirstOrDefaultAsync(ct);
+        db.Database.SqlQuery<string?>($"""select issuer as "Value" from identity.levee_external_schemes where name = {name}""").SingleOrDefaultAsync(ct);
 
     private async Task<OfferedScheme?> SuppliedAsync(SignInMethods.SchemeSource source, string name, CancellationToken ct)
     {

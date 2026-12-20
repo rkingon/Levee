@@ -162,6 +162,118 @@ public sealed class ErrorFromResponseTests : IAsyncDisposable
         Assert.Equal((LeveeErrors.Unreachable, TimeSpan.FromSeconds(30)), (down.Code, down.RetryAfter));
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, ErrorKind.Unauthenticated, LeveeErrors.Unauthenticated)]
+    [InlineData(HttpStatusCode.Forbidden, ErrorKind.Forbidden, LeveeErrors.AccessNotGranted)]
+    public async Task A_refusal_answered_by_its_status_alone_is_the_callers_not_the_platform_out_of_reach(HttpStatusCode status, ErrorKind kind, string code)
+    {
+        using var bare = new HttpResponseMessage(status) { Content = new ByteArrayContent([]) };
+        bare.Headers.RetryAfter = new(TimeSpan.FromSeconds(30));
+        using var paged = Answer(status, "<html>sign in</html>", "text/html");
+
+        var refused = await Error.FromResponseAsync(bare, Ct);
+        var page = await Error.FromResponseAsync(paged, Ct);
+
+        Assert.Equal((kind, code, TimeSpan.FromSeconds(30)), (refused.Kind, refused.Code, refused.RetryAfter));
+        Assert.Equal(LeveeErrors.Unreachable, page.Code);
+    }
+
+    [Fact]
+    public async Task A_body_written_a_byte_at_a_time_is_taken_to_a_problems_size_and_no_further()
+    {
+        using var exact = new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new ByteAtATime(ProblemResponse.MaxBody) };
+        using var over = new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new ByteAtATime(ProblemResponse.MaxBody + 1) };
+
+        var atCap = await Error.FromResponseAsync(exact, Ct);
+        var pastCap = await Error.FromResponseAsync(over, Ct);
+
+        Assert.Contains("with no problem of its own", atCap.Message, StringComparison.Ordinal);
+        Assert.Contains("more than a failure is read to", pastCap.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_callers_cancellation_as_the_body_ends_is_thrown()
+    {
+        using var cancelled = new CancellationTokenSource();
+        using var bare = new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new StreamContent(new CancelsAtItsEnd(cancelled)) };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Error.FromResponseAsync(bare, cancelled.Token));
+    }
+
+    [Fact]
+    public async Task A_body_broken_off_as_the_caller_cancels_is_the_callers_cancellation()
+    {
+        using var cancelled = new CancellationTokenSource();
+        using var broken = new HttpResponseMessage(HttpStatusCode.BadGateway) { Content = new StreamContent(new BreaksOffCancelling(cancelled)) };
+        broken.Content.Headers.ContentType = new("application/problem+json");
+
+        var thrown = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Error.FromResponseAsync(broken, cancelled.Token));
+
+        Assert.Equal(cancelled.Token, thrown.CancellationToken);
+        Assert.True(thrown.InnerException is IOException or HttpRequestException, thrown.InnerException?.ToString());
+    }
+
+    [Fact]
+    public async Task A_body_that_finishes_past_the_senders_deadline_is_the_platform_out_of_reach_not_its_refusal()
+    {
+        using var deadline = new CancellationTokenSource();
+        using var bare = new HttpResponseMessage(HttpStatusCode.Unauthorized) { Content = new EndsPastItsDeadline(deadline) };
+
+        var late = await ProblemResponse.ReadAsync(bare, TimeProvider.System, deadline.Token, Ct);
+
+        Assert.Equal(LeveeErrors.Unreachable, late.Code);
+    }
+
+    [Fact]
+    public async Task A_body_declared_past_a_problems_size_is_refused_unread()
+    {
+        using var declared = new HttpResponseMessage(HttpStatusCode.BadGateway) { Content = new StreamContent(new BreaksOff()) };
+        declared.Content.Headers.ContentType = new("application/problem+json");
+        declared.Content.Headers.ContentLength = ProblemResponse.MaxBody + 1L;
+        declared.Headers.RetryAfter = new(TimeSpan.FromSeconds(30));
+
+        var down = await Error.FromResponseAsync(declared, Ct);
+
+        Assert.Equal((LeveeErrors.Unreachable, TimeSpan.FromSeconds(30)), (down.Code, down.RetryAfter));
+        Assert.Contains("more than a failure is read to", down.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_body_of_no_declared_length_is_read_no_further_than_a_problems_size()
+    {
+        var body = new CountedBody(4L * ProblemResponse.MaxBody);
+        using var streamed = new HttpResponseMessage(HttpStatusCode.BadGateway) { Content = new StreamContent(body) };
+        streamed.Content.Headers.ContentType = new("application/problem+json");
+        streamed.Headers.RetryAfter = new(TimeSpan.FromSeconds(30));
+
+        var down = await Error.FromResponseAsync(streamed, Ct);
+
+        Assert.Equal((LeveeErrors.Unreachable, TimeSpan.FromSeconds(30)), (down.Code, down.RetryAfter));
+        Assert.Contains("more than a failure is read to", down.Message, StringComparison.Ordinal);
+        // No further than the copy's one read past it.
+        Assert.InRange(body.Taken, ProblemResponse.MaxBody, ProblemResponse.MaxBody + 128L * 1024);
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(null, true)]
+    [InlineData(10L, true)]
+    public async Task A_body_already_held_past_a_problems_size_is_refused_whatever_its_length_says(long? declared, bool says)
+    {
+        using var held = Answer(HttpStatusCode.NotFound, new string(' ', ProblemResponse.MaxBody) + Problem(Error.NotFound("note.missing", "No such note.")),
+            "application/problem+json");
+        held.Headers.RetryAfter = new(TimeSpan.FromSeconds(30));
+        await held.Content.LoadIntoBufferAsync(Ct);
+        if (says)
+        {
+            held.Content.Headers.ContentLength = declared;
+        }
+
+        var down = await Error.FromResponseAsync(held, Ct);
+
+        Assert.Equal((LeveeErrors.Unreachable, TimeSpan.FromSeconds(30)), (down.Code, down.RetryAfter));
+    }
+
     [Fact]
     public async Task A_problem_led_by_a_byte_order_mark_is_read()
     {
@@ -219,6 +331,57 @@ public sealed class ErrorFromResponseTests : IAsyncDisposable
             ValueTask.FromException<int>(new TaskCanceledException("The read timed out."));
     }
 
+    /// <summary>A body of <paramref name="length"/> spaces, of no declared length, written to its reader a byte at a time.</summary>
+    private sealed class ByteAtATime(int length) : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context)
+        {
+            for (var i = 0; i < length; i++)
+            {
+                stream.WriteByte((byte)' ');
+            }
+            return Task.CompletedTask;
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
+    /// <summary>An empty body whose end cancels the caller as it's read.</summary>
+    private sealed class CancelsAtItsEnd(CancellationTokenSource caller) : MemoryStream
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            caller.Cancel();
+            return ValueTask.FromResult(0);
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            caller.Cancel();
+            return 0;
+        }
+    }
+
+    /// <summary>An empty body whose serializer sees the sender's deadline pass, and ends without a write.</summary>
+    private sealed class EndsPastItsDeadline(CancellationTokenSource deadline) : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context)
+        {
+            deadline.Cancel();
+            return Task.CompletedTask;
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
     /// <summary>A body cut off as it's read.</summary>
     private sealed class BreaksOff : MemoryStream
     {
@@ -227,4 +390,49 @@ public sealed class ErrorFromResponseTests : IAsyncDisposable
 
         public override int Read(byte[] buffer, int offset, int count) => throw new IOException("The connection was reset.");
     }
+
+    /// <summary>A body cut off as it's read, its transport aborted by the caller's cancellation.</summary>
+    private sealed class BreaksOffCancelling(CancellationTokenSource caller) : MemoryStream
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            caller.Cancel();
+            return ValueTask.FromException<int>(new IOException("The connection was aborted."));
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            caller.Cancel();
+            throw new IOException("The connection was aborted.");
+        }
+    }
+}
+
+/// <summary>A body of <paramref name="length"/> spaces that doesn't say its length, counting what was read of it.</summary>
+internal sealed class CountedBody(long length) : Stream
+{
+    public long Taken { get; private set; }
+
+    public override bool CanRead => true;
+    public override bool CanSeek => false;
+    public override bool CanWrite => false;
+    public override long Length => throw new NotSupportedException();
+    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+    public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+    public override int Read(Span<byte> buffer)
+    {
+        var taken = (int)Math.Min(buffer.Length, length - Taken);
+        buffer[..taken].Fill((byte)' ');
+        Taken += taken;
+        return taken;
+    }
+
+    public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) => ValueTask.FromResult(Read(buffer.Span));
+
+    public override void Flush() { }
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 }

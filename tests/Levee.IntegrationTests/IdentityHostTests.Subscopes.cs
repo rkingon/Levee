@@ -85,12 +85,12 @@ public sealed partial class IdentityHostTests
         Assert.DoesNotContain("acme", NamePartitionHandler.Asked);
     }
 
-    // The keys a consent offers, as its request's row keeps them for whichever replica answers it.
+    // The keys a consent offers, as its request's row keeps them for whichever replica answers it, read as that replica reads it.
     private static async Task<string[]> OfferedAsync(Database db, HttpResponseMessage asked)
     {
-        await using var owner = new NpgsqlConnection(db.Owner);
-        await owner.OpenAsync(Ct);
-        await using var read = new NpgsqlCommand("select partitions from identity.levee_consent_requests where id = $1", owner);
+        await using var identity = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(db.Owner) { Username = "identity", Password = "identity" }.ConnectionString);
+        await identity.OpenAsync(Ct);
+        await using var read = new NpgsqlCommand("select partitions from identity.levee_consent_requests where id = $1", identity);
         read.Parameters.Add(new() { Value = Guid.Parse(System.Web.HttpUtility.ParseQueryString(new Uri(new Uri(Origin), asked.Headers.Location!).Query)["id"]!) });
         return (string[])(await read.ExecuteScalarAsync(Ct))!;
     }

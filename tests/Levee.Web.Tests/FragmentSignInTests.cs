@@ -63,6 +63,9 @@ public sealed class FragmentSignInTests : IAsyncDisposable
     /// <summary>Whether the platform refuses every call as no one, as one that doesn't accept the token the web forwards does.</summary>
     private bool _refusesTheToken;
 
+    /// <summary>Whether the platform's authentication refuses every call by its status alone, as a resource-marked /ops does no one.</summary>
+    private bool _challenges;
+
     private readonly CapturedLogs _logs = new();
 
     /// <summary>What a live request's response is written through, in place of its own.</summary>
@@ -79,6 +82,10 @@ public sealed class FragmentSignInTests : IAsyncDisposable
             {
                 _time.Advance(Once(ref _asItFollows));
                 return _events.Count > 1 ? _events.Dequeue()() : _events.TryPeek(out var events) ? events() : FakePlatform.Events(Following + Note);
+            }
+            if (_challenges)
+            {
+                return new HttpResponseMessage(HttpStatusCode.Unauthorized) { Content = new ByteArrayContent([]) };
             }
             if (_refusesTheToken)
             {
@@ -311,6 +318,20 @@ public sealed class FragmentSignInTests : IAsyncDisposable
 
         Assert.Equal(HttpStatusCode.OK, fragment.StatusCode);
         Assert.Equal([null], Bearers("/ops/notes.list"));
+    }
+
+    [Theory]
+    [InlineData(null, "/sign-in?returnUrl=%2Facme%2Fnotes%3Ftab%3D2")]
+    [InlineData("/log-in", "/log-in?returnUrl=%2Facme%2Fnotes%3Ftab%3D2")]
+    public async Task A_fragment_with_no_session_the_platform_challenges_by_its_status_alone_goes_to_sign_in_and_back(string? page, string to)
+    {
+        await WebAsync(live: o => o.Paths.SignInAgain = page);
+        _challenges = true;
+
+        using var fragment = await SendAsync("/acme/notes/held", cookie: null);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, fragment.StatusCode);
+        Assert.Equal(to, fragment.Headers.GetValues("HX-Redirect").Single());
     }
 
     [Fact]

@@ -8,7 +8,9 @@ namespace Levee.IntegrationTests;
 /// <summary>
 /// An organization wound down by the platform's write, its app's rows retired with it: its members, its clients and its pending
 /// invitations ended at once, or nothing while a project relies on its owner or a receipt to it is open; and the same against
-/// a Host of the release before calling Levee's functions as it does (raw SQL as the runtime role), each order of each race.
+/// a Host of the release before calling Levee's functions as it does (raw SQL as the runtime role), racing it: a project's
+/// last owner of its own removed in either order, a project moved under it, an acceptance, a grant, a redemption, a rotation and
+/// a token, each in the orders its test names.
 /// </summary>
 public sealed partial class ParentAdministrationTests
 {
@@ -481,6 +483,81 @@ public sealed partial class ParentAdministrationTests
         Assert.Equal(0L, await OwnerScalarAsync(db, $"select count(*) from levee_registered_client where parent = '{Acme}' and revoked_at is null"));
         Assert.Equal(commit ? 2L : 1L, await OwnerScalarAsync(db, $"select count(*) from levee_registered_client where parent = '{Acme}'"));
         Assert.Equal("", await OrgMembersAsync(db, Acme));
+    }
+
+    /// <summary>
+    /// A platform's rotation at the organization with the ending begun between its revoke and its issue: the ending waits for
+    /// the whole write, then revokes the client it made; neither is broken off as a lock cycle.
+    /// </summary>
+    [Fact]
+    public async Task An_ending_begun_between_a_rotations_revoke_and_its_issue_waits_for_the_rotation()
+    {
+        var db = await HeldAsync();
+        await using var rotating = await BeginAsync(db, AsPlatform);
+        Assert.Equal(true, await rotating.RunAsync(
+            $"select levee_registered_client_admin_revoke(null, '{Acme}', (select id from levee_registered_client_admin_list(null, '{Acme}') limit 1))"));
+        await using var ending = await BeginAsync(db, AsPlatform);
+        var ended = Task.Run(() => ending.RunAsync(Ending), Ct);
+        await WaitingAsync(db, ending.Pid, "The ending");
+        await rotating.RunAsync(
+            $"select levee_registered_client_admin_issue(null, '{Acme}', gen_random_uuid(), '{ClientLead}issuedissuedissu', decode(repeat('00', 32), 'hex'), array['org.read'])");
+        await rotating.CommitAsync();
+
+        Assert.Equal("ended", await ended);
+        await ending.CommitAsync();
+        Assert.Equal("0/2", await OwnerScalarAsync(db,
+            $"select count(*) filter (where revoked_at is null) || '/' || count(*) from levee_registered_client where parent = '{Acme}'"));
+    }
+
+    /// <summary>
+    /// The organization's clients alone held as it's ended: another organization's client is taken for a token while the ending
+    /// is uncommitted; its own waits and is found revoked; a client registered at it waits and is made after; and one taken
+    /// before the ending reads as no longer live once the ending commits.
+    /// </summary>
+    [Fact]
+    public async Task An_ending_holds_its_organizations_clients_and_new_registrations_and_never_another_organizations_token()
+    {
+        var db = await HeldAsync();
+        const string AsClients = "select set_config('levee.platform', 'on', true), set_config('levee.system', 'on', true), set_config('levee.subject', 'levee.clients', true)";
+        const string AcmeClient = $"{ClientLead}acmeacmeacmeacme";
+        var acmeId = await OwnerScalarAsync(db, $"select id from levee_registered_client where client_id = '{AcmeClient}'");
+        await using (var before = await BeginAsync(db, AsClients))
+        {
+            Assert.Equal(1L, await before.RunAsync($"select count(*) from levee_registered_client_take('{AcmeClient}')"));
+            await before.CommitAsync();
+        }
+
+        await using var ending = await BeginAsync(db, AsPlatform);
+        // Made after the ending's transaction began, before its locks: revoked, never before it was issued.
+        await OwnerAsync(db.Owner, $"""
+            insert into levee_registered_client (id, client_id, hash, parent, access, issued_by)
+              values (gen_random_uuid(), '{ClientLead}latelatelatelate', decode(repeat('00', 32), 'hex'), '{Acme}', array['org.read'], 'sam');
+            """);
+        Assert.Equal("ended", await ending.RunAsync(Ending));
+        await using var globex = await BeginAsync(db, AsClients);
+        var globexTaken = await globex.RunAsync($"select count(*) from levee_registered_client_take('{ClientLead}globexglobexglob')")
+            .WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        await globex.CommitAsync();
+        await using var acme = await BeginAsync(db, AsClients);
+        var acmeTaken = Task.Run(() => acme.RunAsync($"select count(*) from levee_registered_client_take('{AcmeClient}')"), Ct);
+        await WaitingAsync(db, acme.Pid, "The organization's own token");
+        await using var registering = await BeginAsync(db, AsPlatform);
+        var registered = Task.Run(() => registering.RunAsync(
+            $"select levee_registered_client_admin_issue(null, '{Acme}', gen_random_uuid(), '{ClientLead}afterafterafterz', decode(repeat('00', 32), 'hex'), array['org.read'])"), Ct);
+        await WaitingAsync(db, registering.Pid, "The registration");
+        await using var reading = await BeginAsync(db, AsClients);
+        Assert.Equal(true, await reading.RunAsync($"select levee_registered_client_live('{acmeId}')"));
+        await ending.CommitAsync();
+
+        Assert.Equal(1L, globexTaken);
+        Assert.Equal(0L, await acmeTaken);
+        await registered;
+        await registering.CommitAsync();
+        Assert.Equal(false, await reading.RunAsync($"select levee_registered_client_live('{acmeId}')"));
+        Assert.Equal($"{ClientLead}afterafterafterz", await OwnerScalarAsync(db,
+            $"select string_agg(client_id, ',') from levee_registered_client where parent = '{Acme}' and revoked_at is null"));
+        Assert.Equal(0L, await OwnerScalarAsync(db, $"select count(*) from levee_registered_client where parent = '{Acme}' and revoked_at < issued_at"));
+        Assert.Equal(1L, await OwnerScalarAsync(db, $"select count(*) from levee_registered_client where client_id = '{ClientLead}latelatelatelate' and revoked_at is not null"));
     }
 }
 

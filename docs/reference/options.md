@@ -185,7 +185,7 @@ How the catalog is projected as MCP tools.
 
 | Setting | Type | Default | What it does |
 |---|---|---|---|
-| `Principal` | `Func<RequestContext<CallToolRequestParams>, ValueTask<Principal?>>?` |  | Who a call runs as, in-process (the request's user, a turn's agent), or null for no one. Required unless `Send` is set. Where the access policy or an admission answers listing (`ListsAsync`), it's who a `tools/list` is for too, asked with that request and no `Params`. |
+| `Principal` | `Func<RequestContext<CallToolRequestParams>, ValueTask<Principal?>>?` |  | Who a call runs as, in-process (the request's user, a turn's agent), or null for no one. Required unless `Send` is set. It's who a `tools/list` is for too, asked with that request and no `Params`, and listed as `GET /ops` lists them: what the access policy and the admissions list (`ListsAsync`), within their credential's access words. |
 | `Include` | `Func<OperationDescriptor, bool>?` |  | Narrows the tools further, by an operation's metadata, say. |
 | `BoundInputs` | `IReadOnlyCollection<string>` | `[]` | Inputs the server supplies rather than the model (a turn's id), by their name on the wire: taken out of every tool's schema, and filled from `Bind` on each call, over anything the model sent. |
 | `Bind` | `Func<RequestContext<CallToolRequestParams>, OperationDescriptor, ValueTask<IReadOnlyDictionary<string, JsonElement>>>?` |  | The values of `BoundInputs` for a call: asynchronous, so it can look them up itself rather than rely on `Principal` having run first. |

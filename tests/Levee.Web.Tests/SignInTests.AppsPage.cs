@@ -96,9 +96,11 @@ public sealed partial class SignInTests
         using var fragment = await WhileTimePassesAsync(SendWithAsync("/app/anyone", cookie, ("HX-Request", "true"), ("HX-Current-URL", "https://web.test/app/orders?tab=2")));
         using var stream = await SendWithAsync("/app/anyone", cookie, ("Accept", "text/event-stream"));
         using var recheck = await SendWithAsync("/app/live/recheck", cookie);
+        // The proxy names the default port the browser's page leaves out: the same origin still.
+        using var proxied = await SendWithAsync("/app/anyone", cookie, ("HX-Request", "true"), ("HX-Current-URL", "https://web.test/app/orders?tab=2"), ("Host", "web.test:443"));
 
         Assert.Equal(HttpStatusCode.Unauthorized, fragment.StatusCode);
-        Assert.Equal("/app/again?returnUrl=%2Fapp%2Forders%3Ftab%3D2", fragment.Headers.GetValues("HX-Redirect").Single());
+        Assert.All(new[] { fragment, proxied }, r => Assert.Equal("/app/again?returnUrl=%2Fapp%2Forders%3Ftab%3D2", r.Headers.GetValues("HX-Redirect").Single()));
         var told = await stream.Content.ReadAsStringAsync(Ct);
         Assert.Contains($"event: {LeveeSignIn.SignInEvent}", told, StringComparison.Ordinal);
         Assert.Contains("data: /app/again\n", told, StringComparison.Ordinal);
@@ -280,6 +282,17 @@ public sealed partial class SignInTests
         Assert.Equal("/app/again?returnUrl=%2Fapp%2Forders", elsewhere.Headers.GetValues("HX-Redirect").Single());
         Assert.True(otherMount.Headers.Contains("HX-Redirect"));
         Assert.Equal(0, _ran);
+    }
+
+    [Fact]
+    public void An_htmx_request_with_no_host_goes_back_to_the_webs_root()
+    {
+        var http = new DefaultHttpContext();
+        http.Request.Scheme = "https";
+        http.Request.PathBase = "/app";
+        http.Request.Headers["HX-Current-URL"] = "https://web.test/app/orders";
+
+        Assert.Equal("/app/", SessionGuard.Page(http.Request));
     }
 
     [Fact]

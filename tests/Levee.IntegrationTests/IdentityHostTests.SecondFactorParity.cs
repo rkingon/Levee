@@ -163,7 +163,7 @@ public sealed partial class IdentityHostTests
         await EnterAsync(http, "not-a-code");
         using var again = await PasswordAtAsync(http, "ike", "Correct-horse-5");
         var kept = await FailedCountAsync(app, id);
-        await EnterAsync(http, "not-a-code");
+        using var locking = await EnterAsync(http, "not-a-code");
         using var right = await VerifyAsync(http, address);
         using var completing = Client(app);
         await PasswordAtAsync(completing, "una", "Wrong-horse-1");
@@ -173,11 +173,31 @@ public sealed partial class IdentityHostTests
 
         Assert.Equal("/Identity/Account/Code", At(again).AbsolutePath);
         Assert.Equal(2, kept);
-        Assert.Contains("didn't sign you in", await TextAsync(right), StringComparison.Ordinal);
+        Assert.Equal("/Identity/Account/Lockout", At(locking).AbsolutePath);
+        Assert.False(WritesIdentitysCookie(right));
         Assert.True((await FindAsync(app, id))!.LockoutEnd > DateTimeOffset.UtcNow);
         Assert.Equal(1, beforeCode);
         Assert.Equal(("/", true), (completed.Headers.Location?.ToString(), WritesIdentitysCookie(completed)));
         Assert.Equal(0, await FailedCountAsync(app, done));
+    }
+
+    [Fact]
+    public async Task A_right_second_factor_code_the_account_cant_sign_in_past_ends_no_count()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => Codes(m.Passwords(secondFactor: true)), identity: o => o.Identity = i => i.SignIn.RequireConfirmedEmail = true);
+        var (id, address) = await SecondFactoredAsync(app, "wes");
+
+        using var http = Client(app);
+        await PasswordAtAsync(http, "wes", "Wrong-horse-1");
+        await PasswordAtAsync(http, "wes", "Correct-horse-5");
+        // Its address unconfirmed between the steps, its stamp as it was: the code is right, and the account can't sign in.
+        await OwnerAsync(db, $"update identity.\"AspNetUsers\" set \"EmailConfirmed\" = false where \"Id\" = '{id}'");
+        using var refused = await VerifyAsync(http, address);
+
+        Assert.False(WritesIdentitysCookie(refused));
+        Assert.Contains("can't sign in yet", await TextAsync(refused), StringComparison.Ordinal);
+        Assert.Equal(1, await FailedCountAsync(app, id));
     }
 
     [Fact]

@@ -53,8 +53,6 @@ public static class LeveeServiceCollectionExtensions
         {
             module.Register(services, configuration, options);
         }
-        // The collection itself, read once the provider is built: what the Host registers after composing is the container's too.
-        services.AddSingleton(new ComposedRegistrations(services));
         // What the owner grants for it, for a Tool that calls the same registration to read.
         // In place of an earlier AddLevee's plan of no drain; a second composition is refused above, so it's the only declaration.
         services.RemoveAll<LeveeOwnerPlan>();
@@ -86,6 +84,8 @@ public static class LeveeServiceCollectionExtensions
             return new OperationCatalog(parts.SelectMany(p => p.Operations), parts.SelectMany(p => p.Refusals), parts.SelectMany(p => p.Words));
         });
         services.AddSingleton(options);
+        // The collection itself, read once the provider is built: what the Host registers after composing is the container's too.
+        services.TryAddSingleton(new ComposedRegistrations(services));
         services.TryAddSingleton(TimeProvider.System);
         // Every port's setting and settings record before the first operation, however the process began: a host's start checks
         // them too where the unit of work registers that check, and a Tool checks each only as it resolves.

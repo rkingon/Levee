@@ -771,6 +771,39 @@ describe("a live page's stream", () => {
       const onPage = opened();
       onPage.dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/log-in' }));
       assert.deepEqual([went.length, onPage.closed], [2, true]);
+
+      // The same page spelled in another case, as the server matches it.
+      history.replaceState(null, '', '/app/LOG-IN?returnUrl=%2Fapp%2Forders');
+      const respelled = opened();
+      respelled.dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/log-in' }));
+      assert.deepEqual([went.length, respelled.closed], [2, true]);
+      history.replaceState(null, '', '/app/%C3%89TAPE');
+      const escaped = opened();
+      escaped.dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/%C3%A9tape' }));
+      assert.deepEqual([went.length, escaped.closed], [2, true]);
+      // A final sigma is a sigma to the server's match.
+      history.replaceState(null, '', '/app/%CF%82');
+      const sigma = opened();
+      sigma.dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/%CE%A3' }));
+      assert.deepEqual([went.length, sigma.closed], [2, true]);
+      // An escape the server's path unescapes, and a character whose upper case is two.
+      history.replaceState(null, '', '/app/sign%40in/%E1%BE%80');
+      const unescaped = opened();
+      unescaped.dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/sign@in/%E1%BE%88' }));
+      assert.deepEqual([went.length, unescaped.closed], [2, true]);
+
+      // A page whose path reads as another host's: signed in again with no way back to it.
+      history.replaceState(null, '', `${location.origin}//elsewhere.test/orders?tab=2`);
+      assert.equal(location.pathname, '//elsewhere.test/orders');
+      opened().dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/log-in' }));
+      assert.equal(went[2], new URL('/app/log-in', document.baseURI).href);
+
+      // A dotless i is no i to the server's match, nor an escaped slash a slash: other pages, which go to sign in.
+      history.replaceState(null, '', '/app/log-%C4%B1n');
+      opened().dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/log-in' }));
+      history.replaceState(null, '', '/app/log%2Fin');
+      opened().dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/log/in' }));
+      assert.equal(went.length, 5);
     } finally {
       globalThis.fetch = fetch;
       location.assign = assign;
