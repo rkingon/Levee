@@ -486,9 +486,33 @@ public sealed partial class ParentAdministrationTests
     }
 
     /// <summary>
-    /// The organization's clients alone held as it's ended: a token to another organization's client is issued while the ending
-    /// is uncommitted; one to its own waits and finds it revoked; a client registered at it waits and is made after; and a token
-    /// whose client was recorded active before the ending is refused once the ending commits.
+    /// A platform's rotation at the organization with the ending begun between its revoke and its issue: the ending waits for
+    /// the whole write, then revokes the client it made; neither is broken off as a lock cycle.
+    /// </summary>
+    [Fact]
+    public async Task An_ending_begun_between_a_rotations_revoke_and_its_issue_waits_for_the_rotation()
+    {
+        var db = await HeldAsync();
+        await using var rotating = await BeginAsync(db, AsPlatform);
+        Assert.Equal(true, await rotating.RunAsync(
+            $"select levee_registered_client_admin_revoke(null, '{Acme}', (select id from levee_registered_client_admin_list(null, '{Acme}') limit 1))"));
+        await using var ending = await BeginAsync(db, AsPlatform);
+        var ended = Task.Run(() => ending.RunAsync(Ending), Ct);
+        await WaitingAsync(db, ending.Pid, "The ending");
+        await rotating.RunAsync(
+            $"select levee_registered_client_admin_issue(null, '{Acme}', gen_random_uuid(), '{ClientLead}issuedissuedissu', decode(repeat('00', 32), 'hex'), array['org.read'])");
+        await rotating.CommitAsync();
+
+        Assert.Equal("ended", await ended);
+        await ending.CommitAsync();
+        Assert.Equal("0/2", await OwnerScalarAsync(db,
+            $"select count(*) filter (where revoked_at is null) || '/' || count(*) from levee_registered_client where parent = '{Acme}'"));
+    }
+
+    /// <summary>
+    /// The organization's clients alone held as it's ended: another organization's client is taken for a token while the ending
+    /// is uncommitted; its own waits and is found revoked; a client registered at it waits and is made after; and one taken
+    /// before the ending reads as no longer live once the ending commits.
     /// </summary>
     [Fact]
     public async Task An_ending_holds_its_organizations_clients_and_new_registrations_and_never_another_organizations_token()
