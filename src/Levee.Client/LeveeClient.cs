@@ -126,13 +126,13 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
             UiOrigin.Stamp(request, ui);
             using var deadline = Deadline(ct);
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            if (!response.IsSuccessStatusCode)
+            {
+                return await FailureAsync(response, deadline, ct);
+            }
             if (await ReadWholeAsync(response, deadline, ct) is { } stalled)
             {
                 return stalled;
-            }
-            if (!response.IsSuccessStatusCode)
-            {
-                return await FailureAsync(response, ct);
             }
             if (!Is(response, "application/json"))
             {
@@ -221,7 +221,7 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
                 {
                     return NotThePlatform(response);
                 }
-                return await ReadWholeAsync(response, deadline, ct) ?? await FailureAsync(response, ct);
+                return await FailureAsync(response, deadline, ct);
             }
         }, ct);
         return opened.IsSuccess ? (opened.Value, descriptor) : opened.Error;
@@ -291,8 +291,12 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
         }
     }
 
-    /// <summary>The platform's problem, read back into its error; anything else (a proxy's page) is the platform out of reach.</summary>
-    private Task<Error> FailureAsync(HttpResponseMessage response, CancellationToken ct) => ProblemResponse.ReadAsync(response, _options.Time, ct);
+    /// <summary>
+    /// The platform's problem, read back into its error within the send's deadline, and no further than a failure is read;
+    /// anything else (a proxy's page) is the platform out of reach.
+    /// </summary>
+    private Task<Error> FailureAsync(HttpResponseMessage response, CancellationTokenSource deadline, CancellationToken ct) =>
+        ProblemResponse.ReadAsync(response, _options.Time, deadline.Token, ct);
 
     /// <summary>One send's time, from before it's sent to the last byte of its answer: the client's own timeout.</summary>
     private CancellationTokenSource Deadline(CancellationToken ct)

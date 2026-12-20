@@ -978,7 +978,7 @@ The partition … is on the plan …, which no [Plan] declares now, so what it a
 ### Unanswered
 
 ```text wrap
-IFlags was asked whether … is on, and nothing answers it: the app neither registers an IFlagSource nor composes Levee.Plans. Fix: register the app's own flag service in Composition, services.AddScoped<IFlagSource, <YourFlagSource>>(), or reference Levee.Plans from the Adapter project that declares the app's context (<PackageReference Include="Levee.Plans" />).
+IFlags was asked whether … is on, and nothing answers it: the app neither registers an IFlagSource nor composes Levee.Plans. Fix: register the app's own flag service in Composition, services.AddScoped<IFlagSource, YourFlagSource>(), or reference Levee.Plans from the Adapter project that declares the app's context (<PackageReference Include="Levee.Plans" />).
 ```
 
 ## Postgres
