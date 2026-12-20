@@ -606,10 +606,11 @@ public static class LeveeEndpointRouteBuilderExtensions
         }
         foreach (var type in types.Where(t => shared.Contains(Short(t))))
         {
-            var key = new[] { type.FullName, type.AssemblyQualifiedName }.FirstOrDefault(k => k is not null && !taken.Contains(k)) ?? type.Name;
+            // An attribute's type is always a closed, named one, so it has both names.
+            var key = taken.Contains(type.FullName!) ? type.AssemblyQualifiedName! : type.FullName!;
             for (var n = 2; taken.Contains(key); n++)
             {
-                key = $"{type.FullName ?? type.Name}~{n}";
+                key = $"{type.FullName}~{n}";
             }
             keys[type] = key;
             taken.Add(key);
