@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Levee.IntegrationTests;
 
@@ -107,11 +108,12 @@ public sealed partial class IdentityHostTests
     public async Task A_person_who_set_up_an_authenticator_signs_in_with_their_password_and_its_code_and_one_who_hasnt_with_an_email_code()
     {
         var db = await DatabaseAsync();
+        var logs = new Logs();
         await using var app = await HostAsync(db, m =>
         {
             Codes(ByAuthenticator(m));
             Decided(m);
-        }, services: Enrollments, map: Enrolling);
+        }, services: s => { Enrollments(s); s.AddSingleton<ILoggerProvider>(logs); }, map: Enrolling);
         using var http = Client(app);
         var address = Address();
 
@@ -155,6 +157,8 @@ public sealed partial class IdentityHostTests
         Assert.Equal($"otpauth://totp/Examples:{address}?secret={key}&issuer=Examples&digits=6", System.Uri.UnescapeDataString(uri!));
         Assert.DoesNotContain(id, uri!, StringComparison.Ordinal);
         Assert.False(kept);
+        // Antiforgery marks it so itself, and warns of any header it overrides.
+        Assert.DoesNotContain(logs.Entries, e => e.Message.Contains("'Cache-Control'", StringComparison.Ordinal));
         Assert.Equal(HttpStatusCode.BadRequest, unforged.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, wrongFirst.StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, setUp.StatusCode);
@@ -167,6 +171,7 @@ public sealed partial class IdentityHostTests
         Assert.True((await RedeemAsync(http, authorization, coded)).TryGetProperty("access_token", out _));
         Assert.Equal("pwd+otp", LastAsked(id, "web").Method);
         Assert.Equal((HttpStatusCode.OK, null, HttpStatusCode.BadRequest), (signedIn.StatusCode, shownAgain.Key, setUpAgain.StatusCode));
+        Assert.False(again.Kept || shownAgain.Kept);
     }
 
     [Fact]

@@ -136,6 +136,7 @@ public sealed class McpListingTests
 
         Assert.Contains(LeveeErrors.CallerUnconfirmed, lookup[0].GetProperty("error").GetProperty("message").GetString(), StringComparison.Ordinal);
         Assert.Contains("\"code\":\"internal\"", policy[0].GetProperty("error").GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Equal((-32603, -32603), (lookup[0].GetProperty("error").GetProperty("code").GetInt32(), policy[0].GetProperty("error").GetProperty("code").GetInt32()));
     }
 
     [Theory]
@@ -150,6 +151,8 @@ public sealed class McpListingTests
         var (answers, _) = await Session(provider, "client", List());
 
         Assert.Contains("\"code\":\"unauthenticated\"", answers[0].GetProperty("error").GetProperty("message").GetString(), StringComparison.Ordinal);
+        // The caller's own refusal, never the server's internal error.
+        Assert.Equal(401, answers[0].GetProperty("error").GetProperty("code").GetInt32());
     }
 
     /// <summary>
@@ -190,6 +193,7 @@ public sealed class McpListingTests
         Assert.True(answers[0].GetProperty("result").GetProperty("isError").GetBoolean(), answers[0].ToString());
         Assert.Contains("\"code\":\"unauthenticated\"", answers[0].GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString(), StringComparison.Ordinal);
         Assert.Contains("\"code\":\"unauthenticated\"", answers[1].GetProperty("error").GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Equal(401, answers[1].GetProperty("error").GetProperty("code").GetInt32());
     }
 
     [Fact]
