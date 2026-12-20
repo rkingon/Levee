@@ -244,8 +244,9 @@ public sealed class NewAppTests : IDisposable
             // The store as the Tool sets it up every deploy, in the owner's order, and the fixture's the same.
             var tool = Read(app, "src", $"{app}.Tool", "Program.cs");
             InOrder(tool, "LeveeIdentitySetup.CheckUpgradeAsync(owner", "db.Database.MigrateAsync()", "{LeveeSchema.Grants(app)}", "LeveeIdentitySetup.MigrateAsync(owner",
-                "LeveeIdentitySetup.Grants(identity)", "LeveeIdentitySetup.WebClientAsync(owner, web.Id, web.Secret,");
+                "LeveeIdentitySetup.Grants(identity)", "LeveeIdentitySetup.WebClientAsync(owner, web.Id!, web.Secret!,");
             Assert.Contains("name one client, {shared.Key}", tool, StringComparison.Ordinal);
+            InOrder(tool, "name one client, {shared.Key}", "names no ClientId or no Secret", "LeveeIdentitySetup.CheckUpgradeAsync(owner");
             Assert.Contains("(\"identity\", identity)", tool, StringComparison.Ordinal);
             var fixture = Read(app, "tests", $"{app}.PipelineTests", "PipelineFixture.cs");
             Assert.Contains("await LeveeIdentitySetup.MigrateAsync(owner, TestContext.Current.CancellationToken);", fixture, StringComparison.Ordinal);
@@ -278,6 +279,7 @@ public sealed class NewAppTests : IDisposable
         // A client the app set already, however its keys are cased, is kept, and the web given it.
         var kept = """{ "identity": { "webs": { "admin": { "ClientId": "back-office", "Secret": "theirs" } } } }""";
         Assert.Equal((kept, "back-office", "theirs"), WebClients.Of(kept, "Admin"));
+        Assert.Null(WebClients.Of("""{ "Identity": { "Webs": { "Admin:ClientId": "back-office" } } }""", "Admin"));
         Assert.Contains("\"ClientId\": \"portal\"", WebClients.With(WebClients.Empty, "Portal"), StringComparison.Ordinal);
         Assert.Null(WebClients.With("{ \"Identity\": { \"Web\": { } } }", "Portal"));
     }

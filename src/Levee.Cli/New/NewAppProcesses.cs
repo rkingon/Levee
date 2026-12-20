@@ -228,14 +228,16 @@ internal static partial class NewApp
             // Levee:Webs:<Web>, which dotnet levee dev sets once it knows it and a deploy sets as the web serves. A web with no URL
             // yet is registered by a later run.
             var webs = builder.Configuration.GetSection("Identity:Webs").GetChildren()
-                .Where(w => !string.IsNullOrWhiteSpace(builder.Configuration[$"Levee:Webs:{w.Key}"]))
-                .Select(w => (Web: w.Key, Id: w["ClientId"] is { Length: > 0 } id ? id : throw new InvalidOperationException($"Identity:Webs:{w.Key}:ClientId isn't set. Fix: set it, as the web's own Identity:ClientId."),
-                    Secret: w["Secret"] is { Length: > 0 } secret ? secret : throw new InvalidOperationException($"Identity:Webs:{w.Key}:Secret isn't set. Fix: set it, as the web's own Identity:ClientSecret."),
-                    Url: builder.Configuration[$"Levee:Webs:{w.Key}"]!.TrimEnd('/')))
+                .Select(w => (Web: w.Key, Id: w["ClientId"], Secret: w["Secret"], Url: builder.Configuration[$"Levee:Webs:{w.Key}"]?.TrimEnd('/')))
                 .ToList();
-            if (webs.GroupBy(w => w.Id).FirstOrDefault(g => g.Count() > 1) is { } shared)
+            // Refused before anything changes: a client two webs name would take the redirects of whichever registered last.
+            if (webs.Where(w => !string.IsNullOrWhiteSpace(w.Id)).GroupBy(w => w.Id).FirstOrDefault(g => g.Count() > 1) is { } shared)
             {
-                throw new InvalidOperationException($"{string.Join(" and ", shared.Select(w => w.Web))} name one client, {shared.Key}, so one would take the other's redirects. Fix: give each web a client of its own in Identity:Webs:<Web>:ClientId, as each web's own Identity:ClientId.");
+                throw new InvalidOperationException($"{string.Join(" and ", shared.Select(w => w.Web))} name one client, {shared.Key}. Fix: give each web a client of its own in Identity:Webs:<Web>:ClientId, as each web's own Identity:ClientId.");
+            }
+            if (webs.FirstOrDefault(w => !string.IsNullOrWhiteSpace(w.Url) && (string.IsNullOrWhiteSpace(w.Id) || string.IsNullOrWhiteSpace(w.Secret))) is { Web: { } unset })
+            {
+                throw new InvalidOperationException($"Identity:Webs:{unset} names no ClientId or no Secret. Fix: set both, as the web's own Identity:ClientId and Identity:ClientSecret.");
             }
             """ : "")}}{{(shape.Composition ? $$"""
 
@@ -321,9 +323,9 @@ internal static partial class NewApp
             {
                 await identityGrants.ExecuteNonQueryAsync();
             }
-            foreach (var web in webs)
+            foreach (var web in webs.Where(w => !string.IsNullOrWhiteSpace(w.Url)))
             {
-                await LeveeIdentitySetup.WebClientAsync(owner, web.Id, web.Secret, new Uri($"{web.Url}/signin-oidc"), new Uri($"{web.Url}/signout-callback-oidc"),
+                await LeveeIdentitySetup.WebClientAsync(owner, web.Id!, web.Secret!, new Uri($"{web.Url}/signin-oidc"), new Uri($"{web.Url}/signout-callback-oidc"),
                     CancellationToken.None);
             }
             """ : "")}}

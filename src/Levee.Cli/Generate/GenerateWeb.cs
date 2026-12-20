@@ -117,7 +117,7 @@ internal static partial class GenerateWeb
         {
             if (settings != File.ReadAllText(clients.File))
             {
-                plan.Edit(clients.File, _ => settings);
+                plan.Edit(clients.File, text => WebClients.With(text, name) ?? text);
             }
             // A client the app set there already is the web's as the app set it; one it set without an id or secret, its to finish.
             if (id is { Length: > 0 } && secret is { Length: > 0 })

@@ -325,7 +325,10 @@ internal static class WebClients
         {
             return null;
         }
-        if (Key(Key(root as JsonObject, "Identity") as JsonObject, "Webs") is not JsonObject webs)
+        // A key spelling a path of its own (Admin:ClientId) is configuration the scaffold didn't write: left as it is.
+        var identity = Key(root as JsonObject, "Identity") as JsonObject;
+        if (Key(identity, "Webs") is not JsonObject webs
+            || new[] { (JsonObject)root!, identity!, webs }.SelectMany(o => o).Any(p => p.Key.Contains(':', StringComparison.Ordinal)))
         {
             return null;
         }

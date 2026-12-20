@@ -273,7 +273,7 @@ public sealed class ScaffoldToolTests : IDisposable
 
     internal static Steps SignInPlan() => new(SignInTimeout, ("pack", TimeSpan.FromMinutes(4)), ("build", TimeSpan.FromMinutes(12)),
         ("pipeline tests", TimeSpan.FromMinutes(4)), ("web tests", TimeSpan.FromMinutes(3)), ("postgres", TimeSpan.FromMinutes(2)),
-        ("tool", TimeSpan.FromMinutes(2)), ("tool with the webs", TimeSpan.FromMinutes(2)), ("host", TimeSpan.FromMinutes(2)));
+        ("tool", TimeSpan.FromMinutes(2)), ("tool refused", TimeSpan.FromMinutes(2)), ("tool with the webs", TimeSpan.FromMinutes(2)), ("host", TimeSpan.FromMinutes(2)));
 
     /// <summary>
     /// The scaffold as <c>new --sign-in</c> writes it, a web with it and one generated after it (and a public one, which signs no
@@ -343,6 +343,14 @@ public sealed class ScaffoldToolTests : IDisposable
         var tool = Path.Combine(src, "Acme.Billing.Tool", "bin", Configuration, "net10.0", "Acme.Billing.Tool.dll");
         var first = await RunAsync(tool, Logins(port, owner: true, AppPassword), steps.Next("tool"));
         Assert.True(first.Code == 0, first.Output);
+        Assert.Equal(0L, await ScalarAsync(owner, "select count(*) from identity.\"OpenIddictApplications\""));
+        // Two webs naming one client, though dev knows one's URL alone: refused before anything changes.
+        var shared = Logins(port, owner: true, AppPassword);
+        shared["Levee__Webs__Portal"] = "http://localhost:5201/portal/";
+        shared["Identity__Webs__Admin__ClientId"] = "portal";
+        var refused = await RunAsync(tool, shared, steps.Next("tool refused"));
+        Assert.NotEqual(0, refused.Code);
+        Assert.Contains("Admin and Portal name one client, portal.", refused.Output, StringComparison.Ordinal);
         Assert.Equal(0L, await ScalarAsync(owner, "select count(*) from identity.\"OpenIddictApplications\""));
         var urls = Logins(port, owner: true, AppPassword);
         urls["Levee__Webs__Portal"] = "http://localhost:5201/portal/";
