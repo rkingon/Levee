@@ -80,7 +80,7 @@ public sealed class McpRemoteListingTests
             }
             var problem = (await response.Content.ReadFromJsonAsync<ProblemView>(LeveeJson.Options, ct))!;
             refusals?.Add(problem);
-            return ContractWire.ReadProblem(problem, (int)response.StatusCode, null, why => Error.Unavailable("platform.unread", why));
+            return await Error.FromResponseAsync(response, ct);
         }
 
         var services = new ServiceCollection();

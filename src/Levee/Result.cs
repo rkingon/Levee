@@ -79,6 +79,15 @@ public sealed record Error
     internal static Error Internal(string trace, bool repeats = false) =>
         new(ErrorKind.Internal, LeveeErrors.Internal, $"Something went wrong on our side. Quote {trace} to find it.") { Trace = trace, _repeats = repeats };
 
+    /// <summary>
+    /// A platform's failure answer, read back as Levee.Client reads it, for a sender of the app's own (a remote MCP server's
+    /// <c>Send</c> and <c>List</c>): a problem (<c>application/problem+json</c>) agreeing with the response's status is the
+    /// platform's error, <see cref="ErrorKind.Internal"/> and its trace included; anything else (a proxy's page, a body that
+    /// breaks off, a problem that disagrees with its status) is <see cref="LeveeErrors.Unreachable"/>, an <see cref="ErrorKind.Unavailable"/> failure.
+    /// Either keeps the response's <c>Retry-After</c>. A success has no failure to read, and is refused.
+    /// </summary>
+    public static Task<Error> FromResponseAsync(HttpResponseMessage response, CancellationToken ct) => ProblemResponse.ReadAsync(response, TimeProvider.System, ct);
+
     /// <summary>The failure a projection answered, as the client reads it back: the same kind, code, fields and trace.</summary>
     internal static Error FromProblem(ProblemView problem, TimeSpan? retryAfter) =>
         new(problem.Kind, problem.Code, problem.Detail)

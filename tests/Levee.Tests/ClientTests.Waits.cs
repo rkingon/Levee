@@ -92,6 +92,21 @@ public sealed partial class ClientTests
     }
 
     [Fact]
+    public async Task A_retry_the_platform_asks_for_at_a_time_is_a_wait_by_the_clients_own_clock()
+    {
+        var time = new FakeTimeProvider();
+        var busy = new Rewrite(answer =>
+        {
+            answer.Headers.RetryAfter = new(time.GetUtcNow().AddHours(3));
+            return answer;
+        });
+
+        var answered = await Client(between: busy, time: time).SendAsync(new Busy(), Ct);
+
+        Assert.Equal(("probe.busy", TimeSpan.FromHours(3)), (answered.Error!.Code, answered.Error.RetryAfter));
+    }
+
+    [Fact]
     public async Task An_answer_whose_body_stalls_is_the_platform_out_of_reach_within_the_timeout()
     {
         var stalled = new Rewrite(answer =>

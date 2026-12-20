@@ -760,7 +760,46 @@ metadata, and is the only one a token is issued for. All of it is [Sign-in](sign
   app's `GET /ops` over the same wire as the same caller and hands its answer back as it came: `tools/list` shows only the
   tools it names (the platform's policy, admissions and flag gates decided them), and fails where it fails. It projects
   no module of Levee's own's operation, the platform's staff's: those are the Host's own server's. A server in the Host
-  handed a `Catalog` projects one only where the Host's own catalog holds it.
+  handed a `Catalog` projects one only where the Host's own catalog holds it. A failure the platform answers is read back
+  with `Error.FromResponseAsync`, as `Levee.Client` reads it: its own kind, code and trace, `internal` too, and anything
+  that isn't its problem (a proxy's page) `platform.unreachable`.
+
+<!-- snippet: mcp-remote-server -->
+```csharp
+// A server beside the agent, with no dispatcher of its own: each call and each listing goes to the platform's /ops on
+// the client the agent's key was set on, and a failure comes back as the platform's own error, internal and its trace
+// too. operations is absolute, where the platform maps /ops, its path base included (https://platform.example/api/ops).
+public static IMcpServerBuilder WithPlatformTools(this IMcpServerBuilder mcp, HttpClient platform, Uri operations) =>
+    mcp.WithLeveeOperations(o =>
+    {
+        o.Catalog = Examples.Contracts.LeveeCatalog.Catalog;
+        o.Send = async (request, name, input, ct) =>
+        {
+            using var post = new HttpRequestMessage(HttpMethod.Post, new Uri($"{operations.AbsoluteUri.TrimEnd('/')}/{name}"))
+            {
+                Content = JsonContent.Create(input),
+            };
+            return await SendAsync(platform, post, ct);
+        };
+        o.List = async (request, ct) =>
+        {
+            using var get = new HttpRequestMessage(HttpMethod.Get, operations);
+            return await SendAsync(platform, get, ct);
+        };
+    });
+
+private static async Task<Result<JsonElement>> SendAsync(HttpClient platform, HttpRequestMessage request, CancellationToken ct)
+{
+    // Headers first: a failure's body is read by Error.FromResponseAsync, which keeps its Retry-After if the body breaks off.
+    using var response = await platform.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+    if (!response.IsSuccessStatusCode)
+    {
+        return await Error.FromResponseAsync(response, ct);
+    }
+    return await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+}
+```
+<!-- end-snippet -->
 
 ## What holds it
 

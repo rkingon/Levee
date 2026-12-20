@@ -386,6 +386,25 @@ public sealed partial class ClientTests : IAsyncDisposable
         Assert.Equal((ErrorKind.Validation, "probe.refused"), (refused.Error!.Kind, refused.Error.Code));
     }
 
+    [Fact]
+    public async Task A_problem_led_by_a_byte_order_mark_is_still_the_platforms_own()
+    {
+        var problem = """{"title":"Not Found","status":404,"detail":"No.","code":"probe.missing","kind":"notFound","transient":false,"trace":"t-bom","errors":null}""";
+        var sent = 0;
+        var marked = new Rewrite(answer =>
+        {
+            Interlocked.Increment(ref sent);
+            answer.StatusCode = HttpStatusCode.NotFound;
+            answer.Content = new ByteArrayContent([.. System.Text.Encoding.UTF8.GetPreamble(), .. System.Text.Encoding.UTF8.GetBytes(problem)]);
+            answer.Content.Headers.ContentType = new("application/problem+json");
+            return answer;
+        });
+
+        var missing = await Client(between: marked).SendAsync(new Echo("hi"), Ct);
+
+        Assert.Equal(("probe.missing", "t-bom", 1), (missing.Error!.Code, missing.Error.Trace, sent));
+    }
+
     [Theory]
     [InlineData(500, "conflict, unavailable", false)]
     [InlineData(503, "notFound, forbidden", true)]

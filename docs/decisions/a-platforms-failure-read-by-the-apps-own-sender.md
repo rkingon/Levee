@@ -1,0 +1,17 @@
+---
+status: built
+release: next
+from: an audit
+---
+
+# A platform's failure read back by a sender of the app's own
+
+Built: `Error.FromResponseAsync(response, ct)` reads a failure the platform answered back into its `Error`, the one way
+`Levee.Client` reads it (the reader is now theirs alike): a problem agreeing with its status is the platform's own kind,
+code, fields and trace, `internal` included, and anything else (a proxy's page, a body that breaks off, a problem that
+disagrees with its status) is `platform.unreachable`; either keeps the response's `Retry-After`. A remote MCP server's
+`Send` and `List` hand each failure to it ([Options](../clients.md#options)).
+
+**Why:** a sender of the app's own over its own `HttpClient` had only `Error.Of`, which refuses `internal` (the
+dispatcher's alone, for a bug), so a Host's bug reached the agent as some other kind, or as a throw, its trace lost;
+Levee's reader was internal. No new error model: the existing reader, made public as one method.
