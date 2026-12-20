@@ -67,6 +67,14 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public void A_Tool_is_referenced_by_nothing_that_ships_and_a_pipeline_test_may_run_its_verbs()
+    {
+        var message = Rules.Single(r => r.Id == "LEVEE017").MessageFormat.ToString(CultureInfo.InvariantCulture);
+
+        Assert.Contains("that nothing that ships references; a pipeline test may, to run its verbs in process.", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_Projections_caller_and_a_Tools_composition_name_their_conventional_shapes()
     {
         var messages = Rules.Select(r => r.MessageFormat.ToString(CultureInfo.InvariantCulture)).ToList();

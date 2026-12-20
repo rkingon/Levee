@@ -6,7 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Levee.Identity;
 
 /// <summary>
-/// A code on its way: which channel and address, what it proves, the challenge it's bound to, the account a password
+/// A code on its way (or, from an authenticator, asked for): which channel and address, what it proves, the challenge it's bound to, the account a password
 /// already proved (a second factor) or a registration holds, and where to go after. Kept in a cookie of the browser that
 /// asked, protected and short-lived, so the code is redeemed only where it was asked for: one cookie per flow, named by its
 /// challenge, which the page carries (<see cref="Field"/>), so another tab's code never replaces this one's flow.
@@ -16,6 +16,9 @@ internal sealed record CodeFlow(CodeChannel Channel, string Address, CodePurpose
 {
     /// <summary>When it was kept: a page naming no flow goes on with the browser's latest.</summary>
     public DateTimeOffset? Kept { get; init; }
+
+    /// <summary>For a code the account's token provider makes (<see cref="CodeChannel.Authenticator"/>), that provider's name.</summary>
+    public string? Provider { get; init; }
 
     private const string Cookie = ".Levee.Identity.Code";
 

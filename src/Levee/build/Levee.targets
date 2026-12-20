@@ -120,4 +120,26 @@
     <Error Code="LEVEE001" Condition="'@(_LeveeUnroled)' != ''"
            Text="This $(LeveeRole) project references @(_LeveeUnroled->'%(Filename)', ', '), which doesn't use Levee, so none of Levee's rules hold there. Fix: reference Levee from it and give it a role: Infrastructure for code adapters share, Kernel for ids and values every layer shares (dotnet levee explain LEVEE001)" />
   </Target>
+
+  <!--
+    Each .editorconfig handed to the compiler by its real path too, where the build found it through a symlink (macOS's
+    /tmp): the compiler resolves a relative source from its working directory, which the OS names by its real path, so the
+    path MSBuild found a config by alone would match none of its sources, and every section of it would be skipped (the one
+    marking dotnet ef's migrations generated among them). A source given by the symlinked path still matches the config as
+    MSBuild found it; a build through no symlink adds nothing.
+  -->
+  <UsingTask TaskName="LeveeEditorConfigsByRealPath" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <Task>
+      <Code Type="Class" Language="cs" Source="$(MSBuildThisFileDirectory)LeveeEditorConfigsByRealPath.cs" />
+    </Task>
+  </UsingTask>
+
+  <Target Name="_LeveeEditorConfigsByRealPath" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <_LeveeEditorConfig Include="@(EditorConfigFiles)" Condition="'%(Filename)%(Extension)' == '.editorconfig'" />
+    </ItemGroup>
+    <LeveeEditorConfigsByRealPath Configs="@(_LeveeEditorConfig)" Given="@(EditorConfigFiles)" Condition="'@(_LeveeEditorConfig)' != ''">
+      <Output TaskParameter="Real" ItemName="EditorConfigFiles" />
+    </LeveeEditorConfigsByRealPath>
+  </Target>
 </Project>

@@ -592,9 +592,21 @@ public static class LeveeEndpointRouteBuilderExtensions
         var values = new JsonObject();
         foreach (var p in metadata.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance).Where(p => p.Name != nameof(Attribute.TypeId)))
         {
-            values[json.PropertyNamingPolicy?.ConvertName(p.Name) ?? p.Name] = JsonSerializer.SerializeToNode(p.GetValue(metadata), p.PropertyType, json);
+            values[json.PropertyNamingPolicy?.ConvertName(p.Name) ?? p.Name] = JsonSerializer.SerializeToNode(p.GetValue(metadata), p.PropertyType, MetadataJson);
         }
         return values;
+    }
+
+    private static readonly JsonSerializerOptions MetadataJson = new(LeveeJson.Options) { Converters = { new TypeByName() } };
+
+    /// <summary>An attribute's type argument (<c>[Gated(typeof(BetaReports))]</c>'s flag), which JSON can't hold as itself: its full name.</summary>
+    private sealed class TypeByName : System.Text.Json.Serialization.JsonConverter<Type>
+    {
+        public override bool CanConvert(Type typeToConvert) => typeof(Type).IsAssignableFrom(typeToConvert);
+
+        public override Type Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => throw new NotSupportedException();
+
+        public override void Write(Utf8JsonWriter writer, Type value, JsonSerializerOptions options) => writer.WriteStringValue(value.FullName ?? value.Name);
     }
 
     private static IResult Fail(Error error, HttpContext http, LeveeOptions options) => LeveeProblems.Result(error, http, LeveeJson.Options);

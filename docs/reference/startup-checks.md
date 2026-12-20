@@ -1371,6 +1371,18 @@ The credential leads '…' (…) and '…' (…) are one, or one starts the othe
 … invites to an organization, and LeveeOptions.Invitations declares Deliver (…) for a partition's invitations alone, so an organization's is made and never sent. Fix: declare its email apart, an operation of its own declared as … is, beside the partition's: o.Invitations(i => i.Deliver(invite => new <YourSendInvitation>(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy)).DeliverToParents(invite => new <YourSendOrganizationInvitation>(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))).
 ```
 
+### Provider unregistered
+
+```text wrap
+The Host's sign-in names the token provider … for a password's second factor, and Identity has no two-factor token provider under that name that its services make. Fix: TokenOptions.DefaultAuthenticatorProvider for an authenticator app, which Levee registers; or map the app's own under that name, o.Identity = identity => identity.Tokens.ProviderMap["…"] = new TokenProviderDescriptor(typeof(YourTokenProvider)), with builder.Services.AddTransient<YourTokenProvider>().
+```
+
+### Provider without second factor
+
+```text wrap
+The Host's sign-in names the token provider … for a password's second factor (SecondFactorBy) and declares no second factor, so a password alone would sign in. Fix: o.SignIn.Passwords(secondFactor: true).SecondFactorBy("…"), or take SecondFactorBy out.
+```
+
 ### Provisions unsupplied
 
 ```text wrap
@@ -1392,7 +1404,7 @@ The Host adds the external sign-in scheme … and the Host's sign-in declares no
 ### Second factor without code
 
 ```text wrap
-The Host's sign-in declares a password's second factor and no code to send for it. Fix: declare the code it sends, o.SignIn.Passwords(secondFactor: true).EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).
+The Host's sign-in declares a password's second factor and no code to send for it. Fix: declare the code it sends, o.SignIn.Passwords(secondFactor: true).EmailCodes(code => new <YourSendCode>(code.Address, code.Code)), or the token provider whose code it is, o.SignIn.Passwords(secondFactor: true).SecondFactorBy(TokenOptions.DefaultAuthenticatorProvider).
 ```
 
 ### Staff access unmarked
@@ -1562,10 +1574,22 @@ Sign-in's … (…) meets AddLeveeOperations' o.Paths.… (…): the same route,
 Sign-in's o.… answers …, and … is mapped there too, on a method both take, so a request there reaches only one of them, or neither (an ambiguous match). Fix: give it a path of its own, builder.AddLeveeHost(host => host.Identity(o => o.… = "/<your-path>")), or move the app's.
 ```
 
+### Unchecked
+
+```text wrap
+Sign-in's store couldn't be checked as the Host started, connecting as the … login (…), so whether it's migrated is unknown, and the Host doesn't start. Fix: start the Host once the database is reachable as that login (Postgres:Logins:…) and the Tool has migrated sign-in's store, LeveeIdentitySetup.MigrateAsync(owner, ct) then LeveeIdentitySetup.Grants("identity") as the owner.
+```
+
 ### Uncomposed
 
 ```text wrap
 The Host serves Levee.Identity's Host side (o.Identity in AddLeveeHost), and the app doesn't compose Levee.Identity, the module it serves, so the platform's staff a sign-in is matched to aren't kept, nor a supplied scheme's secret declared. Fix: reference the Levee.Identity package from the project that declares the app's context, <PackageReference Include="Levee.Identity" />, and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.
+```
+
+### Unmigrated
+
+```text wrap
+Sign-in's store in this database lacks what its newest migrations make: …, so a sign-in that needs it would fail. Fix: run the Tool as every deploy runs it, before the Hosts: as the owner, LeveeIdentitySetup.MigrateAsync(owner, ct), then LeveeIdentitySetup.Grants("identity").
 ```
 
 ## Subscriptions

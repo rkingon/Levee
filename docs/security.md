@@ -82,7 +82,7 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("acme-events", ConnectionInScope { Source: "acme-events" or "acme-statements" or "acme-chat" or "acme-mail" or "acme-statuses" } c) when request.Scope.Key == c.Scope => null, // a tenant's connection, in its own scope
             ("acme-payments", ConnectionInScope { Source: "acme-payments" } c) when request.Scope.Partition == c.Scope => null, // a tenant's connection, in any of its modes
             ("system", SystemPrincipal) => null, // the platform's own work, sent only by code where the app composes
-            ("sign-in", SystemPrincipal { Subject: "levee.identity" }) => null, // the codes sign-in sends, and a guest's work it keeps
+            ("sign-in", SystemPrincipal { Subject: IdentitySender.Subject }) => null, // the codes sign-in sends, and a guest's work it keeps
             ("sign-in", ParentClientAdmitter) => null, // whether an organization's client gets a token, asked at that organization alone
             ("member", Guest) => null, // a guest: the dispatcher holds it to its own partition
             ("member", ConnectedApp) => null, // a member's consented app: the dispatcher holds it to its tenant and its words, and the member's role
@@ -482,8 +482,10 @@ one as unknown would protect nothing, and would make the listing a second policy
   catalog's tools (every call would answer `unauthenticated`); `GET /ops` answers 401, as before.
 - **A failure fails the listing.** Where the policy or an admission answers `ListsAsync`, a lookup, a policy or an
   admission that throws answers an error (`caller.unconfirmed`, `internal`), never every operation.
-- **In the app's process.** An MCP server with no dispatcher (`Send`) has no policy to ask, so it lists what `Include`
-  leaves, less a module of Levee's own's operations, the staff's, which it can't judge who's shown.
+- **Beside the client, by the platform.** An MCP server with no dispatcher (`Send`) asks the platform's `GET /ops` as its
+  caller (`List`) and shows what that lists, of what `Include` leaves (a caller it refuses, its 401, is refused the
+  listing), less a module of Levee's own's operations, the
+  staff's, which are the Host's own server's.
 - **The platform's staff's, to staff.** A module's operation ([A module's operations](modules.md#a-modules-operations)) is
   shown only to staff, and to whom the app opened it, whatever the policy and admissions answer of listing: a catalog
   holding one lists by caller, and a policy answering nothing of listing still hides it from everyone else.

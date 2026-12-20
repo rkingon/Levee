@@ -23,7 +23,7 @@ internal static partial class Brief
         .Single(a => a.Key == "LeveeDocs").Value!;
 
     /// <summary>
-    /// What a need the brief doesn't list means, said alike wherever an agent starts: Levee has no shape for it, not that the
+    /// What a need the brief doesn't list means, said alike in the brief and its page: Levee has no shape for it, not that the
     /// app goes without it. An agent read "name it as a gap rather than build one" as leaving a feature out.
     /// </summary>
     public const string Unlisted = """
@@ -35,8 +35,8 @@ internal static partial class Brief
         """;
 
     /// <summary>
-    /// The brief's one ask beyond its shapes, said alike wherever an agent starts (the brief, its page, a scaffold's
-    /// AGENTS.md): many ways compile, and only the conventional one is the same in every app.
+    /// The brief's one ask beyond its shapes, said alike in the brief and its page: many ways compile, and only the
+    /// conventional one is the same in every app.
     /// </summary>
     /// <remarks>Never Levee's repository: an app has its packages and its tool, not Levee's source.</remarks>
     /// <param name="api">Where every public signature is: the version's API page.</param>

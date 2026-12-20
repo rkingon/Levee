@@ -21,7 +21,7 @@ public sealed class SignInTests(PipelineFixture pipeline)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static readonly SystemPrincipal SignIn = new("levee.identity");
+    private static readonly SystemPrincipal SignIn = new(IdentitySender.Subject);
 
     private static readonly string Acme = SchemeName.Of("acme", Guid.Parse("0193a5c2-7b1e-7cc0-9d2e-4f1a2b3c4d5e"));
 

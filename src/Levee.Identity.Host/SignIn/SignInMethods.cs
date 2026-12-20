@@ -23,6 +23,9 @@ public sealed class SignInMethods
 
     internal bool SecondFactor { get; private set; }
 
+    /// <summary>The Identity token provider whose code is a password's second factor for an account that enrolled it, or null.</summary>
+    internal string? SecondFactorProvider { get; private set; }
+
     internal bool ExternalDeclared { get; private set; }
 
     internal SchemeSource? Source { get; private set; }
@@ -80,6 +83,12 @@ public sealed class SignInMethods
 
     internal bool Codes => Email is not null || Sms is not null;
 
+    /// <summary>
+    /// Whether the Register page makes an account by a password: never where a provider's code alone follows one, since a new
+    /// account has enrolled none, so its password could never complete.
+    /// </summary>
+    internal bool PasswordsRegister => PasswordsDeclared && (!SecondFactor || Codes);
+
     /// <summary>Passkeys (WebAuthn): registered on the Register and Passkeys pages, offered first on the sign-in page.</summary>
     public SignInMethods Passkeys()
     {
@@ -89,13 +98,30 @@ public sealed class SignInMethods
 
     /// <summary>
     /// Passwords, hashed by Identity and every wrong one counted towards lockout. With <paramref name="secondFactor"/>, a
-    /// correct password is followed by a code the app's declared code method sends, so a password is never the only factor.
+    /// correct password is followed by a code the app's declared code method sends, or the account's token provider makes
+    /// (<see cref="SecondFactorBy(string)"/>), so a password is never the only factor.
     /// A forgotten password is a code's sign-in and a new password set: there's no reset link.
     /// </summary>
     public SignInMethods Passwords(bool secondFactor = false)
     {
         PasswordsDeclared = true;
         SecondFactor = secondFactor;
+        return this;
+    }
+
+    /// <summary>
+    /// A password's second factor (<see cref="Passwords(bool)"/> with <c>secondFactor: true</c>) is the code
+    /// <paramref name="tokenProvider"/> makes, for an account that has enrolled it: Identity's own authenticator app
+    /// (<c>TokenOptions.DefaultAuthenticatorProvider</c>, which Levee registers), or the app's own
+    /// <c>IUserTwoFactorTokenProvider&lt;IdentityUser&gt;</c> mapped under that name on <c>o.Identity</c>'s
+    /// <c>Tokens.ProviderMap</c>. An account that has enrolled it is asked for it after the password, and only for it; one that
+    /// hasn't is sent the declared code, and with none declared its password doesn't sign it in. Enrolling (the shared key, its
+    /// QR code, recovery) is the app's own page in the Host.
+    /// </summary>
+    public SignInMethods SecondFactorBy(string tokenProvider)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tokenProvider);
+        SecondFactorProvider = tokenProvider;
         return this;
     }
 

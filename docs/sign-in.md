@@ -137,8 +137,8 @@ there; `AddLeveeHost(host => host.Identity(...))`, `UseAuthentication`, `UseAuth
 `app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User))` in the Host, which sees Composition's internals
 (`InternalsVisibleTo`), as above. An app with no Composition keeps all of it in the Host, the records public for its tests.
 
-What sign-in sends is the app's own operations, internal ones, sent by Levee as the system (`levee.identity`, which the
-access policy grants them): a code's delivery, through the app's port to its vendor, the code a secret the audit never keeps;
+What sign-in sends is the app's own operations, internal ones, sent by Levee as the system (`levee.identity`, named
+`IdentitySender.Subject`, which the access policy grants them): a code's delivery, through the app's port to its vendor, the code a secret the audit never keeps;
 and, for guests, the one write that moves what a guest made to the member it became:
 
 <!-- snippet: sign-in-operations -->
@@ -317,7 +317,8 @@ Each method is declared where the Host composes sign-in, on `o.SignIn`, and noth
 - **`EmailCodes(...)`, `SmsCodes(...)`:** a six-digit code (below), sent by the app's own operation; signing in with one
   makes the account where the address has none, so a code is sign-up too.
 - **`Passwords()`:** hashed by Identity, every wrong one counted towards lockout. `Passwords(secondFactor: true)` follows a
-  correct password with a code to the account's own confirmed address, so a password is never the only factor. A
+  correct password with a code to the account's own confirmed address, or with an authenticator app's code
+  (`SecondFactorBy`, [below](#an-authenticator-app-as-the-second-factor)), so a password is never the only factor. A
   forgotten password is a code's sign-in and a new password set within ten minutes of it: there's no reset link.
 - **`ExternalLogins()`:** each scheme the Host adds, offered on the sign-in page (a scheme added without it fails the
   build, [LEVEE280](rules.md#levee280-a-host-that-adds-an-external-sign-in-scheme-declares-external-logins)); with a read of the app's,
@@ -340,11 +341,14 @@ A code is six random digits, kept as an HMAC under a key of its own that the Hos
 `identity.levee_sign_in_codes`: a copy of the table reverses none. It's single use, honored ten minutes, the last issued
 for an address and purpose the only one live (stamped after the one before, whatever a replica's clock reads), five
 tries each, and a wrong one counts towards the account's lockout as a wrong password does. An address is sent five an
-hour and a client address twenty (`CodesPerAddressPerHour`, `CodesPerClientPerHour`), on every replica; a client address
-is one however the connection writes it (an IPv4 address mapped into IPv6 is the IPv4 one), on the provider's pages and
-at a first-party send alike. The page answers the same whether the address has an account, has had its hour's codes, or
-the send failed, so it says nothing of who's signed up, and it says the hourly cap to everyone; a failed send is logged
-and in the audit, and a send the cap refused is logged at Warning, naming which cap and never the address.
+hour and a client address asks twenty times (`CodesPerAddressPerHour`, `CodesPerClientPerHour`), on every replica; a
+client address is one however the connection writes it (an IPv4 address mapped into IPv6 is the IPv4 one), on the
+provider's pages and at a first-party send alike. The page answers the same whether the address has an account, has had
+its hour's codes, or the send failed, so it says nothing of who's signed up, and it says the hourly cap to everyone; a
+failed send is logged and in the audit, and a send the cap refused is logged at Warning, naming which cap and never the
+address. A client address past its own twenty is told so on the Code page, and a page it sent again from keeps its code's
+flow, so the code already sent still works: its count is of its requests, each counted whatever came of it, so when it's
+told says nothing of the addresses it asked for.
 
 A code is redeemed only in the browser that asked for it (its challenge kept in a short-lived cookie of the provider's), once
 (its flow ends as it's spent, so the same code entered again is no live code), and a second factor's code only for the
@@ -356,6 +360,88 @@ one an account holds so too. The operation that sends it is the app's: the code 
 `[property: Secret]` member and in no other (Levee checks, at start and on each send, that two codes make the same audit),
 internal, in no one's scope. It's sent inline, since a person is waiting at the page; an app that wants retries enqueues a
 job from it instead, its input sealed (`AddLeveeJobs(sealSecrets: true)`), checking `Expires` before it sends.
+
+## An authenticator app as the second factor
+
+A password's second factor may be the code an authenticator app shows, Identity's own token provider
+(`TokenOptions.DefaultAuthenticatorProvider`, which Levee registers) or one of the app's under the name it maps on
+`o.Identity`'s `Tokens.ProviderMap` ([the decision](decisions/authenticator-app-codes-held.md)):
+
+<!-- snippet: authenticator-second-factor -->
+```csharp
+// A password, then the code the person's authenticator app shows, for an account that set one up; one that hasn't is
+// sent an email code instead, and setting one up is the app's own page (AuthenticatorEnrollment).
+builder.AddLeveeHost(host => host.Identity(o => o.SignIn
+    .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
+    .Passwords(secondFactor: true)
+    .SecondFactorBy(TokenOptions.DefaultAuthenticatorProvider)));
+builder.Services.AddScoped<AuthenticatorEnrollment>();
+```
+<!-- end-snippet -->
+
+An account whose two-factor is enabled and which the provider can make a code for is asked for that code after its
+password, and only for it: no email or text code is sent it, which would be a way round. One that hasn't set one up is
+sent the declared code as before; with no code declared, its password doesn't sign it in, and the Register page makes no
+account by a password. The code is checked through the same challenge a sent code's flow has: bound to the account and the
+security stamp the password proved, five tries, each wrong one counted towards the account's lockout (and none once its
+stamp has moved), spent once while the account still holds that stamp unlocked, so two right tries at once sign in once.
+The sign-in is `pwd+otp`. Identity's authenticator keeps no record of a code once used, so within its window the same code
+completes another password's challenge, as it does in Identity's own pages. It's the password's second factor alone: where
+codes are declared, a code to the account's address is still a sign-in of its own (`otp`), which the app's decision can
+refuse a client.
+
+Setting one up is the app's own page in the Host, over Identity's store: the key shown (and drawn as a QR code from its
+`otpauth:` URI) until the first code it shows confirms it. Enabling moves the account's stamp, so every sign-in of it ends
+and the person signs in again with both:
+
+<!-- snippet: authenticator-enrollment -->
+```csharp
+// The app's page in the Host where a signed-in person sets up their authenticator app, over Identity's own store: the shared
+// key shown (and its otpauth URI, which the page draws as a QR code), then the first code it shows confirms it.
+internal sealed class AuthenticatorEnrollment(UserManager<IdentityUser> users, IUserStore<IdentityUser> store)
+{
+    /// <summary>The key to enter, or null once one is set up: a set-up key is never shown again, nor replaced here.</summary>
+    public async Task<(string Key, Uri Uri)?> ShowAsync(IdentityUser user)
+    {
+        if (await users.GetTwoFactorEnabledAsync(user))
+        {
+            return null;
+        }
+        // One waiting from an earlier visit is shown again, so a page left half-way goes on. Kept through the store, which moves
+        // no security stamp: Levee asks for it only once two-factor is enabled, so until then it signs no one in.
+        if (await users.GetAuthenticatorKeyAsync(user) is not { Length: > 0 } key)
+        {
+            key = users.GenerateNewAuthenticatorKey();
+            await ((IUserAuthenticatorKeyStore<IdentityUser>)store).SetAuthenticatorKeyAsync(user, key, CancellationToken.None);
+        }
+        // Written over the account as it was read, even with nothing new: Identity refuses it once another request has changed
+        // the account since (enabled it), so a key in use is never shown.
+        if (!(await users.UpdateAsync(user)).Succeeded)
+        {
+            return null;
+        }
+        var account = Uri.EscapeDataString(await users.GetUserNameAsync(user) ?? user.Id);
+        return (key, new Uri($"otpauth://totp/Examples:{account}?secret={key}&issuer=Examples&digits=6"));
+    }
+
+    /// <summary>
+    /// Whether <paramref name="code"/>, from the app the key was entered in, set it up. Enabling it moves the account's stamp, so
+    /// every sign-in of the account ends, this one too, and the person signs in again: their password, then this code.
+    /// </summary>
+    public async Task<bool> ConfirmAsync(IdentityUser user, string code) =>
+        !await users.GetTwoFactorEnabledAsync(user)
+        && await users.VerifyTwoFactorTokenAsync(user, TokenOptions.DefaultAuthenticatorProvider, code.Replace(" ", "", StringComparison.Ordinal))
+        && (await users.SetTwoFactorEnabledAsync(user, true)).Succeeded;
+}
+```
+<!-- end-snippet -->
+
+Where no code is declared, a first password is the app's to set (`UserManager.AddPasswordAsync` on its own page), since
+Levee's Password page sets one only within ten minutes of a code's sign-in; the person reaches the app's page signed in
+another way (a passkey, an external login). Recovery is a code's sign-in where one is declared, or the app's own provider
+(one that also takes Identity's recovery codes, under its own name): Levee redeems no recovery code itself. Declare
+`SecondFactorBy` once every replica runs this release: a Host before it can't check an authenticator's code, and answers
+the flow as a code that didn't sign in.
 
 ## A persona the Tool makes
 
@@ -2974,9 +3060,9 @@ steps, in this order, each building and its tests passing:
    with its capture (`AddLeveeDelivery<TClient, TBody, TAnswer>`, where the action reads the vendor's record) and the
    stand-in it wrote removed, since a provider whose every action delivers needs none, so under `dotnet levee dev` a code
    lands in the inbox ([In development](#in-development)); and the policy's grants: sign-in's access to the
-   system that sends it (`SystemPrincipal { Subject: "levee.identity" }`, [Security](security.md#you-write)) and the
+   system that sends it (`SystemPrincipal { Subject: IdentitySender.Subject }`, [Security](security.md#you-write)) and the
    records the app adds, beside the scaffold's grants to `Member`. Their tests come with them: each operation sent
-   through the dispatcher as `new SystemPrincipal("levee.identity")`, since an operation no test sends doesn't build
+   through the dispatcher as `new SystemPrincipal(IdentitySender.Subject)`, since an operation no test sends doesn't build
    ([LEVEE127](rules.md#levee127-what-the-catalog-declares-a-test-asserts)), and the policy's own, what it grants and
    what it refuses, a member sending sign-in's among them, refused with the code the app's policy gives
    ([Testing](testing.md#the-access-policys-own-tests)). The Host is still on the stand-in, so they run on the
@@ -3254,8 +3340,9 @@ leads are later; it's pending until its first token, as any client is, and read 
   machine outside Development, a partition's name not an internal read in it, a resource marked for a word no operation
   declares or no line describes, or marked where none are taken ([startup checks](reference/startup-checks.md#security)); a store connecting as the app's role, or mapping anything but its library's entities
   ([startup checks](reference/startup-checks.md#postgres)); certificates unset outside Development, not yet valid, or a newer one an older
-  outlives or expires with; staff declared where the database doesn't keep them; a second factor with no
-  code declared, guests with no way to verify, external logins with no scheme added and none supplied, a provider trusted to vouch for an email that
+  outlives or expires with; staff declared where the database doesn't keep them; sign-in's store short of its newest
+  migration, or unreadable as the identity login; a second factor with no code or token provider declared, a token
+  provider named with no second factor or none Identity makes under that name, guests with no way to verify, external logins with no scheme added and none supplied, a provider trusted to vouch for an email that
   the sign-in page doesn't offer; a sign-in operation not in the catalog, not
   internal, unhandled, of the wrong scope, or keeping its code where the audit reads it; a sign-in decision that writes, is
   scoped or is `[Cached]`; a supplied scheme's read that writes, is caller-scoped or is `[Cached]`, or a listing's that's scoped; a provisioning declared with no supplied scheme, or that isn't an idempotent write in its partition; an address's route
@@ -3293,7 +3380,8 @@ leads are later; it's pending until its first token, as any client is, and read 
 ## Your choice
 
 - **The provider:** Levee.Identity, or an external one with the app's own delegate.
-- **The methods:** which, declared on `o.SignIn`; a password's second factor; the operations that send a code and keep a
+- **The methods:** which, declared on `o.SignIn`; a password's second factor (a code, or a token provider's: an
+  authenticator app, set up on the app's own page); the operations that send a code and keep a
   guest's work, and their vendor.
 - **Which providers vouch for an email an invitation or a staff grant matches:** none unless the app says, and how each
   one's answer vouches (`EmailVouchedBy`).
@@ -3341,8 +3429,6 @@ leads are later; it's pending until its first token, as any client is, and read 
   OpenIddict's, a client registered for one scope key.
 - [Reading tables before there's a caller](decisions/reads-before-a-caller-are-internal-operations.md): internal
   operations.
-- [Authenticator-app codes as a second factor](decisions/authenticator-app-codes-held.md): a declared code after the
-  password, or a passkey.
 - [An MCP server on a Host apart from the identity provider](decisions/an-mcp-server-apart-from-the-identity-provider.md):
   mark it on the Host that runs Levee.Identity.
 - [A consent in a partition reaching its sub-scopes](decisions/a-consent-reaching-its-partitions-subscopes.md): consented at

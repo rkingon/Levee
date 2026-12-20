@@ -90,7 +90,7 @@ internal sealed class SignInChallengeStore([FromKeyedServices(IdentitySchema.Log
             }
         }
         // Issued in the challenge's own transaction: a code is never issued (counted, superseding the last) for no challenge.
-        var issued = await codes.IssueAsync(connection, transaction, channel, address, CodePurpose.SignIn, visitor, perAddress, perClientAddress, ct);
+        var issued = (await codes.IssueAsync(connection, transaction, channel, address, CodePurpose.SignIn, visitor, perAddress, perClientAddress, ct)).Code;
         var session = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         var expires = issued?.Code.Expires ?? now + SignInCodeStore.Lifetime;
         await using (var insert = new NpgsqlCommand("""
