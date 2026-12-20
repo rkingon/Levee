@@ -180,6 +180,10 @@ public static partial class LeveeSchema
               if to_regprocedure('{ParentDirectoryFunctions(schema)[0]}') is not null then
                 execute 'grant execute on function {string.Join(", ", ParentDirectoryFunctions(schema))} to {role}';
               end if;
+              -- An installation from before 0.20.0 ends no parent until the owner upgrades it.
+              if to_regprocedure('{ParentEndFunctions(schema)[0]}') is not null then
+                execute 'grant execute on function {string.Join(", ", ParentEndFunctions(schema))} to {role}';
+              end if;
               -- An installation from before 0.8.0 keeps no API keys, and one from before 0.15.0 none by its lead, until the owner upgrades it.
               if to_regprocedure('{schema}.levee_api_key_resolve(text, text)') is not null then
                 execute 'grant execute on function {string.Join(", ", ApiKeyFunctions(schema))} to {role}';
