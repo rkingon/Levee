@@ -773,8 +773,7 @@ Only an `Acts.Reads` action sent whole reads bytes: one that changes the vendor 
 held to, and a streamed send is read as it arrives. Either is answered `provider.unexpected_response` with its fix, never
 sent again ([run-time checks](reference/run-time-checks.md#vendor-calls)). In Development, a stand-in answers a document
 with `StandInAnswer.Body(HttpStatusCode.OK, "application/pdf", <yourBytes>)`, and a recording run passes it through unkept;
-a test answers it on the provider's wire with its media type,
-`<yourWire>.AnswersJson(HttpStatusCode.OK, <yourText>, headers: new Dictionary<string, string> { ["Content-Type"] = "application/pdf" })`
+a test answers it on the provider's wire, `<yourWire>.AnswersBody(HttpStatusCode.OK, "application/pdf", <yourBytes>)`
 ([its decision](decisions/a-vendors-body-read-as-bytes.md)).
 
 ## A streamed answer
@@ -1466,7 +1465,8 @@ public AcmePaymentsTests()
 
 Each send takes the next answer queued, in order: `Answers(status, record)`, one of the vendor's records as the
 provider's wire writes it; `AnswersJson(status, json)`, the vendor's JSON as its documentation shows it, for records the
-test can't name; `Answers(status)`, no body; the last two with a `retryAfter` or other headers; `Unreachable()`, the
+test can't name; `Answers(status)`, no body; the last two with a `retryAfter` or other headers;
+`AnswersBody(status, contentType, bytes)`, a document that's no record, read as its bytes; `Unreachable()`, the
 connection failing; `TimesOut()`, never answered, until the attempt's timeout (set `Calls:AttemptTimeout` short);
 `Streams(status, events => ...)`, server-sent events, each `Event(record, name)` or `EventData(json, name)`, then
 `BreaksOff()` or `GoesIdle()` where the stream doesn't end. A
