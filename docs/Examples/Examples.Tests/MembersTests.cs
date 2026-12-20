@@ -287,6 +287,34 @@ public sealed class MembersTests(PipelineFixture pipeline)
     }
 
     [Fact]
+    public async Task The_platforms_staff_close_an_organization_its_members_and_its_profile_ending_together()
+    {
+        var organization = $"org-{Guid.NewGuid():N}";
+        var staff = new Operator($"ops-{Guid.NewGuid():N}");
+        var ada = new Person($"ada-{Guid.NewGuid():N}");
+        await Owner.RunAsync(pipeline, $"""
+            create table if not exists organization_profiles ("OrganizationId" text primary key, name text not null);
+            {LeveeSchema.ParentWrites("organization_profiles", "OrganizationId")}
+            insert into organization_profiles values ('{organization}', 'Acme');
+            """, Ct);
+        await Owner.RunAsync(pipeline, $"""
+            select set_config('levee.platform', 'on', true);
+            insert into operators ("Id", "Subject", "AddedAt") values (gen_random_uuid(), '{staff.Subject}', now());
+            """, Ct);
+        await Dispatcher.SendAsync(new CreateOrganization(organization, ada.Subject), new SystemPrincipal("signup"), Ct);
+
+        var closed = await Dispatcher.SendAsync(new CloseOrganization(organization), staff, Ct);
+        var members = await Dispatcher.SendAsync(new AdminOrganizationMembers(organization), staff, Ct);
+        var byFormerOwner = await Dispatcher.SendAsync(new OrganizationMembers(organization), ada, Ct);
+
+        Assert.True(closed.IsSuccess, closed.Error?.Message);
+        Assert.Empty(members.Value);
+        Outcomes.Failed(byFormerOwner, ErrorKind.Forbidden, LeveeErrors.NotAMember);
+        Assert.Equal("0", await Owner.RunAsync(pipeline,
+            $"""select count(*)::text from organization_profiles where "OrganizationId" = '{organization}'""", Ct));
+    }
+
+    [Fact]
     public async Task The_platforms_staff_invite_a_new_organizations_first_owner_who_accepts_at_its_level()
     {
         var organization = $"org-{Guid.NewGuid():N}";

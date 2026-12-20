@@ -129,6 +129,28 @@ internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperatio
             $"select {Schema}.levee_parent_membership_admin_revoke({{0}}, {{1}}, {{2}}) as \"Value\"", parent, subject, top)).SingleAsync(ct);
     }
 
+    public async Task<Result<Unit>> EndParentAsync(string parent, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(parent);
+        var running = Running("end a parent");
+        var context = await ParentAdministration.OpenAsync(db, running, nameof(IMemberships), "end", parent, write: true, ct,
+            (LeveeSchema.ParentEndFunctions(Schema), schema => PostgresChecks.ParentEndNotInstalled.Format(running.Descriptor.Name, parent, schema)));
+        var top = Top(context);
+        context.HoldsParentTurn = true;
+        var ended = await db.Database.SqlQuery<EndRow>(FormattableStringFactory.Create(
+            $"select o_refused as \"Refused\", o_detail as \"Detail\" from {Schema}.levee_parent_end({{0}}, {{1}})", parent, top)).SingleAsync(ct);
+        return ended.Refused switch
+        {
+            null => Unit.Value,
+            "receipts" => Error.Conflict(LeveeErrors.ParentHeld,
+                $"The parent {parent} still has {ended.Detail} credential receipt(s) open for a client at it, which only the staff who asked may cancel, so nothing was ended. "
+                + "Fix: they cancel it where they redeem it (the Host's Credentials page), or end the parent once it lapses."),
+            _ => Error.Conflict(LeveeErrors.ParentHeld,
+                $"Ending the parent {parent} would leave {ended.Detail} under it with no {top}: the parent's were its only ones, so nothing was ended. "
+                + $"Fix: in the same write, before ending it, retire or move each (the app's row its declared parent column reads, flushed), or give each its own {top}."),
+        };
+    }
+
     public async Task<ParentsPage> ParentsAsync(string? after, int limit, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
@@ -209,6 +231,12 @@ internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperatio
         public string[] Owners { get; init; } = [];
         public int Partitions { get; init; }
         public int? Pending { get; init; }
+    }
+
+    private sealed class EndRow
+    {
+        public string? Refused { get; init; }
+        public string? Detail { get; init; }
     }
 
     private sealed class MineRow
