@@ -68,6 +68,34 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task A_visitor_past_its_hours_codes_is_told_so_by_a_passwords_second_factor_and_by_registering_and_no_registration_waits()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => { Codes(m.Passwords(secondFactor: true)); m.CodesPerClientPerHour = 1; }, front: Visitors);
+        var (_, address) = await SecondFactoredAsync(app, "vic");
+        var registering = Address();
+
+        using (var first = VisitorClient(app, "198.51.100.20"))
+        {
+            using var asked = await PasswordAtAsync(first, "vic", "Correct-horse-5");
+            Assert.Equal("/Identity/Account/Code", At(asked).AbsolutePath);
+        }
+        using var again = await PasswordAtAsync(VisitorClient(app, "198.51.100.20"), "vic", "Correct-horse-5");
+        using (var other = VisitorClient(app, "198.51.100.21"))
+        {
+            await SendCodeAsync(other, Address());
+        }
+        using var registered = await PostAsync(VisitorClient(app, "198.51.100.21"), "Identity/Account/Register", "Password", ("Name", registering),
+            ("Password", "Correct-horse-5"), ("ReturnUrl", "/"));
+
+        Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+        Assert.Contains("No code was sent", await TextAsync(again), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, registered.StatusCode);
+        Assert.Contains("No code was sent", await TextAsync(registered), StringComparison.Ordinal);
+        Assert.Equal(0L, await CountAsync(db, "select count(*) from identity.levee_registrations"));
+    }
+
+    [Fact]
     public async Task When_a_visitor_is_told_of_its_hours_codes_says_nothing_of_the_addresses_it_asked_for()
     {
         var db = await DatabaseAsync();

@@ -70,6 +70,8 @@ internal enum SignedIn
     /// </summary>
     Unadmitted,
 
+    /// <summary>The account changed as its sign-in completed, so the count of wrong tries it would end wasn't ended: no one was signed in.</summary>
+    Changed,
 }
 
 /// <summary>
@@ -216,10 +218,12 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// Signs <paramref name="user"/> in, proved by <paramref name="method"/>, as themselves: a guest the browser holds is left as
     /// it is, its session going on for the web that holds it, which merges it at its own sign-in. <paramref name="existing"/>
     /// says the branch proved an account that was there before: only that sign-in, of an established person, takes a login this
-    /// browser chose to link (<see cref="PendingLogin"/>); any other ends it.
+    /// browser chose to link (<see cref="PendingLogin"/>); any other ends it. <paramref name="endsTries"/> ends the account's
+    /// count of wrong passwords and codes, once nothing else can refuse the sign-in they were tries at, and only as the account
+    /// was read (its concurrency stamp unchanged).
     /// </summary>
     public async Task<SignedIn> SignInAsync(HttpContext http, IdentityUser user, string method, CancellationToken ct, bool existing = false,
-        string? login = null, UserLoginInfo? provisions = null)
+        string? login = null, UserLoginInfo? provisions = null, bool endsTries = false)
     {
         // A guest is never the account a sign-in proves, whatever credential names it.
         if (await GuestAccountAsync(user.Id, ct))
@@ -237,6 +241,10 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         if (provisions is not null && await provisionings.SendAsync(user.Id, provisions.LoginProvider, provisions.ProviderKey, ct) is not ProvisionSent.Done and var unsent)
         {
             return unsent == ProvisionSent.Refused ? SignedIn.Unadmitted : SignedIn.Unprovisioned;
+        }
+        if (endsTries && users.SupportsUserLockout && !(await users.ResetAccessFailedCountAsync(user)).Succeeded)
+        {
+            return SignedIn.Changed;
         }
         var signedIn = await CookieAsync(http, user, method, login: login);
         LoginProofs.Note(http, user.Id, signedIn);

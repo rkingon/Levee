@@ -27,8 +27,9 @@ bump: minor
   the app's own page ([An authenticator app as the second factor](docs/sign-in.md#an-authenticator-app-as-the-second-factor),
   [the decision](docs/decisions/authenticator-app-codes-held.md)).
 - **`CodeState.Authenticator`:** the Code page asks for an authenticator's code, with no address and nothing to send again.
-- **A visitor past its hour's codes is told so on the Code page, and keeps the code it was sent:** sending again past
-  `CodesPerClientPerHour` no longer replaces the flow of the code already sent
+- **A visitor past its hour's codes is told so, and keeps the code it was sent:** sending again past
+  `CodesPerClientPerHour` no longer replaces the flow of the code already sent; a password's second factor and registering
+  say so on their own page, and a registration refused so isn't kept
   ([the decision](docs/decisions/a-visitor-past-its-codes-keeps-its-flow.md)).
 - **A code whose key the Host's key ring can't open is logged:** a Warning naming the fix, one key ring and one
   `SetApplicationName` on every replica ([Every replica](docs/deploying.md#every-replica)).

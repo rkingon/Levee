@@ -181,6 +181,25 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task A_right_second_factor_code_the_account_cant_sign_in_past_ends_no_count()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => Codes(m.Passwords(secondFactor: true)), identity: o => o.Identity = i => i.SignIn.RequireConfirmedEmail = true);
+        var (id, address) = await SecondFactoredAsync(app, "wes");
+
+        using var http = Client(app);
+        await PasswordAtAsync(http, "wes", "Wrong-horse-1");
+        await PasswordAtAsync(http, "wes", "Correct-horse-5");
+        // Its address unconfirmed between the steps, its stamp as it was: the code is right, and the account can't sign in.
+        await OwnerAsync(db, $"update identity.\"AspNetUsers\" set \"EmailConfirmed\" = false where \"Id\" = '{id}'");
+        using var refused = await VerifyAsync(http, address);
+
+        Assert.False(WritesIdentitysCookie(refused));
+        Assert.Contains("can't sign in yet", await TextAsync(refused), StringComparison.Ordinal);
+        Assert.Equal(1, await FailedCountAsync(app, id));
+    }
+
+    [Fact]
     public async Task A_password_alone_ends_the_count_it_signs_in_past_and_a_replica_checking_as_Identity_does_reads_each_count()
     {
         var db = await DatabaseAsync();
