@@ -20,16 +20,19 @@ public sealed class LeveeWebPaths
     /// <summary>
     /// Where a browser signs in (<c>?returnUrl=</c> a path of the web's, back to it once signed in), and where Levee sends one
     /// whose session ended, a live page's included, unless the app names its own page (<see cref="SignInAgain"/>): the
-    /// provider's sign-in, or Development's form. <c>/sign-in</c> unless the app moves it.
+    /// provider's sign-in, or Development's form. <c>/sign-in</c> unless the app moves it. Null for a web that signs people in
+    /// only on its own page (first-party sign-in): no provider sign-in is mapped, and everywhere Levee would send a browser
+    /// here it sends it to <see cref="SignInAgain"/>, which <c>MapLeveeSignIn</c> then refuses to start without.
     /// </summary>
-    public string SignIn { get; set; } = "/sign-in";
+    public string? SignIn { get; set; } = "/sign-in";
 
     /// <summary>
     /// The app's own sign-in page, where Levee sends a browser whose session ended, or htmx refused as no one (<c>?returnUrl=</c>
     /// the page it was on, its path base and query with it), in place of the provider's sign-in at <see cref="SignIn"/>, which
-    /// stays mapped for the page to link to. A browser whose session just ended is no one at it, its GET and its POST: the page's
-    /// steps post to the page itself, never beneath it. Null, the default, sends the browser to the provider. Read only where the
-    /// web signs in through a provider (<c>AddLeveeSignIn</c>).
+    /// stays mapped for the page to link to unless the app sets it null. A browser whose session just ended is no one at the
+    /// page and every path beneath it, any method, so its steps are laid out as the app's are; anywhere else it's answered as
+    /// ended. Null, the default, sends the browser to the provider. Read only where the web signs in through a provider
+    /// (<c>AddLeveeSignIn</c>).
     /// </summary>
     public string? SignInAgain { get; set; }
 

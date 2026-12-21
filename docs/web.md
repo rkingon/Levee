@@ -1721,10 +1721,11 @@ app.MapPost("/start/code", async ([FromForm] string code, [FromForm] string? flo
   one. Levee's sign-in stays mapped at `o.Paths.SignIn`, and the page links to it for what only the provider's pages do (a
   passkey, an external login): a plain link, never boosted, to the path base and `o.Paths.SignIn` with `?returnUrl=` the
   address it was given. For thirty seconds after a session ends,
-  the browser's cookie is read as ended, so nothing it sends runs as no one: except the page itself, its GET and its POST,
-  and Levee's sign-in, guest start and same-site step as a link reaches them, each of which answers as for anyone. The
-  page's steps post to the page itself; one posted beneath it is answered as ended. A fragment of the page refused as no one
-  leaves the browser on it, and where it goes back to with it, rather than sending it there again. A guest's work moves with the
+  the browser's cookie is read as ended, so nothing it sends runs as no one: except the page and every path beneath it, any
+  method (its steps, laid out as the app's are: `/log-in/verify` is the page's, `/log-in-x` isn't), and Levee's sign-in,
+  guest start and same-site step as a link reaches them, each of which answers as for anyone. A fragment or live region of
+  the page or a step beneath it refused as no one leaves the browser where it is, and where it goes back to with it, rather
+  than sending it to the page again. A guest's work moves with the
   sign-in from the page, first-party or through the link, as from any: a guest still signed in is that guest there, and
   a guest whose session ended with a sign-in carrying it still to be answered is carried by the next one. Signed in, the
   page sends the person on through the same address, which, for someone signed in, goes straight back to the address
@@ -1743,7 +1744,7 @@ builder.Services.AddLeveeWeb(o => o.Paths.SignInAgain = "/log-in");
 var app = builder.Build();
 // The page itself, at each step: where to go back to, and once a code is sent its flow, carried in the address.
 app.MapGet("/log-in", (string? returnUrl, string? flow) => new RazorComponentResult<Components.LogIn>(new { ReturnUrl = returnUrl, Flow = flow }));
-// Both steps post to the page itself: beneath it, a browser still sending the ended session's cookie is answered as ended.
+// Both steps post to the page itself; a step at a path beneath it would be the page's too.
 app.MapPost("/log-in", async ([FromForm] string? phone, [FromForm] string? code, [FromForm] string? flow, [FromForm] string? returnUrl,
     HttpContext http, CancellationToken ct) =>
 {
@@ -1790,7 +1791,10 @@ The page's GET renders its form, a step at a time, the link to Levee's sign-in b
         }
     </form>
     @* What only the provider's pages do (a passkey, an external login): a plain link to Levee's sign-in, never boosted. *@
-    <a href="@($"{Http.Request.PathBase}/sign-in{QueryString.Create("returnUrl", ReturnUrl ?? "")}")">Sign in another way</a>
+    @if (AnotherWay)
+    {
+        <a href="@($"{Http.Request.PathBase}/sign-in{QueryString.Create("returnUrl", ReturnUrl ?? "")}")">Sign in another way</a>
+    }
 </main>
 
 @code {
@@ -1799,7 +1803,52 @@ The page's GET renders its form, a step at a time, the link to Levee's sign-in b
     [Parameter] public string? ReturnUrl { get; set; }
 
     [Parameter] public string? Flow { get; set; }
+
+    [Parameter] public bool AnotherWay { get; set; } = true;
 }
+```
+<!-- end-snippet -->
+
+- **A web that signs in only on its own page.** One whose people sign in first-party alone, never on the provider's pages,
+  sets `o.Paths.SignIn = null` beside its page: `MapLeveeSignIn` maps no provider sign-in, and everywhere Levee would send a
+  browser to it goes to the page instead, `?returnUrl=` as ever (a sign-in that didn't finish, a same-site step past its
+  minute, a guest start while a sign-in carrying the guest is still to be answered). `MapLeveeSignIn` refuses to start with
+  neither path named. Sign-out, the guest start and the same-site step stay mapped: a guest is still the provider's to make,
+  with no page, and `[Authorize]`'s challenge is still ASP.NET's default, the provider's. A guest whose work a sign-in is
+  still to move is moved by the page's first-party sign-in, which carries it as the provider's would; while its move is
+  under way its session can't be refreshed, so the page's steps run then too, and nothing else does. A move the provider never
+  recorded, for a guest whose session ended, is answered as unavailable there, as it was through the provider's sign-in,
+  the guest's work kept for the next. Signed in, the page answers with `LeveeSignIn.SignInAsGuest(returnUrl)`, which leaves
+  anyone signed in who they are and sends them straight back to the address held to the web's own, as the provider's
+  sign-in did ([the decision](decisions/a-web-signs-in-only-on-its-own-page.md)).
+
+<!-- snippet: web-sign-in-first-party-only -->
+```csharp
+// Signed in only on the app's own page: no provider sign-in is mapped, and everywhere Levee would send a browser to
+// sign in it goes to /log-in, a guest's work still to be moved included.
+builder.Services.AddLeveeWeb(o => (o.Paths.SignIn, o.Paths.SignInAgain) = (null, "/log-in"));
+var app = builder.Build();
+// The page with no link to the provider's: there's none to sign in at.
+app.MapGet("/log-in", (string? returnUrl, string? flow) =>
+    new RazorComponentResult<Components.LogIn>(new { ReturnUrl = returnUrl, Flow = flow, AnotherWay = false }));
+app.MapPost("/log-in", async ([FromForm] string? phone, [FromForm] string? code, [FromForm] string? flow, [FromForm] string? returnUrl,
+    HttpContext http, CancellationToken ct) =>
+{
+    var back = QueryString.Create("returnUrl", returnUrl ?? "");
+    if (code is null)
+    {
+        return await http.SendSignInCodeAsync(phone ?? "", ct) switch
+        {
+            { IsSuccess: false } refused => LeveeResults.Failure(refused.Error!),
+            var sent => Results.LocalRedirect($"~/log-in{back.Add("flow", sent.Value.Flow)}"),
+        };
+    }
+    // Signed in: a guest's start leaves anyone signed in who they are and sends them straight back, the address held
+    // to the web's own.
+    return await http.SignInWithCodeAsync(code, flow, ct) is { IsSuccess: false } failed
+        ? LeveeResults.Failure(failed.Error!)
+        : LeveeSignIn.SignInAsGuest(returnUrl);
+});
 ```
 <!-- end-snippet -->
 

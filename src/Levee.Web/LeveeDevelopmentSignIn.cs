@@ -87,16 +87,18 @@ public static class LeveeDevelopmentSignIn
             mapped.Done = true;
         }
         var paths = LeveeWebPaths.Of(endpoints.ServiceProvider);
-        endpoints.MapGet(paths.SignIn, (HttpContext http, string? returnUrl) => Form(http, fields, returnUrl, error: null))
+        // Required above: Development's form is the web's sign-in, never unset.
+        var signIn = paths.SignIn!;
+        endpoints.MapGet(signIn, (HttpContext http, string? returnUrl) => Form(http, signIn, fields, returnUrl, error: null))
             .WithMetadata(LeveeWebPaths.Route(nameof(LeveeWebPaths.SignIn)));
-        endpoints.MapPost(paths.SignIn, async (HttpContext http) =>
+        endpoints.MapPost(signIn, async (HttpContext http) =>
         {
             var form = await http.Request.ReadFormAsync(http.RequestAborted);
             var returnUrl = form["returnUrl"].ToString();
             var given = fields.Select(f => new KeyValuePair<string, string>(f.Name, form[f.Name].ToString().Trim())).Where(v => v.Value.Length > 0).ToList();
             if (given.Count == 0)
             {
-                return Form(http, fields, returnUrl, $"Say who you are ({string.Join(", ", fields.Select(f => f.Label))}), as the identity provider's token would.");
+                return Form(http, signIn, fields, returnUrl, $"Say who you are ({string.Join(", ", fields.Select(f => f.Label))}), as the identity provider's token would.");
             }
             var user = new ClaimsPrincipal(new ClaimsIdentity(given.Select(v => new Claim(v.Key, v.Value)), Scheme, given[0].Key, "role"));
             var properties = new AuthenticationProperties();
@@ -114,14 +116,14 @@ public static class LeveeDevelopmentSignIn
     }
 
 
-    private static PageResult Form(HttpContext http, IReadOnlyList<DevelopmentSignInField> fields, string? returnUrl, string? error)
+    private static PageResult Form(HttpContext http, string signIn, IReadOnlyList<DevelopmentSignInField> fields, string? returnUrl, string? error)
     {
         var paths = LeveeWebPaths.Of(http.RequestServices);
         var back = LeveeSignIn.Local(returnUrl, http.Request);
         var signedInAs = http.User.SignedIn()
             ? fields.Where(f => http.User.FindFirstValue(f.Name) is not null).Select(f => KeyValuePair.Create(f.Label, http.User.FindFirstValue(f.Name)!)).ToList()
             : [];
-        var state = new DevelopmentSignInState(fields, signedInAs, error, PostTarget.To(http, paths.SignIn, back),
+        var state = new DevelopmentSignInState(fields, signedInAs, error, PostTarget.To(http, signIn, back),
             signedInAs.Count > 0 ? PostTarget.To(http, paths.SignOut, back) : null);
         return new PageResult(LeveeWebPages.Of(http.RequestServices).DevelopmentSignInPage, state,
             error is null ? StatusCodes.Status200OK : StatusCodes.Status422UnprocessableEntity);

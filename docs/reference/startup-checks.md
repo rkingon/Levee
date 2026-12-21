@@ -2104,6 +2104,12 @@ This web's packages are pnpm's (…), and neither pnpm nor corepack, which provi
 This web keeps its sessions in a store of its own (…), over a provider other than Levee.Identity, and hasn't said that the provider, asked to revoke a refresh token, ends every refresh token rotated from it: a rotated token a replica received and lost before the store kept it would live on, with nothing left to end it. Fix: once the provider's revocation endpoint is confirmed to end a token's family (RFC 9700 §4.14.2), or the provider never rotates a refresh token, AddLeveeSignIn(builder.Configuration, o => o.ProviderRevokesRotatedTokens = true); a provider that rotates and doesn't can't keep a web's sessions.
 ```
 
+### Sign in nowhere
+
+```text wrap
+This web maps no sign-in of its provider's (LeveeWebPaths.SignIn is null) and names no sign-in page of its own (LeveeWebPaths.SignInAgain), so a browser whose session ended, or that must sign in to finish moving a guest's work, would have nowhere to go. Fix: name the page the web signs people in on where it composes, builder.Services.AddLeveeWeb(o => { o.Paths.SignIn = null; o.Paths.SignInAgain = "/<your-sign-in-page>"; }); or leave o.Paths.SignIn as it was, the provider's sign-in.
+```
+
 ### Sign in unmapped
 
 ```text wrap

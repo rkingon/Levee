@@ -21,7 +21,10 @@
         }
     </form>
     @* What only the provider's pages do (a passkey, an external login): a plain link to Levee's sign-in, never boosted. *@
-    <a href="@($"{Http.Request.PathBase}/sign-in{QueryString.Create("returnUrl", ReturnUrl ?? "")}")">Sign in another way</a>
+    @if (AnotherWay)
+    {
+        <a href="@($"{Http.Request.PathBase}/sign-in{QueryString.Create("returnUrl", ReturnUrl ?? "")}")">Sign in another way</a>
+    }
 </main>
 
 @code {
@@ -30,5 +33,7 @@
     [Parameter] public string? ReturnUrl { get; set; }
 
     [Parameter] public string? Flow { get; set; }
+
+    [Parameter] public bool AnotherWay { get; set; } = true;
 }
 @* end-snippet *@

@@ -6,6 +6,9 @@ from: a consumer
 
 # A session that ended signs in again on the app's own page
 
+Amended by [A web signs in only on its own page](a-web-signs-in-only-on-its-own-page.md): since 0.20.1 the paths beneath
+the page answer the ended cookie as no one too, and `o.Paths.SignIn = null` maps no provider sign-in.
+
 Built: `LeveeWebPaths.SignInAgain` names the app's own sign-in page (null unless named), and every way Levee sends a
 browser whose session ended to sign in goes there rather than to the provider, `?returnUrl=` the page it was on (its path
 base and query with it): a page by a redirect, htmx by `HX-Redirect`, a live page's stream by `levee:sign-in` and its recheck

@@ -209,27 +209,43 @@ function readRun(source: EventSource, message: MessageEvent<string>): void {
 }
 
 /**
- * Whether two paths reach the same page as the server matches them: unescaped as its path is, every escape but `%2F`; then
- * ordinal, ignoring case, each character cased alone, by its upper case where that's one character, else its lower (`ᾈ` is
- * `ᾀ`'s); `ı` and `ſ` kept, as .NET's ordinal casing keeps them.
+ * A path as the server matches it: unescaped as its path is, every escape but `%2F`; then ordinal, ignoring case, each
+ * character cased alone, by its upper case where that's one character, else its lower (`ᾈ` is `ᾀ`'s); `ı` and `ſ` kept, as
+ * .NET's ordinal casing keeps them.
  */
-function samePath(a: string, b: string): boolean {
-  const folded = (path: string) => {
-    let unescaped = path;
-    try {
-      unescaped = path.split(/%2F/i).map(decodeURIComponent).join('%2F');
-    } catch {
-      // Malformed escapes: compared as they're written.
-    }
-    return Array.from(unescaped, (c) => {
-      if (c === '\u0131' || c === '\u017f') return c;
-      const upper = c.toUpperCase();
-      if (upper.length === c.length) return upper;
-      const lower = c.toLowerCase();
-      return lower.length === c.length ? lower : c;
-    }).join('');
-  };
-  return folded(a) === folded(b);
+function folded(path: string): string {
+  let unescaped = path;
+  try {
+    unescaped = path.split(/%2F/i).map(decodeURIComponent).join('%2F');
+  } catch {
+    // Malformed escapes: compared as they're written.
+  }
+  return Array.from(unescaped, (c) => {
+    if (c === '\u0131' || c === '\u017f') return c;
+    const upper = c.toUpperCase();
+    if (upper.length === c.length) return upper;
+    const lower = c.toLowerCase();
+    return lower.length === c.length ? lower : c;
+  }).join('');
+}
+
+/** Whether two paths reach the same page as the server matches them. */
+const samePath = (a: string, b: string): boolean => folded(a) === folded(b);
+
+/**
+ * Whether this page is the sign-in page `to` already: its own path, or, on the app's own page or a step beneath it, which
+ * the server names in the head, that page's, the mount compared as the proxy forwarded it, by case, the route beneath it
+ * as the server matches it.
+ */
+function onSignInPage(to: string): boolean {
+  const named = document.querySelector<HTMLMetaElement>('meta[name="levee-sign-in-again"]');
+  if (named?.content) {
+    const mount = new URL(named.dataset['base'] ?? '/', document.baseURI).pathname.replace(/\/$/, '');
+    const route = (path: string): string | null => (path.startsWith(`${mount}/`) ? path.slice(mount.length) : null);
+    const [sent, appsPage] = [route(to), route(new URL(named.content, document.baseURI).pathname)];
+    if (sent !== null && appsPage !== null && samePath(sent, appsPage)) return true;
+  }
+  return samePath(to, location.pathname);
 }
 
 /** The session ended: to the web's sign-in, which comes back to this page once signed in again. */
@@ -237,8 +253,8 @@ function signInAgain(source: EventSource, path: string): void {
   const to = new URL(path, document.baseURI);
   if (to.origin !== location.origin) return;
   source.close();
-  // On the sign-in page already (the app's own, at the address Levee sent it to): going there again would lose where it goes back to.
-  if (samePath(to.pathname, location.pathname)) return;
+  // Going there again would lose where it goes back to.
+  if (onSignInPage(to.pathname)) return;
   // A path that reads as another host's (`//host/…`) goes back nowhere: the sign-in falls back to the web's root.
   if (!location.pathname.startsWith('//')) to.searchParams.set('returnUrl', location.pathname + location.search);
   location.assign(to.href);

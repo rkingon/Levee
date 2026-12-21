@@ -791,6 +791,28 @@ describe("a live page's stream", () => {
       const unescaped = opened();
       unescaped.dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/sign@in/%E1%BE%88' }));
       assert.deepEqual([went.length, unescaped.closed], [2, true]);
+      // A step beneath the app's own sign-in page, whose head the server names the page in, is on it already.
+      const named = document.createElement('meta');
+      named.name = 'levee-sign-in-again';
+      named.content = '/app/log-in';
+      named.dataset.base = '/app/';
+      document.head.append(named);
+      history.replaceState(null, '', '/app/Log-In/verify?flow=f1');
+      const beneath = opened();
+      beneath.dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/LOG-IN' }));
+      assert.deepEqual([went.length, beneath.closed], [2, true]);
+      // Sent to the page under another mount by case, as the proxy forwards it: another app's page.
+      named.content = '/App/log-in';
+      named.dataset.base = '/App/';
+      history.replaceState(null, '', '/App/log-in/verify');
+      opened().dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/log-in' }));
+      assert.equal(went.at(-1), new URL('/app/log-in?returnUrl=%2FApp%2Flog-in%2Fverify', document.baseURI).href);
+      named.remove();
+      // Named by no page (a sibling, a page of Levee's beneath it, the provider's sign-in), a page beneath the path it's sent to goes there, as ever.
+      history.replaceState(null, '', '/app/log-in/orders');
+      opened().dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/log-in' }));
+      assert.equal(went.at(-1), new URL('/app/log-in?returnUrl=%2Fapp%2Flog-in%2Forders', document.baseURI).href);
+      went.splice(2);
 
       // A page whose path reads as another host's: signed in again with no way back to it.
       history.replaceState(null, '', `${location.origin}//elsewhere.test/orders?tab=2`);
