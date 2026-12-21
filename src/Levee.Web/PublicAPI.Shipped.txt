@@ -375,7 +375,7 @@ Levee.Web.LeveeWebPaths.Guest.get -> string!
 Levee.Web.LeveeWebPaths.Guest.set -> void
 Levee.Web.LeveeWebPaths.LiveRecheck.get -> string!
 Levee.Web.LeveeWebPaths.LiveRecheck.set -> void
-Levee.Web.LeveeWebPaths.SignIn.get -> string!
+Levee.Web.LeveeWebPaths.SignIn.get -> string?
 Levee.Web.LeveeWebPaths.SignIn.set -> void
 Levee.Web.LeveeWebPaths.SignOut.get -> string!
 Levee.Web.LeveeWebPaths.SignOut.set -> void

@@ -122,6 +122,38 @@ An upgrade is a release like any other, its Tool first. Each step, in order:
 6. **Then the Hosts**, as [the release](#the-release) rolls them, or, where the release's section below says so, started once
    the Tool is done, the old release stopped before it ran.
 
+### From 0.20.0 to 0.20.1
+
+0.20.1 gives the app no migration and changes neither Levee's schema nor Oxbow's: the tool and the packages to 0.20.1,
+the Tool as every deploy runs it, then the Hosts, as for any release ([Upgrading](#upgrading)). A 0.20.0 Host runs beside
+0.20.1 ones on the upgraded database, and the 0.20.0 image stays the rollback.
+
+What the build asks of the app, where it applies:
+
+- **Oxbow 1.2.1:** an app that pins `Oxbow`, `Oxbow.EntityFrameworkCore` or `Oxbow.DataProtection` in its own
+  `Directory.Packages.props` pins 1.2.1, which `Levee.Oxbow`, `Levee.Inbound` and `Levee.Testing` take.
+- **`LeveeWebPaths.SignIn` is `string?`:** code that reads `o.Paths.SignIn` and passes it where a `string` is expected
+  sees a nullable warning (an error under warnings as errors): read it as `o.Paths.SignIn ?? o.Paths.SignInAgain`, or keep
+  the path the app set. A web that sets it, or leaves it, works as it did.
+
+What changes at run time with nothing the app wrote:
+
+- **A job's cancel, or a queue's pause or resume, acts only on what its row says** (Oxbow 1.2.1): a node told to by
+  Oxbow's control message reads the job's `cancel_attempted_at` or the queue's `paused_at` and acts on that, so a role that
+  can't write the row (the app's runtime role) cancels, pauses or resumes nothing by the message alone. It holds once
+  every Host that works the queue runs 0.20.1; a 0.20.0 Host still acts on the message alone. `IJobs.CancelAsync` and
+  staff's cancel behave as before ([the decision](decisions/oxbow-control-messages-held-to-the-queue.md)).
+- **The paths beneath the app's own sign-in page answer a session that just ended as no one:** where the web names
+  `o.Paths.SignInAgain`, for the thirty seconds a session's cookie is read as ended, a request to a path beneath the page
+  (`/log-in/verify`), any method, runs as an anonymous visitor, where 0.20.0 answered it as ended (a GET or an htmx
+  request sent to the page, anything else refused as unauthenticated). A path that only begins with the page's name
+  (`/log-in-x`) and one of Levee's own beneath it keep their answer. An endpoint of the app's beneath the page that isn't
+  a sign-in step and relied on the ended answer moves elsewhere ([Webs](web.md#in-production)).
+
+New, and opt-in: `o.Paths.SignIn = null` beside `o.Paths.SignInAgain` is a web that signs in only on its own page, mapping
+no provider sign-in ([the decision](decisions/a-web-signs-in-only-on-its-own-page.md)). Each web replica answers by its
+own build, so roll every replica of a web before relying on either sign-in change.
+
 ### From 0.19 to 0.20
 
 0.20.0 brings Levee.Invitations' and API access' schemas to version 4 and adds one function to Levee's own,
