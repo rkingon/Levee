@@ -689,7 +689,7 @@ internal static partial class GuestMerge
         if (state is null || Continuation(http).Unprotect(state) is not { } properties || !properties.Items.Remove(ContinueUntil, out var until)
             || !long.TryParse(until, NumberStyles.Integer, CultureInfo.InvariantCulture, out var seconds) || DateTimeOffset.FromUnixTimeSeconds(seconds) < now)
         {
-            return Results.Redirect(http.Request.PathBase + LeveeSignIn.SignInPathOf(http.RequestServices));
+            return Results.Redirect(LeveeSignIn.SignInAt(http.Request));
         }
         if (properties.Items.Remove(CarriedPrompt, out var prompt) && prompt is not null)
         {
@@ -762,7 +762,7 @@ internal static partial class GuestMerge
         if (await WebSessions.Of(http).ReferenceAsync(http) is not null)
         {
             Unchallenged(context);
-            http.Response.Redirect(http.Request.PathBase + LeveeSignIn.SignInPathOf(http.RequestServices) + QueryString.Create("returnUrl", back));
+            http.Response.Redirect(LeveeSignIn.SignInAt(http.Request) + QueryString.Create("returnUrl", back));
             return true;
         }
         return false;

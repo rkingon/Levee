@@ -52,6 +52,11 @@ public sealed class ViteAssets : IComponent
         ViewTransitions(head, Options.Value);
         // Its base, the web's own path, bounds the forms a rotated token is written into: never a sibling app's on the same origin.
         head.Append(CultureInfo.InvariantCulture, $"<meta name=\"levee-antiforgery\" content=\"{Encoded(Antiforgery.GetAntiforgeryToken()?.Value ?? "")}\" data-header=\"{LeveeAntiforgery.Header}\" data-base=\"{Encoded(Mounted("/"))}\" />");
+        // The app's own sign-in page: a live page on a step beneath it, told to sign in again, is there already.
+        if (LeveeSignIn.SignInAgainOf(Services) is { } again)
+        {
+            head.Append(CultureInfo.InvariantCulture, $"<meta name=\"levee-sign-in-again\" content=\"{Encoded(Mounted(again))}\" data-base=\"{Encoded(Mounted("/"))}\" />");
+        }
         var paths = Options.Value.Paths;
         if (Environment.IsDevelopment())
         {

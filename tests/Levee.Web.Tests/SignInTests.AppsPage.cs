@@ -10,20 +10,21 @@ namespace Levee.Web.Tests;
 
 /// <summary>
 /// The app's own sign-in page (<see cref="LeveeWebPaths.SignInAgain"/>): where a browser whose session ended is sent, page,
-/// htmx and live page alike, back to where it was; the page itself, and Levee's sign-in it links to, answering the cookie
-/// that's still read as ended.
+/// htmx and live page alike, back to where it was; the page itself and the paths beneath it, and Levee's sign-in it links to,
+/// answering the cookie that's still read as ended.
 /// </summary>
 public sealed partial class SignInTests
 {
     private const string AppsPage = "/again";
 
-    /// <summary>A web whose own sign-in page is <see cref="AppsPage"/>: its GET and its post (its steps post to itself) say who's asking.</summary>
+    /// <summary>A web whose own sign-in page is <see cref="AppsPage"/>: its GET, its post and a step beneath it say who's asking.</summary>
     private Task<WebApplication> AppsPageWebAsync(string? pathBase = null, Action<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>? oidc = null,
-        string page = AppsPage) => WebAsync(
+        string page = AppsPage, bool firstPartyOnly = false) => WebAsync(
         recheck: TimeSpan.Zero,
         pathBase: pathBase,
         oidc: oidc,
-        services: s => s.Configure<LeveeWebOptions>(o => o.Paths.SignInAgain = page),
+        // After the fixture's paths, which name a sign-in of their own.
+        services: s => s.PostConfigure<LeveeWebOptions>(o => (o.Paths.SignInAgain, o.Paths.SignIn) = (page, firstPartyOnly ? null : o.Paths.SignIn)),
         map: web =>
         {
             web.MapGet(page, (HttpContext http, string? returnUrl) => Results.Text($"{Who(http)} back to {returnUrl}"));
@@ -37,12 +38,31 @@ public sealed partial class SignInTests
                     _ => Results.Text($"posted as {Who(http)}"),
                 };
             });
-            web.MapPost(AppsPage + "/beneath", () =>
+            web.MapPost(page + "/verify", async (HttpContext http, CancellationToken ct) =>
             {
                 Interlocked.Increment(ref _ran);
-                return Results.Text("posted beneath");
+                return await SignInHandledAsync(http, ct);
+            });
+            web.MapMethods(AppsPage + "/beneath", [HttpMethods.Get, HttpMethods.Post, HttpMethods.Put], (HttpContext http) =>
+            {
+                Interlocked.Increment(ref _ran);
+                return Results.Text($"{http.Request.Method} beneath as {Who(http)}");
             });
         });
+
+    /// <summary>An htmx post sent from <paramref name="page"/>, its <c>HX-Current-URL</c>.</summary>
+    private async Task<HttpResponseMessage> SendFromStepAsync(string path, string? cookie, string page)
+    {
+        using var client = _web!.GetTestClient();
+        using var request = new HttpRequestMessage(HttpMethod.Post, "https://web.test" + path);
+        if (Browsed(cookie).Header is { } header)
+        {
+            request.Headers.Add("Cookie", header);
+        }
+        request.Headers.Add("HX-Request", "true");
+        request.Headers.Add("HX-Current-URL", page);
+        return await client.SendAsync(request, Ct);
+    }
 
     private static string Who(HttpContext http) =>
         http.User.Identity?.IsAuthenticated == true ? http.User.FindFirstValue("sub") ?? "someone" : "no one";
@@ -74,15 +94,23 @@ public sealed partial class SignInTests
         using var page = await SendAsync(ended.Headers.Location!.OriginalString, cookie);
         using var posted = await SendAsync("/app" + AppsPage, cookie, method: HttpMethod.Post);
         using var beneath = await SendAsync("/app" + AppsPage + "/beneath", cookie, method: HttpMethod.Post);
+        using var put = await SendAsync("/app/AGAIN/beneath", cookie, method: HttpMethod.Put);
+        using var sibling = await SendAsync("/app" + AppsPage + "-x", cookie, method: HttpMethod.Post);
+        using var prefixed = await SendAsync("/app" + AppsPage + "x/beneath", cookie, method: HttpMethod.Post);
         using var elsewhere = await SendAsync("/app/anyone", cookie, method: HttpMethod.Post);
+        using var fromStep = await SendFromStepAsync("/app/anyone", cookie, "https://web.test/app/again/beneath");
 
         Assert.Equal(HttpStatusCode.Redirect, ended.StatusCode);
         Assert.Equal("/app/again?returnUrl=%2Fapp%2Fanyone%3Ftab%3D2", ended.Headers.Location!.OriginalString);
         Assert.Equal((HttpStatusCode.OK, "no one back to /app/anyone?tab=2"), (page.StatusCode, await page.Content.ReadAsStringAsync(Ct)));
         Assert.Equal((HttpStatusCode.OK, "posted as no one"), (posted.StatusCode, await posted.Content.ReadAsStringAsync(Ct)));
-        Assert.Equal((HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized), (beneath.StatusCode, elsewhere.StatusCode));
-        Assert.Equal(1, _ran);
-        Assert.All(new[] { ended, page, posted }, r => Assert.False(DeletesCredential(r)));
+        // Its steps beneath it, any method, as no one; a path that only begins with its name is another, answered as ended.
+        Assert.Equal((HttpStatusCode.OK, "POST beneath as no one"), (beneath.StatusCode, await beneath.Content.ReadAsStringAsync(Ct)));
+        Assert.Equal((HttpStatusCode.OK, "PUT beneath as no one"), (put.StatusCode, await put.Content.ReadAsStringAsync(Ct)));
+        // Where a request came from never admits it: only where it's sent.
+        Assert.All(new[] { sibling, prefixed, elsewhere, fromStep }, r => Assert.Equal(HttpStatusCode.Unauthorized, r.StatusCode));
+        Assert.Equal(3, _ran);
+        Assert.All(new[] { ended, page, posted, beneath }, r => Assert.False(DeletesCredential(r)));
         Assert.Single(Asked);
     }
 
@@ -162,12 +190,15 @@ public sealed partial class SignInTests
         _time.Advance(TimeSpan.FromMinutes(16));
 
         using var page = await WhileTimePassesAsync(SendAsync(AppsPage + "?returnUrl=%2Fanyone", cookie));
+        using var step = await WhileTimePassesAsync(SendAsync(AppsPage + "/beneath", cookie));
         using var posted = await WhileTimePassesAsync(SendAsync(AppsPage, cookie, method: HttpMethod.Post));
+        using var postedBeneath = await WhileTimePassesAsync(SendAsync(AppsPage + "/beneath", cookie, method: HttpMethod.Post));
         using var elsewhere = await WhileTimePassesAsync(SendAsync("/anyone", cookie));
 
         Assert.Equal(HttpStatusCode.OK, page.StatusCode);
-        Assert.Equal((HttpStatusCode.ServiceUnavailable, HttpStatusCode.ServiceUnavailable), (posted.StatusCode, elsewhere.StatusCode));
-        Assert.All(new[] { page, posted, elsewhere }, r => Assert.False(DeletesCredential(r)));
+        // The page alone renders meanwhile; its steps wait for the session as everything else does.
+        Assert.All(new[] { step, posted, postedBeneath, elsewhere }, r => Assert.Equal(HttpStatusCode.ServiceUnavailable, r.StatusCode));
+        Assert.All(new[] { page, step, posted, elsewhere }, r => Assert.False(DeletesCredential(r)));
     }
 
     [Fact]
@@ -276,12 +307,36 @@ public sealed partial class SignInTests
         using var refused = await SendWithAsync("/app/unauthenticated", cookie, ("HX-Request", "true"), ("HX-Current-URL", onPage), ("Host", "web.test:443"));
         using var otherMount = await SendWithAsync("/app/unauthenticated", cookie, ("HX-Request", "true"), ("HX-Current-URL", "https://web.test/App/again"));
         using var elsewhere = await SendWithAsync("/app/unauthenticated", cookie, ("HX-Request", "true"), ("HX-Current-URL", "https://web.test/app/orders"));
+        using var step = await SendWithAsync("/app/unauthenticated", cookie, ("HX-Request", "true"), ("HX-Current-URL", "https://web.test/app/Again/verify?flow=f1"));
+        using var sibling = await SendWithAsync("/app/unauthenticated", cookie, ("HX-Request", "true"), ("HX-Current-URL", "https://web.test/app/again-x"));
 
         Assert.Equal((HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized), (ended.StatusCode, refused.StatusCode));
-        Assert.All(new[] { ended, refused }, r => Assert.False(r.Headers.Contains("HX-Redirect") || r.Headers.Contains("HX-Refresh")));
+        Assert.All(new[] { ended, refused, step }, r => Assert.False(r.Headers.Contains("HX-Redirect") || r.Headers.Contains("HX-Refresh")));
+        Assert.Equal("/app/again?returnUrl=%2Fapp%2Fagain-x", sibling.Headers.GetValues("HX-Redirect").Single());
         Assert.Equal("/app/again?returnUrl=%2Fapp%2Forders", elsewhere.Headers.GetValues("HX-Redirect").Single());
         Assert.True(otherMount.Headers.Contains("HX-Redirect"));
         Assert.Equal(0, _ran);
+    }
+
+    [Theory]
+    [InlineData("/log-in", """<meta name="levee-sign-in-again" content="/app/log-in" data-base="/app/" />""")]
+    [InlineData(null, null)]
+    public async Task A_pages_head_names_the_apps_own_sign_in_page_under_its_mount_for_its_live_steps(string? page, string? named)
+    {
+        await WebAsync(environment: "Development", pathBase: "/app", services: s => s.AddHttpContextAccessor().PostConfigure<LeveeWebOptions>(o => o.Paths.SignInAgain = page),
+            map: web => web.MapGet("/head", () => new Microsoft.AspNetCore.Http.HttpResults.RazorComponentResult<ViteAssets>()));
+
+        using var head = await SendAsync("/app/head", cookie: null);
+        var rendered = await head.Content.ReadAsStringAsync(Ct);
+
+        if (named is null)
+        {
+            Assert.DoesNotContain("levee-sign-in-again", rendered, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Contains(named, rendered, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
