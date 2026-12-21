@@ -15,8 +15,8 @@ bump: patch
 ## Levee.Web
 - **The app's own sign-in page lays its steps out beneath it:** for the thirty seconds a session's cookie is read as
   ended, the page named `o.Paths.SignInAgain` and every path beneath it, any method, answer it as no one (`/log-in/verify`;
-  `/log-in-x` is another page, still answered as ended), and a fragment or live region of a step refused as no one leaves
-  the browser where it is ([Webs](docs/web.md#in-production)).
+  `/log-in-x` is another page, still answered as ended; a path of Levee's own beneath it keeps its own answer), and a
+  fragment or live region of a step refused as no one leaves the browser where it is ([Webs](docs/web.md#in-production)).
 - **A web signs in only on its own page:** `o.Paths.SignIn = null` beside `o.Paths.SignInAgain` maps no provider
   sign-in, and everywhere Levee would send a browser to it goes to the page instead; a guest's work a sign-in is still to
   move is moved by the page's first-party sign-in, also while the guest's session waits on that move. Sign-out, the guest

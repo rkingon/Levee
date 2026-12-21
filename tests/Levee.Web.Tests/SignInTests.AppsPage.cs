@@ -366,23 +366,40 @@ public sealed partial class SignInTests
     [InlineData("/again/verify", true)]
     [InlineData("/again/sign-in", false)]
     [InlineData("/again/Sign-Out/", false)]
-    [InlineData("/again/callback", false)]
-    [InlineData("/again/callback/", false)]
     public async Task A_path_levee_answers_beneath_the_apps_own_page_is_levees_as_mapped_never_a_step_of_the_page(string path, bool step)
     {
-        // Levee's sign-in in a group at the page, and the provider's callback beneath it: neither is at the path it's named at.
+        // Levee's sign-in in a group at the page, at none of the paths it's named at; the provider's callback beneath it, which its handler answers before routing.
         await using var web = await ComposedAsync(o =>
             {
                 AppSignIn.Use(o);
                 o.Paths.SignInAgain = "/again";
             }, map: false,
-            apps: app => app.MapGroup("/again").MapLeveeSignIn(),
+            apps: app =>
+            {
+                // As the guard reads it, routing done: for this request, and for a fragment's from the page.
+                app.Use(async (HttpContext http, RequestDelegate _) =>
+                {
+                    http.Request.Headers["HX-Current-URL"] = $"{http.Request.Scheme}://{http.Request.Host}{http.Request.Path}";
+                    await http.Response.WriteAsync($"{SessionGuard.AtSignInAgain(http.Request, LeveeWebPaths.Of(http.RequestServices))} {SessionGuard.OnSignInAgain(http.Request)}");
+                });
+                app.MapGroup("/again").MapLeveeSignIn();
+                app.MapMethods("/again/{**step}", [HttpMethods.Get], () => "the app's");
+            },
             services: s => s.Configure<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>(
                 Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectDefaults.AuthenticationScheme, o => o.CallbackPath = "/again/callback"));
-        var http = new DefaultHttpContext { RequestServices = web.Services };
-        http.Request.Path = path;
 
-        Assert.Equal(step, SessionGuard.AtSignInAgain(http.Request, LeveeWebPaths.Of(web.Services)));
+        using var client = web.GetTestClient();
+        var read = await client.GetStringAsync(path, Ct);
+
+        Assert.Equal($"{step} {step}", read);
+        // The callback, which the provider's handler answers before this runs, at that path alone: a slash on it is the app's.
+        foreach (var (callback, beneath) in new[] { ("/again/callback", false), ("/again/callback/", true) })
+        {
+            var http = new DefaultHttpContext { RequestServices = web.Services };
+            (http.Request.Scheme, http.Request.Host, http.Request.Path) = ("https", new HostString("web.test"), callback);
+            http.Request.Headers["HX-Current-URL"] = $"https://web.test{callback}";
+            Assert.Equal((beneath, beneath), (SessionGuard.AtSignInAgain(http.Request, LeveeWebPaths.Of(web.Services)), SessionGuard.OnSignInAgain(http.Request)));
+        }
     }
 
     [Fact]

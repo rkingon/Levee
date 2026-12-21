@@ -1818,9 +1818,9 @@ The page's GET renders its form, a step at a time, the link to Levee's sign-in b
   neither path named. Sign-out, the guest start and the same-site step stay mapped: a guest is still the provider's to make,
   with no page, and `[Authorize]`'s challenge is still ASP.NET's default, the provider's. A guest whose work a sign-in is
   still to move is moved by the page's first-party sign-in, which carries it as the provider's would. While its move is
-  under way the provider answers the session's refresh as unavailable, so whenever a refresh goes unanswered while the
-  browser holds a guest's move still to be answered (an outage too), the page and its steps run as no one, and nothing
-  else does. A move the provider never
+  under way the provider answers the session's refresh as unavailable, so whenever the session is past its access token
+  with a refresh unanswered (an outage too) and the browser holds a guest's move still to be answered, the page and its
+  steps run as no one, and nothing else does. A move the provider never
   recorded, for a guest whose session ended, is answered as unavailable there, as it was through the provider's sign-in,
   the guest's work kept for the next. Signed in, the page answers with `LeveeSignIn.SignInAsGuest(returnUrl)`, which leaves
   anyone signed in who they are and sends them straight back to the address held to the web's own, as the provider's

@@ -831,22 +831,8 @@ describe("a live page's stream", () => {
       location.assign = assign;
     }
   });
-});
 
-describe('a rotated antiforgery token', () => {
-  const rotate = (base, html) => {
-    document.head.insertAdjacentHTML('beforeend', `<meta name="levee-antiforgery" content="t1" data-header="RequestVerificationToken" data-base="${base}">`);
-    render(html);
-    document.body.dispatchEvent(new CustomEvent('levee:antiforgery', { bubbles: true, detail: { token: 't2', field: '__RequestVerificationToken' } }));
-    const configured = { verb: 'post', headers: {} };
-    document.body.dispatchEvent(new CustomEvent('htmx:configRequest', { bubbles: true, detail: configured }));
-    const tokens = Object.fromEntries([...document.querySelectorAll('input[name="__RequestVerificationToken"]')].map((i) => [i.dataset.case, i.value]));
-    document.querySelector('meta[name="levee-antiforgery"]').remove();
-    return { header: configured.headers.RequestVerificationToken, tokens };
-  };
-  const field = (name) => `<input type="hidden" name="__RequestVerificationToken" value="t1" data-case="${name}">`;
-
-  it("follows a boosted navigation's head: the page it brings is on the app's sign-in page as its own head says, never as the one it left", () => {
+  it("follows a boosted navigation's head as it commits: the page it brings is on the app's sign-in page as its own head says, never as the one it left", () => {
     configureHtmx();
     const live = (id) => {
       const source = new EventTarget();
@@ -883,12 +869,41 @@ describe('a rotated antiforgery token', () => {
       const onStep = live('verify');
       onStep.dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/log-in' }));
       assert.deepEqual([went.length, onStep.closed], [1, true]);
+
+      // A navigation that never commits, and a boosted answer with no head of its own (a fragment into a region), leave it named.
+      render('<div id="step"></div><a id="cancelled" href="/app/orders" hx-boost="true">orders</a>');
+      htmx.process(document.body);
+      document.addEventListener('htmx:beforeSwap', (event) => event.preventDefault(), { once: true });
+      document.getElementById('cancelled').click();
+      HeldXhr.sent.at(-1).answer(200, page('', '<div id="orders"></div>'));
+      assert.equal(location.pathname, '/app/log-in/verify');
+      document.body.dispatchEvent(new CustomEvent('htmx:beforeHistoryUpdate', {
+        bubbles: true, detail: { boosted: true, xhr: { response: '<p>Sent again.</p>' }, history: { type: 'push', path: '/app/log-in/verify?resend=1' } },
+      }));
+      assert.equal(document.head.querySelectorAll('meta[name="levee-sign-in-again"]').length, 1);
+      const stillOnStep = live('step');
+      stillOnStep.dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/log-in' }));
+      assert.deepEqual([went.length, stillOnStep.closed], [1, true]);
     } finally {
       document.head.querySelectorAll('meta[name="levee-sign-in-again"]').forEach((meta) => meta.remove());
       globalThis.XMLHttpRequest = XMLHttpRequest;
       location.assign = assign;
     }
   });
+});
+
+describe('a rotated antiforgery token', () => {
+  const rotate = (base, html) => {
+    document.head.insertAdjacentHTML('beforeend', `<meta name="levee-antiforgery" content="t1" data-header="RequestVerificationToken" data-base="${base}">`);
+    render(html);
+    document.body.dispatchEvent(new CustomEvent('levee:antiforgery', { bubbles: true, detail: { token: 't2', field: '__RequestVerificationToken' } }));
+    const configured = { verb: 'post', headers: {} };
+    document.body.dispatchEvent(new CustomEvent('htmx:configRequest', { bubbles: true, detail: configured }));
+    const tokens = Object.fromEntries([...document.querySelectorAll('input[name="__RequestVerificationToken"]')].map((i) => [i.dataset.case, i.value]));
+    document.querySelector('meta[name="levee-antiforgery"]').remove();
+    return { header: configured.headers.RequestVerificationToken, tokens };
+  };
+  const field = (name) => `<input type="hidden" name="__RequestVerificationToken" value="t1" data-case="${name}">`;
 
   it("reaches htmx's header and the field of every form that only posts to this web", () => {
     const { header, tokens } = rotate('/', `

@@ -236,16 +236,24 @@ const samePath = (a: string, b: string): boolean => folded(a) === folded(b);
 const signInPageNamed = 'meta[name="levee-sign-in-again"]';
 
 /**
- * A boosted navigation swaps the body and keeps the head, so the page it brings names the app's sign-in page in the head as
- * its own response does, or names none: never as the page it left did.
+ * A boosted navigation swaps the body and keeps the head: as it commits (its address pushed or replaced), the head names the
+ * app's sign-in page as the page it brings does, or names none, never as the page it left did. A response with no head of
+ * its own (a fragment) leaves it. Only what the runtime reads is copied: the response's element itself never enters the page.
  */
 function followSignInPage(): void {
-  document.addEventListener('htmx:beforeSwap', (event) => {
-    const detail = (event as CustomEvent<{ boosted?: boolean; shouldSwap: boolean; serverResponse: unknown }>).detail;
-    if (!detail.boosted || !detail.shouldSwap || typeof detail.serverResponse !== 'string') return;
-    const brought = new DOMParser().parseFromString(detail.serverResponse, 'text/html').head.querySelector(signInPageNamed);
+  document.addEventListener('htmx:beforeHistoryUpdate', (event) => {
+    const detail = (event as CustomEvent<{ boosted?: boolean; xhr?: XMLHttpRequest }>).detail;
+    const response: unknown = detail.xhr?.response;
+    if (!detail.boosted || typeof response !== 'string' || !/<head[\s>]/i.test(response)) return;
+    const brought = new DOMParser().parseFromString(response, 'text/html').head.querySelector<HTMLMetaElement>(signInPageNamed);
     document.head.querySelectorAll(signInPageNamed).forEach((named) => named.remove());
-    if (brought) document.head.append(document.importNode(brought, true));
+    if (!brought) return;
+    const named = document.createElement('meta');
+    named.name = 'levee-sign-in-again';
+    named.content = brought.content;
+    const base = brought.dataset['base'];
+    if (base !== undefined) named.dataset['base'] = base;
+    document.head.append(named);
   });
 }
 
