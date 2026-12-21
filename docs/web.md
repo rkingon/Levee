@@ -1640,9 +1640,10 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   first guest made meanwhile keeps the browser; one a first form made and never got the answer of is given back as the
   sign-in begins, and carried. A sign-in begun by a link from another site, which never carries the browser's Strict
   antiforgery cookie, takes one step of the web's own first (`/sign-in/continue`, its challenge protected in the
-  address, the app's handler not run again; past its minute, a sign-in from the start, back to the page it was for), where
-  the cookie is read; a browser with none is given its first. Signing in carries the guest's work to the person, merged
-  server-to-server, at the sign-in's last step, before their cookie is written: the one way a guest's work moves ([Sign-in](sign-in.md#guests), [the
+  address, the app's handler not run again; past its minute, started again as it began: the app's page that asked, a
+  guest's start, else the sign-in back to its page), where the cookie is read; a browser with none is given its first.
+  Signing in carries the guest's work to the person, merged server-to-server, at the sign-in's last step, before their
+  cookie is written: the one way a guest's work moves ([Sign-in](sign-in.md#guests), [the
   decision](decisions/a-guest-moved-only-by-its-webs-sign-in.md)), and a sign-in begun before the guest was made, coming
   back after, writes nothing over it: its try carries the guest. Every replica of the web runs this release, as the Host
   does, before the web makes a guest: an earlier one's callback writes the person's cookie with no merge. Such a guest has

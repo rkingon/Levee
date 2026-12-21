@@ -47,7 +47,7 @@ public sealed partial class SignInTests
         using var page = await SendAsync(ended.Headers.Location!.OriginalString, cookie);
         using var signOut = await SendAsync("/app/sign-out", cookie: null);
         using var guest = await SendAsync("/app/guest?returnUrl=%2Fapp%2Fdrafts", cookie: null);
-        using var expired = await SendAsync("/app/sign-in/continue?state=spent", cookie: null);
+        using var unreadable = await SendAsync("/app/sign-in/continue?state=spent", cookie: null);
 
         Assert.Equal(HttpStatusCode.NotFound, signIn.StatusCode);
         Assert.Equal("/app/again?returnUrl=%2Fapp%2Fanyone%3Ftab%3D2", ended.Headers.Location!.OriginalString);
@@ -56,8 +56,8 @@ public sealed partial class SignInTests
         // A guest is still the provider's to make, with no page.
         Assert.StartsWith("https://identity.test/connect/authorize", guest.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.Contains($"{LeveeSignIn.GuestParameter}=1", guest.Headers.Location!.Query, StringComparison.Ordinal);
-        // A same-site step past its minute starts again where the web signs in: its own page.
-        Assert.Equal("/app/again", expired.Headers.Location!.OriginalString);
+        // A same-site step that can't be read starts again where the web signs in: its own page.
+        Assert.Equal("/app/again", unreadable.Headers.Location!.OriginalString);
     }
 
     [Fact]
@@ -258,6 +258,7 @@ public sealed partial class SignInTests
     {
         _time.SetUtcNow(DateTimeOffset.UtcNow);
         string cookie = null!;
+        object? signedOut = null;
         var steps = FirstPartyOnlyProvider(() => Answered(HttpStatusCode.BadRequest, "temporarily_unavailable"));
         _provider = async form =>
         {
@@ -266,7 +267,7 @@ public sealed partial class SignInTests
                 await using var scope = _web!.Services.CreateAsyncScope();
                 var http = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = scope.ServiceProvider };
                 http.Request.Headers.Cookie = cookie;
-                Assert.NotNull(await WebSessions.Of(http).EndAsync(http, WebSessions.SignedOut));
+                signedOut = await WebSessions.Of(http).EndAsync(http, WebSessions.SignedOut);
             }
             return await steps(form);
         };
@@ -277,9 +278,31 @@ public sealed partial class SignInTests
 
         using var step = await WhileTimePassesAsync(PostCancellableAsync($"{AppsPage}/verify", cookie, Ct));
 
+        Assert.NotNull(signedOut);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, step.StatusCode);
         Assert.Equal(0, _ran);
         Assert.Equal(1, RefreshesAsked);
+    }
+
+    [Fact]
+    public async Task A_guests_refresh_with_no_token_endpoint_to_ask_is_no_move_to_finish_and_the_apps_own_steps_are_refused()
+    {
+        _time.SetUtcNow(DateTimeOffset.UtcNow);
+        _provider = FirstPartyOnlyProvider(() => Answered(HttpStatusCode.BadRequest, "temporarily_unavailable"));
+        await AppsPageWebAsync(firstPartyOnly: true, oidc: o =>
+        {
+            o.Configuration!.AdditionalData["levee_challenge_endpoint"] = "https://identity.test/connect/challenge";
+            o.Configuration.TokenEndpoint = null;
+        });
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15), claims: GuestClaims);
+        await KeepTransferAsync(cookie);
+        _time.Advance(TimeSpan.FromMinutes(16));
+
+        using var step = await WhileTimePassesAsync(PostCancellableAsync($"{AppsPage}/verify", cookie, Ct));
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, step.StatusCode);
+        Assert.Equal(0, _ran);
+        Assert.Equal(0, RefreshesAsked);
     }
 
     [Fact]

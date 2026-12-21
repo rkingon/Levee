@@ -683,8 +683,8 @@ internal static partial class GuestMerge
     private const string CarriedScope = "levee.bounce_scope";
 
     /// <summary>
-    /// The challenge a sign-in's same-site step carried, begun again; one past its minute is a sign-in from the start, back to
-    /// the page it was for, and one unreadable a sign-in from the start.
+    /// The challenge a sign-in's same-site step carried, begun again; one past its minute started again as it began, and one
+    /// unreadable a sign-in from the start.
     /// </summary>
     public static IResult Continue(string? state, HttpContext http)
     {
@@ -696,8 +696,7 @@ internal static partial class GuestMerge
         if (!properties.Items.Remove(ContinueUntil, out var until)
             || !long.TryParse(until, NumberStyles.Integer, CultureInfo.InvariantCulture, out var seconds) || DateTimeOffset.FromUnixTimeSeconds(seconds) < now)
         {
-            return Results.Redirect(LeveeSignIn.SignInAt(http.Request)
-                + (LeveeSignIn.Beneath(properties.RedirectUri, http.Request) is { } back ? QueryString.Create("returnUrl", back).ToUriComponent() : ""));
+            return Results.Redirect(LeveeSignIn.StartAgain(http, properties, properties.RedirectUri));
         }
         if (properties.Items.Remove(CarriedPrompt, out var prompt) && prompt is not null)
         {

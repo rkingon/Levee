@@ -30,13 +30,18 @@ public sealed partial class SignInTests
     }
 
     [Theory]
-    [InlineData(false, "/sign-in?returnUrl=%2Ffresh")]
-    [InlineData(true, "/again?returnUrl=%2Ffresh")]
-    public async Task A_step_past_its_minute_starts_the_sign_in_again_where_the_web_signs_in_back_to_the_page_it_was_for(bool firstPartyOnly, string expected)
+    // An app's own start, from its page, which asks again what it asked (a fresh sign-in, a scope).
+    [InlineData(false, null, "/account/fresh", "/account/fresh")]
+    [InlineData(true, null, "/account/fresh", "/account/fresh")]
+    // Levee's starts as they began, back to where they were going, held to the mount.
+    [InlineData(false, null, "/sign-in?returnUrl=%2Fdrafts%3Ftab%3D2", "/sign-in?returnUrl=%2Fdrafts%3Ftab%3D2")]
+    [InlineData(false, "/app", "/app/sign-in?returnUrl=%2Felsewhere", "/app/sign-in?returnUrl=%2Fapp%2F")]
+    [InlineData(true, "/app", "/app/guest?returnUrl=%2Fapp%2Fdrafts", "/app/guest?returnUrl=%2Fapp%2Fdrafts")]
+    public async Task A_step_past_its_minute_starts_again_as_it_began(bool firstPartyOnly, string? pathBase, string start, string expected)
     {
-        await (firstPartyOnly ? FirstPartyOnlyWebAsync() : WebAsync());
+        await (firstPartyOnly ? FirstPartyOnlyWebAsync(pathBase) : WebAsync(pathBase: pathBase));
 
-        using var first = await SendAsync("/account/fresh", cookie: null, browser: null);
+        using var first = await SendAsync(start, cookie: null, browser: null);
         var (at, cookie) = await StepAsync(first);
         _time.Advance(TimeSpan.FromMinutes(2));
         using var expired = await SendAsync(at, cookie, browser: null);

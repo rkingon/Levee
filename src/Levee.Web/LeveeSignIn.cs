@@ -753,8 +753,8 @@ public static partial class LeveeSignIn
         // claim took to write; the claim itself covers the whole refresh, its publication included, so no other replica takes it
         // as abandoned while an answer is being kept.
         var cutoff = at + WebSessions.ClaimFor - PublishFor;
-        var unsettled = false;
         Provider.Refreshed asked;
+        var unreleased = false;
         if (sessions.Idempotent)
         {
             asked = await AskAsync();
@@ -774,12 +774,12 @@ public static partial class LeveeSignIn
                 // One it may have redeemed is never presented again; one it certainly didn't is free to ask again.
                 var released = await sessions.UpdateAsync(credential, null, s => s.Generation != generation || s.Refreshing?.By != me ? null
                     : asked.Uncertain ? WebSessions.Abandoned(s) : s with { Refreshing = null }, ct);
-                unsettled |= !released.Written;
+                unreleased = !released.Written;
             }
         }
         if (asked.Answer is not { } answer)
         {
-            return new(Claimed: true, null, null, null) { Unsettled = unsettled };
+            return new(Claimed: true, null, null, null) { Unsettled = unreleased || asked.Unasked };
         }
         var next = Refusal(answer) is null ? SessionRefreshes.Next(refresh, answer) : refresh;
         if (Refusal(answer) is { } refused)
@@ -833,8 +833,7 @@ public static partial class LeveeSignIn
             // No time left within the claim: not asked, so certainly not redeemed.
             if (cutoff - time.GetUtcNow() is not { Ticks: > 0 } left)
             {
-                unsettled = true;
-                return new(null, Uncertain: false);
+                return new(null, Uncertain: false, Unasked: true);
             }
             using var budget = new CancellationTokenSource(left, time);
             using var asking = CancellationTokenSource.CreateLinkedTokenSource(ct, budget.Token);
@@ -1127,16 +1126,27 @@ public static partial class LeveeSignIn
 
     private static string Trace(HttpContext http) => System.Diagnostics.Activity.Current?.Id ?? http.TraceIdentifier;
 
+    /// <summary>
+    /// Where a sign-in that didn't go on starts again as it was: an app's own start from where it began, so the person passes
+    /// through what it asked and carried on the way (a consent, a draft, a fresh sign-in) again; a guest's start as a guest's;
+    /// anyone else's as a sign-in, back to <paramref name="returnUri"/>.
+    /// </summary>
+    internal static string StartAgain(HttpContext http, AuthenticationProperties? properties, string? returnUri)
+    {
+        if (properties?.Items.TryGetValue(StartedAt, out var started) == true && Beneath(started, http.Request) is { } at)
+        {
+            return at;
+        }
+        var back = QueryString.Create("returnUrl", Local(returnUri, http.Request));
+        return (properties?.Items.ContainsKey(GuestParameter) == true ? http.Request.PathBase + LeveeWebPaths.Of(http.RequestServices).Guest : SignInAt(http.Request)) + back;
+    }
+
     /// <summary>The app's page a sign-in that didn't finish answers with, 400 when it was <paramref name="refused"/>, else 502, linking to start it again.</summary>
     internal static Task SignInFailedAsync(HttpContext http, AuthenticationProperties? properties, string? returnUri, bool refused, bool movedToAnother = false)
     {
         var paths = LeveeWebPaths.Of(http.RequestServices);
-        // Started again as it was: an app's own start from where it began, so the person passes through what it asked and
-        // carried on the way (a consent, a draft) again; a guest's start as a guest's; anyone else's as a sign-in.
         var back = QueryString.Create("returnUrl", Local(returnUri, http.Request));
-        var again = properties?.Items.TryGetValue(StartedAt, out var started) == true && Beneath(started, http.Request) is { } at
-            ? at
-            : (properties?.Items.ContainsKey(GuestParameter) == true ? http.Request.PathBase + paths.Guest : SignInAt(http.Request)) + back;
+        var again = StartAgain(http, properties, returnUri);
         // The browser's work went to whoever signed in on it before, whose answer never arrived: until they sign in again or the
         // browser signs out, every other sign-in here is refused, so the page offers both.
         var state = movedToAnother
@@ -1231,7 +1241,7 @@ public static partial class LeveeSignIn
     /// <summary>Whether this request's session ended as it was authenticated (its refresh refused, its lifetime over).</summary>
     internal static bool EndedThisRequest(HttpContext http) => http.Items.TryGetValue(KeptThisRequest, out var kept) && kept is false;
 
-    /// <summary>Whether this request's session couldn't be kept just now: it's refused, and its session kept.</summary>
+    /// <summary>Whether this request's session couldn't be read or refreshed just now: it's refused, and its session kept.</summary>
     internal static bool UnrefreshedThisRequest(HttpContext http) =>
         http.Items.TryGetValue(KeptThisRequest, out var kept) && (kept == Unrefreshed || kept == Unanswered || kept == AnsweredLate);
 
@@ -1543,12 +1553,13 @@ internal sealed class SessionRefreshes(TimeProvider time)
     /// <summary>The refresh <paramref name="flight"/> names, run once however many requests ask; <paramref name="ct"/> stops only this request's wait.</summary>
     public Task<Refresh> RefreshAsync(string flight, Func<CancellationToken, Task<Refresh>> refresh, CancellationToken ct)
     {
-        Lazy<Task<Refresh>>? flying = null;
-        flying = _flights.GetOrAdd(flight, _ => new Lazy<Task<Refresh>>(() => FlyAsync(flight, refresh, () => flying!)));
-        return flying.Value.WaitAsync(ct);
+        // Made whole before it's published: another request may run it before this one reads what was published.
+        Lazy<Task<Refresh>> made = null!;
+        made = new Lazy<Task<Refresh>>(() => FlyAsync(flight, refresh, made));
+        return _flights.GetOrAdd(flight, made).Value.WaitAsync(ct);
     }
 
-    private async Task<Refresh> FlyAsync(string flight, Func<CancellationToken, Task<Refresh>> refresh, Func<Lazy<Task<Refresh>>> self)
+    private async Task<Refresh> FlyAsync(string flight, Func<CancellationToken, Task<Refresh>> refresh, Lazy<Task<Refresh>> self)
     {
         try
         {
@@ -1557,7 +1568,7 @@ internal sealed class SessionRefreshes(TimeProvider time)
         }
         finally
         {
-            _flights.TryRemove(KeyValuePair.Create(flight, self()));
+            _flights.TryRemove(KeyValuePair.Create(flight, self));
         }
     }
 
@@ -1574,7 +1585,8 @@ internal sealed class SessionRefreshes(TimeProvider time)
     {
         /// <summary>
         /// Whether, unanswered, the session isn't as the provider left it: never asked (no time left within the claim once it was
-        /// written), or its claim's release not kept (the store unreadable, the session ended or moved meanwhile).
+        /// written, no token endpoint to ask), or its claim's release not kept (the store unreadable, the session ended or moved
+        /// meanwhile).
         /// </summary>
         public bool Unsettled { get; init; }
     }
@@ -1584,8 +1596,11 @@ internal sealed class SessionRefreshes(TimeProvider time)
 /// <remarks>Outside <paramref name="development"/> the web's credentials go to an https endpoint alone, whatever the discovery document names.</remarks>
 internal sealed partial class Provider(OpenIdConnectOptions options, ILogger log, bool development)
 {
-    /// <summary>A refresh's answer (an error included), null when it couldn't be asked; and whether it may have been redeemed unanswered.</summary>
-    public readonly record struct Refreshed(JsonElement? Answer, bool Uncertain);
+    /// <summary>
+    /// A refresh's answer (an error included), null when it couldn't be asked; whether it may have been redeemed unanswered; and
+    /// whether it was never sent (no token endpoint to send it to, no time left to).
+    /// </summary>
+    public readonly record struct Refreshed(JsonElement? Answer, bool Uncertain, bool Unasked = false);
 
     /// <summary>
     /// The provider's answer to a refresh; naming the <paramref name="session"/> it's for where the provider (Levee.Identity)
@@ -1597,7 +1612,7 @@ internal sealed partial class Provider(OpenIdConnectOptions options, ILogger log
         {
             if (Endpoint(await options.ConfigurationManager!.GetConfigurationAsync(ct), c => c.TokenEndpoint) is not { } token)
             {
-                return new(null, false);
+                return new(null, false, Unasked: true);
             }
             List<(string, string)> fields = [("grant_type", "refresh_token"), ("refresh_token", refresh)];
             if (session is not null)
