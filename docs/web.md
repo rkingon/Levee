@@ -1744,24 +1744,19 @@ builder.Services.AddLeveeWeb(o => o.Paths.SignInAgain = "/log-in");
 var app = builder.Build();
 // The page itself, at each step: where to go back to, and once a code is sent its flow, carried in the address.
 app.MapGet("/log-in", (string? returnUrl, string? flow) => new RazorComponentResult<Components.LogIn>(new { ReturnUrl = returnUrl, Flow = flow }));
-// Both steps post to the page itself; a step at a path beneath it would be the page's too.
-app.MapPost("/log-in", async ([FromForm] string? phone, [FromForm] string? code, [FromForm] string? flow, [FromForm] string? returnUrl,
-    HttpContext http, CancellationToken ct) =>
-{
-    var back = QueryString.Create("returnUrl", returnUrl ?? "");
-    if (code is null)
+// The phone number posts to the page itself, the code to a step beneath it: both are the page's while a session ends.
+app.MapPost("/log-in", async ([FromForm] string? phone, [FromForm] string? returnUrl, HttpContext http, CancellationToken ct) =>
+    await http.SendSignInCodeAsync(phone ?? "", ct) switch
     {
-        return await http.SendSignInCodeAsync(phone ?? "", ct) switch
-        {
-            { IsSuccess: false } refused => LeveeResults.Failure(refused.Error!),
-            var sent => Results.LocalRedirect($"~/log-in{back.Add("flow", sent.Value.Flow)}"),
-        };
-    }
-    // Signed in, the guest's work merged: the web's sign-in sends the person straight back, the address held to the web's own.
-    return await http.SignInWithCodeAsync(code, flow, ct) is { IsSuccess: false } failed
+        { IsSuccess: false } refused => LeveeResults.Failure(refused.Error!),
+        var sent => Results.LocalRedirect($"~/log-in{QueryString.Create("returnUrl", returnUrl ?? "").Add("flow", sent.Value.Flow)}"),
+    });
+// Signed in, the guest's work merged: the web's sign-in sends the person straight back, the address held to the web's own.
+app.MapPost("/log-in/verify", async ([FromForm] string? code, [FromForm] string? flow, [FromForm] string? returnUrl,
+    HttpContext http, CancellationToken ct) =>
+    await http.SignInWithCodeAsync(code ?? "", flow, ct) is { IsSuccess: false } failed
         ? LeveeResults.Failure(failed.Error!)
-        : Results.LocalRedirect($"~/sign-in{back}");
-});
+        : Results.LocalRedirect($"~/sign-in{QueryString.Create("returnUrl", returnUrl ?? "")}"));
 ```
 <!-- end-snippet -->
 
@@ -1769,11 +1764,11 @@ The page's GET renders its form, a step at a time, the link to Levee's sign-in b
 
 <!-- snippet: web-sign-in-again-form -->
 ```razor
-@* The page: a phone number, then, once a code is sent, the code; each step posts to the page itself, carrying where to go back to. *@
+@* The page: a phone number posted to the page, then, once a code is sent, the code posted to a step beneath it; each carries where to go back to. *@
 @using Microsoft.AspNetCore.Components.Forms
 <main class="mx-auto flex max-w-md flex-col gap-4 p-4">
     <h1 class="font-heading text-2xl font-semibold">Sign in again</h1>
-    <form method="post" action="@($"{Http.Request.PathBase}/log-in")" class="flex flex-col gap-2">
+    <form method="post" action="@($"{Http.Request.PathBase}/log-in{(Flow is null ? "" : "/verify")}")" class="flex flex-col gap-2">
         <AntiforgeryToken />
         <input type="hidden" name="returnUrl" value="@ReturnUrl" />
         @if (Flow is null)
@@ -1831,24 +1826,19 @@ var app = builder.Build();
 // The page with no link to the provider's: there's none to sign in at.
 app.MapGet("/log-in", (string? returnUrl, string? flow) =>
     new RazorComponentResult<Components.LogIn>(new { ReturnUrl = returnUrl, Flow = flow, AnotherWay = false }));
-app.MapPost("/log-in", async ([FromForm] string? phone, [FromForm] string? code, [FromForm] string? flow, [FromForm] string? returnUrl,
-    HttpContext http, CancellationToken ct) =>
-{
-    var back = QueryString.Create("returnUrl", returnUrl ?? "");
-    if (code is null)
+app.MapPost("/log-in", async ([FromForm] string? phone, [FromForm] string? returnUrl, HttpContext http, CancellationToken ct) =>
+    await http.SendSignInCodeAsync(phone ?? "", ct) switch
     {
-        return await http.SendSignInCodeAsync(phone ?? "", ct) switch
-        {
-            { IsSuccess: false } refused => LeveeResults.Failure(refused.Error!),
-            var sent => Results.LocalRedirect($"~/log-in{back.Add("flow", sent.Value.Flow)}"),
-        };
-    }
-    // Signed in: a guest's start leaves anyone signed in who they are and sends them straight back, the address held
-    // to the web's own.
-    return await http.SignInWithCodeAsync(code, flow, ct) is { IsSuccess: false } failed
+        { IsSuccess: false } refused => LeveeResults.Failure(refused.Error!),
+        var sent => Results.LocalRedirect($"~/log-in{QueryString.Create("returnUrl", returnUrl ?? "").Add("flow", sent.Value.Flow)}"),
+    });
+// Signed in: a guest's start leaves anyone signed in who they are and sends them straight back, the address held
+// to the web's own.
+app.MapPost("/log-in/verify", async ([FromForm] string? code, [FromForm] string? flow, [FromForm] string? returnUrl,
+    HttpContext http, CancellationToken ct) =>
+    await http.SignInWithCodeAsync(code ?? "", flow, ct) is { IsSuccess: false } failed
         ? LeveeResults.Failure(failed.Error!)
-        : LeveeSignIn.SignInAsGuest(returnUrl);
-});
+        : LeveeSignIn.SignInAsGuest(returnUrl));
 ```
 <!-- end-snippet -->
 
