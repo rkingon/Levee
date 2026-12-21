@@ -1564,7 +1564,8 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   the cookie kept, never cleared, so the next request asks again, until the session's own end. The web's sign-in (its
   GET) goes on as no one meanwhile, so a sign-in carrying a guest's merge still to be settled starts from it, and the
   page offers it: "Finish signing in", back to the page. The app's own sign-in page, where it names one, renders as no
-  one too (its GET; a post to it is refused 503 as the rest are). A refresh
+  one too (its GET; a post to it, or a step beneath it, is refused 503 as the rest are, but on a web with no provider
+  sign-in while the browser holds a guest's move still to be answered: below). A refresh
   the provider refuses ends the session, and so do a session past its own end and one that holds no access token: that request,
   and any sent with the same cookie in the thirty seconds after (another tab's at once), is answered before anything of
   the app's runs, the browser sent to sign in again and back to the page it was on, as the page's own request is. A page
@@ -1686,7 +1687,8 @@ app.MapPost("/try", async ([FromForm(Name = GuestKey.Field)] Guid key, HttpConte
   in onboarding, signed in with later): what signs in is the provider's challenge its token names, never its `Address`; an app
   reading `Address` reads what it kept, so it keeps it where only it writes. Each is a post of the web's own page (its antiforgery token held) and answers a `Result`, never an
   exception: `sign_in.address_invalid`, `sign_in.elsewhere` (the address signs in at its provider: send the browser to
-  `/sign-in`), `sign_in.code_wrong`, `sign_in.code_expired`, `sign_in.too_many` (429), `sign_in.verification_invalid`,
+  `/sign-in`, or, on a web with `o.Paths.SignIn = null`, challenge the provider, `Results.Challenge(new() { RedirectUri =
+  back }, [OpenIdConnectDefaults.AuthenticationScheme])`, `back` the page's way back, held to the web's own), `sign_in.code_wrong`, `sign_in.code_expired`, `sign_in.too_many` (429), `sign_in.verification_invalid`,
   `sign_in.refused`, `sign_in.signed_in`, `sign_in.session_changed` (send a new code from where the browser is now),
   `sign_in.guest_moved`, `sign_in.guest_refused`, `sign_in.unavailable`. The flow is the browser's, a protected cookie of the
   web's per flow, holding the session the browser had as the code was sent: verified and redeemed only there, and redeemed
@@ -1815,8 +1817,10 @@ The page's GET renders its form, a step at a time, the link to Levee's sign-in b
   minute, a guest start while a sign-in carrying the guest is still to be answered). `MapLeveeSignIn` refuses to start with
   neither path named. Sign-out, the guest start and the same-site step stay mapped: a guest is still the provider's to make,
   with no page, and `[Authorize]`'s challenge is still ASP.NET's default, the provider's. A guest whose work a sign-in is
-  still to move is moved by the page's first-party sign-in, which carries it as the provider's would; while its move is
-  under way its session can't be refreshed, so the page's steps run then too, and nothing else does. A move the provider never
+  still to move is moved by the page's first-party sign-in, which carries it as the provider's would. While its move is
+  under way the provider answers the session's refresh as unavailable, so whenever the session is past its access token
+  with a refresh unanswered (an outage too) and the browser holds a guest's move still to be answered, the page and its
+  steps run as no one, and nothing else does. A move the provider never
   recorded, for a guest whose session ended, is answered as unavailable there, as it was through the provider's sign-in,
   the guest's work kept for the next. Signed in, the page answers with `LeveeSignIn.SignInAsGuest(returnUrl)`, which leaves
   anyone signed in who they are and sends them straight back to the address held to the web's own, as the provider's

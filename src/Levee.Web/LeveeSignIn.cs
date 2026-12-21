@@ -1450,28 +1450,23 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
 
     /// <summary>
     /// The app's own sign-in page (<see cref="LeveeWebPaths.SignInAgain"/>) or a path beneath it, by segment as routing reads it,
-    /// any method: its steps are the app's to lay out. One Levee maps beneath it keeps its own answer.
+    /// any method: its steps are the app's to lay out. One Levee answers beneath it keeps its own answer: the endpoint routing
+    /// chose for the request is one Levee maps, or it's one of OpenID Connect's callbacks.
     /// </summary>
-    internal static bool AtSignInAgain(HttpRequest request, LeveeWebPaths paths) => AppsStep(request.Path, paths, request.HttpContext.RequestServices);
+    internal static bool AtSignInAgain(HttpRequest request, LeveeWebPaths paths) =>
+        Beneath(request.Path, paths) is { } page && (page == request.Path
+            || request.HttpContext.GetEndpoint()?.Metadata.GetMetadata<LeveeRoute>() is null && !Callback(request.Path, request.HttpContext.RequestServices));
 
-    /// <summary><paramref name="route"/>, beneath the web's mount, is the app's own sign-in page or a step beneath it, as <see cref="AtSignInAgain"/> reads one.</summary>
-    private static bool AppsStep(PathString route, LeveeWebPaths paths, IServiceProvider services)
-    {
-        if (paths.SignInAgain is not { } again || !route.StartsWithSegments(again, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-        var recheck = services.GetService<Vite.ViteAssetsFirst>() is { Mapped: true } ? paths.LiveRecheck : null;
-        return route == again
-            || !new[] { paths.SignIn, paths.SignOut, paths.Continue, paths.Guest, recheck }.Any(levees => Is(route, levees, slashed: true));
-    }
+    /// <summary>The app's own sign-in page where <paramref name="route"/> is it or a path beneath it, by segment; null elsewhere.</summary>
+    private static PathString? Beneath(PathString route, LeveeWebPaths paths) =>
+        paths.SignInAgain is { } again && route.StartsWithSegments(again, StringComparison.OrdinalIgnoreCase) ? new PathString(again) : default(PathString?);
 
-    /// <summary>
-    /// Whether <paramref name="path"/> is <paramref name="levees"/>, a path Levee maps, as routing matches it (<paramref name="slashed"/>:
-    /// with a trailing slash too); never an unset one, which an empty path would otherwise equal.
-    /// </summary>
-    private static bool Is(PathString path, string? levees, bool slashed = false) =>
-        levees is not null && (path == levees || slashed && path == levees + "/");
+    /// <summary>One of OpenID Connect's callbacks, which its handler answers before any endpoint, matched as the handler does.</summary>
+    private static bool Callback(PathString route, IServiceProvider services) =>
+        LeveeWebPaths.CallbacksAnswered(services).Any(c => route == new PathString(c.Path));
+
+    /// <summary>Whether <paramref name="path"/> is <paramref name="levees"/>, a path Levee maps; never an unset one, which an empty path would otherwise equal.</summary>
+    private static bool Is(PathString path, string? levees) => levees is not null && path == levees;
 
     /// <summary>An EventSource's request: a live page's stream.</summary>
     private static bool IsStream(HttpRequest request) =>
@@ -1484,7 +1479,21 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
         && Uri.TryCreate(request.Headers["HX-Current-URL"].ToString(), UriKind.Absolute, out var page) && LeveeSignIn.SameOrigin(page, request)
         // The mount by case, as the proxy forwarded it; the page beneath it as routing reads it.
         && PathString.FromUriComponent(page.AbsolutePath).StartsWithSegments(request.PathBase, StringComparison.Ordinal, out var route)
-        && AppsStep(route, LeveeWebPaths.Of(request.HttpContext.RequestServices), request.HttpContext.RequestServices);
+        && Beneath(route, LeveeWebPaths.Of(request.HttpContext.RequestServices)) is { } signIn
+        && (route == signIn || !LeveesPage(route, request));
+
+    /// <summary>
+    /// Whether a page another request came from, on the request's own origin, is one Levee answers, as <see cref="AtSignInAgain"/>
+    /// reads one: a page of Levee's is at a literal path, read from the endpoints Levee maps (a group's prefix in it), a trailing
+    /// slash too, on a host it's held to by name; or a callback.
+    /// </summary>
+    private static bool LeveesPage(PathString route, HttpRequest request) =>
+        route.Value is { } path && (request.HttpContext.RequestServices.GetService<EndpointDataSource>()?.Endpoints ?? []).OfType<RouteEndpoint>()
+            .Where(e => e.Metadata.GetMetadata<LeveeRoute>() is not null && (e.Metadata.GetMetadata<IHostMetadata>()?.Hosts is not { Count: > 0 } hosts
+                || HostString.MatchesAny(request.Host.Host, [.. hosts.Select(h => (Microsoft.Extensions.Primitives.StringSegment)new HostString(h).Host)])))
+            .Select(e => RouteClashes.Literal(e.RoutePattern, null)).OfType<string>()
+            .Any(levees => string.Equals(path, levees, StringComparison.OrdinalIgnoreCase) || string.Equals(path, levees + "/", StringComparison.OrdinalIgnoreCase))
+        || Callback(route, request.HttpContext.RequestServices);
 
     /// <summary>The page an htmx request came from (<c>HX-Current-URL</c>), when it's this web's; its root otherwise.</summary>
     internal static string Page(HttpRequest request) =>
