@@ -30,23 +30,13 @@ public sealed partial class SignInTests
     }
 
     [Theory]
-    // An app's own start, from its page, which asks again what it asked (a fresh sign-in, a scope).
-    [InlineData(false, null, "/account/fresh", "/account/fresh")]
-    [InlineData(true, null, "/account/fresh", "/account/fresh")]
-    // Levee's starts as they began, back to where they were going, held to the mount.
-    [InlineData(false, null, "/sign-in?returnUrl=%2Fdrafts%3Ftab%3D2", "/sign-in?returnUrl=%2Fdrafts%3Ftab%3D2")]
-    [InlineData(false, "/app", "/app/sign-in?returnUrl=%2Felsewhere", "/app/sign-in?returnUrl=%2Fapp%2F")]
-    [InlineData(true, "/app", "/app/guest?returnUrl=%2Fapp%2Fdrafts", "/app/guest?returnUrl=%2Fapp%2Fdrafts")]
-    // A guest's start at a path a header carries escaped.
-    [InlineData(false, "/app", "/app/invit%C3%A9?returnUrl=%2Fapp%2Fdrafts", "/app/invit%C3%A9?returnUrl=%2Fapp%2Fdrafts")]
-    // An app's start whose page is too long to carry: a sign-in from the start, never one to where it was going.
-    [InlineData(false, null, "/account/fresh?pad={pad}", "/sign-in")]
-    public async Task A_step_past_its_minute_starts_again_as_it_began(bool firstPartyOnly, string? pathBase, string start, string expected)
+    [InlineData(false, null, "/account/fresh", "/sign-in")]
+    [InlineData(true, "/app", "/app/guest?returnUrl=%2Fapp%2Fdrafts", "/app/again")]
+    public async Task A_step_past_its_minute_is_a_sign_in_from_the_start_with_no_page_to_go_back_to(bool firstPartyOnly, string? pathBase, string start, string expected)
     {
-        await (firstPartyOnly ? FirstPartyOnlyWebAsync(pathBase)
-            : WebAsync(pathBase: pathBase, services: s => s.PostConfigure<LeveeWebOptions>(o => o.Paths.Guest = "/invité")));
+        await (firstPartyOnly ? FirstPartyOnlyWebAsync(pathBase) : WebAsync(pathBase: pathBase));
 
-        using var first = await SendAsync(start.Replace("{pad}", new string('x', 2100), StringComparison.Ordinal), cookie: null, browser: null);
+        using var first = await SendAsync(start, cookie: null, browser: null);
         var (at, cookie) = await StepAsync(first);
         _time.Advance(TimeSpan.FromMinutes(2));
         using var expired = await SendAsync(at, cookie, browser: null);

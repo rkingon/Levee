@@ -682,25 +682,14 @@ internal static partial class GuestMerge
     private const string CarriedMaxAge = "levee.bounce_max_age";
     private const string CarriedScope = "levee.bounce_scope";
 
-    /// <summary>
-    /// The challenge a sign-in's same-site step carried, begun again; one past its minute started again as it began, where that
-    /// can be told, and one unreadable a sign-in from the start.
-    /// </summary>
+    /// <summary>The challenge a sign-in's same-site step carried, begun again; one past its minute, or unreadable, is a sign-in from the start.</summary>
     public static IResult Continue(string? state, HttpContext http)
     {
         var now = http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
-        if (state is null || Continuation(http).Unprotect(state) is not { } properties)
-        {
-            return Results.Redirect(LeveeSignIn.SignInAt(http.Request));
-        }
-        if (!properties.Items.Remove(ContinueUntil, out var until)
+        if (state is null || Continuation(http).Unprotect(state) is not { } properties || !properties.Items.Remove(ContinueUntil, out var until)
             || !long.TryParse(until, NumberStyles.Integer, CultureInfo.InvariantCulture, out var seconds) || DateTimeOffset.FromUnixTimeSeconds(seconds) < now)
         {
-            // An app's start that can't be made again is a sign-in from the start: back to where it was going, it would skip
-            // what the app asked on the way.
-            return Results.Redirect(properties.Items.TryGetValue(LeveeSignIn.StartedAt, out var started) && LeveeSignIn.Beneath(started, http.Request) is null
-                ? LeveeSignIn.SignInAt(http.Request)
-                : LeveeSignIn.StartAgain(http, properties, properties.RedirectUri));
+            return Results.Redirect(LeveeSignIn.SignInAt(http.Request));
         }
         if (properties.Items.Remove(CarriedPrompt, out var prompt) && prompt is not null)
         {

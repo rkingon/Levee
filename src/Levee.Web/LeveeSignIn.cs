@@ -1126,29 +1126,16 @@ public static partial class LeveeSignIn
 
     private static string Trace(HttpContext http) => System.Diagnostics.Activity.Current?.Id ?? http.TraceIdentifier;
 
-    /// <summary>
-    /// Where a sign-in that didn't go on starts again as it was: an app's own start from where it began, so the person passes
-    /// through what it asked and carried on the way (a consent, a draft, a fresh sign-in) again; a guest's start as a guest's;
-    /// anyone else's as a sign-in, back to <paramref name="returnUri"/>.
-    /// </summary>
-    internal static string StartAgain(HttpContext http, AuthenticationProperties? properties, string? returnUri)
-    {
-        if (properties?.Items.TryGetValue(StartedAt, out var started) == true && Beneath(started, http.Request) is { } at)
-        {
-            return at;
-        }
-        var back = QueryString.Create("returnUrl", Local(returnUri, http.Request));
-        return (properties?.Items.ContainsKey(GuestParameter) == true
-            ? http.Request.PathBase.Add(new PathString(LeveeWebPaths.Of(http.RequestServices).Guest)).ToUriComponent()
-            : SignInAt(http.Request)) + back;
-    }
-
     /// <summary>The app's page a sign-in that didn't finish answers with, 400 when it was <paramref name="refused"/>, else 502, linking to start it again.</summary>
     internal static Task SignInFailedAsync(HttpContext http, AuthenticationProperties? properties, string? returnUri, bool refused, bool movedToAnother = false)
     {
         var paths = LeveeWebPaths.Of(http.RequestServices);
+        // Started again as it was: an app's own start from where it began, so the person passes through what it asked and
+        // carried on the way (a consent, a draft) again; a guest's start as a guest's; anyone else's as a sign-in.
         var back = QueryString.Create("returnUrl", Local(returnUri, http.Request));
-        var again = StartAgain(http, properties, returnUri);
+        var again = properties?.Items.TryGetValue(StartedAt, out var started) == true && Beneath(started, http.Request) is { } at
+            ? at
+            : (properties?.Items.ContainsKey(GuestParameter) == true ? http.Request.PathBase + paths.Guest : SignInAt(http.Request)) + back;
         // The browser's work went to whoever signed in on it before, whose answer never arrived: until they sign in again or the
         // browser signs out, every other sign-in here is refused, so the page offers both.
         var state = movedToAnother
@@ -1255,9 +1242,9 @@ public static partial class LeveeSignIn
 
     /// <summary>
     /// The page an app's own challenge began on: the page itself where a GET asked for it, else the page of this web's whose
-    /// form sent it (its <c>Referer</c>, same scheme, host and port), since only a GET is what a link makes again; empty where
-    /// it can't be told or carried, an app's start still. Null for Levee's own starts (its sign-in, a guest's, a session's end,
-    /// which would come back to its page signed out), which are made again from their properties.
+    /// form sent it (its <c>Referer</c>, same scheme, host and port), since only a GET is what a link makes again. Null for
+    /// Levee's own starts (its sign-in, a guest's, a session's end, which would come back to its page signed out), which the
+    /// failure page makes again from their properties, and where it can't be told.
     /// </summary>
     private static string? Started(HttpRequest request, AuthenticationProperties properties)
     {
@@ -1270,7 +1257,7 @@ public static partial class LeveeSignIn
         }
         var started = HttpMethods.IsGet(request.Method) ? Back(request) : Beneath(Referer(request), request);
         // Kept in the provider's state, which travels in the redirect's URL.
-        return started is { Length: <= 2048 } ? started : "";
+        return started is { Length: <= 2048 } ? started : null;
     }
 
     /// <summary>The page of this origin whose form sent <paramref name="request"/>, its <c>Referer</c>'s path and query; null for another origin's.</summary>
