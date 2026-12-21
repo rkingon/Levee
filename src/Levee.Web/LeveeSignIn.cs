@@ -1138,7 +1138,9 @@ public static partial class LeveeSignIn
             return at;
         }
         var back = QueryString.Create("returnUrl", Local(returnUri, http.Request));
-        return (properties?.Items.ContainsKey(GuestParameter) == true ? http.Request.PathBase + LeveeWebPaths.Of(http.RequestServices).Guest : SignInAt(http.Request)) + back;
+        return (properties?.Items.ContainsKey(GuestParameter) == true
+            ? http.Request.PathBase.Add(new PathString(LeveeWebPaths.Of(http.RequestServices).Guest)).ToUriComponent()
+            : SignInAt(http.Request)) + back;
     }
 
     /// <summary>The app's page a sign-in that didn't finish answers with, 400 when it was <paramref name="refused"/>, else 502, linking to start it again.</summary>
@@ -1253,9 +1255,9 @@ public static partial class LeveeSignIn
 
     /// <summary>
     /// The page an app's own challenge began on: the page itself where a GET asked for it, else the page of this web's whose
-    /// form sent it (its <c>Referer</c>, same scheme, host and port), since only a GET is what a link makes again. Null for
-    /// Levee's own starts (its sign-in, a guest's, a session's end, which would come back to its page signed out), which the
-    /// failure page makes again from their properties, and where it can't be told.
+    /// form sent it (its <c>Referer</c>, same scheme, host and port), since only a GET is what a link makes again; empty where
+    /// it can't be told or carried, an app's start still. Null for Levee's own starts (its sign-in, a guest's, a session's end,
+    /// which would come back to its page signed out), which are made again from their properties.
     /// </summary>
     private static string? Started(HttpRequest request, AuthenticationProperties properties)
     {
@@ -1268,7 +1270,7 @@ public static partial class LeveeSignIn
         }
         var started = HttpMethods.IsGet(request.Method) ? Back(request) : Beneath(Referer(request), request);
         // Kept in the provider's state, which travels in the redirect's URL.
-        return started is { Length: <= 2048 } ? started : null;
+        return started is { Length: <= 2048 } ? started : "";
     }
 
     /// <summary>The page of this origin whose form sent <paramref name="request"/>, its <c>Referer</c>'s path and query; null for another origin's.</summary>
