@@ -361,6 +361,77 @@ public sealed partial class SignInTests
         Assert.False(fromStep.Headers.Contains("HX-Redirect"));
     }
 
+    [Theory]
+    [InlineData("GET", "/again", true, true)]
+    [InlineData("GET", "/again/verify", true, true)]
+    [InlineData("GET", "/again/sign-in", false, false)]
+    [InlineData("GET", "/again/Sign-Out/", false, false)]
+    // The app's own endpoint at a path of Levee's page, by another method: routing chooses the app's for the request; a page there is Levee's.
+    [InlineData("POST", "/again/sign-in", true, false)]
+    public async Task A_path_levee_answers_beneath_the_apps_own_page_is_levees_as_mapped_never_a_step_of_the_page(string method, string path, bool step, bool page)
+    {
+        // Levee's sign-in in a group at the page, at none of the paths it's named at; the provider's callback beneath it, which its handler answers before routing.
+        await using var web = await ComposedAsync(o =>
+            {
+                AppSignIn.Use(o);
+                o.Paths.SignInAgain = "/again";
+            }, map: false,
+            apps: app =>
+            {
+                // As the guard reads it, routing done: for this request, and for a fragment's from the page.
+                app.Use(async (HttpContext http, RequestDelegate _) =>
+                {
+                    http.Request.Headers["HX-Current-URL"] = $"{http.Request.Scheme}://{http.Request.Host}{http.Request.Path}";
+                    await http.Response.WriteAsync($"{SessionGuard.AtSignInAgain(http.Request, LeveeWebPaths.Of(http.RequestServices))} {SessionGuard.OnSignInAgain(http.Request)}");
+                });
+                app.MapGroup("/again").MapLeveeSignIn();
+                app.MapMethods("/again/{**step}", [HttpMethods.Get], () => "the app's");
+                app.MapPost("/again/sign-in", () => "the app's");
+            },
+            services: s => s.Configure<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>(
+                Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectDefaults.AuthenticationScheme, o => o.CallbackPath = "/again/callback"));
+
+        using var client = web.GetTestClient();
+        using var read = await client.SendAsync(new HttpRequestMessage(new HttpMethod(method), path), Ct);
+
+        Assert.Equal($"{step} {page}", await read.Content.ReadAsStringAsync(Ct));
+        // The callback, which the provider's handler answers before this runs, at that path alone: a slash on it is the app's.
+        foreach (var (callback, beneath) in new[] { ("/again/callback", false), ("/again/callback/", true) })
+        {
+            var http = new DefaultHttpContext { RequestServices = web.Services };
+            (http.Request.Scheme, http.Request.Host, http.Request.Path) = ("https", new HostString("web.test"), callback);
+            http.Request.Headers["HX-Current-URL"] = $"https://web.test{callback}";
+            Assert.Equal((beneath, beneath), (SessionGuard.AtSignInAgain(http.Request, LeveeWebPaths.Of(web.Services)), SessionGuard.OnSignInAgain(http.Request)));
+        }
+    }
+
+    [Fact]
+    public async Task A_page_of_levees_held_to_a_host_beneath_the_apps_own_page_is_levees_on_that_host_alone()
+    {
+        await using var web = await ComposedAsync(o =>
+            {
+                AppSignIn.Use(o);
+                o.Paths.SignInAgain = "/again";
+            }, map: false,
+            apps: app =>
+            {
+                app.Use(async (HttpContext http, RequestDelegate _) =>
+                {
+                    http.Request.Headers["HX-Current-URL"] = $"{http.Request.Scheme}://{http.Request.Host}{http.Request.Path}";
+                    await http.Response.WriteAsync($"{SessionGuard.AtSignInAgain(http.Request, LeveeWebPaths.Of(http.RequestServices))} {SessionGuard.OnSignInAgain(http.Request)}");
+                });
+                app.MapGroup("/again").RequireHost("staff.example").MapLeveeSignIn();
+                app.MapGet("/again/{**step}", () => "the app's");
+            });
+
+        using var client = web.GetTestClient();
+        using var onPublic = await client.SendAsync(new HttpRequestMessage(HttpMethod.Get, "http://public.example/again/sign-out"), Ct);
+        using var onStaff = await client.SendAsync(new HttpRequestMessage(HttpMethod.Get, "http://staff.example/again/sign-out"), Ct);
+
+        Assert.Equal("True True", await onPublic.Content.ReadAsStringAsync(Ct));
+        Assert.Equal("False False", await onStaff.Content.ReadAsStringAsync(Ct));
+    }
+
     [Fact]
     public void An_htmx_request_with_no_host_goes_back_to_the_webs_root()
     {

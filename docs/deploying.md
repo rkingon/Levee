@@ -133,8 +133,9 @@ What the build asks of the app, where it applies:
 - **Oxbow 1.2.1:** an app that pins `Oxbow`, `Oxbow.EntityFrameworkCore` or `Oxbow.DataProtection` in its own
   `Directory.Packages.props` pins 1.2.1, which `Levee.Oxbow`, `Levee.Inbound` and `Levee.Testing` take.
 - **`LeveeWebPaths.SignIn` is `string?`:** code that reads `o.Paths.SignIn` and passes it where a `string` is expected
-  sees a nullable warning (an error under warnings as errors): read it as `o.Paths.SignIn ?? o.Paths.SignInAgain`, or keep
-  the path the app set. A web that sets it, or leaves it, works as it did.
+  sees a nullable warning (an error under warnings as errors): read it as
+  `o.Paths.SignIn ?? o.Paths.SignInAgain ?? throw new InvalidOperationException("No sign-in path.")` (`MapLeveeSignIn`
+  refuses to start with neither), or keep the path the app set. A web that sets it, or leaves it, works as it did.
 
 What changes at run time with nothing the app wrote:
 
@@ -147,8 +148,9 @@ What changes at run time with nothing the app wrote:
   `o.Paths.SignInAgain`, for the thirty seconds a session's cookie is read as ended, a request to a path beneath the page
   (`/log-in/verify`), any method, runs as an anonymous visitor, where 0.20.0 answered it as ended (a GET or an htmx
   request sent to the page, anything else refused as unauthenticated). A path that only begins with the page's name
-  (`/log-in-x`) and one of Levee's own beneath it keep their answer. An endpoint of the app's beneath the page that isn't
-  a sign-in step and relied on the ended answer moves elsewhere ([Webs](web.md#in-production)).
+  (`/log-in-x`) and one Levee answers beneath it (a path it maps, the provider's callback) keep their answer. An endpoint
+  of the app's beneath the page that isn't a sign-in step and relied on the ended answer moves elsewhere
+  ([Webs](web.md#in-production)).
 
 New, and opt-in: `o.Paths.SignIn = null` beside `o.Paths.SignInAgain` is a web that signs in only on its own page, mapping
 no provider sign-in ([the decision](decisions/a-web-signs-in-only-on-its-own-page.md)). Each web replica answers by its

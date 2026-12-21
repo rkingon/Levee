@@ -26,6 +26,7 @@ export function configureHtmx(): void {
   holdMorphs();
   sendAntiforgery();
   followLive();
+  followSignInPage();
   refreshRegions();
 }
 
@@ -232,13 +233,40 @@ function folded(path: string): string {
 /** Whether two paths reach the same page as the server matches them. */
 const samePath = (a: string, b: string): boolean => folded(a) === folded(b);
 
+const signInPageNamed = 'meta[name="levee-sign-in-again"]';
+
+/** A whole document's start, past any comments before it; a comment can't run on past its first close. */
+const wholeDocument = /^\s*(?:<!--(?:(?!-->)[\s\S])*-->\s*)*(?:<!doctype\s|<html[\s>])/i;
+
+/**
+ * A boosted navigation swaps the body and keeps the head: as it commits (its address pushed or replaced), the head names the
+ * app's sign-in page as the page it brings does, or names none, never as the page it left did. A response that isn't a whole
+ * document (a fragment) leaves it. Only what the runtime reads is copied: the response's element itself never enters the page.
+ */
+function followSignInPage(): void {
+  document.addEventListener('htmx:beforeHistoryUpdate', (event) => {
+    const detail = (event as CustomEvent<{ boosted?: boolean; xhr?: XMLHttpRequest }>).detail;
+    const response: unknown = detail.xhr?.response;
+    if (!detail.boosted || typeof response !== 'string' || !wholeDocument.test(response)) return;
+    const brought = new DOMParser().parseFromString(response, 'text/html').head.querySelector<HTMLMetaElement>(signInPageNamed);
+    document.head.querySelectorAll(signInPageNamed).forEach((named) => named.remove());
+    if (!brought) return;
+    const named = document.createElement('meta');
+    named.name = 'levee-sign-in-again';
+    named.content = brought.content;
+    const base = brought.dataset['base'];
+    if (base !== undefined) named.dataset['base'] = base;
+    document.head.append(named);
+  });
+}
+
 /**
  * Whether this page is the sign-in page `to` already: its own path, or, on the app's own page or a step beneath it, which
  * the server names in the head, that page's, the mount compared as the proxy forwarded it, by case, the route beneath it
  * as the server matches it.
  */
 function onSignInPage(to: string): boolean {
-  const named = document.querySelector<HTMLMetaElement>('meta[name="levee-sign-in-again"]');
+  const named = document.querySelector<HTMLMetaElement>(signInPageNamed);
   if (named?.content) {
     const mount = new URL(named.dataset['base'] ?? '/', document.baseURI).pathname.replace(/\/$/, '');
     const route = (path: string): string | null => (path.startsWith(`${mount}/`) ? path.slice(mount.length) : null);

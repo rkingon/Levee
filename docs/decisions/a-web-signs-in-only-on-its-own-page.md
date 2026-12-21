@@ -23,7 +23,8 @@ the same-site step serves ([Webs](../web.md#in-production)).
 A guest's work a sign-in is still to move is moved on the page: its first-party sign-in carries the guest as the provider's
 does, the live guest's or, with no one signed in, the one its ended session kept. While that move is under way the guest's
 session can't be refreshed (the provider answers it as unavailable until the move settles), so where the web has no
-provider sign-in, the page's steps run then too, and nothing else does; with one, it's still the provider's sign-in that
+provider sign-in, the page's steps run whenever the session is past its access token with a refresh unanswered and the
+browser holds a move still to be answered, and nothing else does; with one, it's still the provider's sign-in that
 finishes it, as before. A move the provider never recorded, for a guest whose session ended (no guest credential left to
 prove it by), is answered as unavailable, the transfer kept, exactly as through the provider's sign-in: the page changes
 where the sign-in happens, never what the merge can prove.
