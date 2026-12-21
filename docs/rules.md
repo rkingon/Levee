@@ -845,7 +845,8 @@ Oxbow's channels (`oxbow_control`, `oxbow_insert`, `oxbow_leadership`, `oxbow_se
 notification can prompt them to read another tenant's jobs or queue, and a listener hears every tenant's queue.
 Postgres holds no privilege on a channel, so SQL of the app's own that notifies or listens on one fails the build the
 same way; `IJobs` notifies Oxbow with the operation's transaction. Since Oxbow 1.2.1 a cancel, pause or resume
-notification only has a node read the rows it names ([the decision](decisions/oxbow-control-messages-held-to-the-queue.md)).
+notification is a hint: a node cancels, pauses or resumes only what the job's or queue's row says
+([the decision](decisions/oxbow-control-messages-held-to-the-queue.md)).
 
 ```csharp
 // Wrong: Oxbow's control channel, notified by hand

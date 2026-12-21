@@ -61,6 +61,16 @@ public sealed partial class SignInTests
     }
 
     [Fact]
+    public async Task A_no_ones_htmx_refused_as_unauthenticated_on_a_web_with_no_sign_in_of_its_providers_goes_to_its_own_page()
+    {
+        await FirstPartyOnlyWebAsync(pathBase: "/app");
+
+        using var anyone = await SendAsync("/app/unauthenticated", cookie: null, htmx: true);
+
+        Assert.Equal("/app/again?returnUrl=%2Fapp%2F", anyone.Headers.GetValues("HX-Redirect").Single());
+    }
+
+    [Fact]
     public async Task A_web_with_no_sign_in_of_its_providers_and_no_page_of_its_own_is_refused_as_it_maps_its_sign_in()
     {
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => WebAsync(services: s => s.PostConfigure<LeveeWebOptions>(o => o.Paths.SignIn = null)));

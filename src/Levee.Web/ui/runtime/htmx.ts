@@ -26,6 +26,7 @@ export function configureHtmx(): void {
   holdMorphs();
   sendAntiforgery();
   followLive();
+  followSignInPage();
   refreshRegions();
 }
 
@@ -232,13 +233,29 @@ function folded(path: string): string {
 /** Whether two paths reach the same page as the server matches them. */
 const samePath = (a: string, b: string): boolean => folded(a) === folded(b);
 
+const signInPageNamed = 'meta[name="levee-sign-in-again"]';
+
+/**
+ * A boosted navigation swaps the body and keeps the head, so the page it brings names the app's sign-in page in the head as
+ * its own response does, or names none: never as the page it left did.
+ */
+function followSignInPage(): void {
+  document.addEventListener('htmx:beforeSwap', (event) => {
+    const detail = (event as CustomEvent<{ boosted?: boolean; shouldSwap: boolean; serverResponse: unknown }>).detail;
+    if (!detail.boosted || !detail.shouldSwap || typeof detail.serverResponse !== 'string') return;
+    const brought = new DOMParser().parseFromString(detail.serverResponse, 'text/html').head.querySelector(signInPageNamed);
+    document.head.querySelectorAll(signInPageNamed).forEach((named) => named.remove());
+    if (brought) document.head.append(document.importNode(brought, true));
+  });
+}
+
 /**
  * Whether this page is the sign-in page `to` already: its own path, or, on the app's own page or a step beneath it, which
  * the server names in the head, that page's, the mount compared as the proxy forwarded it, by case, the route beneath it
  * as the server matches it.
  */
 function onSignInPage(to: string): boolean {
-  const named = document.querySelector<HTMLMetaElement>('meta[name="levee-sign-in-again"]');
+  const named = document.querySelector<HTMLMetaElement>(signInPageNamed);
   if (named?.content) {
     const mount = new URL(named.dataset['base'] ?? '/', document.baseURI).pathname.replace(/\/$/, '');
     const route = (path: string): string | null => (path.startsWith(`${mount}/`) ? path.slice(mount.length) : null);

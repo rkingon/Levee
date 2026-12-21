@@ -68,7 +68,7 @@ internal static class RouteClashes
             {
                 continue;
             }
-            var paths = (route.Values(services) ?? []).Select(v => Literal(levee.RoutePattern, v)).Append(Literal(levee.RoutePattern, null)).OfType<string>().ToList();
+            var paths = LeveesPaths(services, levee).ToList();
             foreach (var (app, path) in apps)
             {
                 if (paths.FirstOrDefault(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase)) is { } taken && Share(app, levee))
@@ -86,6 +86,15 @@ internal static class RouteClashes
             }
         }
     }
+
+    /// <summary>
+    /// The literal paths an endpoint Levee maps answers, a group's prefix in them: its route's own, and one for each set of values
+    /// it's asked with; none for an endpoint of the app's.
+    /// </summary>
+    internal static IEnumerable<string> LeveesPaths(IServiceProvider services, RouteEndpoint endpoint) =>
+        endpoint.Metadata.GetMetadata<LeveeRoute>() is { } route
+            ? (route.Values(services) ?? []).Select(v => Literal(endpoint.RoutePattern, v)).Append(Literal(endpoint.RoutePattern, null)).OfType<string>()
+            : [];
 
     /// <summary>The one path <paramref name="pattern"/> matches, each parameter one <paramref name="values"/> names; null where it matches others.</summary>
     internal static string? Literal(RoutePattern pattern, IReadOnlyDictionary<string, string>? values)

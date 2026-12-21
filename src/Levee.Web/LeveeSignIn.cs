@@ -1450,28 +1450,31 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
 
     /// <summary>
     /// The app's own sign-in page (<see cref="LeveeWebPaths.SignInAgain"/>) or a path beneath it, by segment as routing reads it,
-    /// any method: its steps are the app's to lay out. One Levee maps beneath it keeps its own answer.
+    /// any method: its steps are the app's to lay out. One Levee answers beneath it keeps its own answer.
     /// </summary>
     internal static bool AtSignInAgain(HttpRequest request, LeveeWebPaths paths) => AppsStep(request.Path, paths, request.HttpContext.RequestServices);
 
     /// <summary><paramref name="route"/>, beneath the web's mount, is the app's own sign-in page or a step beneath it, as <see cref="AtSignInAgain"/> reads one.</summary>
-    private static bool AppsStep(PathString route, LeveeWebPaths paths, IServiceProvider services)
-    {
-        if (paths.SignInAgain is not { } again || !route.StartsWithSegments(again, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-        var recheck = services.GetService<Vite.ViteAssetsFirst>() is { Mapped: true } ? paths.LiveRecheck : null;
-        return route == again
-            || !new[] { paths.SignIn, paths.SignOut, paths.Continue, paths.Guest, recheck }.Any(levees => Is(route, levees, slashed: true));
-    }
+    private static bool AppsStep(PathString route, LeveeWebPaths paths, IServiceProvider services) =>
+        paths.SignInAgain is { } again && route.StartsWithSegments(again, StringComparison.OrdinalIgnoreCase)
+        && (route == again || !LeveeAnswers(route, services));
 
     /// <summary>
-    /// Whether <paramref name="path"/> is <paramref name="levees"/>, a path Levee maps, as routing matches it (<paramref name="slashed"/>:
-    /// with a trailing slash too); never an unset one, which an empty path would otherwise equal.
+    /// Whether Levee answers <paramref name="route"/>, as routing matches it, a trailing slash too: an endpoint Levee maps there,
+    /// read from what's mapped (a group's prefix in it), not from the paths it's named at; or OpenID Connect's callbacks, which
+    /// its handler answers before any endpoint.
     /// </summary>
-    private static bool Is(PathString path, string? levees, bool slashed = false) =>
-        levees is not null && (path == levees || slashed && path == levees + "/");
+    private static bool LeveeAnswers(PathString route, IServiceProvider services)
+    {
+        static string Unslashed(string path) => path.Length > 1 ? path.TrimEnd('/') : path;
+        var at = new PathString(Unslashed(route.Value ?? "/"));
+        return (services.GetService<EndpointDataSource>()?.Endpoints ?? []).OfType<RouteEndpoint>()
+                .SelectMany(e => RouteClashes.LeveesPaths(services, e)).Any(p => at.Equals(p, StringComparison.OrdinalIgnoreCase))
+            || LeveeWebPaths.CallbacksAnswered(services).Any(c => at.Equals(Unslashed(c.Path), StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Whether <paramref name="path"/> is <paramref name="levees"/>, a path Levee maps; never an unset one, which an empty path would otherwise equal.</summary>
+    private static bool Is(PathString path, string? levees) => levees is not null && path == levees;
 
     /// <summary>An EventSource's request: a live page's stream.</summary>
     private static bool IsStream(HttpRequest request) =>

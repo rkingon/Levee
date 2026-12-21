@@ -361,6 +361,30 @@ public sealed partial class SignInTests
         Assert.False(fromStep.Headers.Contains("HX-Redirect"));
     }
 
+    [Theory]
+    [InlineData("/again", true)]
+    [InlineData("/again/verify", true)]
+    [InlineData("/again/sign-in", false)]
+    [InlineData("/again/Sign-Out/", false)]
+    [InlineData("/again/callback", false)]
+    [InlineData("/again/callback/", false)]
+    public async Task A_path_levee_answers_beneath_the_apps_own_page_is_levees_as_mapped_never_a_step_of_the_page(string path, bool step)
+    {
+        // Levee's sign-in in a group at the page, and the provider's callback beneath it: neither is at the path it's named at.
+        await using var web = await ComposedAsync(o =>
+            {
+                AppSignIn.Use(o);
+                o.Paths.SignInAgain = "/again";
+            }, map: false,
+            apps: app => app.MapGroup("/again").MapLeveeSignIn(),
+            services: s => s.Configure<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>(
+                Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectDefaults.AuthenticationScheme, o => o.CallbackPath = "/again/callback"));
+        var http = new DefaultHttpContext { RequestServices = web.Services };
+        http.Request.Path = path;
+
+        Assert.Equal(step, SessionGuard.AtSignInAgain(http.Request, LeveeWebPaths.Of(web.Services)));
+    }
+
     [Fact]
     public void An_htmx_request_with_no_host_goes_back_to_the_webs_root()
     {
