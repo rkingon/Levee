@@ -1484,11 +1484,12 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
 
     /// <summary>
     /// Whether a page another request came from is one Levee answers, as <see cref="AtSignInAgain"/> reads one: a page of Levee's
-    /// is at a literal path, read from the endpoints Levee maps (a group's prefix in it), a trailing slash too, or a callback.
+    /// is at a literal path, read from the endpoints Levee maps (a group's prefix in it), a trailing slash too, or a callback. One
+    /// held to a host is left out, as the start check leaves it: the page's host isn't judged.
     /// </summary>
     private static bool LeveesPage(PathString route, IServiceProvider services) =>
         route.Value is { } path && (services.GetService<EndpointDataSource>()?.Endpoints ?? []).OfType<RouteEndpoint>()
-            .Where(e => e.Metadata.GetMetadata<LeveeRoute>() is not null).Select(e => RouteClashes.Literal(e.RoutePattern, null)).OfType<string>()
+            .Where(e => e.Metadata.GetMetadata<LeveeRoute>() is not null && e.Metadata.GetMetadata<IHostMetadata>()?.Hosts is not { Count: > 0 }).Select(e => RouteClashes.Literal(e.RoutePattern, null)).OfType<string>()
             .Any(levees => string.Equals(path, levees, StringComparison.OrdinalIgnoreCase) || string.Equals(path, levees + "/", StringComparison.OrdinalIgnoreCase))
         || Callback(route, services);
 

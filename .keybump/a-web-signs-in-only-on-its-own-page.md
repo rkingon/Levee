@@ -6,8 +6,8 @@ bump: patch
 - **`LeveeWebPaths.SignIn` is `string?`:** null is a web that signs in only on its own page. Code that reads
   `o.Paths.SignIn` and passes it where a `string` is expected sees a nullable warning (an error under warnings as errors):
   read it as `o.Paths.SignIn ?? o.Paths.SignInAgain ?? throw new InvalidOperationException("No sign-in path.")`
-  (`MapLeveeSignIn` refuses to start with neither), or keep the path the app set. Nothing else changes for a web that
-  leaves it set; no schema changes, and a 0.20.0 Host runs on the database a 0.20.1 Tool upgraded.
+  (`MapLeveeSignIn` refuses to start with neither), or keep the path the app set. A web that leaves it set keeps the
+  provider's sign-in mapped; no schema changes, and a 0.20.0 Host runs on the database a 0.20.1 Tool upgraded.
 - **The paths beneath the app's own sign-in page answer a session that just ended as no one:** a web naming
   `o.Paths.SignInAgain` whose own endpoints beneath that page relied on the ended moment answering as ended (an endpoint
   that isn't a sign-in step) moves them elsewhere.

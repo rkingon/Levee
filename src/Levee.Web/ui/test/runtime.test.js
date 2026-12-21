@@ -861,11 +861,13 @@ describe("a live page's stream", () => {
       live('orders').dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/log-in' }));
       assert.deepEqual(went, [new URL('/app/log-in?returnUrl=%2Fapp%2Forders', document.baseURI).href]);
 
-      // And back into a step: on the sign-in page already, where it stays.
+      // And back into a step: on the sign-in page already, where it stays; only what the runtime reads is taken from its head.
       htmx.process(document.body);
       document.getElementById('back').click();
-      HeldXhr.sent.at(-1).answer(200, page(named, '<div id="verify"></div>'));
+      HeldXhr.sent.at(-1).answer(200, page(named.replace('<meta ', '<meta data-other="x" '), '<div id="verify"></div>'));
       assert.equal(location.pathname, '/app/log-in/verify');
+      const taken = document.head.querySelector('meta[name="levee-sign-in-again"]');
+      assert.deepEqual(taken.getAttributeNames().sort(), ['content', 'data-base', 'name']);
       const onStep = live('verify');
       onStep.dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/log-in' }));
       assert.deepEqual([went.length, onStep.closed], [1, true]);
@@ -878,7 +880,7 @@ describe("a live page's stream", () => {
       HeldXhr.sent.at(-1).answer(200, page('', '<div id="orders"></div>'));
       assert.equal(location.pathname, '/app/log-in/verify');
       document.body.dispatchEvent(new CustomEvent('htmx:beforeHistoryUpdate', {
-        bubbles: true, detail: { boosted: true, xhr: { response: '<p>Sent again.</p>' }, history: { type: 'push', path: '/app/log-in/verify?resend=1' } },
+        bubbles: true, detail: { boosted: true, xhr: { response: '<!-- The layout owns <head> --><p>Sent again.</p>' }, history: { type: 'push', path: '/app/log-in/verify?resend=1' } },
       }));
       assert.equal(document.head.querySelectorAll('meta[name="levee-sign-in-again"]').length, 1);
       const stillOnStep = live('step');
