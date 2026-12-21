@@ -100,8 +100,14 @@ public static partial class LeveeSignIn
     /// <summary>Set on a request whose refresh the provider couldn't answer: its session holds while its access token does.</summary>
     private static readonly object HeldThisRequest = new();
 
-    /// <summary>A request whose refresh the provider couldn't answer once its access token had expired: refused, its session kept.</summary>
+    /// <summary>A request whose session couldn't be read or refreshed just now (the store, a move meanwhile): refused, its session kept.</summary>
     private static readonly object Unrefreshed = new();
+
+    /// <summary>
+    /// A request past its access token whose refresh the provider left unanswered (out of reach, asking to be asked again, as it
+    /// does while a guest's move is under way), the store answering: refused, its session kept.
+    /// </summary>
+    private static readonly object Unanswered = new();
 
     /// <summary>
     /// A request whose refresh the provider answered with a token already expired: refused, its session kept with the refresh
@@ -612,7 +618,7 @@ public static partial class LeveeSignIn
             {
                 await EndAsync(context);
             }
-            else if (kept == Unrefreshed || kept == AnsweredLate)
+            else if (kept == Unrefreshed || kept == Unanswered || kept == AnsweredLate)
             {
                 context.RejectPrincipal();
             }
@@ -673,7 +679,7 @@ public static partial class LeveeSignIn
             }
             if (shared.Answer is null)
             {
-                Unanswered(context, expires, answered);
+                LeftUnanswered(context, expires, answered, shared.Unsettled);
                 return;
             }
             if (shared.Renewed is not { } renewed)
@@ -747,6 +753,7 @@ public static partial class LeveeSignIn
         // claim took to write; the claim itself covers the whole refresh, its publication included, so no other replica takes it
         // as abandoned while an answer is being kept.
         var cutoff = at + WebSessions.ClaimFor - PublishFor;
+        var unsettled = false;
         Provider.Refreshed asked;
         if (sessions.Idempotent)
         {
@@ -765,13 +772,14 @@ public static partial class LeveeSignIn
             if (asked.Answer is null)
             {
                 // One it may have redeemed is never presented again; one it certainly didn't is free to ask again.
-                await sessions.UpdateAsync(credential, null, s => s.Generation != generation || s.Refreshing?.By != me ? null
+                var released = await sessions.UpdateAsync(credential, null, s => s.Generation != generation || s.Refreshing?.By != me ? null
                     : asked.Uncertain ? WebSessions.Abandoned(s) : s with { Refreshing = null }, ct);
+                unsettled |= !released.Written;
             }
         }
         if (asked.Answer is not { } answer)
         {
-            return new(Claimed: true, null, null, null);
+            return new(Claimed: true, null, null, null) { Unsettled = unsettled };
         }
         var next = Refusal(answer) is null ? SessionRefreshes.Next(refresh, answer) : refresh;
         if (Refusal(answer) is { } refused)
@@ -825,6 +833,7 @@ public static partial class LeveeSignIn
             // No time left within the claim: not asked, so certainly not redeemed.
             if (cutoff - time.GetUtcNow() is not { Ticks: > 0 } left)
             {
+                unsettled = true;
                 return new(null, Uncertain: false);
             }
             using var budget = new CancellationTokenSource(left, time);
@@ -1017,11 +1026,11 @@ public static partial class LeveeSignIn
 
     // The provider couldn't be asked: the session holds while its access token does. Past it, the refresh token still holds, and
     // may be a guest's only credential: the request is refused and the session kept for the next to ask again.
-    private static void Unanswered(CookieValidatePrincipalContext context, DateTimeOffset expires, DateTimeOffset answered)
+    private static void LeftUnanswered(CookieValidatePrincipalContext context, DateTimeOffset expires, DateTimeOffset answered, bool unsettled)
     {
         if (expires <= answered)
         {
-            context.HttpContext.Items[KeptThisRequest] = Unrefreshed;
+            context.HttpContext.Items[KeptThisRequest] = unsettled ? Unrefreshed : Unanswered;
             context.RejectPrincipal();
             return;
         }
@@ -1222,8 +1231,12 @@ public static partial class LeveeSignIn
     /// <summary>Whether this request's session ended as it was authenticated (its refresh refused, its lifetime over).</summary>
     internal static bool EndedThisRequest(HttpContext http) => http.Items.TryGetValue(KeptThisRequest, out var kept) && kept is false;
 
-    /// <summary>Whether this request's expired token couldn't be refreshed just now: it's refused, and its session kept.</summary>
-    internal static bool UnrefreshedThisRequest(HttpContext http) => http.Items.TryGetValue(KeptThisRequest, out var kept) && (kept == Unrefreshed || kept == AnsweredLate);
+    /// <summary>Whether this request's session couldn't be kept just now: it's refused, and its session kept.</summary>
+    internal static bool UnrefreshedThisRequest(HttpContext http) =>
+        http.Items.TryGetValue(KeptThisRequest, out var kept) && (kept == Unrefreshed || kept == Unanswered || kept == AnsweredLate);
+
+    /// <summary>Whether this request was past its access token with its refresh left unanswered by the provider, the store answering.</summary>
+    internal static bool UnansweredThisRequest(HttpContext http) => http.Items.TryGetValue(KeptThisRequest, out var kept) && kept == Unanswered;
 
     /// <summary>Whether this request's refresh was answered with a token already expired: refused, its new refresh token kept.</summary>
     internal static bool AnsweredLateThisRequest(HttpContext http) => http.Items.TryGetValue(KeptThisRequest, out var kept) && kept == AnsweredLate;
@@ -1352,8 +1365,9 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
                 return false;
             }
             // A web with no sign-in of its provider's finishes a guest's move on its own page, so the page's steps run while one is
-            // still to be answered: the guest's refresh waits on the move, which only a sign-in carrying it finishes.
-            if (paths.SignIn is null && AtSignInAgain(request, paths) && !LeveeSignIn.AnsweredLateThisRequest(_http) && await GuestMerge.OutstandingAsync(_http))
+            // still to be answered: the guest's refresh waits on the move, which only a sign-in carrying it finishes. A store that
+            // can't be asked is no such wait: the steps' own sign-in needs it.
+            if (paths.SignIn is null && AtSignInAgain(request, paths) && LeveeSignIn.UnansweredThisRequest(_http) && await GuestMerge.OutstandingAsync(_http))
             {
                 return false;
             }
@@ -1480,6 +1494,8 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
         // The mount by case, as the proxy forwarded it; the page beneath it as routing reads it.
         && PathString.FromUriComponent(page.AbsolutePath).StartsWithSegments(request.PathBase, StringComparison.Ordinal, out var route)
         && Beneath(route, LeveeWebPaths.Of(request.HttpContext.RequestServices)) is { } signIn
+        // A page at a path Levee maps is Levee's whatever method brought it (an app's post there rendering a step too): the
+        // address is all a fragment's request says of its page, and Levee's own there (its sign-in's failure page) is no step.
         && (route == signIn || !LeveesPage(route, request));
 
     /// <summary>
@@ -1554,7 +1570,14 @@ internal sealed class SessionRefreshes(TimeProvider time)
     /// answer, null when it couldn't be asked; the session it renewed, where the answer renews one; and its publication over
     /// the generation it refreshed.
     /// </summary>
-    internal sealed record Refresh(bool Claimed, JsonElement? Answer, AuthenticationTicket? Renewed, WebSessions.Updated? Published);
+    internal sealed record Refresh(bool Claimed, JsonElement? Answer, AuthenticationTicket? Renewed, WebSessions.Updated? Published)
+    {
+        /// <summary>
+        /// Whether, unanswered, the session isn't as the provider left it: never asked (no time left within the claim once it was
+        /// written), or its claim's release not kept (the store unreadable, the session ended or moved meanwhile).
+        /// </summary>
+        public bool Unsettled { get; init; }
+    }
 }
 
 /// <summary>The provider's token and revocation endpoints, as its discovery document names them, reached with the web's client.</summary>

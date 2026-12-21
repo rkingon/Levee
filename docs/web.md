@@ -1640,9 +1640,9 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   first guest made meanwhile keeps the browser; one a first form made and never got the answer of is given back as the
   sign-in begins, and carried. A sign-in begun by a link from another site, which never carries the browser's Strict
   antiforgery cookie, takes one step of the web's own first (`/sign-in/continue`, its challenge protected in the
-  address, the app's handler not run again), where the cookie is read; a browser with none is given its first. Signing in
-  carries the guest's work to the person, merged server-to-server, at the sign-in's last step, before their cookie is
-  written: the one way a guest's work moves ([Sign-in](sign-in.md#guests), [the
+  address, the app's handler not run again; past its minute, a sign-in from the start, back to the page it was for), where
+  the cookie is read; a browser with none is given its first. Signing in carries the guest's work to the person, merged
+  server-to-server, at the sign-in's last step, before their cookie is written: the one way a guest's work moves ([Sign-in](sign-in.md#guests), [the
   decision](decisions/a-guest-moved-only-by-its-webs-sign-in.md)), and a sign-in begun before the guest was made, coming
   back after, writes nothing over it: its try carries the guest. Every replica of the web runs this release, as the Host
   does, before the web makes a guest: an earlier one's callback writes the person's cookie with no merge. Such a guest has
@@ -1819,12 +1819,13 @@ The page's GET renders its form, a step at a time, the link to Levee's sign-in b
   with no page, and `[Authorize]`'s challenge is still ASP.NET's default, the provider's. A guest whose work a sign-in is
   still to move is moved by the page's first-party sign-in, which carries it as the provider's would. While its move is
   under way the provider answers the session's refresh as unavailable, so whenever the session is past its access token
-  with a refresh unanswered (an outage too) and the browser holds a guest's move still to be answered, the page and its
-  steps run as no one, and nothing else does. A move the provider never
-  recorded, for a guest whose session ended, is answered as unavailable there, as it was through the provider's sign-in,
-  the guest's work kept for the next. Signed in, the page answers with `LeveeSignIn.SignInAsGuest(returnUrl)`, which leaves
-  anyone signed in who they are and sends them straight back to the address held to the web's own, as the provider's
-  sign-in did ([the decision](decisions/a-web-signs-in-only-on-its-own-page.md)).
+  with its refresh asked and left unanswered (out of reach too) and the browser holds a guest's move still to be
+  answered, the page and its steps run as no one, and nothing else does. A session store that can't be asked, or another
+  replica's refresh still to be published, is no such wait: the page's posts and steps are refused 503 as the rest are.
+  A move the provider never recorded, for a guest whose session ended, is answered as unavailable there, as it was
+  through the provider's sign-in, the guest's work kept for the next. Signed in, the page answers with
+  `LeveeSignIn.SignInAsGuest(returnUrl)`, which leaves anyone signed in who they are and sends them straight back to the
+  address held to the web's own, as the provider's sign-in did ([the decision](decisions/a-web-signs-in-only-on-its-own-page.md)).
 
 <!-- snippet: web-sign-in-first-party-only -->
 ```csharp

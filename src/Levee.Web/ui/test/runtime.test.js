@@ -886,6 +886,12 @@ describe("a live page's stream", () => {
       const stillOnStep = live('step');
       stillOnStep.dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/log-in' }));
       assert.deepEqual([went.length, stillOnStep.closed], [1, true]);
+
+      // A whole document is one still with comments before its doctype: boosted to, it names only what it brings.
+      document.body.dispatchEvent(new CustomEvent('htmx:beforeHistoryUpdate', {
+        bubbles: true, detail: { boosted: true, xhr: { response: `<!-- build 42 -->\n<!-- layout -->\n${page('', '<div id="orders"></div>')}` }, history: { type: 'push', path: '/app/orders' } },
+      }));
+      assert.equal(document.head.querySelectorAll('meta[name="levee-sign-in-again"]').length, 0);
     } finally {
       document.head.querySelectorAll('meta[name="levee-sign-in-again"]').forEach((meta) => meta.remove());
       globalThis.XMLHttpRequest = XMLHttpRequest;

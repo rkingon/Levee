@@ -29,6 +29,22 @@ public sealed partial class SignInTests
         Assert.Contains("reports", asked["scope"]!.Split(' '));
     }
 
+    [Theory]
+    [InlineData(false, "/sign-in?returnUrl=%2Ffresh")]
+    [InlineData(true, "/again?returnUrl=%2Ffresh")]
+    public async Task A_step_past_its_minute_starts_the_sign_in_again_where_the_web_signs_in_back_to_the_page_it_was_for(bool firstPartyOnly, string expected)
+    {
+        await (firstPartyOnly ? FirstPartyOnlyWebAsync() : WebAsync());
+
+        using var first = await SendAsync("/account/fresh", cookie: null, browser: null);
+        var (at, cookie) = await StepAsync(first);
+        _time.Advance(TimeSpan.FromMinutes(2));
+        using var expired = await SendAsync(at, cookie, browser: null);
+
+        Assert.Equal(HttpStatusCode.Redirect, expired.StatusCode);
+        Assert.Equal(expected, expired.Headers.Location!.OriginalString);
+    }
+
     [Fact]
     public async Task A_browser_that_keeps_no_cookie_through_two_steps_is_answered_with_the_page_to_try_again_nothing_asked_of_the_provider()
     {

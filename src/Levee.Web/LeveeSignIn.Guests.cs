@@ -682,14 +682,22 @@ internal static partial class GuestMerge
     private const string CarriedMaxAge = "levee.bounce_max_age";
     private const string CarriedScope = "levee.bounce_scope";
 
-    /// <summary>The challenge a sign-in's same-site step carried, begun again; one past its minute, or unreadable, is a sign-in from the start.</summary>
+    /// <summary>
+    /// The challenge a sign-in's same-site step carried, begun again; one past its minute is a sign-in from the start, back to
+    /// the page it was for, and one unreadable a sign-in from the start.
+    /// </summary>
     public static IResult Continue(string? state, HttpContext http)
     {
         var now = http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
-        if (state is null || Continuation(http).Unprotect(state) is not { } properties || !properties.Items.Remove(ContinueUntil, out var until)
-            || !long.TryParse(until, NumberStyles.Integer, CultureInfo.InvariantCulture, out var seconds) || DateTimeOffset.FromUnixTimeSeconds(seconds) < now)
+        if (state is null || Continuation(http).Unprotect(state) is not { } properties)
         {
             return Results.Redirect(LeveeSignIn.SignInAt(http.Request));
+        }
+        if (!properties.Items.Remove(ContinueUntil, out var until)
+            || !long.TryParse(until, NumberStyles.Integer, CultureInfo.InvariantCulture, out var seconds) || DateTimeOffset.FromUnixTimeSeconds(seconds) < now)
+        {
+            return Results.Redirect(LeveeSignIn.SignInAt(http.Request)
+                + (LeveeSignIn.Beneath(properties.RedirectUri, http.Request) is { } back ? QueryString.Create("returnUrl", back).ToUriComponent() : ""));
         }
         if (properties.Items.Remove(CarriedPrompt, out var prompt) && prompt is not null)
         {

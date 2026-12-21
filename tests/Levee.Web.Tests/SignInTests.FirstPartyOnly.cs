@@ -180,6 +180,155 @@ public sealed partial class SignInTests
         Assert.Equal(("/anyone?tab=2", "/"), (back.Headers.Location!.OriginalString, outside.Headers.Location!.OriginalString));
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(16)]
+    public async Task A_session_store_that_cant_be_written_is_no_guests_move_to_finish_and_the_apps_own_steps_are_refused(int minutes)
+    {
+        _time.SetUtcNow(DateTimeOffset.UtcNow);
+        _provider = FirstPartyOnlyProvider(() => Answered(HttpStatusCode.BadRequest, "temporarily_unavailable"));
+        await FirstPartyOnlyWebAsync();
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15), claims: GuestClaims);
+        await KeepTransferAsync(cookie);
+        _time.Advance(TimeSpan.FromMinutes(minutes));
+        // Read, never written: the refresh's claim fails, its access token still good or not, the guest's move still readable.
+        _sessions!.BeforeWrite = () => throw new InvalidOperationException("The session store couldn't be asked.");
+
+        using var page = await PostCancellableAsync(AppsPage, cookie, Ct);
+        using var step = await PostCancellableAsync($"{AppsPage}/verify", cookie, Ct);
+
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, HttpStatusCode.ServiceUnavailable), (page.StatusCode, step.StatusCode));
+        Assert.Equal(0, _ran);
+        Assert.Equal(0, RefreshesAsked);
+    }
+
+    [Fact]
+    public async Task A_guests_refresh_whose_claim_took_the_providers_time_to_write_is_no_move_to_finish_and_the_apps_own_steps_are_refused()
+    {
+        _time.SetUtcNow(DateTimeOffset.UtcNow);
+        _provider = FirstPartyOnlyProvider(() => Answered(HttpStatusCode.BadRequest, "temporarily_unavailable"));
+        await FirstPartyOnlyWebAsync();
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15), claims: GuestClaims);
+        await KeepTransferAsync(cookie);
+        _time.Advance(TimeSpan.FromMinutes(16));
+        var slow = new TaskCompletionSource();
+        var writing = new TaskCompletionSource();
+        _sessions!.BeforeWrite = () =>
+        {
+            writing.TrySetResult();
+            return slow.Task;
+        };
+
+        var stepping = PostCancellableAsync($"{AppsPage}/verify", cookie, Ct);
+        await writing.Task.WaitAsync(Ct);
+        _time.Advance(WebSessions.ClaimFor - TimeSpan.FromSeconds(1));
+        _sessions.BeforeWrite = null;
+        slow.SetResult();
+        using var step = await stepping;
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, step.StatusCode);
+        Assert.Equal(0, _ran);
+        Assert.Equal(0, RefreshesAsked);
+    }
+
+    [Fact]
+    public async Task A_guests_refresh_whose_claim_cant_be_read_back_once_the_provider_left_it_is_no_move_to_finish_and_the_apps_own_steps_are_refused()
+    {
+        _time.SetUtcNow(DateTimeOffset.UtcNow);
+        _provider = FirstPartyOnlyProvider(() =>
+        {
+            // Its key ring not yet refreshed on this replica, as the claim is released.
+            _sessions!.Garbled = true;
+            return Answered(HttpStatusCode.BadRequest, "temporarily_unavailable");
+        });
+        await FirstPartyOnlyWebAsync();
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15), claims: GuestClaims);
+        await KeepTransferAsync(cookie);
+        _time.Advance(TimeSpan.FromMinutes(16));
+
+        using var step = await WhileTimePassesAsync(PostCancellableAsync($"{AppsPage}/verify", cookie, Ct));
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, step.StatusCode);
+        Assert.Equal(0, _ran);
+        Assert.Equal(1, RefreshesAsked);
+    }
+
+    [Fact]
+    public async Task A_guest_signed_out_in_another_tab_while_its_refresh_was_asked_is_no_move_to_finish_and_the_apps_own_steps_are_refused()
+    {
+        _time.SetUtcNow(DateTimeOffset.UtcNow);
+        string cookie = null!;
+        var steps = FirstPartyOnlyProvider(() => Answered(HttpStatusCode.BadRequest, "temporarily_unavailable"));
+        _provider = async form =>
+        {
+            if (form.Contains("refresh_token=first-refresh", StringComparison.Ordinal))
+            {
+                await using var scope = _web!.Services.CreateAsyncScope();
+                var http = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = scope.ServiceProvider };
+                http.Request.Headers.Cookie = cookie;
+                Assert.NotNull(await WebSessions.Of(http).EndAsync(http, WebSessions.SignedOut));
+            }
+            return await steps(form);
+        };
+        await FirstPartyOnlyWebAsync();
+        cookie = await SessionAsync(TimeSpan.FromMinutes(15), claims: GuestClaims);
+        await KeepTransferAsync(cookie);
+        _time.Advance(TimeSpan.FromMinutes(16));
+
+        using var step = await WhileTimePassesAsync(PostCancellableAsync($"{AppsPage}/verify", cookie, Ct));
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, step.StatusCode);
+        Assert.Equal(0, _ran);
+        Assert.Equal(1, RefreshesAsked);
+    }
+
+    [Fact]
+    public async Task A_guests_refresh_another_replica_holds_is_no_move_to_finish_until_its_own_is_left_unanswered()
+    {
+        _time.SetUtcNow(DateTimeOffset.UtcNow);
+        _provider = FirstPartyOnlyProvider(() => Answered(HttpStatusCode.BadRequest, "temporarily_unavailable"));
+        await FirstPartyOnlyWebAsync();
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15), claims: GuestClaims);
+        await KeepTransferAsync(cookie);
+        _time.Advance(TimeSpan.FromMinutes(16));
+        await ClaimAsync(cookie, new RefreshClaim("another-replica", _time.GetUtcNow() + SessionRefreshes.Lifetime));
+
+        using var waited = await WhileTimePassesAsync(PostCancellableAsync($"{AppsPage}/verify", cookie, Ct));
+        await ClaimAsync(cookie, null);
+        using var asked = await WhileTimePassesAsync(PostCancellableAsync(AppsPage, cookie, Ct));
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, waited.StatusCode);
+        Assert.Equal((HttpStatusCode.OK, "posted as no one"), (asked.StatusCode, await asked.Content.ReadAsStringAsync(Ct)));
+        Assert.Equal(1, _ran);
+        Assert.Equal(1, RefreshesAsked);
+    }
+
+    /// <summary>The session's refresh claimed as <paramref name="claim"/>, another replica's, or released.</summary>
+    private async Task ClaimAsync(string cookie, RefreshClaim? claim)
+    {
+        await using var scope = _web!.Services.CreateAsyncScope();
+        var http = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        http.Request.Headers.Cookie = cookie;
+        var sessions = WebSessions.Of(http);
+        var credential = (await sessions.LoadAsync(http)).Selected!;
+        Assert.True((await sessions.UpdateAsync(credential, null, s => s with { Refreshing = claim }, Ct)).Written);
+    }
+
+    [Fact]
+    public async Task A_guests_refresh_left_unanswered_with_no_move_of_it_to_finish_leaves_the_apps_own_steps_refused()
+    {
+        _time.SetUtcNow(DateTimeOffset.UtcNow);
+        _provider = FirstPartyOnlyProvider(() => Answered(HttpStatusCode.BadRequest, "temporarily_unavailable"));
+        await FirstPartyOnlyWebAsync();
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15), claims: GuestClaims);
+        _time.Advance(TimeSpan.FromMinutes(16));
+
+        using var step = await WhileTimePassesAsync(PostCancellableAsync($"{AppsPage}/verify", cookie, Ct));
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, step.StatusCode);
+        Assert.Equal(0, _ran);
+    }
+
     [Fact]
     public async Task A_guests_move_the_provider_refuses_on_the_apps_own_page_leaves_the_guest_as_it_was()
     {
