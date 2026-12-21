@@ -222,6 +222,39 @@ public sealed class JobCancelTests(PostgresFixture postgres) : IClassFixture<Pos
     }
 
     [Fact]
+    public async Task A_cancel_notification_the_app_role_sends_by_hand_cancels_only_what_its_rows_say()
+    {
+        using var worker = Build();
+        await worker.StartAsync(Ct);
+        var ada = NewMember();
+        var (forged, marked) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        var forgedJob = await SendAsync(worker, new QueueCancellable(ada.Tenant, forged, null, CancellableWork.UntilCancelled), ada);
+        var markedJob = await SendAsync(worker, new QueueCancellable(ada.Tenant, marked, null, CancellableWork.UntilCancelled), ada);
+        await StepHosts.EventuallyAsync(() => Task.FromResult(Cancellable.Runs.ContainsKey(forged) && Cancellable.Runs.ContainsKey(marked)));
+        // A cancel committed on one row whose own notification never came: the forged one below, naming both, is read.
+        await postgres.ExecuteAsync(
+            $"update oxbow_job set metadata = jsonb_set(metadata, '{{cancel_attempted_at}}', to_jsonb(now())) where id = {markedJob}");
+
+        // Postgres checks no privilege on NOTIFY: the app's role can send Oxbow's cancel, but can't mark a job's row.
+        await using (var app = new NpgsqlConnection(postgres.App))
+        {
+            await app.OpenAsync(Ct);
+            await using var notify = new NpgsqlCommand(
+                $"select pg_notify('public.oxbow_control', json_build_object('action', 'cancel', 'job_ids', array[{forgedJob}, {markedJob}], 'queue', 'cancels')::text)", app);
+            await notify.ExecuteNonQueryAsync(Ct);
+        }
+
+        // Well before Oxbow's minute-long poll, so read for this notification: each job as its row says.
+        await StepHosts.EventuallyAsync(async () => await StateAsync(markedJob) == "cancelled");
+        Assert.True(Cancellable.Cancelled.ContainsKey(marked));
+        Assert.False(Cancellable.Cancelled.ContainsKey(forged), "A notification the app's role sent cancelled a run no write cancelled.");
+        Assert.Equal(("running", ""), (await StateAsync(forgedJob), await MarkAsync(forgedJob)));
+        Assert.Equal(["Running"], await SendAsync(worker, new CancelJobs(ada.Tenant, [forgedJob]), ada));
+        await StepHosts.EventuallyAsync(async () => await StateAsync(forgedJob) == "cancelled");
+        await worker.StopAsync(Ct);
+    }
+
+    [Fact]
     public async Task A_run_that_finishes_before_its_cancel_commits_completes()
     {
         using var worker = Build();

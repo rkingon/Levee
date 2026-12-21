@@ -1,5 +1,73 @@
 # Changelog
 
+## 0.20.1 (2026-12-20)
+
+Oxbow 1.2.1: a job's cancel, or a queue's pause or resume, acts only on what its row says, so a role with no grants on
+the queue (the app's runtime role) can't cancel or pause by a notification alone once every Host runs 0.20.1. A web's own
+sign-in page runs every step of a sign-in, at it or beneath it, in the moments after a session ended
+(`o.Paths.SignInAgain`), and a web can sign in only on that page (`o.Paths.SignIn = null`). And 0.20's doc corrections.
+No migration and no schema change: a 0.20.0 Host runs beside 0.20.1 on the upgraded database; the order to roll it is
+[From 0.20.0 to 0.20.1](docs/deploying.md#from-0200-to-0201).
+
+**Upgrading:**
+
+- **`LeveeWebPaths.SignIn` is `string?`:** null is a web that signs in only on its own page. Code that reads
+  `o.Paths.SignIn` and passes it where a `string` is expected sees a nullable warning (an error under warnings as errors):
+  read it as `o.Paths.SignIn ?? o.Paths.SignInAgain ?? throw new InvalidOperationException("No sign-in path.")`
+  (`MapLeveeSignIn` refuses to start with neither), or keep the path the app set. A web that leaves it set keeps the
+  provider's sign-in mapped; no schema changes, and a 0.20.0 Host runs on the database a 0.20.1 Tool upgraded.
+- **The paths beneath the app's own sign-in page answer a session that just ended as no one:** a web naming
+  `o.Paths.SignInAgain` whose own endpoints beneath that page relied on the ended moment answering as ended (an endpoint
+  that isn't a sign-in step) moves them elsewhere.
+- **Oxbow 1.2.1:** an app that pins `Oxbow`, `Oxbow.EntityFrameworkCore` or `Oxbow.DataProtection` pins 1.2.1, which
+  `Levee.Oxbow`, `Levee.Inbound` and `Levee.Testing` take. Neither Oxbow's schema nor Levee's changes: no migration, and
+  a 0.20.0 Host runs beside 0.20.1 on one database. A role that can't write the job's or queue's row (the app's runtime
+  role) can't cancel a job, or pause or resume a queue, by a control message alone once every Host that works the queue
+  runs 0.20.1; a 0.20.0 Host still acts on the message alone.
+
+### Levee.Cli
+- **`generate adapter`'s stand-in indents its members as the rest of the file does** (four spaces, no longer eight).
+
+### Levee.Oxbow
+- **A cancel, pause or resume notification acts only on what its row says (Oxbow 1.2.1):** Postgres checks no privilege
+  on `NOTIFY`, so through 0.20.0 code running as the app's role, past what the build sees, could cancel a running job or
+  pause or resume a queue with one. A node now reads the job's `cancel_attempted_at` or the queue's `paused_at` and acts
+  on that; `IJobs.CancelAsync` and staff's cancel behave as before
+  ([the decision](docs/decisions/oxbow-control-messages-held-to-the-queue.md)).
+
+### Levee.Web
+- **The app's own sign-in page lays its steps out beneath it:** for the thirty seconds a session's cookie is read as
+  ended, the page named `o.Paths.SignInAgain` and every path beneath it, any method, answer it as no one (`/log-in/verify`;
+  `/log-in-x` is another page, still answered as ended; a path of Levee's own beneath it keeps its own answer), and a
+  fragment or live region of a step refused as no one leaves the browser where it is ([Webs](docs/web.md#in-production)).
+- **A web signs in only on its own page:** `o.Paths.SignIn = null` beside `o.Paths.SignInAgain` maps no provider
+  sign-in, and everywhere Levee would send a browser to it goes to the page instead; a guest's work a sign-in is still to
+  move is moved by the page's first-party sign-in, also while the guest's session waits on that move. Sign-out, the guest
+  start and the same-site step stay mapped. `MapLeveeSignIn` refuses to start with neither named
+  ([the decision](docs/decisions/a-web-signs-in-only-on-its-own-page.md)).
+- **A web with no provider sign-in runs its page's steps as no one, a session past its access token, only while the
+  provider leaves the refresh it was asked unanswered and a guest's move is still to be answered:** a session store that
+  can't be asked, a refresh never sent, or another replica's refresh still to be published answers the page's posts and
+  steps 503 as everywhere else ([Webs](docs/web.md#in-production)).
+- **A boosted navigation to a page whose HTML opens with a comment is a whole document:** the runtime takes the app's
+  sign-in page's naming from its head as from any page's, so leaving a step for it drops the step's naming.
+
+### Levee.Analyzers
+- **LEVEE022's message on Oxbow's channels** says what a notification of the app's still does (prompts Oxbow's workers
+  to read another tenant's jobs or queue), no longer that a control message cancels, pauses or resumes them.
+
+### Docs
+- **From 0.19 to 0.20:** the Levee020 migration's file adds `using Levee.EntityFrameworkCore;`, which `dotnet ef` doesn't
+  write ([deploying](docs/deploying.md#from-019-to-020)).
+- **Quickstart:** the CLI installed in a tool manifest, beside `dnx`, and `--sign-in` in the flag table
+  ([Quickstart](docs/quickstart.md)).
+- **A web's client under `dotnet levee dev` on the app's own database:** the Tool run by hand with the web's URL dev lists,
+  since `dev tool` runs against dev's database alone ([Clients](docs/sign-in.md#clients)).
+- **An MCP listing refused:** any refusal under 500, `429 quota.exceeded` included, keeps its status as its JSON-RPC code,
+  and a problem whose `kind` isn't Levee's reads as `platform.unreachable` ([MCP](docs/clients.md#mcp)).
+- **`pwd+otp`** is the method the app's sign-in decision is asked with (`SignInAttempt.Method`), not an `amr` claim on the
+  token ([sign-in](docs/sign-in.md#an-authenticator-app-as-the-second-factor)).
+
 ## 0.20.0 (2026-12-19)
 
 Seams that unblock the app, each the smallest one Levee owes it: the app's own sign-in page for a browser whose session
@@ -285,51 +353,3 @@ upgraded database; the order to roll it is [From 0.19 to 0.20](docs/deploying.md
 - **An authorization-code provider's stand-in needs a certificate the machine trusts:** its token endpoint is reached on
   Levee's own transport, never the provider's handler ([Connections](docs/connections.md)).
 - **A Composition change needs a restart** under `dotnet levee dev` ([Known limits](docs/dev.md#known-limits)).
-
-## 0.19.1 (2026-12-18)
-
-House-cleaning: every leftover from 0.19.0's audit and trial. Clearer errors (a Basic header `connect/challenge` can't read says so); fail-closed defaults and lifecycle constraints on sign-in's challenges, which the Tool adds as every deploy runs it, a 0.19.0 Host running beside it; one live code per address and purpose whatever a replica's clock reads; a visitor counted by one address on every page; typed failures, never exceptions, in the web's first-party sign-in helpers; a refresh token revoked when a sign-in is cancelled before its session holds it; and race tests on real connections for each first-party step ([From 0.19.0 to 0.19.1](docs/deploying.md#from-0190-to-0191)).
-
-**Upgrading:**
-
-- **Sign-in's challenge table holds its lifecycle:** the 0.19.1 Tool's `LeveeIdentitySetup.MigrateAsync`, run as every
-  deploy runs it, adds three check constraints to `identity.levee_sign_in_challenges`: its tries never below none
-  (`attempts >= 0`), verified only with a code and a verification lifetime past it, redeemed only once verified. Every row
-  a 0.19.0 Host writes holds them, so 0.19.0 Hosts keep running beside 0.19.1 ones on the upgraded database
-  ([From 0.19.0 to 0.19.1](docs/deploying.md#from-0190-to-0191)).
-- **Every Host replica shares the key ring under one application name:** one whose Data Protection application name
-  differs can't open a sign-in code another sealed, and answers the right code as wrong, logging nothing (a first-party
-  check, since 0.19.0, `invalid_code`) ([Every replica](docs/deploying.md#every-replica)).
-
-### Levee.Identity.Host
-- **A Basic header `connect/challenge` can't read says so:** answered `invalid_request` with a description of its own,
-  never that the credentials were sent twice ([First-party sign-in](docs/sign-in.md#first-party-sign-in-server-to-server)).
-- **`connect/guest/end` and a web session's write read only an identity token:** a token of another type the provider signed
-  for the web ends no session.
-- **A sign-out recorded with a web session's write is written once:** the app's `SignsOut` is told after the commit without
-  the write being repeated.
-- **One live code per address and purpose, whatever a replica's clock reads:** a code is stamped after the address's last
-  one for the purpose, in its turn, so of the codes issued once every Host runs 0.19.1, the last is the one live, never
-  two; and the hour's caps count as of that turn, not from before a wait for it
-  ([One-time codes](docs/sign-in.md#one-time-codes)).
-- **A visitor is counted by one address everywhere:** the Code, Register and second-factor pages, the device code's tries
-  and client registration count an IPv4 address mapped into IPv6 as the IPv4 one, as a first-party send and a guest do.
-- **A first-party challenge's verification or a code's redemption left unset proves nothing:** neither outcome's default
-  is a success.
-
-### Levee.Web
-- **The first-party helpers answer what they can't hold, never throw it:** a code's send or check the provider answers
-  200 with a lifetime, time or hourly count missing or out of the clock's range, or with nothing the web can read, is
-  `sign_in.unavailable`; so is a send whose flow the web's Data Protection key ring can't seal, which leaves the browser's
-  other flows as they were.
-- **A first-party sign-in whose request stops before its session is written revokes the tokens it was issued**, under its
-  own bound; where the session may hold them after all (its record possibly kept, its cookie never sent), they're left to
-  it. A helper passed no token of its own whose request stops answers `sign_in.unavailable`, as before.
-
-### Docs
-- **deploying.md, From 0.18.2 to 0.19.0:** a web started beside a 0.18.2 Host signs people in within about 30 seconds of
-  the Host's roll, while requests keep coming, where it said a moment later.
-
-### Repository
-- **The first-party funnel test asserts the browser became the person** the phone proved, in the sign-in's own request
-  and the next, never the guest it was.

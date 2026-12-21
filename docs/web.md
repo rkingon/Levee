@@ -1564,7 +1564,8 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   the cookie kept, never cleared, so the next request asks again, until the session's own end. The web's sign-in (its
   GET) goes on as no one meanwhile, so a sign-in carrying a guest's merge still to be settled starts from it, and the
   page offers it: "Finish signing in", back to the page. The app's own sign-in page, where it names one, renders as no
-  one too (its GET; a post to it is refused 503 as the rest are). A refresh
+  one too (its GET; a post to it, or a step beneath it, is refused 503 as the rest are, but on a web with no provider
+  sign-in while the browser holds a guest's move still to be answered: below). A refresh
   the provider refuses ends the session, and so do a session past its own end and one that holds no access token: that request,
   and any sent with the same cookie in the thirty seconds after (another tab's at once), is answered before anything of
   the app's runs, the browser sent to sign in again and back to the page it was on, as the page's own request is. A page
@@ -1639,9 +1640,10 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   first guest made meanwhile keeps the browser; one a first form made and never got the answer of is given back as the
   sign-in begins, and carried. A sign-in begun by a link from another site, which never carries the browser's Strict
   antiforgery cookie, takes one step of the web's own first (`/sign-in/continue`, its challenge protected in the
-  address, the app's handler not run again), where the cookie is read; a browser with none is given its first. Signing in
-  carries the guest's work to the person, merged server-to-server, at the sign-in's last step, before their cookie is
-  written: the one way a guest's work moves ([Sign-in](sign-in.md#guests), [the
+  address, the app's handler not run again; past its minute, a sign-in from the start, with no page to go back to, since
+  only the app's own start could ask again what it asked), where the cookie is read; a browser with none is given its
+  first. Signing in carries the guest's work to the person, merged server-to-server, at the sign-in's last step, before
+  their cookie is written: the one way a guest's work moves ([Sign-in](sign-in.md#guests), [the
   decision](decisions/a-guest-moved-only-by-its-webs-sign-in.md)), and a sign-in begun before the guest was made, coming
   back after, writes nothing over it: its try carries the guest. Every replica of the web runs this release, as the Host
   does, before the web makes a guest: an earlier one's callback writes the person's cookie with no merge. Such a guest has
@@ -1686,7 +1688,8 @@ app.MapPost("/try", async ([FromForm(Name = GuestKey.Field)] Guid key, HttpConte
   in onboarding, signed in with later): what signs in is the provider's challenge its token names, never its `Address`; an app
   reading `Address` reads what it kept, so it keeps it where only it writes. Each is a post of the web's own page (its antiforgery token held) and answers a `Result`, never an
   exception: `sign_in.address_invalid`, `sign_in.elsewhere` (the address signs in at its provider: send the browser to
-  `/sign-in`), `sign_in.code_wrong`, `sign_in.code_expired`, `sign_in.too_many` (429), `sign_in.verification_invalid`,
+  `/sign-in`, or, on a web with `o.Paths.SignIn = null`, challenge the provider, `Results.Challenge(new() { RedirectUri =
+  back }, [OpenIdConnectDefaults.AuthenticationScheme])`, `back` the page's way back, held to the web's own), `sign_in.code_wrong`, `sign_in.code_expired`, `sign_in.too_many` (429), `sign_in.verification_invalid`,
   `sign_in.refused`, `sign_in.signed_in`, `sign_in.session_changed` (send a new code from where the browser is now),
   `sign_in.guest_moved`, `sign_in.guest_refused`, `sign_in.unavailable`. The flow is the browser's, a protected cookie of the
   web's per flow, holding the session the browser had as the code was sent: verified and redeemed only there, and redeemed
@@ -1721,10 +1724,11 @@ app.MapPost("/start/code", async ([FromForm] string code, [FromForm] string? flo
   one. Levee's sign-in stays mapped at `o.Paths.SignIn`, and the page links to it for what only the provider's pages do (a
   passkey, an external login): a plain link, never boosted, to the path base and `o.Paths.SignIn` with `?returnUrl=` the
   address it was given. For thirty seconds after a session ends,
-  the browser's cookie is read as ended, so nothing it sends runs as no one: except the page itself, its GET and its POST,
-  and Levee's sign-in, guest start and same-site step as a link reaches them, each of which answers as for anyone. The
-  page's steps post to the page itself; one posted beneath it is answered as ended. A fragment of the page refused as no one
-  leaves the browser on it, and where it goes back to with it, rather than sending it there again. A guest's work moves with the
+  the browser's cookie is read as ended, so nothing it sends runs as no one: except the page and every path beneath it, any
+  method (its steps, laid out as the app's are: `/log-in/verify` is the page's, `/log-in-x` isn't), and Levee's sign-in,
+  guest start and same-site step as a link reaches them, each of which answers as for anyone. A fragment or live region of
+  the page or a step beneath it refused as no one leaves the browser where it is, and where it goes back to with it, rather
+  than sending it to the page again. A guest's work moves with the
   sign-in from the page, first-party or through the link, as from any: a guest still signed in is that guest there, and
   a guest whose session ended with a sign-in carrying it still to be answered is carried by the next one. Signed in, the
   page sends the person on through the same address, which, for someone signed in, goes straight back to the address
@@ -1743,24 +1747,19 @@ builder.Services.AddLeveeWeb(o => o.Paths.SignInAgain = "/log-in");
 var app = builder.Build();
 // The page itself, at each step: where to go back to, and once a code is sent its flow, carried in the address.
 app.MapGet("/log-in", (string? returnUrl, string? flow) => new RazorComponentResult<Components.LogIn>(new { ReturnUrl = returnUrl, Flow = flow }));
-// Both steps post to the page itself: beneath it, a browser still sending the ended session's cookie is answered as ended.
-app.MapPost("/log-in", async ([FromForm] string? phone, [FromForm] string? code, [FromForm] string? flow, [FromForm] string? returnUrl,
-    HttpContext http, CancellationToken ct) =>
-{
-    var back = QueryString.Create("returnUrl", returnUrl ?? "");
-    if (code is null)
+// The phone number posts to the page itself, the code to a step beneath it: both are the page's while a session ends.
+app.MapPost("/log-in", async ([FromForm] string? phone, [FromForm] string? returnUrl, HttpContext http, CancellationToken ct) =>
+    await http.SendSignInCodeAsync(phone ?? "", ct) switch
     {
-        return await http.SendSignInCodeAsync(phone ?? "", ct) switch
-        {
-            { IsSuccess: false } refused => LeveeResults.Failure(refused.Error!),
-            var sent => Results.LocalRedirect($"~/log-in{back.Add("flow", sent.Value.Flow)}"),
-        };
-    }
-    // Signed in, the guest's work merged: the web's sign-in sends the person straight back, the address held to the web's own.
-    return await http.SignInWithCodeAsync(code, flow, ct) is { IsSuccess: false } failed
+        { IsSuccess: false } refused => LeveeResults.Failure(refused.Error!),
+        var sent => Results.LocalRedirect($"~/log-in{QueryString.Create("returnUrl", returnUrl ?? "").Add("flow", sent.Value.Flow)}"),
+    });
+// Signed in, the guest's work merged: the web's sign-in sends the person straight back, the address held to the web's own.
+app.MapPost("/log-in/verify", async ([FromForm] string? code, [FromForm] string? flow, [FromForm] string? returnUrl,
+    HttpContext http, CancellationToken ct) =>
+    await http.SignInWithCodeAsync(code ?? "", flow, ct) is { IsSuccess: false } failed
         ? LeveeResults.Failure(failed.Error!)
-        : Results.LocalRedirect($"~/sign-in{back}");
-});
+        : Results.LocalRedirect($"~/sign-in{QueryString.Create("returnUrl", returnUrl ?? "")}"));
 ```
 <!-- end-snippet -->
 
@@ -1768,11 +1767,11 @@ The page's GET renders its form, a step at a time, the link to Levee's sign-in b
 
 <!-- snippet: web-sign-in-again-form -->
 ```razor
-@* The page: a phone number, then, once a code is sent, the code; each step posts to the page itself, carrying where to go back to. *@
+@* The page: a phone number posted to the page, then, once a code is sent, the code posted to a step beneath it; each carries where to go back to. *@
 @using Microsoft.AspNetCore.Components.Forms
 <main class="mx-auto flex max-w-md flex-col gap-4 p-4">
     <h1 class="font-heading text-2xl font-semibold">Sign in again</h1>
-    <form method="post" action="@($"{Http.Request.PathBase}/log-in")" class="flex flex-col gap-2">
+    <form method="post" action="@($"{Http.Request.PathBase}/log-in{(Flow is null ? "" : "/verify")}")" class="flex flex-col gap-2">
         <AntiforgeryToken />
         <input type="hidden" name="returnUrl" value="@ReturnUrl" />
         @if (Flow is null)
@@ -1790,7 +1789,10 @@ The page's GET renders its form, a step at a time, the link to Levee's sign-in b
         }
     </form>
     @* What only the provider's pages do (a passkey, an external login): a plain link to Levee's sign-in, never boosted. *@
-    <a href="@($"{Http.Request.PathBase}/sign-in{QueryString.Create("returnUrl", ReturnUrl ?? "")}")">Sign in another way</a>
+    @if (AnotherWay)
+    {
+        <a href="@($"{Http.Request.PathBase}/sign-in{QueryString.Create("returnUrl", ReturnUrl ?? "")}")">Sign in another way</a>
+    }
 </main>
 
 @code {
@@ -1799,7 +1801,51 @@ The page's GET renders its form, a step at a time, the link to Levee's sign-in b
     [Parameter] public string? ReturnUrl { get; set; }
 
     [Parameter] public string? Flow { get; set; }
+
+    [Parameter] public bool AnotherWay { get; set; } = true;
 }
+```
+<!-- end-snippet -->
+
+- **A web that signs in only on its own page.** One whose people sign in first-party alone, never on the provider's
+  pages, sets `o.Paths.SignIn = null` beside its page: `MapLeveeSignIn` maps no provider sign-in, and everywhere Levee
+  would send a browser to it goes to the page instead, `?returnUrl=` as ever (a sign-in that didn't finish, a guest
+  start while a sign-in carrying the guest is still to be answered; a same-site step past its minute, with none).
+  `MapLeveeSignIn` refuses to start with neither path named. Sign-out, the guest start and the same-site step stay
+  mapped: a guest is still the provider's to make, with no page, and `[Authorize]`'s challenge is still ASP.NET's
+  default, the provider's. A guest whose work a sign-in is still to move is moved by the page's first-party sign-in,
+  which carries it as the provider's would. While its move is under way the provider answers the session's refresh as
+  unavailable, so whenever the session is past its access token with its refresh asked and left unanswered (out of reach
+  too) and the browser holds a guest's move still to be answered, the page and its steps run as no one, and nothing else
+  does. A session store that can't be asked, or another replica's refresh still to be published, is no such wait: the
+  page's posts and steps are refused 503 as the rest are. A move the provider never recorded, for a guest whose session
+  ended, is answered as unavailable there, as it was through the provider's sign-in, the guest's work kept for the next.
+  Signed in, the page answers with `LeveeSignIn.SignInAsGuest(returnUrl)`, which leaves anyone signed in who they are
+  and sends them straight back to the address held to the web's own, as the provider's sign-in did ([the
+  decision](decisions/a-web-signs-in-only-on-its-own-page.md)).
+
+<!-- snippet: web-sign-in-first-party-only -->
+```csharp
+// Signed in only on the app's own page: no provider sign-in is mapped, and everywhere Levee would send a browser to
+// sign in it goes to /log-in, a guest's work still to be moved included.
+builder.Services.AddLeveeWeb(o => (o.Paths.SignIn, o.Paths.SignInAgain) = (null, "/log-in"));
+var app = builder.Build();
+// The page with no link to the provider's: there's none to sign in at.
+app.MapGet("/log-in", (string? returnUrl, string? flow) =>
+    new RazorComponentResult<Components.LogIn>(new { ReturnUrl = returnUrl, Flow = flow, AnotherWay = false }));
+app.MapPost("/log-in", async ([FromForm] string? phone, [FromForm] string? returnUrl, HttpContext http, CancellationToken ct) =>
+    await http.SendSignInCodeAsync(phone ?? "", ct) switch
+    {
+        { IsSuccess: false } refused => LeveeResults.Failure(refused.Error!),
+        var sent => Results.LocalRedirect($"~/log-in{QueryString.Create("returnUrl", returnUrl ?? "").Add("flow", sent.Value.Flow)}"),
+    });
+// Signed in: a guest's start leaves anyone signed in who they are and sends them straight back, the address held
+// to the web's own.
+app.MapPost("/log-in/verify", async ([FromForm] string? code, [FromForm] string? flow, [FromForm] string? returnUrl,
+    HttpContext http, CancellationToken ct) =>
+    await http.SignInWithCodeAsync(code ?? "", flow, ct) is { IsSuccess: false } failed
+        ? LeveeResults.Failure(failed.Error!)
+        : LeveeSignIn.SignInAsGuest(returnUrl));
 ```
 <!-- end-snippet -->
 

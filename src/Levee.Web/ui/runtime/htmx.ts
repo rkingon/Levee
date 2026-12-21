@@ -26,6 +26,7 @@ export function configureHtmx(): void {
   holdMorphs();
   sendAntiforgery();
   followLive();
+  followSignInPage();
   refreshRegions();
 }
 
@@ -209,27 +210,70 @@ function readRun(source: EventSource, message: MessageEvent<string>): void {
 }
 
 /**
- * Whether two paths reach the same page as the server matches them: unescaped as its path is, every escape but `%2F`; then
- * ordinal, ignoring case, each character cased alone, by its upper case where that's one character, else its lower (`ᾈ` is
- * `ᾀ`'s); `ı` and `ſ` kept, as .NET's ordinal casing keeps them.
+ * A path as the server matches it: unescaped as its path is, every escape but `%2F`; then ordinal, ignoring case, each
+ * character cased alone, by its upper case where that's one character, else its lower (`ᾈ` is `ᾀ`'s); `ı` and `ſ` kept, as
+ * .NET's ordinal casing keeps them.
  */
-function samePath(a: string, b: string): boolean {
-  const folded = (path: string) => {
-    let unescaped = path;
-    try {
-      unescaped = path.split(/%2F/i).map(decodeURIComponent).join('%2F');
-    } catch {
-      // Malformed escapes: compared as they're written.
-    }
-    return Array.from(unescaped, (c) => {
-      if (c === '\u0131' || c === '\u017f') return c;
-      const upper = c.toUpperCase();
-      if (upper.length === c.length) return upper;
-      const lower = c.toLowerCase();
-      return lower.length === c.length ? lower : c;
-    }).join('');
-  };
-  return folded(a) === folded(b);
+function folded(path: string): string {
+  let unescaped = path;
+  try {
+    unescaped = path.split(/%2F/i).map(decodeURIComponent).join('%2F');
+  } catch {
+    // Malformed escapes: compared as they're written.
+  }
+  return Array.from(unescaped, (c) => {
+    if (c === '\u0131' || c === '\u017f') return c;
+    const upper = c.toUpperCase();
+    if (upper.length === c.length) return upper;
+    const lower = c.toLowerCase();
+    return lower.length === c.length ? lower : c;
+  }).join('');
+}
+
+/** Whether two paths reach the same page as the server matches them. */
+const samePath = (a: string, b: string): boolean => folded(a) === folded(b);
+
+const signInPageNamed = 'meta[name="levee-sign-in-again"]';
+
+/** A whole document's start, past any comments before it; a comment can't run on past its first close. */
+const wholeDocument = /^\s*(?:<!--(?:(?!-->)[\s\S])*-->\s*)*(?:<!doctype\s|<html[\s>])/i;
+
+/**
+ * A boosted navigation swaps the body and keeps the head: as it commits (its address pushed or replaced), the head names the
+ * app's sign-in page as the page it brings does, or names none, never as the page it left did. A response that isn't a whole
+ * document (a fragment) leaves it. Only what the runtime reads is copied: the response's element itself never enters the page.
+ */
+function followSignInPage(): void {
+  document.addEventListener('htmx:beforeHistoryUpdate', (event) => {
+    const detail = (event as CustomEvent<{ boosted?: boolean; xhr?: XMLHttpRequest }>).detail;
+    const response: unknown = detail.xhr?.response;
+    if (!detail.boosted || typeof response !== 'string' || !wholeDocument.test(response)) return;
+    const brought = new DOMParser().parseFromString(response, 'text/html').head.querySelector<HTMLMetaElement>(signInPageNamed);
+    document.head.querySelectorAll(signInPageNamed).forEach((named) => named.remove());
+    if (!brought) return;
+    const named = document.createElement('meta');
+    named.name = 'levee-sign-in-again';
+    named.content = brought.content;
+    const base = brought.dataset['base'];
+    if (base !== undefined) named.dataset['base'] = base;
+    document.head.append(named);
+  });
+}
+
+/**
+ * Whether this page is the sign-in page `to` already: its own path, or, on the app's own page or a step beneath it, which
+ * the server names in the head, that page's, the mount compared as the proxy forwarded it, by case, the route beneath it
+ * as the server matches it.
+ */
+function onSignInPage(to: string): boolean {
+  const named = document.querySelector<HTMLMetaElement>(signInPageNamed);
+  if (named?.content) {
+    const mount = new URL(named.dataset['base'] ?? '/', document.baseURI).pathname.replace(/\/$/, '');
+    const route = (path: string): string | null => (path.startsWith(`${mount}/`) ? path.slice(mount.length) : null);
+    const [sent, appsPage] = [route(to), route(new URL(named.content, document.baseURI).pathname)];
+    if (sent !== null && appsPage !== null && samePath(sent, appsPage)) return true;
+  }
+  return samePath(to, location.pathname);
 }
 
 /** The session ended: to the web's sign-in, which comes back to this page once signed in again. */
@@ -237,8 +281,8 @@ function signInAgain(source: EventSource, path: string): void {
   const to = new URL(path, document.baseURI);
   if (to.origin !== location.origin) return;
   source.close();
-  // On the sign-in page already (the app's own, at the address Levee sent it to): going there again would lose where it goes back to.
-  if (samePath(to.pathname, location.pathname)) return;
+  // Going there again would lose where it goes back to.
+  if (onSignInPage(to.pathname)) return;
   // A path that reads as another host's (`//host/…`) goes back nowhere: the sign-in falls back to the web's root.
   if (!location.pathname.startsWith('//')) to.searchParams.set('returnUrl', location.pathname + location.search);
   location.assign(to.href);

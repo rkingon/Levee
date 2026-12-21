@@ -841,13 +841,15 @@ Watch with `IChangeSignals.WatchAsync` in a subscription's handler. The analyzer
 constant, a concatenation or an interpolation; a name put together at run time by a call (`string.Join`, configuration)
 isn't seen, and is the trust model's to answer.
 
-Oxbow's channels (`oxbow_control`, `oxbow_insert`, `oxbow_leadership`, `oxbow_sequence`) are its workers': a control
-message cancels, pauses or resumes any tenant's jobs, and a listener hears every tenant's queue. Postgres holds no
-privilege on a channel, so SQL of the app's own that notifies or listens on one fails the build the same way; `IJobs`
-notifies Oxbow with the operation's transaction (Oxbow's own trust in a control message is [Oxbow's](decisions/oxbow-control-messages-held-to-the-queue.md)).
+Oxbow's channels (`oxbow_control`, `oxbow_insert`, `oxbow_leadership`, `oxbow_sequence`) are its workers': a
+notification can prompt them to read another tenant's jobs or queue, and a listener hears every tenant's queue.
+Postgres holds no privilege on a channel, so SQL of the app's own that notifies or listens on one fails the build the
+same way; `IJobs` notifies Oxbow with the operation's transaction. Since Oxbow 1.2.1 a cancel, pause or resume
+notification is a hint: a node cancels, pauses or resumes only what the job's or queue's row says
+([the decision](decisions/oxbow-control-messages-held-to-the-queue.md)).
 
 ```csharp
-// Wrong: every tenant's queue paused, by hand
+// Wrong: Oxbow's control channel, notified by hand
 await db.Database.ExecuteSqlAsync($"select pg_notify('public.oxbow_control', {pause})", ct);
 ```
 

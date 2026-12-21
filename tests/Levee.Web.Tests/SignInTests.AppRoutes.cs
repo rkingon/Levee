@@ -208,8 +208,8 @@ public sealed partial class SignInTests
         Assert.EndsWith("Fix: map it after UseAuthentication and UseAuthorization: app.MapLeveeSignIn();", unmapped.Message, StringComparison.Ordinal);
     }
 
+    // An unset LeveeWebPaths.SignIn is a web that signs in only on its own page: SignInTests.FirstPartyOnly.
     [Theory]
-    [InlineData(nameof(LeveeWebPaths.SignIn))]
     [InlineData(nameof(LeveeWebPaths.SignOut))]
     [InlineData(nameof(LeveeWebPaths.Continue))]
     [InlineData(nameof(LeveeWebPaths.Guest))]
@@ -224,6 +224,18 @@ public sealed partial class SignInTests
         Assert.StartsWith($"LeveeWebPaths.{path} is '', which isn't a literal path of the web's own: it's unset.", refused.Message, StringComparison.Ordinal);
         Assert.Contains($"Fix: name a path of the app's where the web composes, builder.Services.AddLeveeWeb(o => o.Paths.{path} = \"/<your-path>\").",
             refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Developments_sign_in_unset_is_refused_with_where_to_move_it_its_form_being_the_webs_sign_in()
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => DevelopmentAsync(o =>
+        {
+            AppSignIn.Use(o);
+            o.Paths.SignIn = null;
+        }, map: true));
+
+        Assert.StartsWith("LeveeWebPaths.SignIn is '', which isn't a literal path of the web's own: it's unset.", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]

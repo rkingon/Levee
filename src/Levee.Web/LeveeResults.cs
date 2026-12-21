@@ -114,11 +114,8 @@ public static partial class LeveeResults
             }
             // Signed out, to the web's sign-in and back to the page: a reload would show a page that doesn't ask for one the same
             // form again, empty. Signed in, the session's own sign-in (its refresh, its guard) takes over as the page reloads.
-            else if (error.Kind == ErrorKind.Unauthenticated && !http.User.SignedIn() && SignInMapped(http))
+            else if (error.Kind == ErrorKind.Unauthenticated && !http.User.SignedIn() && SignInTo(http) is { } to)
             {
-                var to = LeveeSignIn.SignInAgainOf(http.RequestServices) is { } again
-                    ? LeveeSignIn.SignInAgainAt(http.Request, again)
-                    : $"{http.Request.PathBase}{LeveeSignIn.SignInPathOf(http.RequestServices)}";
                 response.HxRedirect($"{to}?returnUrl={Uri.EscapeDataString(SessionGuard.Page(http.Request))}");
             }
             // Signed in, the reload is bounded: refused again as it loads, the platform refuses what the web forwards.
@@ -168,6 +165,18 @@ public static partial class LeveeResults
                 HttpOnly = true, Secure = http.Request.IsHttps, SameSite = SameSiteMode.Lax, IsEssential = true, MaxAge = ReloadedFor,
                 Path = http.Request.PathBase.HasValue ? http.Request.PathBase.Value : "/",
             });
+        }
+
+        /// <summary>
+        /// Where a browser that's no one signs in: the app's own page where it names one, else the web's sign-in where it's mapped;
+        /// null for a web that maps neither.
+        /// </summary>
+        private static string? SignInTo(HttpContext http)
+        {
+            var (again, signIn) = (LeveeSignIn.SignInAgainOf(http.RequestServices), LeveeSignIn.SignInPathOf(http.RequestServices));
+            return again is not null && (signIn is null || SignInMapped(http)) ? LeveeSignIn.SignInAgainAt(http.Request, again)
+                : SignInMapped(http) ? $"{http.Request.PathBase}{signIn}"
+                : null;
         }
 
         // Development's sign-in and Levee.Identity's both answer where the web signs in, taking returnUrl; a public web maps neither.

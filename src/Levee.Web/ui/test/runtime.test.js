@@ -120,6 +120,47 @@ const counted = (Base) =>
     }
   };
 
+/** XMLHttpRequest as htmx drives it, each request held until the test answers it. */
+class HeldXhr {
+  static sent = [];
+  upload = { addEventListener() {} };
+  #listeners = [];
+  status = 0;
+  response = '';
+  responseURL = '';
+  readyState = 0;
+  #headers = {};
+  open(method, url) {
+    this.method = method.toUpperCase();
+    this.url = url;
+  }
+  setRequestHeader() {}
+  overrideMimeType() {}
+  getAllResponseHeaders() {
+    return Object.entries(this.#headers).map(([name, value]) => `${name}: ${value}`).join('\r\n');
+  }
+  getResponseHeader(name) {
+    const key = Object.keys(this.#headers).find((h) => h.toLowerCase() === name.toLowerCase());
+    return key === undefined ? null : this.#headers[key];
+  }
+  send() {
+    HeldXhr.sent.push(this);
+  }
+  abort() {}
+  addEventListener(name, listener) {
+    this.#listeners.push([name, listener]);
+  }
+  answer(status, body, headers = {}) {
+    this.status = status;
+    this.response = body;
+    this.responseURL = new URL(this.url, document.baseURI).href;
+    this.#headers = headers;
+    this.readyState = 4;
+    this.onload?.();
+    for (const [name, listener] of this.#listeners) if (name === 'loadend') listener({ lengthComputable: false, loaded: 0, total: 0 });
+  }
+}
+
 describe('a move', () => {
   it('keeps the connection where the browser has moveBefore', () => {
     const restore = withMoveBefore();
@@ -355,47 +396,6 @@ describe('in development, a morph over what a script changed', () => {
 
 // Before any test configures htmx again: each configuration adds the runtime's listeners once more.
 describe('a region refreshed on purpose', () => {
-  /** XMLHttpRequest as htmx drives it, each request held until the test answers it. */
-  class HeldXhr {
-    static sent = [];
-    upload = { addEventListener() {} };
-    #listeners = [];
-    status = 0;
-    response = '';
-    responseURL = '';
-    readyState = 0;
-    #headers = {};
-    open(method, url) {
-      this.method = method.toUpperCase();
-      this.url = url;
-    }
-    setRequestHeader() {}
-    overrideMimeType() {}
-    getAllResponseHeaders() {
-      return Object.entries(this.#headers).map(([name, value]) => `${name}: ${value}`).join('\r\n');
-    }
-    getResponseHeader(name) {
-      const key = Object.keys(this.#headers).find((h) => h.toLowerCase() === name.toLowerCase());
-      return key === undefined ? null : this.#headers[key];
-    }
-    send() {
-      HeldXhr.sent.push(this);
-    }
-    abort() {}
-    addEventListener(name, listener) {
-      this.#listeners.push([name, listener]);
-    }
-    answer(status, body, headers = {}) {
-      this.status = status;
-      this.response = body;
-      this.responseURL = new URL(this.url, document.baseURI).href;
-      this.#headers = headers;
-      this.readyState = 4;
-      this.onload?.();
-      for (const [name, listener] of this.#listeners) if (name === 'loadend') listener({ lengthComputable: false, loaded: 0, total: 0 });
-    }
-  }
-
   const sent = () => HeldXhr.sent.map((x) => `${x.method} ${x.url}`);
   const last = (request) => HeldXhr.sent.findLast((x) => `${x.method} ${x.url}` === request);
   const region = (url, inside = '', trigger = 'levee:refresh consume') =>
@@ -791,6 +791,28 @@ describe("a live page's stream", () => {
       const unescaped = opened();
       unescaped.dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/sign@in/%E1%BE%88' }));
       assert.deepEqual([went.length, unescaped.closed], [2, true]);
+      // A step beneath the app's own sign-in page, whose head the server names the page in, is on it already.
+      const named = document.createElement('meta');
+      named.name = 'levee-sign-in-again';
+      named.content = '/app/log-in';
+      named.dataset.base = '/app/';
+      document.head.append(named);
+      history.replaceState(null, '', '/app/Log-In/verify?flow=f1');
+      const beneath = opened();
+      beneath.dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/LOG-IN' }));
+      assert.deepEqual([went.length, beneath.closed], [2, true]);
+      // Sent to the page under another mount by case, as the proxy forwards it: another app's page.
+      named.content = '/App/log-in';
+      named.dataset.base = '/App/';
+      history.replaceState(null, '', '/App/log-in/verify');
+      opened().dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/log-in' }));
+      assert.equal(went.at(-1), new URL('/app/log-in?returnUrl=%2FApp%2Flog-in%2Fverify', document.baseURI).href);
+      named.remove();
+      // Named by no page (a sibling, a page of Levee's beneath it, the provider's sign-in), a page beneath the path it's sent to goes there, as ever.
+      history.replaceState(null, '', '/app/log-in/orders');
+      opened().dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/log-in' }));
+      assert.equal(went.at(-1), new URL('/app/log-in?returnUrl=%2Fapp%2Flog-in%2Forders', document.baseURI).href);
+      went.splice(2);
 
       // A page whose path reads as another host's: signed in again with no way back to it.
       history.replaceState(null, '', `${location.origin}//elsewhere.test/orders?tab=2`);
@@ -806,6 +828,73 @@ describe("a live page's stream", () => {
       assert.equal(went.length, 5);
     } finally {
       globalThis.fetch = fetch;
+      location.assign = assign;
+    }
+  });
+
+  it("follows a boosted navigation's head as it commits: the page it brings is on the app's sign-in page as its own head says, never as the one it left", () => {
+    configureHtmx();
+    const live = (id) => {
+      const source = new EventTarget();
+      source.close = () => { source.closed = true; };
+      document.getElementById(id).dispatchEvent(new CustomEvent('htmx:sseOpen', { bubbles: true, detail: { source } }));
+      return source;
+    };
+    const page = (head, body) => `<!DOCTYPE html><html><head><title>t</title>${head}</head><body>${body}</body></html>`;
+    const named = '<meta name="levee-sign-in-again" content="/app/log-in" data-base="/app/" />';
+    const XMLHttpRequest = globalThis.XMLHttpRequest;
+    globalThis.XMLHttpRequest = HeldXhr;
+    HeldXhr.sent = [];
+    const assign = location.assign;
+    const went = [];
+    location.assign = (url) => { went.push(String(url)); };
+    try {
+      // From a step beneath the app's sign-in page to a page that isn't one: its live region signs in again.
+      document.head.insertAdjacentHTML('beforeend', named);
+      history.replaceState(null, '', '/app/log-in/verify');
+      render('<a id="away" href="/app/orders" hx-boost="true">orders</a>');
+      htmx.process(document.body);
+      document.getElementById('away').click();
+      HeldXhr.sent.at(-1).answer(200, page('', '<div id="orders"></div><a id="back" href="/app/log-in/verify" hx-boost="true">verify</a>'));
+      assert.equal(location.pathname, '/app/orders');
+      assert.equal(document.head.querySelectorAll('meta[name="levee-sign-in-again"]').length, 0);
+      live('orders').dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/log-in' }));
+      assert.deepEqual(went, [new URL('/app/log-in?returnUrl=%2Fapp%2Forders', document.baseURI).href]);
+
+      // And back into a step: on the sign-in page already, where it stays; only what the runtime reads is taken from its head.
+      htmx.process(document.body);
+      document.getElementById('back').click();
+      HeldXhr.sent.at(-1).answer(200, page(named.replace('<meta ', '<meta data-other="x" '), '<div id="verify"></div>'));
+      assert.equal(location.pathname, '/app/log-in/verify');
+      const taken = document.head.querySelector('meta[name="levee-sign-in-again"]');
+      assert.deepEqual(taken.getAttributeNames().sort(), ['content', 'data-base', 'name']);
+      const onStep = live('verify');
+      onStep.dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/log-in' }));
+      assert.deepEqual([went.length, onStep.closed], [1, true]);
+
+      // A navigation that never commits, and a boosted answer with no head of its own (a fragment into a region), leave it named.
+      render('<div id="step"></div><a id="cancelled" href="/app/orders" hx-boost="true">orders</a>');
+      htmx.process(document.body);
+      document.addEventListener('htmx:beforeSwap', (event) => event.preventDefault(), { once: true });
+      document.getElementById('cancelled').click();
+      HeldXhr.sent.at(-1).answer(200, page('', '<div id="orders"></div>'));
+      assert.equal(location.pathname, '/app/log-in/verify');
+      document.body.dispatchEvent(new CustomEvent('htmx:beforeHistoryUpdate', {
+        bubbles: true, detail: { boosted: true, xhr: { response: '<!-- The layout owns <head> --><p>Sent again.</p>' }, history: { type: 'push', path: '/app/log-in/verify?resend=1' } },
+      }));
+      assert.equal(document.head.querySelectorAll('meta[name="levee-sign-in-again"]').length, 1);
+      const stillOnStep = live('step');
+      stillOnStep.dispatchEvent(new MessageEvent('levee:sign-in', { data: '/app/log-in' }));
+      assert.deepEqual([went.length, stillOnStep.closed], [1, true]);
+
+      // A whole document is one still with comments before its doctype: boosted to, it names only what it brings.
+      document.body.dispatchEvent(new CustomEvent('htmx:beforeHistoryUpdate', {
+        bubbles: true, detail: { boosted: true, xhr: { response: `<!-- build 42 -->\n<!-- layout -->\n${page('', '<div id="orders"></div>')}` }, history: { type: 'push', path: '/app/orders' } },
+      }));
+      assert.equal(document.head.querySelectorAll('meta[name="levee-sign-in-again"]').length, 0);
+    } finally {
+      document.head.querySelectorAll('meta[name="levee-sign-in-again"]').forEach((meta) => meta.remove());
+      globalThis.XMLHttpRequest = XMLHttpRequest;
       location.assign = assign;
     }
   });

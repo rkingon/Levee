@@ -1,9 +1,9 @@
 @* begin-snippet: web-sign-in-again-form *@
-@* The page: a phone number, then, once a code is sent, the code; each step posts to the page itself, carrying where to go back to. *@
+@* The page: a phone number posted to the page, then, once a code is sent, the code posted to a step beneath it; each carries where to go back to. *@
 @using Microsoft.AspNetCore.Components.Forms
 <main class="mx-auto flex max-w-md flex-col gap-4 p-4">
     <h1 class="font-heading text-2xl font-semibold">Sign in again</h1>
-    <form method="post" action="@($"{Http.Request.PathBase}/log-in")" class="flex flex-col gap-2">
+    <form method="post" action="@($"{Http.Request.PathBase}/log-in{(Flow is null ? "" : "/verify")}")" class="flex flex-col gap-2">
         <AntiforgeryToken />
         <input type="hidden" name="returnUrl" value="@ReturnUrl" />
         @if (Flow is null)
@@ -21,7 +21,10 @@
         }
     </form>
     @* What only the provider's pages do (a passkey, an external login): a plain link to Levee's sign-in, never boosted. *@
-    <a href="@($"{Http.Request.PathBase}/sign-in{QueryString.Create("returnUrl", ReturnUrl ?? "")}")">Sign in another way</a>
+    @if (AnotherWay)
+    {
+        <a href="@($"{Http.Request.PathBase}/sign-in{QueryString.Create("returnUrl", ReturnUrl ?? "")}")">Sign in another way</a>
+    }
 </main>
 
 @code {
@@ -30,5 +33,7 @@
     [Parameter] public string? ReturnUrl { get; set; }
 
     [Parameter] public string? Flow { get; set; }
+
+    [Parameter] public bool AnotherWay { get; set; } = true;
 }
 @* end-snippet *@

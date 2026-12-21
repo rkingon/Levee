@@ -788,7 +788,8 @@ database up one way:
   development (the web client it registers for sign-in, [Clients](sign-in.md#clients)) is
   `src/<App>.Tool/appsettings.Development.json`. Each line it writes is shown, prefixed with its name, and a Tool that
   fails stops the run. `dotnet levee dev tool -- <args>` runs it the same way, with what follows `--`, for a verb of its
-  own (registering a client, a seed), against the database dev made, which it refuses until dev has set it up.
+  own (registering a client, a seed), against the database dev made, which it refuses until dev has set it up. Where
+  every Host names a server of its own, the Tool is yours to run against it ([Clients](sign-in.md#clients)).
   A Tool whose own sources call `LeveeSchema.Grants` is the one that grants:
   dev's grant steps aside, and once the Tool has run the database must be granted to the roles the Hosts name, Oxbow's
   grants (`LeveeJobsSchema.Grants`, after Levee's, which reset the role) included, or the run is refused.
