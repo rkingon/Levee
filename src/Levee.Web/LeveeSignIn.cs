@@ -1480,18 +1480,20 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
         // The mount by case, as the proxy forwarded it; the page beneath it as routing reads it.
         && PathString.FromUriComponent(page.AbsolutePath).StartsWithSegments(request.PathBase, StringComparison.Ordinal, out var route)
         && Beneath(route, LeveeWebPaths.Of(request.HttpContext.RequestServices)) is { } signIn
-        && (route == signIn || !LeveesPage(route, request.HttpContext.RequestServices));
+        && (route == signIn || !LeveesPage(route, request));
 
     /// <summary>
-    /// Whether a page another request came from is one Levee answers, as <see cref="AtSignInAgain"/> reads one: a page of Levee's
-    /// is at a literal path, read from the endpoints Levee maps (a group's prefix in it), a trailing slash too, or a callback. One
-    /// held to a host is left out, as the start check leaves it: the page's host isn't judged.
+    /// Whether a page another request came from, on the request's own origin, is one Levee answers, as <see cref="AtSignInAgain"/>
+    /// reads one: a page of Levee's is at a literal path, read from the endpoints Levee maps (a group's prefix in it), a trailing
+    /// slash too, on a host it's held to by name; or a callback.
     /// </summary>
-    private static bool LeveesPage(PathString route, IServiceProvider services) =>
-        route.Value is { } path && (services.GetService<EndpointDataSource>()?.Endpoints ?? []).OfType<RouteEndpoint>()
-            .Where(e => e.Metadata.GetMetadata<LeveeRoute>() is not null && e.Metadata.GetMetadata<IHostMetadata>()?.Hosts is not { Count: > 0 }).Select(e => RouteClashes.Literal(e.RoutePattern, null)).OfType<string>()
+    private static bool LeveesPage(PathString route, HttpRequest request) =>
+        route.Value is { } path && (request.HttpContext.RequestServices.GetService<EndpointDataSource>()?.Endpoints ?? []).OfType<RouteEndpoint>()
+            .Where(e => e.Metadata.GetMetadata<LeveeRoute>() is not null && (e.Metadata.GetMetadata<IHostMetadata>()?.Hosts is not { Count: > 0 } hosts
+                || HostString.MatchesAny(request.Host.Host, [.. hosts.Select(h => (Microsoft.Extensions.Primitives.StringSegment)new HostString(h).Host)])))
+            .Select(e => RouteClashes.Literal(e.RoutePattern, null)).OfType<string>()
             .Any(levees => string.Equals(path, levees, StringComparison.OrdinalIgnoreCase) || string.Equals(path, levees + "/", StringComparison.OrdinalIgnoreCase))
-        || Callback(route, services);
+        || Callback(route, request.HttpContext.RequestServices);
 
     /// <summary>The page an htmx request came from (<c>HX-Current-URL</c>), when it's this web's; its root otherwise.</summary>
     internal static string Page(HttpRequest request) =>

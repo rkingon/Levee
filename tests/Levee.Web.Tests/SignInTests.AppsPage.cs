@@ -406,7 +406,7 @@ public sealed partial class SignInTests
     }
 
     [Fact]
-    public async Task A_page_of_levees_held_to_another_host_beneath_the_apps_own_page_leaves_this_hosts_page_a_step()
+    public async Task A_page_of_levees_held_to_a_host_beneath_the_apps_own_page_is_levees_on_that_host_alone()
     {
         await using var web = await ComposedAsync(o =>
             {
@@ -426,8 +426,10 @@ public sealed partial class SignInTests
 
         using var client = web.GetTestClient();
         using var onPublic = await client.SendAsync(new HttpRequestMessage(HttpMethod.Get, "http://public.example/again/sign-out"), Ct);
+        using var onStaff = await client.SendAsync(new HttpRequestMessage(HttpMethod.Get, "http://staff.example/again/sign-out"), Ct);
 
         Assert.Equal("True True", await onPublic.Content.ReadAsStringAsync(Ct));
+        Assert.Equal("False False", await onStaff.Content.ReadAsStringAsync(Ct));
     }
 
     [Fact]
