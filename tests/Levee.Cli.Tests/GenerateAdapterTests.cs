@@ -166,8 +166,35 @@ public sealed class GenerateAdapterTests : IDisposable
 
         Assert.True(code == 0, error);
         var adapter = Read("src/App.Adapters/AcmeRates.cs");
-        Assert.Contains("[StandIn(typeof(AcmeRatesApi))]\ninternal sealed class AcmeRatesStandIn : IAcmeRatesApiStandIn", adapter, StringComparison.Ordinal);
-        Assert.Contains("public StandInAnswer<AcmeRatesFindResponse> Find(StandInRequest request) => Vendor.Recorded();", adapter, StringComparison.Ordinal);
+        Assert.Contains("""
+            [StandIn(typeof(AcmeRatesApi))]
+            internal sealed class AcmeRatesStandIn : IAcmeRatesApiStandIn
+            {
+                public StandInAnswer<AcmeRatesFindResponse> Find(StandInRequest request) => Vendor.Recorded();
+            }
+            """, adapter, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_once_actions_stand_in_answers_whether_it_landed_as_absent()
+    {
+        App(Prices + """
+
+            [Port(SelectedBy = "Providers:Charges")]
+            public interface ICharges { Task<Result<ShippingRate>> ChargeAsync(decimal amount, [SendId] string sendId, CancellationToken ct); }
+            """);
+
+        var (code, output, error) = await Run([.. For("ICharges", "AcmePay").Select(a => a == "reads" ? "once" : a), "--write"]);
+
+        Assert.True(code == 0, output + error);
+        Assert.Contains("""
+            internal sealed class AcmePayStandIn : IAcmePayApiStandIn
+            {
+                public StandInAnswer<AcmePayChargeResponse> Charge(StandInRequest request) => Vendor.Recorded();
+
+                public StandInAnswer ChargeLanded(StandInRequest request) => Vendor.NotFound();
+            }
+            """, Read("src/App.Adapters/AcmePay.cs"), StringComparison.Ordinal);
     }
 
     [Fact]
