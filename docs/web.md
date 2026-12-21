@@ -1816,9 +1816,11 @@ The page's GET renders its form, a step at a time, the link to Levee's sign-in b
   neither path named. Sign-out, the guest start and the same-site step stay mapped: a guest is still the provider's to make,
   with no page, and `[Authorize]`'s challenge is still ASP.NET's default, the provider's. A guest whose work a sign-in is
   still to move is moved by the page's first-party sign-in, which carries it as the provider's would; while its move is
-  under way its session can't be refreshed, so the page's steps run then too, and nothing else does. Signed in, the page
-  sends the person on through the guest start, which, for anyone signed in, goes straight back to the address held to the
-  web's own, as the provider's sign-in did ([the decision](decisions/a-web-signs-in-only-on-its-own-page.md)).
+  under way its session can't be refreshed, so the page's steps run then too, and nothing else does. A move the provider never
+  recorded, for a guest whose session ended, is answered as unavailable there, as it was through the provider's sign-in,
+  the guest's work kept for the next. Signed in, the page answers with `LeveeSignIn.SignInAsGuest(returnUrl)`, which leaves
+  anyone signed in who they are and sends them straight back to the address held to the web's own, as the provider's
+  sign-in did ([the decision](decisions/a-web-signs-in-only-on-its-own-page.md)).
 
 <!-- snippet: web-sign-in-first-party-only -->
 ```csharp
@@ -1841,10 +1843,11 @@ app.MapPost("/log-in", async ([FromForm] string? phone, [FromForm] string? code,
             var sent => Results.LocalRedirect($"~/log-in{back.Add("flow", sent.Value.Flow)}"),
         };
     }
-    // Signed in: the guest start sends anyone signed in straight back, the address held to the web's own.
+    // Signed in: a guest's start leaves anyone signed in who they are and sends them straight back, the address held
+    // to the web's own.
     return await http.SignInWithCodeAsync(code, flow, ct) is { IsSuccess: false } failed
         ? LeveeResults.Failure(failed.Error!)
-        : Results.LocalRedirect($"~/guest{back}");
+        : LeveeSignIn.SignInAsGuest(returnUrl);
 });
 ```
 <!-- end-snippet -->

@@ -59,10 +59,11 @@ internal static class SignInAgainPage
                     var sent => Results.LocalRedirect($"~/log-in{back.Add("flow", sent.Value.Flow)}"),
                 };
             }
-            // Signed in: the guest start sends anyone signed in straight back, the address held to the web's own.
+            // Signed in: a guest's start leaves anyone signed in who they are and sends them straight back, the address held
+            // to the web's own.
             return await http.SignInWithCodeAsync(code, flow, ct) is { IsSuccess: false } failed
                 ? LeveeResults.Failure(failed.Error!)
-                : Results.LocalRedirect($"~/guest{back}");
+                : LeveeSignIn.SignInAsGuest(returnUrl);
         });
         // end-snippet
         return app;

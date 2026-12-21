@@ -1452,15 +1452,18 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
     /// The app's own sign-in page (<see cref="LeveeWebPaths.SignInAgain"/>) or a path beneath it, by segment as routing reads it,
     /// any method: its steps are the app's to lay out. One Levee maps beneath it keeps its own answer.
     /// </summary>
-    private static bool AtSignInAgain(HttpRequest request, LeveeWebPaths paths)
+    internal static bool AtSignInAgain(HttpRequest request, LeveeWebPaths paths) => AppsStep(request.Path, paths, request.HttpContext.RequestServices);
+
+    /// <summary><paramref name="route"/>, beneath the web's mount, is the app's own sign-in page or a step beneath it, as <see cref="AtSignInAgain"/> reads one.</summary>
+    private static bool AppsStep(PathString route, LeveeWebPaths paths, IServiceProvider services)
     {
-        if (paths.SignInAgain is not { } again || !request.Path.StartsWithSegments(again, StringComparison.OrdinalIgnoreCase))
+        if (paths.SignInAgain is not { } again || !route.StartsWithSegments(again, StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
-        var recheck = request.HttpContext.RequestServices.GetService<Vite.ViteAssetsFirst>() is { Mapped: true } ? paths.LiveRecheck : null;
-        return request.Path == again
-            || !new[] { paths.SignIn, paths.SignOut, paths.Continue, paths.Guest, recheck }.Any(levees => Is(request.Path, levees, slashed: true));
+        var recheck = services.GetService<Vite.ViteAssetsFirst>() is { Mapped: true } ? paths.LiveRecheck : null;
+        return route == again
+            || !new[] { paths.SignIn, paths.SignOut, paths.Continue, paths.Guest, recheck }.Any(levees => Is(route, levees, slashed: true));
     }
 
     /// <summary>
@@ -1477,11 +1480,11 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
 
     /// <summary>Whether an htmx request came from the app's own sign-in page (<see cref="LeveeWebPaths.SignInAgain"/>) or a page beneath it.</summary>
     internal static bool OnSignInAgain(HttpRequest request) =>
-        LeveeSignIn.SignInAgainOf(request.HttpContext.RequestServices) is { } again
+        LeveeSignIn.SignInAgainOf(request.HttpContext.RequestServices) is not null
         && Uri.TryCreate(request.Headers["HX-Current-URL"].ToString(), UriKind.Absolute, out var page) && LeveeSignIn.SameOrigin(page, request)
         // The mount by case, as the proxy forwarded it; the page beneath it as routing reads it.
         && PathString.FromUriComponent(page.AbsolutePath).StartsWithSegments(request.PathBase, StringComparison.Ordinal, out var route)
-        && route.StartsWithSegments(again, StringComparison.OrdinalIgnoreCase);
+        && AppsStep(route, LeveeWebPaths.Of(request.HttpContext.RequestServices), request.HttpContext.RequestServices);
 
     /// <summary>The page an htmx request came from (<c>HX-Current-URL</c>), when it's this web's; its root otherwise.</summary>
     internal static string Page(HttpRequest request) =>

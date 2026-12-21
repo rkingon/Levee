@@ -233,19 +233,17 @@ function folded(path: string): string {
 const samePath = (a: string, b: string): boolean => folded(a) === folded(b);
 
 /**
- * Whether this page is the sign-in page `to` already. The app's own, which the server names in the page's head with its
- * mount, takes its steps beneath it too: the mount as the proxy forwarded it, by case; the route beneath it as the server
- * matches it. Any other, the provider's, is its path alone.
+ * Whether this page is the sign-in page `to` already: its own path, or, on the app's own page or a step beneath it, which
+ * the server names in the head, that page's, the mount compared as the proxy forwarded it, by case, the route beneath it
+ * as the server matches it.
  */
 function onSignInPage(to: string): boolean {
   const named = document.querySelector<HTMLMetaElement>('meta[name="levee-sign-in-again"]');
   if (named?.content) {
     const mount = new URL(named.dataset['base'] ?? '/', document.baseURI).pathname.replace(/\/$/, '');
     const route = (path: string): string | null => (path.startsWith(`${mount}/`) ? path.slice(mount.length) : null);
-    const [at, sent, appsPage] = [route(location.pathname), route(to), route(new URL(named.content, document.baseURI).pathname)];
-    if (sent !== null && appsPage !== null && samePath(sent, appsPage)) {
-      return at !== null && (samePath(at, appsPage) || folded(at).startsWith(`${folded(appsPage)}/`));
-    }
+    const [sent, appsPage] = [route(to), route(new URL(named.content, document.baseURI).pathname)];
+    if (sent !== null && appsPage !== null && samePath(sent, appsPage)) return true;
   }
   return samePath(to, location.pathname);
 }

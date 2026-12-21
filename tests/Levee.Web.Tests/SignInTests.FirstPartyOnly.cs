@@ -112,6 +112,35 @@ public sealed partial class SignInTests
     }
 
     [Fact]
+    public async Task An_ended_guests_transfer_the_provider_never_recorded_is_answered_as_unavailable_on_the_page_as_through_the_providers_sign_in()
+    {
+        _time.SetUtcNow(DateTimeOffset.UtcNow);
+        // With no guest credential to prove it by, the provider can't begin a move it has no record of for a guest still live.
+        _provider = FirstPartyOnlyProvider(Refused, merge: () => new HttpResponseMessage(HttpStatusCode.Conflict)
+        {
+            Content = new StringContent("""{"error":"guest_unproved"}""", System.Text.Encoding.UTF8, "application/json"),
+        });
+        await FirstPartyOnlyWebAsync();
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15), claims: GuestClaims);
+        await KeepTransferAsync(cookie);
+        using (await WhileTimePassesAsync(SendAsync("/anyone", cookie)))
+        {
+        }
+        var jar = new Jar();
+        jar.Put(cookie);
+
+        using var sent = await PostCancellableAsync($"{AppsPage}?step=send", jar.Header, Ct);
+        jar.Apply(sent);
+        using var unavailable = await PostCancellableAsync($"{AppsPage}/verify", jar.Header, Ct);
+
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.ServiceUnavailable), (sent.StatusCode, unavailable.StatusCode));
+        Assert.Equal(LeveeErrors.SignInUnavailable, await _handled.Task.WaitAsync(Ct));
+        Assert.DoesNotContain("guest_token=", _mergeAsked, StringComparison.Ordinal);
+        // Kept for the next sign-in to carry: never a person signed in over the guest's work.
+        Assert.Equal(PendingTransfer, (await ReferenceAsync(jar.Header))?.Transfer);
+    }
+
+    [Fact]
     public async Task A_guests_move_still_to_be_answered_while_its_refresh_waits_on_it_is_finished_on_the_apps_own_page()
     {
         _time.SetUtcNow(DateTimeOffset.UtcNow);

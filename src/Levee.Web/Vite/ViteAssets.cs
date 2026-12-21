@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.AspNetCore.Components.Rendering;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
@@ -52,8 +53,9 @@ public sealed class ViteAssets : IComponent
         ViewTransitions(head, Options.Value);
         // Its base, the web's own path, bounds the forms a rotated token is written into: never a sibling app's on the same origin.
         head.Append(CultureInfo.InvariantCulture, $"<meta name=\"levee-antiforgery\" content=\"{Encoded(Antiforgery.GetAntiforgeryToken()?.Value ?? "")}\" data-header=\"{LeveeAntiforgery.Header}\" data-base=\"{Encoded(Mounted("/"))}\" />");
-        // The app's own sign-in page: a live page on a step beneath it, told to sign in again, is there already.
-        if (LeveeSignIn.SignInAgainOf(Services) is { } again)
+        // On the app's own sign-in page or a step beneath it, named for a live region told to sign in again: it's there already.
+        if (LeveeSignIn.SignInAgainOf(Services) is { } again && Services.GetService<IHttpContextAccessor>()?.HttpContext?.Request is { } request
+            && SessionGuard.AtSignInAgain(request, Options.Value.Paths))
         {
             head.Append(CultureInfo.InvariantCulture, $"<meta name=\"levee-sign-in-again\" content=\"{Encoded(Mounted(again))}\" data-base=\"{Encoded(Mounted("/"))}\" />");
         }

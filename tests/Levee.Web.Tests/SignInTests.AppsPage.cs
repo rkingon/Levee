@@ -319,24 +319,46 @@ public sealed partial class SignInTests
     }
 
     [Theory]
-    [InlineData("/log-in", """<meta name="levee-sign-in-again" content="/app/log-in" data-base="/app/" />""")]
-    [InlineData(null, null)]
-    public async Task A_pages_head_names_the_apps_own_sign_in_page_under_its_mount_for_its_live_steps(string? page, string? named)
+    [InlineData("/again", "/app/again/verify", true)]
+    [InlineData("/again", "/app/AGAIN", true)]
+    [InlineData("/again", "/app/again-x", false)]
+    [InlineData("/again", "/app/orders", false)]
+    [InlineData(null, "/app/again/verify", false)]
+    public async Task A_page_on_the_apps_own_sign_in_page_or_a_step_beneath_it_names_the_page_in_its_head_for_its_live_regions(string? page, string path, bool named)
     {
         await WebAsync(environment: "Development", pathBase: "/app", services: s => s.AddHttpContextAccessor().PostConfigure<LeveeWebOptions>(o => o.Paths.SignInAgain = page),
-            map: web => web.MapGet("/head", () => new Microsoft.AspNetCore.Http.HttpResults.RazorComponentResult<ViteAssets>()));
+            map: web =>
+            {
+                foreach (var each in new[] { "/again", "/again/verify", "/again-x", "/orders" })
+                {
+                    web.MapGet(each, () => new Microsoft.AspNetCore.Http.HttpResults.RazorComponentResult<ViteAssets>());
+                }
+            });
 
-        using var head = await SendAsync("/app/head", cookie: null);
+        using var head = await SendAsync(path, cookie: null);
         var rendered = await head.Content.ReadAsStringAsync(Ct);
 
-        if (named is null)
+        Assert.Equal(HttpStatusCode.OK, head.StatusCode);
+        if (named)
         {
-            Assert.DoesNotContain("levee-sign-in-again", rendered, StringComparison.Ordinal);
+            Assert.Contains("""<meta name="levee-sign-in-again" content="/app/again" data-base="/app/" />""", rendered, StringComparison.Ordinal);
         }
         else
         {
-            Assert.Contains(named, rendered, StringComparison.Ordinal);
+            Assert.DoesNotContain("levee-sign-in-again", rendered, StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public async Task A_fragment_of_a_page_of_levees_beneath_the_apps_own_page_refused_as_no_one_goes_to_sign_in_as_any_other_does()
+    {
+        await WebAsync(recheck: TimeSpan.Zero, services: s => s.PostConfigure<LeveeWebOptions>(o => (o.Paths.SignInAgain, o.Paths.SignOut) = (AppsPage, AppsPage + "/sign-out")));
+
+        using var fromSignOut = await SendWithAsync("/unauthenticated", cookie: null, ("HX-Request", "true"), ("HX-Current-URL", "https://web.test/again/sign-out/"));
+        using var fromStep = await SendWithAsync("/unauthenticated", cookie: null, ("HX-Request", "true"), ("HX-Current-URL", "https://web.test/again/verify"));
+
+        Assert.Equal("/again?returnUrl=%2Fagain%2Fsign-out%2F", fromSignOut.Headers.GetValues("HX-Redirect").Single());
+        Assert.False(fromStep.Headers.Contains("HX-Redirect"));
     }
 
     [Fact]
