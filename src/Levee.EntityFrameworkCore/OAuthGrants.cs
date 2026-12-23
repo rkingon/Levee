@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
@@ -36,6 +37,97 @@ internal sealed class PostgresOAuthGrantLedger : IOAuthGrantLedger
         await using var beside = await BesideAsync(call, key, ct);
         return await beside.RunAsync("{0}.levee_oauth_consent_end($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
             () => [.. Key(beside.Scope, key), new() { Value = turn }, .. Tokens(tokens)], async read => await read.ReadAsync(ct) && read.GetBoolean(0), ct);
+    }
+
+    public async Task<bool> StageConsentAsync(OAuthGrantKey key, long turn, OAuthSealedTokens tokens, TimeSpan lifetime, OperationContext call, CancellationToken ct)
+    {
+        await using var beside = await BesideAsync(call, key, ct);
+        return await beside.RunAsync("{0}.levee_oauth_consent_stage($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+            () => [.. Key(beside.Scope, key), new() { Value = turn }, .. Tokens(tokens), new() { Value = lifetime }], async read => await read.ReadAsync(ct) && read.GetBoolean(0), ct);
+    }
+
+    public async Task<bool> ConfirmAsync(OAuthGrantKey key, long turn, OperationContext call, CancellationToken ct)
+    {
+        var db = (call.Unit as PostgresUnitOfWork)?.Context ?? throw new InvalidOperationException(OAuthGrantChecks.NoUnit.Format(call.Descriptor.Name, key.Provider));
+        var connection = (NpgsqlConnection)db.Database.GetDbConnection();
+        var tx = (NpgsqlTransaction?)db.Database.CurrentTransaction?.GetDbTransaction();
+        // The row before the grant, as every writer takes them, and held until the confirm commits: one given another holder
+        // since the consent began waits for it, or is seen here.
+        if (AttemptRows.Of(db, key.Row) is not { } row || !await row.StandsAsync(connection, tx, key.Row, key.Holder, ct, share: true))
+        {
+            return false;
+        }
+        try
+        {
+            return await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
+                $"select {db.LeveeSchemaName()}.levee_oauth_consent_confirm({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}) as \"Value\"",
+                call.Scope.Key ?? "", key.Provider, key.Row.Schema, key.Row.Table, key.Row.Key, key.Row.Grant, turn)).SingleAsync(ct);
+        }
+        catch (PostgresException e) when (Refusal(e, call.Descriptor.Name, call.Scope, key) is { } refused)
+        {
+            throw refused;
+        }
+    }
+
+    public async Task RejectAsync(OAuthGrantKey key, long turn, OperationContext call, CancellationToken ct)
+    {
+        await using var beside = await BesideAsync(call, key, ct);
+        await beside.RunAsync("{0}.levee_oauth_consent_reject($1, $2, $3, $4, $5, $6, $7)", () => [.. Key(beside.Scope, key), new() { Value = turn }],
+            async read => await read.ReadAsync(ct), ct);
+    }
+
+    public async Task<long> GenerationAsync(OAuthGrantKey key, OperationContext call, CancellationToken ct)
+    {
+        var db = (call.Unit as PostgresUnitOfWork)?.Context ?? throw new InvalidOperationException(OAuthGrantChecks.NoUnit.Format(call.Descriptor.Name, key.Provider));
+        try
+        {
+            return await db.Database.SqlQuery<long>(FormattableStringFactory.Create(
+                $"select {db.LeveeSchemaName()}.levee_oauth_grant_generation({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}) as \"Value\"",
+                call.Scope.Key ?? "", key.Provider, key.Row.Schema, key.Row.Table, key.Row.Key, key.Row.Grant)).SingleAsync(ct);
+        }
+        catch (PostgresException e) when (Refusal(e, call.Descriptor.Name, call.Scope, key) is { } refused)
+        {
+            throw refused;
+        }
+    }
+
+    public async Task<OAuthStaged?> StagedAsync(OAuthGrantKey key, long turn, OperationContext call, CancellationToken ct)
+    {
+        var row = AttemptRows.Of((call.Unit as PostgresUnitOfWork)?.Context, key.Row);
+        await using var beside = await BesideAsync(call, key, ct);
+        return await beside.TransactAsync<OAuthStaged?>(async (connection, tx) =>
+        {
+            OAuthStaged? staged;
+            await using (var command = new NpgsqlCommand($"select s.home, s.access_token, s.access_for from {beside.Schema}.levee_oauth_staged_read($1, $2, $3, $4, $5, $6, $7) s", connection, tx))
+            {
+                command.Parameters.AddRange(Key(beside.Scope, key));
+                command.Parameters.Add(new NpgsqlParameter { Value = turn });
+                await using var read = await command.ExecuteReaderAsync(ct);
+                staged = await read.ReadAsync(ct) ? new OAuthStaged(read.GetString(0), read.GetFieldValue<byte[]>(1), read.IsDBNull(2) ? null : read.GetFieldValue<TimeSpan>(2)) : null;
+            }
+            // Then the row, as the caller reaches it: still naming the grant, held as the consent was begun. Read, never locked:
+            // the finish that reads may have written the row in its own transaction.
+            return (staged is not null && row is not null && await row.StandsAsync(connection, tx, key.Row, key.Holder, ct) ? staged : null, true);
+        }, ct);
+    }
+
+    public async Task<bool> StagedHandAsync(OAuthGrantKey key, long turn, OperationContext call, CancellationToken ct)
+    {
+        var row = AttemptRows.Of((call.Unit as PostgresUnitOfWork)?.Context, key.Row);
+        await using var beside = await BesideAsync(call, key, ct);
+        return await beside.TransactAsync(async (connection, tx) =>
+        {
+            bool stands;
+            await using (var command = new NpgsqlCommand($"select {beside.Schema}.levee_oauth_staged_hand($1, $2, $3, $4, $5, $6, $7)", connection, tx))
+            {
+                command.Parameters.AddRange(Key(beside.Scope, key));
+                command.Parameters.Add(new NpgsqlParameter { Value = turn });
+                stands = (bool)(await command.ExecuteScalarAsync(ct))!;
+            }
+            // The grant held first, then the row read fresh in the same transaction: a holder change that committed while the
+            // grant was waited on is seen.
+            return (stands && row is not null && await row.StandsAsync(connection, tx, key.Row, key.Holder, ct), true);
+        }, ct);
     }
 
     public async Task<OAuthDecided> DecideAsync(OAuthGrantKey key, OAuthAsk ask, TimeSpan lease, TimeSpan skew, OperationContext call, CancellationToken ct)
@@ -94,10 +186,11 @@ internal sealed class PostgresOAuthGrantLedger : IOAuthGrantLedger
         try
         {
             return await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
-                $"select {db.LeveeSchemaName()}.levee_oauth_attempt_begin({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}, {{8}}, {{9}}, {{10}}, {{11}}, {{12}}, {{13}}) as \"Value\"",
+                $"select {db.LeveeSchemaName()}.levee_oauth_attempt_begin({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}, {{8}}, {{9}}, {{10}}, {{11}}, {{12}}, {{13}}, {{14}}, {{15}}, {{16}}) as \"Value\"",
                 call.Scope.Key ?? "", key.Provider, key.Row.Schema, key.Row.Table, key.Row.Key, key.Row.Grant,
-                new NpgsqlParameter { Value = (object?)key.Holder ?? DBNull.Value, NpgsqlDbType = NpgsqlDbType.Text }, attempt.Id, attempt.StateDigest, attempt.Subject,
-                attempt.ClientId, attempt.RedirectUri, attempt.Verifier, attempt.Until)).SingleAsync(ct);
+                new NpgsqlParameter { Value = (object?)key.Holder ?? DBNull.Value, NpgsqlDbType = NpgsqlDbType.Text }, attempt.Id, attempt.StateDigest, attempt.Caller.Subject,
+                attempt.ClientId, attempt.RedirectUri, attempt.Verifier, attempt.Until, attempt.Caller.Consenting,
+                Nullable(attempt.Caller.Session, NpgsqlDbType.Text), Nullable(attempt.Caller.Access, NpgsqlDbType.Text))).SingleAsync(ct);
         }
         catch (PostgresException e) when (Refusal(e, call.Descriptor.Name, call.Scope, key) is { } refused)
         {
@@ -105,19 +198,19 @@ internal sealed class PostgresOAuthGrantLedger : IOAuthGrantLedger
         }
     }
 
-    public async Task<OAuthAttemptFound?> ReadAttemptAsync(string provider, byte[] stateDigest, string subject, OperationContext call, CancellationToken ct)
+    public async Task<OAuthAttemptFound?> ReadAttemptAsync(string provider, byte[] stateDigest, OAuthAttemptCaller caller, OperationContext call, CancellationToken ct)
     {
         await using var beside = await BesideAsync(call, provider, ct);
-        return await beside.RunAsync("* from {0}.levee_oauth_attempt_read($1, $2, $3, $4)",
-            () => [new() { Value = beside.Scope.Key ?? "" }, new() { Value = provider }, new() { Value = stateDigest }, new() { Value = subject }],
+        return await beside.RunAsync("* from {0}.levee_oauth_attempt_read($1, $2, $3, $4, $5, $6, $7)",
+            () => [new() { Value = beside.Scope.Key ?? "" }, new() { Value = provider }, new() { Value = stateDigest }, .. Caller(caller)],
             async read => !await read.ReadAsync(ct) ? null
                 : new OAuthAttemptFound(new OAuthConnectionRow(read.GetString(0), read.GetString(1), read.GetString(2), read.GetGuid(3), read.GetGuid(4)),
                     read.IsDBNull(5) ? null : read.GetString(5), read.GetGuid(6), read.GetString(7), read.GetString(8), read.GetFieldValue<byte[]>(9),
                     read.GetFieldValue<DateTimeOffset>(10)), ct);
     }
 
-    public async Task<OAuthAttemptFinished> FinishAttemptAsync(OAuthGrantKey key, OAuthAttemptFound attempt, string subject, byte[] codeDigest, OperationContext call,
-        CancellationToken ct)
+    public async Task<OAuthAttemptFinished> FinishAttemptAsync(OAuthGrantKey key, OAuthAttemptFound attempt, OAuthAttemptCaller caller, byte[] codeDigest, bool staged,
+        OperationContext call, CancellationToken ct)
     {
         var row = AttemptRows.Of((call.Unit as PostgresUnitOfWork)?.Context, key.Row);
         await using var beside = await BesideAsync(call, key, ct);
@@ -134,10 +227,12 @@ internal sealed class PostgresOAuthGrantLedger : IOAuthGrantLedger
         {
             OAuthAttemptFinished finished;
             await using (var command = new NpgsqlCommand(
-                $"select t.turn, t.home, t.taken, t.busy from {beside.Schema}.levee_oauth_attempt_finish($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) t", connection, tx))
+                $"select t.turn, t.home, t.taken, t.busy from {beside.Schema}.levee_oauth_attempt_finish($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) t", connection, tx))
             {
                 command.Parameters.AddRange(Key(beside.Scope, key));
-                command.Parameters.AddRange(new NpgsqlParameter[] { new() { Value = attempt.Id }, new() { Value = attempt.Until }, new() { Value = subject }, new() { Value = codeDigest } });
+                command.Parameters.AddRange(new NpgsqlParameter[] { new() { Value = attempt.Id }, new() { Value = attempt.Until }, new() { Value = caller.Subject }, new() { Value = codeDigest } });
+                command.Parameters.AddRange(Caller(caller)[1..]);
+                command.Parameters.Add(new NpgsqlParameter { Value = staged });
                 await using var read = await command.ExecuteReaderAsync(ct);
                 finished = !await read.ReadAsync(ct) ? new OAuthAttemptFinished.Gone()
                     : read.GetBoolean(3) ? new OAuthAttemptFinished.Busy()
@@ -217,6 +312,12 @@ internal sealed class PostgresOAuthGrantLedger : IOAuthGrantLedger
     ];
 
     private static NpgsqlParameter Nullable(object? value, NpgsqlDbType type) => new() { Value = value ?? DBNull.Value, NpgsqlDbType = type };
+
+    /// <summary>Who began an attempt, as its writers take it: the subject, then consenting, the sign-in and the access word.</summary>
+    private static NpgsqlParameter[] Caller(OAuthAttemptCaller caller) =>
+    [
+        new() { Value = caller.Subject }, new() { Value = caller.Consenting }, Nullable(caller.Session, NpgsqlDbType.Text), Nullable(caller.Access, NpgsqlDbType.Text),
+    ];
 
     /// <summary>The store's refusal of where the grant was asked from, as the run-time check that names its fix.</summary>
     private static InvalidOperationException? Refusal(PostgresException e, string operation, WorkScope scope, OAuthGrantKey key) => e.SqlState switch

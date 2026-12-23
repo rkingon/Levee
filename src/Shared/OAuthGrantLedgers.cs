@@ -19,18 +19,24 @@ internal sealed class OAuthGrantsInMemory(TimeProvider time) : IOAuthGrantLedger
 
     public bool Durable => false;
 
-    public Task<OAuthConsentBegun> BeginConsentAsync(OAuthGrantKey key, byte[] codeDigest, OperationContext call, CancellationToken ct)
+    public Task<OAuthConsentBegun> BeginConsentAsync(OAuthGrantKey key, byte[] codeDigest, OperationContext call, CancellationToken ct) =>
+        Task.FromResult(Turn(key, codeDigest, staged: false, call));
+
+    private OAuthConsentBegun Turn(OAuthGrantKey key, byte[] codeDigest, bool staged, OperationContext call)
     {
         lock (_lock)
         {
             if (!_codes.Add((key.Provider, Convert.ToHexString(codeDigest))))
             {
-                return Task.FromResult<OAuthConsentBegun>(new OAuthConsentBegun.Delivered());
+                return new OAuthConsentBegun.Delivered();
             }
             var row = Kept(key, call);
             row.Consent++;
             row.Pending = row.Consent;
-            return Task.FromResult<OAuthConsentBegun>(new OAuthConsentBegun.Taken(new OAuthConsentTurn(row.Consent, Home(call))));
+            row.PendingStaged = staged;
+            // A newer turn supersedes a consent still waiting for the app's decision.
+            Unstage(row);
+            return new OAuthConsentBegun.Taken(new OAuthConsentTurn(row.Consent, Home(call)));
         }
     }
 
@@ -47,6 +53,10 @@ internal sealed class OAuthGrantsInMemory(TimeProvider time) : IOAuthGrantLedger
             {
                 return Task.FromResult(row.Generation == turn);
             }
+            if (row.PendingStaged)
+            {
+                return Task.FromResult(false);
+            }
             row.Generation = turn;
             row.Pending = null;
             row.Issuance++;
@@ -56,6 +66,92 @@ internal sealed class OAuthGrantsInMemory(TimeProvider time) : IOAuthGrantLedger
             return Task.FromResult(true);
         }
     }
+
+    public Task<bool> StageConsentAsync(OAuthGrantKey key, long turn, OAuthSealedTokens tokens, TimeSpan lifetime, OperationContext call, CancellationToken ct)
+    {
+        var arrived = time.GetUtcNow();
+        lock (_lock)
+        {
+            if (Find(key, call) is not { } row)
+            {
+                return Task.FromResult(false);
+            }
+            if (row.Pending != turn)
+            {
+                return Task.FromResult(row.Staged == turn);
+            }
+            if (!row.PendingStaged)
+            {
+                return Task.FromResult(false);
+            }
+            (row.Pending, row.PendingStaged) = (null, false);
+            row.Staged = turn;
+            (row.StagedAccess, row.StagedAccessUntil, row.StagedRefresh, row.StagedUntil) = (Copy(tokens.Access), Until(tokens, arrived), Copy(tokens.Refresh), arrived + lifetime);
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task<bool> ConfirmAsync(OAuthGrantKey key, long turn, OperationContext call, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            var now = time.GetUtcNow();
+            if (Find(key, call) is not { } row || row.Staged != turn || row.StagedUntil <= now)
+            {
+                return Task.FromResult(false);
+            }
+            row.Generation = turn;
+            row.Issuance++;
+            row.State = "connected";
+            (row.Access, row.AccessUntil, row.Refresh) = (row.StagedAccess, row.StagedAccessUntil, row.StagedRefresh);
+            (row.Claim, row.ClaimedUntil, row.EndedClaim) = (null, null, null);
+            Unstage(row);
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task RejectAsync(OAuthGrantKey key, long turn, OperationContext call, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            if (Find(key, call) is { } row && row.Staged == turn)
+            {
+                Unstage(row);
+            }
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task<long> GenerationAsync(OAuthGrantKey key, OperationContext call, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            return Task.FromResult(Find(key, call)?.Generation ?? 0);
+        }
+    }
+
+    public Task<OAuthStaged?> StagedAsync(OAuthGrantKey key, long turn, OperationContext call, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            var now = time.GetUtcNow();
+            return Task.FromResult(Find(key, call) is { } row && row.Staged == turn && row.StagedUntil > now && row.StagedAccess is { } access
+                && (row.StagedAccessUntil is not { } until || until > now)
+                ? new OAuthStaged(Home(call), Copy(access)!, row.StagedAccessUntil - now)
+                : null);
+        }
+    }
+
+    public Task<bool> StagedHandAsync(OAuthGrantKey key, long turn, OperationContext call, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            return Task.FromResult(Find(key, call) is { } row && row.Staged == turn && row.StagedUntil > time.GetUtcNow());
+        }
+    }
+
+    private static void Unstage(Row row) =>
+        (row.Staged, row.StagedAccess, row.StagedAccessUntil, row.StagedRefresh, row.StagedUntil) = (null, null, null, null, null);
 
     public Task<OAuthDecided> DecideAsync(OAuthGrantKey key, OAuthAsk ask, TimeSpan lease, TimeSpan skew, OperationContext call, CancellationToken ct)
     {
@@ -114,9 +210,10 @@ internal sealed class OAuthGrantsInMemory(TimeProvider time) : IOAuthGrantLedger
             var row = Kept(key, call);
             row.Consent++;
             row.Generation = row.Consent;
-            row.Pending = null;
+            (row.Pending, row.PendingStaged) = (null, false);
             row.State = "none";
             (row.Access, row.AccessUntil, row.Refresh, row.Claim, row.ClaimedUntil, row.EndedClaim) = (null, null, null, null, null, null);
+            Unstage(row);
         }
         return Task.CompletedTask;
     }
@@ -132,35 +229,39 @@ internal sealed class OAuthGrantsInMemory(TimeProvider time) : IOAuthGrantLedger
         }
     }
 
-    public Task<OAuthAttemptFound?> ReadAttemptAsync(string provider, byte[] stateDigest, string subject, OperationContext call, CancellationToken ct)
+    public Task<OAuthAttemptFound?> ReadAttemptAsync(string provider, byte[] stateDigest, OAuthAttemptCaller caller, OperationContext call, CancellationToken ct)
     {
         lock (_lock)
         {
-            var waiting = Waiting(provider, stateDigest, subject, call);
+            var waiting = Waiting(provider, stateDigest, caller, call);
             return Task.FromResult(waiting is null ? null
                 : new OAuthAttemptFound(waiting.Key.Row, waiting.Key.Holder, waiting.Attempt.Id, waiting.Attempt.ClientId, waiting.Attempt.RedirectUri,
                     Copy(waiting.Attempt.Verifier)!, waiting.Attempt.Until));
         }
     }
 
-    public async Task<OAuthAttemptFinished> FinishAttemptAsync(OAuthGrantKey key, OAuthAttemptFound attempt, string subject, byte[] codeDigest, OperationContext call,
-        CancellationToken ct)
+    public async Task<OAuthAttemptFinished> FinishAttemptAsync(OAuthGrantKey key, OAuthAttemptFound attempt, OAuthAttemptCaller caller, byte[] codeDigest, bool staged,
+        OperationContext call, CancellationToken ct)
     {
+        if (caller.Consenting && !staged)
+        {
+            throw new ArgumentException("A consent for a holder is finished pending the app's decision.", nameof(staged));
+        }
         lock (_lock)
         {
             if (!_attempts.TryGetValue((key.Provider, key.Connection), out var waiting) || waiting.Attempt.Id != attempt.Id || waiting.Attempt.Until != attempt.Until
-                || Waiting(key.Provider, waiting.Attempt.StateDigest, subject, call) != waiting || (Find(key, call)?.Consent ?? 0) != waiting.Consent)
+                || Waiting(key.Provider, waiting.Attempt.StateDigest, caller, call) != waiting || (Find(key, call)?.Consent ?? 0) != waiting.Consent)
             {
                 return new OAuthAttemptFinished.Gone();
             }
             _attempts.Remove((key.Provider, key.Connection));
         }
-        return new OAuthAttemptFinished.Taken(await BeginConsentAsync(key, codeDigest, call, ct));
+        return new OAuthAttemptFinished.Taken(Turn(key, codeDigest, staged, call));
     }
 
-    /// <summary>The attempt <paramref name="stateDigest"/> names, as <paramref name="subject"/> may finish it in the call's scope and holder, and not ended.</summary>
-    private Begun? Waiting(string provider, byte[] stateDigest, string subject, OperationContext call) =>
-        _attempts.Values.FirstOrDefault(w => w.Key.Provider == provider && w.Attempt.StateDigest.AsSpan().SequenceEqual(stateDigest) && w.Attempt.Subject == subject
+    /// <summary>The attempt <paramref name="stateDigest"/> names, as <paramref name="caller"/> may finish it in the call's scope and holder, and not ended.</summary>
+    private Begun? Waiting(string provider, byte[] stateDigest, OAuthAttemptCaller caller, OperationContext call) =>
+        _attempts.Values.FirstOrDefault(w => w.Key.Provider == provider && w.Attempt.StateDigest.AsSpan().SequenceEqual(stateDigest) && w.Attempt.Caller == caller
             && w.Scope == Home(call) && w.Holder == (call.Scope.Holder ?? "") && w.Attempt.Until > time.GetUtcNow());
 
     private sealed record Begun(OAuthGrantKey Key, OAuthAttempt Attempt, string Scope, string Holder, long Consent);
@@ -297,6 +398,20 @@ internal sealed class OAuthGrantsInMemory(TimeProvider time) : IOAuthGrantLedger
         public DateTimeOffset? ClaimedUntil { get; set; }
 
         public Guid? EndedClaim { get; set; }
+
+        /// <summary>Whether the pending turn was taken to wait for the app's decision.</summary>
+        public bool PendingStaged { get; set; }
+
+        /// <summary>The turn whose consent waits for the app's decision, its tokens beside the ones sent.</summary>
+        public long? Staged { get; set; }
+
+        public byte[]? StagedAccess { get; set; }
+
+        public DateTimeOffset? StagedAccessUntil { get; set; }
+
+        public byte[]? StagedRefresh { get; set; }
+
+        public DateTimeOffset? StagedUntil { get; set; }
     }
 }
 
@@ -449,6 +564,26 @@ internal sealed class RecordingLedger(IOAuthGrantLedger ledger) : IOAuthGrantLed
         return Faulted(() => ledger.EndConsentAsync(key, turn, tokens, call, ct));
     }
 
+    public Task<bool> StageConsentAsync(OAuthGrantKey key, long turn, OAuthSealedTokens tokens, TimeSpan lifetime, OperationContext call, CancellationToken ct)
+    {
+        Record(tokens);
+        return Faulted(() => ledger.StageConsentAsync(key, turn, tokens, lifetime, call, ct));
+    }
+
+    public Task<bool> ConfirmAsync(OAuthGrantKey key, long turn, OperationContext call, CancellationToken ct) => ledger.ConfirmAsync(key, turn, call, ct);
+
+    public Task RejectAsync(OAuthGrantKey key, long turn, OperationContext call, CancellationToken ct) => ledger.RejectAsync(key, turn, call, ct);
+
+    public Task<long> GenerationAsync(OAuthGrantKey key, OperationContext call, CancellationToken ct) => ledger.GenerationAsync(key, call, ct);
+
+    public Task<OAuthStaged?> StagedAsync(OAuthGrantKey key, long turn, OperationContext call, CancellationToken ct) => ledger.StagedAsync(key, turn, call, ct);
+
+    public Task<bool> StagedHandAsync(OAuthGrantKey key, long turn, OperationContext call, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _hands);
+        return ledger.StagedHandAsync(key, turn, call, ct);
+    }
+
     public async Task<OAuthDecided> DecideAsync(OAuthGrantKey key, OAuthAsk ask, TimeSpan lease, TimeSpan skew, OperationContext call, CancellationToken ct)
     {
         var decided = await ledger.DecideAsync(key, ask, lease, skew, call, ct);
@@ -475,11 +610,11 @@ internal sealed class RecordingLedger(IOAuthGrantLedger ledger) : IOAuthGrantLed
     public Task<bool> BeginAttemptAsync(OAuthGrantKey key, OAuthAttempt attempt, OperationContext call, CancellationToken ct) =>
         ledger.BeginAttemptAsync(key, attempt, call, ct);
 
-    public Task<OAuthAttemptFound?> ReadAttemptAsync(string provider, byte[] stateDigest, string subject, OperationContext call, CancellationToken ct) =>
-        ledger.ReadAttemptAsync(provider, stateDigest, subject, call, ct);
+    public Task<OAuthAttemptFound?> ReadAttemptAsync(string provider, byte[] stateDigest, OAuthAttemptCaller caller, OperationContext call, CancellationToken ct) =>
+        ledger.ReadAttemptAsync(provider, stateDigest, caller, call, ct);
 
-    public Task<OAuthAttemptFinished> FinishAttemptAsync(OAuthGrantKey key, OAuthAttemptFound attempt, string subject, byte[] codeDigest, OperationContext call,
-        CancellationToken ct) => ledger.FinishAttemptAsync(key, attempt, subject, codeDigest, call, ct);
+    public Task<OAuthAttemptFinished> FinishAttemptAsync(OAuthGrantKey key, OAuthAttemptFound attempt, OAuthAttemptCaller caller, byte[] codeDigest, bool staged,
+        OperationContext call, CancellationToken ct) => ledger.FinishAttemptAsync(key, attempt, caller, codeDigest, staged, call, ct);
 
     /// <summary>A decision's name as <c>levee_oauth_verdict</c> has it.</summary>
     public static string Label(OAuthDecided decided) => decided.Match(_ => "send", _ => "claimed", _ => "wait", _ => "released", _ => "superseded", _ => "required");

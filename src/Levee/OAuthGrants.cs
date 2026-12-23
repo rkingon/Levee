@@ -100,7 +100,22 @@ internal abstract record OAuthAttemptFinished
 /// A consent begun, as the ledger keeps it: its own id, its state's digest, who began it, the client and redirect URI its
 /// authorization request named, when it ends, and its PKCE verifier sealed under all of them.
 /// </summary>
-internal sealed record OAuthAttempt(Guid Id, byte[] StateDigest, string Subject, string ClientId, string RedirectUri, DateTimeOffset Until, byte[] Verifier);
+internal sealed record OAuthAttempt(Guid Id, byte[] StateDigest, OAuthAttemptCaller Caller, string ClientId, string RedirectUri, DateTimeOffset Until, byte[] Verifier);
+
+/// <summary>
+/// Who begins an attempt, and so who alone finishes it: the subject; and for a person consenting for a holder they don't hold,
+/// that it's so, the sign-in, and the access word of the operation that began it. An ordinary attempt is the subject's alone,
+/// whichever sign-in, as before.
+/// </summary>
+internal sealed record OAuthAttemptCaller(string Subject, bool Consenting, string? Session, string? Access)
+{
+    public static OAuthAttemptCaller Of(OperationContext call) => call.Scope.Consenting
+        ? new(call.Principal.Subject, true,
+            call.Principal is ISessionPrincipal { SessionId: { } session } && !string.IsNullOrWhiteSpace(session) ? session
+                : throw new InvalidOperationException($"{call.Descriptor.Name} consents for a holder, and its caller names no sign-in: the dispatcher refuses it before it runs."),
+            call.Descriptor.Access)
+        : new(call.Principal.Subject, false, null, null);
+}
 
 /// <summary>The attempt a callback's state names, as its caller may finish it: its row, that row's holder, and what it was begun with.</summary>
 internal sealed record OAuthAttemptFound(OAuthConnectionRow Row, string? RowHolder, Guid Id, string ClientId, string RedirectUri, byte[] Verifier, DateTimeOffset Until);
@@ -181,6 +196,9 @@ internal abstract record OAuthDecided
         };
 }
 
+/// <summary>A pending generation's access token, sealed under <paramref name="Home"/>, and what's left of its life.</summary>
+internal sealed record OAuthStaged(string Home, byte[] Access, TimeSpan? AccessFor);
+
 /// <summary>Whether a token's consent still stands as it's handed to the wire.</summary>
 internal enum OAuthHanded
 {
@@ -229,6 +247,35 @@ internal interface IOAuthGrantLedger
     Task<bool> EndConsentAsync(OAuthGrantKey key, long turn, OAuthSealedTokens tokens, OperationContext call, CancellationToken ct);
 
     /// <summary>
+    /// The consent's tokens kept as turn <paramref name="turn"/>'s pending generation, beside the consent that stands, which goes
+    /// on being sent; forgotten <paramref name="lifetime"/> after, by the store's clock. True when kept now, or already (an
+    /// answer lost); false when a newer consent or a disconnect came since.
+    /// </summary>
+    Task<bool> StageConsentAsync(OAuthGrantKey key, long turn, OAuthSealedTokens tokens, TimeSpan lifetime, OperationContext call, CancellationToken ct);
+
+    /// <summary>
+    /// Turn <paramref name="turn"/>'s pending generation made the one that stands, in the operation's own transaction: committed,
+    /// or rolled back, with its write. False where it's no longer pending (superseded, rejected, disconnected, ended) or the
+    /// row no longer names its grant held by <paramref name="key"/>'s holder.
+    /// </summary>
+    Task<bool> ConfirmAsync(OAuthGrantKey key, long turn, OperationContext call, CancellationToken ct);
+
+    /// <summary>Turn <paramref name="turn"/>'s pending generation forgotten, beside the operation: committed whatever it answers.</summary>
+    Task RejectAsync(OAuthGrantKey key, long turn, OperationContext call, CancellationToken ct);
+
+    /// <summary>The generation that stands, in the operation's own transaction: 0 for a grant never consented to. Nothing opened.</summary>
+    Task<long> GenerationAsync(OAuthGrantKey key, OperationContext call, CancellationToken ct);
+
+    /// <summary>
+    /// Turn <paramref name="turn"/>'s pending access token, while it's pending, live, and its row names its grant held as kept;
+    /// null otherwise. Nothing written.
+    /// </summary>
+    Task<OAuthStaged?> StagedAsync(OAuthGrantKey key, long turn, OperationContext call, CancellationToken ct);
+
+    /// <summary>Whether turn <paramref name="turn"/> is still pending as its read is handed to the wire; nothing written.</summary>
+    Task<bool> StagedHandAsync(OAuthGrantKey key, long turn, OperationContext call, CancellationToken ct);
+
+    /// <summary>
     /// Whether the grant's token may be sent now: <see cref="OAuthDecided.Send"/>, <see cref="OAuthDecided.Claimed"/> (for
     /// <paramref name="lease"/> by the store's clock), <see cref="OAuthDecided.Wait"/>, <see cref="OAuthDecided.Superseded"/> or
     /// <see cref="OAuthDecided.Required"/>. A token is sent only while it lives past <paramref name="skew"/>.
@@ -247,14 +294,15 @@ internal interface IOAuthGrantLedger
     /// </summary>
     Task<bool> BeginAttemptAsync(OAuthGrantKey key, OAuthAttempt attempt, OperationContext call, CancellationToken ct);
 
-    /// <summary>The attempt <paramref name="stateDigest"/> names, begun in the call's scope by <paramref name="subject"/> holding the call's holder, and not ended; null where there's none. Nothing consumed.</summary>
-    Task<OAuthAttemptFound?> ReadAttemptAsync(string provider, byte[] stateDigest, string subject, OperationContext call, CancellationToken ct);
+    /// <summary>The attempt <paramref name="stateDigest"/> names, begun in the call's scope by <paramref name="caller"/> holding the call's holder, and not ended; null where there's none. Nothing consumed.</summary>
+    Task<OAuthAttemptFound?> ReadAttemptAsync(string provider, byte[] stateDigest, OAuthAttemptCaller caller, OperationContext call, CancellationToken ct);
 
     /// <summary>
     /// Attempt <paramref name="attempt"/> taken, still waiting and the caller's, and its code recorded with a consent's turn, in
-    /// one commit beside the operation's; or why it wasn't taken.
+    /// one commit beside the operation's, the turn taken to be staged where <paramref name="staged"/>; or why it wasn't taken.
     /// </summary>
-    Task<OAuthAttemptFinished> FinishAttemptAsync(OAuthGrantKey key, OAuthAttemptFound attempt, string subject, byte[] codeDigest, OperationContext call, CancellationToken ct);
+    Task<OAuthAttemptFinished> FinishAttemptAsync(OAuthGrantKey key, OAuthAttemptFound attempt, OAuthAttemptCaller caller, byte[] codeDigest, bool staged, OperationContext call,
+        CancellationToken ct);
 }
 
 /// <summary>Seals and opens a grant's tokens under purposes: the app's Data Protection key ring, in the package that references it.</summary>
@@ -353,6 +401,10 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
     // grant as it was, and a beside write would wait on the unit that's waiting on it.
     private static readonly ConditionalWeakTable<object, HashSet<(string Scope, OAuthGrantKey Key)>> Disconnected = [];
 
+    // Confirmed (or asked to be) in a unit not yet ended: its row is held by that unit's own transaction, however the confirm
+    // answered, so a beside step of the same unit would wait on the unit that's waiting on it.
+    private static readonly ConditionalWeakTable<object, HashSet<(string Scope, OAuthGrantKey Key)>> Confirmed = [];
+
     /// <summary>The code recorded as spent before it's handed over: the consent's turn, or none and why.</summary>
     public Task<OAuthConsentBegun> BeginConsentAsync(OAuthGrantKey key, string code, OperationContext call, CancellationToken ct)
     {
@@ -372,12 +424,12 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
         OperationContext call, CancellationToken ct)
     {
         var scope = Scope(key, call);
-        var subject = call.Principal.Subject;
+        var caller = OAuthAttemptCaller.Of(call);
         var plain = Encoding.UTF8.GetBytes(verifier);
         try
         {
-            var sealedVerifier = seal.Seal(AttemptPurposes(key, scope, subject, call.Scope.Holder, clientId, redirectUri, id, stateDigest, until), plain);
-            return ledger.BeginAttemptAsync(key, new OAuthAttempt(id, stateDigest, subject, clientId, redirectUri, until, sealedVerifier), call, ct);
+            var sealedVerifier = seal.Seal(AttemptPurposes(key, scope, caller, call.Scope.Holder, clientId, redirectUri, id, stateDigest, until), plain);
+            return ledger.BeginAttemptAsync(key, new OAuthAttempt(id, stateDigest, caller, clientId, redirectUri, until, sealedVerifier), call, ct);
         }
         finally
         {
@@ -392,9 +444,9 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
     public async Task<(OAuthAttemptFound Found, string? Verifier, SealedOutcome Opened)?> ReadAttemptAsync(string provider, string state, OperationContext call, CancellationToken ct)
     {
         Scope(provider, call);
-        var subject = call.Principal.Subject;
+        var caller = OAuthAttemptCaller.Of(call);
         var digest = StateDigest(state);
-        if (await ledger.ReadAttemptAsync(provider, digest, subject, call, ct) is not { } found)
+        if (await ledger.ReadAttemptAsync(provider, digest, caller, call, ct) is not { } found)
         {
             return null;
         }
@@ -402,7 +454,7 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
         byte[]? plain = null;
         try
         {
-            plain = seal.Open(AttemptPurposes(key, call.Scope.Key ?? "", subject, call.Scope.Holder, found.ClientId, found.RedirectUri, found.Id, digest, found.Until), found.Verifier);
+            plain = seal.Open(AttemptPurposes(key, call.Scope.Key ?? "", caller, call.Scope.Holder, found.ClientId, found.RedirectUri, found.Id, digest, found.Until), found.Verifier);
             return (found, Encoding.UTF8.GetString(plain), SealedOutcome.Opened);
         }
         catch (CryptographicException e)
@@ -419,14 +471,14 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
     }
 
     /// <summary>The caller's attempt taken and its code recorded spent with a consent's turn, in one commit; or why it wasn't taken.</summary>
-    public Task<OAuthAttemptFinished> FinishAttemptAsync(OAuthGrantKey key, OAuthAttemptFound attempt, string code, OperationContext call, CancellationToken ct)
+    public Task<OAuthAttemptFinished> FinishAttemptAsync(OAuthGrantKey key, OAuthAttemptFound attempt, string code, bool staged, OperationContext call, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrEmpty(code);
         if (DisconnectedHere(call, Scope(key, call), key))
         {
             throw new InvalidOperationException(OAuthGrantChecks.ConsentAfterDisconnect.Format(call.Descriptor.Name, key.Provider));
         }
-        return ledger.FinishAttemptAsync(key, attempt, call.Principal.Subject, SHA256.HashData(Encoding.UTF8.GetBytes(code)), call, ct);
+        return ledger.FinishAttemptAsync(key, attempt, OAuthAttemptCaller.Of(call), SHA256.HashData(Encoding.UTF8.GetBytes(code)), staged, call, ct);
     }
 
     /// <summary>A state as the ledger keeps it: its digest, so what's kept can't be sent back as a callback.</summary>
@@ -442,6 +494,77 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
     }
 
     /// <summary>
+    /// The consent's tokens kept as its turn's pending generation, beside the one that stands, until <paramref name="lifetime"/>
+    /// has passed: false when a newer consent or a disconnect came since.
+    /// </summary>
+    public Task<bool> StageConsentAsync(OAuthGrantKey key, OAuthConsentTurn turn, OAuthIssued issued, TimeSpan lifetime, OperationContext call)
+    {
+        ArgumentNullException.ThrowIfNull(turn);
+        ArgumentNullException.ThrowIfNull(issued);
+        var scope = Scope(key, call);
+        return KeepAsync(call, scope, key, false, false, store => ledger.StageConsentAsync(key, turn.Turn, Sealed(key, turn.Home, turn.Turn, issued), lifetime, call, store));
+    }
+
+    /// <summary>
+    /// <paramref name="pending"/> made the consent that stands, in the operation's own transaction: false where it no longer
+    /// waits (superseded, rejected, disconnected, ended) or its row changed hands.
+    /// </summary>
+    public async Task<bool> ConfirmAsync(PendingConsent pending, OperationContext call, CancellationToken ct)
+    {
+        var scope = Scope(pending.Key, call);
+        if (DisconnectedHere(call, scope, pending.Key))
+        {
+            return false;
+        }
+        Remember(Confirmed, call, scope, pending.Key);
+        return await ledger.ConfirmAsync(pending.Key, pending.Turn, call, ct);
+    }
+
+    /// <summary><paramref name="pending"/> forgotten beside the operation, committed whatever it answers; nothing where this unit disconnected it.</summary>
+    public Task RejectAsync(PendingConsent pending, OperationContext call)
+    {
+        var scope = Scope(pending.Key, call);
+        HeldHere(call, scope, pending.Key, "reject");
+        return DisconnectedHere(call, scope, pending.Key)
+            ? Task.CompletedTask
+            : KeepAsync(call, scope, pending.Key, true, false, async store =>
+            {
+                await ledger.RejectAsync(pending.Key, pending.Turn, call, store);
+                return true;
+            });
+    }
+
+    /// <summary>The generation that stands, as the operation's own transaction reads it.</summary>
+    public async Task<ConsentGeneration> GenerationAsync(OAuthGrantKey key, OperationContext call, CancellationToken ct)
+    {
+        Scope(key, call);
+        return ConsentGeneration.Of(key, await ledger.GenerationAsync(key, call, ct));
+    }
+
+    /// <summary>
+    /// <paramref name="pending"/>'s access token, opened, while it waits: none where it no longer does (or this unit disconnected
+    /// it), or answered as it didn't open.
+    /// </summary>
+    public async Task<(OAuthToken? Access, SealedOutcome Opened, TimeSpan? AccessFor)> StagedAsync(PendingConsent pending, OperationContext call, CancellationToken ct)
+    {
+        var scope = Scope(pending.Key, call);
+        HeldHere(call, scope, pending.Key, "read who consented");
+        if (DisconnectedHere(call, scope, pending.Key) || await ledger.StagedAsync(pending.Key, pending.Turn, call, ct) is not { } staged)
+        {
+            return (null, SealedOutcome.Opened, null);
+        }
+        var (access, opened) = Open(pending.Key, staged.Home, pending.Turn, Part.Access, staged.Access);
+        return (access, access is null && opened == SealedOutcome.Opened ? SealedOutcome.Unreadable : opened, staged.AccessFor);
+    }
+
+    /// <summary>Whether <paramref name="pending"/> still waits as its read is handed to the wire.</summary>
+    public Task<bool> StagedHandsAsync(PendingConsent pending, OperationContext call, CancellationToken ct)
+    {
+        var scope = Scope(pending.Key, call);
+        return DisconnectedHere(call, scope, pending.Key) ? Task.FromResult(false) : ledger.StagedHandAsync(pending.Key, pending.Turn, call, ct);
+    }
+
+    /// <summary>
     /// Whether the grant's token may be sent now, and what: the one way a send has one. A unit's own disconnect answers as the
     /// store would, since its transaction holds the row: a call holding no consent finds none, one holding one finds it superseded.
     /// </summary>
@@ -453,6 +576,7 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
         {
             return ask is OAuthAsk.Fresh ? new OAuthVerdict.Required() : new OAuthVerdict.Superseded();
         }
+        HeldHere(call, scope, key, "send");
         var at = time.GetTimestamp();
         var decided = await ledger.DecideAsync(key, ask, lease, skew, call, ct);
         return await decided.Match<Task<OAuthVerdict>>(
@@ -479,8 +603,16 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
     }
 
     /// <summary>Whether consent <paramref name="generation"/> still stands as a token of it is handed to the wire.</summary>
-    public Task<OAuthHanded> HandsAsync(OAuthGrantKey key, long generation, OperationContext call, CancellationToken ct) =>
-        DisconnectedHere(call, Scope(key, call), key) ? Task.FromResult(OAuthHanded.Superseded) : ledger.HandAsync(key, generation, call, ct);
+    public Task<OAuthHanded> HandsAsync(OAuthGrantKey key, long generation, OperationContext call, CancellationToken ct)
+    {
+        var scope = Scope(key, call);
+        if (DisconnectedHere(call, scope, key))
+        {
+            return Task.FromResult(OAuthHanded.Superseded);
+        }
+        HeldHere(call, scope, key, "send");
+        return ledger.HandAsync(key, generation, call, ct);
+    }
 
     /// <summary>A claimed refresh the vendor answered tokens to, ended: then what may be sent now.</summary>
     public Task<OAuthVerdict> RefreshedAsync(OAuthRefreshClaim claim, OAuthIssued issued, OperationContext call)
@@ -515,10 +647,30 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
     {
         var scope = Scope(key, call);
         await ledger.DisconnectAsync(key, call, ct);
-        var keys = Disconnected.GetOrCreateValue(call.Unit!);
+        Remember(Disconnected, call, scope, key);
+    }
+
+    private static void Remember(ConditionalWeakTable<object, HashSet<(string Scope, OAuthGrantKey Key)>> table, OperationContext call, string scope, OAuthGrantKey key)
+    {
+        var keys = table.GetOrCreateValue(call.Unit!);
         lock (keys)
         {
             keys.Add((scope, key));
+        }
+    }
+
+    /// <summary>Refuses a beside step on a grant this unit's own transaction holds by its confirm.</summary>
+    private static void HeldHere(OperationContext call, string scope, OAuthGrantKey key, string step)
+    {
+        if (call.Unit is { } unit && Confirmed.TryGetValue(unit, out var keys))
+        {
+            lock (keys)
+            {
+                if (keys.Contains((scope, key)))
+                {
+                    throw new InvalidOperationException(OAuthGrantChecks.AfterConfirm.Format(call.Descriptor.Name, key.Provider, step));
+                }
+            }
         }
     }
 
@@ -646,15 +798,17 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
     public const string AttemptPurpose = "Levee.OAuthAttempt.v1";
 
     // An attempt's verifier opens only for the attempt as it was begun: its row and the row's holder, its scope, who began it
-    // holding which holder, and with which client and redirect URI, so a row of the attempt edited in place opens nothing.
-    internal static string[] AttemptPurposes(OAuthGrantKey key, string scope, string subject, string? callerHolder, string clientId, string redirectUri, Guid attempt,
+    // holding which holder (or consenting for it, in which sign-in, under which access word), and with which client and redirect
+    // URI, so a row of the attempt edited in place opens nothing. An ordinary attempt's are as they were before holders consented.
+    internal static string[] AttemptPurposes(OAuthGrantKey key, string scope, OAuthAttemptCaller caller, string? callerHolder, string clientId, string redirectUri, Guid attempt,
         byte[] stateDigest, DateTimeOffset until) =>
     [
-        AttemptPurpose, key.Row.Database, key.Row.Schema, key.Row.Table, key.Row.Key.ToString("D"), key.Row.Grant.ToString("D"), scope, key.Provider, subject,
+        AttemptPurpose, key.Row.Database, key.Row.Schema, key.Row.Table, key.Row.Key.ToString("D"), key.Row.Grant.ToString("D"), scope, key.Provider, caller.Subject,
         clientId, redirectUri, attempt.ToString("D"), Convert.ToHexString(stateDigest),
         (until.UtcTicks / 10).ToString(System.Globalization.CultureInfo.InvariantCulture),
         .. key.Holder is { } holder ? new[] { $"holder:{holder}" } : [],
-        .. callerHolder is { } held ? new[] { $"caller-holder:{held}" } : [],
+        .. caller.Consenting ? new[] { "consenting", $"session:{caller.Session}", $"access:{caller.Access}" }
+            : callerHolder is { } held ? new[] { $"caller-holder:{held}" } : [],
     ];
 
     internal enum Part
@@ -722,6 +876,11 @@ internal static class OAuthGrantChecks
     public static readonly RunTimeCheck ConsentAfterDisconnect = new(Area,
         "{0} took a consent for {1}'s OAuth grant for a connection after disconnecting it in the same operation, whose transaction holds "
         + "the grant until it ends. Fix: take the consent in an operation of its own, the callback's, once the disconnect has committed.");
+
+    public static readonly RunTimeCheck AfterConfirm = new(Area,
+        "{0} asked to {2} with {1}'s OAuth grant for a connection after confirming a consent of it in the same operation, whose transaction "
+        + "holds the grant until it ends. Fix: confirm last, after the consent's read of who consented, and send from an operation of its own once "
+        + "the confirm has committed (a job the confirming write enqueues, await <yourJobs>.EnqueueAsync(new <YourSend>(<yourConnection>.Id), ct)).");
 
     public static readonly StartupCheck GrantTwice = new(Area,
         "{0} keeps two OAuth grants, {1} and {2}, and a row's grant at a provider is one. Fix: one OAuthGrant on the connection, "

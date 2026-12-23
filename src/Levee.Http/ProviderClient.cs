@@ -24,6 +24,10 @@ public sealed class ProviderClient<TClient>
     where TClient : class
 {
     private readonly HttpClient _http;
+
+    // Read once, as the factory's configuration left it: every check of where a credential may go, and every request's address,
+    // is this one value, never the client's property read again after an await.
+    private readonly Uri? _address;
     private readonly ProviderRegistration _provider;
     private readonly ILogger _log;
     private readonly TimeProvider _time;
@@ -60,6 +64,7 @@ public sealed class ProviderClient<TClient>
         _connections = connections;
         _registered = registered;
         _http = http;
+        _address = http.BaseAddress;
         _provider = provider;
         _log = log;
         _time = time;
@@ -313,9 +318,13 @@ public sealed class ProviderClient<TClient>
         {
             throw new InvalidOperationException(EndpointChecks.PathToEndpointProvider.Format(_provider.Name, action.Name));
         }
+        if (request.Credential is { Place: CredentialPlace.Grant, Waiting: { } pending })
+        {
+            return await PendingAsync(request, pending, action, read, ct);
+        }
         if (request.Credential is { Place: CredentialPlace.Grant } granted)
         {
-            return await GrantedAsync(request, granted.Grant!, action, read, ct);
+            return await GrantedAsync(request, granted.Grant!, granted.Fence, action, read, ct);
         }
         if (_grants is not null)
         {
@@ -433,7 +442,7 @@ public sealed class ProviderClient<TClient>
     /// acquisitions share one budget, the provider's total timeout from the call's start. A once marker of it is the
     /// consent's, so a reconnect to another account is another marker; its record and span name the row.
     /// </summary>
-    private async Task<Result<TResponse>> GrantedAsync<TResponse>(ProviderRequest request, OAuthGrant grant, ProviderAction action,
+    private async Task<Result<TResponse>> GrantedAsync<TResponse>(ProviderRequest request, OAuthGrant grant, ConsentGeneration? fence, ProviderAction action,
         Func<ProviderReply, Result<TResponse>> read, CancellationToken ct)
     {
         HoldToOperation(action, AmbientOperation.Current?.Descriptor);
@@ -453,7 +462,7 @@ public sealed class ProviderClient<TClient>
         // Written once, so the send after a 401 is the same bytes under the same key, whatever the record computes.
         var written = request.Written(_provider.Wire);
         var started = _time.GetTimestamp();
-        var had = await grants.HaveAsync(grant, key, context!, refused: null, started, action.Name, ct);
+        var had = await grants.HaveAsync(grant, key, context!, refused: null, started, action.Name, ct, fence);
         if (!had.IsSuccess)
         {
             ProviderCall.Untokened(_log, _provider.Name, action.Name, GrantTokenName, had.Error.Code, context!.Descriptor.Name);
@@ -485,16 +494,59 @@ public sealed class ProviderClient<TClient>
     private static ProviderRequest Held(ProviderRequest request, ProviderGrants grants, OAuthGrantKey key, GrantToken token, OperationContext context) =>
         request.Holding(store => grants.HandsAsync(key, token, context, store));
 
+    private const string PendingTokenName = "its pending consent's token";
+
+    /// <summary>
+    /// A consent's one read of who consented, before the app decides on it: its token the pending one, had as the read's turn
+    /// comes, in the operation that finished it, by the action that reads who consented. One Levee handoff: resent only before
+    /// the wire, never after a 401, and the consent asked again as it's handed over, so a newer consent, a disconnect or a row
+    /// given another holder meanwhile sends nothing.
+    /// </summary>
+    private async Task<Result<TResponse>> PendingAsync<TResponse>(ProviderRequest request, PendingConsent pending, ProviderAction action,
+        Func<ProviderReply, Result<TResponse>> read, CancellationToken ct)
+    {
+        HoldToOperation(action, AmbientOperation.Current?.Descriptor);
+        if (_dev is { } dev && dev.InProcess(_provider))
+        {
+            throw new InvalidOperationException(ProviderDevChecks.GrantStoodIn.Format(_provider.Name, action.Name, $"DevUses.{dev.Way(_provider)}"));
+        }
+        var grants = _grants ?? throw new InvalidOperationException(AuthorizationCodeChecks.GrantUnregistered.Format(_provider.Name, action.Name));
+        if (request.Authenticating is not null)
+        {
+            throw new InvalidOperationException(AuthorizationCodeChecks.CredentialOfItsOwn.Format(_provider.Name, action.Name));
+        }
+        HoldResource(action, grants.Resource);
+        var context = AmbientOperation.Current as OperationContext;
+        grants.HoldPending(pending, action, context);
+        using (await pending.EnterAsync(ct))
+        {
+            if (pending.State != PendingState.Pending)
+            {
+                throw new InvalidOperationException(AuthorizationCodeChecks.PendingReadTwice.Format(_provider.Name, action.Name, pending.Key.Row.Connection,
+                    pending.State == PendingState.Read ? "its one read was sent already" : "the app decided on it"));
+            }
+            pending.State = PendingState.Read;
+            var had = await grants.StagedAsync(pending, context!, action.Name, ct);
+            if (!had.IsSuccess)
+            {
+                ProviderCall.Untokened(_log, _provider.Name, action.Name, PendingTokenName, had.Error.Code, context!.Descriptor.Name);
+                return had.Error;
+            }
+            request = request.Connected(pending.Key.Row.Connection).Holding(store => grants.StagedHandsAsync(pending, context!, store));
+            return (await SendOnceAsync(request, action with { Unrepeatable = true }, read, new BearerToken(had.Value, Again: false, null, PendingTokenName), ct)).Result;
+        }
+    }
+
     /// <summary>
     /// The token is for the vendor the provider was registered for: a configuration of its named client after that can't move
     /// where it goes.
     /// </summary>
     private void HoldResource(ProviderAction action, Uri held)
     {
-        if (!ProviderSnapshot.OnOrigin(_http.BaseAddress, held))
+        if (!ProviderSnapshot.OnOrigin(_address, held))
         {
             throw new InvalidOperationException(ClientCredentialsChecks.ResourceMoved.Format(_provider.Name, action.Name, ClientCredentials.Shown(held),
-                _http.BaseAddress is { } moved ? ClientCredentials.Shown(moved) : "none"));
+                _address is { } moved ? ClientCredentials.Shown(moved) : "none"));
         }
     }
 
@@ -545,10 +597,10 @@ public sealed class ProviderClient<TClient>
         }
         // Held to the address the provider was registered with, as a client-credentials token is: a later configuration of
         // its named client can't move where the opened credential goes.
-        if (endpoint is null && (_registered?.Invoke() is not { Scheme: "https" } registered || !ProviderSnapshot.OnOrigin(_http.BaseAddress, registered)))
+        if (endpoint is null && (_registered?.Invoke() is not { Scheme: "https" } registered || !ProviderSnapshot.OnOrigin(_address, registered)))
         {
             throw new InvalidOperationException(SealedChecks.SealedSentOffItsOrigin.Format(_provider.Name, action.Name, held.Connection,
-                _http.BaseAddress is { } address ? ClientCredentials.Shown(address) : "no base address"));
+                _address is { } address ? ClientCredentials.Shown(address) : "no base address"));
         }
         return held.Open(Opener(action));
     }
@@ -670,7 +722,7 @@ public sealed class ProviderClient<TClient>
         {
             return new(ProviderCall.DeadlinePassed(_provider.Name, action.Name), false, "", null);
         }
-        var address = (request.Opened is { } aimed ? new Uri(aimed.Origin) : _http.BaseAddress) ?? throw new InvalidOperationException(
+        var address = (request.Opened is { } aimed ? new Uri(aimed.Origin) : _address) ?? throw new InvalidOperationException(
             $"{_provider.Name}'s base address isn't set: set it where it's registered, AddLeveeProvider<{typeof(TClient).Name}>(http => http.BaseAddress = ...).");
         string? vendorKey = null;
         if (Scoped(action, request.Key, running) is { } scope)
