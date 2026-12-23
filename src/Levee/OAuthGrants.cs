@@ -947,3 +947,21 @@ internal sealed class OAuthGrantStoreAtStart : ILeveeStartCheck
         });
     }
 }
+
+/// <summary>What a person's consent for a holder (<see cref="Holders.Consent"/>) refuses: anything of the holder's but its grant's consent.</summary>
+internal static class HolderConsentChecks
+{
+    private const string Area = "Security";
+
+    public static readonly RunTimeCheck ConsentingSends = new(Area,
+        "{0} consents for {2} (Holders = Holders.Consent), and sent {1} from its handler: a person consenting for a holder begins and finishes that holder's "
+        + "grant's consent alone, and sends, enqueues, starts and opens nothing as the holder's. Fix: send {1} from an operation of its own, by its own caller, once the consent has committed.");
+
+    public static readonly RunTimeCheck ConsentSent = new(Area,
+        "{0} sent {1}, a person's consent for a holder (Holders = Holders.Consent), from its handler: a holder's consent is sent by the signed-in person alone, "
+        + "from the browser's begin and its callback. Fix: map it with MapLeveeConsent, and send nothing else to it.");
+
+    public static readonly RunTimeCheck ConsentingUses = new(Area,
+        "{0} consents for {1} (Holders = Holders.Consent), and asked to {2}: a person consenting for a holder begins and finishes that holder's grant's consent "
+        + "alone, and uses nothing of the holder's. Fix: {2} from an operation the holder itself calls (its caller an IHeldPrincipal), or one that manages every holder's (Holders = Holders.Any).");
+}

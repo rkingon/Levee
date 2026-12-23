@@ -29,6 +29,12 @@ internal sealed class PostgresApiKeys(DbContext db, CurrentOperation current, Le
         {
             return Error.Validation(LeveeErrors.InvalidInput, "A key is issued for a holder that isn't blank.");
         }
+        // A person consenting for a holder acts for it and isn't it: a key it issued would be the holder's credential in its hands.
+        if (context.Scope.Consenting)
+        {
+            return Error.Forbidden(LeveeErrors.HolderElsewhere, $"{context.Descriptor.Name} consents for {context.Scope.Holder} (Holders = Holders.Consent), and a key is "
+                + "issued by its holder, or by an operation reaching every holder (Holders = Holders.Any).");
+        }
         // A key is the holder it's issued for, so issuing one is that holder's own, or its manager's: a held call issuing a key for no
         // holder, or a sibling, would hand on what its caller is kept from.
         if (!context.Scope.EveryHolder && holder != context.Scope.Holder)

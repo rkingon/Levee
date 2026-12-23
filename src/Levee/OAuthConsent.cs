@@ -12,6 +12,13 @@ namespace Levee;
 /// <param name="Until">When the attempt ends, finished or not.</param>
 public sealed record OAuthConsentRequest([property: Secret] Uri Authorize, [property: Secret] string State, Uri Callback, string Scope, DateTimeOffset Until)
 {
+    /// <summary>
+    /// The holder a person's consent was begun for (<see cref="Holders.Consent"/>), which its finish is sent for; null for any
+    /// other consent. Left out of its JSON where null, as a client before it reads it.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Holder { get; init; }
+
     public override string ToString() => $"a consent to {Callback.GetLeftPart(UriPartial.Path)} in '{Scope}' until {Until:O}";
 }
 
@@ -25,6 +32,13 @@ public sealed record OAuthConsentRequest([property: Secret] Uri Authorize, [prop
 /// <param name="Code">The authorization code, spent once by Levee.</param>
 public sealed record OAuthConsentCallback(string Scope, [property: Secret] string State, [property: Secret] string Code)
 {
+    /// <summary>
+    /// The holder the consent was begun for (<see cref="Holders.Consent"/>): the finish's <see cref="IHeldOperation.HolderKey"/>;
+    /// null for any other consent. Left out of its JSON where null, as a Host before it reads it.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Holder { get; init; }
+
     public override string ToString() => $"a consent's callback in '{Scope}'";
 }
 

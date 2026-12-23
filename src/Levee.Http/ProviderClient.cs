@@ -183,6 +183,7 @@ public sealed class ProviderClient<TClient>
         {
             throw new InvalidOperationException(ProviderChecks.KeyUnexpected.Format(_provider.Name, action.Name, action.Acts));
         }
+        HoldFromConsenting(action, request: null);
         // Before the SDK builds anything: what Development answers in its place may refuse the call here, before it can leave.
         _dev?.Hold(_provider, action, body: null, sdk: true);
         var sdk = new SdkCall(_provider, action, key, (request, read, t) => SendAsync(request, action, read, t), ct);
@@ -266,6 +267,7 @@ public sealed class ProviderClient<TClient>
         {
             throw new InvalidOperationException(EffectChecks.WhileReconciling.Format($"{_provider.Name} {action.Name} (Acts.{action.Acts})"));
         }
+        HoldFromConsenting(action, request);
         // Once per call, before any claim, record or send; an SDK's request was held as its call began.
         if (request.Sdk is null)
         {
@@ -495,6 +497,19 @@ public sealed class ProviderClient<TClient>
         request.Holding(store => grants.HandsAsync(key, token, context, store));
 
     private const string PendingTokenName = "its pending consent's token";
+
+    /// <summary>
+    /// A person consenting for a holder sends nothing of the holder's: Levee's own exchange of the consent's code, and the
+    /// consent's one read of who consented, alone.
+    /// </summary>
+    private void HoldFromConsenting(ProviderAction action, ProviderRequest? request)
+    {
+        if (AmbientOperation.Current is OperationContext { Scope.Consenting: true } consenting && !_provider.Grant
+            && request?.Credential is not { Place: CredentialPlace.Grant, Waiting: not null })
+        {
+            throw new InvalidOperationException(HolderConsentChecks.ConsentingUses.Format(consenting.Descriptor.Name, consenting.Scope.Holder, $"send {_provider.Name} {action.Name}"));
+        }
+    }
 
     /// <summary>
     /// A consent's one read of who consented, before the app decides on it: its token the pending one, had as the read's turn

@@ -361,6 +361,10 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         {
             throw new InvalidOperationException(JobChecks.ProcessFromEveryHolder.Format(typeof(TInput).Name, context.Descriptor.Name));
         }
+        if (context.Scope.Consenting)
+        {
+            throw new InvalidOperationException(HolderConsentChecks.ConsentingUses.Format(context.Descriptor.Name, context.Scope.Holder, $"start the process {typeof(TInput).Name}"));
+        }
         // The scope the starting operation was authorized in: every step runs there, as a caller-scoped job does.
         var scope = context.Scope.Key;
         var unscoped = context.Scope.Unscoped;
@@ -499,6 +503,15 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         ArgumentNullException.ThrowIfNull(operation);
         var descriptor = dispatcher.Catalog.Find(operation.GetType())
             ?? throw new ArgumentException($"{operation.GetType().Name} isn't in the catalog.", nameof(operation));
+        if (enqueuing.Scope.Consenting)
+        {
+            throw new InvalidOperationException(HolderConsentChecks.ConsentingUses.Format(enqueuing.Descriptor.Name, enqueuing.Scope.Holder, $"enqueue {descriptor.Name}"));
+        }
+        // A holder's consent is the signed-in person's, from their browser: never a job's, whoever enqueues it.
+        if (descriptor.Holders == Holders.Consent)
+        {
+            throw new InvalidOperationException(HolderConsentChecks.ConsentSent.Format(enqueuing.Descriptor.Name, descriptor.Name));
+        }
         if (Queued.Refusal(descriptor.Name, descriptor.Idempotency, descriptor.Streams) is not null)
         {
             throw new InvalidOperationException(descriptor.Streams ? JobChecks.Streams.Format(descriptor.Name) : JobChecks.NotRepeatable.Format(descriptor.Name));

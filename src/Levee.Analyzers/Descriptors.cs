@@ -1167,6 +1167,11 @@ internal static class Descriptors
         + "so every client's call is refused scope.holder, and a caller that held one could otherwise name a sibling's. "
         + "Fix: a client's holder is its caller's: take IHeldOperation off {1} and make the caller an IScopedPrincipal and an IHeldPrincipal (its ScopeKey and string Holder from its credentials); "
         + "the platform's own work for one holder is [Operation(\"{0}\", \"<your-access>\", Internal = true)]");
+    public static readonly DiagnosticDescriptor ConsentHolderUnnamed = Rule(
+        "LEVEE215", "A holder named by the input is the platform's own operation's",
+        "{0} consents for a holder (Holders = Holders.Consent), and {1} doesn't name the one it consents for in the partition it runs in, so every call would be refused scope.holder. "
+        + "Fix: name the holder and its partition in the input, public sealed record {1}(string Tenant, string Holder, <YourMembers>) : IOperation<YourResult>, IScopedOperation, IHeldOperation "
+        + "{{ string IScopedOperation.ScopeKey => Tenant; string? IHeldOperation.HolderKey => Holder; }}, its finish's from its callback: Callback.Scope and Callback.Holder");
     public static readonly DiagnosticDescriptor CredentialEveryHolder = Rule(
         "LEVEE216", "A held credential is opened by its holder's call",
         "{0} handles {1}, which reaches every holder's rows (Holders = Holders.Any), and hands {2}, a credential read from a row, to {3}: a credential opens for "

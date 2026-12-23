@@ -786,7 +786,10 @@ internal sealed class ProviderGrants
                 $"{_provider.Name}'s consent for {key.Row.Connection} wasn't begun: the connection was removed, or given another grant, after this operation loaded it.");
         }
         var challenge = Base64Url(System.Security.Cryptography.SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
-        return new OAuthConsentRequest(AuthorizeRequest(authorize, client.ClientId, redirect, state, challenge), state, client.RedirectUri, call.Scope.Key ?? "", until);
+        return new OAuthConsentRequest(AuthorizeRequest(authorize, client.ClientId, redirect, state, challenge), state, client.RedirectUri, call.Scope.Key ?? "", until)
+        {
+            Holder = call.Scope.Consenting ? call.Scope.Holder : null,
+        };
     }
 
     /// <summary>
@@ -860,6 +863,10 @@ internal sealed class ProviderGrants
         if (callback.Scope != (call.Scope.Key ?? ""))
         {
             return Unknown("it names another scope than the one it's sent in");
+        }
+        if (callback.Holder != (call.Scope.Consenting ? call.Scope.Holder : null))
+        {
+            return Unknown(callback.Holder is null ? "it was begun for no holder, and is finished for one" : "it was begun for another holder than the one it's finished for");
         }
         ct.ThrowIfCancellationRequested();
         var untilDue = call.Deadline - _time.GetUtcNow();
@@ -1073,6 +1080,10 @@ internal sealed class ProviderGrants
         if (call.Unit is not { } unit || !ReferenceEquals(grant.LoadedBy, unit))
         {
             throw new InvalidOperationException(OAuthGrantChecks.GrantOutsideItsOperation.Format(_provider.Name, action, slot.Connection));
+        }
+        if (call.Scope.Consenting)
+        {
+            ConsentingFor(call, grant.Holder, action, slot.Connection);
         }
         return Grants.DisconnectAsync(grant.Key(_owner.Name), call, ct);
     }

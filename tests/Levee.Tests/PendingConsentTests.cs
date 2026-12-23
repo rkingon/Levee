@@ -317,17 +317,21 @@ public sealed class PendingConsentTests : IDisposable
     {
         var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var steps = new List<string>();
         _api.Then(async _ =>
         {
             reached.SetResult();
             await answer.Task;
+            lock (steps)
+            {
+                steps.Add("read");
+            }
             return ScriptedWire.Answer(HttpStatusCode.OK, Count(7));
         });
 
         var order = await PendingAsync("b-1", async (pending, _) =>
         {
-            var steps = new List<string>();
-            var read = MeAsync(pending).ContinueWith(t => { lock (steps) { steps.Add("read"); } return t.Result; }, TaskScheduler.Default);
+            var read = MeAsync(pending);
             await reached.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
             var confirm = Drive.ConfirmAsync(pending, Ct).ContinueWith(t => { lock (steps) { steps.Add("confirm"); } return t.Result; }, TaskScheduler.Default);
             await Task.Delay(50, Ct);

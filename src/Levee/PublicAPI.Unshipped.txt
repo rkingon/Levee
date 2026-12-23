@@ -17,3 +17,8 @@ static Levee.ConsentGeneration.operator ==(Levee.ConsentGeneration left, Levee.C
 Levee.Holders.Consent = 2 -> Levee.Holders
 Levee.ISessionPrincipal
 Levee.ISessionPrincipal.SessionId.get -> string!
+Levee.OperationDescriptor.ConsentingForHolder() -> Levee.OperationDescriptor!
+Levee.OAuthConsentCallback.Holder.get -> string?
+Levee.OAuthConsentCallback.Holder.init -> void
+Levee.OAuthConsentRequest.Holder.get -> string?
+Levee.OAuthConsentRequest.Holder.init -> void

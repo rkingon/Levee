@@ -67,7 +67,7 @@ internal static partial class CatalogCommand
             await TableAsync(output, ["NAME", "ACCESS", "EFFECTS", "IDEMPOTENCY", "SCOPE", "HANDLED", "EVENT", "SUMMARY"], [.. catalog.Operations.Select(o => new[]
             {
                 o.Name, o.Access, CatalogNames.Of(o.Effects), CatalogNames.Of(o.Idempotency),
-                CatalogNames.Of(o.Scope) + (o.Holders == Holders.Any ? ", every holder" : "") + (o.Internal ? ", internal" : "") + (o.Streams ? ", streams" : "")
+                CatalogNames.Of(o.Scope) + (o.Holders switch { Holders.Any => ", every holder", Holders.Consent => ", consents for a holder", _ => "" }) + (o.Internal ? ", internal" : "") + (o.Streams ? ", streams" : "")
                     + (o.Module is { } module ? $", staff ({module})" : "") + (o.Destructive ? ", approved" : ""),
                 o.Handled ? "yes" : "NO", o.Event is null ? "" : o.Event.Name ?? "none", o.Summary,
             })]);
@@ -602,7 +602,8 @@ internal static partial class CatalogCommand
             EventOf(type, name, internalRead: named.TryGetValue("Internal", out var hidden) && hidden is true && Declared.ReadOnly(effects)),
             type.GetInterfaces().Any(t => t.FullName == "Levee.IVersionedOperation"),
             named.TryGetValue("Joins", out var j) ? (Join)Convert.ToInt32(j, System.Globalization.CultureInfo.InvariantCulture) : Join.None,
-            named.TryGetValue("Holders", out var h) && Convert.ToInt32(h, System.Globalization.CultureInfo.InvariantCulture) == (int)Holders.Any ? Holders.Any : Holders.Own,
+            named.TryGetValue("Holders", out var h) && Convert.ToInt32(h, System.Globalization.CultureInfo.InvariantCulture) is var holders
+                && Enum.IsDefined((Holders)holders) ? (Holders)holders : Holders.Own,
             type.Assembly.GetName().Name!,
             type.GetCustomAttributesData().FirstOrDefault(d => d.AttributeType.FullName == "Levee.LeveeModuleOperationAttribute")?.ConstructorArguments[0].Value as string,
             named.TryGetValue("Destructive", out var destructive) && destructive is true);

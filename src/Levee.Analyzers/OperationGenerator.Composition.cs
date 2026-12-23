@@ -288,7 +288,7 @@ public sealed partial class OperationGenerator
             + (op.Result is { IsReferenceType: true, NullableAnnotation: not NullableAnnotation.NotAnnotated } ? ", resultNullable: true" : "");
         // Where it takes null below its own place, which no type holds at run time: only where it has a place below.
         var nulls = ContractShape.Nulls(op.Result) is { Length: > 1 } below ? $".HoldingResult({Literal(below)})" : "";
-        var holders = op.EveryHolder ? ".ReachingEveryHolder()" : "";
+        var holders = op.EveryHolder ? ".ReachingEveryHolder()" : op.Consenting ? ".ConsentingForHolder()" : "";
         var module = op.Module is null ? "" : $".OfModule({Literal(op.Module)})";
         var destructive = op.Destructive ? ".DestructiveCall()" : "";
         return (op.Streams
