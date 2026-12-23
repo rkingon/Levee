@@ -1423,6 +1423,32 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
         Assert.False(CredentialCeiling.Holds(new MaybeSignedInto("ada", "fallback"), Of(null)));
     }
 
+    [Fact]
+    public void A_session_principals_sign_in_is_the_credentials_however_it_implements_it()
+    {
+        static EvidenceCapture Of(string? session)
+        {
+            var claims = new ClaimsPrincipal(new ClaimsIdentity([new Claim(LeveeClaims.Subject, "ada"), new Claim(LeveeClaims.Caller, LeveeClaims.Of(Levee.Caller.Person)),
+                .. session is null ? Array.Empty<Claim>() : [new Claim(LeveeClaims.SessionId, session)]], "Test"));
+            return new EvidenceCapture(new object(), "Test", EvidenceKind.Session, claims, new Dictionary<string, string?>(), new AuthenticationProperties(), null,
+                ValidatedCredential.Of("Test", claims), null);
+        }
+
+        Assert.True(CredentialCeiling.Holds(new NamesASignIn("ada", "s1"), Of("s1")));
+        // Its public member says one thing, the interface it answers Levee with another: the interface's is held.
+        Assert.False(CredentialCeiling.Holds(new NamesASignIn("ada", "s1") { Told = "s2" }, Of("s1")));
+        Assert.False(CredentialCeiling.Holds(new NamesASignIn("ada", "s1") { Told = "" }, Of("s1")));
+        Assert.True(CredentialCeiling.Holds(new NamesASignIn("ada", null) { Told = "" }, Of(null)));
+    }
+
+    /// <summary>A record naming its sign-in to Levee through the interface, explicitly, apart from its own member.</summary>
+    private sealed record NamesASignIn(string Subject, string? SessionId) : Principal(Subject), ISessionPrincipal
+    {
+        public string? Told { get; init; }
+
+        string ISessionPrincipal.SessionId => Told ?? SessionId ?? "";
+    }
+
     /// <summary>A person's record taking the sign-in it was made of, as the generated mapping's shape takes it.</summary>
     private sealed record SignedInto(string Subject, string SessionId) : Principal(Subject);
 
