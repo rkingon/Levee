@@ -1253,6 +1253,13 @@ internal static class Descriptors
         + "which marks the begin, checks its token for the session and holds the vendor's redirect URI to the callback. "
         + "Fix: map all three at once, the form's page at your form's path, its POST the begin, {1}; then delete this route, the form page's route and the callback's MapLeveeConsent");
 
+    public static readonly DiagnosticDescriptor HolderConsentMapped = Rule(
+        "LEVEE254", "A person's consent for a holder is begun and finished under one access word",
+        "This consent's begin, {0}, and its finish, {1}, {2}: a person's consent for a holder is begun and finished by operations that both consent for it "
+        + "(Holders = Holders.Consent), under one access word, so whoever may begin it is whoever may finish it. Fix: declare both so, each returned as its own type, "
+        + "[Operation(\"<your-begin>\", \"{3}\", Effects = Effects.Write, Idempotency = Idempotency.None, Holders = Holders.Consent)] on the begin and "
+        + "[Operation(\"<your-finish>\", \"{3}\", Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent, Holders = Holders.Consent)] on the finish");
+
     public static readonly DiagnosticDescriptor ProviderKeyTaken = Rule(
         "LEVEE270", "A provider's key is read by its registration alone",
         "{0} takes {1}, {2}'s key (KeyOf = typeof({2})), from the container: a provider's key is read by Levee for its registration alone and put only on the sends that reach the vendor, "
@@ -1313,7 +1320,7 @@ internal static class Descriptors
         "LEVEE215", "LEVEE216",
         "LEVEE235",
         "LEVEE240",
-        "LEVEE250", "LEVEE251", "LEVEE252", "LEVEE253",
+        "LEVEE250", "LEVEE251", "LEVEE252", "LEVEE253", "LEVEE254",
         "LEVEE260", "LEVEE261",
         "LEVEE270",
         "LEVEE280",
