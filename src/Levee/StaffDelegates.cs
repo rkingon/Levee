@@ -258,7 +258,8 @@ internal static class CredentialCeiling
                 || (credential.Session is not null || Nullability.Create(session).ReadState == System.Reflection.NullabilityState.Nullable)
                 && string.Equals((string?)session.GetValue(made), credential.Session, StringComparison.Ordinal))
             // The sign-in Levee holds a consent to is the one the principal names as a session principal, however it implements it.
-            && (made is not ISessionPrincipal named || (credential.Session is { } proven && string.Equals(named.SessionId, proven, StringComparison.Ordinal)));
+            && (made is not ISessionPrincipal named
+                || (string.IsNullOrWhiteSpace(named.SessionId) ? credential.Session is null : string.Equals(named.SessionId, credential.Session, StringComparison.Ordinal)));
     }
 
     private static System.Reflection.NullabilityInfoContext Nullability => new();

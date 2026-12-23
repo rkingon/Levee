@@ -18,7 +18,7 @@ bump: minor
   ([A person's consent for a holder](docs/connections.md#a-persons-consent-for-a-holder),
   [the decision](docs/decisions/a-person-consents-for-a-holders-grant.md)).
 - **`ISessionPrincipal`:** a principal naming the sign-in it came from (`SessionId`), which a person's consent for a holder
-  is held to, refused without one; a generated signed-in record taking `string SessionId` declares it.
+  is held to, refused without one; an app's signed-in record taking `string SessionId` declares it (`: ISessionPrincipal`).
 - **`OAuthConsentRequest.Holder`, `OAuthConsentCallback.Holder`:** the holder a person's consent was begun for, left out of
   their JSON where none; their positional constructors and deconstructors are as they were.
 

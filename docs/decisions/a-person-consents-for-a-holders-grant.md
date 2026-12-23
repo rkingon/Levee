@@ -23,8 +23,8 @@ names a change to it breaking. LEVEE215 passes such an input, and fires where on
 refuses a mapping whose begin and finish don't both consent for the holder under one access word.
 
 The sign-in is a port any identity provider answers: `ISessionPrincipal.SessionId`, made by the app's principal mapper from
-the authenticated session (the record Levee's sign-in generates fills `string SessionId` from the token's `sid` and declares
-the interface), and checked against a proven credential's session where Levee validates the mapping. A consent for a holder
+the authenticated session (a signed-in record taking `string SessionId`, which Levee's generated mapper fills from the
+token's `sid`, declares the interface), and checked against a proven credential's session where Levee validates the mapping. A consent for a holder
 fails closed without it; an ordinary consent binds none, as before.
 
 0.20's attempts are ordinary, keep no sign-in, and are read and finished as before: an attempt in flight across the
