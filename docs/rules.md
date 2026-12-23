@@ -1840,8 +1840,13 @@ Right: one record of each kind, the mapping generated.
 // Who a token the Host's identity provider issued is: one record of each kind, the mapping from the token's claims to
 // them generated (LeveeSignIn.Principal). Internal: Composition exposes only its registration (LEVEE014), and the Host
 // and the tests see them (InternalsVisibleTo).
-[SignedIn(Caller.Person)] // a person: where they belong is their memberships, never a claim the token carries
-internal sealed record Person(string Subject) : Principal(Subject), IMemberPrincipal;
+// A person: where they belong is their memberships, never a claim the token carries; and the provider's sign-in they came
+// from (the token's sid), which a consent they give for one of the tenant's agents is held to.
+[SignedIn(Caller.Person)]
+internal sealed record Person(string Subject, string? SessionId = null) : Principal(Subject), IMemberPrincipal, ISessionPrincipal
+{
+    string ISessionPrincipal.SessionId => SessionId ?? "";
+}
 
 // A tenant's server or API key: bound to one scope key, one mode of the tenant, and to the access words it was issued; a key
 // issued for one of the tenant's agents or sources, to that holder too ("" for the tenant's own).
@@ -4498,6 +4503,13 @@ What manages every holder's rows (an admin listing or rotating each agent's conn
 `[Operation(..., Holders = Holders.Any)]`, and is refused to a caller holding one
 ([a holder inside a scope](postgres.md#a-holder-inside-a-scope)).
 
+A person's consent for a holder that has no browser (an owner connecting an agent's account) is the one client's operation
+that names its holder in its input: it declares `Holders = Holders.Consent`, and Levee takes the holder from the input only
+for a signed-in caller holding none, who consents for that holder's grant and does nothing else of the holder's. So this
+rule passes it, and fires instead where such an operation doesn't name the holder and the partition it consents in (an
+input that isn't an `IHeldOperation`, or isn't scoped by its own `IScopedOperation`), which would refuse every call
+`scope.holder` ([a person's consent for a holder](connections.md#a-persons-consent-for-a-holder)).
+
 ## LEVEE216: A held credential is opened by its holder's call
 
 A credential on a held row (an agent's connection inside a project) is its holder's: Levee opens it for a call holding
@@ -4757,6 +4769,74 @@ public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder a
 {
     app.MapLeveeConsent<DriveConsentForm>("/{tenant}/drive/{connection:guid}", (string tenant, Guid connection) => new ConnectDrive(connection, tenant),
         "/connections/drive/callback", callback => new ConsentDrive(callback));
+    return app;
+}
+```
+<!-- end-snippet -->
+
+## LEVEE254: A person's consent for a holder is begun and finished under one access word
+
+A person's consent for a holder (an owner connecting one of the tenant's agents to a vendor, `Holders = Holders.Consent`)
+is begun by one operation and finished, at the vendor's callback, by another, each authorized by its own access word. The
+attempt Levee keeps is bound to the word it was begun under, so a finish under another word finds none; and an attempt
+begun consenting for a holder is finished only by an operation that consents for it too. A mapping that pairs a begin with
+a finish that differs in either would answer every callback `provider.consent_unknown`, or, written the other way round,
+leave the step that admits fewer callers guarding nothing. So `MapLeveeConsent` (a web's or a Host's) is checked for each
+begin it maps, its own and each one `.Form(...)` adds, on the call or on the builder it returned: the operation each
+delegate makes (a lambda's returned type, a method group's declared one) against the finish. Where either consents for a
+holder, both must, under one word; one that can't be told (a delegate returning `IOperation<Unit>`) beside one that
+consents can't be proven to match, and fires too. Equal words don't make the caller still admitted: each step is
+authorized as it's sent, so an owner demoted between the begin and the callback is refused at the finish, nothing spent.
+
+Wrong: an owner's consent for an agent, finished by the members' callback.
+
+<!-- snippet: levee254-wrong -->
+```csharp
+// An owner's consent for an agent, finished by the members' callback: anyone its access word admits could finish one an owner began.
+app.MapLeveeConsent<AgentDriveForm>("/{tenant}/agents/{agent:guid}/drive/{connection:guid}",
+    (string tenant, Guid agent, Guid connection) => new ConnectAgentDrive(tenant, agent, connection),
+    "/connections/agent-drive/callback", callback => new ConsentDrive(callback));
+```
+<!-- end-snippet -->
+
+Right: both steps consent for the agent, under one word.
+
+<!-- snippet: agent-consent-contract -->
+```csharp
+// An owner connects one of the tenant's agents to Acme Drive by their own consent, for the agent, which has no browser: both
+// steps consent for the agent the input names (Holders = Holders.Consent), under one access word, and the owner's call holds
+// no agent of its own.
+[Operation("agents.drive_connect", "owner", Summary = "Starts connecting an agent's Acme Drive by the owner's own consent: where their browser goes.",
+    Effects = Effects.Write, Idempotency = Idempotency.None, Holders = Holders.Consent, Errors = ["agents.unknown_drive"])]
+public sealed record ConnectAgentDrive(string Tenant, Guid Agent, Guid Connection) : IOperation<OAuthConsentRequest>, IScopedOperation, IHeldOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+
+    string? IHeldOperation.HolderKey => $"agent:{Agent}";
+}
+
+// The callback's: the scope and the agent it was begun for, as the mapping checked them.
+[Operation("agents.drive_consent", "owner", Summary = "Finishes connecting an agent's Acme Drive, once the account it reached is the one it had.",
+    Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent, Holders = Holders.Consent,
+    Errors = ["agents.unknown_drive", "agents.drive_other_account"])]
+public sealed record ConsentAgentDrive(OAuthConsentCallback Callback) : IOperation<Unit>, IScopedOperation, IHeldOperation
+{
+    string IScopedOperation.ScopeKey => Callback.Scope;
+
+    string? IHeldOperation.HolderKey => Callback.Holder;
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: agent-consent-web -->
+```csharp
+// An owner connects one of the tenant's agents: the same one call, its begin and its finish both consenting for the agent
+// (LEVEE254), the form's page at the agent's connection and Acme's way back its own path.
+public static IEndpointRouteBuilder MapAgentDriveConsent(this IEndpointRouteBuilder app)
+{
+    app.MapLeveeConsent<DriveConsentForm>("/{tenant}/agents/{agent:guid}/drive/{connection:guid}",
+        (string tenant, Guid agent, Guid connection) => new ConnectAgentDrive(tenant, agent, connection),
+        "/connections/agent-drive/callback", callback => new ConsentAgentDrive(callback));
     return app;
 }
 ```
