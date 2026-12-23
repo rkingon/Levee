@@ -196,8 +196,8 @@ internal abstract record OAuthDecided
         };
 }
 
-/// <summary>A pending generation's access token, sealed under <paramref name="Home"/>, and what's left of its life.</summary>
-internal sealed record OAuthStaged(string Home, byte[] Access, TimeSpan? AccessFor);
+/// <summary>A pending generation's access token, sealed under <paramref name="Home"/>.</summary>
+internal sealed record OAuthStaged(string Home, byte[] Access);
 
 /// <summary>Whether a token's consent still stands as it's handed to the wire.</summary>
 internal enum OAuthHanded
@@ -545,16 +545,16 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
     /// <paramref name="pending"/>'s access token, opened, while it waits: none where it no longer does (or this unit disconnected
     /// it), or answered as it didn't open.
     /// </summary>
-    public async Task<(OAuthToken? Access, SealedOutcome Opened, TimeSpan? AccessFor)> StagedAsync(PendingConsent pending, OperationContext call, CancellationToken ct)
+    public async Task<(OAuthToken? Access, SealedOutcome Opened)> StagedAsync(PendingConsent pending, OperationContext call, CancellationToken ct)
     {
         var scope = Scope(pending.Key, call);
         HeldHere(call, scope, pending.Key, "read who consented");
         if (DisconnectedHere(call, scope, pending.Key) || await ledger.StagedAsync(pending.Key, pending.Turn, call, ct) is not { } staged)
         {
-            return (null, SealedOutcome.Opened, null);
+            return (null, SealedOutcome.Opened);
         }
         var (access, opened) = Open(pending.Key, staged.Home, pending.Turn, Part.Access, staged.Access);
-        return (access, access is null && opened == SealedOutcome.Opened ? SealedOutcome.Unreadable : opened, staged.AccessFor);
+        return (access, access is null && opened == SealedOutcome.Opened ? SealedOutcome.Unreadable : opened);
     }
 
     /// <summary>Whether <paramref name="pending"/> still waits as its read is handed to the wire.</summary>

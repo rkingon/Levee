@@ -781,7 +781,7 @@ public static partial class LeveeSchema
             -- once the row is held; nothing where it isn't. Nothing written.
             create or replace function {{schema}}.levee_oauth_staged_read(p_scope text, p_provider text, p_schema text, p_table text, p_key uuid, p_grant uuid,
               p_turn bigint)
-              returns table (home text, access_token bytea, access_for interval) language plpgsql security definer set search_path = {{schema}}, pg_temp
+              returns table (home text, access_token bytea) language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
               declare v_home text;
               declare v_partitioned boolean;
@@ -796,7 +796,7 @@ public static partial class LeveeSchema
                     or g.staged_access is null or g.staged_access_until <= v_now then
                   return;
                 end if;
-                return query select v_home, g.staged_access, g.staged_access_until - v_now;
+                return query select v_home, g.staged_access;
               end $$;
             -- Whether turn p_turn is still pending as its read is handed to the wire, the row held until the caller's transaction ends.
             create or replace function {{schema}}.levee_oauth_staged_hand(p_scope text, p_provider text, p_schema text, p_table text, p_key uuid, p_grant uuid,

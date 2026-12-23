@@ -98,12 +98,12 @@ internal sealed class PostgresOAuthGrantLedger : IOAuthGrantLedger
         return await beside.TransactAsync<OAuthStaged?>(async (connection, tx) =>
         {
             OAuthStaged? staged;
-            await using (var command = new NpgsqlCommand($"select s.home, s.access_token, s.access_for from {beside.Schema}.levee_oauth_staged_read($1, $2, $3, $4, $5, $6, $7) s", connection, tx))
+            await using (var command = new NpgsqlCommand($"select s.home, s.access_token from {beside.Schema}.levee_oauth_staged_read($1, $2, $3, $4, $5, $6, $7) s", connection, tx))
             {
                 command.Parameters.AddRange(Key(beside.Scope, key));
                 command.Parameters.Add(new NpgsqlParameter { Value = turn });
                 await using var read = await command.ExecuteReaderAsync(ct);
-                staged = await read.ReadAsync(ct) ? new OAuthStaged(read.GetString(0), read.GetFieldValue<byte[]>(1), read.IsDBNull(2) ? null : read.GetFieldValue<TimeSpan>(2)) : null;
+                staged = await read.ReadAsync(ct) ? new OAuthStaged(read.GetString(0), read.GetFieldValue<byte[]>(1)) : null;
             }
             // Then the row, as the caller reaches it: still naming the grant, held as the consent was begun. Read, never locked:
             // the finish that reads may have written the row in its own transaction.

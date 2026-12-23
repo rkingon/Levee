@@ -340,12 +340,6 @@ internal sealed class ProviderGrants
 
     public string Provider => _provider.Name;
 
-    /// <summary>Whose grant it is: the provider registered with <c>AddLeveeAuthorizationCode</c>, whose name keys it in the store.</summary>
-    public string Owner => _owner.Name;
-
-    /// <summary>Whether this is a sharer's view of another provider's grants.</summary>
-    public bool Shared => !ReferenceEquals(_owner, _provider);
-
     /// <summary>
     /// The path of the redirect URI its client named as the Host started, where Levee begins its consents: where their callback is
     /// mapped. Null where the app's own code makes its authorization requests.
@@ -1036,7 +1030,7 @@ internal sealed class ProviderGrants
     /// <summary>A pending consent's access token, for its one read: had now, or why not.</summary>
     public async Task<Result<string>> StagedAsync(PendingConsent pending, OperationContext call, string action, CancellationToken ct)
     {
-        (OAuthToken? Access, SealedOutcome Opened, TimeSpan? AccessFor) staged;
+        (OAuthToken? Access, SealedOutcome Opened) staged;
         try
         {
             using var store = new CancellationTokenSource(OAuthGrants.StoreTimeout);

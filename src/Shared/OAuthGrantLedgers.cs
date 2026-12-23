@@ -137,7 +137,7 @@ internal sealed class OAuthGrantsInMemory(TimeProvider time) : IOAuthGrantLedger
             var now = time.GetUtcNow();
             return Task.FromResult(Find(key, call) is { } row && row.Staged == turn && row.StagedUntil > now && row.StagedAccess is { } access
                 && (row.StagedAccessUntil is not { } until || until > now)
-                ? new OAuthStaged(Home(call), Copy(access)!, row.StagedAccessUntil - now)
+                ? new OAuthStaged(Home(call), Copy(access)!)
                 : null);
         }
     }
