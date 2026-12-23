@@ -132,6 +132,7 @@ public sealed class AgentToolsTests : IAsyncLifetime
             ["AcmeLedger:ClientId"] = "client-1",
             ["AcmeLedger:ClientSecret"] = "secret-1",
             ["AcmeDrive:Url"] = "https://drive.acme.test/",
+            ["AcmeDocs:Url"] = "https://docs.acme.test/",
             ["AcmeDrive:AuthorizeUrl"] = "https://auth.acme.test/oauth/authorize",
             ["AcmeDrive:TokenUrl"] = "https://auth.acme.test/oauth/token",
             ["AcmeDrive:ClientId"] = "client-1",

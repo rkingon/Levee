@@ -711,6 +711,50 @@ connection and whose it is (its connect operation's access word), the form's pag
 the browser comes back to, and what
 `provider.consent_required` tells the member.
 
+## One consent, several hosts
+
+A vendor whose one consent reaches several hosts (Google's mail, contacts and documents, each at its own `googleapis.com`
+host) is a provider for each host, and one of them owns the grant: it's registered with `AddLeveeAuthorizationCode`, and
+the others with `AddLeveeGrantOf<TOwner>()`, sending the connection's grant as the owner's actions do:
+
+<!-- snippet: consent-hosts -->
+```csharp
+// Acme's documents are at another host, under the member's one consent to Acme: a provider of its own, its own origin, sending
+// the Drive's grant. The Drive's provider owns it: it's consented to, refreshed and disconnected there.
+[Settings("AcmeDocs")]
+internal sealed partial record AcmeDocsSettings(Uri Url);
+
+[Provider("acme_docs", Naming = JsonKnownNamingPolicy.SnakeCaseLower, Dev = DevUses.Real, Because = "A user's documents are reached under their own consent to Acme Drive")]
+internal sealed class AcmeDocsApi(ProviderClient<AcmeDocsApi> docs)
+{
+    [ProviderAction("documents.list", Acts.Reads)]
+    public Task<Result<AcmeFiles>> DocumentsAsync(OAuthGrant grant, CancellationToken ct) =>
+        docs.SendAsync<AcmeFiles>(ProviderRequest.Get("documents").WithCredential(ProviderCredential.Granted(grant)), ct);
+}
+
+internal static class AcmeDocsSetup
+{
+    [AdapterSetup]
+    internal static void AddAcmeDocs(IServiceCollection services, IConfiguration configuration) =>
+        services.AddLeveeProvider<AcmeDocsApi, AcmeDocsSettings>(settings => settings.Url).AddLeveeGrantOf<AcmeDriveApi>();
+}
+```
+<!-- end-snippet -->
+
+The grant is the owner's: kept once, under the owner's provider name, refreshed one exchange at a time at the owner's
+token endpoint, so a refresh one host made is the token the other sends next. It's begun, finished and disconnected
+through `AuthorizationCode<TOwner>` alone, and a disconnect or a newer consent holds for every host. What each send is
+stays its own provider's: it goes only to the origin that provider was registered with as the Host started (a sharer
+whose client is configured onto a sibling's origin, or any other, sends nothing), within its own timeouts, logged,
+traced, billed and told to `ICredentialOpenings` as its own provider and action; a 401 refreshes the grant and sends once
+more, as a retry of its own send. A redirect is an answer, never followed.
+
+The owner's provider name is the grant's identity: renaming it, or making another provider the owner, orphans every
+consent kept under it, and each member consents again. A sharer registered with a credential of its own
+(`AddLeveeKey`, client credentials, `AddLeveeAuthorizationCode`) is refused as it's registered; one naming an owner
+that isn't registered with grants, or that shares another's, or one whose address isn't https, is refused as the Host
+starts ([the decision](decisions/one-consent-sent-to-a-vendors-several-hosts.md)).
+
 ## A tenant's endpoint
 
 The mirror of [inbound from a connection](inbound.md#from-a-connection): the platform sends to a URL the tenant gives (its
