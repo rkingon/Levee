@@ -222,7 +222,9 @@ internal sealed record GrantToken
 /// </summary>
 internal sealed class ProviderGrants
 {
+    // The sender: its budget, its attribution, its logs and its origin. The owner: the grant's key, token endpoint and lease.
     private readonly ProviderRegistration _provider;
+    private readonly ProviderRegistration _owner;
     private readonly ProviderRegistration _endpoint;
     private readonly AuthorizationCodeOptions _options;
     private readonly Func<AuthorizationCodeClient> _client;
@@ -236,6 +238,7 @@ internal sealed class ProviderGrants
         IServiceProvider services)
     {
         _provider = provider;
+        _owner = provider;
         _endpoint = endpoint;
         _options = options;
         _services = services;
@@ -263,7 +266,37 @@ internal sealed class ProviderGrants
         _exchanges = new(Exchanges);
     }
 
+    /// <summary>
+    /// A provider of the same vendor at another of its hosts, sending under this one's grants (<c>AddLeveeGrantOf</c>): its own
+    /// origin, budget and attribution; this one's key, token endpoint and refresh lease, so one consent and one refresh serve both.
+    /// </summary>
+    private ProviderGrants(ProviderGrants owner, ProviderRegistration sender, IServiceProvider services)
+    {
+        _provider = sender;
+        _owner = owner._owner;
+        _endpoint = owner._endpoint;
+        _options = owner._options;
+        _services = services;
+        _client = owner._client;
+        _origin = owner._origin;
+        _time = owner._time;
+        _log = owner._log;
+        _exchanges = owner._exchanges;
+        Resource = sender.Address?.Invoke(services) is { IsAbsoluteUri: true } registered && registered.Scheme == Uri.UriSchemeHttps
+            ? registered
+            : throw new ClientCredentialsRefused(AuthorizationCodeChecks.ResourceUnregistered.Format(sender.Name));
+    }
+
+    /// <summary>The grants as <paramref name="sender"/>, a provider sharing them, sends with them.</summary>
+    public ProviderGrants For(ProviderRegistration sender, IServiceProvider services) => new(this, sender, services);
+
     public string Provider => _provider.Name;
+
+    /// <summary>Whose grant it is: the provider registered with <c>AddLeveeAuthorizationCode</c>, whose name keys it in the store.</summary>
+    public string Owner => _owner.Name;
+
+    /// <summary>Whether this is a sharer's view of another provider's grants.</summary>
+    public bool Shared => !ReferenceEquals(_owner, _provider);
 
     /// <summary>
     /// The path of the redirect URI its client named as the Host started, where Levee begins its consents: where their callback is
@@ -307,11 +340,11 @@ internal sealed class ProviderGrants
         var client = _client();
         if (client.TokenEndpoint is not { IsAbsoluteUri: true } address || address.Scheme != Uri.UriSchemeHttps || !ProviderSnapshot.OnOrigin(address, _origin))
         {
-            throw new InvalidOperationException(AuthorizationCodeChecks.OriginMoved.Format(_provider.Name, ClientCredentials.Shown(_origin), ClientCredentials.Shown(client.TokenEndpoint)));
+            throw new InvalidOperationException(AuthorizationCodeChecks.OriginMoved.Format(_owner.Name, ClientCredentials.Shown(_origin), ClientCredentials.Shown(client.TokenEndpoint)));
         }
         if (TokenEndpointPath.Written(address) is null)
         {
-            throw new InvalidOperationException(ClientCredentialsChecks.EndpointUnwritten.Format(_provider.Name, ClientCredentials.Shown(address)));
+            throw new InvalidOperationException(ClientCredentialsChecks.EndpointUnwritten.Format(_owner.Name, ClientCredentials.Shown(address)));
         }
         return client;
     }
@@ -339,7 +372,7 @@ internal sealed class ProviderGrants
         {
             throw new InvalidOperationException(SealedChecks.OpenedByAnotherHolder.Format($"{_provider.Name} {action}", $"{slot.Connection}'s OAuth grant", elsewhere));
         }
-        return grant.Key(_provider.Name);
+        return grant.Key(_owner.Name);
     }
 
     /// <summary>
@@ -712,7 +745,7 @@ internal sealed class ProviderGrants
         {
             using var timer = new CancellationTokenSource(bound, _time);
             using var lookup = CancellationTokenSource.CreateLinkedTokenSource(ct, timer.Token);
-            read = await Grants.ReadAttemptAsync(_provider.Name, callback.State, call, lookup.Token);
+            read = await Grants.ReadAttemptAsync(_owner.Name, callback.State, call, lookup.Token);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -725,7 +758,7 @@ internal sealed class ProviderGrants
         {
             return Unknown("none of the caller's waits for it here");
         }
-        var key = OAuthGrantKey.Of(_provider.Name, waiting.Found.Row, waiting.Found.RowHolder);
+        var key = OAuthGrantKey.Of(_owner.Name, waiting.Found.Row, waiting.Found.RowHolder);
         if (HeldOpen.Refusal(call.Scope, key.Holder) is { } elsewhere)
         {
             throw new InvalidOperationException(SealedChecks.OpenedByAnotherHolder.Format($"{_provider.Name} {action}", $"{key.Row.Connection}'s OAuth grant", elsewhere));
@@ -790,7 +823,7 @@ internal sealed class ProviderGrants
         {
             throw new InvalidOperationException(OAuthGrantChecks.GrantOutsideItsOperation.Format(_provider.Name, action, slot.Connection));
         }
-        return Grants.DisconnectAsync(grant.Key(_provider.Name), call, ct);
+        return Grants.DisconnectAsync(grant.Key(_owner.Name), call, ct);
     }
 
     private static ProviderRequest Request<TForm>(AuthorizationCodeClient client, TForm form)
@@ -982,6 +1015,26 @@ internal static class AuthorizationCodeChecks
         "{0} is registered with both its users' grants (AddLeveeAuthorizationCode) and client credentials, so a send couldn't be told which "
         + "token it carries. Fix: one per provider; a second typed client, a provider of its own, for the vendor's calls made as the app.");
 
+    public static readonly StartupCheck ShareBeside = new(Area,
+        "{0} sends under another provider's users' grants (AddLeveeGrantOf) and is registered with {1} too, so a send couldn't be told which "
+        + "credential it carries. Fix: one per provider; send the owner's grant with ProviderCredential.Granted(<yourConnection>.Grant), and give the vendor's calls made as the app a provider of their own.");
+
+    public static readonly StartupCheck ShareOwnSelf = new(Area,
+        "{0} is registered to send under its own users' grants by AddLeveeGrantOf, which names another provider's. Fix: register {0} with "
+        + ".AddLeveeAuthorizationCode<YourSettings>(s => new AuthorizationCodeClient(...)), and AddLeveeGrantOf on each other host of the vendor.");
+
+    public static readonly StartupCheck ShareOwnerUnregistered = new(Area,
+        "{0} sends under {1}'s users' grants (AddLeveeGrantOf<{1}>), and {1} isn't a provider registered here. Fix: register it where its adapter "
+        + "is set up, services.AddLeveeProvider<{1}, YourSettings>(settings => settings.<YourUrl>).AddLeveeAuthorizationCode<YourSettings>(s => new AuthorizationCodeClient(...)).");
+
+    public static readonly StartupCheck ShareOwnerUngranted = new(Area,
+        "{0} sends under {1}'s users' grants (AddLeveeGrantOf<{2}>), and {1} isn't registered with them. Fix: register {1}'s grants, "
+        + ".AddLeveeAuthorizationCode<YourSettings>(s => new AuthorizationCodeClient(...)) on what AddLeveeProvider<{2}> returns.");
+
+    public static readonly StartupCheck ShareChained = new(Area,
+        "{0} sends under {1}'s users' grants, and {1} sends under another provider's itself: a grant has one owner, whose name keys it. "
+        + "Fix: name the owner, the provider registered with AddLeveeAuthorizationCode, in every sharer's AddLeveeGrantOf.");
+
     public static readonly RunTimeCheck OriginMoved = new(Area,
         "{0}'s token endpoint was at {1} as the Host started, and its settings now put it at {2}: the client's secret and every user's code and refresh "
         + "token would go there. Fix: keep the token endpoint's origin as the Host started with it, and restart the Host to move it.");
@@ -1072,6 +1125,57 @@ internal sealed class AuthorizationCodeAtStart : ILeveeStartCheck
 
 /// <summary>That a provider authenticates by its users' grants: what refuses a second registration, and a client of another kind.</summary>
 internal sealed record AuthorizationCodeRegistration(string ClientName, string Provider);
+
+/// <summary>That a provider sends under another's users' grants (<c>AddLeveeGrantOf</c>): what refuses a credential of its own.</summary>
+internal sealed record GrantShareRegistration(string ClientName, string Provider, Type Owner);
+
+/// <summary>Each provider sharing another's grants as a Host starts: its owner registered with them, itself no owner's sharer, its address https.</summary>
+internal sealed class GrantShareAtStart : ILeveeStartCheck
+{
+    public static readonly GrantShareAtStart Instance = new();
+
+    /// <summary>The owner's grants a sharer sends under: refused where the owner isn't registered with them, or shares another's itself.</summary>
+    public static ProviderGrants Owner(IServiceProvider services, ProviderRegistration sharer, Type owner)
+    {
+        var registered = services.GetServices<ProviderRegistration>().FirstOrDefault(p => p.Client == owner)
+            ?? throw new ClientCredentialsRefused(AuthorizationCodeChecks.ShareOwnerUnregistered.Format(sharer.Name, owner.Name));
+        if (services.GetServices<GrantShareRegistration>().Any(r => r.ClientName == registered.ClientName))
+        {
+            throw new ClientCredentialsRefused(AuthorizationCodeChecks.ShareChained.Format(sharer.Name, registered.Name));
+        }
+        if (!services.GetServices<AuthorizationCodeRegistration>().Any(r => r.ClientName == registered.ClientName))
+        {
+            throw new ClientCredentialsRefused(AuthorizationCodeChecks.ShareOwnerUngranted.Format(sharer.Name, registered.Name, owner.Name));
+        }
+        return services.GetRequiredKeyedService<ProviderGrants>(registered.ClientName);
+    }
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "Every provider's problem is named at once, none in words it may not repeat.")]
+    public Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct)
+    {
+        var problems = new List<string>();
+        foreach (var sharing in services.GetServices<GrantShareRegistration>())
+        {
+            try
+            {
+                _ = services.GetRequiredKeyedService<ProviderGrants>(sharing.ClientName);
+            }
+            catch (ClientCredentialsRefused refused)
+            {
+                problems.Add(refused.Message);
+            }
+            catch (Exception e)
+            {
+                // The owner's own problem is the owner's start check's to name.
+                if (e is not ArgumentException)
+                {
+                    problems.Add(AuthorizationCodeChecks.Unmade.Format(sharing.Provider, $"making it threw {e.GetType().Name}"));
+                }
+            }
+        }
+        return Task.FromResult<IReadOnlyList<string>>(problems);
+    }
+}
 
 /// <summary>
 /// Levee's start checks (and <see cref="StartedChecks"/>) run where a provider keeps its users' grants, whether or not the

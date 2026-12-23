@@ -1,1 +1,2 @@
 #nullable enable
+static Levee.Http.LeveeProviderServiceCollectionExtensions.AddLeveeGrantOf<TOwner>(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!
