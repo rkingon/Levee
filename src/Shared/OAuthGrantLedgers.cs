@@ -723,6 +723,7 @@ internal static class OAuthGrantConformance
             await run.LifetimeKeptAsync(ct);
             await run.AccessOnlyAsync(ct);
             await run.ScopesRefusedAsync(ct);
+            await run.StagedApartAsync(ct);
             run.Sealed();
         }
         finally
@@ -1161,6 +1162,30 @@ internal static class OAuthGrantConformance
                 }
                 Hold(refused, $"{what} reaches no grant", key);
             }
+        }
+
+        /// <summary>
+        /// A turn taken to be kept at once is never staged, a rejection of a turn not staged changes nothing, and the generation read
+        /// is the one sent. A staged turn is taken only by a callback's attempt on a row the app maps, which Postgres's tests hold.
+        /// </summary>
+        public async Task StagedApartAsync(CancellationToken ct)
+        {
+            var tenant = Tenant("t");
+            var key = Key();
+            var connected = await ConnectAsync(tenant, key, "staged-apart", ct);
+            Hold(await On(1, tenant, (g, call) => g.GenerationAsync(key, call, ct), ct) == ConsentGeneration.Of(key, connected.Generation),
+                "the generation read is the one sent", key);
+            var turn = await On(0, tenant, (g, call) => TurnOf(g.BeginConsentAsync(key, Code(), call, ct)), ct);
+            Hold(!await On(0, tenant, (g, call) => g.StageConsentAsync(key, turn!, Issued("never-staged"), TimeSpan.FromMinutes(10), call), ct),
+                "a turn taken to be kept at once is never staged", key);
+            await On(1, tenant, async (_, call) =>
+            {
+                await _nodes[1].Ledger.RejectAsync(key, turn!.Turn, call, ct);
+                return Unit.Value;
+            }, ct);
+            Hold(Access(await FreshAsync(1, tenant, key, ct)) == Plain("staged-apart"), "a turn neither staged nor kept leaves the consent that stands sent", key);
+            Hold(await On(0, tenant, (g, call) => g.EndConsentAsync(key, turn!, Issued("kept-at-once"), call), ct), "a turn rejected unstaged is still kept at once", key);
+            Hold(Access(await FreshAsync(1, tenant, key, ct)) == Plain("kept-at-once"), "a turn kept at once is sent", key);
         }
 
         /// <summary>What the ledgers were handed: no token as it was issued, and each opened only under its own purposes.</summary>
