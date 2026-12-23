@@ -504,7 +504,7 @@ public sealed class ProviderClient<TClient>
     /// </summary>
     private void HoldFromConsenting(ProviderAction action, ProviderRequest? request)
     {
-        if (AmbientOperation.Current is OperationContext { Scope.Consenting: true } consenting && !_provider.Grant
+        if (AmbientOperation.Current is { Scope.Consenting: true } consenting && !_provider.Grant
             && request?.Credential is not { Place: CredentialPlace.Grant, Waiting: not null })
         {
             throw new InvalidOperationException(HolderConsentChecks.ConsentingUses.Format(consenting.Descriptor.Name, consenting.Scope.Holder, $"send {_provider.Name} {action.Name}"));

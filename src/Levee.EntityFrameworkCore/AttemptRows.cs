@@ -9,7 +9,7 @@ namespace Levee.EntityFrameworkCore;
 /// the model maps, read under the caller's own scope and holder, so a row removed, given another grant or another holder, or
 /// out of the caller's reach since stops the finish before its code is spent. Read, never locked, beside the operation: a write
 /// that removes the row or gives it another grant takes the row before the grant, and retires the grant in its own transaction;
-/// a confirm, in the operation's own transaction, holds it.
+/// a confirm, in the operation's own transaction, holds it once it holds the grant.
 /// </summary>
 internal sealed class AttemptRows
 {

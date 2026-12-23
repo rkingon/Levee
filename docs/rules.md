@@ -4507,8 +4507,9 @@ A person's consent for a holder that has no browser (an owner connecting an agen
 that names its holder in its input: it declares `Holders = Holders.Consent`, and Levee takes the holder from the input only
 for a signed-in caller holding none, who consents for that holder's grant and does nothing else of the holder's. So this
 rule passes it, and fires instead where such an operation doesn't name the holder and the partition it consents in (an
-input that isn't an `IHeldOperation`, or isn't scoped by its own `IScopedOperation`), which would refuse every call
-`scope.holder` ([a person's consent for a holder](connections.md#a-persons-consent-for-a-holder)).
+input that isn't an `IHeldOperation`, or isn't scoped by its own `IScopedOperation`), or where it's a subscription, which
+reads the holder's stream, never consents: either would refuse every call `scope.holder`
+([a person's consent for a holder](connections.md#a-persons-consent-for-a-holder)).
 
 ## LEVEE216: A held credential is opened by its holder's call
 

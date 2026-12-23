@@ -198,6 +198,8 @@ internal interface IAgentLinks
     IQueryable<AgentLink> Links { get; }
 
     void Add(AgentLink link);
+
+    void Remove(AgentLink link);
 }
 
 internal sealed class EfAgentLinks(AgentLinksDb db) : IAgentLinks
@@ -205,6 +207,29 @@ internal sealed class EfAgentLinks(AgentLinksDb db) : IAgentLinks
     public IQueryable<AgentLink> Links => db.Set<AgentLink>();
 
     public void Add(AgentLink link) => db.Add(link);
+
+    public void Remove(AgentLink link) => db.Remove(link);
+}
+
+/// <summary>What manages every agent's connections removes one: disconnected, then gone.</summary>
+[Operation("probe.agent_link_remove", "admin", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Holders = Holders.Any, Errors = ["probe.unknown_link"])]
+public sealed record RemoveAgentLink(Guid Id, string Tenant) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class RemoveAgentLinkHandler(IAgentLinks links, AuthorizationCode<AgentDriveApi> consents) : IOperationHandler<RemoveAgentLink, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(RemoveAgentLink operation, OperationContext context, CancellationToken ct)
+    {
+        if (await links.Links.SingleOrDefaultAsync(l => l.Id == operation.Id, ct) is not { } link)
+        {
+            return Error.NotFound("probe.unknown_link", "No such link.");
+        }
+        await consents.DisconnectAsync(link.Grant, ct);
+        links.Remove(link);
+        return Unit.Value;
+    }
 }
 
 internal sealed class ConnectAgentLinkHandler(IAgentLinks links, IFlush flush, AuthorizationCode<AgentDriveApi> consents)

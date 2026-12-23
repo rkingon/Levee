@@ -1189,6 +1189,10 @@ The app composes Levee.Invitations, whose staff's levee.invitations.invite invit
 … consents for a holder (Holders = Holders.Consent), and … doesn't name the one it consents for in the partition it runs in, so every call would be refused scope.holder. Fix: name the holder and its partition in the input, public sealed record …(string Tenant, string Holder, <YourMembers>) : IOperation<YourResult>, IScopedOperation, IHeldOperation { string IScopedOperation.ScopeKey => Tenant; string? IHeldOperation.HolderKey => Holder; }, its finish's from its callback: Callback.Scope and Callback.Holder
 ```
 
+```text wrap
+… consents for a holder (Holders = Holders.Consent) and is a subscription (…), and a person consenting for a holder begins and finishes its consent by writes, reading nothing of the holder's, so every call would be refused scope.holder. Fix: take Holders = Holders.Consent off …; the holder's own stream is opened by the holder (its caller an IHeldPrincipal), or managed by Holders = Holders.Any
+```
+
 ## LEVEE216: A held credential is opened by its holder's call
 
 ```text wrap

@@ -38,6 +38,8 @@ public sealed class HolderRuleTests
         "agents.drive_connect consents for a holder (Holders = Holders.Consent), and Op doesn't name the one it consents for in the partition it runs in")]
     [InlineData("""[Operation("agents.drive_connect", "admin", Effects = Effects.Write, Idempotency = Idempotency.None, Holders = Holders.Consent, CallerScoped = true)] public sealed record Op(string Agent) : IOperation<int>, IHeldOperation { string? IHeldOperation.HolderKey => Agent; }""",
         "agents.drive_connect consents for a holder (Holders = Holders.Consent), and Op doesn't name the one it consents for in the partition it runs in")]
+    [InlineData("""[Operation("agents.drive_watch", "admin", Holders = Holders.Consent)] public sealed record Op(string Tenant, string Agent) : ISubscription<int>, IScopedOperation, IHeldOperation { string IScopedOperation.ScopeKey => Tenant; string? IHeldOperation.HolderKey => Agent; }""",
+        "agents.drive_watch consents for a holder (Holders = Holders.Consent) and is a subscription (Op)")]
     public async Task A_consent_for_a_holder_names_the_holder_and_its_partition_and_a_client_calls_it(string operation, string? refused)
     {
         var name = $"Consent{operation.GetHashCode(StringComparison.Ordinal):x8}";

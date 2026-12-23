@@ -50,16 +50,20 @@ internal sealed class PostgresOAuthGrantLedger : IOAuthGrantLedger
     {
         var db = (call.Unit as PostgresUnitOfWork)?.Context ?? throw new InvalidOperationException(OAuthGrantChecks.NoUnit.Format(call.Descriptor.Name, key.Provider));
         var connection = (NpgsqlConnection)db.Database.GetDbConnection();
-        var tx = (NpgsqlTransaction?)db.Database.CurrentTransaction?.GetDbTransaction();
-        // The row before the grant, as every writer takes them, and held until the confirm commits: one given another holder
-        // since the consent began waits for it, or is seen here.
-        if (AttemptRows.Of(db, key.Row) is not { } row || !await row.StandsAsync(connection, tx, key.Row, key.Holder, ct, share: true))
+        var tx = (NpgsqlTransaction?)db.Database.CurrentTransaction?.GetDbTransaction()
+            ?? throw new InvalidOperationException(OAuthGrantChecks.NoUnit.Format(call.Descriptor.Name, key.Provider));
+        if (AttemptRows.Of(db, key.Row) is not { } row)
         {
             return false;
         }
+        // The grant before the row, as a disconnect and the removal after it take them; the row then held until the confirm
+        // commits, so one given another holder since the consent began waits for it, or is seen here and undoes the confirm.
+        const string before = "levee_oauth_consent_confirm";
+        await tx.SaveAsync(before, ct);
+        bool confirmed;
         try
         {
-            return await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
+            confirmed = await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
                 $"select {db.LeveeSchemaName()}.levee_oauth_consent_confirm({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}) as \"Value\"",
                 call.Scope.Key ?? "", key.Provider, key.Row.Schema, key.Row.Table, key.Row.Key, key.Row.Grant, turn)).SingleAsync(ct);
         }
@@ -67,6 +71,13 @@ internal sealed class PostgresOAuthGrantLedger : IOAuthGrantLedger
         {
             throw refused;
         }
+        if (confirmed && !await row.StandsAsync(connection, tx, key.Row, key.Holder, ct, share: true))
+        {
+            await tx.RollbackAsync(before, ct);
+            return false;
+        }
+        await tx.ReleaseAsync(before, ct);
+        return confirmed;
     }
 
     public async Task RejectAsync(OAuthGrantKey key, long turn, OperationContext call, CancellationToken ct)

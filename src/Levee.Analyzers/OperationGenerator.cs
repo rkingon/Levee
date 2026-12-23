@@ -621,7 +621,11 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         {
             context?.ReportDiagnostic(Diagnostic.Create(Descriptors.HolderFromInput, location, name, type.Name));
         }
-        if (consenting && (!namesHolder || !scoped || scopes != 1))
+        if (consenting && streams)
+        {
+            context?.ReportDiagnostic(Diagnostic.Create(Descriptors.ConsentStreamed, location, name, type.Name));
+        }
+        else if (consenting && (!namesHolder || !scoped || scopes != 1))
         {
             context?.ReportDiagnostic(Diagnostic.Create(Descriptors.ConsentHolderUnnamed, location, name, type.Name));
         }

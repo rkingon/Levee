@@ -521,6 +521,10 @@ public sealed partial class Dispatcher
         {
             return Error.Forbidden(LeveeErrors.HolderElsewhere, $"{descriptor.Name} consents for a holder its caller doesn't hold, and its caller holds {held}: a holder's own call never consents for it.");
         }
+        if (descriptor.Streams)
+        {
+            return Error.Forbidden(LeveeErrors.HolderElsewhere, $"{descriptor.Name} consents for a holder and streams, and a person consenting for a holder reads nothing of the holder's.");
+        }
         if (operation is not IHeldOperation { HolderKey: { } key } || string.IsNullOrWhiteSpace(key))
         {
             return Error.Validation(LeveeErrors.InvalidInput, $"{descriptor.Name} consents for a holder, and its input names none.");

@@ -1172,6 +1172,11 @@ internal static class Descriptors
         "{0} consents for a holder (Holders = Holders.Consent), and {1} doesn't name the one it consents for in the partition it runs in, so every call would be refused scope.holder. "
         + "Fix: name the holder and its partition in the input, public sealed record {1}(string Tenant, string Holder, <YourMembers>) : IOperation<YourResult>, IScopedOperation, IHeldOperation "
         + "{{ string IScopedOperation.ScopeKey => Tenant; string? IHeldOperation.HolderKey => Holder; }}, its finish's from its callback: Callback.Scope and Callback.Holder");
+    public static readonly DiagnosticDescriptor ConsentStreamed = Rule(
+        "LEVEE215", "A holder named by the input is the platform's own operation's",
+        "{0} consents for a holder (Holders = Holders.Consent) and is a subscription ({1}), and a person consenting for a holder begins and finishes its consent "
+        + "by writes, reading nothing of the holder's, so every call would be refused scope.holder. "
+        + "Fix: take Holders = Holders.Consent off {1}; the holder's own stream is opened by the holder (its caller an IHeldPrincipal), or managed by Holders = Holders.Any");
     public static readonly DiagnosticDescriptor CredentialEveryHolder = Rule(
         "LEVEE216", "A held credential is opened by its holder's call",
         "{0} handles {1}, which reaches every holder's rows (Holders = Holders.Any), and hands {2}, a credential read from a row, to {3}: a credential opens for "

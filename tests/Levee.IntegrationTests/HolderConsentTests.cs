@@ -457,27 +457,72 @@ public sealed class HolderConsentTests : IClassFixture<PostgresFixture>, IAsyncD
     }
 
     [Fact]
-    public async Task A_Host_of_0_20_still_rolling_finishes_an_ordinary_attempt_through_its_own_writers_and_never_a_staged_turn()
+    public async Task A_confirm_and_a_removal_of_its_row_take_the_grant_then_the_row_and_neither_waits_on_the_other_forever()
     {
         await HostAsync();
-        var begun = (await SendAsync(new ConnectAgentLink(Guid.CreateVersion7(), _tenant, Agent), Admin())).Value;
+        var link = await ConnectedAsync();
+        var after = Gate.New();
+        FinishPlans.ByLink[link] = new FinishPlan(FinishStep.ConfirmAlone, AfterDecision: after);
+        var begun = (await SendAsync(new ConnectAgentLink(link, _tenant, Agent), Admin())).Value;
 
+        var confirming = SendAsync(new FinishAgentLink(CallbackOf(begun)), Admin());
+        await after.Reached.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        // On a connection of its own: its disconnect waits on the grant the confirm holds, then removes the row the confirm read.
+        var removing = SendAsync(new RemoveAgentLink(link, _tenant), Admin());
+        await Task.Delay(200, Ct);
+        Assert.False(removing.IsCompleted);
+        after.Go.SetResult();
+        var confirmed = await confirming.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        var removed = await removing.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        FinishPlans.ByLink.TryRemove(link, out _);
+
+        Assert.True(confirmed.IsSuccess, confirmed.Error?.Message);
+        Assert.True(removed.IsSuccess, removed.Error?.Message);
+        Assert.Equal(0, await _postgres.CountAsync($"select count(*) from {AgentLinksDb.Table} where id = '{link}'"));
+        Assert.Equal(0, await _postgres.CountAsync($"select count(*) from levee_oauth_grant where scope = '{_tenant}' and state <> 'none'"));
+    }
+
+    [Fact]
+    public async Task A_Host_of_0_20_still_rolling_finishes_an_ordinary_consent_through_its_own_writers_and_never_a_turn_taken_to_wait()
+    {
+        await HostAsync();
+        var (row, grant) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        var digest = OAuthGrants.StateDigest("state-0-20");
+        var key = $"'{_tenant}', 'agent_drive', 'public', '{AgentLinksDb.Table}', '{row}', '{grant}'";
+        await _postgres.ExecuteAsync($"insert into {AgentLinksDb.Table} (id, tenant, holder, grant_id) values ('{row}', '{_tenant}', null, '{grant}')");
+
+        // 0.20's writers, as a Host of it calls them, as the app's role: begun, read, finished, kept.
+        Assert.Equal(true, await AsAppAsync($"select levee_oauth_attempt_begin({key}, null, gen_random_uuid(), $1, 'ada', 'app', 'https://app.test/cb', '\\x00'::bytea, now() + interval '10 minutes')", digest));
+        var id = await AsAppAsync("select id from levee_oauth_attempt_read($1, 'agent_drive', $2, 'ada')", _tenant, digest);
+        var until = await AsAppAsync("select until from levee_oauth_attempt_read($1, 'agent_drive', $2, 'ada')", _tenant, digest);
+        var turn = (long)(await AsAppAsync($"select turn from levee_oauth_attempt_finish({key}, $1, $2, 'ada', $3)", id, until, OAuthGrants.StateDigest("code-0-20")))!;
+        Assert.Equal(true, await AsAppAsync($"select levee_oauth_consent_end({key}, $1, null, null, '\\x01'::bytea)", turn));
+        Assert.Equal(1L, await _postgres.CountAsync($"select count(*) from levee_oauth_grant where scope = '{_tenant}' and generation = $1 and state = 'connected'", turn));
+
+        // A turn taken to wait for the app's decision: 0.20's end keeps nothing of it, and the consent that stood stands.
+        await _postgres.ExecuteAsync($"update levee_oauth_grant set consent = consent + 1, pending = consent + 1, pending_staged = true where scope = '{_tenant}'");
+        Assert.Equal(false, await AsAppAsync($"select levee_oauth_consent_end({key}, $1, '\\x02'::bytea, null, null)", turn + 1));
+        Assert.Equal(1L, await _postgres.CountAsync($"select count(*) from levee_oauth_grant where scope = '{_tenant}' and generation = $1 and refresh_token = '\\x01'::bytea", turn));
+    }
+
+    /// <summary>A statement as the app's role in the test's scope, its values $1 on: its one value.</summary>
+    private async Task<object?> AsAppAsync(string sql, params object?[] values)
+    {
         await using var app = new NpgsqlConnection(_postgres.App);
         await app.OpenAsync(Ct);
         await using var tx = await app.BeginTransactionAsync(Ct);
-        await using (var set = new NpgsqlCommand("select set_config('levee.scope', $1, true), set_config('levee.holder', $2, true)", app, tx)
-        {
-            Parameters = { new() { Value = _tenant }, new() { Value = Agent } },
-        })
+        await using (var set = new NpgsqlCommand("select set_config('levee.scope', $1, true)", app, tx) { Parameters = { new() { Value = _tenant } } })
         {
             await set.ExecuteNonQueryAsync(Ct);
         }
-        await using var read = new NpgsqlCommand("select count(*) from levee_oauth_attempt_read($1, 'agent_drive', $2, $3)", app, tx)
+        await using var command = new NpgsqlCommand(sql, app, tx);
+        foreach (var value in values)
         {
-            Parameters = { new() { Value = _tenant }, new() { Value = OAuthGrants.StateDigest(begun.State) }, new() { Value = Admin().Subject } },
-        };
-        // 0.20's lookup reads ordinary attempts alone: a consent for a holder isn't one a Host that predates it can finish.
-        Assert.Equal(0L, await read.ExecuteScalarAsync(Ct));
+            command.Parameters.Add(new NpgsqlParameter { Value = value ?? DBNull.Value });
+        }
+        var answer = await command.ExecuteScalarAsync(Ct);
+        await tx.CommitAsync(Ct);
+        return answer is DBNull ? null : answer;
     }
 
     /// <summary>A browser's cookie jar, which the test server's handler doesn't keep.</summary>

@@ -1958,7 +1958,7 @@ A … written to the wire is default(…), never made by its own parse, and its 
 ### After confirm
 
 ```text wrap
-… asked to … with …'s OAuth grant for a connection after confirming a consent of it in the same operation, whose transaction holds the grant until it ends. Fix: confirm last, after the consent's read of who consented, and send from an operation of its own once the confirm has committed (a job the confirming write enqueues, await <yourJobs>.EnqueueAsync(new <YourSend>(<yourConnection>.Id), ct)).
+… asked to … with …'s OAuth grant for a connection after confirming a consent of it in the same operation, whose transaction holds the grant until it ends. Fix: confirm last, after the consent's read of who consented, and send from an operation of its own once the confirm has committed: a job the confirming write enqueues, await <yourJobs>.EnqueueAsync(new <YourSend>(<yourConnection>.Id), ct), or, for a person's consent for a holder, which enqueues nothing of the holder's, the holder's own next call.
 ```
 
 ### At parent level
