@@ -31,6 +31,8 @@ internal sealed class EfAgentDriveConnections(AppDbContext db) : IAgentDriveConn
     public void Add(AgentDriveConnection connection) => db.Set<AgentDriveConnection>().Add(connection);
 
     public Task<AgentDriveConnection?> FindAsync(Guid id, CancellationToken ct) => db.Set<AgentDriveConnection>().SingleOrDefaultAsync(c => c.Id == id, ct);
+
+    public Task<AgentDriveConnection> GetAsync(Guid id, CancellationToken ct) => db.Set<AgentDriveConnection>().SingleAsync(c => c.Id == id, ct);
 }
 
 // begin-snippet: agent-consent-client

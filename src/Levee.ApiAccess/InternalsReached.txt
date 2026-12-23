@@ -83,6 +83,7 @@ Levee.StoredApiKey
 Levee.StoredApiKey.StoredApiKey(System.Guid, byte[], string, string[], System.DateTimeOffset?, string)
 Levee.StoredClient
 Levee.StoredClient.StoredClient(System.Guid, byte[], Levee.ClientBinding, string[], bool, bool, bool)
+Levee.WorkScope.Consenting
 Levee.WorkScope.EveryHolder
 
 [Levee.EntityFrameworkCore]

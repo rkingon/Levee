@@ -9,6 +9,8 @@ public interface IAgentDriveConnections : IRepository<AgentDriveConnection>
     void Add(AgentDriveConnection connection);
 
     Task<AgentDriveConnection?> FindAsync(Guid id, CancellationToken ct);
+
+    Task<AgentDriveConnection> GetAsync(Guid id, CancellationToken ct);
 }
 
 // begin-snippet: agent-consent-port
@@ -30,8 +32,8 @@ public interface IAgentDrive
 // end-snippet
 
 // begin-snippet: agent-consent-handler
-// The start: the agent's connection, made the first time (held to the agent, as the database holds the owner's call to it)
-// and flushed so its grant is saved, and the consent begun for it.
+// The start: the agent's connection, made the first time (held to the agent, as the database holds the owner's call to it,
+// which sees no other agent's) and flushed so its grant is saved, and the consent begun for it.
 internal sealed class ConnectAgentDriveHandler(IAgentDriveConnections connections, IFlush flush, IAgentDrive drive)
     : IOperationHandler<ConnectAgentDrive, OAuthConsentRequest>
 {
@@ -42,9 +44,7 @@ internal sealed class ConnectAgentDriveHandler(IAgentDriveConnections connection
             connections.Add(connection = AgentDriveConnection.Start(operation.Connection, operation.Tenant, context.Scope.Holder!));
             await flush.FlushAsync(ct);
         }
-        return connection.HeldBy(context.Scope.Holder)
-            ? await drive.BeginConsentAsync(connection.Grant, ct)
-            : Error.NotFound("agents.unknown_drive", "The agent has no such Drive connection.");
+        return await drive.BeginConsentAsync(connection.Grant, ct);
     }
 }
 
@@ -61,7 +61,8 @@ internal sealed class ConsentAgentDriveHandler(IAgentDriveConnections connection
         }
         var pending = finished.Value;
         var account = await drive.AccountAsync(pending, ct);
-        if (!account.IsSuccess || await connections.FindAsync(pending.Connection, ct) is not { } connection || !connection.Reaches(account.Value))
+        var connection = await connections.GetAsync(pending.Connection, ct);
+        if (!account.IsSuccess || !connection.Reaches(account.Value))
         {
             await drive.RejectAsync(pending, ct);
             return account.IsSuccess

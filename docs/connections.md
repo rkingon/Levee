@@ -778,8 +778,8 @@ confirms last:
 
 <!-- snippet: agent-consent-handler -->
 ```csharp
-// The start: the agent's connection, made the first time (held to the agent, as the database holds the owner's call to it)
-// and flushed so its grant is saved, and the consent begun for it.
+// The start: the agent's connection, made the first time (held to the agent, as the database holds the owner's call to it,
+// which sees no other agent's) and flushed so its grant is saved, and the consent begun for it.
 internal sealed class ConnectAgentDriveHandler(IAgentDriveConnections connections, IFlush flush, IAgentDrive drive)
     : IOperationHandler<ConnectAgentDrive, OAuthConsentRequest>
 {
@@ -790,9 +790,7 @@ internal sealed class ConnectAgentDriveHandler(IAgentDriveConnections connection
             connections.Add(connection = AgentDriveConnection.Start(operation.Connection, operation.Tenant, context.Scope.Holder!));
             await flush.FlushAsync(ct);
         }
-        return connection.HeldBy(context.Scope.Holder)
-            ? await drive.BeginConsentAsync(connection.Grant, ct)
-            : Error.NotFound("agents.unknown_drive", "The agent has no such Drive connection.");
+        return await drive.BeginConsentAsync(connection.Grant, ct);
     }
 }
 
@@ -809,7 +807,8 @@ internal sealed class ConsentAgentDriveHandler(IAgentDriveConnections connection
         }
         var pending = finished.Value;
         var account = await drive.AccountAsync(pending, ct);
-        if (!account.IsSuccess || await connections.FindAsync(pending.Connection, ct) is not { } connection || !connection.Reaches(account.Value))
+        var connection = await connections.GetAsync(pending.Connection, ct);
+        if (!account.IsSuccess || !connection.Reaches(account.Value))
         {
             await drive.RejectAsync(pending, ct);
             return account.IsSuccess
@@ -885,8 +884,6 @@ public sealed class AgentDriveConnection : IAggregateRoot
 
     public static AgentDriveConnection Start(Guid id, string tenant, string agent) => new(id, tenant, agent);
 
-    public bool HeldBy(string? agent) => Agent == agent;
-
     /// <summary>Whether a consent that reached <paramref name="account"/> may stand: the account the agent's Drive reached before, or a first.</summary>
     public bool Reaches(string account) => Account is null || Account == account;
 
@@ -905,7 +902,7 @@ public sealed class AgentDriveConnection : IAggregateRoot
 // steps consent for the agent the input names (Holders = Holders.Consent), under one access word, and the owner's call holds
 // no agent of its own.
 [Operation("agents.drive_connect", "owner", Summary = "Starts connecting an agent's Acme Drive by the owner's own consent: where their browser goes.",
-    Effects = Effects.Write, Idempotency = Idempotency.None, Holders = Holders.Consent, Errors = ["agents.unknown_drive"])]
+    Effects = Effects.Write, Idempotency = Idempotency.None, Holders = Holders.Consent)]
 public sealed record ConnectAgentDrive(string Tenant, Guid Agent, Guid Connection) : IOperation<OAuthConsentRequest>, IScopedOperation, IHeldOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
@@ -916,7 +913,7 @@ public sealed record ConnectAgentDrive(string Tenant, Guid Agent, Guid Connectio
 // The callback's: the scope and the agent it was begun for, as the mapping checked them.
 [Operation("agents.drive_consent", "owner", Summary = "Finishes connecting an agent's Acme Drive, once the account it reached is the one it had.",
     Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent, Holders = Holders.Consent,
-    Errors = ["agents.unknown_drive", "agents.drive_other_account"])]
+    Errors = ["agents.drive_other_account"])]
 public sealed record ConsentAgentDrive(OAuthConsentCallback Callback) : IOperation<Unit>, IScopedOperation, IHeldOperation
 {
     string IScopedOperation.ScopeKey => Callback.Scope;

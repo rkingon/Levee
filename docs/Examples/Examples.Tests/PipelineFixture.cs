@@ -73,6 +73,11 @@ public sealed class PipelineFixture : IAsyncLifetime
 
     public VendorWire DriveTokens { get; private set; } = null!;
 
+    /// <summary>The agents' Acme Drive and its token endpoint, faked apart: an owner's consent for an agent is exchanged at one, read at the other.</summary>
+    public VendorWire AgentDrive { get; private set; } = null!;
+
+    public VendorWire AgentDriveTokens { get; private set; } = null!;
+
     /// <summary>Acme's chat gateway, faked on loopback: the socket adapter connects to it as its setting names it, and a test plays Acme there.</summary>
     public VendorSocket Chat { get; private set; } = null!;
 
@@ -156,6 +161,8 @@ public sealed class PipelineFixture : IAsyncLifetime
                 Outbound = services.AddLeveeVendorWire("levee_webhooks");
                 Drive = services.AddLeveeVendorWire("acme_drive");
                 DriveTokens = services.AddLeveeVendorWire("acme_drive_authorization_code");
+                AgentDrive = services.AddLeveeVendorWire("acme_agent_drive");
+                AgentDriveTokens = services.AddLeveeVendorWire("acme_agent_drive_authorization_code");
                 services.AddLeveeVendorSocket(Chat);
                 Endpoints = services.AddLeveeEndpointResolver();
                 // The worker's queues besides the Host's own, so an estimate's recompute a test starts runs here too.

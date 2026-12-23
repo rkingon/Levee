@@ -32,8 +32,6 @@ public sealed class AgentDriveConnection : IAggregateRoot
 
     public static AgentDriveConnection Start(Guid id, string tenant, string agent) => new(id, tenant, agent);
 
-    public bool HeldBy(string? agent) => Agent == agent;
-
     /// <summary>Whether a consent that reached <paramref name="account"/> may stand: the account the agent's Drive reached before, or a first.</summary>
     public bool Reaches(string account) => Account is null || Account == account;
 

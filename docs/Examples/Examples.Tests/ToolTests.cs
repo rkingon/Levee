@@ -119,7 +119,7 @@ public sealed class ToolTests
         Assert.Equal(true, unmigrated);
         Assert.Equal(1L, readOn);
         Assert.Equal(1, settled);
-        Assert.Equal((before.App + ",20261213120000_CredentialLeads,20261214120000_LeveeModules,20261214130000_ConsentAttempts,20261216000000_ReadOncePolicies",
+        Assert.Equal((before.App + ",20261213120000_CredentialLeads,20261214120000_LeveeModules,20261214130000_ConsentAttempts,20261216000000_ReadOncePolicies,20261223000000_AgentDriveConnections",
             before.Identity + ",20261216000000_WebSessions,20261217000000_GuestMoves,20261218000000_ClientHeld,20261219000000_SignInChallenges,20261220000000_ChallengeLifecycle", before.Server), upgraded);
         Assert.Equal(upgraded, await HistoriesAsync(owner));
         Assert.Equal(1L, await NotesAsync(app));
