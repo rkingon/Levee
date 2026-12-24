@@ -63,7 +63,7 @@ internal sealed class PostgresUsageLedger(IServiceProvider services, TimeProvide
         {
             await connection.OpenAsync(ct);
             await using var tx = await connection.BeginTransactionAsync(ct);
-            await PostgresBilledSendLedger.ScopeAsync(connection, tx, recordedFor.Scope, target, ct, UsageChecks.Elsewhere);
+            await PostgresBilledSendLedger.ScopeAsync(connection, tx, recordedFor.Scope, target, ct, found => UsageChecks.Elsewhere.Format(found));
             await WriteAsync(entry, recordedFor, schema, connection, tx, ct);
             await tx.CommitAsync(ct);
         }
@@ -213,9 +213,9 @@ internal static class UsageReadChecks
         var named = recorded.Count == 1 ? $"The meter {recorded[0]} is" : $"The meters {string.Join(", ", recorded)} are";
         return found switch
         {
-            "missing" => NotInstalled.Format(named, $"{schema}'s Levee schema has no {LeveeSchema.UsageTable} or its writer (an installation from before 0.23.0)"),
-            "ungranted" => NotInstalled.Format(named, $"the runtime role isn't granted {table}'s read and its writer"),
-            "excess" => Overgranted.Format(named, table),
+            "missing" => UsageReadChecks.NotInstalled.Format(named, $"{schema}'s Levee schema has no {LeveeSchema.UsageTable} or its writer (an installation from before 0.23.0)"),
+            "ungranted" => UsageReadChecks.NotInstalled.Format(named, $"the runtime role isn't granted {table}'s read and its writer"),
+            "excess" => UsageReadChecks.Overgranted.Format(named, table),
             _ => null,
         };
     }

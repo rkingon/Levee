@@ -228,6 +228,8 @@ public sealed class UsageTests
     [Fact]
     public async Task A_report_is_measured_by_its_meter_unit_operation_and_entry_and_nothing_of_whom()
     {
+        using var root = new System.Diagnostics.Activity("usage-test").Start();
+        var trace = root.TraceId;
         var measured = new List<(double Value, Dictionary<string, object?> Tags)>();
         using var listener = new MeterListener();
         listener.InstrumentPublished = (instrument, l) =>
@@ -239,9 +241,9 @@ public sealed class UsageTests
         };
         listener.SetMeasurementEventCallback<double>((_, value, tags, _) =>
         {
-            var named = tags.ToArray().ToDictionary(t => t.Key, t => t.Value);
-            if (named.GetValueOrDefault("levee.operation") as string == "probe.usage")
+            if (System.Diagnostics.Activity.Current?.TraceId == trace)
             {
+                var named = tags.ToArray().ToDictionary(t => t.Key, t => t.Value);
                 lock (measured)
                 {
                     measured.Add((value, named));
@@ -252,7 +254,8 @@ public sealed class UsageTests
 
         await Services().GetRequiredService<Dispatcher>().SendFromClientAsync(Entry.Mcp, "probe.usage", Json(new ReportUsage("acme", "probe.tokens", 250m)), Ada, Ct);
 
-        var (value, tags) = Assert.Single(measured, m => (string?)m.Tags["levee.meter"] == "probe.tokens" && (string?)m.Tags["levee.entry"] == "mcp");
+        var (value, tags) = Assert.Single(measured);
+        Assert.Equal(("probe.tokens", "probe.usage", "mcp"), ((string?)tags["levee.meter"], (string?)tags["levee.operation"], (string?)tags["levee.entry"]));
         Assert.Equal(250d, value);
         Assert.Equal(["levee.entry", "levee.meter", "levee.meter.unit", "levee.operation"], tags.Keys.Order(StringComparer.Ordinal));
         Assert.Equal("{token}", tags["levee.meter.unit"]);

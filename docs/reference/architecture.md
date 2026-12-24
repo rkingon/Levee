@@ -59,129 +59,132 @@ flowchart LR
   p6{{"Examples.Application.IAgentDriveConnections"}}
   a1 -->|declares port| p6
   a0 -->|implements| p6
-  p7{{"Examples.Application.IBills"}}
+  p7{{"Examples.Application.IAssistant"}}
   a1 -->|declares port| p7
   a0 -->|implements| p7
-  p8{{"Examples.Application.IBuilds"}}
+  p8{{"Examples.Application.IBills"}}
   a1 -->|declares port| p8
   a0 -->|implements| p8
-  p9{{"Examples.Application.ICampaigns"}}
+  p9{{"Examples.Application.IBuilds"}}
   a1 -->|declares port| p9
   a0 -->|implements| p9
-  p10{{"Examples.Application.IDevices"}}
+  p10{{"Examples.Application.ICampaigns"}}
   a1 -->|declares port| p10
   a0 -->|implements| p10
-  p11{{"Examples.Application.IDigests"}}
+  p11{{"Examples.Application.IDevices"}}
   a1 -->|declares port| p11
   a0 -->|implements| p11
-  p12{{"Examples.Application.IDomainProofs"}}
+  p12{{"Examples.Application.IDigests"}}
   a1 -->|declares port| p12
   a0 -->|implements| p12
-  p13{{"Examples.Application.IDrive"}}
+  p13{{"Examples.Application.IDomainProofs"}}
   a1 -->|declares port| p13
   a0 -->|implements| p13
-  p14{{"Examples.Application.IDriveConnections"}}
+  p14{{"Examples.Application.IDrive"}}
   a1 -->|declares port| p14
   a0 -->|implements| p14
-  p15{{"Examples.Application.IEstimates"}}
+  p15{{"Examples.Application.IDriveConnections"}}
   a1 -->|declares port| p15
   a0 -->|implements| p15
-  p16{{"Examples.Application.IInbox"}}
+  p16{{"Examples.Application.IEstimates"}}
   a1 -->|declares port| p16
   a0 -->|implements| p16
-  p17{{"Examples.Application.IKeywordRoutes"}}
+  p17{{"Examples.Application.IInbox"}}
   a1 -->|declares port| p17
   a0 -->|implements| p17
-  p18{{"Examples.Application.ILedgers"}}
+  p18{{"Examples.Application.IKeywordRoutes"}}
   a1 -->|declares port| p18
   a0 -->|implements| p18
-  p19{{"Examples.Application.IMailer"}}
+  p19{{"Examples.Application.ILedgers"}}
   a1 -->|declares port| p19
-  a0 -->|implements as acme| p19
-  a0 -->|implements as outbox| p19
-  p20{{"Examples.Application.INoteCounts"}}
+  a0 -->|implements| p19
+  p20{{"Examples.Application.IMailer"}}
   a1 -->|declares port| p20
-  a0 -->|implements| p20
-  p21{{"Examples.Application.INoteFeed"}}
+  a0 -->|implements as acme| p20
+  a0 -->|implements as outbox| p20
+  p21{{"Examples.Application.INoteCounts"}}
   a1 -->|declares port| p21
   a0 -->|implements| p21
-  p22{{"Examples.Application.INoteViews"}}
+  p22{{"Examples.Application.INoteFeed"}}
   a1 -->|declares port| p22
   a0 -->|implements| p22
-  p23{{"Examples.Application.INotes"}}
+  p23{{"Examples.Application.INoteViews"}}
   a1 -->|declares port| p23
   a0 -->|implements| p23
-  p24{{"Examples.Application.IOperatorAccounts"}}
+  p24{{"Examples.Application.INotes"}}
   a1 -->|declares port| p24
   a0 -->|implements| p24
-  p25{{"Examples.Application.IOrganizationProfiles"}}
+  p25{{"Examples.Application.IOperatorAccounts"}}
   a1 -->|declares port| p25
   a0 -->|implements| p25
-  p26{{"Examples.Application.IPayments"}}
+  p26{{"Examples.Application.IOrganizationProfiles"}}
   a1 -->|declares port| p26
-  a0 -->|implements as acme| p26
-  p27{{"Examples.Application.IReceiptPrinter"}}
+  a0 -->|implements| p26
+  p27{{"Examples.Application.IPayments"}}
   a1 -->|declares port| p27
-  a0 -->|implements| p27
-  p28{{"Examples.Application.IReminderChannels"}}
+  a0 -->|implements as acme| p27
+  p28{{"Examples.Application.IReceiptPrinter"}}
   a1 -->|declares port| p28
-  a0 -->|implements as sandbox| p28
-  p29{{"Examples.Application.IReminders"}}
+  a0 -->|implements| p28
+  p29{{"Examples.Application.IReminderChannels"}}
   a1 -->|declares port| p29
-  a0 -->|implements| p29
-  p30{{"Examples.Application.IReplies"}}
+  a0 -->|implements as sandbox| p29
+  p30{{"Examples.Application.IReminders"}}
   a1 -->|declares port| p30
   a0 -->|implements| p30
-  p31{{"Examples.Application.IRestoreAttempts"}}
+  p31{{"Examples.Application.IReplies"}}
   a1 -->|declares port| p31
   a0 -->|implements| p31
-  p32{{"Examples.Application.ISentMessages"}}
+  p32{{"Examples.Application.IRestoreAttempts"}}
   a1 -->|declares port| p32
   a0 -->|implements| p32
-  p33{{"Examples.Application.IShippingRates"}}
+  p33{{"Examples.Application.ISentMessages"}}
   a1 -->|declares port| p33
-  a0 -->|implements as acme| p33
-  a0 -->|implements as embedded| p33
-  a0 -->|implements as fixed| p33
-  p34{{"Examples.Application.ISignOnDomains"}}
+  a0 -->|implements| p33
+  p34{{"Examples.Application.IShippingRates"}}
   a1 -->|declares port| p34
-  a0 -->|implements| p34
-  p35{{"Examples.Application.ISignOnProviders"}}
+  a0 -->|implements as acme| p34
+  a0 -->|implements as embedded| p34
+  a0 -->|implements as fixed| p34
+  p35{{"Examples.Application.ISignOnDomains"}}
   a1 -->|declares port| p35
   a0 -->|implements| p35
-  p36{{"Examples.Application.ISubscriptions"}}
+  p36{{"Examples.Application.ISignOnProviders"}}
   a1 -->|declares port| p36
   a0 -->|implements| p36
-  p37{{"Examples.Application.ITeams"}}
+  p37{{"Examples.Application.ISubscriptions"}}
   a1 -->|declares port| p37
   a0 -->|implements| p37
-  p38{{"Examples.Application.ITenantConnections"}}
+  p38{{"Examples.Application.ITeams"}}
   a1 -->|declares port| p38
   a0 -->|implements| p38
-  p39{{"Examples.Application.ITenantNames"}}
+  p39{{"Examples.Application.ITenantConnections"}}
   a1 -->|declares port| p39
   a0 -->|implements| p39
-  p40{{"Examples.Application.ITenantSignOns"}}
+  p40{{"Examples.Application.ITenantNames"}}
   a1 -->|declares port| p40
   a0 -->|implements| p40
-  p41{{"Examples.Application.ITenantStanding"}}
+  p41{{"Examples.Application.ITenantSignOns"}}
   a1 -->|declares port| p41
   a0 -->|implements| p41
-  p42{{"Examples.Application.ITenantWebhooks"}}
+  p42{{"Examples.Application.ITenantStanding"}}
   a1 -->|declares port| p42
   a0 -->|implements| p42
-  p43{{"Examples.Application.ITenants"}}
+  p43{{"Examples.Application.ITenantWebhooks"}}
   a1 -->|declares port| p43
   a0 -->|implements| p43
-  p44{{"Examples.Application.ITexter"}}
+  p44{{"Examples.Application.ITenants"}}
   a1 -->|declares port| p44
   a0 -->|implements| p44
-  p45{{"Examples.Application.IWebhookDeliveries"}}
+  p45{{"Examples.Application.ITexter"}}
   a1 -->|declares port| p45
   a0 -->|implements| p45
-  p46{{"Examples.Onboarding.Application.IChecklists"}}
-  a9 -->|declares port| p46
-  a8 -->|implements| p46
+  p46{{"Examples.Application.IWebhookDeliveries"}}
+  a1 -->|declares port| p46
+  a0 -->|implements| p46
+  p47{{"Examples.Onboarding.Application.IChecklists"}}
+  a9 -->|declares port| p47
+  a8 -->|implements| p47
   v0[/"acme"/]
   v1[/"acme_agent_drive"/]
   v2[/"acme_auth"/]
@@ -321,7 +324,7 @@ title: "Operations: what the Host serves, by the assembly declaring each, and th
 ---
 flowchart LR
   subgraph a1["Examples.Application"]
-    o135["sso.route<br/>sso · read · unscoped"]
+    o136["sso.route<br/>sso · read · unscoped"]
   end
   subgraph a4["Examples.Contracts"]
     o0["acme.check<br/>member · read · input"]
@@ -336,158 +339,159 @@ flowchart LR
     o9["acme.webhook_key<br/>member · write · input"]
     o10["agents.drive_connect<br/>owner · write · input"]
     o11["agents.drive_consent<br/>owner · write|external · input"]
-    o12["bills.issue<br/>member · write · input"]
-    o13["bills.issue_due<br/>member · write · input"]
-    o14["campaigns.estimate<br/>member · read · input"]
-    o15["campaigns.publish_estimate<br/>member · write · input"]
-    o16["campaigns.queue_stale_estimates<br/>system · write · platform"]
-    o17["campaigns.read<br/>member · read · input"]
-    o18["campaigns.revise<br/>member · write · input"]
-    o19["campaigns.start_backfill<br/>system · write · platform"]
-    o20["clients.hand_over<br/>member · write · input"]
-    o21["clients.list<br/>member · read · input"]
-    o22["clients.register<br/>member · write · input"]
-    o23["clients.register_vaulted<br/>member · write · input"]
-    o24["clients.revoke<br/>member · write · input"]
-    o25["consents.mine<br/>person · read · unscoped"]
-    o26["consents.revoke<br/>person · write · unscoped"]
-    o27["content.published<br/>system · write · platform"]
-    o28["devices.find<br/>member · read · input"]
-    o29["digests.mail<br/>member · external · input"]
-    o30["digests.record<br/>member · write · input"]
-    o31["digests.record_review_failed<br/>member · write · input"]
-    o32["digests.rerun<br/>member · write · input"]
-    o33["digests.review_year<br/>member · write · input"]
-    o34["digests.sent<br/>member · read · input"]
-    o35["digests.start_nightly<br/>system · write · platform"]
-    o36["drive.connect<br/>member · write · input"]
-    o37["drive.consent<br/>member · write|external · input"]
-    o38["drive.disconnect<br/>member · write · input"]
-    o39["drive.files<br/>member · read · input"]
-    o40["hooks.deliver<br/>webhooks · external · input"]
-    o41["hooks.deliveries<br/>member · read · input"]
-    o42["hooks.list<br/>member · read · input"]
-    o43["hooks.replay<br/>member · write · input"]
-    o44["hooks.rotate<br/>member · write · input"]
-    o45["hooks.subscribe<br/>member · write · input"]
-    o46["hooks.turn_on<br/>member · write · input"]
-    o47["hooks.unsubscribe<br/>member · write · input"]
-    o48["identity.verify<br/>member · write · input"]
-    o49["invitations.accept<br/>person · write · input"]
-    o50["invitations.decline<br/>person · write · unscoped"]
-    o51["invitations.list<br/>owner · read · input"]
-    o52["invitations.mine<br/>person · read · unscoped"]
-    o53["invitations.revoke<br/>owner · write · input"]
-    o54["invitations.send<br/>invitations · external · unscoped"]
-    o55["invitations.send_to_organization<br/>invitations · external · unscoped"]
-    o56["keys.issue<br/>member · write · input"]
-    o57["keys.issue_agent<br/>member · write · input"]
-    o58["keys.list<br/>member · read · input"]
-    o59["keys.revoke<br/>member · write · input"]
-    o84["members.grant<br/>owner · write · input"]
-    o85["members.invite<br/>owner · write · input"]
-    o86["members.mine<br/>member · read · unscoped"]
-    o87["notes.call_off_reminder<br/>member · write · input"]
-    o88["notes.count<br/>member · read · input"]
-    o89["notes.create<br/>member · write · input"]
-    o90["notes.export_csv<br/>member · read · input"]
-    o91["notes.get<br/>member · read · input"]
-    o92["notes.import<br/>member · write · input"]
-    o93["notes.list<br/>member · read · input"]
-    o94["notes.notify_followers<br/>member · write|external · input"]
-    o95["notes.now<br/>member · read · input"]
-    o96["notes.post<br/>member · write · input"]
-    o97["notes.record_reminder_failed<br/>member · write · input"]
-    o98["notes.remind_followers<br/>member · write|external · input"]
-    o99["notes.restore<br/>member · write · input"]
-    o100["notes.restore_attempted<br/>system · write · input"]
-    o101["notes.schedule_reminder<br/>member · write · input"]
-    o102["notes.since<br/>member · read · input"]
-    o103["notes.summary<br/>member · read · input"]
-    o106["orders.print_receipt<br/>member · write|external · input"]
-    o107["organizations.accept<br/>person · write · parent"]
-    o108["organizations.admin_invite<br/>platform-admin · write · platform"]
-    o109["organizations.admin_members<br/>platform-admin · read · platform"]
-    o110["organizations.close<br/>platform-admin · write · platform"]
-    o111["organizations.create<br/>system · write · platform"]
-    o112["organizations.grant<br/>owner · write · parent"]
-    o113["organizations.members<br/>member · read · parent"]
-    o114["organizations.register_client<br/>owner · write · parent"]
-    o115["organizations.rename<br/>owner · write · parent"]
-    o116["players.get<br/>anyone · read · unscoped"]
-    o117["profile.contact<br/>person · read · unscoped"]
-    o118["quotes.billed<br/>member · read · input"]
-    o119["short_code.receive<br/>system · write · input"]
-    o120["short_code.route<br/>system · read · platform"]
-    o121["sign_in.admit_client<br/>sign-in · read · input"]
-    o122["sign_in.admit_organization_client<br/>sign-in · read · parent"]
-    o123["sign_in.decide<br/>sign-in · read · unscoped"]
-    o124["sign_in.keep_guest_work<br/>sign-in · write · input"]
-    o125["sign_in.send_email_code<br/>sign-in · external · unscoped"]
-    o126["sign_in.send_text_code<br/>sign-in · external · unscoped"]
-    o127["sign_in.signed_out<br/>sign-in · write · unscoped"]
-    o128["sign_on.claim_domain<br/>owner · write · input"]
-    o129["sign_on.configure<br/>owner · write · input"]
-    o130["sign_on.member<br/>sign-in · write · input"]
-    o131["sign_on.provider<br/>sign-in · read · input"]
-    o132["sign_on.route<br/>sign-in · read · platform"]
-    o133["sign_on.verify_domain<br/>owner · write · input"]
-    o134["sign_on.vouches<br/>sign-in · read · input"]
-    o136["staff.grant<br/>platform-admin · write · platform"]
-    o137["staff.grant_domain<br/>platform-admin · write · platform"]
-    o138["subscriptions.charge<br/>system · write|external · caller"]
-    o139["subscriptions.renew<br/>member · write · input"]
-    o140["suppressions.holder<br/>platform-admin · read · platform"]
-    o141["teams.history<br/>member · read · input"]
-    o142["teams.publish_roster<br/>member · write · input"]
-    o143["teams.rename<br/>member · write · input"]
-    o144["tenants.found<br/>person · write · input"]
-    o145["tenants.list<br/>platform-admin · read · platform"]
-    o146["tenants.name<br/>sign-in · read · input"]
-    o147["tenants.plan<br/>member · read · input"]
-    o148["tenants.set_flag<br/>platform-admin · write · platform"]
-    o149["tenants.set_plan<br/>platform-admin · write · platform"]
-    o150["tenants.set_retention<br/>platform-admin · write · platform"]
-    o151["texts.deliveries<br/>platform-admin · read · platform"]
-    o152["texts.receive<br/>webhook · write · input"]
-    o153["texts.replay<br/>platform-admin · write · platform"]
-    o154["texts.route<br/>webhook · read · parent"]
-    o155["trials.offer<br/>anyone · read · unscoped"]
-    o156["waitlist.join<br/>anyone · write · unscoped"]
-    o157["webhooks.point<br/>member · write · input"]
-    o158["webhooks.send<br/>member · write|external · input"]
-    s159(["notes.follow<br/>member · streams Examples.Contracts.NoteView · input"])
-    s160(["notes.watch<br/>member · streams Examples.Contracts.NoteView · input"])
+    o12["assistant.usage<br/>member · read · input"]
+    o13["bills.issue<br/>member · write · input"]
+    o14["bills.issue_due<br/>member · write · input"]
+    o15["campaigns.estimate<br/>member · read · input"]
+    o16["campaigns.publish_estimate<br/>member · write · input"]
+    o17["campaigns.queue_stale_estimates<br/>system · write · platform"]
+    o18["campaigns.read<br/>member · read · input"]
+    o19["campaigns.revise<br/>member · write · input"]
+    o20["campaigns.start_backfill<br/>system · write · platform"]
+    o21["clients.hand_over<br/>member · write · input"]
+    o22["clients.list<br/>member · read · input"]
+    o23["clients.register<br/>member · write · input"]
+    o24["clients.register_vaulted<br/>member · write · input"]
+    o25["clients.revoke<br/>member · write · input"]
+    o26["consents.mine<br/>person · read · unscoped"]
+    o27["consents.revoke<br/>person · write · unscoped"]
+    o28["content.published<br/>system · write · platform"]
+    o29["devices.find<br/>member · read · input"]
+    o30["digests.mail<br/>member · external · input"]
+    o31["digests.record<br/>member · write · input"]
+    o32["digests.record_review_failed<br/>member · write · input"]
+    o33["digests.rerun<br/>member · write · input"]
+    o34["digests.review_year<br/>member · write · input"]
+    o35["digests.sent<br/>member · read · input"]
+    o36["digests.start_nightly<br/>system · write · platform"]
+    o37["drive.connect<br/>member · write · input"]
+    o38["drive.consent<br/>member · write|external · input"]
+    o39["drive.disconnect<br/>member · write · input"]
+    o40["drive.files<br/>member · read · input"]
+    o41["hooks.deliver<br/>webhooks · external · input"]
+    o42["hooks.deliveries<br/>member · read · input"]
+    o43["hooks.list<br/>member · read · input"]
+    o44["hooks.replay<br/>member · write · input"]
+    o45["hooks.rotate<br/>member · write · input"]
+    o46["hooks.subscribe<br/>member · write · input"]
+    o47["hooks.turn_on<br/>member · write · input"]
+    o48["hooks.unsubscribe<br/>member · write · input"]
+    o49["identity.verify<br/>member · write · input"]
+    o50["invitations.accept<br/>person · write · input"]
+    o51["invitations.decline<br/>person · write · unscoped"]
+    o52["invitations.list<br/>owner · read · input"]
+    o53["invitations.mine<br/>person · read · unscoped"]
+    o54["invitations.revoke<br/>owner · write · input"]
+    o55["invitations.send<br/>invitations · external · unscoped"]
+    o56["invitations.send_to_organization<br/>invitations · external · unscoped"]
+    o57["keys.issue<br/>member · write · input"]
+    o58["keys.issue_agent<br/>member · write · input"]
+    o59["keys.list<br/>member · read · input"]
+    o60["keys.revoke<br/>member · write · input"]
+    o85["members.grant<br/>owner · write · input"]
+    o86["members.invite<br/>owner · write · input"]
+    o87["members.mine<br/>member · read · unscoped"]
+    o88["notes.call_off_reminder<br/>member · write · input"]
+    o89["notes.count<br/>member · read · input"]
+    o90["notes.create<br/>member · write · input"]
+    o91["notes.export_csv<br/>member · read · input"]
+    o92["notes.get<br/>member · read · input"]
+    o93["notes.import<br/>member · write · input"]
+    o94["notes.list<br/>member · read · input"]
+    o95["notes.notify_followers<br/>member · write|external · input"]
+    o96["notes.now<br/>member · read · input"]
+    o97["notes.post<br/>member · write · input"]
+    o98["notes.record_reminder_failed<br/>member · write · input"]
+    o99["notes.remind_followers<br/>member · write|external · input"]
+    o100["notes.restore<br/>member · write · input"]
+    o101["notes.restore_attempted<br/>system · write · input"]
+    o102["notes.schedule_reminder<br/>member · write · input"]
+    o103["notes.since<br/>member · read · input"]
+    o104["notes.summary<br/>member · read · input"]
+    o107["orders.print_receipt<br/>member · write|external · input"]
+    o108["organizations.accept<br/>person · write · parent"]
+    o109["organizations.admin_invite<br/>platform-admin · write · platform"]
+    o110["organizations.admin_members<br/>platform-admin · read · platform"]
+    o111["organizations.close<br/>platform-admin · write · platform"]
+    o112["organizations.create<br/>system · write · platform"]
+    o113["organizations.grant<br/>owner · write · parent"]
+    o114["organizations.members<br/>member · read · parent"]
+    o115["organizations.register_client<br/>owner · write · parent"]
+    o116["organizations.rename<br/>owner · write · parent"]
+    o117["players.get<br/>anyone · read · unscoped"]
+    o118["profile.contact<br/>person · read · unscoped"]
+    o119["quotes.billed<br/>member · read · input"]
+    o120["short_code.receive<br/>system · write · input"]
+    o121["short_code.route<br/>system · read · platform"]
+    o122["sign_in.admit_client<br/>sign-in · read · input"]
+    o123["sign_in.admit_organization_client<br/>sign-in · read · parent"]
+    o124["sign_in.decide<br/>sign-in · read · unscoped"]
+    o125["sign_in.keep_guest_work<br/>sign-in · write · input"]
+    o126["sign_in.send_email_code<br/>sign-in · external · unscoped"]
+    o127["sign_in.send_text_code<br/>sign-in · external · unscoped"]
+    o128["sign_in.signed_out<br/>sign-in · write · unscoped"]
+    o129["sign_on.claim_domain<br/>owner · write · input"]
+    o130["sign_on.configure<br/>owner · write · input"]
+    o131["sign_on.member<br/>sign-in · write · input"]
+    o132["sign_on.provider<br/>sign-in · read · input"]
+    o133["sign_on.route<br/>sign-in · read · platform"]
+    o134["sign_on.verify_domain<br/>owner · write · input"]
+    o135["sign_on.vouches<br/>sign-in · read · input"]
+    o137["staff.grant<br/>platform-admin · write · platform"]
+    o138["staff.grant_domain<br/>platform-admin · write · platform"]
+    o139["subscriptions.charge<br/>system · write|external · caller"]
+    o140["subscriptions.renew<br/>member · write · input"]
+    o141["suppressions.holder<br/>platform-admin · read · platform"]
+    o142["teams.history<br/>member · read · input"]
+    o143["teams.publish_roster<br/>member · write · input"]
+    o144["teams.rename<br/>member · write · input"]
+    o145["tenants.found<br/>person · write · input"]
+    o146["tenants.list<br/>platform-admin · read · platform"]
+    o147["tenants.name<br/>sign-in · read · input"]
+    o148["tenants.plan<br/>member · read · input"]
+    o149["tenants.set_flag<br/>platform-admin · write · platform"]
+    o150["tenants.set_plan<br/>platform-admin · write · platform"]
+    o151["tenants.set_retention<br/>platform-admin · write · platform"]
+    o152["texts.deliveries<br/>platform-admin · read · platform"]
+    o153["texts.receive<br/>webhook · write · input"]
+    o154["texts.replay<br/>platform-admin · write · platform"]
+    o155["texts.route<br/>webhook · read · parent"]
+    o156["trials.offer<br/>anyone · read · unscoped"]
+    o157["waitlist.join<br/>anyone · write · unscoped"]
+    o158["webhooks.point<br/>member · write · input"]
+    o159["webhooks.send<br/>member · write|external · input"]
+    s160(["notes.follow<br/>member · streams Examples.Contracts.NoteView · input"])
+    s161(["notes.watch<br/>member · streams Examples.Contracts.NoteView · input"])
   end
   subgraph a10["Examples.Onboarding.Contracts"]
-    o104["onboarding.checklist<br/>member · read · input"]
-    o105["onboarding.start<br/>member · write · input"]
+    o105["onboarding.checklist<br/>member · read · input"]
+    o106["onboarding.start<br/>member · write · input"]
   end
   subgraph a16["Levee.Admin.Contracts"]
-    o60["levee.clients.issue<br/>levee.credentials.write · write · platform"]
-    o61["levee.clients.list<br/>levee.credentials.read · read · platform"]
-    o62["levee.clients.revoke<br/>levee.credentials.write · write · platform"]
-    o63["levee.credentials.cancel<br/>levee.credentials.write · write · platform"]
-    o64["levee.credentials.pending<br/>levee.credentials.read · read · platform"]
-    o65["levee.credentials.redeem<br/>levee.credentials.write · write · platform"]
-    o66["levee.events.drains<br/>levee.events.read · read · platform"]
-    o67["levee.events.rejected<br/>levee.events.read · read · platform"]
-    o68["levee.events.replay<br/>levee.events.write · write · platform"]
-    o69["levee.inbound.list<br/>levee.deliveries.read · read · platform"]
-    o70["levee.inbound.replay<br/>levee.deliveries.write · write · platform"]
-    o71["levee.invitations.invite<br/>levee.directory.write · write · platform"]
-    o72["levee.invitations.list<br/>levee.directory.read · read · platform"]
-    o73["levee.invitations.revoke<br/>levee.directory.write · write · platform"]
-    o74["levee.keys.issue<br/>levee.credentials.write · write · platform"]
-    o75["levee.keys.list<br/>levee.credentials.read · read · platform"]
-    o76["levee.keys.revoke<br/>levee.credentials.write · write · platform"]
-    o77["levee.members.grant<br/>levee.directory.write · write · platform"]
-    o78["levee.members.list<br/>levee.directory.read · read · platform"]
-    o79["levee.members.revoke<br/>levee.directory.write · write · platform"]
-    o80["levee.orgs.found<br/>levee.directory.write · write · platform"]
-    o81["levee.orgs.list<br/>levee.directory.read · read · platform"]
-    o82["levee.webhooks.list<br/>levee.deliveries.read · read · platform"]
-    o83["levee.webhooks.replay<br/>levee.deliveries.write · write · platform"]
+    o61["levee.clients.issue<br/>levee.credentials.write · write · platform"]
+    o62["levee.clients.list<br/>levee.credentials.read · read · platform"]
+    o63["levee.clients.revoke<br/>levee.credentials.write · write · platform"]
+    o64["levee.credentials.cancel<br/>levee.credentials.write · write · platform"]
+    o65["levee.credentials.pending<br/>levee.credentials.read · read · platform"]
+    o66["levee.credentials.redeem<br/>levee.credentials.write · write · platform"]
+    o67["levee.events.drains<br/>levee.events.read · read · platform"]
+    o68["levee.events.rejected<br/>levee.events.read · read · platform"]
+    o69["levee.events.replay<br/>levee.events.write · write · platform"]
+    o70["levee.inbound.list<br/>levee.deliveries.read · read · platform"]
+    o71["levee.inbound.replay<br/>levee.deliveries.write · write · platform"]
+    o72["levee.invitations.invite<br/>levee.directory.write · write · platform"]
+    o73["levee.invitations.list<br/>levee.directory.read · read · platform"]
+    o74["levee.invitations.revoke<br/>levee.directory.write · write · platform"]
+    o75["levee.keys.issue<br/>levee.credentials.write · write · platform"]
+    o76["levee.keys.list<br/>levee.credentials.read · read · platform"]
+    o77["levee.keys.revoke<br/>levee.credentials.write · write · platform"]
+    o78["levee.members.grant<br/>levee.directory.write · write · platform"]
+    o79["levee.members.list<br/>levee.directory.read · read · platform"]
+    o80["levee.members.revoke<br/>levee.directory.write · write · platform"]
+    o81["levee.orgs.found<br/>levee.directory.write · write · platform"]
+    o82["levee.orgs.list<br/>levee.directory.read · read · platform"]
+    o83["levee.webhooks.list<br/>levee.deliveries.read · read · platform"]
+    o84["levee.webhooks.replay<br/>levee.deliveries.write · write · platform"]
   end
   a2["Examples.Client<br/>Client"]
   a2 -->|references| a4
@@ -540,7 +544,7 @@ What runs, the database its migrations make, and each vendor it declares, as C4.
 ```mermaid
 C4Container
   title "Examples.Host"
-  Container(a6, "Examples.Host", "Host", "159 operations, 2 subscriptions")
+  Container(a6, "Examples.Host", "Host", "160 operations, 2 subscriptions")
   Container(a14, "Examples.Tool", "Tool", "run as the database's owner")
   Container(a17, "Levee.Benchmarks", "Tool", "run as the database's owner")
   Container(a15, "Examples.Web", "Web", "")

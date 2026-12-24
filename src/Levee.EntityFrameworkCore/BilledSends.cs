@@ -172,7 +172,7 @@ internal sealed partial class PostgresBilledSendLedger(ILoggerFactory logs, ISer
     /// server (address, port, start), database, role and search path, which the operation's isolation check passed.
     /// </summary>
     internal static async Task ScopeAsync(NpgsqlConnection connection, NpgsqlTransaction tx, WorkScope scope, object operations, CancellationToken ct,
-        RunTimeCheck? elsewhere = null)
+        Func<string, string>? elsewhere = null)
     {
         await using var set = new NpgsqlCommand("""
             select inet_server_addr()::text, inet_server_port()::text, extract(epoch from pg_postmaster_start_time())::text, current_database()::text, current_user::text,
@@ -201,7 +201,8 @@ internal sealed partial class PostgresBilledSendLedger(ILoggerFactory logs, ISer
             .Where(f => !string.Equals(f.Here, f.Theirs, StringComparison.Ordinal)).ToList();
         if (differs.Count > 0)
         {
-            throw new InvalidOperationException((elsewhere ?? BilledSendChecks.Elsewhere).Format(string.Join("; ", differs.Select(f => $"its {f.Field} is {f.Here}, not {f.Theirs}"))));
+            var found = string.Join("; ", differs.Select(f => $"its {f.Field} is {f.Here}, not {f.Theirs}"));
+            throw new InvalidOperationException(elsewhere?.Invoke(found) ?? BilledSendChecks.Elsewhere.Format(found));
         }
     }
 

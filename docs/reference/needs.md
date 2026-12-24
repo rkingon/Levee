@@ -119,6 +119,7 @@ what's still missing as Levee's gap.
 - [The app's own facts about an operation (which agent may call it, its feature)](#the-apps-own-facts-about-an-operation-which-agent-may-call-it-its-feature) → an app attribute marked `[OperationMetadata]`
 - [The platform administering an organization's people, its first owner included](#the-platform-administering-an-organizations-people-its-first-owner-included) → `IInvitations.InviteAsync(organization, ...)`, `IMemberships.GrantAsync(organization, ...)` in a platform write; `DeliverToParents`; a back office registered for the top role's words
 - [Third-party apps (an MCP connector) acting for a member, with their consent](#third-party-apps-an-mcp-connector-acting-for-a-member-with-their-consent) → `o.ThirdPartyClients()`, `.LeveeResource(...)`, `IConsents`
+- [Usage a vendor counts outside Levee.Http (a CLI's tokens, a socket's seconds of audio, a computed cost), per tenant](#usage-a-vendor-counts-outside-leveehttp-a-clis-tokens-a-sockets-seconds-of-audio-a-computed-cost-per-tenant) → `[Meter]` on the adapter, `IUsage.RecordAsync` in it, `IUsageRecords` in a handler
 - [Values the platform sets per tenant (its seats, how long it keeps history)](#values-the-platform-sets-per-tenant-its-seats-how-long-it-keeps-history) → a `[TenantSettings(name)]` record, read with `IPlans.SettingsAsync`
 - [What a provider uses in development (no if (IsDevelopment()) in a handler)](#what-a-provider-uses-in-development-no-if-isdevelopment-in-a-handler) → `[StandIn(typeof(YourApi))]` implementing the generated `IYourApiStandIn`, or `[Provider(..., Dev = DevUses.X)]`
 - [What an access word lets an app do, said to the person consenting](#what-an-access-word-lets-an-app-do-said-to-the-person-consenting) → `[assembly: AccessWord(word, description)]` in Contracts
@@ -558,6 +559,10 @@ what's still missing as Levee's gap.
 ### Third-party apps (an MCP connector) acting for a member, with their consent
 
 - `IConsents`: builder.AddLeveeHost(host => host.Identity(o => o.ThirdPartyClients())); MapMcp(...).LeveeResource("&lt;YourName>", "&lt;your.access>"); [SignedIn(Caller.Delegate)] record (string Subject, string ScopeKey, string Client, IReadOnlySet&lt;string> Access) : Principal(Subject), IDelegatePrincipal; IConsents.MineAsync(), RevokeAsync(id). ([Sign-in: Third-party clients](../sign-in.md#third-party-clients))
+
+### Usage a vendor counts outside Levee.Http (a CLI's tokens, a socket's seconds of audio, a computed cost), per tenant
+
+- `IUsage`: [Meter("&lt;your-area>.&lt;your-meter>", "&lt;YourUnit>")] on the adapter (Recorded = true for a durable row), which takes IUsage and calls await usage.RecordAsync("&lt;your-area>.&lt;your-meter>", quantity, ct) after the vendor's work; read back with IUsageRecords in a handler. Never a tenant, subject or table of the app's for it. ([Vendor calls: Usage an adapter meters](../providers.md#usage-an-adapter-meters))
 
 ### Values the platform sets per tenant (its seats, how long it keeps history)
 
