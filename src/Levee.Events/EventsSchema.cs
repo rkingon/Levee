@@ -98,8 +98,8 @@ internal sealed class EventsSchema : ModuleSchema
         [$"{schema}.levee_event_replay_take(text, text, integer)", $"{schema}.levee_event_replay_settle(text, text[], text)"];
 
     /// <summary>
-    /// Each drain's place in the audit (0.0.1-alpha.5, its snapshot and batch in flight in 0.10.0, its pass in 0.11.0) and what it
-    /// rejected for good (0.10.0).
+    /// Each drain's place in the audit (0.0.1-alpha.5, its snapshot and batch in flight in 0.10.0, its pass in 0.11.0, its batch's
+    /// failures in 0.22.0) and what it rejected for good (0.10.0).
     /// </summary>
     private static string Places(string schema) => $"""
             -- Each drain's own place in the audit: none of the runtime role's, granted to a drain's role alone (LeveeSchema.DrainGrants).
@@ -135,6 +135,13 @@ internal sealed class EventsSchema : ModuleSchema
                     and (pass is not null or (pass_txid is null and pass_pending_txid is null)));
               end if;
             end $levee$;
+            -- The batch in flight's consecutive transient failures (0.22.0), what a drain capping its attempts counts, and whether it
+            -- was last sent an event at a time: reset by the trigger below as the batch in flight changes, so each is only its batch's.
+            alter table {schema}.{LeveeSchema.EventCursorTable}
+              add column if not exists failures integer not null default 0,
+              add column if not exists failure text,
+              add column if not exists failed_at timestamptz,
+              add column if not exists alone boolean not null default false;
             -- What a drain rejected for good (a payload its receiver refuses whatever it's sent): skipped, kept here to read and send again by hand.
             create table if not exists {schema}.{LeveeSchema.EventRejectedTable} (
               drain text not null,
@@ -211,6 +218,14 @@ internal sealed class EventsSchema : ModuleSchema
               begin
                 if NEW.pass is not null then
                   {{PassRefused("NEW.drain")}}
+                end if;
+                -- A batch's failures are its own, whichever worker moved the batch in flight on (one from before 0.22.0 too).
+                if (NEW.pending_txid, NEW.pending_id, NEW.pending_at, NEW.pass_pending_txid, NEW.pass_pending_id)
+                   is distinct from (OLD.pending_txid, OLD.pending_id, OLD.pending_at, OLD.pass_pending_txid, OLD.pass_pending_id) then
+                  NEW.failures := 0;
+                  NEW.failure := null;
+                  NEW.failed_at := null;
+                  NEW.alone := false;
                 end if;
                 return NEW;
               end $$;

@@ -4466,8 +4466,9 @@ A holder (an app's agent, a source, a connection inside a project) holds rows it
 holder is who its credentials say it is: its caller, an `IHeldPrincipal`. An input that names a holder
 (`IHeldOperation`) names whatever its sender writes, so Levee refuses it to every caller but the platform's own work (a
 `SystemPrincipal`, or a job it enqueued), `scope.holder`. An operation a client can call with such an input is refused on
-every call, and written to work it would let one agent name another. So an input that names its holder is the platform's
-own operation's, `Internal = true`; a client's operation takes its holder from its caller.
+every call that names one, and written to work it would let one agent name another. So an input that names its holder is
+the platform's own operation's, `Internal = true`; a client's operation takes its holder from its caller. A null or empty
+`HolderKey` names no holder, for any caller; one that's always so (`=> null`, `=> ""`) names none, and the rule passes it.
 
 Wrong: the agent names itself.
 

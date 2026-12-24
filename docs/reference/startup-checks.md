@@ -1105,6 +1105,12 @@ The … login's data source pools … connection for sign-in, and a web's refres
 
 ## Product events
 
+### Attempts under one
+
+```text wrap
+The drain … caps a batch's attempts at …, so no batch would ever be tried once before its events are sent alone and rejected. Fix: set o.Attempts to 1 or more, or leave it null, a transient failure retried however long.
+```
+
 ### Batch under one
 
 ```text wrap

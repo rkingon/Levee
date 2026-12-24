@@ -6,6 +6,7 @@ Levee.CurrentOperation
 Levee.DrainFilter.Takes(Levee.ProductEvent)
 Levee.DrainFilter.TakesObserved
 Levee.DrainFilter.Types
+Levee.EventBatch.Alone
 Levee.EventBatch.Replay
 Levee.EventFacts
 Levee.EventFacts.Committed
@@ -65,7 +66,7 @@ Levee.Telemetry
 Levee.Telemetry.Dropped(string, long, Microsoft.Extensions.Logging.ILogger)
 Levee.Telemetry.LogListenerFailed(Microsoft.Extensions.Logging.ILogger, System.Exception, string)
 Levee.Telemetry.Meter
-Levee.Telemetry.Rejected(string, long, Microsoft.Extensions.Logging.ILogger)
+Levee.Telemetry.Rejected(string, long, string, Microsoft.Extensions.Logging.ILogger)
 Levee.TransactionPools
 Levee.TransactionPools.Holds(System.Data.Common.DbDataSource, System.IServiceProvider, out string)
 Levee.UiFacts

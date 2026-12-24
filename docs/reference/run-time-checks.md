@@ -200,7 +200,7 @@ A …'s credential was asked for by its key, but its table … isn't held by one
 ### Opened by another holder
 
 ```text wrap
-… would open …'s credential, and …: a holder's credential opens for its own holder's calls alone, and a call reaching every holder lists, rotates and disconnects credentials without opening one. Fix: send it from an operation its holder calls (an IHeldPrincipal), or the platform's own Internal = true operation whose input names the holder (IHeldOperation.HolderKey), never one declaring Holders = Holders.Any.
+… would open …'s credential, and …: a holder's credential opens for its own holder's calls alone, and a call reaching every holder lists, rotates and disconnects credentials without opening one. Fix: send it from an operation its holder calls (an IHeldPrincipal), or the platform's own Internal = true operation whose input names the holder (IHeldOperation.HolderKey), never one declaring Holders = Holders.Any. A holder's OAuth grant is begun and finished by its holder's own call too, or, for a holder with no browser, by a person consenting for it: begin and finish both [Operation("<your-name>", "<your-access>", Holders = Holders.Consent)] on an IHeldOperation input.
 ```
 
 ### Sealed credential moved
@@ -1853,6 +1853,18 @@ Jobs is set, but Oxbow's tables aren't there after Migrate. Fix: leave JobsSchem
 
 ```text wrap
 … runs Postgres …, and Levee's schema needs 16 or later. Fix: name an image on Postgres 16 or later (postgres:17-alpine; with pgvector, pgvector/pgvector:pg17) where the fixture's comes from: its LeveePostgresOptions.Image where it sets one, else the app's <LeveeDevPostgresImage>, which dotnet levee dev runs too.
+```
+
+### Refusal internal
+
+```text wrap
+LeveeRefusals.Of(LeveeErrors.Internal) would make a bug's answer without its trace. Fix: LeveeRefusals.Internal(), or LeveeRefusals.Internal("<yourTrace>") where the test reads the trace back.
+```
+
+### Refusal unknown
+
+```text wrap
+LeveeRefusals.Of("…") names no code of Levee's an operation fails with, so it has no kind Levee answers it as. Fix: a code of LeveeErrors (LeveeErrors.ProviderUnavailable); the app's own codes are its own to make, Error.Forbidden("…", "<your message>").
 ```
 
 ### Resolver unanswered
