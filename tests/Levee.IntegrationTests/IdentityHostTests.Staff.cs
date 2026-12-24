@@ -174,13 +174,14 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public void The_generated_mapping_takes_a_session_id_only_from_a_token_carrying_one()
+    public void The_generated_mapping_takes_a_session_id_only_from_a_token_carrying_one_and_none_from_one_carrying_none()
     {
         static Principal? Of(params (string Type, string Value)[] claims) =>
             LeveeSignIn.Principal(new ClaimsPrincipal(new ClaimsIdentity(claims.Select(c => new Claim(c.Type, c.Value)), "test")));
 
         Assert.Equal(new Person("ada", "s1"), Of(("sub", "ada"), ("levee_caller", "person"), ("sid", "s1")));
-        Assert.Null(Of(("sub", "ada"), ("levee_caller", "person")));
+        // Its SessionId defaults to none: a token naming none makes it holding none, one naming it blank or twice no one.
+        Assert.Equal(new Person("ada", null), Of(("sub", "ada"), ("levee_caller", "person")));
         Assert.Null(Of(("sub", "ada"), ("levee_caller", "person"), ("sid", " ")));
         Assert.Null(Of(("sub", "ada"), ("levee_caller", "person"), ("sid", "s1"), ("sid", "s2")));
         // Staff are made of a credential Levee's own authentication validated, never of claims.
@@ -451,9 +452,9 @@ public sealed partial class IdentityHostTests
         var sids = both.Select(t => IdClaims(t).GetProperty("sid").GetString()).ToList();
         var later = await RefreshAsync(http, both[0]);
 
-        // Its access token names no session, so a record that takes one is no one's until its session refreshes.
+        // Its access token names no session, so a record whose session defaults to none holds none until its session refreshes.
         Assert.False(IdClaims(tokens).TryGetProperty("sid", out _));
-        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(http, "identity.whoami", new { }, tokens.GetProperty("access_token").GetString())).Status);
+        Assert.Null((await WhoAsync(http, tokens)).Session);
         // They agree on one, which stays.
         Assert.Single(sids.Distinct());
         Assert.False(string.IsNullOrEmpty(sids[0]));

@@ -111,7 +111,7 @@ internal sealed record ProviderAction(string Name, Acts Acts, ActionKey? Key, bo
     /// <summary>An exchange that may never be sent twice (a refresh token or an authorization code, spent as it's sent): <see cref="UnrepeatableActionAttribute"/>.</summary>
     public bool Unrepeatable { get; init; }
 
-    /// <summary>The one read of who consented that a pending consent's token is sent with: <see cref="ProviderActionAttribute.ReadsWhoConsented"/>.</summary>
+    /// <summary>A read of who consented, which a pending consent's token is sent with once: <see cref="ProviderActionAttribute.ReadsWhoConsented"/>.</summary>
     public bool ReadsWhoConsented { get; init; }
 
     /// <summary>

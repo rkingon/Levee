@@ -261,11 +261,29 @@ public sealed class LeveePostgres : IAsyncDisposable
     /// <summary>
     /// The billed vendor sends recorded under <paramref name="scope"/> (a tenant's key; <c>""</c> for an unscoped operation's),
     /// oldest first: what a pipeline test asserts of the sends its operations made, read as the app's role, held to that scope
-    /// by row-level security as <c>IBilledSends</c> is in a handler, never as the owner past it.
+    /// by row-level security as <c>IBilledSends</c> is in a handler, never as the owner past it. Read as a call holding no
+    /// holder; a held call's are read by <see cref="BilledSendsHoldingAsync"/>.
     /// </summary>
-    public async Task<IReadOnlyList<BilledSend>> BilledSendsAsync(string scope, CancellationToken ct = default)
+    public Task<IReadOnlyList<BilledSend>> BilledSendsAsync(string scope, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(scope);
+        return ReadBilledSendsAsync(scope, "", ct);
+    }
+
+    /// <summary>
+    /// The billed vendor sends recorded under <paramref name="scope"/> as a call holding <paramref name="holder"/> reads them
+    /// (<c>agent:42</c>; its <c>Holding</c>): that holder's own and those no holder's call made, never another holder's, oldest
+    /// first, read as the app's role.
+    /// </summary>
+    public Task<IReadOnlyList<BilledSend>> BilledSendsHoldingAsync(string scope, string holder, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        ArgumentException.ThrowIfNullOrWhiteSpace(holder);
+        return ReadBilledSendsAsync(scope, holder, ct);
+    }
+
+    private async Task<IReadOnlyList<BilledSend>> ReadBilledSendsAsync(string scope, string holder, CancellationToken ct)
+    {
         await using var connection = new Npgsql.NpgsqlConnection(App);
         await connection.OpenAsync(ct).ConfigureAwait(false);
         await using var tx = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
@@ -278,11 +296,12 @@ public sealed class LeveePostgres : IAsyncDisposable
         // made in the read itself may come after its rows.
         await using (var scoped = new Npgsql.NpgsqlCommand("""
             select set_config('levee.scope', $1, true), set_config('levee.platform', 'off', true), set_config('levee.membered', '', true),
-              set_config('levee.member', '', true), set_config('levee.parent', '', true), set_config('levee.holder', '', true),
+              set_config('levee.member', '', true), set_config('levee.parent', '', true), set_config('levee.holder', $2, true),
               set_config('levee.holders', '', true)
             """, connection, tx))
         {
             scoped.Parameters.Add(new() { Value = scope });
+            scoped.Parameters.Add(new() { Value = holder });
             await scoped.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
         // Row-level security holds it to the scope; the scope named again is what lets (scope, at) serve it.

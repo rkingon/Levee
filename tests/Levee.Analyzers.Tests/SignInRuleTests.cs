@@ -134,6 +134,40 @@ public sealed class SignInRuleTests
     }
 
     [Fact]
+    public async Task An_optional_session_id_holds_none_where_the_token_names_none_and_a_required_one_is_made_only_of_one()
+    {
+        var output = await Compile("Composition", """
+            [SignedIn(Caller.Person)] public sealed record Member(string Subject, string SessionId = "") : Principal(Subject), IMemberPrincipal, ISessionPrincipal;
+            [SignedIn(Caller.Staff)] public sealed record Operator(string Subject, string? SessionId = null) : Principal(Subject) { public override SubjectKind Kind => SubjectKind.Operator; }
+            [SignedIn(Caller.Guest)] public sealed record Visitor(string Subject, string ScopeKey, string SessionId = "fallback") : Principal(Subject), IGuestPrincipal;
+            """);
+
+        Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal) || e.Id == "LEVEE044");
+        var mapping = Assert.Single(output.Compilation.SyntaxTrees, t => t.FilePath.EndsWith("Levee.SignIn.g.cs", StringComparison.Ordinal)).ToString();
+        // Made of a token naming none, holding none; never of one naming it blank or twice.
+        Assert.Contains("\"person\" when !user.HasClaim(c => c.Type == \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && !user.HasClaim(c => c.Type == \"levee_client\") && !user.HasClaim(c => c.Type == \"levee_access\") && !user.HasClaim(c => c.Type == \"levee_holder\") && (user.FindFirst(\"sid\") is null || Single(user, \"sid\") is not null) => new global::App.Member(Subject: subject, SessionId: Single(user, \"sid\") ?? \"\"),", mapping, StringComparison.Ordinal);
+        Assert.Contains("global::Levee.LeveeStaffCredential.Validated(user, static (s, sid) => new global::App.Operator(Subject: s, SessionId: sid), null, out var validated)", mapping, StringComparison.Ordinal);
+        // A default naming a sign-in is no none: the token's own is required.
+        Assert.Contains("\"guest\" when scope == subject && !Several(user, \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && !user.HasClaim(c => c.Type == \"levee_client\") && !user.HasClaim(c => c.Type == \"levee_access\") && !user.HasClaim(c => c.Type == \"levee_holder\") && Single(user, \"sid\") is { } session => new global::App.Visitor(Subject: subject, ScopeKey: scope, SessionId: session),", mapping, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_session_id_another_constructor_defaults_to_a_sign_in_is_required()
+    {
+        var output = await Compile("Composition", """
+            [SignedIn(Caller.Person)]
+            public sealed record Member(string Subject, string SessionId = "") : Principal(Subject), IMemberPrincipal
+            {
+                public Member(string Subject, int Seat, string SessionId = "fallback") : this(Subject, SessionId) { }
+            }
+            """);
+
+        Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal) || e.Id == "LEVEE044");
+        var mapping = Assert.Single(output.Compilation.SyntaxTrees, t => t.FilePath.EndsWith("Levee.SignIn.g.cs", StringComparison.Ordinal)).ToString();
+        Assert.Contains("&& Single(user, \"sid\") is { } session => new global::App.Member(Subject: subject, SessionId: session),", mapping, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Staff_and_a_staff_delegate_are_made_of_what_their_requests_credential_was_validated_as_and_never_of_claims()
     {
         var output = await Compile("Composition", """

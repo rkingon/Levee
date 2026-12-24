@@ -13,8 +13,8 @@ partition's scope. Its caller holds no holder and names the sign-in it came from
 among them, is refused `scope.holder` before anything of the consent runs. The database shows the call the holder's rows,
 so it may make the holder's connection, flush it, and begin its consent in one operation. It acts for the holder, never as
 it: it begins, finishes and disconnects a grant held by exactly that holder, finishes pending alone
-([a consent the app confirms](a-consent-confirmed-by-the-app.md)), and opens no credential, sends to no vendor but its one
-read of who consented, issues no key, enqueues no job, starts no process, reads no subscription, sends no operation on and
+([a consent the app confirms](a-consent-confirmed-by-the-app.md)), and opens no credential, sends to no vendor but its reads
+of who consented, issues no key, enqueues no job, starts no process, reads no subscription, sends no operation on and
 keeps no read for the holder; nothing sends it but the person's browser. Its attempt is bound to the person, their sign-in,
 the access word it was begun under and the holder, so another person, the same person in another sign-in, or a call
 holding the holder finds none and spends nothing. Its tokens are sealed under the holder's purpose, as the holder's own
