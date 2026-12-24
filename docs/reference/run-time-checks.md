@@ -2084,7 +2084,7 @@ A … written to the wire is default(…), never made by its own parse, and its 
 ### Continue uninstalled
 
 ```text wrap
-… confirmed …'s pending consent as continuing the one it replaces, and Levee's schema in … has no such confirm yet (0.22's migration hasn't run): nothing was confirmed. Fix: as the schema's owner, add a new migration (dotnet ef migrations add Levee022) whose Up is migrationBuilder.UpgradeLeveeSchema(), then run the Tool; until then, ConfirmAsync(pending, ct).
+… confirmed …'s pending consent as continuing the one it replaces, and Levee's schema in … has no such confirm yet (0.22's migration hasn't run): nothing was confirmed. Fix: as the schema's owner, add a new migration (dotnet ef migrations add Levee022) whose Up is migrationBuilder.UpgradeLeveeSchema(…), then run the Tool; until then, ConfirmAsync(pending, ct).
 ```
 
 ### Continues another grant

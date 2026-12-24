@@ -292,7 +292,15 @@ internal abstract class FinishingAgentLink(IAgentLinks links, IFlush flush, Auth
         Result<ConsentGeneration> confirmed;
         if (plan.Step == FinishStep.Continue && account == who.Value.Email && kept is not null)
         {
-            confirmed = await consents.ConfirmContinuingAsync(pending, ConsentGeneration.Parse(kept), ct);
+            try
+            {
+                confirmed = await consents.ConfirmContinuingAsync(pending, ConsentGeneration.Parse(kept), ct);
+            }
+            catch (InvalidOperationException e)
+            {
+                FinishPlans.Continued[pending.Connection] = e.Message;
+                throw;
+            }
             FinishPlans.Continued[pending.Connection] = confirmed.Error?.Code ?? "confirmed";
             if (confirmed.Error?.Code == LeveeErrors.ProviderConsentDiscontinued)
             {

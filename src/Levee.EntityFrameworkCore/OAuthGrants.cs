@@ -74,7 +74,9 @@ internal sealed class PostgresOAuthGrantLedger : IOAuthGrantLedger
         }
         catch (PostgresException e) when (continues is not null && e.SqlState == PostgresErrorCodes.UndefinedFunction)
         {
-            throw new InvalidOperationException(OAuthGrantChecks.ContinueUninstalled.Format(call.Descriptor.Name, key.Provider, db.LeveeSchemaName()), e);
+            var schema = db.LeveeSchemaName();
+            throw new InvalidOperationException(OAuthGrantChecks.ContinueUninstalled.Format(call.Descriptor.Name, key.Provider, schema,
+                schema == "public" ? "" : $"\"{schema}\""), e);
         }
         catch (PostgresException e) when (Refusal(e, call.Descriptor.Name, call.Scope, key) is { } refused)
         {

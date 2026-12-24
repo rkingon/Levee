@@ -588,8 +588,9 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
     }
 
     /// <summary>
-    /// <paramref name="pending"/> made the consent that stands, in the operation's own transaction: false where it no longer
-    /// waits (superseded, rejected, disconnected, ended) or its row changed hands.
+    /// <paramref name="pending"/> made the consent that stands, in the operation's own transaction: superseded where it no longer
+    /// waits (superseded, rejected, disconnected, ended) or its row changed hands; discontinued where it continues
+    /// <paramref name="continues"/> and that isn't the consent standing.
     /// </summary>
     public async Task<OAuthConfirmed> ConfirmAsync(PendingConsent pending, long? continues, OperationContext call, CancellationToken ct)
     {
@@ -999,7 +1000,7 @@ internal static class OAuthGrantChecks
     public static readonly RunTimeCheck ContinueUninstalled = new(Area,
         "{0} confirmed {1}'s pending consent as continuing the one it replaces, and Levee's schema in {2} has no such confirm yet (0.22's "
         + "migration hasn't run): nothing was confirmed. Fix: as the schema's owner, add a new migration (dotnet ef migrations add Levee022) whose "
-        + "Up is migrationBuilder.UpgradeLeveeSchema(), then run the Tool; until then, ConfirmAsync(pending, ct).");
+        + "Up is migrationBuilder.UpgradeLeveeSchema({3}), then run the Tool; until then, ConfirmAsync(pending, ct).");
 
     public static readonly RunTimeCheck NoUnit = new(Area,
         "{0} reached {1}'s OAuth grant for a connection from where no unit of work keeps it (a subscription's). Fix: send it from an "

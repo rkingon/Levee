@@ -371,6 +371,36 @@ public sealed class HolderConsentTests : IClassFixture<PostgresFixture>, IAsyncD
         Assert.True((await SendAsync(new AgentLinkFiles(link, _tenant), AsAgent())).IsSuccess);
     }
 
+    [Fact]
+    public async Task A_confirm_continuing_a_consent_on_a_schema_its_release_migration_hasnt_reached_is_refused_with_its_fix_and_changes_nothing()
+    {
+        await HostAsync();
+        var link = await ConnectedAsync();
+        var before = (await RowAsync(link)).Generation;
+        FinishPlans.ByLink[link] = new FinishPlan(FinishStep.Continue);
+        var begun = (await SendAsync(new ConnectAgentLink(link, _tenant, Agent), Admin())).Value;
+        // As a schema whose 0.22 migration hasn't run: no continuing confirm.
+        await _postgres.ExecuteAsync("alter function levee_oauth_consent_confirm(text, text, text, text, uuid, uuid, bigint, bigint) rename to levee_oauth_consent_confirm_unmigrated");
+        Result<Unit> refused;
+        try
+        {
+            refused = await SendAsync(new FinishAgentLink(CallbackOf(begun)), Admin());
+        }
+        finally
+        {
+            await _postgres.ExecuteAsync("alter function levee_oauth_consent_confirm_unmigrated(text, text, text, text, uuid, uuid, bigint, bigint) rename to levee_oauth_consent_confirm");
+            FinishPlans.ByLink.TryRemove(link, out _);
+        }
+
+        Assert.Equal(ErrorKind.Internal, refused.Error?.Kind);
+        Assert.Equal(OAuthGrantChecks.ContinueUninstalled.Format("probe.agent_consent", "agent_drive", "public", ""), FinishPlans.Continued[link]);
+        Assert.Equal(before, (await RowAsync(link)).Generation);
+        Assert.Equal("-", await LineAsync(link));
+        // The consent before still stands, sent as it was.
+        Assert.True((await SendAsync(new AgentLinkFiles(link, _tenant), AsAgent())).IsSuccess);
+        Assert.Equal(["Bearer a-1"], FilesSentWith);
+    }
+
     /// <summary>The line the grant's consent keeps (where it began, and the generation it's valid for), or <c>-</c> where none was continued.</summary>
     private async Task<string> LineAsync(Guid link)
     {
