@@ -709,8 +709,8 @@ verifier sealed in Levee's store and taken with its code in one commit; a grant 
 to outside the operation that loaded it or in the one that made it, a consent outside an External operation, or a grant
 replaced or removed without its disconnect is refused as it runs ([run-time checks](reference/run-time-checks.md#vendor-calls));
 a row removed or given another grant by any write retires its grant and its attempt in that write's transaction, and a
-disconnect ends its attempt; a consent finished pending is sent nothing but its one read of who consented until the app
-confirms it in its own write. **You decide:** the vendor's authorization endpoint, the scope and its own parameters, the
+disconnect ends its attempt; a consent finished pending is sent nothing but its reads of who consented, each once, until
+the app confirms it in its own write. **You decide:** the vendor's authorization endpoint, the scope and its own parameters, the
 connection and whose it is (its connect operation's access word), the form's page and its path, the callback's path, where
 the browser comes back to, whether a consent waits for the app's decision (and what it checks before confirming it), and
 what `provider.consent_required` tells the member.
@@ -720,9 +720,10 @@ what `provider.consent_required` tells the member.
 A consent can reach a vendor account the app didn't mean: another of the member's accounts, or, for an agent's
 connection, one the agent mustn't use. Finished with `FinishPendingAsync` in place of `FinishAsync`, the callback's code
 is spent and exchanged as before, and what the vendor answered is kept beside the consent that stands, which goes on
-being sent: nothing else is sent under the new one until the app decides. It's read once, to learn who consented, by the
-provider's action marked `ReadsWhoConsented = true` (an `Acts.Reads` one, of the grant's own provider or one sharing it,
-and one such action among them), sent `ProviderCredential.Pending(pending)`; the app then confirms it with
+being sent: nothing else is sent under the new one until the app decides. It's read to learn who consented by the actions
+marked `ReadsWhoConsented = true` (`Acts.Reads` ones, of the grant's own provider or those sharing it), each sent
+`ProviderCredential.Pending(pending)` once: a vendor's user info for who signed in, and its mailbox's profile for where
+the mailbox's history begins, both before anything else is sent; the app then confirms it with
 `ConfirmAsync`, in the callback operation's own transaction, so it commits, or rolls back, with what the app wrote of it,
 or rejects it with `RejectAsync`, beside that transaction, so it's forgotten whatever the operation then answers:
 
@@ -830,10 +831,12 @@ transaction rolled back, the one before still stands. A newer consent supersedes
 retired, which end both; and one no one decided on is forgotten once its attempt's lifetime (`AttemptLifetime`) has
 passed, by the store's clock, swept by Levee's jobs and by `LeveeSchema.SweepExpiredKeys` alike. A confirm answers
 `provider.consent_superseded` too where its row was given another holder since. The pending consent is good in the
-operation that finished it alone: its read is sent once, as one handoff to the wire (sent again only before the wire,
-never after a 401, which answers `provider.credential_refused`), to that one action, and nothing after a decision; a
-second decision, a send to any other action, and a send of the same grant after a confirm in the same operation (whose
-transaction holds the grant) are refused as they run. It names the row it's for (`Connection`, the row's key) and the
+operation that finished it alone: each read is sent once, as one handoff to the wire (sent again only before the wire,
+never after a 401, which answers `provider.credential_refused`), and nothing after a decision; a second send of the same
+read, a second decision, a send to an action not marked, and a send of the same grant after a confirm in the same
+operation (whose transaction holds the grant) are refused as they run. The token's own identity claims (an OpenID
+Connect identity token's) aren't read: [an open decision](decisions/a-pending-consents-identity-token-claims.md). It
+names the row it's for (`Connection`, the row's key) and the
 scopes the vendor said it granted (`Scopes`).
 
 What a consent reached is kept with its generation (`ConsentGeneration`): which consent of the grant it is, a count of the
@@ -938,8 +941,8 @@ public static IEndpointRouteBuilder MapAgentDriveConsent(this IEndpointRouteBuil
 <!-- end-snippet -->
 
 It acts for the holder, never as it. Its begin, finish and disconnect reach a grant held by exactly that holder, never one
-another holds nor an unheld one; its finish is pending, always (`FinishAsync` and `ConsentAsync` are refused), its one
-read of who consented the only send it makes; and it opens no credential, sends nothing to any vendor, issues no key,
+another holds nor an unheld one; its finish is pending, always (`FinishAsync` and `ConsentAsync` are refused), its reads
+of who consented the only sends it makes; and it opens no credential, sends nothing to any vendor, issues no key,
 enqueues no job, starts no process, opens and reads no subscription, sends no operation on, and keeps no read for the
 holder ([run-time checks](reference/run-time-checks.md#security)). No job, process or other operation sends it. Its attempt
 is bound to the person (their subject), the sign-in they began it in, the access word it was begun under and the holder:
@@ -996,10 +999,13 @@ traced, billed and told to `ICredentialOpenings` as its own provider and action;
 more, as a retry of its own send. A redirect is an answer, never followed.
 
 The owner's provider name is the grant's identity: renaming it, or making another provider the owner, orphans every
-consent kept under it, and each member consents again. A sharer registered with a credential of its own
-(`AddLeveeKey`, client credentials, `AddLeveeAuthorizationCode`) is refused as it's registered; one naming an owner
-that isn't registered with grants, or that shares another's, or one whose address isn't https, is refused as the Host
-starts ([the decision](decisions/one-consent-sent-to-a-vendors-several-hosts.md)).
+consent kept under it, and each member consents again.
+
+**Held:** a sharer registered with a credential of its own (`AddLeveeKey`, client credentials,
+`AddLeveeAuthorizationCode`) is refused as it's registered; one naming an owner that isn't registered with grants, or
+that shares another's, or one whose address isn't https, is refused as the Host starts; a sharer's send goes to its own
+startup origin alone ([the decision](decisions/one-consent-sent-to-a-vendors-several-hosts.md)). **You decide:** which
+host's provider owns the consent, and which hosts share it.
 
 ## A tenant's endpoint
 
@@ -1489,8 +1495,8 @@ inside the same fill, it queues behind the migration again.
   [LEVEE151](rules.md#levee151-a-users-authorization-code-is-exchanged-by-levee)); as it runs, a grant sent or consented to
   outside the operation that loaded it, in the one that made it, without one where the provider takes grants, a consent
   outside an External operation, a grant replaced or removed without its disconnect, a token endpoint's transport that
-  isn't Levee's; a pending consent sent to any action but its one read of who consented, twice, outside the operation
-  that finished it, or decided twice ([run-time checks](reference/run-time-checks.md#vendor-calls)).
+  isn't Levee's; a pending consent sent to any action but its reads of who consented, to one of them twice, outside the
+  operation that finished it, or decided twice ([run-time checks](reference/run-time-checks.md#vendor-calls)).
 - **A person's consent for a holder:** a begin and finish that don't both consent for it under one access word
   ([LEVEE254](rules.md#levee254-a-persons-consent-for-a-holder-is-begun-and-finished-under-one-access-word)), one that names
   no holder or partition ([LEVEE215](rules.md#levee215-a-holder-named-by-the-input-is-the-platforms-own-operations)); as it

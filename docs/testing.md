@@ -464,7 +464,10 @@ Host connects as.
 What Levee records of a vendor's billed sends is read without SQL on Levee's table: `LeveePostgres.BilledSendsAsync(scope)`
 (the scaffold's fixture has it as `pipeline.BilledSendsAsync(tenant)`) is every send recorded in that scope, oldest first, as
 the `BilledSend` an `IBilledSends` read in its handler gets. It reads as the app's role, held to the scope by row-level
-security as an operation of that tenant is, so it never reads another tenant's sends, or the platform's.
+security as an operation of that tenant is, so it never reads another tenant's sends, or the platform's. It reads as a
+call holding no holder, which sees no held call's sends; an agent's (or a source's) are read as that holder's call reads
+them, `LeveePostgres.BilledSendsHoldingAsync(scope, "agent:42")` (`pipeline.BilledSendsHoldingAsync(tenant, holder)`): its
+own and those no holder's call made, never another holder's.
 
 It connects as production does, over verified TLS: the container serves a certificate a CA of its own signed
 (`LeveePostgres.RootCertificate`), and every connection string here is `SSL Mode=VerifyFull` against it. The Host is

@@ -24,6 +24,14 @@ internal sealed class PendingMailApi(ProviderClient<PendingMailApi> mail)
     [ProviderAction("messages.list", Acts.Reads)]
     public Task<Result<DriveFiles>> MessagesAsync(ProviderCredential credential, CancellationToken ct) =>
         mail.SendAsync<DriveFiles>(ProviderRequest.Get("messages").WithCredential(credential), ct);
+
+    [ProviderAction("profile", Acts.Reads, ReadsWhoConsented = true)]
+    public Task<Result<DriveFiles>> ProfileAsync(ProviderCredential credential, CancellationToken ct) =>
+        mail.SendAsync<DriveFiles>(ProviderRequest.Get("profile").WithCredential(credential), ct);
+
+    [ProviderAction("userinfo", Acts.Reads, ReadsWhoConsented = true)]
+    public Task<Result<DriveFiles>> UserInfoAsync(ProviderCredential credential, CancellationToken ct) =>
+        mail.SendAsync<DriveFiles>(ProviderRequest.Get("userinfo").WithCredential(credential), ct);
 }
 
 [Provider("ppeople", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
@@ -32,6 +40,10 @@ internal sealed class PendingPeopleApi(ProviderClient<PendingPeopleApi> people)
     [ProviderAction("people.me", Acts.Reads, ReadsWhoConsented = true)]
     public Task<Result<DriveFiles>> MeAsync(ProviderCredential credential, CancellationToken ct) =>
         people.SendAsync<DriveFiles>(ProviderRequest.Get("people/me").WithCredential(credential), ct);
+
+    [ProviderAction("profile", Acts.Reads, ReadsWhoConsented = true)]
+    public Task<Result<DriveFiles>> ProfileAsync(ProviderCredential credential, CancellationToken ct) =>
+        people.SendAsync<DriveFiles>(ProviderRequest.Get("profile").WithCredential(credential), ct);
 }
 
 /// <summary>
@@ -291,7 +303,7 @@ public sealed class PendingConsentTests : IDisposable
         var confirmedElsewhere = await Assert.ThrowsAsync<InvalidOperationException>(() => InAsync(_ => Drive.ConfirmAsync(escaped!, Ct)));
 
         Assert.Contains("pdrive files.list was sent with the token of", other.Message, StringComparison.Ordinal);
-        Assert.Contains("its one read was sent already", again.Message, StringComparison.Ordinal);
+        Assert.Contains("that read was sent already", again.Message, StringComparison.Ordinal);
         Assert.Contains("outside the operation that finished it", elsewhere.Message, StringComparison.Ordinal);
         Assert.Contains("outside the operation that finished it", confirmedElsewhere.Message, StringComparison.Ordinal);
         Assert.Equal(["/me"], _api.Sent.Select(s => s.Path));
@@ -422,20 +434,82 @@ public sealed class PendingConsentTests : IDisposable
         Assert.Empty(_api.Sent);
     }
 
-    [Fact]
-    public async Task Two_reads_of_who_consented_among_a_grants_providers_are_refused_as_the_host_starts()
+    /// <summary>A pending consent of <see cref="PendingMailApi"/>'s, and what its handler does with it before the operation ends.</summary>
+    private async Task<T> MailPendingAsync<T>(Func<PendingConsent, PendingMailApi, PendingPeopleApi, Task<T>> then)
     {
-        var collection = new ServiceCollection().AddLogging();
-        collection.AddSingleton(new ConsentingSettings(new Uri("https://auth.drive.test/oauth/authorize"), new Uri("https://auth.drive.test/oauth/token"),
-            "app", "s3cret", new Uri("https://app.test/drive/callback")));
-        collection.AddLeveeProvider<PendingMailApi>(http => http.BaseAddress = new Uri("https://mail.test/"))
-            .AddLeveeAuthorizationCode<ConsentingSettings>(s => new AuthorizationCodeClient(s.AuthorizeUrl, s.TokenUrl, s.ClientId, s.ClientSecret, s.RedirectUrl));
-        collection.AddLeveeProvider<PendingPeopleApi>(http => http.BaseAddress = new Uri("https://people.test/")).AddLeveeGrantOf<PendingMailApi>();
-        collection.AddLeveeProvider<PendingDriveApi>(http => http.BaseAddress = new Uri("https://drive.test/")).AddLeveeGrantOf<PendingMailApi>();
-        await using var built = collection.BuildServiceProvider();
+        _tokens.Issues("m-1", "rm-1");
+        var begun = await BeginAsync<PendingMailApi>();
+        return await InAsync(async _ =>
+        {
+            var pending = (await _services.GetRequiredService<AuthorizationCode<PendingMailApi>>().FinishPendingAsync(
+                new OAuthConsentCallback(begun.Scope, begun.State, $"code-{Guid.NewGuid():N}"), Ct)).Value;
+            return await then(pending, _services.GetRequiredService<PendingMailApi>(), _services.GetRequiredService<PendingPeopleApi>());
+        });
+    }
 
-        var problem = Assert.Single(await AuthorizationCodeAtStart.Instance.ProblemsAsync(built, Ct));
+    [Fact]
+    public async Task Each_read_of_who_consented_among_a_grants_providers_is_sent_once()
+    {
+        _api.Json(HttpStatusCode.OK, Count(1));
+        _api.Json(HttpStatusCode.OK, Count(2));
+        _people.Json(HttpStatusCode.OK, Count(3));
 
-        Assert.Contains("pmail and the providers sharing its grant declare PendingPeopleApi's people.me and PendingDriveApi's me as reading who consented", problem, StringComparison.Ordinal);
+        var (reads, again, unmarked) = await MailPendingAsync(async (pending, mail, people) =>
+        {
+            var credential = ProviderCredential.Pending(pending);
+            // Two of the owner's, and a sharer's named as one of them.
+            var reads = new[] { await mail.ProfileAsync(credential, Ct), await mail.UserInfoAsync(credential, Ct), await people.ProfileAsync(credential, Ct) };
+            var again = new[]
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(() => mail.ProfileAsync(credential, Ct)),
+                await Assert.ThrowsAsync<InvalidOperationException>(() => mail.UserInfoAsync(credential, Ct)),
+                await Assert.ThrowsAsync<InvalidOperationException>(() => people.ProfileAsync(credential, Ct)),
+            };
+            var unmarked = await Assert.ThrowsAsync<InvalidOperationException>(() => mail.MessagesAsync(credential, Ct));
+            return (reads, again, unmarked);
+        });
+
+        Assert.Equal([1, 2, 3], reads.Select(r => r.Value.Count));
+        Assert.Equal([("/profile", "Bearer m-1"), ("/userinfo", "Bearer m-1")], _api.Sent.Select(s => (s.Path, s.Authorization)));
+        Assert.Equal(("/profile", "Bearer m-1"), (Assert.Single(_people.Sent).Path, _people.Sent.Single().Authorization));
+        Assert.Equal(["pmail profile", "pmail userinfo", "ppeople profile"], again.Select(e => e.Message[..e.Message.IndexOf(" was sent", StringComparison.Ordinal)]));
+        Assert.All(again, e => Assert.Contains("that read was sent already", e.Message, StringComparison.Ordinal));
+        Assert.Contains("pmail messages.list was sent with the token of", unmarked.Message, StringComparison.Ordinal);
+        Assert.Contains("which goes only to the reads of who consented", unmarked.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task No_read_of_who_consented_is_sent_after_the_app_decides(bool confirm)
+    {
+        _api.Json(HttpStatusCode.OK, Count(1));
+        var consents = _services.GetRequiredService<AuthorizationCode<PendingMailApi>>();
+
+        var late = await MailPendingAsync(async (pending, mail, people) =>
+        {
+            Assert.True((await mail.ProfileAsync(ProviderCredential.Pending(pending), Ct)).IsSuccess);
+            if (confirm)
+            {
+                Assert.True((await consents.ConfirmAsync(pending, Ct)).IsSuccess);
+            }
+            else
+            {
+                await consents.RejectAsync(pending, Ct);
+            }
+            return await Assert.ThrowsAsync<InvalidOperationException>(() => people.MeAsync(ProviderCredential.Pending(pending), Ct));
+        });
+
+        Assert.Contains("the app decided on it", late.Message, StringComparison.Ordinal);
+        Assert.Single(_api.Sent);
+        Assert.Empty(_people.Sent);
+    }
+
+    [Fact]
+    public async Task Several_reads_of_who_consented_among_a_grants_providers_start()
+    {
+        await using var built = Compose();
+
+        Assert.Empty(await AuthorizationCodeAtStart.Instance.ProblemsAsync(built, Ct));
     }
 }

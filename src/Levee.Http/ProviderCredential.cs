@@ -281,9 +281,9 @@ public sealed class ProviderCredential
 
     /// <summary>
     /// The token of a consent waiting for the app's decision (<c>AuthorizationCode&lt;TClient&gt;.FinishPendingAsync</c>), sent
-    /// once, from the operation that finished it, to the action that reads who consented
-    /// (<see cref="ProviderActionAttribute.ReadsWhoConsented"/>) of its grant's provider or one sharing it: never sent again past
-    /// the wire, nor after a 401, and nothing after the app decides on it.
+    /// from the operation that finished it to the actions that read who consented
+    /// (<see cref="ProviderActionAttribute.ReadsWhoConsented"/>) of its grant's provider or those sharing it, each once: never
+    /// sent again past the wire, nor after a 401, and nothing after the app decides on it.
     /// </summary>
     public static ProviderCredential Pending(PendingConsent pending)
     {

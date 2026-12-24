@@ -1543,11 +1543,14 @@ with a guest or not), the same across a session's refreshes, and shared by the w
 Ending it ends it for every one of them ([Signing out](#signing-out)).
 A device's approval is a session of its own, and so is each native app's guest grant. A delegate's token carries none: its
 session is the member's consent. A person's, staff's or guest's record takes it as a positional
-`string SessionId` beside the others, and is then made only from a token carrying one; a record without it is made as
-before. Declared `: ISessionPrincipal` too, it names that sign-in to Levee, which holds to it what's begun in one sign-in and
+`string SessionId` beside the others, and is then made only from a token carrying one; one whose `SessionId` defaults to
+none (`string SessionId = ""`, `string? SessionId = null`) is made from a token carrying none too, holding none, never from
+one naming it blank or twice; a record without it is made as before. Declared `: ISessionPrincipal` too, it names that
+sign-in to Levee, which holds to it what's begun in one sign-in and
 finished in the same: a person's consent for one of the tenant's agents ([A person's consent for a holder](connections.md#a-persons-consent-for-a-holder)). A session issued before Levee kept `sid` takes its authorization's id at its first refresh, the same on every
-replica, and keeps it; its access tokens until then carry none, so a record that takes it answers them 401 until that
-refresh. Signing out at once with an identity token's hint also needs its `sid` to be this browser's sign-in: an earlier
+replica, and keeps it; its access tokens until then carry none, so a record that requires it answers them 401 until that
+refresh, and one whose `SessionId` defaults to none holds none. Signing out at once with an identity token's hint also
+needs its `sid` to be this browser's sign-in: an earlier
 sign-in's hint asks first.
 
 ## Staff granted by the platform

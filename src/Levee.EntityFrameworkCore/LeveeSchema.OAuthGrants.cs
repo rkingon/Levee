@@ -777,7 +777,7 @@ public static partial class LeveeSchema
                 end if;
                 return coalesce(v_generation, 0);
               end $$;
-            -- Turn p_turn's pending access token, for its one read of who consented, while it's pending and live by the store's clock
+            -- Turn p_turn's pending access token, for its reads of who consented, while it's pending and live by the store's clock
             -- once the row is held; nothing where it isn't. Nothing written.
             create or replace function {{schema}}.levee_oauth_staged_read(p_scope text, p_provider text, p_schema text, p_table text, p_key uuid, p_grant uuid,
               p_turn bigint)

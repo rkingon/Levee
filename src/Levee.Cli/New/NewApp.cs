@@ -688,6 +688,10 @@ internal static partial class NewApp
                     /// <summary>The billed vendor sends recorded in <paramref name="scope"/>, read as the app's role, held to that scope.</summary>
                     public Task<IReadOnlyList<BilledSend>> BilledSendsAsync(string scope) => _postgres!.BilledSendsAsync(scope, TestContext.Current.CancellationToken);
 
+                    /// <summary>The billed vendor sends recorded in <paramref name="scope"/> as a call holding <paramref name="holder"/> reads them.</summary>
+                    public Task<IReadOnlyList<BilledSend>> BilledSendsHoldingAsync(string scope, string holder) =>
+                        _postgres!.BilledSendsHoldingAsync(scope, holder, TestContext.Current.CancellationToken);
+
                     /// <summary>
                     /// Makes <paramref name="subject"/> a member of <paramref name="tenant"/> as <paramref name="role"/>, as the database's
                     /// owner: a test's first member, before anyone is there to grant one through an operation (the Tool's

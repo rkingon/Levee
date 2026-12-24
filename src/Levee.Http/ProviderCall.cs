@@ -541,15 +541,15 @@ internal sealed partial class ProviderCall
     });
 
     /// <summary>
-    /// The vendor answered 401 to the call's client-credentials token: no failure of the call's, since the token is had again and the
-    /// request sent once more, as a call of its own.
+    /// The vendor answered 401 to the call's <paramref name="token"/> (its client-credentials token, its OAuth grant's): no failure of
+    /// the call's, since another is asked for and, where one is had, the request sent once more, as a call of its own.
     /// </summary>
-    public void TokenRefused() => Tell(() =>
+    public void TokenRefused(string token) => Tell(() =>
     {
         Activity?.SetTag("levee.provider.attempts", Attempts);
         Activity?.SetTag("levee.provider.token_refused", true);
         Activity?.SetTag("levee.provider.credential_refused", true);
-        LogTokenRefused(_log, Provider.Name, Action.Name, Id, Operation);
+        LogTokenRefused(_log, Provider.Name, Action.Name, token, Id, Operation);
     });
 
     /// <summary>
@@ -661,8 +661,8 @@ internal sealed partial class ProviderCall
     [LoggerMessage(Message = "{Provider} {Action} failed with {Code} (call {Call}, operation {Operation})")]
     private static partial void LogEnded(ILogger logger, LogLevel level, string provider, string action, string code, string call, string operation);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "{Provider} {Action} was answered 401 to its client-credentials token, which is let go: a token is had again for one more send (call {Call}, operation {Operation})")]
-    private static partial void LogTokenRefused(ILogger logger, string provider, string action, string call, string operation);
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Provider} {Action} was answered 401 to {Token}, which is let go: another is asked for, to send once more (call {Call}, operation {Operation})")]
+    private static partial void LogTokenRefused(ILogger logger, string provider, string action, string token, string call, string operation);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Provider} {Action}'s credential was refused, and its exchange is asked for another for one more send (call {Call}, operation {Operation})")]
     private static partial void LogRehad(ILogger logger, string provider, string action, string call, string operation);
