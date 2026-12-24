@@ -129,6 +129,23 @@ composing drains doesn't start on the module 0.21 installed, so the Tool runs fi
 (`LeveeSchema.Modules(LeveeComposition.Modules)`), then a drain's grants, then the Hosts. A 0.21 Host drains as before
 beside them on the upgraded module, its image the rollback.
 
+It brings the inbound module to version 4 too: a polled cursor is bound to its root's row and, where the root keeps an
+OAuth grant, to that grant's consent. The same run of the Tool installs it. A cursor 0.21 kept has no binding: one of a
+root with a grant is read from nothing at its first claim (its first page again, once, each child's too; a source whose
+first page means "from now" skips what arrived since its last 0.21 poll, once), one without a grant is adopted as it
+stands. Through the rolling deploy a 0.21 Worker never claims a cursor a 0.22 one bound to a grant, and its fan-out sweeps
+only cursors none bound: roll every Worker to 0.22 for the binding to hold for every cursor.
+
+Nothing the app wrote has to change. Where it applies:
+
+- **A send fenced at generation 0** (`ProviderCredential.Granted(grant, generation)` with a generation read before any
+  consent) is answered `provider.consent_required` while none stands, no longer `provider.consent_superseded`.
+- **A drain whose events can't all be delivered:** a refusal (`access.denied`, `input.invalid`) is rejected on its own and
+  the rest delivered, where 0.21 retried the whole batch forever; a transient failure still retries unless the drain sets
+  `DrainOptions.Attempts` ([Product events](events.md)).
+- **An `IHeldOperation` whose `HolderKey` is `""` or null** names no holder, where 0.21 counted it held and refused it to
+  anyone but the platform.
+
 ### From 0.20.1 to 0.21.0
 
 0.21.0 adds to Levee's schema: a consent's staged tokens beside the one that stands, and an attempt's sign-in, access
