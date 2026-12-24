@@ -500,7 +500,7 @@ public sealed class ProviderClient<TClient>
 
     /// <summary>
     /// A person consenting for a holder sends nothing of the holder's: Levee's own exchange of the consent's code, and the
-    /// consent's one read of who consented, alone.
+    /// consent's reads of who consented, alone.
     /// </summary>
     private void HoldFromConsenting(ProviderAction action, ProviderRequest? request)
     {
@@ -512,10 +512,10 @@ public sealed class ProviderClient<TClient>
     }
 
     /// <summary>
-    /// A consent's one read of who consented, before the app decides on it: its token the pending one, had as the read's turn
-    /// comes, in the operation that finished it, by the action that reads who consented. One Levee handoff: resent only before
-    /// the wire, never after a 401, and the consent asked again as it's handed over, so a newer consent, a disconnect or a row
-    /// given another holder meanwhile sends nothing.
+    /// A consent's read of who consented, before the app decides on it: its token the pending one, had as the read's turn
+    /// comes, in the operation that finished it, by an action that reads who consented, each such action once. One Levee
+    /// handoff: resent only before the wire, never after a 401, and the consent asked again as it's handed over, so a newer
+    /// consent, a disconnect or a row given another holder meanwhile sends nothing.
     /// </summary>
     private async Task<Result<TResponse>> PendingAsync<TResponse>(ProviderRequest request, PendingConsent pending, ProviderAction action,
         Func<ProviderReply, Result<TResponse>> read, CancellationToken ct)
@@ -535,12 +535,11 @@ public sealed class ProviderClient<TClient>
         grants.HoldPending(pending, action, context);
         using (await pending.EnterAsync(ct))
         {
-            if (pending.State != PendingState.Pending)
+            if (pending.State != PendingState.Pending || !pending.Reads(_provider.Name, action.Name))
             {
                 throw new InvalidOperationException(AuthorizationCodeChecks.PendingReadTwice.Format(_provider.Name, action.Name, pending.Key.Row.Connection,
-                    pending.State == PendingState.Read ? "its one read was sent already" : "the app decided on it"));
+                    pending.State == PendingState.Pending ? "that read was sent already" : "the app decided on it"));
             }
-            pending.State = PendingState.Read;
             var had = await grants.StagedAsync(pending, context!, action.Name, ct);
             if (!had.IsSuccess)
             {
@@ -813,7 +812,7 @@ public sealed class ProviderClient<TClient>
                 }
                 if (tokenRefused && refused)
                 {
-                    call.TokenRefused();
+                    call.TokenRefused(token!.Kind);
                 }
                 else if (refused)
                 {

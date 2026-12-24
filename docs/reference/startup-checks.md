@@ -1686,12 +1686,6 @@ Signals are listened for on …, the … login's, which Postgres:Logins:…:Pool
 …'s key names the header …, which no key goes in: the last handler before the wire takes a trace header off every request, and Host names another site on the vendor's address. Fix: the header the vendor reads its key from, ProviderKey.Header<…>("<Your-Key-Header>", key => key.<YourKey>).
 ```
 
-### Identity twice
-
-```text wrap
-… and the providers sharing its grant declare … as reading who consented, and a pending consent is sent to one. Fix: keep ReadsWhoConsented = true on one read alone.
-```
-
 ### Key as address
 
 ```text wrap

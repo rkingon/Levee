@@ -15,7 +15,7 @@ public interface IAgentDriveConnections : IRepository<AgentDriveConnection>
 
 // begin-snippet: agent-consent-port
 // What's needed of an agent's Drive while an owner consents for it: the consent begun, finished pending the app's decision,
-// its one read of who consented, and the decision.
+// its read of who consented, and the decision.
 [Port]
 public interface IAgentDrive
 {

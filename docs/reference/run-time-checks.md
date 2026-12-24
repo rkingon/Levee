@@ -2444,7 +2444,7 @@ A billed send's record would be written somewhere else than the operation's own 
 ### Pending read twice
 
 ```text wrap
-… … was sent with the token of …'s pending consent, and …: it's sent once, before the app decides on it. Fix: read who consented once, keep what it answered, and confirm or reject after it.
+… … was sent with the token of …'s pending consent, and …: each read of who consented is sent once, before the app decides on it. Fix: send each read once, keep what it answered, and confirm or reject after them.
 ```
 
 ### Pending required
@@ -2456,7 +2456,7 @@ A billed send's record would be written somewhere else than the operation's own 
 ### Pending to another action
 
 ```text wrap
-… … was sent with the token of …'s pending consent, which goes only to the read of who consented. Fix: mark that read [ProviderAction("<your-action>", Acts.Reads, ReadsWhoConsented = true)] and send the pending consent with it alone; send everything else once it's confirmed.
+… … was sent with the token of …'s pending consent, which goes only to the reads of who consented. Fix: mark each such read [ProviderAction("<your-action>", Acts.Reads, ReadsWhoConsented = true)] and send the pending consent with them alone; send everything else once it's confirmed.
 ```
 
 ### Platform

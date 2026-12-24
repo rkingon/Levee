@@ -87,7 +87,7 @@ public readonly record struct ConsentGeneration
 /// <summary>
 /// A consent exchanged and waiting for the app's decision (<c>AuthorizationCode&lt;TClient&gt;.FinishPendingAsync</c>): its
 /// tokens are kept beside the consent that stands, which goes on being sent until the app confirms this one in its own write
-/// (<c>ConfirmAsync</c>), and nothing is sent under this one but its one read of who consented
+/// (<c>ConfirmAsync</c>), and nothing is sent under this one but its reads of who consented, each once
 /// (<c>ProviderCredential.Pending</c>). Rejected (<c>RejectAsync</c>), superseded by a newer consent, disconnected, or left
 /// past its attempt's lifetime, it's forgotten. Good in the operation that finished it alone.
 /// </summary>
@@ -95,6 +95,7 @@ public readonly record struct ConsentGeneration
 public sealed class PendingConsent
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly HashSet<(string Provider, string Action)> _read = [];
 
     internal PendingConsent(OAuthGrantKey key, long turn, object unit, IReadOnlyList<string> scopes)
     {
@@ -122,6 +123,9 @@ public sealed class PendingConsent
 
     internal PendingState State { get; set; }
 
+    /// <summary>Whether <paramref name="action"/> of <paramref name="provider"/> may still read who consented, taking its one read. Inside the gate.</summary>
+    internal bool Reads(string provider, string action) => _read.Add((provider, action));
+
     /// <summary>
     /// Taken before any store call of its read, confirm or reject, and held to its end: one of them at a time, so a decision never
     /// overtakes a read already on its way to the wire.
@@ -148,11 +152,10 @@ public sealed class PendingConsent
     }
 }
 
-/// <summary>Where a pending consent is: its read of who consented taken once, then decided once.</summary>
+/// <summary>Where a pending consent is: waiting, its reads of who consented each taken once, then decided once.</summary>
 internal enum PendingState
 {
     Pending,
-    Read,
     Confirmed,
     Rejected,
 }

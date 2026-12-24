@@ -134,9 +134,13 @@ public sealed class AuthorizationCodeOptions
 /// <c>AddLeveeAuthorizationCode</c>; the sends themselves carry <c>ProviderCredential.Granted(connection.Grant)</c>.
 /// </summary>
 [Brief("A vendor that acts for each of the app's users by their consent (OAuth 2.0's authorization code, a refresh token kept and refreshed on every node)",
-    Shape = "OAuthGrant.New() on the connection; AddLeveeAuthorizationCode<YourSettings>(s => new AuthorizationCodeClient(s.AuthorizeUrl, s.TokenUrl, s.ClientId, s.ClientSecret, s.RedirectUrl), o => o.Scope = \"<your-scope>\"); the connect operation returns AuthorizationCode<YourApi>.BeginAsync(grant, ct) through the port; the browser's side one call, MapLeveeConsent<YourFormPage>(\"<your-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>), \"<your-callback>\", callback => new <YourFinish>(callback)) (a Host's adds LeveeIdentitySession.Scheme, LeveeSignIn.Principal), the page a LeveePage<ConsentFormState>, the finish's handler FinishAsync(callback, ct); DisconnectAsync(grant, ct) before it goes; WithCredential(ProviderCredential.Granted(grant)). A consent the app checks first: FinishPendingAsync(callback, ct), its one read of who consented an Acts.Reads action marked ReadsWhoConsented = true sent ProviderCredential.Pending(pending), then ConfirmAsync(pending, ct) last in the same handler (or RejectAsync). An agent's, consented by a person: begin and finish both [Operation(..., \"<your-access>\", Holders = Holders.Consent)] on an IHeldOperation input, the finish pending, its caller an ISessionPrincipal holding none. Never an authorization URL, PKCE verifier or token exchange of the app's own.",
-    Index = "a user's consent: `OAuthGrant` on the connection, `AddLeveeAuthorizationCode`, `BeginAsync`/`MapLeveeConsent`/`FinishAsync`, `ProviderCredential.Granted`",
+    Shape = "OAuthGrant.New() on the connection; AddLeveeAuthorizationCode<YourSettings>(s => new AuthorizationCodeClient(s.AuthorizeUrl, s.TokenUrl, s.ClientId, s.ClientSecret, s.RedirectUrl), o => o.Scope = \"<your-scope>\"); the connect operation returns AuthorizationCode<YourApi>.BeginAsync(grant, ct) through the port; the browser's side one call, MapLeveeConsent<YourFormPage>(\"<your-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>), \"<your-callback>\", callback => new <YourFinish>(callback)) (a Host's adds LeveeIdentitySession.Scheme, LeveeSignIn.Principal), the page a LeveePage<ConsentFormState>, the finish's handler FinishAsync(callback, ct); DisconnectAsync(grant, ct) before it goes; WithCredential(ProviderCredential.Granted(grant)). A consent the app checks first: FinishPendingAsync(callback, ct), who consented read by Acts.Reads actions marked ReadsWhoConsented = true (each once: a userinfo, a mailbox's profile) sent ProviderCredential.Pending(pending), then ConfirmAsync(pending, ct) last in the same handler (or RejectAsync). An agent's, consented by a person: begin and finish both [Operation(..., \"<your-access>\", Holders = Holders.Consent)] on an IHeldOperation input, the finish pending, its caller an ISessionPrincipal holding none. Never an authorization URL, PKCE verifier or token exchange of the app's own.",
+    Index = "a user's consent: `OAuthGrant` on the connection, `AddLeveeAuthorizationCode`, `BeginAsync`/`MapLeveeConsent`/`FinishAsync`, `ProviderCredential.Granted`; the app's check first, `FinishPendingAsync`/`ConfirmAsync`, `ProviderCredential.Pending`; an agent's, `Holders.Consent`",
     Doc = "docs/connections.md#A user's consent")]
+[Brief("One consent of a user's sent to a vendor's several hosts (Google's mail, contacts and documents, each its own API host)",
+    Shape = "A provider per host: the one whose consent it is registered AddLeveeAuthorizationCode<YourSettings>(...) as for a user's consent, each other host's AddLeveeProvider<YourOtherApi, YourOtherSettings>(s => s.Url).AddLeveeGrantOf<YourOwnerApi>(), its actions sending WithCredential(ProviderCredential.Granted(connection.Grant)); begun, finished and disconnected through AuthorizationCode<YourOwnerApi> alone. Never a second consent, client or token store for the other hosts.",
+    Index = "`.AddLeveeGrantOf<TOwner>()` on each other host's provider, sending `ProviderCredential.Granted`",
+    Doc = "docs/connections.md#One consent, several hosts")]
 public sealed class AuthorizationCode<TClient>
     where TClient : class
 {
@@ -186,8 +190,8 @@ public sealed class AuthorizationCode<TClient>
     /// <summary>
     /// Finishes the consent <paramref name="callback"/> came back for as <see cref="FinishAsync"/> does, and keeps what the
     /// vendor answered waiting for the app's decision: the consent that stands goes on being sent, and nothing is sent under
-    /// this one but its one read of who consented (<c>ProviderCredential.Pending</c>), until the app confirms it in its own
-    /// write (<see cref="ConfirmAsync"/>) or rejects it (<see cref="RejectAsync"/>). From the handler of the callback's
+    /// this one but its reads of who consented, each once (<c>ProviderCredential.Pending</c>), until the app confirms it in its
+    /// own write (<see cref="ConfirmAsync"/>) or rejects it (<see cref="RejectAsync"/>). From the handler of the callback's
     /// operation, declared <see cref="Effects.Write"/> and <see cref="Effects.External"/>; a holder's consent
     /// (<see cref="Holders.Consent"/>) is finished only so.
     /// </summary>
@@ -1027,7 +1031,7 @@ internal sealed class ProviderGrants
         return await Grants.GenerationAsync(grant.Key(_owner.Name), call, ct);
     }
 
-    /// <summary>A pending consent's access token, for its one read: had now, or why not.</summary>
+    /// <summary>A pending consent's access token, for a read of who consented: had now, or why not.</summary>
     public async Task<Result<string>> StagedAsync(PendingConsent pending, OperationContext call, string action, CancellationToken ct)
     {
         (OAuthToken? Access, SealedOutcome Opened) staged;
@@ -1306,8 +1310,8 @@ internal static class AuthorizationCodeChecks
         + "Fix: declare the callback's operation Effects = Effects.Write | Effects.External, and finish, confirm and reject in its handler.");
 
     public static readonly RunTimeCheck PendingToAnotherAction = new(Area,
-        "{0} {1} was sent with the token of {2}'s pending consent, which goes only to the read of who consented. Fix: mark that read "
-        + "[ProviderAction(\"<your-action>\", Acts.Reads, ReadsWhoConsented = true)] and send the pending consent with it alone; send everything else once it's confirmed.");
+        "{0} {1} was sent with the token of {2}'s pending consent, which goes only to the reads of who consented. Fix: mark each such read "
+        + "[ProviderAction(\"<your-action>\", Acts.Reads, ReadsWhoConsented = true)] and send the pending consent with them alone; send everything else once it's confirmed.");
 
     public static readonly RunTimeCheck PendingOfAnother = new(Area,
         "{0} {1} was sent with the token of {2}'s pending consent at {3}, which is another provider's grant. Fix: read who consented with {3}'s own action, "
@@ -1318,8 +1322,8 @@ internal static class AuthorizationCodeChecks
         + "that called FinishPendingAsync; keep what you learned, never the pending consent.");
 
     public static readonly RunTimeCheck PendingReadTwice = new(Area,
-        "{0} {1} was sent with the token of {2}'s pending consent, and {3}: it's sent once, before the app decides on it. Fix: read who consented once, "
-        + "keep what it answered, and confirm or reject after it.");
+        "{0} {1} was sent with the token of {2}'s pending consent, and {3}: each read of who consented is sent once, before the app decides on it. "
+        + "Fix: send each read once, keep what it answered, and confirm or reject after them.");
 
     public static readonly RunTimeCheck PendingDecidedTwice = new(Area,
         "{0}'s pending consent for {1} was confirmed after it was {2}: a pending consent is decided on once. Fix: confirm or reject it once, in the handler that finished it.");
@@ -1327,10 +1331,6 @@ internal static class AuthorizationCodeChecks
     public static readonly RunTimeCheck IdentityNotARead = new(Area,
         "{0}.{1} reads who consented (ReadsWhoConsented = true) and acts as Acts.{2}, and a pending consent's token is sent only to a read, before the app "
         + "decides on it. Fix: [ProviderAction(\"<your-action>\", Acts.Reads, ReadsWhoConsented = true)] on the vendor's read of its own user.");
-
-    public static readonly StartupCheck IdentityTwice = new(Area,
-        "{0} and the providers sharing its grant declare {1} as reading who consented, and a pending consent is sent to one. Fix: keep ReadsWhoConsented = true "
-        + "on one read alone.");
 
     public static readonly RunTimeCheck OriginMoved = new(Area,
         "{0}'s token endpoint was at {1} as the Host started, and its settings now put it at {2}: the client's secret and every user's code and refresh "
@@ -1401,20 +1401,6 @@ internal sealed class AuthorizationCodeAtStart : ILeveeStartCheck
                 if (grants.Callback is { } callback && !callbacks.TryAdd(callback, grants.Provider))
                 {
                     problems.Add(AuthorizationCodeChecks.CallbackShared.Format(callbacks[callback], grants.Provider, callback));
-                }
-                // A pending consent is read once, by one action of the grant's provider or one sharing it.
-                if (services.GetServices<ProviderRegistration>().FirstOrDefault(p => p.ClientName == registered.ClientName) is { } owner)
-                {
-                    var reads = services.GetServices<GrantShareRegistration>().Where(r => r.Owner == owner.Client)
-                        .Select(r => services.GetServices<ProviderRegistration>().FirstOrDefault(p => p.ClientName == r.ClientName)?.Client)
-                        .Prepend(owner.Client).OfType<Type>()
-                        .SelectMany(c => ProviderActionSet.Of(c).Select(m => m.GetCustomAttribute<ProviderActionAttribute>()).Where(a => a?.ReadsWhoConsented == true)
-                            .Select(a => $"{c.Name}'s {a!.Name}"))
-                        .ToList();
-                    if (reads.Count > 1)
-                    {
-                        problems.Add(AuthorizationCodeChecks.IdentityTwice.Format(owner.Name, string.Join(" and ", reads)));
-                    }
                 }
             }
             catch (ClientCredentialsRefused refused)

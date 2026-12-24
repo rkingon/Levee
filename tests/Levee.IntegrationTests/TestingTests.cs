@@ -506,6 +506,34 @@ public sealed class TestingTests
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, revoked.SqlState);
     }
 
+    [Fact]
+    public async Task A_held_calls_billed_sends_are_read_as_its_holder_reads_them()
+    {
+        await using var postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
+        {
+            Image = Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine",
+            Shared = true,
+            LeveeSchema = false,
+            Schema = "billing",
+            Migrate = Installs("create schema billing;" + Levee.EntityFrameworkCore.LeveeSchema.Create("billing")),
+        }, Ct);
+        var scope = WorkScope.Partitioned("acme", "live");
+        var (unheld, mine, theirs, every) = (Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
+        string Row(Guid id, int minute, string? holder, bool everyHolder = false) =>
+            $"('{id}', '2026-11-02T09:0{minute}:00Z', '{scope}', 'ada', 'mail.read', 'gmail', 'messages.list', {(holder is null ? "null" : $"'{holder}'")}, {everyHolder})";
+        await postgres.ExecuteAsync($"""
+            insert into billing.levee_billed_send (id, at, scope, subject, operation, provider, action, holder, every_holder)
+            values {Row(unheld, 0, null)}, {Row(mine, 1, "agent:1")}, {Row(theirs, 2, "agent:2")}, {Row(every, 3, null, everyHolder: true)};
+            """, Ct);
+
+        var held = await postgres.BilledSendsHoldingAsync(scope, "agent:1", Ct);
+        var holdingNone = await postgres.BilledSendsAsync(scope, Ct);
+
+        Assert.Equal([unheld, mine], held.Select(s => s.Id));
+        Assert.Equal([unheld], holdingNone.Select(s => s.Id));
+        await Assert.ThrowsAsync<ArgumentException>(() => postgres.BilledSendsHoldingAsync(scope, " ", Ct));
+    }
+
     // Oxbow's migrations and Levee's guard after them, as the app's own migrations install them.
     private static readonly string OxbowTables = string.Join("\n", global::Oxbow.OxbowSchema.GetMigrations(0).Select(m => m.Sql)) + "\n" + OxbowSql.Guard();
 
