@@ -19,6 +19,9 @@ bump: minor
   `attempts`, `unplaceable`), and the observed side's rejections are logged as the committed side's are.
 
 ## Levee
+- **`OperationFailedException(Error)` is public:** a drain sending each event as an operation rethrows a failed result,
+  `throw new OperationFailedException(sent.Error)`, with no inner exception to invent; a refusal rejects that event, a
+  transient failure retries the batch. `Result<T>.Value` still throws `InvalidOperationException` on a failed result.
 - **`EventBatch.Id` of an event sent alone** is `{drain}.{source}.alone.{event}`, never the whole batch's.
 
 ## Docs

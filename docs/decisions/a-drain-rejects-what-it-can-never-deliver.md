@@ -29,6 +29,10 @@ Not taken:
   whose events is taken is the receiver's outage, never an event's.
 - **An effect that may have acted (`effect.may_have_acted`) as a refusal:** it's an operator's to settle, and sent alone it
   would reach the receiver under a key it hasn't seen.
+- **`Result<T>.Value` on a failed result answered as a refusal in a drain:** it throws `InvalidOperationException`, a
+  bug's, and reading a bug as a refusal would reject events silently. A drain sending each event as an operation rethrows
+  the failed result's error, `throw new OperationFailedException(sent.Error)`, `OperationFailedException(Error)` public
+  from a trial for it, with no inner exception to invent.
 - **A replay's batch of several refused events split up:** a replay is kept whole as it was taken so a lost answer
   delivers exactly it again; splitting it would need the shape it was sent in kept. A lone event refused is rejected again;
   several wait, and the owner drops the one refused from what was asked.

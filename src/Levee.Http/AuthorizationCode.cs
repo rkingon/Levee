@@ -134,8 +134,8 @@ public sealed class AuthorizationCodeOptions
 /// <c>AddLeveeAuthorizationCode</c>; the sends themselves carry <c>ProviderCredential.Granted(connection.Grant)</c>.
 /// </summary>
 [Brief("A vendor that acts for each of the app's users by their consent (OAuth 2.0's authorization code, a refresh token kept and refreshed on every node)",
-    Shape = "OAuthGrant.New() on the connection; AddLeveeAuthorizationCode<YourSettings>(s => new AuthorizationCodeClient(s.AuthorizeUrl, s.TokenUrl, s.ClientId, s.ClientSecret, s.RedirectUrl), o => o.Scope = \"<your-scope>\"); the connect operation returns AuthorizationCode<YourApi>.BeginAsync(grant, ct) through the port; the browser's side one call, MapLeveeConsent<YourFormPage>(\"<your-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>), \"<your-callback>\", callback => new <YourFinish>(callback)) (a Host's adds LeveeIdentitySession.Scheme, LeveeSignIn.Principal), the page a LeveePage<ConsentFormState>, the finish's handler FinishAsync(callback, ct); DisconnectAsync(grant, ct) before it goes; WithCredential(ProviderCredential.Granted(grant)). A consent the app checks first: FinishPendingAsync(callback, ct), who consented read by Acts.Reads actions marked ReadsWhoConsented = true (each once: a userinfo, a mailbox's profile) sent ProviderCredential.Pending(pending), then ConfirmAsync(pending, ct) last in the same handler (or RejectAsync). An agent's, consented by a person: begin and finish both [Operation(..., \"<your-access>\", Holders = Holders.Consent)] on an IHeldOperation input, the finish pending, its caller an ISessionPrincipal holding none. Never an authorization URL, PKCE verifier or token exchange of the app's own.",
-    Index = "a user's consent: `OAuthGrant` on the connection, `AddLeveeAuthorizationCode`, `BeginAsync`/`MapLeveeConsent`/`FinishAsync`, `ProviderCredential.Granted`; the app's check first, `FinishPendingAsync`/`ConfirmAsync`, `ProviderCredential.Pending`; an agent's, `Holders.Consent`",
+    Shape = "OAuthGrant.New() on the connection; AddLeveeAuthorizationCode<YourSettings>(s => new AuthorizationCodeClient(s.AuthorizeUrl, s.TokenUrl, s.ClientId, s.ClientSecret, s.RedirectUrl), o => o.Scope = \"<your-scope>\"); the connect operation returns AuthorizationCode<YourApi>.BeginAsync(grant, ct) through the port; the browser's side one call, MapLeveeConsent<YourFormPage>(\"<your-form-path>\", (string <yourKey>) => new <YourConnect>(<yourKey>), \"<your-callback>\", callback => new <YourFinish>(callback)) (a Host's adds LeveeIdentitySession.Scheme, LeveeSignIn.Principal), the page a LeveePage<ConsentFormState>, the finish's handler FinishAsync(callback, ct); DisconnectAsync(grant, ct) before it goes; WithCredential(ProviderCredential.Granted(grant)). A consent the app checks first: FinishPendingAsync(callback, ct), who consented read by Acts.Reads actions marked ReadsWhoConsented = true (each once: a userinfo, a mailbox's profile) sent ProviderCredential.Pending(pending), then ConfirmAsync(pending, ct) last in the same handler (or RejectAsync); where the account read is the one the app kept with the connection's generation, ConfirmContinuingAsync(pending, ConsentGeneration.Parse(<keptGeneration>), ct), so its poll cursors carry over, and ConfirmAsync after it answers provider.consent_discontinued. An agent's, consented by a person: begin and finish both [Operation(..., \"<your-access>\", Holders = Holders.Consent)] on an IHeldOperation input, the finish pending, its caller an ISessionPrincipal holding none. Never an authorization URL, PKCE verifier or token exchange of the app's own.",
+    Index = "a user's consent: `OAuthGrant` on the connection, `AddLeveeAuthorizationCode`, `BeginAsync`/`MapLeveeConsent`/`FinishAsync`, `ProviderCredential.Granted`; the app's check first, `FinishPendingAsync`/`ConfirmAsync`, `ProviderCredential.Pending`; the same account again, `ConfirmContinuingAsync`; an agent's, `Holders.Consent`",
     Doc = "docs/connections.md#A user's consent")]
 [Brief("One consent of a user's sent to a vendor's several hosts (Google's mail, contacts and documents, each its own API host)",
     Shape = "A provider per host: the one whose consent it is registered AddLeveeAuthorizationCode<YourSettings>(...) as for a user's consent, each other host's AddLeveeProvider<YourOtherApi, YourOtherSettings>(s => s.Url).AddLeveeGrantOf<YourOwnerApi>(), its actions sending WithCredential(ProviderCredential.Granted(connection.Grant)); begun, finished and disconnected through AuthorizationCode<YourOwnerApi> alone. Never a second consent, client or token store for the other hosts.",
@@ -212,6 +212,23 @@ public sealed class AuthorizationCode<TClient>
     {
         ArgumentNullException.ThrowIfNull(pending);
         return _grants.ConfirmAsync(pending, ct);
+    }
+
+    /// <summary>
+    /// Confirms <paramref name="pending"/> as <see cref="ConfirmAsync"/> does, declaring it continues the consent
+    /// <paramref name="replaced"/>: the app's assertion, after its read of who consented, that it reached the same vendor account
+    /// as the consent <paramref name="replaced"/> names, the generation the app kept with this connection's account. Levee can't
+    /// check an account; it holds the declaration to the grant (<paramref name="replaced"/> another grant's is a bug, thrown) and
+    /// to the consent standing. Continued, a poll cursor bound to the replaced consent carries over to the new one, atomically
+    /// with the confirm, so a reconnect of the same account resumes its feed rather than reading it again from nothing.
+    /// <c>provider.consent_discontinued</c>, nothing changed and the pending consent still waiting, where <paramref name="replaced"/>
+    /// isn't the consent standing: the connection disconnected or its grant retired since, never consented to, or another
+    /// consent standing. A confirm otherwise refused answers as <see cref="ConfirmAsync"/>'s.
+    /// </summary>
+    public Task<Result<ConsentGeneration>> ConfirmContinuingAsync(PendingConsent pending, ConsentGeneration replaced, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(pending);
+        return _grants.ConfirmContinuingAsync(pending, replaced, ct);
     }
 
     /// <summary>
@@ -480,7 +497,7 @@ internal sealed class ProviderGrants
                 catch (Exception e) when (e is OperationCanceledException or TimeoutException or System.Data.Common.DbException)
                 {
                     // A claim may have committed with its answer lost: nothing is sent under it, and its lease runs out to spent.
-                    return Unavailable(key, action, "its store didn't answer whether its token may be sent in time");
+                    return StoreSilent(key, action, "its store didn't answer whether its token may be sent in time");
                 }
             }
             var held = ask;
@@ -508,7 +525,7 @@ internal sealed class ProviderGrants
                 released: _ => throw new System.Diagnostics.UnreachableException("A send's decision is never released."),
                 superseded: _ => Task.FromResult(Next.Done(Changed(key, action, afterRefusal))),
                 required: _ => Task.FromResult(Next.Done(afterRefusal ? Result<GrantToken?>.Success(null) : Required(key, action, "not consented to, disconnected, or spent"))),
-                unanswered: _ => Task.FromResult(Next.Done(Unavailable(key, action, "its store didn't answer whether its token may be sent"))));
+                unanswered: _ => Task.FromResult(Next.Done(StoreSilent(key, action, "its store didn't answer whether its token may be sent"))));
             if (next.Result is { } done)
             {
                 return done;
@@ -604,7 +621,7 @@ internal sealed class ProviderGrants
                 released: _ => Next.Done(Unavailable(key, action, "nothing its refresh had can be sent now: its token ended, or another refresh holds the grant")),
                 superseded: _ => Next.Done(Changed(key, action, afterRefusal)),
                 required: _ => Next.Done(Required(key, action, "spent: its refresh's claim ran out before it was ended")),
-                unanswered: _ => Next.Done(Unavailable(key, action, "its store didn't answer the refresh's end, so nothing proves its consent stands")));
+                unanswered: _ => Next.Done(StoreSilent(key, action, "its store didn't answer the refresh's end, so nothing proves its consent stands")));
         }
         var clientRefused = answer.Error.Code == LeveeErrors.ProviderCredentialRefused && seen.Status is 400 or 401;
         var unsent = !seen.Reached || clientRefused;
@@ -618,7 +635,7 @@ internal sealed class ProviderGrants
             released: _ => Next.Done(failed),
             superseded: _ => Next.Done(Changed(key, action, afterRefusal)),
             required: _ => Next.Done(failed),
-            unanswered: _ => Next.Done(Unavailable(key, action, "its store didn't answer the refresh's end")));
+            unanswered: _ => Next.Done(StoreSilent(key, action, "its store didn't answer the refresh's end")));
     }
 
     /// <summary>An owner whose caller has left: what it throws is logged, never unobserved.</summary>
@@ -688,10 +705,13 @@ internal sealed class ProviderGrants
         {
             return exchanged.Error;
         }
-        return await Grants.EndConsentAsync(key, exchanged.Value.Turn, Issued(exchanged.Value.Answer), call)
-            ? Unit.Value
-            : Error.Conflict(LeveeErrors.ProviderConsentSuperseded,
-                $"{_provider.Name}'s consent for {key.Row.Connection} wasn't kept: a newer consent or a disconnect came while it was exchanged, or its store didn't answer.");
+        return await Grants.EndConsentAsync(key, exchanged.Value.Turn, Issued(exchanged.Value.Answer), call) switch
+        {
+            OAuthKept.Kept => Unit.Value,
+            OAuthKept.Superseded => Error.Conflict(LeveeErrors.ProviderConsentSuperseded,
+                $"{_provider.Name}'s consent for {key.Row.Connection} wasn't kept: a newer consent or a disconnect came while it was exchanged."),
+            var unkept => Unkept(key, unkept),
+        };
     }
 
     /// <summary>A consent's turn exchanged and kept waiting for the app's decision, for as long as an attempt waits.</summary>
@@ -704,10 +724,13 @@ internal sealed class ProviderGrants
             return exchanged.Error;
         }
         var (turn, answer) = exchanged.Value;
-        return await Grants.StageConsentAsync(key, turn, Issued(answer), _options.AttemptLifetime, call)
-            ? new PendingConsent(key, turn.Turn, call.Unit!, Scopes(answer.Scope))
-            : Error.Conflict(LeveeErrors.ProviderConsentSuperseded,
-                $"{_provider.Name}'s consent for {key.Row.Connection} wasn't kept: a newer consent or a disconnect came while it was exchanged, or its store didn't answer.");
+        return await Grants.StageConsentAsync(key, turn, Issued(answer), _options.AttemptLifetime, call) switch
+        {
+            OAuthKept.Kept => new PendingConsent(key, turn.Turn, call.Unit!, Scopes(answer.Scope)),
+            OAuthKept.Superseded => Error.Conflict(LeveeErrors.ProviderConsentSuperseded,
+                $"{_provider.Name}'s consent for {key.Row.Connection} wasn't kept: a newer consent or a disconnect came while it was exchanged."),
+            var unkept => Unkept(key, unkept),
+        };
     }
 
     /// <summary>The scopes a token answer says it granted, space-separated as RFC 6749 §3.3 writes them, or comma-separated where the vendor's are.</summary>
@@ -739,8 +762,15 @@ internal sealed class ProviderGrants
         return (taken, answer.Value);
     }
 
-    private Error StoreSilent(OAuthGrantKey key) => Error.Unavailable(LeveeErrors.ProviderUnavailable,
+    private Error StoreSilent(OAuthGrantKey key) => Error.Unavailable(LeveeErrors.StoreUnavailable,
         $"{_provider.Name}'s consent for {key.Row.Connection} wasn't taken: its store didn't answer in time, and the code may be recorded spent.");
+
+    /// <summary>The consent's tokens, exchanged, that weren't kept for want of the store or the key ring: its code is spent either way.</summary>
+    private Error Unkept(OAuthGrantKey key, OAuthKept why) => why == OAuthKept.Unsealed
+        ? Error.Unavailable(LeveeErrors.ProviderCredentialUnavailable,
+            $"{_provider.Name}'s consent for {key.Row.Connection} wasn't kept: the key ring couldn't seal its tokens, and its code is spent. The user consents again.")
+        : Error.Unavailable(LeveeErrors.StoreUnavailable,
+            $"{_provider.Name}'s consent for {key.Row.Connection} may not have been kept: its store didn't answer, and its code is spent. The user consents again.");
 
     public async Task<Result<OAuthConsentRequest>> BeginAsync(OAuthGrant grant, CancellationToken ct)
     {
@@ -979,7 +1009,18 @@ internal sealed class ProviderGrants
         }
     }
 
-    public async Task<Result<ConsentGeneration>> ConfirmAsync(PendingConsent pending, CancellationToken ct)
+    public Task<Result<ConsentGeneration>> ConfirmAsync(PendingConsent pending, CancellationToken ct) => ConfirmAsync(pending, null, ct);
+
+    public Task<Result<ConsentGeneration>> ConfirmContinuingAsync(PendingConsent pending, ConsentGeneration replaced, CancellationToken ct)
+    {
+        if (!replaced.Of(pending.Key, _owner.Name))
+        {
+            throw new InvalidOperationException(AuthorizationCodeChecks.ContinuesAnotherGrant.Format(_provider.Name, pending.Key.Row.Connection));
+        }
+        return ConfirmAsync(pending, replaced.Value, ct);
+    }
+
+    private async Task<Result<ConsentGeneration>> ConfirmAsync(PendingConsent pending, long? continues, CancellationToken ct)
     {
         var call = Deciding(pending, "confirm");
         using (await pending.EnterAsync(ct))
@@ -989,12 +1030,24 @@ internal sealed class ProviderGrants
                 throw new InvalidOperationException(AuthorizationCodeChecks.PendingDecidedTwice.Format(_provider.Name, pending.Key.Row.Connection,
                     pending.State == PendingState.Confirmed ? "confirmed" : "rejected, or its confirm refused"));
             }
-            var confirmed = await Grants.ConfirmAsync(pending, call, ct);
-            pending.State = confirmed ? PendingState.Confirmed : PendingState.Rejected;
-            return confirmed ? pending.Generation
-                : Error.Conflict(LeveeErrors.ProviderConsentSuperseded,
-                    $"{_provider.Name}'s consent for {pending.Key.Row.Connection} wasn't confirmed: a newer consent, a disconnect or a rejection came since it was "
-                    + "finished, its lifetime passed, or its row was given another holder. The consent that stood still stands; the user consents again.");
+            var confirmed = await Grants.ConfirmAsync(pending, continues, call, ct);
+            switch (confirmed)
+            {
+                case OAuthConfirmed.Confirmed:
+                    pending.State = PendingState.Confirmed;
+                    return pending.Generation;
+                case OAuthConfirmed.Discontinued:
+                    return Error.Conflict(LeveeErrors.ProviderConsentDiscontinued,
+                        $"{_provider.Name}'s consent for {pending.Key.Row.Connection} wasn't confirmed: it was declared to continue consent {continues}, and that isn't "
+                        + "the consent standing (the connection was disconnected, its grant retired, it was never consented to, or another consent stands). "
+                        + "Nothing changed, and it still waits. Fix: confirm it with ConfirmAsync(pending, ct), whose poll cursors start afresh, or reject it; "
+                        + "declare a continuation only of the generation the app kept with this connection's account.");
+                default:
+                    pending.State = PendingState.Rejected;
+                    return Error.Conflict(LeveeErrors.ProviderConsentSuperseded,
+                        $"{_provider.Name}'s consent for {pending.Key.Row.Connection} wasn't confirmed: a newer consent, a disconnect or a rejection came since it was "
+                        + "finished, its lifetime passed, or its row was given another holder. The consent that stood still stands; the user consents again.");
+            }
         }
     }
 
@@ -1028,7 +1081,16 @@ internal sealed class ProviderGrants
         {
             ConsentingFor(call, grant.Holder, action, slot.Connection);
         }
-        return await Grants.GenerationAsync(grant.Key(_owner.Name), call, ct);
+        try
+        {
+            return await Grants.GenerationAsync(grant.Key(_owner.Name), call, ct);
+        }
+        catch (TimeoutException e)
+        {
+            // The store's silence as nothing else maps it (a database's own failure is the unit's to map): the handler that lets it go answers it.
+            throw new OperationFailedException(Error.Unavailable(LeveeErrors.StoreUnavailable,
+                $"{_provider.Name}'s consent for {slot.Connection} wasn't read: its store didn't answer."), e);
+        }
     }
 
     /// <summary>A pending consent's access token, for a read of who consented: had now, or why not.</summary>
@@ -1043,7 +1105,7 @@ internal sealed class ProviderGrants
         }
         catch (Exception e) when (e is OperationCanceledException or TimeoutException or System.Data.Common.DbException && !ct.IsCancellationRequested)
         {
-            return Unavailable(pending.Key, action, "its store didn't answer whether its pending consent's token may be sent in time");
+            return StoreSilent(pending.Key, action, "its store didn't answer whether its pending consent's token may be sent in time");
         }
         if (staged.Access is { } access)
         {
@@ -1148,6 +1210,10 @@ internal sealed class ProviderGrants
 
     private Error Unavailable(OAuthGrantKey key, string action, string why) =>
         Error.Unavailable(LeveeErrors.ProviderUnavailable, $"{_provider.Name} {action} wasn't sent for {key.Row.Connection}: {why}.");
+
+    /// <summary>Levee's grant store, not the vendor, didn't answer: apart from <see cref="Unavailable"/>, so a vendor's outage is told from it.</summary>
+    private Error StoreSilent(OAuthGrantKey key, string action, string why) =>
+        Error.Unavailable(LeveeErrors.StoreUnavailable, $"{_provider.Name} {action} wasn't sent for {key.Row.Connection}: {why}.");
 
     private void Tell(OAuthGrant grant, OperationContext call, string action, SealedOutcome opened)
     {
@@ -1324,6 +1390,11 @@ internal static class AuthorizationCodeChecks
     public static readonly RunTimeCheck PendingReadTwice = new(Area,
         "{0} {1} was sent with the token of {2}'s pending consent, and {3}: each read of who consented is sent once, before the app decides on it. "
         + "Fix: send each read once, keep what it answered, and confirm or reject after them.");
+
+    public static readonly RunTimeCheck ContinuesAnotherGrant = new(Area,
+        "{0}'s pending consent for {1} was confirmed as continuing a generation of another grant (another provider's, row's, or a grant made again on the row): "
+        + "a consent continues only the one it replaces on its own grant. Fix: pass the ConsentGeneration the app kept with this connection's account "
+        + "(ConsentGeneration.Parse of what it stored when it last confirmed or read it), or ConfirmAsync(pending, ct) where it kept none.");
 
     public static readonly RunTimeCheck PendingDecidedTwice = new(Area,
         "{0}'s pending consent for {1} was confirmed after it was {2}: a pending consent is decided on once. Fix: confirm or reject it once, in the handler that finished it.");

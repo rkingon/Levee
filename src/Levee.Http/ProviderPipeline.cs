@@ -941,7 +941,7 @@ internal sealed class ConsentUnheldException(OAuthHanded? handed, Exception? inn
     {
         OAuthHanded.Superseded => Error.Conflict(LeveeErrors.ProviderConsentSuperseded, $"{named} wasn't sent: its connection's consent changed before it left."),
         OAuthHanded.Required => Error.Forbidden(LeveeErrors.ProviderConsentRequired, $"{named} wasn't sent: its connection's consent no longer stands. The user consents again."),
-        _ => Error.Unavailable(LeveeErrors.ProviderUnavailable, $"{named} wasn't sent: the store didn't answer whether its connection's consent stands."),
+        _ => Error.Unavailable(LeveeErrors.StoreUnavailable, $"{named} wasn't sent: the store didn't answer whether its connection's consent stands."),
     };
 }
 

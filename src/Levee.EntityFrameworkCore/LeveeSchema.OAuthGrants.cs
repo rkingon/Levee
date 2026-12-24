@@ -73,6 +73,11 @@ public static partial class LeveeSchema
             alter table {{schema}}.{{OAuthGrantTable}} add column if not exists staged_access_until timestamptz;
             alter table {{schema}}.{{OAuthGrantTable}} add column if not exists staged_refresh bytea;
             alter table {{schema}}.{{OAuthGrantTable}} add column if not exists staged_until timestamptz;
+            -- A consent the app confirmed as continuing the one it replaced (0.22.0): the generation its line began at, valid only
+            -- while line_of is the generation that stands. Every other change of generation leaves line_of behind (generations only
+            -- grow), so a consent no one continued is a line of its own without any writer but the continuing confirm touching these.
+            alter table {{schema}}.{{OAuthGrantTable}} add column if not exists line bigint;
+            alter table {{schema}}.{{OAuthGrantTable}} add column if not exists line_of bigint;
             -- One grant per row and provider, whatever home a caller names: a second is refused, never kept beside it.
             create unique index if not exists levee_oauth_grant_connection on {{schema}}.{{OAuthGrantTable}} (provider, connection);
             create table if not exists {{schema}}.{{OAuthRetiredTable}} (
@@ -636,13 +641,14 @@ public static partial class LeveeSchema
             revoke all on function {{schema}}.levee_oauth_grant_gone(text) from public;
             revoke all on function {{schema}}.levee_oauth_grant_retire() from public;
             revoke all on function {{schema}}.levee_oauth_sweep() from public;
-            {{string.Join("\n", OAuthGrantFunctions(schema).Concat(OAuthAttemptFunctions(schema)).Concat(OAuthConsentFunctions(schema)).Select(f => $"revoke all on function {f} from public;"))}}
+            {{string.Join("\n", OAuthGrantFunctions(schema).Concat(OAuthAttemptFunctions(schema)).Concat(OAuthConsentFunctions(schema)).Concat(OAuthContinueFunctions(schema)).Select(f => $"revoke all on function {f} from public;"))}}
             do $levee$
             begin
               if to_regprocedure('{{schema}}.levee_runtime()') is not null then
                 execute format('grant execute on function {{string.Join(", ", OAuthGrantFunctions(schema))}} to %I', {{schema}}.levee_runtime());
                 execute format('grant execute on function {{string.Join(", ", OAuthAttemptFunctions(schema))}} to %I', {{schema}}.levee_runtime());
                 execute format('grant execute on function {{string.Join(", ", OAuthConsentFunctions(schema))}} to %I', {{schema}}.levee_runtime());
+                execute format('grant execute on function {{string.Join(", ", OAuthContinueFunctions(schema))}} to %I', {{schema}}.levee_runtime());
               end if;
             end $levee$;
             """;
@@ -680,6 +686,12 @@ public static partial class LeveeSchema
         $"{schema}.levee_oauth_attempt_begin(text, text, text, text, uuid, uuid, text, uuid, bytea, text, text, text, bytea, timestamptz, boolean, text, text)",
         $"{schema}.levee_oauth_attempt_read(text, text, bytea, text, boolean, text, text)",
         $"{schema}.levee_oauth_attempt_finish(text, text, text, text, uuid, uuid, uuid, timestamptz, text, bytea, boolean, text, text, boolean)",
+    ];
+
+    /// <summary>What the runtime role confirms a consent continuing the one it replaces through (0.22): granted apart, as 0.21's are.</summary>
+    internal static string[] OAuthContinueFunctions(string schema) =>
+    [
+        $"{schema}.levee_oauth_consent_confirm(text, text, text, text, uuid, uuid, bigint, bigint)",
     ];
 
     /// <summary>
@@ -720,11 +732,15 @@ public static partial class LeveeSchema
                 return true;
               end $$;
             -- Turn p_turn's pending generation made the one that stands, in the caller's transaction, with the row held: its tokens the
-            -- ones sent from now, every refresh claimed under the one before let go, and a send of it fenced by the generation. False
-            -- where it's no longer pending, or its lifetime passed by the store's clock once the row is held.
+            -- ones sent from now, every refresh claimed under the one before let go, and a send of it fenced by the generation.
+            -- 'superseded' where it's no longer pending, or its lifetime passed by the store's clock once the row is held. Where the
+            -- app declares it continues consent p_continues (0.22.0), that must be the one that stands, a consent (none disconnected,
+            -- retired or never made): it is the one that stood as this turn was taken, since a newer turn, a disconnect or a
+            -- retirement clears what's staged, and an older turn's end is refused while this one is pending. Otherwise
+            -- 'discontinued', nothing written; continued, the new generation keeps the replaced one's line.
             create or replace function {{schema}}.levee_oauth_consent_confirm(p_scope text, p_provider text, p_schema text, p_table text, p_key uuid, p_grant uuid,
-              p_turn bigint)
-              returns boolean language plpgsql security definer set search_path = {{schema}}, pg_temp
+              p_turn bigint, p_continues bigint)
+              returns text language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
               declare v_home text;
               declare v_partitioned boolean;
@@ -734,15 +750,26 @@ public static partial class LeveeSchema
                 select h.home, h.partitioned into v_home, v_partitioned from {{schema}}.levee_oauth_grant_home(p_scope, p_schema, p_table) h;
                 g := {{schema}}.levee_oauth_grant_held(v_home, v_partitioned, p_provider, v_connection, false);
                 if g.connection is null or {{schema}}.levee_oauth_grant_gone(v_connection) or g.staged is distinct from p_turn or g.staged_until <= clock_timestamp() then
-                  return false;
+                  return 'superseded';
+                end if;
+                if p_continues is not null and (g.generation is distinct from p_continues or g.generation = 0 or g.state = 'none') then
+                  return 'discontinued';
                 end if;
                 update {{schema}}.{{OAuthGrantTable}} r set generation = p_turn, issuance = r.issuance + 1, state = 'connected',
                     access_token = r.staged_access, access_until = r.staged_access_until, refresh_token = r.staged_refresh,
                     claim = null, claimed_until = null, ended_claim = null,
-                    staged = null, staged_access = null, staged_access_until = null, staged_refresh = null, staged_until = null, updated_at = clock_timestamp()
+                    staged = null, staged_access = null, staged_access_until = null, staged_refresh = null, staged_until = null,
+                    line = case when p_continues is null then r.line when r.line_of = r.generation then r.line else r.generation end,
+                    line_of = case when p_continues is null then r.line_of else p_turn end,
+                    updated_at = clock_timestamp()
                   where r.provider = p_provider and r.connection = v_connection;
-                return true;
+                return 'confirmed';
               end $$;
+            -- 0.21's confirm, for a Host of it still running through the upgrade: a confirm continuing nothing.
+            create or replace function {{schema}}.levee_oauth_consent_confirm(p_scope text, p_provider text, p_schema text, p_table text, p_key uuid, p_grant uuid,
+              p_turn bigint)
+              returns boolean language sql security definer set search_path = {{schema}}, pg_temp
+              as $$ select {{schema}}.levee_oauth_consent_confirm(p_scope, p_provider, p_schema, p_table, p_key, p_grant, p_turn, null) = 'confirmed' $$;
             -- Turn p_turn's pending generation forgotten, where it's still the one pending; nothing else.
             create or replace function {{schema}}.levee_oauth_consent_reject(p_scope text, p_provider text, p_schema text, p_table text, p_key uuid, p_grant uuid,
               p_turn bigint)

@@ -58,7 +58,7 @@ public sealed class DriveTests(PipelineFixture pipeline)
 
         var files = await Dispatcher.SendAsync(new CountDriveFiles(connection, ada.Tenant), ada, Ct);
 
-        Outcomes.Failed(files, ErrorKind.Unavailable, LeveeErrors.ProviderUnavailable);
+        Outcomes.Failed(files, ErrorKind.Unavailable, LeveeErrors.StoreUnavailable);
         Assert.Equal(sent, pipeline.Drive.Sent.Count);
     }
     // end-snippet

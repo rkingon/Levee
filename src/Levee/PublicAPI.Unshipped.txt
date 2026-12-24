@@ -1,2 +1,4 @@
 #nullable enable
 const Levee.LeveeErrors.ProviderRequestTooLarge = "provider.request_too_large" -> string!
+Levee.OperationFailedException.OperationFailedException(Levee.Error! error) -> void
+const Levee.LeveeErrors.ProviderConsentDiscontinued = "provider.consent_discontinued" -> string!

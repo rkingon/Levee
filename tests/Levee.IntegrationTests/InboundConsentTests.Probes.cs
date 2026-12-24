@@ -67,12 +67,19 @@ internal sealed class MailPoll : IInboundPoll<MailBody>
     /// <summary>Run as the mailbox's read is under way, before its page is answered: what changes while a poll reads.</summary>
     public static ConcurrentDictionary<Guid, Func<Task>> During { get; } = new();
 
+    /// <summary>Mailboxes whose next read is refused for good, as a vendor refusing the account does.</summary>
+    public static ConcurrentDictionary<Guid, bool> Refusing { get; } = new();
+
     public async Task<Result<InboundPage<MailBody>>> PollAsync(InboundPoll poll, CancellationToken ct)
     {
         Seen.GetOrAdd(poll.Connection, _ => new()).Enqueue((poll.Cursor, PolledConsent.Current));
         if (During.TryRemove(poll.Connection, out var during))
         {
             await during();
+        }
+        if (Refusing.TryRemove(poll.Connection, out _))
+        {
+            return Error.Forbidden("mail.refused", "The vendor refuses this mailbox.");
         }
         var next = (int.Parse(poll.Cursor ?? "0", System.Globalization.CultureInfo.InvariantCulture) + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
         return new InboundPage<MailBody>([new InboundPolled<MailBody>($"{poll.Connection:N}-{Guid.CreateVersion7():N}", new MailBody($"page {next}"))], next);

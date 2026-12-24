@@ -124,10 +124,20 @@ An upgrade is a release like any other, its Tool first. Each step, in order:
 
 ### From 0.21 to 0.22
 
-0.22 adds to the events module (its version 3): a drain's cursor counts its batch in flight's failures. A Host of 0.22
-composing drains doesn't start on the module 0.21 installed, so the Tool runs first, as every deploy does: the modules
-(`LeveeSchema.Modules(LeveeComposition.Modules)`), then a drain's grants, then the Hosts. A 0.21 Host drains as before
-beside them on the upgraded module, its image the rollback.
+0.22 adds to Levee's schema a consent's line (two columns of a grant, and the confirm that continues a consent beside
+0.21's, which stays), to the inbound module (its version 4) a cursor bound to its consent, and to the events module (its
+version 3) a drain's cursor counting its batch in flight's failures. In order:
+
+1. **The tool and the packages, to 0.22.0**, as for any release ([Upgrading](#upgrading)).
+2. **The release's migration:** a new migration of the app's (`dotnet ef migrations add Levee022`) whose `Up` is
+   `migrationBuilder.UpgradeLeveeSchema()` (`UpgradeLeveeSchema("<schema>")` where Levee is in a schema of the app's; add
+   `using Levee.EntityFrameworkCore;` to the file `dotnet ef` writes). Until it runs, Hosts start and poll as before, a send
+   fenced at generation 0 is answered as 0.21 answered it, and a confirm declared continuing
+   (`ConfirmContinuingAsync`) is refused, naming this fix.
+3. **The Tool, then the Hosts**, as for any release: the migrations, the modules
+   (`LeveeSchema.Modules(LeveeComposition.Modules)`), Levee's grants and a drain's. A Host of 0.22 composing drains
+   doesn't start on the events module 0.21 installed. A 0.21 Host runs beside 0.22 ones on the upgraded database (it
+   confirms consents through 0.21's confirm, and drains as before), its image the rollback: roll back the Hosts only.
 
 ### From 0.20.1 to 0.21.0
 

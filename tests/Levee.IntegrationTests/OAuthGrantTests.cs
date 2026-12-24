@@ -122,7 +122,7 @@ public sealed partial class OAuthGrantTests(OwnPostgresFixture postgres) : IClas
     private static async Task<OAuthVerdict.Send> ConnectAsync(ComposedNode node, OAuthGrants grants, WorkScope tenant, OAuthGrantKey key, string name)
     {
         var turn = await node.InAsync(tenant, call => TurnOf(grants.BeginConsentAsync(key, $"code-{Guid.CreateVersion7():N}", call, Ct)), Ct);
-        Assert.True(await node.InAsync(tenant, call => grants.EndConsentAsync(key, turn!, Issued(name), call), Ct));
+        Assert.Equal(OAuthKept.Kept, await node.InAsync(tenant, call => grants.EndConsentAsync(key, turn!, Issued(name), call), Ct));
         return Assert.IsType<OAuthVerdict.Send>(await DecideAsync(node, grants, tenant, key, new OAuthAsk.Fresh()));
     }
 
@@ -456,7 +456,7 @@ public sealed partial class OAuthGrantTests(OwnPostgresFixture postgres) : IClas
         var ending = node.InAsync(tenant, call => grants.EndConsentAsync(key, turn!, Issued("waited", TimeSpan.FromSeconds(1)), call), Ct);
         await Task.Delay(TimeSpan.FromSeconds(2), Ct);
         await holding.CommitAsync(Ct);
-        Assert.True(await ending);
+        Assert.Equal(OAuthKept.Kept, await ending);
 
         // Kept, and ended by the time anything asks: refreshed, never sent.
         var decided = await DecideAsync(node, grants, tenant, key, new OAuthAsk.Fresh());
