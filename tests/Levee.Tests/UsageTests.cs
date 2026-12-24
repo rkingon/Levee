@@ -19,8 +19,8 @@ public sealed record ReportUsageLater(string Tenant) : IOperation<Unit>, IScoped
     string IScopedOperation.ScopeKey => Tenant;
 }
 
+// Its recorded meter declared by UsageTests' own services alone: every other test's composition would need a store for it.
 [Meter("probe.tokens", "{token}")]
-[Meter("probe.cost", "USD", Recorded = true)]
 internal sealed class ReportUsageHandler(IUsage usage) : IOperationHandler<ReportUsage, Unit>
 {
     public Task<Result<Unit>> HandleAsync(ReportUsage operation, OperationContext context, CancellationToken ct) => usage.RecordAsync(operation.Meter, operation.Quantity, ct);
@@ -70,6 +70,7 @@ public sealed class UsageTests
     {
         s.AddLogging();
         s.AddSingleton(new ObservedEvents([_buffer], "9.9.9"));
+        s.AddSingleton(new MeterDeclaration("probe.cost", "USD", true, typeof(ReportUsageHandler).FullName!));
         if (ledger)
         {
             s.AddSingleton<IUsageLedger>(_ledger);

@@ -10,6 +10,10 @@ namespace Levee;
 /// the vendor's units are known: the names are a bounded set the catalog lists and a metric is dimensioned by (LEVEE145).
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = true, Inherited = false)]
+[Brief("Usage a vendor counts outside Levee.Http (a CLI's tokens, a socket's seconds of audio, a computed cost), per tenant",
+    Shape = "[Meter(\"<your-area>.<your-meter>\", \"<YourUnit>\")] on the adapter (Recorded = true for a durable row), which takes IUsage and calls await usage.RecordAsync(\"<your-area>.<your-meter>\", quantity, ct) after the vendor's work; read back with IUsageRecords in a handler. Never a tenant, subject or table of the app's for it.",
+    Index = "`[Meter]` on the adapter, `IUsage.RecordAsync` in it, `IUsageRecords` in a handler",
+    Doc = "docs/providers.md#Usage an adapter meters")]
 public sealed class MeterAttribute : Attribute
 {
     /// <param name="name">What it's known by downstream (<c>assistant.tokens.input</c>): lowercase words separated by dots, fixed, since reports are keyed by it.</param>
@@ -57,6 +61,10 @@ public interface IUsage
 /// handler, or an admission of it): a tenant reads its own, a platform operation every tenant's; a held call its holder's and
 /// those no holder's call made. A read of them keeps nothing, however <see cref="CachedAttribute"/>.
 /// </summary>
+[Brief("Usage a vendor counts outside Levee.Http (a CLI's tokens, a socket's seconds of audio, a computed cost), per tenant",
+    Shape = "[Meter(\"<your-area>.<your-meter>\", \"<YourUnit>\")] on the adapter (Recorded = true for a durable row), which takes IUsage and calls await usage.RecordAsync(\"<your-area>.<your-meter>\", quantity, ct) after the vendor's work; read back with IUsageRecords in a handler. Never a tenant, subject or table of the app's for it.",
+    Index = "`[Meter]` on the adapter, `IUsage.RecordAsync` in it, `IUsageRecords` in a handler",
+    Doc = "docs/providers.md#Usage an adapter meters")]
 public interface IUsageRecords
 {
     /// <summary>The reports recorded from <paramref name="from"/> up to <paramref name="to"/>, oldest first.</summary>

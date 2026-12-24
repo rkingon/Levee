@@ -20,11 +20,14 @@ public sealed class UsageTests(OwnPostgresFixture postgres) : IClassFixture<OwnP
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    // One per database, never disposed with a Host: EF builds a service provider per data source, and a process holds twenty.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, NpgsqlDataSource> Sources = new();
+
     private IHost Build(bool work = false, (string Name, IEventDrain Drain)? drain = null)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = "none";
-        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+        builder.Services.AddSingleton(Sources.GetOrAdd(postgres.App, NpgsqlDataSource.Create));
         builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
         builder.Services.AddLeveeOperations(builder.Configuration, drain is { } d ? o => o.Events(e => e.Drain(d.Name, EventsFrom.Now, _ => d.Drain, x => x.ConnectionString = postgres.Drain)) : null);
         builder.Services.AddLeveePostgres<SampleDbContext>();
