@@ -1825,6 +1825,12 @@ A signal's key is at most 200 characters: it names what changed, not what it is.
 
 ## Testing
 
+### Clock backward
+
+```text wrap
+RunningClock.… would move the clock back …, and a clock the Host reads only moves ahead: a due time or a stamp it already took would come after what it caused. Fix: move it ahead, clock.Advance(<a TimeSpan of zero or more>), or clock.AdvanceTo(<a time after clock.GetUtcNow()>).
+```
+
 ### Drain role taken
 
 ```text wrap

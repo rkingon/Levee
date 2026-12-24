@@ -94,4 +94,9 @@ internal static class TestingChecks
     internal static readonly RunTimeCheck ResolverUnanswered = new(Area,
         "{0} was resolved for a tenant's endpoint, and the test's resolver has no answer for it. "
         + "Fix: resolver.Resolves(\"{0}\", \"<your-address>\"), an address the endpoint's host would answer.");
+
+    internal static readonly RunTimeCheck ClockBackward = new(Area,
+        "RunningClock.{0} would move the clock back {1}, and a clock the Host reads only moves ahead: a due time or a stamp it already "
+        + "took would come after what it caused. Fix: move it ahead, clock.Advance(<a TimeSpan of zero or more>), or clock.AdvanceTo(<a time "
+        + "after clock.GetUtcNow()>).");
 }
