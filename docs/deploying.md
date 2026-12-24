@@ -122,6 +122,31 @@ An upgrade is a release like any other, its Tool first. Each step, in order:
 6. **Then the Hosts**, as [the release](#the-release) rolls them, or, where the release's section below says so, started once
    the Tool is done, the old release stopped before it ran.
 
+### From 0.20.1 to 0.21.0
+
+0.21.0 adds to Levee's schema: a consent's staged tokens beside the one that stands, and an attempt's sign-in, access
+word and the holder it's for, each a column or a function added beside what 0.20 reads. 0.20's writers of an attempt and
+of a consent's end are kept as wrappers for this release, so a 0.20.1 Host runs beside 0.21 ones on the upgraded database,
+finishes the consents it began, and its image stays the rollback: roll back the Hosts only. In order:
+
+1. **The tool and the packages, to 0.21.0**, as for any release ([Upgrading](#upgrading)).
+2. **What the build asks of the app,** only where it maps a person's consent for a holder: its signed-in record declares
+   `ISessionPrincipal` (a record taking `string SessionId`, which Levee's generated mapper fills from the token's `sid`),
+   and the begin and finish one `MapLeveeConsent` maps both declare `Holders = Holders.Consent` under one access word
+   ([LEVEE254](rules.md#levee254-a-persons-consent-for-a-holder-is-begun-and-finished-under-one-access-word)). Nothing else the app
+   wrote changes: `OAuthConsentRequest` and `OAuthConsentCallback` keep their positional constructors.
+3. **The release's migration:** a new migration of the app's (`dotnet ef migrations add Levee021`) whose `Up` is
+   `migrationBuilder.UpgradeLeveeSchema()` (`UpgradeLeveeSchema("<schema>")` where Levee is in a schema of the app's;
+   the file `dotnet ef` writes lacks `using Levee.EntityFrameworkCore;`: add it), then Levee's grants, as the Tool runs
+   them every deploy.
+4. **The Tool, then the Hosts**, as for any release. Map a person's consent for a holder, or a consent the app confirms,
+   only once every Host runs 0.21: a 0.20.1 Host finishes neither.
+
+What changes at run time with nothing the app wrote:
+
+- **Attempts and consents no one decided on are swept past their lifetime**, by Levee's jobs, or with no queue worked by
+  the owner's `LeveeSchema.SweepExpiredKeys()`; an attempt in flight across the upgrade, and its cookie, finish after it.
+
 ### From 0.20.0 to 0.20.1
 
 0.20.1 gives the app no migration and changes neither Levee's schema nor Oxbow's: the tool and the packages to 0.20.1,

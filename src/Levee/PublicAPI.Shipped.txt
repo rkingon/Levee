@@ -2125,3 +2125,26 @@ Levee.IFlagSource.IsOnAsync(string! flag, string! partition, System.Threading.Ca
 Levee.IFlags
 Levee.IFlags.IsOnAsync<TFlag>(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
 static Levee.Error.FromResponseAsync(System.Net.Http.HttpResponseMessage! response, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Error!>!
+Levee.PendingConsent
+Levee.PendingConsent.Connection.get -> System.Guid
+Levee.PendingConsent.Scopes.get -> System.Collections.Generic.IReadOnlyList<string!>!
+override Levee.PendingConsent.ToString() -> string!
+Levee.ConsentGeneration
+Levee.ConsentGeneration.ConsentGeneration() -> void
+Levee.ConsentGeneration.Equals(Levee.ConsentGeneration other) -> bool
+Levee.ConsentGeneration.Value.get -> long
+Levee.PendingConsent.Generation.get -> Levee.ConsentGeneration
+override Levee.ConsentGeneration.GetHashCode() -> int
+override Levee.ConsentGeneration.ToString() -> string!
+static Levee.ConsentGeneration.Parse(string! text) -> Levee.ConsentGeneration
+static Levee.ConsentGeneration.operator !=(Levee.ConsentGeneration left, Levee.ConsentGeneration right) -> bool
+static Levee.ConsentGeneration.operator ==(Levee.ConsentGeneration left, Levee.ConsentGeneration right) -> bool
+~override Levee.ConsentGeneration.Equals(object obj) -> bool
+Levee.Holders.Consent = 2 -> Levee.Holders
+Levee.ISessionPrincipal
+Levee.ISessionPrincipal.SessionId.get -> string!
+Levee.OperationDescriptor.ConsentingForHolder() -> Levee.OperationDescriptor!
+Levee.OAuthConsentCallback.Holder.get -> string?
+Levee.OAuthConsentCallback.Holder.init -> void
+Levee.OAuthConsentRequest.Holder.get -> string?
+Levee.OAuthConsentRequest.Holder.init -> void
