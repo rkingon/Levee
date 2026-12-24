@@ -26,7 +26,7 @@ public sealed class RunningClockTests
     private static RunningClock NewClock() => new ServiceCollection().AddLeveeRunningClock();
 
     [Fact]
-    public void Timers_a_skip_passes_fire_in_due_order_those_due_together_as_they_were_made()
+    public void Timers_a_skip_passes_fire_in_due_order()
     {
         var clock = NewClock();
         var fired = new List<string>();
@@ -102,6 +102,54 @@ public sealed class RunningClockTests
         Assert.Contains("Fix: move it ahead", back.Message, StringComparison.Ordinal);
         Assert.InRange(clock.GetUtcNow() - before, TimeSpan.Zero, TimeSpan.FromSeconds(5));
         Assert.Equal(0, fired);
+    }
+
+    [Fact]
+    public void A_move_past_what_its_timestamps_hold_is_refused_and_moves_nothing()
+    {
+        var clock = NewClock();
+        var fired = 0;
+        using var timer = clock.CreateTimer(_ => fired++, null, TimeSpan.FromMinutes(1), Timeout.InfiniteTimeSpan);
+        var before = clock.GetUtcNow();
+
+        var once = Assert.Throws<ArgumentOutOfRangeException>(() => clock.Advance(TimeSpan.FromDays(365 * 9000)));
+        clock.Advance(TimeSpan.FromHours(1));
+        var again = Assert.Throws<ArgumentOutOfRangeException>(() => clock.AdvanceTo(DateTimeOffset.MaxValue));
+
+        Assert.StartsWith("RunningClock.Advance would move the clock", once.Message, StringComparison.Ordinal);
+        Assert.StartsWith("RunningClock.AdvanceTo would move the clock", again.Message, StringComparison.Ordinal);
+        Assert.InRange(clock.GetUtcNow() - before, TimeSpan.FromHours(1), TimeSpan.FromHours(1) + TimeSpan.FromSeconds(5));
+        Assert.Equal(1, fired);
+    }
+
+    [Fact]
+    public void A_callback_that_moves_the_clock_is_refused()
+    {
+        var clock = NewClock();
+        Exception? refused = null;
+        var nested = 0;
+        using var inner = clock.CreateTimer(_ => nested++, null, TimeSpan.FromMinutes(2), Timeout.InfiniteTimeSpan);
+        using var timer = clock.CreateTimer(_ => refused = Record.Exception(() => clock.Advance(TimeSpan.FromMinutes(5))), null, TimeSpan.FromMinutes(1), Timeout.InfiniteTimeSpan);
+
+        clock.Advance(TimeSpan.FromMinutes(1));
+
+        var e = Assert.IsType<InvalidOperationException>(refused);
+        Assert.StartsWith("RunningClock.Advance was called from a timer's callback", e.Message, StringComparison.Ordinal);
+        Assert.Equal(0, nested);
+    }
+
+    [Fact]
+    public async Task A_delay_nothing_else_holds_its_clock_by_still_ends()
+    {
+        var delay = Unheld();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        await delay.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static Task Unheld() => Task.Delay(TimeSpan.FromMilliseconds(300), NewClock(), CancellationToken.None);
     }
 
     [Fact]

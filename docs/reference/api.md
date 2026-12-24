@@ -3867,7 +3867,7 @@ there to write it with.
 
 - `static Failed<T>(Levee.Result<T> result, Levee.ErrorKind kind, string! code) -> Levee.Error!`
 
-**`Levee.Testing.RunningClock`**: The Host's clock for a test that moves it ahead: it runs at the system's pace, so a Worker's drains and queues, which wait on the same clock, keep running, and `RunningClock.Advance` or `RunningClock.AdvanceTo` moves it ahead, firing every timer and delay made through it that the skip passes, in the order they're due. A timer fires when real time or a skip reaches its due time, never before. `RunningClock.GetUtcNow` and `RunningClock.GetTimestamp` move together and never back.
+**`Levee.Testing.RunningClock`**: The Host's clock for a test that moves it ahead: it runs at the system's pace, so a Worker's drains and queues, which wait on the same clock, keep running, and `RunningClock.Advance` or `RunningClock.AdvanceTo` moves it ahead, firing every timer and delay made through it that the skip passes, in the order they're due (those due together in the order they were set). A timer fires when real time or a skip reaches its due time, never before. `RunningClock.GetUtcNow` and `RunningClock.GetTimestamp` move together and never back.
 
 - `Advance(System.TimeSpan by) -> void`: Moves the clock ahead `by`, firing every timer it passes, in due order, before it returns.
 - `AdvanceTo(System.DateTimeOffset at) -> void`: Moves the clock ahead to `at`, firing every timer it passes, in due order, before it returns.

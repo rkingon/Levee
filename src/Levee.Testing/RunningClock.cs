@@ -6,7 +6,7 @@ namespace Levee.Testing;
 /// <summary>
 /// The Host's clock for a test that moves it ahead: it runs at the system's pace, so a Worker's drains and queues, which wait on
 /// the same clock, keep running, and <see cref="Advance"/> or <see cref="AdvanceTo"/> moves it ahead, firing every timer and
-/// delay made through it that the skip passes, in the order they're due. A timer fires when real time or a skip reaches its due
+/// delay made through it that the skip passes, in the order they're due (those due together in the order they were set). A timer fires when real time or a skip reaches its due
 /// time, never before. <see cref="GetUtcNow"/> and <see cref="GetTimestamp"/> move together and never back.
 /// </summary>
 /// <remarks>
@@ -22,7 +22,8 @@ namespace Levee.Testing;
 /// </para>
 /// <para>
 /// Callbacks run one at a time, in due order, so a timer's callback that blocks until another of this clock's timers fires waits
-/// forever; one that completes a task or cancels a token, as a delay's and a timeout's do, doesn't block.
+/// forever; one that completes a task or cancels a token, as a delay's and a timeout's do, doesn't block. A callback doesn't
+/// move the clock: that's the test's, once the callback has returned.
 /// </para>
 /// <para>
 /// One clock moves every test's on the Host that reads it: compose it on a pipeline of its own for the tests that skip, not on
@@ -42,7 +43,7 @@ public sealed class RunningClock : TimeProvider
     private static readonly ExecutionContext Empty = EmptyContext();
 
     private readonly Lock _lock = new();
-    // Held across a pass's callbacks so a wake and an Advance fire in due order between them; reentrant for a callback that advances.
+    // Held across a pass's callbacks so a wake and an Advance fire in due order between them.
     private readonly Lock _firing = new();
     private readonly SortedSet<Timer> _pending = new(Comparer<Timer>.Create((a, b) => a.Due != b.Due ? a.Due.CompareTo(b.Due) : a.Order.CompareTo(b.Order)));
     private readonly DateTimeOffset _start;
@@ -70,11 +71,10 @@ public sealed class RunningClock : TimeProvider
     /// <summary>Moves the clock ahead <paramref name="by"/>, firing every timer it passes, in due order, before it returns.</summary>
     public void Advance(TimeSpan by)
     {
-        if (by < TimeSpan.Zero)
+        lock (_lock)
         {
-            throw new ArgumentOutOfRangeException(nameof(by), TestingChecks.ClockBackward.Format(nameof(Advance), by));
+            Move(nameof(Advance), by, nameof(by));
         }
-        Interlocked.Add(ref _offset, Timestamps(by));
         Fire();
     }
 
@@ -83,14 +83,33 @@ public sealed class RunningClock : TimeProvider
     {
         lock (_lock)
         {
-            var by = at - GetUtcNow();
-            if (by < TimeSpan.Zero)
-            {
-                throw new ArgumentOutOfRangeException(nameof(at), TestingChecks.ClockBackward.Format(nameof(AdvanceTo), by));
-            }
-            Interlocked.Add(ref _offset, Timestamps(by));
+            Move(nameof(AdvanceTo), at - GetUtcNow(), nameof(at));
         }
         Fire();
+    }
+
+    // Under _lock, so a check and the move it allows are one step; a move refused leaves the clock as it was.
+    private void Move(string how, TimeSpan by, string name)
+    {
+        if (_firing.IsHeldByCurrentThread)
+        {
+            throw new InvalidOperationException(TestingChecks.ClockMovedInCallback.Format(how));
+        }
+        if (by < TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(name, TestingChecks.ClockBackward.Format(how, by));
+        }
+        try
+        {
+            var offset = checked(_offset + Timestamps(by));
+            _ = checked(System.GetTimestamp() + offset + Timestamps(LongestWait));
+            _ = GetUtcNow() + by + LongestWait;
+            Volatile.Write(ref _offset, offset);
+        }
+        catch (Exception e) when (e is OverflowException or ArgumentOutOfRangeException)
+        {
+            throw new ArgumentOutOfRangeException(name, TestingChecks.ClockPastRange.Format(how, by));
+        }
     }
 
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
@@ -218,7 +237,9 @@ public sealed class RunningClock : TimeProvider
             Armed.Add(this);
         }
         var wait = next.Due - GetTimestamp();
-        _wake.Change(wait <= 0 ? TimeSpan.Zero : TimeSpan.FromTicks(Math.Min(Ticks(wait, roundUp: true), LongestWait.Ticks)), Timeout.InfiniteTimeSpan);
+        // Whole milliseconds, up: a system timer truncates to them, and a wait it cut to zero would wake again and again until due.
+        var milliseconds = wait <= 0 ? 0 : Math.Min((Ticks(wait, roundUp: true) + TimeSpan.TicksPerMillisecond - 1) / TimeSpan.TicksPerMillisecond, (long)LongestWait.TotalMilliseconds);
+        _wake.Change(TimeSpan.FromMilliseconds(milliseconds), Timeout.InfiniteTimeSpan);
     }
 
     // A thread started with nothing flowed captures the default context.
@@ -246,8 +267,8 @@ public sealed class RunningClock : TimeProvider
     private long Timestamps(TimeSpan span)
     {
         var frequency = TimestampFrequency;
-        return Math.DivRem(span.Ticks, TimeSpan.TicksPerSecond, out var rest) * frequency
-            + ((rest * frequency) + TimeSpan.TicksPerSecond - 1) / TimeSpan.TicksPerSecond;
+        return checked((Math.DivRem(span.Ticks, TimeSpan.TicksPerSecond, out var rest) * frequency)
+            + (((rest * frequency) + TimeSpan.TicksPerSecond - 1) / TimeSpan.TicksPerSecond));
     }
 
     private long Ticks(long timestamps, bool roundUp)

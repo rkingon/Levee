@@ -1828,7 +1828,19 @@ A signal's key is at most 200 characters: it names what changed, not what it is.
 ### Clock backward
 
 ```text wrap
-RunningClock.… would move the clock back …, and a clock the Host reads only moves ahead: a due time or a stamp it already took would come after what it caused. Fix: move it ahead, clock.Advance(<a TimeSpan of zero or more>), or clock.AdvanceTo(<a time after clock.GetUtcNow()>).
+RunningClock.… would move the clock back …, and a clock the Host reads only moves ahead: a due time or a stamp it already took would come after what it caused. Fix: move it ahead, clock.Advance(<yourWait>), a TimeSpan of zero or more, or clock.AdvanceTo(<yourTime>), a time after clock.GetUtcNow().
+```
+
+### Clock moved in callback
+
+```text wrap
+RunningClock.… was called from a timer's callback, and callbacks run one at a time, in due order: one that moves the clock would fire the timers it passes inside itself, its own among them. Fix: move the clock from the test, once the callback has returned (await what it completes, then clock.Advance(<yourWait>)).
+```
+
+### Clock past range
+
+```text wrap
+RunningClock.… would move the clock … ahead, past what its timestamps hold. Fix: move it ahead as far as the test's waits need, clock.Advance(<yourWait>).
 ```
 
 ### Drain role taken
