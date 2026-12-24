@@ -47,6 +47,7 @@ jobs and `LeveeClient` try it again.
 | `provider.destination_refused` | Forbidden | 403 | no | A tenant's endpoint resolved, as the send connected, to an address a tenant may not reach (loopback, private, link-local, cloud metadata): nothing was sent; nothing helps until it points elsewhere. |
 | `provider.endpoint_refused` | Validation | 400 | no | A tenant's endpoint URL (`TenantEndpoint.Of(url)`) the platform won't send to (not https, user info or a fragment, an IP literal a tenant may not reach): the tenant gives another. |
 | `provider.rate_limited` | Unavailable | 503 | yes | A vendor's rate limit (429): try again after `RetryAfter`, when it said. |
+| `provider.request_too_large` | Validation | 400 | no | A document's body (`ProviderContent`) larger than its provider holds for a call (`ProviderOptions.MaxRequestBytes`): nothing was recorded or sent, and repeating it can't help. |
 | `provider.unavailable` | Unavailable | 503 | yes | A vendor unreachable, never had the request whole (408), failed (5xx) or too slow: try again, after `RetryAfter` when it said. Every vendor action is safe to send again, by nature or by its key. |
 | `provider.unexpected_response` | Conflict | 409 | no | A vendor answered outside its contract (a status its action doesn't read, a body not its record): repeating can't help. |
 | `quota.exceeded` | Unavailable | 429 | yes | The operation's `QuotaAttribute` is spent this window: try again after `RetryAfter`. 429 over HTTP: the caller's own rate, not the platform down. |

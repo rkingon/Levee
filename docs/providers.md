@@ -267,22 +267,12 @@ or a tenant's endpoint, with any credential, a grant's included:
 <!-- snippet: provider-upload -->
 ```csharp
 // A mail's attachment saved to the member's Drive, under their consent: its metadata and its bytes, one multipart/related
-// upload. Acme holds a create to no key, so Levee's marker does; the file's id is the send id, so a run that finds an
-// earlier send may have landed reads the file back by it, which Acme documents as complete.
-[ProviderAction("files.upload", Acts.Once)]
+// upload, keyed so every send of it is one file at Acme.
+[ProviderAction("files.upload", Acts.ByKey)]
 public Task<Result<AcmeFile>> UploadAsync(OAuthGrant grant, string name, string mediaType, byte[] bytes, [SendId] string sendId, CancellationToken ct) =>
     drive.SendAsync<AcmeFile>(ProviderRequest.Post("upload/files?uploadType=multipart",
-            ProviderContent.Related(ProviderPart.Json(new AcmeFileMetadata(sendId, name, mediaType)), ProviderPart.Bytes(mediaType, bytes)))
-        .WithCredential(ProviderCredential.Granted(grant)).WithIdempotencyKey(sendId), c => FileAsync(grant, sendId, c), ct);
-
-[ProviderAction("files.get", Acts.Reads)]
-public Task<Result<Landing<AcmeFile>>> FileAsync(OAuthGrant grant, [SendId] string id, CancellationToken ct) =>
-    drive.SendAsync<Landing<AcmeFile>>(ProviderRequest.Get($"files/{Uri.EscapeDataString(id)}").WithCredential(ProviderCredential.Granted(grant)), reply => reply.Status switch
-    {
-        HttpStatusCode.OK => reply.Read<AcmeFile>().Map(file => Landing.Of(file)),
-        HttpStatusCode.NotFound => Landing<AcmeFile>.Absent,
-        _ => reply.Unexpected(),
-    }, ct);
+            ProviderContent.Related(ProviderPart.Json(new AcmeFileMetadata(name, mediaType)), ProviderPart.Bytes(mediaType, bytes)))
+        .WithCredential(ProviderCredential.Granted(grant)).WithIdempotencyKey(sendId), ct);
 ```
 <!-- end-snippet -->
 

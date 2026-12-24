@@ -142,7 +142,7 @@ one, with what a Host calls of it, as their packages declare them:
 | `Levee.ApiAccess` | 4 | `Levee.ApiAccess.Host` | `AddLeveeApiKeys` on `AuthenticationBuilder` | · |
 | `Levee.Events` | 2 | · | · | · |
 | `Levee.Identity` | 3 | `Levee.Identity.Host` | `AddLeveeIdentity` on `IServiceCollection` | `MapLeveeIdentity` on `IEndpointRouteBuilder` |
-| `Levee.Inbound` | 3 | `Levee.Inbound.Host` | · | `MapLeveeWebhook<TSource>` on `IEndpointRouteBuilder` |
+| `Levee.Inbound` | 4 | `Levee.Inbound.Host` | · | `MapLeveeWebhook<TSource>` on `IEndpointRouteBuilder` |
 | `Levee.Invitations` | 4 | · | · | · |
 | `Levee.Organizations` | none | · | · | · |
 | `Levee.Plans` | 1 | · | · | · |

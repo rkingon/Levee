@@ -1027,6 +1027,7 @@ there to write it with.
 - `const ProviderDestinationRefused = "provider.destination_refused" -> string!`: A tenant's endpoint resolved, as the send connected, to an address a tenant may not reach (loopback, private, link-local, cloud metadata): nothing was sent; nothing helps until it points elsewhere.
 - `const ProviderEndpointRefused = "provider.endpoint_refused" -> string!`: A tenant's endpoint URL (`TenantEndpoint.Of(url)`) the platform won't send to (not https, user info or a fragment, an IP literal a tenant may not reach): the tenant gives another.
 - `const ProviderRateLimited = "provider.rate_limited" -> string!`: A vendor's rate limit (429): try again after `Error.RetryAfter`, when it said.
+- `const ProviderRequestTooLarge = "provider.request_too_large" -> string!`: A document's body (`ProviderContent`) larger than its provider holds for a call (`ProviderOptions.MaxRequestBytes`): nothing was recorded or sent, and repeating it can't help.
 - `const ProviderUnavailable = "provider.unavailable" -> string!`: A vendor unreachable, never had the request whole (408), failed (5xx) or too slow: try again, after `Error.RetryAfter` when it said. Every vendor action is safe to send again, by nature or by its key.
 - `const ProviderUnexpectedResponse = "provider.unexpected_response" -> string!`: A vendor answered outside its contract (a status its action doesn't read, a body not its record): repeating can't help.
 - `const QuotaExceeded = "quota.exceeded" -> string!`: The operation's `QuotaAttribute` is spent this window: try again after `Error.RetryAfter`. 429 over HTTP: the caller's own rate, not the platform down.
@@ -3444,6 +3445,12 @@ there to write it with.
 - `StreamAsync<TResponse>(Levee.Http.ProviderRequest! request, System.Func<Levee.Http.ProviderReply!, Levee.Result<TResponse>>! read, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<TResponse>>!`
 - `Transport() -> System.Net.Http.HttpClient!`: The provider's pipeline as an `HttpClient`, for its vendor's SDK alone: handed straight to the SDK (its constructor, or returned from its HTTP client factory), never kept or sent through. Each request the SDK makes goes through this client as the action whose SDK call is running (`ProviderClient.SendAsync`), with its timeouts, retries, failures, records and logs; one made outside any such call is never sent. It holds no connection: an SDK that caches it, or disposes it, changes nothing. Set the SDK's own retries off (Levee's are the call's).
 
+**`Levee.Http.ProviderContent`**: A request's body that's no record of the vendor's: a document's bytes under its media type (`ProviderContent.Bytes`), or a multipart body of parts, a vendor's record and a document's bytes side by side (`ProviderContent.Related`, as Google's uploads take a file's metadata and its bytes; `ProviderContent.FormData`, as a form's upload does). Sent by `ProviderRequest.Post`, `Put` or `Patch`, written once for the call as every body is, so each attempt, and the send after a 401, carries the same bytes. Levee keeps its own copy of what it's handed, and a multipart body framed once more as it's written; past the provider's `ProviderOptions.MaxRequestBytes`, the send is answered `provider.request_too_large`, nothing sent. Never logged, never shown: a trace says a body was sent, not what it was.
+
+- `static Bytes(string! mediaType, byte[]! bytes) -> Levee.Http.ProviderContent!`: A document's bytes, sent as they are under `mediaType` (`application/pdf`, `image/png`, `text/csv; charset=utf-8`, its parameters as written). Copied as it's made: changing the array after changes nothing sent. Not JSON, a form or multipart, each of which has its own shape.
+- `static FormData(params Levee.Http.ProviderPart![]! parts) -> Levee.Http.ProviderContent!`: A `multipart/form-data` body (RFC 7578) of `parts`, each named as the vendor's form names it (`ProviderPart.Named`).
+- `static Related(params Levee.Http.ProviderPart![]! parts) -> Levee.Http.ProviderContent!`: A `multipart/related` body (RFC 2387) of `parts` in order, the first its root: a file's metadata, `ProviderPart.Json`, then its bytes, `ProviderPart.Bytes`, as Google's `uploadType=multipart` takes them. No part named.
+
 **`Levee.Http.ProviderCredential`**: A credential chosen per call (a tenant's own key, the platform's), with the connection the app keeps it under: sent where the vendor reads it, on every attempt, and nowhere else. It prints as its connection alone, so no log, exception or record that writes it holds the credential; a billed send's record names the connection.
 
 - `static Basic(string! connection, string! username, string! password) -> Levee.Http.ProviderCredential!`: HTTP Basic (RFC 7617): `Authorization: Basic`, the username and password joined by a colon as UTF-8, in base64. The username holds no colon, and neither holds a control character; the password may be empty, as a vendor that takes its key as the username has it.
@@ -3491,6 +3498,7 @@ there to write it with.
 
 - `AttemptTimeout { get; set; } -> System.TimeSpan`: One attempt's time, to its answer's last byte.
 - `MaxAnswerBytes { get; set; } -> long`: The most of an answer's body Levee reads, from 1 KiB to 256 MiB: past it, the send is `LeveeErrors.ProviderUnexpectedResponse`, never read whole, never tried again.
+- `MaxRequestBytes { get; set; } -> long`: The most of a document's body (`ProviderContent`) Levee sends, as written (a multipart's parts, headers and framing included), from 1 KiB to 256 MiB: it's kept whole, so every attempt sends the same bytes, never streamed. Past it, the send is `LeveeErrors.ProviderRequestTooLarge`, nothing recorded or sent.
 - `MaxStreamBytes { get; set; } -> long`: The most of a streamed answer read, from 1 KiB to 1 GiB, in place of `ProviderOptions.MaxAnswerBytes`: past it, the stream is `LeveeErrors.ProviderUnexpectedResponse`.
 - `ProviderOptions() -> void`
 - `Retries { get; set; } -> int`: How many times an action is sent again within its call after a transient failure that names no wait: every action, since each is harmless to repeat by what it does (`Acts`), a keyed one with its one key; a billed one (`ProviderActionAttribute.Billed`) only after an attempt that failed before the wire.
@@ -3498,6 +3506,12 @@ there to write it with.
 - `StreamIdleTimeout { get; set; } -> System.TimeSpan`: The longest a streamed answer goes, once its first bytes are read, with nothing reaching its reader: a vendor gone quiet, or a reader that let go. Past it, the stream is `LeveeErrors.ProviderUnavailable`.
 - `TotalTimeout { get; set; } -> System.TimeSpan`: A call's whole time, every attempt and the waits between them included, to its answer's last byte.
 - `UnscopedKeys { get; set; } -> bool`: Whether a keyed action's key goes to the vendor as the send id itself, as before 0.11.0, rather than made of it and its scope. For the deploy that upgrades alone: a send made before it and sent again after would otherwise carry a new key, a new act at the vendor. Set off once nothing sent under the send id can be sent again (docs/providers.md).
+
+**`Levee.Http.ProviderPart`**: One part of a multipart body (`ProviderContent.Related`, `ProviderContent.FormData`): one of the vendor's records as the provider's wire writes it (`ProviderPart.Json`), or a document's bytes (`ProviderPart.Bytes`).
+
+- `static Bytes(string! mediaType, byte[]! bytes) -> Levee.Http.ProviderPart!`: A document's bytes under `mediaType`, copied as it's made. A document that's JSON is sent as it is here, beside its metadata.
+- `static Json<TRecord>(TRecord record) -> Levee.Http.ProviderPart!`
+- `Named(string! name, string? fileName = null) -> Levee.Http.ProviderPart!`: The part as a form's field (`ProviderContent.FormData`): its name, and a file's name where it's an upload.
 
 **`Levee.Http.ProviderReply`**: A vendor's answer, handed to its action to read: whatever Levee doesn't answer itself (a rate limit, a refusal for now, a 5xx). Its body is read into one of the vendor's records, never as text, so the record is what the vendor is held to; a document that's no record (a PDF, an image) is read as its bytes, held to its media type.
 
@@ -3510,19 +3524,25 @@ there to write it with.
 - `Status { get; } -> System.Net.HttpStatusCode`
 - `Unexpected(string? why = null) -> Levee.Error!`: The answer isn't one the action reads (a status it doesn't expect, a record its values break): `LeveeErrors.ProviderUnexpectedResponse`, which repeating can't help.
 
-**`Levee.Http.ProviderRequest`**: What an action sends: a method, a path under its provider's base address, a query, headers, a body that's one of the vendor's records, written by the provider's wire as JSON or as a form, for a keyed action the vendor's idempotency key, and the connection it's authenticated with, where the app has more than one.
+**`Levee.Http.ProviderRequest`**: What an action sends: a method, a path under its provider's base address, a query, headers, a body that's one of the vendor's records, written by the provider's wire as JSON or as a form, or a document's bytes or parts (`ProviderContent`), for a keyed action the vendor's idempotency key, and the connection it's authenticated with, where the app has more than one.
 
 - `static Delete(Levee.TenantEndpoint! endpoint) -> Levee.Http.ProviderRequest!`: A DELETE of a tenant's endpoint.
 - `static Delete(string! path) -> Levee.Http.ProviderRequest!`: A DELETE of `path`, relative to the provider's base address.
 - `static Get(Levee.TenantEndpoint! endpoint) -> Levee.Http.ProviderRequest!`: A GET of a tenant's endpoint, the one on the connection the operation loaded: its URL whole, opened as it's sent, through a client registered with `AddLeveeEndpointProvider`.
 - `static Get(string! path) -> Levee.Http.ProviderRequest!`: A GET of `path`, relative to the base address the provider was registered with.
+- `static Patch(Levee.TenantEndpoint! endpoint, Levee.Http.ProviderContent! content) -> Levee.Http.ProviderRequest!`: A PATCH of `content` to a tenant's endpoint.
+- `static Patch(string! path, Levee.Http.ProviderContent! content) -> Levee.Http.ProviderRequest!`: A PATCH of `content`, a document's bytes or a multipart body, to `path`.
 - `static Patch<TBody>(Levee.TenantEndpoint! endpoint, TBody body) -> Levee.Http.ProviderRequest!`
 - `static Patch<TBody>(string! path, TBody body) -> Levee.Http.ProviderRequest!`
 - `static Post(Levee.TenantEndpoint! endpoint) -> Levee.Http.ProviderRequest!`: A POST with no body to a tenant's endpoint.
+- `static Post(Levee.TenantEndpoint! endpoint, Levee.Http.ProviderContent! content) -> Levee.Http.ProviderRequest!`: A POST of `content`, a document's bytes or a multipart body, to a tenant's endpoint.
 - `static Post(string! path) -> Levee.Http.ProviderRequest!`: A POST with no body to `path`, relative to the provider's base address.
+- `static Post(string! path, Levee.Http.ProviderContent! content) -> Levee.Http.ProviderRequest!`: A POST of `content`, a document's bytes or a multipart body, to `path`.
 - `static Post<TBody>(Levee.TenantEndpoint! endpoint, TBody body) -> Levee.Http.ProviderRequest!`
 - `static Post<TBody>(string! path, TBody body) -> Levee.Http.ProviderRequest!`
 - `static PostForm<TForm>(string! path, TForm form) -> Levee.Http.ProviderRequest!`
+- `static Put(Levee.TenantEndpoint! endpoint, Levee.Http.ProviderContent! content) -> Levee.Http.ProviderRequest!`: A PUT of `content` to a tenant's endpoint.
+- `static Put(string! path, Levee.Http.ProviderContent! content) -> Levee.Http.ProviderRequest!`: A PUT of `content`, a document's bytes or a multipart body, to `path`.
 - `static Put<TBody>(Levee.TenantEndpoint! endpoint, TBody body) -> Levee.Http.ProviderRequest!`
 - `static Put<TBody>(string! path, TBody body) -> Levee.Http.ProviderRequest!`
 - `WithCredential(Levee.Http.ProviderCredential! credential) -> Levee.Http.ProviderRequest!`: The same request authenticated by `credential`, chosen for this call (a tenant's own, the platform's): sent where the vendor reads it, held there to the last handler before the wire, never logged, and its connection named on a billed send's record, so the vendor's invoice for each credential is reconciled against the sends made with it. A request with none is authenticated the provider's own way, configured where it's registered.
@@ -3535,6 +3555,14 @@ there to write it with.
 
 - `DisposeAsync() -> System.Threading.Tasks.ValueTask`: Lets go of the answer: its call ends as its content ended, or let go of, if nothing ended it before.
 - `GetAsyncEnumerator(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerator<TEvent>!`
+
+**`Levee.Http.SentPart`**: One part of a multipart body as it was sent (`ProviderContent.Related`, `ProviderContent.FormData`), read back by what the vendor would see: a stand-in's request, a faked wire's send.
+
+- `Bytes { get; } -> System.ReadOnlyMemory<byte>`: Its bytes, as sent.
+- `ContentType { get; } -> string!`: Its `Content-Type`, as sent.
+- `FileName { get; } -> string?`: A form's upload's file name, or null.
+- `Name { get; } -> string?`: A form's field name, or null for a part known by its place.
+- `Read<T>() -> T!`
 
 **`Levee.Http.StandInAnswer`**: A stand-in's answer as the wire carries it: a status and a body the action's own read takes, for an action whose answer Levee can't type from its send (its own read, an SDK's request, a stream).
 
@@ -3564,7 +3592,10 @@ there to write it with.
 
 - `Attempt { get; } -> int`: Which attempt of the call this is, from 1: a retry asks again.
 - `Body<T>() -> T`
+- `Bytes { get; } -> System.ReadOnlyMemory<byte>`: The body's bytes as it sent them (a document's, `ProviderContent.Bytes`), or empty for none.
+- `ContentType { get; } -> string?`: The `Content-Type` its body was sent under, or null for none.
 - `Method { get; } -> System.Net.Http.HttpMethod!`
+- `Parts { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Http.SentPart!>!`: A multipart body's parts as it sent them, in order (`ProviderContent.Related`, `FormData`); empty for any other body.
 - `Path { get; } -> string!`: The path under the provider's base address, as the action wrote it (escaped), without its query.
 - `Query(string! name) -> string?`: The query parameter's value, or null where it isn't sent; never a credential's.
 - `Scenario { get; } -> string?`: The scenario the run chose, or null for the provider's stand-in.
@@ -3823,6 +3854,7 @@ there to write it with.
 - `Key { get; } -> string?`: The idempotency key the vendor read where its action sends it (a header, the query, a body's member): made of `VendorSend.SendId` and the operation's scope; null for an action that isn't keyed.
 - `Method { get; } -> System.Net.Http.HttpMethod!`
 - `Operation { get; } -> string!`: The operation whose handler sent it (`AdapterOperation.Name` inside `AdapterOperation.Enter`), or `(none)`.
+- `Parts { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Http.SentPart!>!`: A multipart body's parts as they arrived, in order (`ProviderContent.Related`, `FormData`), each its `Content-Type`, a form's name, and its bytes; empty for any other body.
 - `Path { get; } -> string!`: The path under the provider's base address, as it arrived (escaped): `prices/941`; a credential sent in the path (`ProviderCredential.Path`) as its placeholder, `{credential}/info.json/941`, compared with `VendorSend.Carries`.
 - `Query(string! name) -> string?`: A query value as it arrived, unescaped, when it's what its action put there (`WithQuery`); null when it arrived without it. One a handler added or changed, or a credential's, is compared, never read.
 - `Read<T>() -> T!`

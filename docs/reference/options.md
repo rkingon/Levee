@@ -175,6 +175,7 @@ A provider's timeouts and retries: how a deployment tunes its calls. What the ve
 | `MaxAnswerBytes` | `long` | `4 * 1024 * 1024` | The most of an answer's body Levee reads, from 1 KiB to 256 MiB: past it, the send is `ProviderUnexpectedResponse`, never read whole, never tried again. |
 | `StreamIdleTimeout` | `TimeSpan` | `TimeSpan.FromSeconds(30)` | The longest a streamed answer goes, once its first bytes are read, with nothing reaching its reader: a vendor gone quiet, or a reader that let go. Past it, the stream is `ProviderUnavailable`. |
 | `MaxStreamBytes` | `long` | `16 * 1024 * 1024` | The most of a streamed answer read, from 1 KiB to 1 GiB, in place of `MaxAnswerBytes`: past it, the stream is `ProviderUnexpectedResponse`. |
+| `MaxRequestBytes` | `long` | `32 * 1024 * 1024` | The most of a document's body (`ProviderContent`) Levee sends, as written (a multipart's parts, headers and framing included), from 1 KiB to 256 MiB: it's kept whole, so every attempt sends the same bytes, never streamed. Past it, the send is `ProviderRequestTooLarge`, nothing recorded or sent. |
 | `UnscopedKeys` | `bool` |  | Whether a keyed action's key goes to the vendor as the send id itself, as before 0.11.0, rather than made of it and its scope. For the deploy that upgrades alone: a send made before it and sent again after would otherwise carry a new key, a new act at the vendor. Set off once nothing sent under the send id can be sent again (docs/providers.md). |
 
 ## Levee.Mcp

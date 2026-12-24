@@ -168,6 +168,9 @@ Levee.PollEnd.Held
 Levee.PollEnd.Lapsed
 Levee.PollEnd.Lost
 Levee.PollEnd.Refused
+Levee.PolledConsent
+Levee.PolledConsent.Enter(Levee.PolledConsent)
+Levee.PolledConsent.PolledConsent(string, System.Guid?, System.Collections.Generic.IReadOnlyDictionary<string, long>)
 Levee.PolledPage
 Levee.PolledPage.Cursor
 Levee.PolledPage.Events
@@ -241,6 +244,7 @@ Levee.EntityFrameworkCore.Identifiers
 Levee.EntityFrameworkCore.Identifiers.Quote(string)
 Levee.EntityFrameworkCore.IsolationTarget
 Levee.EntityFrameworkCore.LeveeSchema.IdempotencyTable
+Levee.EntityFrameworkCore.LeveeSchema.OAuthGrantTable
 Levee.EntityFrameworkCore.LeveeSchemaOfModel.LeveeSchemaName(Microsoft.EntityFrameworkCore.DbContext)
 Levee.EntityFrameworkCore.ModuleFunction
 Levee.EntityFrameworkCore.ModuleFunction.ModuleFunction(Levee.EntityFrameworkCore.ModuleRole, string)
@@ -265,6 +269,7 @@ Levee.EntityFrameworkCore.RootLevel.operator !=(Levee.EntityFrameworkCore.RootLe
 Levee.EntityFrameworkCore.RootLevel.operator ==(Levee.EntityFrameworkCore.RootLevel, Levee.EntityFrameworkCore.RootLevel)
 Levee.EntityFrameworkCore.SealedColumns
 Levee.EntityFrameworkCore.SealedColumns.EndpointsOf(Microsoft.EntityFrameworkCore.Metadata.IEntityType)
+Levee.EntityFrameworkCore.SealedColumns.GrantsOf(Microsoft.EntityFrameworkCore.Metadata.IEntityType)
 Levee.EntityFrameworkCore.SealedColumns.OriginOf(string)
 Levee.EntityFrameworkCore.SealedUnit
 Levee.EntityFrameworkCore.SealedUnit.Database

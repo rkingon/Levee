@@ -32,6 +32,7 @@ what's still missing as Levee's gap.
 - [A client's token narrowed to some of its access words (a read-only token)](#a-clients-token-narrowed-to-some-of-its-access-words-a-read-only-token) → `scope=` at `connect/token`
 - [A costly read asked again (a dashboard, a price list, a report)](#a-costly-read-asked-again-a-dashboard-a-price-list-a-report) → `[Cached(Seconds = n)]` on the read's operation
 - [A credential the app hands out (an API key, a client's id and secret), written with the app's own prefix](#a-credential-the-app-hands-out-an-api-key-a-clients-id-and-secret-written-with-the-apps-own-prefix) → `<YourApp>Credentials.Leads`, declared once: `o.CredentialLeads(...)`, and the Tool's `LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads)`
+- [A document sent to a vendor (an upload as its bytes, a file's metadata and bytes as multipart/related, a form's upload)](#a-document-sent-to-a-vendor-an-upload-as-its-bytes-a-files-metadata-and-bytes-as-multipartrelated-a-forms-upload) → `ProviderContent.Bytes(...)`, `ProviderContent.Related(ProviderPart.Json(...), ProviderPart.Bytes(...))`
 - [A fact no operation says (a trial converted, a quota crossed)](#a-fact-no-operation-says-a-trial-converted-a-quota-crossed) → a `[ProductEvent]` record, `context.Track(...)`
 - [A feature flag decided by the app's own flag service (FeatureManagement, OpenFeature)](#a-feature-flag-decided-by-the-apps-own-flag-service-featuremanagement-openfeature) → the app's `IFlagSource`, registered in Composition
 - [A feature on for some tenants (a plan's feature, a beta)](#a-feature-on-for-some-tenants-a-plans-feature-a-beta) → a `[Flag(name)]` record, `[Gated(typeof(...))]` on an operation
@@ -178,6 +179,10 @@ what's still missing as Levee's gap.
 ### A credential the app hands out (an API key, a client's id and secret), written with the app's own prefix
 
 - `CredentialLeads`: Declared once, in Contracts as levee new writes it: public static class &lt;YourApp>Credentials { public static CredentialLeads Leads { get; } = new CredentialLeads { RegisteredClients = new("&lt;yourapp>_"), ThirdPartyClients = new("&lt;yourapp>c_"), ApiKeys = new("&lt;yourapp>k_") }; }. The app composes with it, o.CredentialLeads(&lt;YourApp>Credentials.Leads); the Tool writes it after migrating, every run, LeveeSchema.CredentialLeads(&lt;YourApp>Credentials.Leads), and the pipeline fixture the same (an app whose migrations write the leads instead writes them as literals in a migration per change). Moving off a lead is an edit there: new("&lt;new>_", "&lt;old>_"), the old one retired. ([Sign-in: Your credentials' prefix](../sign-in.md#your-credentials-prefix))
+
+### A document sent to a vendor (an upload as its bytes, a file's metadata and bytes as multipart/related, a form's upload)
+
+- `ProviderContent`: ProviderRequest.Post("&lt;your-path>", ProviderContent.Bytes("&lt;media/type>", &lt;yourBytes>)), or ProviderContent.Related(ProviderPart.Json(new &lt;YourVendorMetadata>(...)), ProviderPart.Bytes("&lt;media/type>", &lt;yourBytes>)), or ProviderContent.FormData(ProviderPart.Bytes(...).Named("&lt;field>", "&lt;file name>")), with its credential as any send's (ProviderCredential.Granted(grant)). Never an HttpContent, a stream or a JSON body as bytes. ([Vendor calls: A document, sent as its bytes](../providers.md#a-document-sent-as-its-bytes))
 
 ### A fact no operation says (a trial converted, a quota crossed)
 
