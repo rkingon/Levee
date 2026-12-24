@@ -779,10 +779,16 @@ what the run commits. A run the policy refuses never reaches the barrier, since 
 A process's step has no job to hold. A wait inside one needs no barrier where the process waits through the `TimeProvider`
 it's given (`await Task.Delay(wait, time, ct)`): a clock the test moves past it ends the wait. A frozen
 `FakeTimeProvider` does that only on a pipeline where nothing else waits on the same clock: in a Worker that also drains
-product events or works queues, those wait on it too and stall while it's frozen. There, give the pipeline a clock that
-runs at the system's pace and that the test moves ahead (firing the timers it passes), on that pipeline alone. A
-`context.Snooze` is the queue's schedule, taken again by the database's clock, which no fake moves
-([an open decision](decisions/a-barrier-at-a-process-step.md)).
+product events or works queues, those wait on it too and stall while it's frozen. There, a fixture of its own composes
+`Clock = services.AddLeveeRunningClock();` in its test services: a `RunningClock` runs at the system's pace, so the drains
+and queues keep running, and `pipeline.Clock.Advance(wait)` (or `AdvanceTo(at)`) moves it ahead, firing every timer and
+delay it passes in the order they're due and none before. A skip fires all of them, a job's timeout among them, so a
+process that waits longer than Oxbow's minute sets its job's `Timeout` past the wait, as production's must. A skip moves
+every test's clock on that Host, so the clock goes on the pipeline the tests that skip share, never the one every test
+runs on in parallel. What Postgres's `now()` decides it doesn't move: a `context.Snooze`, the queue's schedule, a periodic job's next run,
+and every time a store stamps run on the database's time, behind the clock after a skip
+([a clock a test moves ahead](decisions/a-clock-a-test-moves-ahead.md); a barrier at a process's step is
+[an open decision](decisions/a-barrier-at-a-process-step.md)).
 
 
 ## What holds it
@@ -824,7 +830,9 @@ and read for the catalog all the same. A unit or browser project is never held t
 ## Not here
 
 - [A barrier at a process's step](decisions/a-barrier-at-a-process-step.md): open; a wait through the injected
-  `TimeProvider` is a fake clock's to end.
+  `TimeProvider` is a `RunningClock`'s to end.
+- [A clock a test moves ahead](decisions/a-clock-a-test-moves-ahead.md): built; `AddLeveeRunningClock()` on a pipeline of
+  its own.
 
 - [A fixture's database cloned from one migrated once](decisions/a-migrated-template-cloned-per-fixture.md): held; a
   clone holds none of what's granted on the database it was cloned from.

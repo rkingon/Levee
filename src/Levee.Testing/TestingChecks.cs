@@ -94,4 +94,18 @@ internal static class TestingChecks
     internal static readonly RunTimeCheck ResolverUnanswered = new(Area,
         "{0} was resolved for a tenant's endpoint, and the test's resolver has no answer for it. "
         + "Fix: resolver.Resolves(\"{0}\", \"<your-address>\"), an address the endpoint's host would answer.");
+
+    internal static readonly RunTimeCheck ClockBackward = new(Area,
+        "RunningClock.{0} would move the clock back {1}, and a clock the Host reads only moves ahead: a due time or a stamp it already "
+        + "took would come after what it caused. Fix: move it ahead, clock.Advance(<yourWait>), a TimeSpan of zero or more, or "
+        + "clock.AdvanceTo(<yourTime>), a time after clock.GetUtcNow().");
+
+    internal static readonly RunTimeCheck ClockPastRange = new(Area,
+        "RunningClock.{0} would move the clock {1} ahead, past what its timestamps hold. Fix: move it ahead as far as the test's waits "
+        + "need, clock.Advance(<yourWait>).");
+
+    internal static readonly RunTimeCheck ClockMovedInCallback = new(Area,
+        "RunningClock.{0} was called from a timer's callback, and callbacks run one at a time, in due order: one that moves the clock "
+        + "would fire the timers it passes inside itself, its own among them. Fix: move the clock from the test, once the callback has "
+        + "returned (await what it completes, then clock.Advance(<yourWait>)).");
 }

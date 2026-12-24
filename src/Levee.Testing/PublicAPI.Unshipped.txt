@@ -1,1 +1,10 @@
 #nullable enable
+Levee.Testing.RunningClock
+Levee.Testing.RunningClock.Advance(System.TimeSpan by) -> void
+Levee.Testing.RunningClock.AdvanceTo(System.DateTimeOffset at) -> void
+Levee.Testing.RunningClockServiceCollectionExtensions
+override Levee.Testing.RunningClock.CreateTimer(System.Threading.TimerCallback! callback, object? state, System.TimeSpan dueTime, System.TimeSpan period) -> System.Threading.ITimer!
+override Levee.Testing.RunningClock.GetTimestamp() -> long
+override Levee.Testing.RunningClock.GetUtcNow() -> System.DateTimeOffset
+override Levee.Testing.RunningClock.TimestampFrequency.get -> long
+static Levee.Testing.RunningClockServiceCollectionExtensions.AddLeveeRunningClock(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.RunningClock!
