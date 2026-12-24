@@ -122,6 +122,13 @@ An upgrade is a release like any other, its Tool first. Each step, in order:
 6. **Then the Hosts**, as [the release](#the-release) rolls them, or, where the release's section below says so, started once
    the Tool is done, the old release stopped before it ran.
 
+### From 0.21 to 0.22
+
+0.22 adds to the events module (its version 3): a drain's cursor counts its batch in flight's failures. A Host of 0.22
+composing drains doesn't start on the module 0.21 installed, so the Tool runs first, as every deploy does: the modules
+(`LeveeSchema.Modules(LeveeComposition.Modules)`), then a drain's grants, then the Hosts. A 0.21 Host drains as before
+beside them on the upgraded module, its image the rollback.
+
 ### From 0.20.1 to 0.21.0
 
 0.21.0 adds to Levee's schema: a consent's staged tokens beside the one that stands, and an attempt's sign-in, access
