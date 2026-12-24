@@ -277,8 +277,8 @@ public sealed class ProviderRequest
     /// <summary>The record the action handed as its body, before it's written; null for none, for a document's bytes or parts, and for a taken request.</summary>
     internal object? TypedBody => _taken is null && _body is not ProviderContent ? _body : null;
 
-    /// <summary>A document's body as it's sent, written once (its parts and framing included); zero for any other body.</summary>
-    internal long ContentBytes(JsonSerializerOptions wire) => (_body as ProviderContent)?.Length(wire) ?? 0;
+    /// <summary>Whether a document's body, as it's sent (its parts and framing included), is within <paramref name="max"/>; any other body is.</summary>
+    internal bool ContentWithin(JsonSerializerOptions wire, long max) => _body is not ProviderContent content || content.Length(wire, max) is not null;
 
     /// <summary>The key it was handed, which an <see cref="Acts.Once"/> action's marker is kept under.</summary>
     internal string? Key => _key;

@@ -91,10 +91,11 @@ public sealed class ProviderContent
     internal long Handed => _bytes?.LongLength ?? _parts.Sum(p => p.Handed);
 
     /// <summary>
-    /// The body's length as it's sent (a multipart's parts, their headers and its framing), measured before anything is
-    /// framed: a body past its provider's bound is refused with nothing allocated for it.
+    /// The body's length as it's sent (a multipart's parts, their headers and its framing), measured part by part before
+    /// anything is framed and kept for the write; null once it passes <paramref name="max"/>, where it stops: no later part is
+    /// written, a record's no further than the bound, and nothing of it kept.
     /// </summary>
-    internal long Length(JsonSerializerOptions wire) => Prepare(wire).Length;
+    internal long? Length(JsonSerializerOptions wire, long max) => Prepare(wire, max)?.Length;
 
     /// <summary>
     /// The body as it's sent, written once per wire: a document's bytes as handed, or the parts framed into one array between
@@ -103,24 +104,29 @@ public sealed class ProviderContent
     /// </summary>
     internal ProviderBody Written(JsonSerializerOptions wire)
     {
-        var prepared = Prepare(wire);
+        var prepared = Prepare(wire, Array.MaxLength)
+            ?? throw new InvalidOperationException($"A {_mediaType} body is more than one array holds; it's refused before it's written.");
         lock (prepared)
         {
             return prepared.Body ??= Frame(prepared);
         }
     }
 
-    private Prepared Prepare(JsonSerializerOptions wire)
+    private Prepared? Prepare(JsonSerializerOptions wire, long max)
     {
         lock (_prepared)
         {
             if (_prepared.TryGetValue(wire, out var kept))
             {
-                return kept;
+                return kept.Length <= max ? kept : null;
             }
             Prepared prepared;
             if (_bytes is not null)
             {
+                if (_bytes.LongLength > max)
+                {
+                    return null;
+                }
                 prepared = new([], "", _bytes.LongLength)
                 {
                     Body = new ProviderBody(_bytes, MediaTypeHeaderValue.Parse(_mediaType).MediaType!) { ContentType = _mediaType },
@@ -128,10 +134,24 @@ public sealed class ProviderContent
             }
             else
             {
-                var parts = _parts.Select(p => p.Written(wire)).ToArray();
-                var boundary = Boundary(parts);
-                var length = parts.Sum(p => boundary.Length + 4L + p.Head.LongLength + p.Bytes.LongLength + 2) + boundary.Length + 6L;
-                prepared = new(parts, boundary, length);
+                // A part's delimiter line and the CRLF after its bytes, and the close, each frame a 54-byte boundary in 60.
+                const long Delimiting = 60;
+                var parts = new List<(byte[] Head, byte[] Bytes)>(_parts.Length);
+                var length = Delimiting;
+                foreach (var part in _parts)
+                {
+                    if (part.Written(wire, max - length - Delimiting) is not { } written)
+                    {
+                        return null;
+                    }
+                    parts.Add(written);
+                    length += Delimiting + written.Head.LongLength + written.Bytes.LongLength;
+                    if (length > max)
+                    {
+                        return null;
+                    }
+                }
+                prepared = new([.. parts], Boundary([.. parts]), length);
             }
             _prepared.Add(wire, prepared);
             return prepared;
@@ -140,10 +160,6 @@ public sealed class ProviderContent
 
     private ProviderBody Frame(Prepared prepared)
     {
-        if (prepared.Length > Array.MaxLength)
-        {
-            throw new InvalidOperationException($"A {_mediaType} body of {prepared.Length} bytes is more than one array holds; it's refused before it's written.");
-        }
         var delimiter = Encoding.ASCII.GetBytes($"--{prepared.Boundary}\r\n");
         var framed = new byte[prepared.Length];
         var at = 0;
@@ -160,6 +176,10 @@ public sealed class ProviderContent
             Put("\r\n"u8);
         }
         Put(Encoding.ASCII.GetBytes($"--{prepared.Boundary}--\r\n"));
+        if (at != framed.Length)
+        {
+            throw new System.Diagnostics.UnreachableException($"A {_mediaType} body measured {framed.Length} bytes was framed in {at}.");
+        }
         // RFC 2387 names the root's media type on a multipart/related body: its first part's, without parameters.
         var type = _mediaType == "multipart/related" ? $"; type=\"{MediaTypeHeaderValue.Parse(_parts[0].MediaType).MediaType}\"" : "";
         return new ProviderBody(framed, _mediaType) { ContentType = $"{_mediaType}; boundary={prepared.Boundary}{type}" };
@@ -277,18 +297,31 @@ public sealed class ProviderPart
 
     internal long Handed => _bytes?.LongLength ?? 0;
 
-    /// <summary>Its headers, each line ended and the blank line after them, and its bytes.</summary>
-    internal (byte[] Head, byte[] Bytes) Written(JsonSerializerOptions wire)
+    /// <summary>Its headers, each line ended and the blank line after them, and its bytes; null where they'd pass <paramref name="budget"/>.</summary>
+    internal (byte[] Head, byte[] Bytes)? Written(JsonSerializerOptions wire, long budget)
     {
         byte[] bytes;
         if (_recordType is { } type)
         {
             VendorRecords.Hold(type);
-            bytes = JsonSerializer.SerializeToUtf8Bytes(_record, type, wire);
+            using var capped = new CappedStream(budget);
+            try
+            {
+                JsonSerializer.Serialize(capped, _record, type, wire);
+            }
+            catch (CappedStream.Passed)
+            {
+                return null;
+            }
+            bytes = capped.ToArray();
+        }
+        else if (_bytes!.LongLength > budget)
+        {
+            return null;
         }
         else
         {
-            bytes = _bytes!;
+            bytes = _bytes;
         }
         var head = new StringBuilder();
         if (Name is { } name)
@@ -301,6 +334,34 @@ public sealed class ProviderPart
             head.Append("\r\n");
         }
         head.Append("Content-Type: ").Append(_mediaType).Append("\r\n\r\n");
-        return (Encoding.UTF8.GetBytes(head.ToString()), bytes);
+        var written = Encoding.UTF8.GetBytes(head.ToString());
+        return written.LongLength + bytes.LongLength > budget ? null : (written, bytes);
+    }
+
+    /// <summary>A record's JSON written no further than a budget: past it, the write stops, and nothing more of the record is read.</summary>
+    private sealed class CappedStream(long budget) : MemoryStream
+    {
+        // MemoryStream's span and async writes of a derived stream come back through this one.
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            Hold(count);
+            base.Write(buffer, offset, count);
+        }
+
+        public override void WriteByte(byte value)
+        {
+            Hold(1);
+            base.WriteByte(value);
+        }
+
+        private void Hold(int count)
+        {
+            if (Length + count > budget)
+            {
+                throw new Passed();
+            }
+        }
+
+        internal sealed class Passed : Exception;
     }
 }

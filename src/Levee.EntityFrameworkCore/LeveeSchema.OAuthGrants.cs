@@ -412,7 +412,8 @@ public static partial class LeveeSchema
                     v_home, g.generation, g.issuance, null::uuid, null::bytea, null::interval, null::bytea;
                   return;
                 end if;
-                if p_generation is not null and (g.connection is null or g.generation <> p_generation) then
+                -- A consent held as none (0) is no consent, answered as one never made while none stands.
+                if p_generation is not null and coalesce(g.generation, 0) <> p_generation then
                   return query select 'superseded'::{{schema}}.levee_oauth_verdict, v_home, g.generation, g.issuance, null::uuid, null::bytea, null::interval, null::bytea;
                   return;
                 end if;

@@ -13,6 +13,9 @@ internal sealed record Connected(Principal Caller, InboundBinding Binding, Inbou
 
     /// <summary>The row's key; empty for one from settings.</summary>
     public Guid Key { get; init; }
+
+    /// <summary>The row's OAuth grant as a poll binds to it; null where its type keeps none, or for one from settings.</summary>
+    public RootGrant? Grant { get; init; }
 }
 
 /// <summary>A child of a connection as Levee lists it: its root's key, the vendor's name for it, and when its age counts from.</summary>
@@ -43,6 +46,12 @@ internal interface IInboundRoots
 
     /// <summary>Every connection of the root <c>where</c> takes, key set or not: what a poll's fan-out reaches.</summary>
     Task<IReadOnlyList<(Guid Key, InboundBinding Binding)>> ListAsync(string source, InboundRoot root, CancellationToken ct);
+
+    /// <summary>
+    /// The rows of the root keyed by any of <paramref name="keys"/> that stand, whatever <c>where</c> makes of them, each with the
+    /// binding it reads to and its grant: what a cursor is kept for while its root is out of the filter.
+    /// </summary>
+    Task<IReadOnlyList<(Guid Key, InboundBinding Binding, RootGrant? Grant)>> StandingAsync(string source, InboundRoot root, IReadOnlyCollection<Guid> keys, CancellationToken ct);
 
     /// <summary>The root's table as its connections' namespaces begin (<c>&lt;schema&gt;.&lt;table&gt;</c>): what a kept delivery is resolved to its root by.</summary>
     Task<string> RowAsync(string source, InboundRoot root, CancellationToken ct);

@@ -166,7 +166,7 @@ internal sealed class OAuthGrantsInMemory(TimeProvider time) : IOAuthGrantLedger
         {
             var now = time.GetUtcNow();
             var row = Find(key, call);
-            if (generation is { } held && (row is null || row.Generation != held))
+            if (generation is { } held && (row?.Generation ?? 0) != held)
             {
                 return Decided(new OAuthDecided.Superseded());
             }

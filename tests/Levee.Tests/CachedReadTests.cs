@@ -42,6 +42,23 @@ public sealed class CachedReadTests
     }
 
     [Fact]
+    public async Task A_polls_read_under_its_claimed_consent_is_read_afresh_and_kept_for_no_one()
+    {
+        var dispatcher = Build();
+        var tag = Tag();
+        await dispatcher.SendAsync(new Board(tag), Live, CancellationToken.None);
+
+        Result<BoardView> polled;
+        using (PolledConsent.Enter(new PolledConsent($"public.mail_lines/{Guid.CreateVersion7():D}", Guid.CreateVersion7(), new Dictionary<string, long> { ["mail"] = 2 })))
+        {
+            polled = await dispatcher.SendAsync(new Board(tag), Live, CancellationToken.None);
+        }
+
+        Assert.Equal(2, polled.Value.Run);
+        Assert.Single(_kept.Sets);
+    }
+
+    [Fact]
     public async Task Another_caller_is_answered_their_own_unless_the_read_is_shared()
     {
         var dispatcher = Build();

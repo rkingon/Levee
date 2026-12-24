@@ -981,7 +981,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             }
             // What its admissions read beyond its partition, its handler may answer from; and a held read's answer, kept or filled
             // without its hold, may hold what the hold refuses: nothing kept under its key, nor another's fill, is its answer.
-            if (context.ReadsBeyondItsPartition || context.HeldTo is not null)
+            // A poll's read under its claimed consent, too: a page kept under another consent would be this one's.
+            if (context.ReadsBeyondItsPartition || context.HeldTo is not null || PolledConsent.Current is not null)
             {
                 keeping = null;
             }

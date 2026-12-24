@@ -30,6 +30,12 @@ internal sealed record FileMeta(string Name, string MimeType);
 
 internal sealed record FileMade(string Id);
 
+/// <summary>Metadata a test proves is never written: its member throws as it's read.</summary>
+internal sealed record Unwritable(string Name)
+{
+    public string Stamp => throw new InvalidOperationException("written past the bound");
+}
+
 /// <summary>Metadata whose member is computed each time it's read, as a getter a body is written from may be.</summary>
 internal sealed record StampedMeta(string Name)
 {
@@ -177,7 +183,7 @@ public sealed partial class ProviderTests
         var made = await Charging(() => vendor.CreateBilledFileAsync(Upload(new byte[1025]), "upload-1", Ct));
 
         Assert.Equal((ErrorKind.Validation, LeveeErrors.ProviderRequestTooLarge), (made.Error!.Kind, made.Error.Code));
-        Assert.Matches(@"document is \d+ bytes as written, more than vendor holds for a call \(ProviderOptions.MaxRequestBytes, 1024\)", made.Error.Message);
+        Assert.Contains("document is more bytes as written than vendor sends in a call (ProviderOptions.MaxRequestBytes, 1024)", made.Error.Message, StringComparison.Ordinal);
         Assert.Contains("Fix: refuse a document this large where the app takes it", made.Error.Message, StringComparison.Ordinal);
         Assert.Empty(_transport.Sent);
         Assert.Empty(ledger.Started);
@@ -191,6 +197,15 @@ public sealed partial class ProviderTests
 
         Assert.Equal(LeveeErrors.ProviderRequestTooLarge, made.Error!.Code);
         Assert.Empty(_transport.Sent);
+    }
+
+    [Fact]
+    public async Task A_document_past_the_bound_reads_no_part_after_the_one_that_passed_it()
+    {
+        var made = await Charging(() => Vendor(o => o.MaxRequestBytes = 1024).CreateFileAsync(
+            ProviderContent.Related(ProviderPart.Bytes("image/png", new byte[2048]), ProviderPart.Json(new Unwritable("never read"))), "upload-1", Ct));
+
+        Assert.Equal(LeveeErrors.ProviderRequestTooLarge, made.Error!.Code);
     }
 
     [Fact]

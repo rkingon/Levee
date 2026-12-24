@@ -267,10 +267,10 @@ public sealed class ProviderClient<TClient>
         {
             throw new InvalidOperationException(EffectChecks.WhileReconciling.Format($"{_provider.Name} {action.Name} (Acts.{action.Acts})"));
         }
-        if (request.ContentBytes(_provider.Wire) is var length && length > _provider.Options.MaxRequestBytes)
+        if (!request.ContentWithin(_provider.Wire, _provider.Options.MaxRequestBytes))
         {
             return Error.Validation(LeveeErrors.ProviderRequestTooLarge,
-                $"{_provider.Name} {action.Name}'s document is {length} bytes as written, more than {_provider.Name} holds for a call (ProviderOptions.MaxRequestBytes, {_provider.Options.MaxRequestBytes}). "
+                $"{_provider.Name} {action.Name}'s document is more bytes as written than {_provider.Name} sends in a call (ProviderOptions.MaxRequestBytes, {_provider.Options.MaxRequestBytes}). "
                 + $"Fix: refuse a document this large where the app takes it; where {_provider.Name}'s contract takes it, raise MaxRequestBytes where its ProviderOptions are set (to at most 256 MiB); past that, send it in pieces by the vendor's resumable upload, an action per piece.");
         }
         HoldFromConsenting(action, request);
@@ -466,6 +466,10 @@ public sealed class ProviderClient<TClient>
         HoldResource(action, grants.Resource);
         var context = AmbientOperation.Current as OperationContext;
         var key = grants.Key(grant, action.Name, context);
+        if (PolledConsent.Current is { } polled)
+        {
+            fence = polled.Fence(key, fence);
+        }
         request = request.Connected(grant.Slot!.Connection);
         // Written once, so the send after a 401 is the same bytes under the same key, whatever the record computes.
         var written = request.Written(_provider.Wire);

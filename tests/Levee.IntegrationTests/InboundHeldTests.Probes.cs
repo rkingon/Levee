@@ -459,6 +459,9 @@ internal sealed class GatedRoots(IInboundRoots inner, RootsGate gate) : IInbound
 
     public Task<IReadOnlyList<(Guid Key, InboundBinding Binding)>> ListAsync(string source, InboundRoot root, CancellationToken ct) => inner.ListAsync(source, root, ct);
 
+    public Task<IReadOnlyList<(Guid Key, InboundBinding Binding, RootGrant? Grant)>> StandingAsync(string source, InboundRoot root, IReadOnlyCollection<Guid> keys,
+        CancellationToken ct) => inner.StandingAsync(source, root, keys, ct);
+
     public Task<string> RowAsync(string source, InboundRoot root, CancellationToken ct) => inner.RowAsync(source, root, ct);
 
     public Task<IReadOnlyList<PolledChild>> ChildrenAsync(string source, InboundRoot root, IReadOnlyList<(Guid Key, InboundBinding Binding)> roots, CancellationToken ct) =>

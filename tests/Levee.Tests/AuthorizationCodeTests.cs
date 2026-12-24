@@ -670,6 +670,48 @@ public sealed class AuthorizationCodeTests : IDisposable
         Assert.Single(_tokens.Sent);
     }
 
+    /// <summary>Within a poll whose cursor was claimed under the consents named: what a poll's read sends under the row's grant is held to them.</summary>
+    private Task<Result<DriveFiles>> PolledFilesAsync(Dictionary<string, long> consents, Guid? grant = null)
+    {
+        using (PolledConsent.Enter(new PolledConsent($"public.drive_connections/{_row:D}", grant ?? _grant, consents)))
+        {
+            return FilesAsync();
+        }
+    }
+
+    [Fact]
+    public async Task A_polls_read_under_the_consent_its_cursor_was_claimed_under_is_sent_and_under_the_next_sends_nothing()
+    {
+        _tokens.Issues("a-1", "r-1").Issues("b-1", "rb-1");
+        _api.Json(HttpStatusCode.OK, Files(1));
+        await ConsentAsync();
+        var claimed = await InAsync((grant, _) => _services.GetRequiredService<AuthorizationCode<DriveApi>>().GenerationAsync(grant, Ct));
+
+        var first = await PolledFilesAsync(new() { ["drive"] = claimed.Value });
+        await ConsentAsync("code-2");
+        var reconnected = await PolledFilesAsync(new() { ["drive"] = claimed.Value });
+        var otherGrant = await PolledFilesAsync(new() { ["drive"] = claimed.Value + 1 }, Guid.CreateVersion7());
+
+        Assert.Equal(1, first.Value.Count);
+        Assert.Equal(LeveeErrors.ProviderConsentSuperseded, reconnected.Error?.Code);
+        Assert.Equal(LeveeErrors.ProviderConsentSuperseded, otherGrant.Error?.Code);
+        Assert.Single(_api.Sent);
+    }
+
+    [Fact]
+    public async Task A_polls_read_claimed_under_no_consent_has_none_until_one_stands_then_sends_nothing_under_it()
+    {
+        _tokens.Issues("a-1", "r-1");
+
+        var none = await PolledFilesAsync([]);
+        await ConsentAsync();
+        var since = await PolledFilesAsync([]);
+
+        Assert.Equal(LeveeErrors.ProviderConsentRequired, none.Error?.Code);
+        Assert.Equal(LeveeErrors.ProviderConsentSuperseded, since.Error?.Code);
+        Assert.Empty(_api.Sent);
+    }
+
     [Fact]
     public async Task A_disconnected_grant_is_sent_nothing()
     {

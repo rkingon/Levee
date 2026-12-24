@@ -62,9 +62,10 @@ internal sealed partial class PostgresInboundRoots(DbContext db, InboundRootProo
         {
             return null;
         }
+        var grant = await GrantAsync(type, relation, schema, table, keyColumn, key, ct);
         if (!accepting)
         {
-            return new Connected(caller, binding, null, Owned: false);
+            return new Connected(caller, binding, null, Owned: false) { Grant = grant };
         }
         // Manage isn't use: a unit reaching every holder finds a held row, and never opens what's sealed on it.
         if (HeldOpen.Refusal(((IUnitOfWork)sealing.Work).Scope, row.Value.Holder) is { } refused)
@@ -72,8 +73,53 @@ internal sealed partial class PostgresInboundRoots(DbContext db, InboundRootProo
             throw new InvalidOperationException($"{source}'s connection {schema}.{table}/{key:D} is read with its keys where they aren't opened: {refused}.");
         }
         var keys = Open(source, root, sealing, schema, table, key, slots, row.Value.Keys, SealedColumns.OriginOf(row.Value.Endpoint), row.Value.Holder, caller);
-        return new Connected(caller, binding, keys.Count == 0 ? null : new InboundMaterial(keys) { Account = row.Value.Account }, Owned: true);
+        return new Connected(caller, binding, keys.Count == 0 ? null : new InboundMaterial(keys) { Account = row.Value.Account }, Owned: true) { Grant = grant };
     }
+
+    public async Task<IReadOnlyList<(Guid Key, InboundBinding Binding, RootGrant? Grant)>> StandingAsync(string source, InboundRoot root, IReadOnlyCollection<Guid> keys,
+        CancellationToken ct)
+    {
+        if (keys.Count == 0)
+        {
+            return [];
+        }
+        var (_, type, schema, table, relation, isolation) = await TableAsync(source, root, ct);
+        var keyColumn = Column(type, type.FindPrimaryKey()!.Properties[0]);
+        var grantColumn = SealedColumns.GrantsOf(type) is [var held] ? Column(type, held) : null;
+        await using var command = db.Database.GetDbConnection().CreateCommand();
+        command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
+        command.CommandText = $"select {Identifiers.Quote(keyColumn)}, {Text(isolation.Column)}, {Text(isolation.Holder)}, "
+            + $"{(grantColumn is null ? "null::uuid" : Identifiers.Quote(grantColumn))} from {relation} where {Identifiers.Quote(keyColumn)} = any(@levee_keys)";
+        command.Parameters.Add(new NpgsqlParameter<Guid[]>("levee_keys", [.. keys]));
+        var standing = new List<(Guid, InboundBinding, RootGrant?)>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            var row = reader.GetGuid(0);
+            if (Bind(source, schema, table, isolation, row, await reader.IsDBNullAsync(1, ct) ? null : reader.GetString(1),
+                    await reader.IsDBNullAsync(2, ct) ? null : reader.GetString(2)) is var (_, binding))
+            {
+                standing.Add((row, binding, grantColumn is null ? null : new RootGrant(GrantRow(schema, table, row), await reader.IsDBNullAsync(3, ct) ? null : reader.GetGuid(3))));
+            }
+        }
+        return standing;
+    }
+
+    /// <summary>The row's grant as the store names it (its table as the model maps it), read as the row is; null where its type keeps none.</summary>
+    private async Task<RootGrant?> GrantAsync(IEntityType type, string relation, string schema, string table, string keyColumn, Guid key, CancellationToken ct)
+    {
+        if (SealedColumns.GrantsOf(type) is not [var held])
+        {
+            return null;
+        }
+        await using var command = db.Database.GetDbConnection().CreateCommand();
+        command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
+        command.CommandText = $"select {Identifiers.Quote(Column(type, held))} from {relation} where {Identifiers.Quote(keyColumn)} = @levee_key";
+        command.Parameters.Add(new NpgsqlParameter<Guid>("levee_key", key));
+        return new RootGrant(GrantRow(schema, table, key), await command.ExecuteScalarAsync(ct) is Guid grant ? grant : null);
+    }
+
+    private static string GrantRow(string schema, string table, Guid key) => $"{schema}.{table}/{key:D}";
 
     public async Task<IReadOnlyList<(Guid Key, InboundBinding Binding)>> ListAsync(string source, InboundRoot root, CancellationToken ct)
     {

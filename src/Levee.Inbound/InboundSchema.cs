@@ -13,7 +13,7 @@ internal sealed class InboundSchema : ModuleSchema
     public const string Name = "inbound";
 
     /// <summary>The module's schema's version, as its package declares it: raised whenever its install makes something new.</summary>
-    public const int Version = 3;
+    public const int Version = 4;
 
     public override string Install(string schema) => Inbox(schema) + "\n" + Admin(schema);
 
@@ -253,6 +253,9 @@ internal sealed class InboundSchema : ModuleSchema
             -- A cursor per child of a connection (0.12.0), empty for the connection polled whole: a cursor kept before is the
             -- connection's whole, and its key gains the child.
             alter table {{schema}}.{{InboundCursorTable}} add column if not exists {{InboundCursorChildColumn}} text not null default '';
+            -- What a cursor is bound to (0.22.0): '{}' for a root with no grant; its grant and each provider's consent that stood as
+            -- it was claimed, otherwise. Null for one kept before: adopted for a root with no grant, started afresh under one.
+            alter table {{schema}}.{{InboundCursorTable}} add column if not exists {{InboundCursorBoundColumn}} jsonb;
             do $levee$
             declare r record;
             begin
@@ -401,18 +404,56 @@ internal sealed class InboundSchema : ModuleSchema
               as $$
               begin
                 perform {{schema}}.levee_inbound_poll_guard();
-                return query select jsonb_build_object('namespace', c.namespace, '{{InboundCursorChildColumn}}', c.{{InboundCursorChildColumn}}, 'version', c.xmin::text)
+                return query select jsonb_build_object('namespace', c.namespace, '{{InboundCursorChildColumn}}', c.{{InboundCursorChildColumn}}, 'version', c.xmin::text,
+                    'connection', c.connection)
                   from {{schema}}.{{InboundCursorTable}} c where c.source = p_source order by c.namespace, c.{{InboundCursorChildColumn}};
               end $$;
+            -- What a poll of a root is bound to now (0.22.0): '{}' where its type has no grant (p_grant null); otherwise its grant (null
+            -- where the row has none, p_grant empty) and each provider's generation that stands on it, one never consented to left out.
+            create or replace function {{schema}}.levee_inbound_poll_bound(p_grant text) returns jsonb
+              language plpgsql stable security definer set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                if p_grant is null then
+                  return '{}'::jsonb;
+                end if;
+                return jsonb_build_object('grant', nullif(p_grant, ''), 'consents', coalesce((select jsonb_object_agg(r.provider, r.generation order by r.provider)
+                  from {{schema}}.{{LeveeSchema.OAuthGrantTable}} r where r.connection = p_grant and r.generation > 0), '{}'::jsonb));
+              end $$;
+            -- Whether a cursor bound to p_bound may be read for a root bound to p_now: the same binding, or one kept before 0.22.0 for a
+            -- root with no grant.
+            create or replace function {{schema}}.levee_inbound_poll_bound_holds(p_bound jsonb, p_now jsonb) returns boolean
+              language sql immutable set search_path = {{schema}}, pg_temp
+              as $$ select p_bound is not distinct from p_now or (p_bound is null and p_now = '{}'::jsonb) $$;
+            -- A source's fan-out (0.22.0): as 0.12.0's, and each standing cursor of p_bound_* (its namespace, child, version as the
+            -- listing read it, and its root's grant) whose binding no longer holds swept, unless it changed since or a poll holds
+            -- it: a cursor is swept only when its row is gone or rebound (p_dead) or the consent it was read under is superseded,
+            -- never because where left its root out.
+            create or replace function {{schema}}.levee_inbound_poll_due(p_jobs regclass, p_source text, p_queue text, p_namespaces text[], p_children text[],
+              p_connections text[], p_roots text[], p_dead text[], p_dead_children text[], p_dead_versions text[], p_bound_namespaces text[], p_bound_children text[],
+              p_bound_versions text[], p_bound_grants text[], p_stale interval)
+              returns setof jsonb language plpgsql security definer set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                perform {{schema}}.levee_inbound_poll_guard();
+                perform pg_advisory_xact_lock(hashtext('{{InboundPollJobKind}}'), hashtext(p_source));
+                delete from {{schema}}.{{InboundCursorTable}} c using unnest(p_bound_namespaces, p_bound_children, p_bound_versions, p_bound_grants)
+                    as b(namespace, child, version, grant_connection)
+                  where c.source = p_source and c.namespace = b.namespace and c.{{InboundCursorChildColumn}} = b.child and c.xmin::text = b.version
+                    and coalesce(c.claimed_until <= clock_timestamp(), true)
+                    and not {{schema}}.levee_inbound_poll_bound_holds(c.{{InboundCursorBoundColumn}}, {{schema}}.levee_inbound_poll_bound(b.grant_connection));
+                return query select * from {{schema}}.levee_inbound_poll_swept(p_jobs, p_source, p_queue, p_namespaces, p_children, p_connections, p_roots,
+                  p_dead, p_dead_children, p_dead_versions, p_stale);
+              end $$;
             -- A source's targets due a poll, of those its roots and their children name now (each namespace and child, empty for the
-            -- connection whole, with its connection and its root's name): a cursor nothing named in that snapshot (gone, left out by
-            -- where, reassigned, aged out), p_dead, is swept unless it changed since, so a fan-out that listed before a target was
+            -- connection whole, with its connection and its root's name): a cursor its fan-out names dead in that snapshot, p_dead,
+            -- is swept unless it changed since, so a fan-out that listed before a target was
             -- made never sweeps the cursor a later one's poll made (0.11.0); one leased or backing off isn't due; each due is given
             -- a poll job naming its root, namespace and child (0.12.0), inserted as the owner, unless one for the same target is
             -- still to run, or running and started within p_stale (its lease): one older holds nothing, its node dead until Oxbow
             -- rescues it. One fan-out of a source at a time, so two never both find a target with none. Levee's own, as the platform.
             drop function if exists {{schema}}.levee_inbound_poll_due(regclass, text, text, text[], text[]);
-            create or replace function {{schema}}.levee_inbound_poll_due(p_jobs regclass, p_source text, p_queue text, p_namespaces text[], p_children text[],
+            create or replace function {{schema}}.levee_inbound_poll_swept(p_jobs regclass, p_source text, p_queue text, p_namespaces text[], p_children text[],
               p_connections text[], p_roots text[], p_dead text[], p_dead_children text[], p_dead_versions text[], p_stale interval)
               returns setof jsonb language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
@@ -443,6 +484,26 @@ internal sealed class InboundSchema : ModuleSchema
                   return next jsonb_build_object('namespace', r.namespace, 'child', r.child);
                 end loop;
               end $$;
+            -- 0.12.0's fan-out, as a Host from before 0.22.0 calls it through a rolling deploy: it sweeps what it didn't list, so of
+            -- what it names dead only a cursor no Host of 0.22.0 has bound, which keeps its cursor through where and is swept by
+            -- its own fan-out alone.
+            create or replace function {{schema}}.levee_inbound_poll_due(p_jobs regclass, p_source text, p_queue text, p_namespaces text[], p_children text[],
+              p_connections text[], p_roots text[], p_dead text[], p_dead_children text[], p_dead_versions text[], p_stale interval)
+              returns setof jsonb language plpgsql security definer set search_path = {{schema}}, pg_temp
+              as $$
+              declare v_dead text[];
+              declare v_children text[];
+              declare v_versions text[];
+              begin
+                perform {{schema}}.levee_inbound_poll_guard();
+                select coalesce(array_agg(d.namespace), '{}'), coalesce(array_agg(d.child), '{}'), coalesce(array_agg(d.version), '{}')
+                  into v_dead, v_children, v_versions
+                  from unnest(p_dead, p_dead_children, p_dead_versions) as d(namespace, child, version)
+                  where not exists (select 1 from {{schema}}.{{InboundCursorTable}} c where c.source = p_source and c.namespace = d.namespace
+                    and c.{{InboundCursorChildColumn}} = d.child and c.{{InboundCursorBoundColumn}} is not null);
+                return query select * from {{schema}}.levee_inbound_poll_swept(p_jobs, p_source, p_queue, p_namespaces, p_children, p_connections, p_roots,
+                  v_dead, v_children, v_versions, p_stale);
+              end $$;
             -- 0.11.0's fan-out, kept for a Host of 0.11.0 through a rolling upgrade: its connections each polled whole.
             create or replace function {{schema}}.levee_inbound_poll_due(p_jobs regclass, p_source text, p_queue text, p_namespaces text[], p_connections text[],
               p_dead text[], p_dead_versions text[], p_stale interval)
@@ -452,8 +513,42 @@ internal sealed class InboundSchema : ModuleSchema
                   array_fill(''::text, array[cardinality(p_namespaces)]), p_connections, array_fill(''::text, array[cardinality(p_namespaces)]),
                   p_dead, array_fill(''::text, array[cardinality(p_dead)]), p_dead_versions, p_stale) d
               $$;
-            -- A connection's lease, taken in a short transaction of its own, unless another poll holds it or it's backing off: its
-            -- row made as it's first polled, then skipped while another transaction holds it.
+            -- A connection's lease bound to what its root is bound to now (0.22.0), taken in the transaction that holds the root, unless
+            -- another poll holds it or it's backing off: its row made as it's first polled, then skipped while another transaction
+            -- holds it. A cursor bound to another grant or consent is read from nothing: its cursor, back-off and failures forgotten.
+            create or replace function {{schema}}.levee_inbound_poll_claim(p_source text, p_namespace text, p_child text, p_connection text, p_lease interval,
+              p_grant text) returns jsonb
+              language plpgsql security definer set search_path = {{schema}}, pg_temp
+              as $$
+              declare r {{schema}}.{{InboundCursorTable}};
+              declare v_bound jsonb;
+              begin
+                perform {{schema}}.levee_inbound_poll_guard();
+                v_bound := {{schema}}.levee_inbound_poll_bound(p_grant);
+                insert into {{schema}}.{{InboundCursorTable}} (source, namespace, {{InboundCursorChildColumn}}, connection, {{InboundCursorBoundColumn}})
+                  values (p_source, p_namespace, p_child, p_connection, v_bound)
+                  on conflict do nothing;
+                select * into r from {{schema}}.{{InboundCursorTable}} c where c.source = p_source and c.namespace = p_namespace and c.{{InboundCursorChildColumn}} = p_child
+                  for update skip locked;
+                if not found or r.claimed_until > clock_timestamp() then
+                  return null;
+                end if;
+                if not {{schema}}.levee_inbound_poll_bound_holds(r.{{InboundCursorBoundColumn}}, v_bound) then
+                  update {{schema}}.{{InboundCursorTable}} c set cursor = null, failures = 0, next_at = null, {{InboundCursorBoundColumn}} = v_bound, at = clock_timestamp()
+                    where c.source = p_source and c.namespace = p_namespace and c.{{InboundCursorChildColumn}} = p_child returning * into r;
+                elsif r.{{InboundCursorBoundColumn}} is null then
+                  update {{schema}}.{{InboundCursorTable}} c set {{InboundCursorBoundColumn}} = v_bound
+                    where c.source = p_source and c.namespace = p_namespace and c.{{InboundCursorChildColumn}} = p_child returning * into r;
+                end if;
+                if r.next_at > clock_timestamp() then
+                  return null;
+                end if;
+                update {{schema}}.{{InboundCursorTable}} c set claim = gen_random_uuid(), claimed_until = clock_timestamp() + p_lease
+                  where c.source = p_source and c.namespace = p_namespace and c.{{InboundCursorChildColumn}} = p_child returning * into r;
+                return jsonb_build_object('claim', r.claim, 'cursor', r.cursor, 'bound', r.{{InboundCursorBoundColumn}});
+              end $$;
+            -- 0.12.0's, as a Host from before 0.22.0 calls it through a rolling deploy: never of a cursor a Host of 0.22.0 bound to a
+            -- grant, which it would read under whatever consent stands.
             create or replace function {{schema}}.levee_inbound_poll_claim(p_source text, p_namespace text, p_child text, p_connection text, p_lease interval) returns jsonb
               language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
@@ -464,7 +559,8 @@ internal sealed class InboundSchema : ModuleSchema
                   on conflict do nothing;
                 select * into r from {{schema}}.{{InboundCursorTable}} c where c.source = p_source and c.namespace = p_namespace and c.{{InboundCursorChildColumn}} = p_child
                   for update skip locked;
-                if not found or r.claimed_until > clock_timestamp() or r.next_at > clock_timestamp() then
+                if not found or r.claimed_until > clock_timestamp() or r.next_at > clock_timestamp()
+                    or coalesce(r.{{InboundCursorBoundColumn}}, '{}'::jsonb) <> '{}'::jsonb then
                   return null;
                 end if;
                 update {{schema}}.{{InboundCursorTable}} c set claim = gen_random_uuid(), claimed_until = clock_timestamp() + p_lease
@@ -524,6 +620,28 @@ internal sealed class InboundSchema : ModuleSchema
                   where c.source = p_source and c.namespace = p_namespace and c.{{InboundCursorChildColumn}} = p_child and c.claim = p_claim;
                 return jsonb_build_object('held', true, 'accepted', v_accepted, 'duplicates', v_duplicates, 'reopened', v_reopened);
               end $$;
+            -- A page kept only while the cursor's binding is what its root is bound to now (0.22.0): one read as the consent changed is
+            -- kept nowhere, its claim released, and the next poll reads from nothing under the consent that stands.
+            create or replace function {{schema}}.levee_inbound_poll_accept(p_jobs regclass, p_source text, p_namespace text, p_child text, p_claim uuid, p_from text,
+              p_next text, p_wait interval, p_events jsonb, p_connection text, p_subject text, p_scope text, p_parent text, p_partition text, p_queue text,
+              p_max_attempts integer, p_holder text, p_grant text)
+              returns jsonb language plpgsql security definer set search_path = {{schema}}, pg_temp
+              as $$
+              declare r {{schema}}.{{InboundCursorTable}};
+              begin
+                perform {{schema}}.levee_inbound_poll_guard();
+                r := {{schema}}.levee_inbound_poll_held(p_source, p_namespace, p_child, p_claim, p_from);
+                if r.source is null then
+                  return jsonb_build_object('held', false, 'accepted', 0, 'duplicates', 0, 'reopened', '[]'::jsonb);
+                end if;
+                if not {{schema}}.levee_inbound_poll_bound_holds(r.{{InboundCursorBoundColumn}}, {{schema}}.levee_inbound_poll_bound(p_grant)) then
+                  update {{schema}}.{{InboundCursorTable}} c set claim = null, claimed_until = null
+                    where c.source = p_source and c.namespace = p_namespace and c.{{InboundCursorChildColumn}} = p_child and c.claim = p_claim;
+                  return jsonb_build_object('held', false, 'accepted', 0, 'duplicates', 0, 'reopened', '[]'::jsonb);
+                end if;
+                return {{schema}}.levee_inbound_poll_accept(p_jobs, p_source, p_namespace, p_child, p_claim, p_from, p_next, p_wait, p_events, p_connection,
+                  p_subject, p_scope, p_parent, p_partition, p_queue, p_max_attempts, p_holder);
+              end $$;
             -- 0.12.0's, as a Host from before 0.17.0 calls it through a rolling deploy: bound to no holder.
             create or replace function {{schema}}.levee_inbound_poll_accept(p_jobs regclass, p_source text, p_namespace text, p_child text, p_claim uuid, p_from text,
               p_next text, p_wait interval, p_events jsonb, p_connection text, p_subject text, p_scope text, p_parent text, p_partition text, p_queue text,
@@ -552,6 +670,26 @@ internal sealed class InboundSchema : ModuleSchema
                     next_at = clock_timestamp() + least(p_every * power(2, least(c.failures + 1, 16)), greatest(p_every, interval '1 hour')), at = clock_timestamp()
                   where c.source = p_source and c.namespace = p_namespace and c.{{InboundCursorChildColumn}} = p_child;
                 return true;
+              end $$;
+            -- A refusal backed off only while the cursor's binding holds (0.22.0), as an accept is kept: one under a consent since
+            -- superseded releases its claim, and the next poll reads from nothing, at once.
+            create or replace function {{schema}}.levee_inbound_poll_refused(p_source text, p_namespace text, p_child text, p_claim uuid, p_from text, p_every interval,
+              p_grant text)
+              returns boolean language plpgsql security definer set search_path = {{schema}}, pg_temp
+              as $$
+              declare r {{schema}}.{{InboundCursorTable}};
+              begin
+                perform {{schema}}.levee_inbound_poll_guard();
+                r := {{schema}}.levee_inbound_poll_held(p_source, p_namespace, p_child, p_claim, p_from);
+                if r.source is null then
+                  return false;
+                end if;
+                if not {{schema}}.levee_inbound_poll_bound_holds(r.{{InboundCursorBoundColumn}}, {{schema}}.levee_inbound_poll_bound(p_grant)) then
+                  update {{schema}}.{{InboundCursorTable}} c set claim = null, claimed_until = null
+                    where c.source = p_source and c.namespace = p_namespace and c.{{InboundCursorChildColumn}} = p_child and c.claim = p_claim;
+                  return false;
+                end if;
+                return {{schema}}.levee_inbound_poll_refused(p_source, p_namespace, p_child, p_claim, p_from, p_every);
               end $$;
             create or replace function {{schema}}.levee_inbound_poll_refused(p_source text, p_namespace text, p_claim uuid, p_from text, p_every interval)
               returns boolean language sql security definer set search_path = {{schema}}, pg_temp
@@ -1025,6 +1163,9 @@ internal sealed class InboundSchema : ModuleSchema
             revoke all on function {{schema}}.levee_inbound_holds({{schema}}.{{InboundTable}}) from public;
             revoke all on function {{schema}}.levee_inbound_keep(regclass, uuid, text, text, text, text, text, text, text, text, text, text, text, integer, text, text) from public;
             revoke all on function {{schema}}.levee_inbound_poll_held(text, text, text, uuid, text) from public;
+            revoke all on function {{schema}}.levee_inbound_poll_bound(text) from public;
+            revoke all on function {{schema}}.levee_inbound_poll_bound_holds(jsonb, jsonb) from public;
+            revoke all on function {{schema}}.levee_inbound_poll_swept(regclass, text, text, text[], text[], text[], text[], text[], text[], text[], interval) from public;
             revoke all on function {{schema}}.levee_inbound_poll_guard() from public;
             revoke all on function {{schema}}.levee_inbound_socket_guard() from public;
             revoke all on function {{schema}}.levee_inbound_socket_held(text, text, uuid) from public;
@@ -1080,8 +1221,20 @@ internal sealed class InboundSchema : ModuleSchema
     /// <summary>A polled cursor's child (0.12.0): empty for a connection polled whole.</summary>
     internal const string InboundCursorChildColumn = "child";
 
+    /// <summary>What a polled cursor is bound to (0.22.0): its root's grant and the consent it was read under.</summary>
+    internal const string InboundCursorBoundColumn = "bound";
+
     /// <summary>What the runtime role is granted of a vendor's polls: every one of their functions it calls, and 0.11.0's a Host of it calls through an upgrade.</summary>
-    internal static string[] InboundPollFunctions(string schema) => [PollHolderAccept(schema), .. InboundPollFunctionsBeforeHolders(schema)];
+    internal static string[] InboundPollFunctions(string schema) => [.. InboundPollFunctionsBound(schema), PollHolderAccept(schema), .. InboundPollFunctionsBeforeHolders(schema)];
+
+    /// <summary>A poll bound to its root's grant and consent (0.22.0): its fan-out, claim, accept and back-off.</summary>
+    internal static string[] InboundPollFunctionsBound(string schema) =>
+    [
+        $"{schema}.levee_inbound_poll_due(regclass, text, text, text[], text[], text[], text[], text[], text[], text[], text[], text[], text[], text[], interval)",
+        $"{schema}.levee_inbound_poll_claim(text, text, text, text, interval, text)",
+        $"{schema}.levee_inbound_poll_accept(regclass, text, text, text, uuid, text, text, interval, jsonb, text, text, text, text, text, text, integer, text, text)",
+        $"{schema}.levee_inbound_poll_refused(text, text, text, uuid, text, interval, text)",
+    ];
 
     /// <summary>What a poll's Host from before 0.17.0 calls, its accept binding no holder.</summary>
     internal static string[] InboundPollFunctionsBeforeHolders(string schema) =>
