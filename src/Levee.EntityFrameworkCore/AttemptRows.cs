@@ -7,8 +7,9 @@ namespace Levee.EntityFrameworkCore;
 /// <summary>
 /// The app's row a consent's attempt was begun for, as its finish reads it again: the table, key, grant and holder columns
 /// the model maps, read under the caller's own scope and holder, so a row removed, given another grant or another holder, or
-/// out of the caller's reach since stops the finish before its code is spent. Read, never locked: a write that removes the row
-/// or gives it another grant takes the row before the grant, and retires the grant in its own transaction.
+/// out of the caller's reach since stops the finish before its code is spent. Read, never locked, beside the operation: a write
+/// that removes the row or gives it another grant takes the row before the grant, and retires the grant in its own transaction;
+/// a confirm, in the operation's own transaction, holds it once it holds the grant.
 /// </summary>
 internal sealed class AttemptRows
 {
@@ -41,11 +42,14 @@ internal sealed class AttemptRows
         return null;
     }
 
-    /// <summary>Whether the row is there for the caller, still names the attempt's grant, and is held as it was when the attempt began.</summary>
-    public async Task<bool> StandsAsync(NpgsqlConnection connection, NpgsqlTransaction tx, OAuthConnectionRow row, string? holder, CancellationToken ct)
+    /// <summary>
+    /// Whether the row is there for the caller, still names the attempt's grant, and is held as it was when the attempt began;
+    /// held, where <paramref name="share"/>, until <paramref name="tx"/> ends, so no write gives it another holder meanwhile.
+    /// </summary>
+    public async Task<bool> StandsAsync(NpgsqlConnection connection, NpgsqlTransaction? tx, OAuthConnectionRow row, string? holder, CancellationToken ct, bool share = false)
     {
         await using var command = new NpgsqlCommand(
-            $"select {_grant}::uuid, {(_holder is null ? "null::text" : $"{_holder}::text")} from {_table} where {_key} = $1", connection, tx);
+            $"select {_grant}::uuid, {(_holder is null ? "null::text" : $"{_holder}::text")} from {_table} where {_key} = $1{(share ? " for share" : "")}", connection, tx);
         command.Parameters.Add(new NpgsqlParameter { Value = row.Key });
         await using var read = await command.ExecuteReaderAsync(ct);
         return await read.ReadAsync(ct) && !read.IsDBNull(0) && read.GetGuid(0) == row.Grant

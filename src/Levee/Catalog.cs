@@ -146,6 +146,16 @@ public abstract class OperationDescriptor
         return this;
     }
 
+    /// <summary>
+    /// It declares <see cref="Holders.Consent"/>, as the generator read it from the contract. Generated, never written by hand (LEVEE020).
+    /// </summary>
+    /// <returns>This descriptor.</returns>
+    public OperationDescriptor ConsentingForHolder()
+    {
+        Holders = Holders.Consent;
+        return this;
+    }
+
     /// <summary>The platform's own: never projected to a client.</summary>
     public bool Internal { get; }
 

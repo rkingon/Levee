@@ -12,7 +12,8 @@ public sealed partial class Dispatcher
         var (scope, principal) = (context.Scope, context.Principal);
         // A secret only its value's own type declares (behind an interface) is past what start refused (LEVEE121): its key would
         // hold the secret's digest. Under a fill kept across scopes, a read kept for one scope's caller would be answered to all.
-        if (descriptor.Cached is not { } cached || !scope.ReadOnly || scope.Platform || context.SentBy?.AcrossScopesFill is not null
+        // A consenting read is the person's, though the database shows it the holder's rows: kept under the holder, it'd be the holder's answer.
+        if (descriptor.Cached is not { } cached || !scope.ReadOnly || scope.Platform || scope.Consenting || context.SentBy?.AcrossScopesFill is not null
             || services.GetService<IReadCache>() is not { } store
             || LeveeJson.FindSecretIn(operation, descriptor.InputType, LeveeJson.Options) is not null
             || await unit.ReadGenerationAsync(ct) is not { } generation)

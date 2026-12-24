@@ -82,6 +82,43 @@ namespace Examples.Adapters.Migrations
                     b.HasAnnotation("Levee:Inputs:estimate", "Rate,Allowance");
                 });
 
+            modelBuilder.Entity("Examples.Domain.AgentDriveConnection", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Account")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Agent")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Consent")
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("Grant")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Tenant")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("agent_drive_connections", (string)null);
+
+                    b.HasAnnotation("Levee:HolderIsolation", "Agent");
+
+                    b.HasAnnotation("Levee:ScopeIsolation", "Tenant");
+                });
+
             modelBuilder.Entity("Examples.Domain.DriveConnection", b =>
                 {
                     b.Property<Guid>("Id")

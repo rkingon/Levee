@@ -150,6 +150,19 @@ public interface IScopedPrincipal
 }
 
 /// <summary>
+/// A principal that names the sign-in it came from: the identity provider's session (OpenID Connect's <c>sid</c>), one for each
+/// time its person signed in, the same across its refreshes. What a principal mapper makes from the authenticated session,
+/// whichever provider signed it in; the record Levee's sign-in generates takes it as <c>string SessionId</c>, and implements
+/// this where the app declares it so. Levee holds to it what's begun in one sign-in and finished in the same, a person's
+/// consent for a holder (<see cref="Holders.Consent"/>) among them, which refuses a caller that names none.
+/// </summary>
+public interface ISessionPrincipal
+{
+    /// <summary>The sign-in's id, opaque to Levee and compared exactly; blank names none.</summary>
+    string SessionId { get; }
+}
+
+/// <summary>
 /// A principal that is one holder inside its scope (an app's agent, a source), by its credentials: an
 /// <see cref="IScopedPrincipal"/> too, it runs only in its own scope's key, or in no one's, and there the database shows it its
 /// own held rows and every unheld one, never a sibling holder's (<see cref="WorkScope.Holder"/>). Never across every scope,

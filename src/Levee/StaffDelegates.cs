@@ -253,13 +253,31 @@ internal static class CredentialCeiling
             && (kind != Caller.Client || made is not IHeldPrincipal held || Same(held.Holder, claims, LeveeClaims.Holder))
             && (kind != Caller.Client || made is IHeldPrincipal || !claims.HasClaim(c => c.Type == LeveeClaims.Holder))
             && (!limits.Words || ((IAccessLimitedPrincipal)made).Access is { Count: > 0 } words && words.All(granted.Contains))
-            // A mapping supplies no sign-in of its own, and a record taking one (a `string SessionId`) is made only of a credential naming one.
+            // A mapping supplies no sign-in of its own: a record taking one (a `string SessionId`) holds its credential's, and is made
+            // only of a credential naming one, unless it's optional (nullable, or defaulted to none) and the credential names none at
+            // all (never one named blank or twice), when it holds none.
             && (type.GetProperty("SessionId") is not { } session || session.PropertyType != typeof(string)
-                || (credential.Session is not null || Nullability.Create(session).ReadState == System.Reflection.NullabilityState.Nullable)
-                && string.Equals((string?)session.GetValue(made), credential.Session, StringComparison.Ordinal));
+                || (credential.Session is { } signedIn ? !string.IsNullOrWhiteSpace(signedIn) && string.Equals((string?)session.GetValue(made), signedIn, StringComparison.Ordinal)
+                    : string.IsNullOrWhiteSpace((string?)session.GetValue(made)) && claims.FindFirst(LeveeClaims.SessionId) is null && Optional(type, session)))
+            // The sign-in Levee holds a consent to is the one the principal names as a session principal, however it implements it.
+            && (made is not ISessionPrincipal named
+                || (string.IsNullOrWhiteSpace(named.SessionId) ? credential.Session is null : string.Equals(named.SessionId, credential.Session, StringComparison.Ordinal)));
     }
 
     private static System.Reflection.NullabilityInfoContext Nullability => new();
+
+    // As the generated mapping judges it: every constructor it could be made by taking a SessionId defaults it to none.
+    private static bool Optional(Type type, System.Reflection.PropertyInfo session)
+    {
+        if (Nullability.Create(session).ReadState == System.Reflection.NullabilityState.Nullable)
+        {
+            return true;
+        }
+        var taking = type.GetConstructors(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
+            .Where(c => c.IsPublic || c.IsAssembly || c.IsFamilyOrAssembly)
+            .SelectMany(c => c.GetParameters().Where(p => p.Name == "SessionId")).ToList();
+        return taking.Count > 0 && taking.All(p => p.ParameterType == typeof(string) && p.HasDefaultValue && string.IsNullOrWhiteSpace(p.DefaultValue as string));
+    }
 
     private static (bool Scope, bool Parent, bool Client, bool Words) Limits(Caller kind) => kind switch
     {

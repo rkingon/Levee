@@ -191,3 +191,4 @@ Levee.Testing.LeveePostgresOptions.Plan.get -> Levee.LeveeOwnerPlan?
 Levee.Testing.LeveePostgresOptions.Plan.init -> void
 static Levee.Testing.LeveeHostPlan.Of<TEntry>(System.Action<Microsoft.Extensions.DependencyInjection.IServiceCollection!, Microsoft.Extensions.Configuration.IConfiguration!, Microsoft.Extensions.Hosting.IHostEnvironment!>! register) -> Levee.LeveeOwnerPlan!
 Levee.Testing.VendorWire.AnswersBody(System.Net.HttpStatusCode status, string! contentType, byte[]! body) -> Levee.Testing.VendorWire!
+Levee.Testing.LeveePostgres.BilledSendsHoldingAsync(string! scope, string! holder, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.BilledSend!>!>!

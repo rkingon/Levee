@@ -100,7 +100,7 @@ public sealed partial class OperationGenerator
             }
             return;
         }
-        var mapped = new List<(INamedTypeSymbol Type, int Kind, bool Session, bool Held)>();
+        var mapped = new List<(INamedTypeSymbol Type, int Kind, bool Session, string? Unsigned, bool Held)>();
         foreach (var group in marked.GroupBy(m => m.Kind))
         {
             if (Callers.FirstOrDefault(c => c.Kind == group.Key) is not { Name: not null } caller)
@@ -125,7 +125,8 @@ public sealed partial class OperationGenerator
                     role == Role.Composition ? "internal" : "public"));
                 continue;
             }
-            mapped.Add((only, group.Key, caller.Session && Constructor(only, [.. caller.Parameters, "SessionId"]), Holds(caller) && Constructor(only, [.. caller.Parameters, "Holder"])));
+            var session = caller.Session && Constructor(only, [.. caller.Parameters, "SessionId"]);
+            mapped.Add((only, group.Key, session, session ? Unsigned(only, [.. caller.Parameters, "SessionId"]) : null, Holds(caller) && Constructor(only, [.. caller.Parameters, "Holder"])));
         }
         if (mapped.Count == 0)
         {
@@ -152,6 +153,7 @@ public sealed partial class OperationGenerator
         var staffed = mapped.FirstOrDefault(m => Callers.First(c => c.Kind == m.Kind).Name == "Staff");
         var delegated = mapped.FirstOrDefault(m => Callers.First(c => c.Kind == m.Kind).Name == "StaffDelegate").Type;
         var staff = staffed.Type is not { } staffType ? "null"
+            : staffed.Unsigned is { } none ? $"static (s, sid) => new {staffType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}(Subject: s, SessionId: {Or("sid", none)})"
             : staffed.Session ? $"static (s, sid) => sid is null ? null : new {staffType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}(Subject: s, SessionId: sid)"
             : $"static (s, sid) => new {staffType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)}(Subject: s)";
         source
@@ -170,7 +172,7 @@ public sealed partial class OperationGenerator
             .AppendLine($"            var scope = Single(user, \"{ScopeClaim}\");")
             .AppendLine($"            return Single(user, \"{CallerClaim}\") switch")
             .AppendLine("            {");
-        foreach (var (type, kind, session, holds) in mapped.OrderBy(m => m.Kind))
+        foreach (var (type, kind, session, unsigned, holds) in mapped.OrderBy(m => m.Kind))
         {
             var caller = Callers.First(c => c.Kind == kind);
             // Made above, of what was validated: never of claims.
@@ -181,8 +183,8 @@ public sealed partial class OperationGenerator
             var name = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
             var made = string.Join(", ", caller.Parameters.Concat(session ? ["SessionId"] : []).Concat(holds ? ["Holder"] : []).Select(p => p switch
             {
-                "Subject" => "Subject: subject", "ScopeKey" => "ScopeKey: scope", "Client" => "Client: client", "ParentKey" => "ParentKey: parent", "SessionId" => "SessionId: session",
-                "Holder" => "Holder: holder", _ => "Access: access",
+                "Subject" => "Subject: subject", "ScopeKey" => "ScopeKey: scope", "Client" => "Client: client", "ParentKey" => "ParentKey: parent",
+                "SessionId" => unsigned is null ? "SessionId: session" : $"SessionId: {Or($"Single(user, \"{SessionClaim}\")", unsigned)}", "Holder" => "Holder: holder", _ => "Access: access",
             }));
             // A guest's scope is its own partition, its subject: a token claiming any other is no one's.
             var held = caller.Name == "Guest" ? $"scope == subject && !Several(user, \"{ScopeClaim}\")"
@@ -197,8 +199,11 @@ public sealed partial class OperationGenerator
             // Only a key issued for a holder names one, and only a client's record that takes it is made from one: any other is no one's,
             // never a caller its key's holder no longer holds.
             held += holds ? " && Holder(user) is { } holder" : $" && !user.HasClaim(c => c.Type == \"{HolderClaim}\")";
-            // A token from before the provider issued one has none: no one's for a record that takes it, until its next refresh.
-            held += session ? $" && Single(user, \"{SessionClaim}\") is {{ }} session" : "";
+            // A token from before the provider issued one has none: no one's for a record that requires it, until its next refresh; a
+            // record whose SessionId defaults to none is made holding none, never of one named blank or twice.
+            held += !session ? ""
+                : unsigned is null ? $" && Single(user, \"{SessionClaim}\") is {{ }} session"
+                : $" && (user.FindFirst(\"{SessionClaim}\") is null || Single(user, \"{SessionClaim}\") is not null)";
             source.AppendLine($"                \"{caller.Claim}\" when {held} => new {name}({made}),");
         }
         source.AppendLine("                _ => null,")
@@ -287,10 +292,29 @@ public sealed partial class OperationGenerator
     }
 
     // By name, so a record declaring (ScopeKey, Subject) is made with each where it belongs.
-    private static bool Constructor(INamedTypeSymbol type, string[] parameters) =>
-        type.InstanceConstructors.Any(c => c.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal
+    private static bool Constructor(INamedTypeSymbol type, string[] parameters) => Made(type, parameters) is not null;
+
+    private static IMethodSymbol? Made(INamedTypeSymbol type, string[] parameters) =>
+        type.InstanceConstructors.FirstOrDefault(c => c.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal
             && c.Parameters.Length == parameters.Length
             && c.Parameters.All(p => parameters.Contains(p.Name) && (p.Name == "Access" ? IsAccessSet(p.Type) : p.Type.SpecialType == SpecialType.System_String)));
+
+    /// <summary>
+    /// The none the constructor taking <paramref name="parameters"/> defaults <c>SessionId</c> to, as C#, where every constructor
+    /// taking one defaults it to none (null or blank): what a token naming no sign-in makes the record with. Null where it's
+    /// required, or defaults to a sign-in no token named.
+    /// </summary>
+    private static string? Unsigned(INamedTypeSymbol type, string[] parameters)
+    {
+        var taking = type.InstanceConstructors.Where(c => c.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal)
+            .SelectMany(c => c.Parameters.Where(p => p.Name == "SessionId")).ToList();
+        return taking.All(p => p.Type.SpecialType == SpecialType.System_String && p.HasExplicitDefaultValue && string.IsNullOrWhiteSpace(p.ExplicitDefaultValue as string))
+            && Made(type, parameters)?.Parameters.First(p => p.Name == "SessionId") is { } made
+            ? made.ExplicitDefaultValue is string none ? Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(none, quote: true) : "null"
+            : null;
+    }
+
+    private static string Or(string sid, string unsigned) => unsigned == "null" ? sid : $"{sid} ?? {unsigned}";
 
     private static string Taking(string[] parameters, string? optional)
     {

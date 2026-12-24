@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json.Serialization;
 using Levee.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 
 namespace Levee.Tests;
@@ -114,12 +115,13 @@ public sealed class AuthorizationCodeTests : IDisposable
     private readonly Guid _row = Guid.CreateVersion7();
     private readonly Guid _grant = Guid.CreateVersion7();
     private readonly ConcurrentQueue<string> _onlooked = new();
+    private readonly Logs _logs = new();
 
     public AuthorizationCodeTests()
     {
         _ledger = new OAuthGrantsInMemory(_time);
         _recording = new RecordingLedger(_ledger);
-        var services = new ServiceCollection().AddLogging();
+        var services = new ServiceCollection().AddLogging(logging => logging.AddProvider(_logs));
         services.ConfigureHttpClientDefaults(http => http.AddHttpMessageHandler(() => new Onlooker(_onlooked)));
         services.AddSingleton<TimeProvider>(_time);
         services.AddSingleton(new DriveSettings(new Uri("https://auth.drive.test/oauth/token"), "app", "s3cret", new Uri("https://app.test/drive/callback")));
@@ -138,6 +140,7 @@ public sealed class AuthorizationCodeTests : IDisposable
         _services.Dispose();
         _tokens.Dispose();
         _api.Dispose();
+        _logs.Dispose();
     }
 
     /// <summary>A step as an operation's handler, the connection loaded by its unit: the grant handed to it as that row's.</summary>
@@ -237,6 +240,8 @@ public sealed class AuthorizationCodeTests : IDisposable
 
         Assert.Equal(4, files.Value.Count);
         Assert.Equal(["Bearer a-1", "Bearer a-2"], _api.Sent.Select(s => s.Authorization));
+        Assert.Contains(_logs.Entries, e => e.Message.Contains("drive files.list was answered 401 to its OAuth grant's token, which is let go", StringComparison.Ordinal));
+        Assert.DoesNotContain(_logs.Entries, e => e.Message.Contains("client-credentials", StringComparison.Ordinal));
     }
 
     [Fact]

@@ -6,8 +6,13 @@ namespace Examples.Composition;
 // Who a token the Host's identity provider issued is: one record of each kind, the mapping from the token's claims to
 // them generated (LeveeSignIn.Principal). Internal: Composition exposes only its registration (LEVEE014), and the Host
 // and the tests see them (InternalsVisibleTo).
-[SignedIn(Caller.Person)] // a person: where they belong is their memberships, never a claim the token carries
-internal sealed record Person(string Subject) : Principal(Subject), IMemberPrincipal;
+// A person: where they belong is their memberships, never a claim the token carries; and the provider's sign-in they came
+// from (the token's sid), which a consent they give for one of the tenant's agents is held to.
+[SignedIn(Caller.Person)]
+internal sealed record Person(string Subject, string? SessionId = null) : Principal(Subject), IMemberPrincipal, ISessionPrincipal
+{
+    string ISessionPrincipal.SessionId => SessionId ?? "";
+}
 
 // begin-snippet: held-client
 // A tenant's server or API key: bound to one scope key, one mode of the tenant, and to the access words it was issued; a key

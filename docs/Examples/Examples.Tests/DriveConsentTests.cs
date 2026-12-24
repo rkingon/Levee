@@ -148,6 +148,6 @@ public sealed partial class DriveConsentTests : IAsyncDisposable
         : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
     {
         protected override Task<AuthenticateResult> HandleAuthenticateAsync() =>
-            Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "ada")], Scheme.Name)), Scheme.Name)));
+            Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "ada"), new Claim("sid", "sign-in-1")], Scheme.Name)), Scheme.Name)));
     }
 }

@@ -23,6 +23,7 @@ public sealed class BriefTests
         ["Levee.IAccessLimitedPrincipal"] = "Levee.IApiKeys",
         ["Levee.IDelegatePrincipal"] = "Levee.IConsents",
         ["Levee.IHeldOperation"] = "Levee.IHeldPrincipal",
+        ["Levee.ISessionPrincipal"] = "Levee.Http.AuthorizationCode<TClient>",
         ["Levee.IVerifiedAddresses"] = "Levee.IInvitations",
         ["Levee.IPlans"] = "Levee.PlanAttribute",
         ["Levee.GatedAttribute"] = "Levee.FlagAttribute",

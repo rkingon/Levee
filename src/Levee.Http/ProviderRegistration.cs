@@ -111,6 +111,9 @@ internal sealed record ProviderAction(string Name, Acts Acts, ActionKey? Key, bo
     /// <summary>An exchange that may never be sent twice (a refresh token or an authorization code, spent as it's sent): <see cref="UnrepeatableActionAttribute"/>.</summary>
     public bool Unrepeatable { get; init; }
 
+    /// <summary>A read of who consented, which a pending consent's token is sent with once: <see cref="ProviderActionAttribute.ReadsWhoConsented"/>.</summary>
+    public bool ReadsWhoConsented { get; init; }
+
     /// <summary>
     /// Whether an attempt that may have reached the vendor may be sent again: a billed one may have been charged, one done
     /// once may have acted, and an unrepeatable one spent what it sent.
@@ -498,7 +501,11 @@ internal static class ProviderActions<TClient>
                 throw new InvalidOperationException(ProviderChecks.KeyHeaderPropagated.Format(typeof(TClient).Name, method, header));
             }
         }
-        return new(declared.Name, declared.Acts, key, declared.Billed, declared.SendIdHeader) { Unrepeatable = unrepeatable };
+        if (declared.ReadsWhoConsented && declared.Acts != Acts.Reads)
+        {
+            throw new InvalidOperationException(AuthorizationCodeChecks.IdentityNotARead.Format(typeof(TClient).Name, method, declared.Acts));
+        }
+        return new(declared.Name, declared.Acts, key, declared.Billed, declared.SendIdHeader) { Unrepeatable = unrepeatable, ReadsWhoConsented = declared.ReadsWhoConsented };
     }
 }
 

@@ -32,6 +32,30 @@ public sealed class HolderRuleTests
     }
 
     [Theory]
+    [InlineData("""[Operation("agents.drive_connect", "admin", Effects = Effects.Write, Idempotency = Idempotency.None, Holders = Holders.Consent)] public sealed record Op(string Tenant, string Agent) : IOperation<int>, IScopedOperation, IHeldOperation { string IScopedOperation.ScopeKey => Tenant; string? IHeldOperation.HolderKey => Agent; }""",
+        null)]
+    [InlineData("""[Operation("agents.drive_connect", "admin", Effects = Effects.Write, Idempotency = Idempotency.None, Holders = Holders.Consent)] public sealed record Op(string Tenant) : IOperation<int>, IScopedOperation { string IScopedOperation.ScopeKey => Tenant; }""",
+        "agents.drive_connect consents for a holder (Holders = Holders.Consent), and Op doesn't name the one it consents for in the partition it runs in")]
+    [InlineData("""[Operation("agents.drive_connect", "admin", Effects = Effects.Write, Idempotency = Idempotency.None, Holders = Holders.Consent, CallerScoped = true)] public sealed record Op(string Agent) : IOperation<int>, IHeldOperation { string? IHeldOperation.HolderKey => Agent; }""",
+        "agents.drive_connect consents for a holder (Holders = Holders.Consent), and Op doesn't name the one it consents for in the partition it runs in")]
+    [InlineData("""[Operation("agents.drive_watch", "admin", Holders = Holders.Consent)] public sealed record Op(string Tenant, string Agent) : ISubscription<int>, IScopedOperation, IHeldOperation { string IScopedOperation.ScopeKey => Tenant; string? IHeldOperation.HolderKey => Agent; }""",
+        "agents.drive_watch consents for a holder (Holders = Holders.Consent) and is a subscription (Op)")]
+    public async Task A_consent_for_a_holder_names_the_holder_and_its_partition_and_a_client_calls_it(string operation, string? refused)
+    {
+        var name = $"Consent{operation.GetHashCode(StringComparison.Ordinal):x8}";
+        var output = await Probe.CompileAsync(new Probe.Settings("Contracts"), $"using Levee;\n{operation}", name, GeneratorTests.Levee);
+
+        if (refused is null)
+        {
+            Assert.Empty(output.Errors);
+            return;
+        }
+        var error = Assert.Single(output.Errors);
+        Assert.Equal("LEVEE215", error.Id);
+        Assert.StartsWith(refused, error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("Holders = Holders.Any", true)]
     [InlineData("Holders = Holders.Own", false)]
     [InlineData("Platform = false", false)]
@@ -48,6 +72,24 @@ public sealed class HolderRuleTests
             """, "App", GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration);
 
         Assert.Equal(every, output.Generated("Levee.Composition.g.cs").Contains(".ReachingEveryHolder()", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Consenting_for_a_holder_is_the_descriptors_as_the_contract_declares()
+    {
+        var output = await Probe.CompileAsync("Composition", """
+            using Levee;
+            [Operation("agents.drive_connect", "admin", Effects = Effects.Write, Idempotency = Idempotency.None, Holders = Holders.Consent)] public sealed record Op(string Tenant, string Agent) : IOperation<int>, IScopedOperation, IHeldOperation { string IScopedOperation.ScopeKey => Tenant; string? IHeldOperation.HolderKey => Agent; }
+            internal sealed class OpHandler : IOperationHandler<Op, int>
+            {
+                public System.Threading.Tasks.Task<Result<int>> HandleAsync(Op operation, OperationContext context, System.Threading.CancellationToken ct) =>
+                    System.Threading.Tasks.Task.FromResult<Result<int>>(1);
+            }
+            """, "App", GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration);
+
+        var generated = output.Generated("Levee.Composition.g.cs");
+        Assert.Contains(".ConsentingForHolder()", generated, StringComparison.Ordinal);
+        Assert.DoesNotContain(".ReachingEveryHolder()", generated, StringComparison.Ordinal);
     }
 
     private const string Pushes = """

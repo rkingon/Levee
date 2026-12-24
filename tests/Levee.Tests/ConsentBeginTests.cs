@@ -471,6 +471,19 @@ internal sealed class HeldLedger(IOAuthGrantLedger ledger) : IOAuthGrantLedger
     public Task<bool> EndConsentAsync(OAuthGrantKey key, long turn, OAuthSealedTokens tokens, OperationContext call, CancellationToken ct) =>
         ledger.EndConsentAsync(key, turn, tokens, call, ct);
 
+    public Task<bool> StageConsentAsync(OAuthGrantKey key, long turn, OAuthSealedTokens tokens, TimeSpan lifetime, OperationContext call, CancellationToken ct) =>
+        ledger.StageConsentAsync(key, turn, tokens, lifetime, call, ct);
+
+    public Task<bool> ConfirmAsync(OAuthGrantKey key, long turn, OperationContext call, CancellationToken ct) => ledger.ConfirmAsync(key, turn, call, ct);
+
+    public Task RejectAsync(OAuthGrantKey key, long turn, OperationContext call, CancellationToken ct) => ledger.RejectAsync(key, turn, call, ct);
+
+    public Task<long> GenerationAsync(OAuthGrantKey key, OperationContext call, CancellationToken ct) => ledger.GenerationAsync(key, call, ct);
+
+    public Task<OAuthStaged?> StagedAsync(OAuthGrantKey key, long turn, OperationContext call, CancellationToken ct) => ledger.StagedAsync(key, turn, call, ct);
+
+    public Task<bool> StagedHandAsync(OAuthGrantKey key, long turn, OperationContext call, CancellationToken ct) => ledger.StagedHandAsync(key, turn, call, ct);
+
     public Task<OAuthDecided> DecideAsync(OAuthGrantKey key, OAuthAsk ask, TimeSpan lease, TimeSpan skew, OperationContext call, CancellationToken ct) =>
         ledger.DecideAsync(key, ask, lease, skew, call, ct);
 
@@ -481,26 +494,26 @@ internal sealed class HeldLedger(IOAuthGrantLedger ledger) : IOAuthGrantLedger
     public Task<bool> BeginAttemptAsync(OAuthGrantKey key, OAuthAttempt attempt, OperationContext call, CancellationToken ct) =>
         ledger.BeginAttemptAsync(key, attempt, call, ct);
 
-    public async Task<OAuthAttemptFound?> ReadAttemptAsync(string provider, byte[] stateDigest, string subject, OperationContext call, CancellationToken ct)
+    public async Task<OAuthAttemptFound?> ReadAttemptAsync(string provider, byte[] stateDigest, OAuthAttemptCaller caller, OperationContext call, CancellationToken ct)
     {
         if (Interlocked.Exchange(ref _read, null) is { } gate)
         {
             await gate.PassAsync(ct);
         }
-        var found = await ledger.ReadAttemptAsync(provider, stateDigest, subject, call, ct);
+        var found = await ledger.ReadAttemptAsync(provider, stateDigest, caller, call, ct);
         Interlocked.Exchange(ref _afterRead, null)?.Invoke();
         return found;
     }
 
-    public async Task<OAuthAttemptFinished> FinishAttemptAsync(OAuthGrantKey key, OAuthAttemptFound attempt, string subject, byte[] codeDigest, OperationContext call,
-        CancellationToken ct)
+    public async Task<OAuthAttemptFinished> FinishAttemptAsync(OAuthGrantKey key, OAuthAttemptFound attempt, OAuthAttemptCaller caller, byte[] codeDigest, bool staged,
+        OperationContext call, CancellationToken ct)
     {
         Interlocked.Increment(ref _spends);
         if (Interlocked.Exchange(ref _finish, null) is { } gate)
         {
             await gate.PassAsync(ct);
         }
-        return await ledger.FinishAttemptAsync(key, attempt, subject, codeDigest, call, ct);
+        return await ledger.FinishAttemptAsync(key, attempt, caller, codeDigest, staged, call, ct);
     }
 }
 

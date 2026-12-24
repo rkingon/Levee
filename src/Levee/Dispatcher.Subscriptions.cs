@@ -433,7 +433,10 @@ public sealed partial class Dispatcher
                 bool more;
                 var reader = Running;
                 ReadsIn(reader, context.Scope);
-                var away = HeldAway(reader, descriptor, context.Scope, "read from");
+                var away = HeldAway(reader, descriptor, context.Scope, "read from")
+                    ?? (reader is { Scope.Consenting: true } consenting
+                        ? Error.Forbidden(LeveeErrors.HolderElsewhere, $"{descriptor.Name} was read from {consenting.Descriptor.Name}, which consents for {consenting.Scope.Holder} and reads nothing of anyone's on.")
+                        : null);
                 if (away is null && pulled && reader?.HeldTo is { } heldTo && pulledHeldTo != heldTo)
                 {
                     away = Error.Forbidden(LeveeErrors.ScopeViolation,

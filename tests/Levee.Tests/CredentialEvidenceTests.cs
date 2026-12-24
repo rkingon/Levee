@@ -1421,6 +1421,46 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
         // One whose sign-in is optional holds none where the credential names none.
         Assert.True(CredentialCeiling.Holds(new MaybeSignedInto("ada", null), Of(null)));
         Assert.False(CredentialCeiling.Holds(new MaybeSignedInto("ada", "fallback"), Of(null)));
+        // So does one whose sign-in defaults, as the generated mapping makes it of a token naming none.
+        Assert.True(CredentialCeiling.Holds(new DefaultedSignedInto("ada"), Of(null)));
+        Assert.False(CredentialCeiling.Holds(new DefaultedSignedInto("ada", "fallback"), Of(null)));
+        Assert.True(CredentialCeiling.Holds(new DefaultedSignedInto("ada", "s1"), Of("s1")));
+        Assert.False(CredentialCeiling.Holds(new DefaultedSignedInto("ada"), Of("s1")));
+        // A sign-in named blank is no absent one; a default naming one isn't none.
+        Assert.False(CredentialCeiling.Holds(new DefaultedSignedInto("ada"), Of(" ")));
+        Assert.False(CredentialCeiling.Holds(new MaybeSignedInto("ada", null), Of(" ")));
+        Assert.False(CredentialCeiling.Holds(new FallbackSignedInto("ada", ""), Of(null)));
+        // A validated credential naming its sign-in blank (staff's, kept as Levee's validation held it) names none it may be made of.
+        var staff = new ClaimsPrincipal(new ClaimsIdentity([new Claim(LeveeClaims.Subject, "ada")], "Test"));
+        Assert.False(CredentialCeiling.Holds(new SignedInto("ada", " "), new EvidenceCapture(new object(), "Test", EvidenceKind.Session, staff,
+            new Dictionary<string, string?>(), new AuthenticationProperties(), null,
+            new ValidatedCredential("Test", Levee.Caller.Staff, "ada", " ", null, System.Collections.Frozen.FrozenSet<string>.Empty, null), null)));
+    }
+
+    [Fact]
+    public void A_session_principals_sign_in_is_the_credentials_however_it_implements_it()
+    {
+        static EvidenceCapture Of(string? session)
+        {
+            var claims = new ClaimsPrincipal(new ClaimsIdentity([new Claim(LeveeClaims.Subject, "ada"), new Claim(LeveeClaims.Caller, LeveeClaims.Of(Levee.Caller.Person)),
+                .. session is null ? Array.Empty<Claim>() : [new Claim(LeveeClaims.SessionId, session)]], "Test"));
+            return new EvidenceCapture(new object(), "Test", EvidenceKind.Session, claims, new Dictionary<string, string?>(), new AuthenticationProperties(), null,
+                ValidatedCredential.Of("Test", claims), null);
+        }
+
+        Assert.True(CredentialCeiling.Holds(new NamesASignIn("ada", "s1"), Of("s1")));
+        // Its public member says one thing, the interface it answers Levee with another: the interface's is held.
+        Assert.False(CredentialCeiling.Holds(new NamesASignIn("ada", "s1") { Told = "s2" }, Of("s1")));
+        Assert.False(CredentialCeiling.Holds(new NamesASignIn("ada", "s1") { Told = "" }, Of("s1")));
+        Assert.True(CredentialCeiling.Holds(new NamesASignIn("ada", null) { Told = "" }, Of(null)));
+    }
+
+    /// <summary>A record naming its sign-in to Levee through the interface, explicitly, apart from its own member.</summary>
+    private sealed record NamesASignIn(string Subject, string? SessionId) : Principal(Subject), ISessionPrincipal
+    {
+        public string? Told { get; init; }
+
+        string ISessionPrincipal.SessionId => Told ?? SessionId ?? "";
     }
 
     /// <summary>A person's record taking the sign-in it was made of, as the generated mapping's shape takes it.</summary>
@@ -1433,6 +1473,12 @@ public sealed class CredentialEvidenceTests : IAsyncDisposable
 
     /// <summary>A person's record of the app's whose sign-in is optional.</summary>
     private sealed record MaybeSignedInto(string Subject, string? SessionId) : Principal(Subject);
+
+    /// <summary>A person's record of the app's whose sign-in defaults to none.</summary>
+    private sealed record DefaultedSignedInto(string Subject, string SessionId = "") : Principal(Subject);
+
+    /// <summary>A person's record of the app's whose sign-in defaults to one no credential named.</summary>
+    private sealed record FallbackSignedInto(string Subject, string SessionId = "fallback") : Principal(Subject);
 
     /// <summary>
     /// The Host's authentication service, registered before Levee's: asked for Development's scheme where the app's header says

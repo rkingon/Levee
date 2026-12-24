@@ -151,6 +151,13 @@ public sealed class ProviderActionAttribute(string name, Acts acts) : Attribute
     /// isn't billed.
     /// </summary>
     public string? SendIdHeader { get; set; }
+
+    /// <summary>
+    /// A read of who consented (the vendor's account, its user info) that a consent waiting for the app's decision is sent
+    /// with, once, before the app confirms it: <c>ProviderCredential.Pending(pending)</c> goes to actions so marked alone,
+    /// <see cref="Acts.Reads"/> ones, of the grant's own provider or one sharing it, each sent once.
+    /// </summary>
+    public bool ReadsWhoConsented { get; set; }
 }
 
 /// <summary>

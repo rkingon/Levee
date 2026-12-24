@@ -89,6 +89,7 @@ public sealed class CatalogDiffTests
         ["its access"] = o => o with { Access = "admin" },
         ["its scope"] = o => o with { Scope = OperationScope.Caller },
         ["now reaching every holder"] = o => o with { Holders = Holders.Any },
+        ["now consenting for a holder"] = o => o with { Holders = Holders.Consent },
         ["now at its caller's parent's level"] = o => o with { Scope = OperationScope.Parent },
         ["its streaming"] = o => o with { Streams = true },
         ["internal"] = o => o with { Internal = true },
@@ -143,6 +144,7 @@ public sealed class CatalogDiffTests
         { "its scope", true, true, "scoped by caller, was input" },
         { "now at its caller's parent's level", true, true, "scoped by parent, was input" },
         { "now reaching every holder", true, true, "now reaches every holder's rows in its scope (Holders = Holders.Any), and reached its caller's holder's" },
+        { "now consenting for a holder", true, true, "now consents for the holder its input names (Holders = Holders.Consent), refused to a caller that holds one, and reached its caller's holder's" },
         { "its streaming", true, true, "now a subscription, and was answered once" },
         { "internal", true, false, "now internal, so no client can call it" },
         { "now writing the world outside", true, false, "declares write|external (conflicts), was write (conflicts): a repeat is less safe" },
@@ -208,6 +210,11 @@ public sealed class CatalogDiffTests
 
         Assert.Empty(CatalogDiff.Of(published, "catalog.json", new([Op() with { Holders = Holders.Own }])));
         Assert.Contains("\"holders\": \"any\"", CatalogFile.Serialize(new([Op() with { Holders = Holders.Any }])), StringComparison.Ordinal);
+        var consenting = CatalogFile.Serialize(new([Op() with { Holders = Holders.Consent }]));
+        Assert.Contains("\"holders\": \"consent\"", consenting, StringComparison.Ordinal);
+        var dropped = Assert.Single(CatalogDiff.Of(consenting, "catalog.json", new([Op()])));
+        Assert.True(dropped.Breaking);
+        Assert.StartsWith("no longer consents for the holder its input names (Holders = Holders.Consent)", dropped.Message, StringComparison.Ordinal);
     }
 
     [Theory]

@@ -18,4 +18,16 @@ internal static class DriveConsentEndpoints
         return app;
     }
     // end-snippet
+
+    // begin-snippet: agent-consent-web
+    // An owner connects one of the tenant's agents: the same one call, its begin and its finish both consenting for the agent
+    // (LEVEE254), the form's page at the agent's connection and Acme's way back its own path.
+    public static IEndpointRouteBuilder MapAgentDriveConsent(this IEndpointRouteBuilder app)
+    {
+        app.MapLeveeConsent<DriveConsentForm>("/{tenant}/agents/{agent:guid}/drive/{connection:guid}",
+            (string tenant, Guid agent, Guid connection) => new ConnectAgentDrive(tenant, agent, connection),
+            "/connections/agent-drive/callback", callback => new ConsentAgentDrive(callback));
+        return app;
+    }
+    // end-snippet
 }

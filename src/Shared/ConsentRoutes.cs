@@ -162,7 +162,7 @@ internal static partial class ConsentRoutes
             CallbackElsewhere(Logger(http), $"{http.Request.PathBase}{http.Request.Path}", request.Callback.AbsolutePath, here, Trace(http));
             return Refused(http, StatusCodes.Status500InternalServerError, "The connection couldn't be begun.", ConsentRefusal.NotBegun, back);
         }
-        var state = new Correlation(request.State, request.Scope, request.Callback.AbsolutePath, back);
+        var state = new Correlation(request.State, request.Scope, request.Callback.AbsolutePath, back) { Holder = request.Holder };
         http.Response.Cookies.Append(Name(http, request.State), Protector(http).Protect(JsonSerializer.Serialize(state), request.Until), Options(http, request.Callback.AbsolutePath, request.Until));
         return Results.Redirect(request.Authorize.AbsoluteUri);
     }
@@ -226,7 +226,7 @@ internal static partial class ConsentRoutes
             Forget(http, correlation);
             return Results.Redirect(MountedAddress.Local(correlation.Return, http.Request));
         }
-        var finished = await finish(new OAuthConsentCallback(correlation.Scope, state, code));
+        var finished = await finish(new OAuthConsentCallback(correlation.Scope, state, code) { Holder = correlation.Holder });
         // Kept where the same link may finish yet (a key ring or a store that didn't answer): the store takes an attempt once,
         // so a retry of one already spent is answered unknown, and forgets it then.
         if (finished.IsSuccess || !Retryable(finished.Error))
@@ -250,8 +250,14 @@ internal static partial class ConsentRoutes
 
     private static string? One(StringValues values) => values.Count == 1 && !string.IsNullOrEmpty(values[0]) ? values[0] : null;
 
-    /// <summary>What the cookie binds: the attempt's state, the scope its finish is sent in, the callback's path and where the browser goes after.</summary>
-    private sealed record Correlation(string State, string Scope, string Callback, string Return);
+    /// <summary>
+    /// What the cookie binds: the attempt's state, the scope its finish is sent in, the callback's path and where the browser goes
+    /// after; and the holder a person's consent was begun for, none in a cookie set before it.
+    /// </summary>
+    private sealed record Correlation(string State, string Scope, string Callback, string Return)
+    {
+        public string? Holder { get; init; }
+    }
 
     private static Correlation? Opened(HttpContext http, string state)
     {

@@ -1872,6 +1872,36 @@ The Host is handed … in …, outside Development: a provider would be answered
 ….… names a send id header, …, and isn't billed: a send id is what a billed send is recorded under. Fix: declare it [ProviderAction(..., Billed = true, SendIdHeader = "…")] if the vendor bills each send, or take SendIdHeader off.
 ```
 
+### Share beside
+
+```text wrap
+… sends under another provider's users' grants (AddLeveeGrantOf) and is registered with … too, so a send couldn't be told which credential it carries. Fix: one per provider; send the owner's grant with ProviderCredential.Granted(<yourConnection>.Grant), and give the vendor's calls made as the app a provider of their own.
+```
+
+### Share chained
+
+```text wrap
+… sends under …'s users' grants, and … sends under another provider's itself: a grant has one owner, whose name keys it. Fix: name the owner, the provider registered with AddLeveeAuthorizationCode, in every sharer's AddLeveeGrantOf.
+```
+
+### Share own self
+
+```text wrap
+… is registered to send under its own users' grants by AddLeveeGrantOf, which names another provider's. Fix: register … with .AddLeveeAuthorizationCode<YourSettings>(s => new AuthorizationCodeClient(...)), and AddLeveeGrantOf on each other host of the vendor.
+```
+
+### Share owner ungranted
+
+```text wrap
+… sends under …'s users' grants (AddLeveeGrantOf<…>), and … isn't registered with them. Fix: register …'s grants, .AddLeveeAuthorizationCode<YourSettings>(s => new AuthorizationCodeClient(...)) on what AddLeveeProvider<…> returns.
+```
+
+### Share owner unregistered
+
+```text wrap
+… sends under …'s users' grants (AddLeveeGrantOf<…>), and … isn't a provider registered here. Fix: register it where its adapter is set up, services.AddLeveeProvider<…, YourSettings>(settings => settings.<YourUrl>).AddLeveeAuthorizationCode<YourSettings>(s => new AuthorizationCodeClient(...)).
+```
+
 ### Stand in missing
 
 ```text wrap

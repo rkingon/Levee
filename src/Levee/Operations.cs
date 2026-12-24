@@ -50,7 +50,8 @@ public interface IParentScopedOperation
 /// The platform's own operation acting for one holder inside its partition's scope (<see cref="WorkScope.Holder"/>), which its
 /// input names: sent by the platform alone (a <see cref="SystemPrincipal"/>, or a job it enqueued), any other caller refused
 /// <see cref="LeveeErrors.HolderElsewhere"/>, so it's declared <c>Internal = true</c> (LEVEE215). A client's call takes its
-/// holder from its caller (<see cref="IHeldPrincipal"/>), never its input.
+/// holder from its caller (<see cref="IHeldPrincipal"/>), never its input; a person's consent for a holder
+/// (<see cref="Holders.Consent"/>) names the holder it acts for, which it doesn't hold.
 /// </summary>
 public interface IHeldOperation
 {
@@ -59,8 +60,8 @@ public interface IHeldOperation
 }
 
 /// <summary>
-/// Whose held rows an operation reaches (<see cref="OperationAttribute.Holders"/>): its own holder's, or every holder's in its
-/// scope. Shown in the catalog, and a change to it is breaking.
+/// Whose held rows an operation reaches (<see cref="OperationAttribute.Holders"/>): its own holder's, every holder's in its
+/// scope, or, consenting, the one its input names. Shown in the catalog, and a change to it is breaking.
 /// </summary>
 public enum Holders
 {
@@ -72,6 +73,14 @@ public enum Holders
     /// sent by a caller that holds none.
     /// </summary>
     Any,
+
+    /// <summary>
+    /// A person's consent for the holder its input names (<see cref="IHeldOperation.HolderKey"/>), who has no browser to consent
+    /// with (an agent): its caller, signed in (<see cref="ISessionPrincipal"/>) and holding none, begins and finishes the consent
+    /// for that holder's grant alone, its tokens the holder's and opened only by the holder's calls, never anything else of the
+    /// holder's. Its begin and finish share one access word, and its finish is the app's to confirm.
+    /// </summary>
+    Consent,
 }
 
 /// <summary>
@@ -235,7 +244,8 @@ public sealed class OperationAttribute(string name, string access) : Attribute
     /// <summary>
     /// <see cref="Holders.Any"/>: its unit of work reaches every holder's rows in its scope (<c>EnableScopeHolderIsolation</c>),
     /// declared, never the default, and refused to a caller that holds one. <see cref="Holders.Own"/>: its holder's and the
-    /// unheld rows alone.
+    /// unheld rows alone. <see cref="Holders.Consent"/>: a signed-in caller holding none consents for the holder its
+    /// <see cref="IHeldOperation"/> input names, and does nothing else of the holder's.
     /// </summary>
     public Holders Holders { get; set; }
 

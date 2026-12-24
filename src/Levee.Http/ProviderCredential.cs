@@ -84,10 +84,19 @@ public sealed class ProviderCredential
         Parts = [];
     }
 
-    private ProviderCredential(OAuthGrant grant)
+    private ProviderCredential(OAuthGrant grant, ConsentGeneration? fence = null)
     {
         Grant = grant;
+        Fence = fence;
         Connection = grant.Slot?.Connection ?? "an OAuth grant from no row";
+        Place = CredentialPlace.Grant;
+        Parts = [];
+    }
+
+    private ProviderCredential(PendingConsent pending)
+    {
+        Waiting = pending;
+        Connection = pending.Key.Row.Connection;
         Place = CredentialPlace.Grant;
         Parts = [];
     }
@@ -107,6 +116,12 @@ public sealed class ProviderCredential
 
     /// <summary>The connection's OAuth grant, its token Levee's to have and send; null for every other credential.</summary>
     internal OAuthGrant? Grant { get; }
+
+    /// <summary>The one consent of <see cref="Grant"/> it's sent under, where the send names it; null for whichever stands.</summary>
+    internal ConsentGeneration? Fence { get; }
+
+    /// <summary>A consent waiting for the app's decision, its token sent once to the action that reads who consented; null otherwise.</summary>
+    internal PendingConsent? Waiting { get; }
 
     /// <summary>The app's id for the connection the credential is kept under, which a billed send's record names.</summary>
     internal string Connection { get; }
@@ -251,6 +266,29 @@ public sealed class ProviderCredential
     {
         ArgumentNullException.ThrowIfNull(grant);
         return new(grant);
+    }
+
+    /// <summary>
+    /// As <see cref="Granted(OAuthGrant)"/>, sent only under the consent <paramref name="generation"/> names (one the app kept
+    /// something under, as it confirmed it): a newer consent, a disconnect, or another grant on the row answers
+    /// <c>provider.consent_superseded</c>, nothing sent.
+    /// </summary>
+    public static ProviderCredential Granted(OAuthGrant grant, ConsentGeneration generation)
+    {
+        ArgumentNullException.ThrowIfNull(grant);
+        return new(grant, generation);
+    }
+
+    /// <summary>
+    /// The token of a consent waiting for the app's decision (<c>AuthorizationCode&lt;TClient&gt;.FinishPendingAsync</c>), sent
+    /// from the operation that finished it to the actions that read who consented
+    /// (<see cref="ProviderActionAttribute.ReadsWhoConsented"/>) of its grant's provider or those sharing it, each once: never
+    /// sent again past the wire, nor after a 401, and nothing after the app decides on it.
+    /// </summary>
+    public static ProviderCredential Pending(PendingConsent pending)
+    {
+        ArgumentNullException.ThrowIfNull(pending);
+        return new(pending);
     }
 
     /// <summary>
