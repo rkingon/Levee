@@ -6,6 +6,9 @@ from: a consumer
 
 # A vendor polled on a schedule, once per connection across nodes
 
+Partly superseded by [A poll's cursor bound to its consent, kept when its root leaves the filter](a-poll-cursor-bound-to-its-consent.md):
+since 0.22.0 a connection left out by `where` keeps its cursor, and one gone, moved, or under another consent drops it.
+
 A source's connections are polled into the inbox its webhook feeds (`o.PolledBy<TPoll>(every)` beside `ConnectFrom`, or
 `o.PollFrom<TRoot>(where)` for a vendor with no webhook), each event kept under the key its webhook's delivery would be,
 so what both bring is one delivery. One fan-out per source, as the platform, enqueues a poll per connection; each takes a

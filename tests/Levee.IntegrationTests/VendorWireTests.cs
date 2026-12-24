@@ -63,6 +63,11 @@ internal sealed class PartsApi(ProviderClient<PartsApi> parts)
     public Task<Result<byte[]>> DrawingAsync(CancellationToken ct) =>
         parts.SendAsync(ProviderRequest.Get("parts/p-1/drawing").WithHeader("Accept", "image/png"), reply => reply.Bytes("image/png"), ct);
 
+    [ProviderAction("parts.drawing_filed", Acts.ByKey)]
+    public Task<Result<PartRecord>> FileDrawingAsync(byte[] png, string key, CancellationToken ct) =>
+        parts.SendAsync<PartRecord>(ProviderRequest.Post("parts/p-1/drawings",
+            ProviderContent.Related(ProviderPart.Json(new PartReservation("p-1", 1)), ProviderPart.Bytes("image/png", png))).WithIdempotencyKey(key), ct);
+
     [ProviderAction("parts.feed", Acts.Reads)]
     public Task<Result<ProviderStream<PartRecord>>> FeedAsync(CancellationToken ct) => parts.StreamAsync<PartRecord>(ProviderRequest.Get("parts/feed"), ct);
 
@@ -467,6 +472,26 @@ public sealed class VendorWireTests
         Assert.Equal(png, first.Value);
         Assert.Equal(png, second.Value);
         Assert.Equal("image/png", wire.Sent[0].Header("Accept"));
+    }
+
+    [Fact]
+    public async Task A_documents_parts_are_asserted_as_they_arrived()
+    {
+        var (services, wire) = Compose();
+        await using var _ = services;
+        byte[] png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0xFF];
+        wire.AnswersJson(HttpStatusCode.OK, """{"part_number":"p-1","unit_price":1}""");
+
+        using (AdapterOperation.Enter())
+        {
+            Assert.True((await services.GetRequiredService<PartsApi>().FileDrawingAsync(png, "drawing-1", Ct)).IsSuccess);
+        }
+
+        var parts = wire.Sent[0].Parts;
+        Assert.Equal(["application/json; charset=UTF-8", "image/png"], parts.Select(p => p.ContentType));
+        Assert.Equal(new PartReservation("p-1", 1), parts[0].Read<PartReservation>());
+        Assert.Equal(png, parts[1].Bytes.ToArray());
+        Assert.StartsWith("multipart/related; boundary=", wire.Sent[0].Header("Content-Type"), StringComparison.Ordinal);
     }
 
     [Fact]

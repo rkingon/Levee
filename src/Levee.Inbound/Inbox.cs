@@ -69,14 +69,15 @@ internal sealed class PostgresInbox(DbContext db) : IInbox
         PerformAsync("levee_inbound_sweep({0}, {1}, {2})", [source, retain, replay], ct);
 
     public async Task<IReadOnlyList<(string Namespace, string Child)>> PollDueAsync(string jobs, string source, string queue, IReadOnlyList<PollTarget> targets,
-        IReadOnlyList<PollCursor> dead, TimeSpan stale, CancellationToken ct)
+        IReadOnlyList<PollCursor> dead, IReadOnlyList<(PollCursor Cursor, RootGrant? Grant)> standing, TimeSpan stale, CancellationToken ct)
     {
         var rows = await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
             $"select d::text as \"Value\" from {Schema}.levee_inbound_poll_due({{0}}::regclass, {{1}}, {{2}}, {{3}}::text[], {{4}}::text[], {{5}}::text[], {{6}}::text[], "
-            + "{7}::text[], {8}::text[], {9}::text[], {10}) d",
+            + "{7}::text[], {8}::text[], {9}::text[], {10}::text[], {11}::text[], {12}::text[], {13}::text[], {14}) d",
             jobs, source, queue, targets.Select(t => t.Namespace).ToArray(), targets.Select(t => t.Child).ToArray(), targets.Select(t => t.Connection).ToArray(),
             targets.Select(t => t.Root ?? "").ToArray(), dead.Select(d => d.Namespace).ToArray(), dead.Select(d => d.Child).ToArray(), dead.Select(d => d.Version).ToArray(),
-            stale)).ToListAsync(ct);
+            standing.Select(s => s.Cursor.Namespace).ToArray(), standing.Select(s => s.Cursor.Child).ToArray(), standing.Select(s => s.Cursor.Version).ToArray(),
+            standing.Select(s => s.Grant?.Ledger).ToArray(), stale)).ToListAsync(ct);
         return [.. rows.Select(json =>
         {
             using var document = JsonDocument.Parse(json);
@@ -92,44 +93,51 @@ internal sealed class PostgresInbox(DbContext db) : IInbox
         {
             using var document = JsonDocument.Parse(json);
             var row = document.RootElement;
-            return new PollCursor(row.GetProperty("namespace").GetString()!, row.GetProperty(InboundSchema.InboundCursorChildColumn).GetString()!, row.GetProperty("version").GetString()!);
+            return new PollCursor(row.GetProperty("namespace").GetString()!, row.GetProperty(InboundSchema.InboundCursorChildColumn).GetString()!, row.GetProperty("version").GetString()!,
+                row.GetProperty("connection").GetString()!);
         })];
     }
 
-    public async Task<PollClaim?> PollClaimAsync(string source, string @namespace, string child, string connection, TimeSpan lease, CancellationToken ct)
+    public async Task<PollClaim?> PollClaimAsync(string source, string @namespace, string child, string connection, TimeSpan lease, RootGrant? grant, CancellationToken ct)
     {
         var claimed = await db.Database.SqlQuery<string?>(FormattableStringFactory.Create(
-            $"select {Schema}.levee_inbound_poll_claim({{0}}, {{1}}, {{2}}, {{3}}, {{4}})::text as \"Value\"", source, @namespace, child, connection, lease)).SingleAsync(ct);
+            $"select {Schema}.levee_inbound_poll_claim({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}})::text as \"Value\"", source, @namespace, child, connection, lease,
+            Text(grant?.Ledger))).SingleAsync(ct);
         if (claimed is null)
         {
             return null;
         }
         using var document = JsonDocument.Parse(claimed);
         var row = document.RootElement;
-        return new PollClaim(row.GetProperty("claim").GetGuid(), row.GetProperty("cursor").ValueKind == JsonValueKind.String ? row.GetProperty("cursor").GetString() : null);
+        return new PollClaim(row.GetProperty("claim").GetGuid(), row.GetProperty("cursor").ValueKind == JsonValueKind.String ? row.GetProperty("cursor").GetString() : null)
+        {
+            Consents = row.GetProperty("bound").TryGetProperty("consents", out var consents)
+                ? consents.EnumerateObject().ToDictionary(c => c.Name, c => c.Value.GetInt64(), StringComparer.Ordinal)
+                : null,
+        };
     }
 
     public async Task<(bool Held, int Accepted, int Duplicates, IReadOnlyList<string> Reopened)> PollAcceptAsync(string jobs, string source, InboundBinding binding,
         string child, PollClaim claim, string? next, TimeSpan? wait, IReadOnlyList<(Guid Id, string KeyKind, string Key, string Payload)> events, string connection,
-        string subject, string queue, int maxAttempts, CancellationToken ct)
+        string subject, string queue, int maxAttempts, RootGrant? grant, CancellationToken ct)
     {
         var page = JsonSerializer.Serialize(events.Select(e => new { id = e.Id, kind = e.KeyKind, key = e.Key, payload = e.Payload }));
         var accepted = await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
             $"select {Schema}.levee_inbound_poll_accept({{0}}::regclass, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}::interval, {{8}}::jsonb, {{9}}, {{10}}, {{11}}, {{12}}, {{13}}, "
-            + "{14}, {15}, {16})::text as \"Value\"",
+            + "{14}, {15}, {16}, {17})::text as \"Value\"",
             jobs, source, binding.Namespace, child, claim.Token, Text(claim.Cursor), Text(next),
             wait is { } after ? after : new NpgsqlParameter { Value = DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Interval }, page, connection, subject,
-            Text(binding.Scope), Text(binding.Parent), Text(binding.Partition), queue, maxAttempts, Text(binding.Holder))).SingleAsync(ct);
+            Text(binding.Scope), Text(binding.Parent), Text(binding.Partition), queue, maxAttempts, Text(binding.Holder), Text(grant?.Ledger))).SingleAsync(ct);
         using var document = JsonDocument.Parse(accepted);
         var row = document.RootElement;
         return (row.GetProperty("held").GetBoolean(), row.GetProperty("accepted").GetInt32(), row.GetProperty("duplicates").GetInt32(),
             [.. row.GetProperty("reopened").EnumerateArray().Select(k => k.GetString()!)]);
     }
 
-    public Task<bool> PollRefusedAsync(string source, string @namespace, string child, PollClaim claim, TimeSpan every, CancellationToken ct) =>
+    public Task<bool> PollRefusedAsync(string source, string @namespace, string child, PollClaim claim, TimeSpan every, RootGrant? grant, CancellationToken ct) =>
         db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
-            $"select {Schema}.levee_inbound_poll_refused({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}) as \"Value\"", source, @namespace, child, claim.Token, Text(claim.Cursor), every))
-            .SingleAsync(ct);
+            $"select {Schema}.levee_inbound_poll_refused({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}) as \"Value\"", source, @namespace, child, claim.Token, Text(claim.Cursor), every,
+            Text(grant?.Ledger))).SingleAsync(ct);
 
     public Task PollReleaseAsync(string source, string @namespace, string child, PollClaim claim, CancellationToken ct) =>
         PerformAsync("levee_inbound_poll_release({0}, {1}, {2}, {3})", [source, @namespace, child, claim.Token], ct);

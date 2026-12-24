@@ -12,13 +12,19 @@ internal sealed record PollTarget(Guid Key, string Namespace, string? Root, stri
     public string Connection => Key.ToString("D");
 }
 
-/// <summary>A fan-out's listing: each target its roots and their children name, and the cursors as the same snapshot had them.</summary>
-internal sealed record PollListing(IReadOnlyList<PollTarget> Targets, IReadOnlyList<PollCursor> Cursors);
+/// <summary>
+/// A fan-out's listing, all of it one snapshot: each target its roots and their children name, the namespaces of the roots
+/// <c>where</c> took, the cursors, and of those each whose row stands (whatever <c>where</c> makes of it), its root's grant.
+/// </summary>
+internal sealed record PollListing(IReadOnlyList<PollTarget> Targets, IReadOnlySet<string> Listed, IReadOnlyList<PollCursor> Cursors,
+    IReadOnlyDictionary<string, RootGrant?> Standing);
 
 /// <summary>
-/// A source's connections polled: the fan-out, as the platform, finds each root <c>where</c> takes and sweeps the cursors no root
-/// names; each poll takes its connection's lease in a short transaction, reads the vendor in none, then keeps the page and
-/// advances the cursor in one transaction that holds the root for share, so a page is kept only as the connection it was read for.
+/// A source's connections polled: the fan-out, as the platform, finds each root <c>where</c> takes and sweeps the cursors whose
+/// row is gone or rebound, or whose consent is superseded, never one whose root <c>where</c> leaves out; each poll takes its
+/// connection's lease bound to its root's grant and consent with the root held, reads the vendor in no transaction under that
+/// consent alone, then keeps the page and advances the cursor in one transaction that holds the root for share, so a page is kept
+/// only as the connection and consent it was read for.
 /// </summary>
 internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatcher dispatcher, IServiceProvider root, TimeProvider time, ILogger<InboundPoller> log)
 {
@@ -31,7 +37,7 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
     public async Task<IReadOnlyList<PollTarget>> DueAsync(InboundSource source, CancellationToken ct) => await DueAsync(source, await ListAsync(source, ct), ct);
 
     /// <summary>
-    /// The source's roots, their children and its cursors, in one snapshot: a cursor this sees nothing name is swept only as it
+    /// The source's roots, their children, its cursors and the rows they stand for, in one snapshot: a cursor is swept only as it
     /// was then. A child past its cadence's last age isn't listed.
     /// </summary>
     internal async Task<PollListing> ListAsync(InboundSource source, CancellationToken ct)
@@ -40,10 +46,12 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
         return await Listing(dispatcher, source, Inbox, "a vendor's connections", async (unit, token) =>
         {
             var targets = new List<PollTarget>();
+            var took = new HashSet<string>(StringComparer.Ordinal);
             foreach (var polled in source.Options.Roots)
             {
                 var roots = Roots(unit, source, polled);
                 var listed = await roots.ListAsync(source.Name, polled, token);
+                took.UnionWith(listed.Select(c => c.Binding.Namespace));
                 if (polled.Children is null)
                 {
                     targets.AddRange(listed.Select(c => new PollTarget(c.Key, c.Binding.Namespace, polled.Name)));
@@ -56,17 +64,35 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
             }
             var inbox = unit.GetRequiredService<IInbox>();
             await inbox.OwnAsync(token);
-            return new PollListing(targets, await inbox.PollCursorsAsync(source.Name, token));
+            var cursors = await inbox.PollCursorsAsync(source.Name, token);
+            var keys = cursors.Select(c => Guid.TryParseExact(c.Connection, "D", out var key) ? key : (Guid?)null).OfType<Guid>().ToHashSet();
+            var standing = new Dictionary<string, RootGrant?>(StringComparer.Ordinal);
+            foreach (var polled in source.Options.Roots)
+            {
+                foreach (var (_, binding, grant) in await Roots(unit, source, polled).StandingAsync(source.Name, polled, keys, token))
+                {
+                    standing[binding.Namespace] = grant;
+                }
+            }
+            return new PollListing(targets, took, cursors, standing);
         }, ct);
     }
 
-    /// <summary>The targets <paramref name="listing"/> names due a poll, each given a poll job; the cursors it names nothing for swept.</summary>
+    /// <summary>
+    /// The targets <paramref name="listing"/> names due a poll, each given a poll job. A cursor whose row is gone or rebound to
+    /// another owner or holder is swept, and a child's no longer listed under a root <c>where</c> took (children come and go, and
+    /// age out); every other standing cursor is handed with its root's grant, swept only where the consent it was read under no
+    /// longer stands. One whose root <c>where</c> leaves out is kept, as it was, for when the root returns.
+    /// </summary>
     internal async Task<IReadOnlyList<PollTarget>> DueAsync(InboundSource source, PollListing listing, CancellationToken ct)
     {
         var jobs = root.GetService<IInboundQueue>()?.Table ?? throw new InvalidOperationException(InboxChecks.Unsealed.Format(source.Name));
         var targets = listing.Targets.ToDictionary(t => (t.Namespace, t.Child));
-        var dead = listing.Cursors.Where(c => !targets.ContainsKey((c.Namespace, c.Child))).ToList();
-        var due = await OwnAsync((inbox, token) => inbox.PollDueAsync(jobs, source.Name, source.Options.Queue, listing.Targets, dead, source.Options.PollLease, token), ct);
+        bool Dead(PollCursor c) => !listing.Standing.ContainsKey(c.Namespace)
+            || (c.Child.Length > 0 && listing.Listed.Contains(c.Namespace) && !targets.ContainsKey((c.Namespace, c.Child)));
+        var dead = listing.Cursors.Where(Dead).ToList();
+        var standing = listing.Cursors.Where(c => !Dead(c)).Select(c => (c, listing.Standing[c.Namespace])).ToList();
+        var due = await OwnAsync((inbox, token) => inbox.PollDueAsync(jobs, source.Name, source.Options.Queue, listing.Targets, dead, standing, source.Options.PollLease, token), ct);
         return [.. due.Select(n => targets[n])];
     }
 
@@ -115,7 +141,23 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
         }
         var target = child ?? "";
         var lease = source.Options.PollLease;
-        if (await OwnAsync((inbox, token) => inbox.PollClaimAsync(source.Name, polled.Binding.Namespace, target, named, lease, token), ct) is not { } claim)
+        // Taken with the root held as the poll found it, its grant too: a claimant that found an older grant never reads, or
+        // forgets, the cursor of the one on the row now.
+        var (rooted, claim) = await dispatcher.InUnitAsync(Reaching(polled.Binding), Inbox, "a vendor's poll", async (unit, token) =>
+        {
+            if (!await HeldAsync(unit, source, polled, token))
+            {
+                return (false, (PollClaim?)null);
+            }
+            var inbox = unit.GetRequiredService<IInbox>();
+            await inbox.OwnAsync(token);
+            return (true, await inbox.PollClaimAsync(source.Name, polled.Binding.Namespace, target, named, lease, polled.Grant, token));
+        }, ct);
+        if (!rooted)
+        {
+            return PollEnd.Gone;
+        }
+        if (claim is null)
         {
             return PollEnd.Held;
         }
@@ -129,6 +171,7 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
         {
             // Held across the poll's awaits, as a delivery's hook is: a Composition service it calls that sends as its own is refused.
             using (AmbientOperation.Deliver(caller, $"{source.Options.Poll!.Type.Name}.PollAsync"))
+            using (polled.Grant is { } grant ? PolledConsent.Enter(new PolledConsent(grant.Row, grant.Grant, claim.Consents ?? new Dictionary<string, long>())) : null)
             {
                 page = await source.PollAsync(services.ServiceProvider,
                     new InboundPoll(dispatcher, caller, connection, claim.Cursor, polled.Binding.Partition, polledRoot.Name, child), leased.Token);
@@ -179,7 +222,7 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
                 var inbox = unit.GetRequiredService<IInbox>();
                 await inbox.OwnAsync(token);
                 return await inbox.PollAcceptAsync(jobs, source.Name, polled.Binding, target, claim, read.Value.Cursor, wait, events, named, polled.Caller.Subject,
-                    source.Options.Queue, source.Options.MaxAttempts, token);
+                    source.Options.Queue, source.Options.MaxAttempts, polled.Grant, token);
             }, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -259,12 +302,12 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
             }
             var inbox = unit.GetRequiredService<IInbox>();
             await inbox.OwnAsync(token);
-            return await inbox.PollRefusedAsync(source.Name, polled.Binding.Namespace, child ?? "", claim, wait ?? source.Options.Poll!.Every, token);
+            return await inbox.PollRefusedAsync(source.Name, polled.Binding.Namespace, child ?? "", claim, wait ?? source.Options.Poll!.Every, polled.Grant, token);
         }, ct);
 
     /// <summary>
     /// The root, held for share until the transaction ends, is still the connection the poll read as: the same row and owner
-    /// (its namespace), the same caller, and <c>where</c> still takes it; and its <paramref name="child"/>, held too, still its
+    /// (its namespace), the same caller and grant, and <c>where</c> still takes it; and its <paramref name="child"/>, held too, still its
     /// own, taken by its <c>where</c>, its owner fitting and within its cadence's ages, when the next poll of it is due by its age
     /// then (null: at the next fan-out). A change racing this waits for it, or is what it reads.
     /// </summary>
@@ -313,7 +356,7 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
     /// <summary>The root alone held, as <see cref="HeldAsync(IServiceProvider, InboundSource, Connected, string, CancellationToken)"/> holds it: a held socket's.</summary>
     internal static async Task<bool> HeldAsync(IServiceProvider unit, InboundSource source, Connected polled, CancellationToken ct) =>
         await Roots(unit, source, polled.Root!).ReadAsync(source.Name, polled.Root!, polled.Key, accepting: false, keyed: false, locking: true, ct) is { } now
-        && now.Binding == polled.Binding && now.Caller.Subject == polled.Caller.Subject;
+        && now.Binding == polled.Binding && now.Caller.Subject == polled.Caller.Subject && now.Grant == polled.Grant;
 
     internal static IInboundRoots Roots(IServiceProvider unit, InboundSource source, InboundRoot root) =>
         unit.GetService<IInboundRoots>() ?? throw new InvalidOperationException(InboxChecks.RootUnstored.Format(source.Name, root.Type.Name));

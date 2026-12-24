@@ -2315,6 +2315,12 @@ A billed send's record would be written somewhere else than the operation's own 
 … … sends its key in …, and was sent with that header set by WithHeader: a key has one value, the one it's held to. Fix: send the key WithIdempotencyKey(...) alone.
 ```
 
+### Key member in document
+
+```text wrap
+… … sends its key in its body's member …, and its body is a document's bytes or parts (ProviderContent), which has no member to carry it: every send would be a new act at the vendor. Fix: send the key where the vendor reads it for an upload, [ProviderAction("…", Acts.ByKey, KeyHeader = "<Your-Key-Header>")] or KeyQuery = "<your_key_parameter>".
+```
+
 ### Key member unheld
 
 ```text wrap

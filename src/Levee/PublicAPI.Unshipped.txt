@@ -1,1 +1,2 @@
 #nullable enable
+const Levee.LeveeErrors.ProviderRequestTooLarge = "provider.request_too_large" -> string!

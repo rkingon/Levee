@@ -397,6 +397,11 @@ public sealed class ProviderTests
         [ProviderAction("coded", Acts.Reads)]
         public Task<Result<Coded>> CodedAsync(CancellationToken ct) => other.SendAsync<Coded>(ProviderRequest.Get("q"), ct);
         """, "ProviderClient.SendAsync takes Coded as a vendor's body, and Coded isn't a record class of the vendor's written as an object")]
+    [InlineData("""
+        [ProviderAction("upload", Acts.Idempotently)]
+        public Task<Result<Unit>> UploadAsync(byte[] bytes, CancellationToken ct) =>
+            other.SendAsync<Unit>(ProviderRequest.Put("files/1", ProviderContent.Related(ProviderPart.Json(new Bag()), ProviderPart.Bytes("image/png", bytes))), ct);
+        """, "ProviderPart.Json takes Bag as a vendor's body, and Bag isn't a record class of the vendor's")]
     public async Task A_vendors_body_is_a_record_class_of_its_own(string action, string named)
     {
         foreach (var role in new[] { "Adapter", "Infrastructure", "Composition" })
@@ -430,6 +435,28 @@ public sealed class ProviderTests
 
             Assert.Contains(Raw(output), m => m.StartsWith(named, StringComparison.Ordinal));
         }
+    }
+
+    [Fact]
+    public async Task A_documents_bytes_beside_a_vendors_record_are_its_body()
+    {
+        var output = await Compile("Adapter", """
+            public sealed record FileMeta(string Name);
+
+            [Provider("other", Dev = DevUses.Sandbox)]
+            public sealed class Other(ProviderClient<Other> other)
+            {
+                [ProviderAction("upload", Acts.Idempotently)]
+                public Task<Result<Unit>> UploadAsync(byte[] bytes, CancellationToken ct) =>
+                    other.SendAsync<Unit>(ProviderRequest.Put("files/1", ProviderContent.Related(ProviderPart.Json(new FileMeta("a.png")), ProviderPart.Bytes("image/png", bytes))), ct);
+
+                [ProviderAction("scan", Acts.Idempotently)]
+                public Task<Result<Unit>> ScanAsync(byte[] bytes, CancellationToken ct) =>
+                    other.SendAsync<Unit>(ProviderRequest.Put("scans/1", ProviderContent.Bytes("application/pdf", bytes)), ct);
+            }
+            """);
+
+        Assert.DoesNotContain(Raw(output), m => m.Contains("as a vendor's body", StringComparison.Ordinal));
     }
 
     /// <summary>What a record gathers beyond its members goes nowhere but the adapter's mapping: no log holds a body.</summary>

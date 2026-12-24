@@ -17,6 +17,7 @@ Levee.Testing.JobHold.Dispose() -> void
 Levee.Testing.JobHold.ReachedAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
 Levee.Testing.JobHold.Release() -> void
 Levee.Testing.LeveeRefusals
+Levee.Testing.VendorSend.Parts.get -> System.Collections.Generic.IReadOnlyList<Levee.Http.SentPart!>!
 static Levee.Testing.GrantStoreFaultsServiceCollectionExtensions.AddLeveeGrantStoreFaults(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.GrantStoreFaults!
 static Levee.Testing.JobBarrierServiceCollectionExtensions.AddLeveeJobBarrier(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.JobBarrier!
 static Levee.Testing.LeveeRefusals.Failed(Levee.Error! error) -> Levee.OperationFailedException!

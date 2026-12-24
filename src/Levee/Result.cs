@@ -389,6 +389,13 @@ public static class LeveeErrors
     public const string ProviderDestinationRefused = "provider.destination_refused";
 
     /// <summary>
+    /// A document's body (<c>ProviderContent</c>) larger than its provider holds for a call (<c>ProviderOptions.MaxRequestBytes</c>):
+    /// nothing was recorded or sent, and repeating it can't help.
+    /// </summary>
+    [LeveeCode(ErrorKind.Validation)]
+    public const string ProviderRequestTooLarge = "provider.request_too_large";
+
+    /// <summary>
     /// An endpoint subscribed to an event name the catalog doesn't publish to a tenant: no write operation's event, nor an
     /// event the app declares (<c>[ProductEvent]</c>). Nothing was subscribed.
     /// </summary>
@@ -619,7 +626,7 @@ public static class LeveeErrors
         Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, HolderElsewhere, RoleRefused, LastOwner, Taken, ParentHeld, Uninvited, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, AccessReserved, ReceiptUnavailable, StaffConnectionQueued, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed, ViewChanged,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
-        ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderConsentRequired, ProviderConsentSuperseded, ProviderConsentUnknown, ProviderEndpointRefused, ProviderDestinationRefused, WebhookEventUnknown, JobDeadlinePassed, EffectInFlight, EffectMayHaveActed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundHandedElsewhere, InboundAttemptsSpent,
+        ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderConsentRequired, ProviderConsentSuperseded, ProviderConsentUnknown, ProviderEndpointRefused, ProviderDestinationRefused, ProviderRequestTooLarge, WebhookEventUnknown, JobDeadlinePassed, EffectInFlight, EffectMayHaveActed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundHandedElsewhere, InboundAttemptsSpent,
         QuotaExceeded, FlagOff, StaffOnly, ApprovalRequired,
     };
 }

@@ -53,6 +53,8 @@ public abstract class HookLine : IAggregateRoot
 
     public void Disable() => Enabled = false;
 
+    public void Enable() => Enabled = true;
+
     public void Disconnect() => (KeyA, KeyB) = (null, null);
 }
 
@@ -638,6 +640,9 @@ internal sealed class ChangeHookLineHandler(IHookLines lines) : IOperationHandle
                 break;
             case "disable":
                 found!.Disable();
+                break;
+            case "enable":
+                found!.Enable();
                 break;
             default:
                 found!.Disconnect();
