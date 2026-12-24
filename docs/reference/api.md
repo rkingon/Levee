@@ -304,7 +304,7 @@ there to write it with.
 - `Unavailable = 5 -> Levee.ErrorKind`
 - `Validation = 0 -> Levee.ErrorKind`
 
-**`Levee.EventBatch`**: One delivery to a drain. `EventBatch.Id` is stable across retries (the drain, the source, and the batch's first event), so a drain that writes an object per batch keys it by `EventBatch.Id` and a retry after a crash overwrites it rather than adding another. A retried batch may hold more than the one that failed (what committed past it since), never less at its start, so the overwrite is a superset. A replay of rejected events is keyed by every event it holds (`{drain}.{source}.replay.{first}.{hash}`): its retry holds exactly the same, and no other batch shares its key.
+**`Levee.EventBatch`**: One delivery to a drain. `EventBatch.Id` is stable across retries (the drain, the source, and the batch's first event), so a drain that writes an object per batch keys it by `EventBatch.Id` and a retry after a crash overwrites it rather than adding another. A retried batch may hold more than the one that failed (what committed past it since), never less at its start, so the overwrite is a superset. A replay of rejected events is keyed by every event it holds (`{drain}.{source}.replay.{first}.{hash}`): its retry holds exactly the same, and no other batch shares its key. A batch sent an event at a time to find the one its drain fails on is keyed by that event (`{drain}.{source}.alone.{event}`), so it never overwrites the whole batch's object, and may repeat events of a whole batch whose answer was lost.
 
 - `Drain { get; init; } -> string!`
 - `EventBatch(string! Drain, Levee.ProductEventSource Source, System.Collections.Generic.IReadOnlyList<Levee.ProductEvent!>! Events) -> void`
@@ -457,7 +457,7 @@ there to write it with.
 
 **`Levee.IHeldOperation`**: The platform's own operation acting for one holder inside its partition's scope (`WorkScope.Holder`), which its input names: sent by the platform alone (a `SystemPrincipal`, or a job it enqueued), any other caller refused `LeveeErrors.HolderElsewhere`, so it's declared `Internal = true` (LEVEE215). A client's call takes its holder from its caller (`IHeldPrincipal`), never its input; a person's consent for a holder (`Holders.Consent`) names the holder it acts for, which it doesn't hold.
 
-- `HolderKey { get; } -> string?`: The holder, compared exactly as the database's holder column reads as text; null or empty for none.
+- `HolderKey { get; } -> string?`: The holder, compared exactly as the database's holder column reads as text. Null or empty names none, whoever sends it: the call runs as its caller holds (an operation that names a holder only where it has one runs unheld elsewhere). A blank one is refused, and so is a consent (`Holders.Consent`) naming none.
 
 **`Levee.IHeldPrincipal`**: A principal that is one holder inside its scope (an app's agent, a source), by its credentials: an `IScopedPrincipal` too, it runs only in its own scope's key, or in no one's, and there the database shows it its own held rows and every unheld one, never a sibling holder's (`WorkScope.Holder`). Never across every scope, at a parent's level, or in an operation reaching every holder (`Holders.Any`), whatever the policy grants.
 
@@ -1554,7 +1554,7 @@ there to write it with.
 - `TriggerName { get; init; } -> string?`: The `name` of the element that sent the request (htmx's `HX-Trigger-Name`), when it has one.
 - `Web { get; init; } -> string?`: The web that sent it, by its application name (`IHostEnvironment.ApplicationName`, its assembly's unless it's set: `Acme.Admin`), so an app's webs are told apart.
 
-**`Levee.ProductEventsRejectedException`**: Thrown by a drain that will never take some of a batch's events (a payload its receiver refuses, whatever it's sent): those are recorded (`levee_event_rejected`), counted (`levee.events.rejected`) and skipped, and the rest is sent again. Anything else a drain throws is transient: the batch is sent again, with backoff, until it's taken, and nothing is ever skipped for it.
+**`Levee.ProductEventsRejectedException`**: Thrown by a drain that will never take some of a batch's events (a payload its receiver refuses, whatever it's sent): those are recorded (`levee_event_rejected`), counted (`levee.events.rejected`) and skipped, and the rest is sent again. A drain need not throw it for a refusal it's handed (an `OperationFailedException` whose error isn't `Error.Transient`, an operation the policy refused): the batch is sent an event at a time, and the event refused is rejected for it. Anything else a drain throws is transient: the batch is sent again, with backoff, until it's taken, and nothing is skipped for it unless the drain caps its attempts (`DrainOptions.Attempts`).
 
 - `EventIds { get; } -> System.Collections.Generic.IReadOnlyCollection<string!>!`: The `ProductEvent.EventId`s it will never take.
 - `ProductEventsRejectedException(System.Collections.Generic.IReadOnlyCollection<string!>! eventIds, string! reason) -> void`
@@ -2050,6 +2050,7 @@ there to write it with.
 
 **`Levee.Events.DrainOptions`**: How one drain reads the audit and its share of what's observed.
 
+- `Attempts { get; set; } -> int?`: How many times in a row a batch may fail transiently before it's sent an event at a time, and an event failing alone while the rest of its batch is taken is rejected (recorded, counted, replayable): null, the default, for never, the batch retried whole however long. A refusal is sent an event at a time whatever this is. Set it only for a receiver that dedupes on `ProductEvent.EventId`: an event sent alone is a batch of its own id, and may repeat one whose answer was lost.
 - `BatchSize { get; set; } -> int`: How many audit records one read takes: at least one.
 - `ConnectionString { get; set; } -> string?`: The drain role's connection string, verified TLS outside Development as every data source is; `DrainOptions.DataSource` is the shape, from the app's settings. A role of its own, granted `LeveeSchema.DrainGrants(role)`, which reads every scope's audit, its cursor and its rejections; it revokes nothing, so the role is a fresh one. Never the app's runtime role, which reads one scope at a time.
 - `DataSource { get; set; } -> System.Func<System.IServiceProvider!, Npgsql.NpgsqlDataSource!>?`: The drain role's data source, where it's built rather than given as a string (`LeveeDataSource.Create(configuration, environment, "drain")`, or with callbacks a connection string can't carry): made once per process, and disposed with it. Set this or `DrainOptions.ConnectionString`, never both.
@@ -3692,6 +3693,25 @@ there to write it with.
 
 - `static AddLeveeEndpointResolver(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.EndpointResolver!`: Resolves tenants' endpoints' hosts as the test says (`EndpointResolver.Resolves`), for production's own transport and for a faked wire (`AddLeveeVendorWire`), which vets each send's destination as production's connection would.
 
+**`Levee.Testing.GrantStoreFault`**: One fault set on the grant store: how many calls it failed, and, disposed, it fails no more.
+
+- `Dispose() -> void`
+- `Failed { get; } -> int`: How many calls it failed.
+
+**`Levee.Testing.GrantStoreFaults`**: The grant store failing on demand, as a store that doesn't answer does, for the sends of one scope: what a test of a tool's unavailable path sets, in a Host every test shares, each on a tenant of its own. A send failed here answers what production's would (`provider.unavailable`, its handler's own mapping after it), and nothing reaches the vendor's wire.
+
+- `Fail(string! scope, Levee.Testing.GrantStoreStep? step = null) -> Levee.Testing.GrantStoreFault!`: Every call a send in `scope` makes of the store (at `step`, or any) fails, until the fault is disposed.
+- `FailNext(string! scope, Levee.Testing.GrantStoreStep? step = null) -> Levee.Testing.GrantStoreFault!`: The next call a send in `scope` makes of the store (at `step`, or any) fails, once.
+
+**`Levee.Testing.GrantStoreFaultsServiceCollectionExtensions`**
+
+- `static AddLeveeGrantStoreFaults(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.GrantStoreFaults!`: The grant store's faults, set by a test on the sends of its own scope; none is set until a test sets one. The store itself, and every check of it as the Host starts, is the one the Host composes.
+
+**`Levee.Testing.GrantStoreStep`**: Where a send asks the grant store, to fail it there: whether its token may be sent, or the token's handoff to the wire.
+
+- `Decision = 0 -> Levee.Testing.GrantStoreStep`: Whether a grant's token may be sent now (or what a consent waiting holds, or which consent stands).
+- `Handoff = 1 -> Levee.Testing.GrantStoreStep`: A token handed to the wire, checked against the consent it was sent under (a refresh's too).
+
 **`Levee.Testing.InboundCallers`**: The callers a webhook's delivery runs as, which in production Levee alone makes from the connection a route names: for a test that sends a delivery's operation through the dispatcher as its connection would, so what it declares is asserted on the send (LEVEE127) and the access policy's grant to the connection is what admits it.
 
 - `static InScope(string! source, string! table, System.Guid connection, string! scope) -> Levee.ConnectionInScope!`: A delivery to a connection a scope owns, as `source`'s route resolves it: in that scope. Its `table` is the root's table as the database names it, schema first (`public.tenant_connections`), never the entity's name: with the source and the key it's the caller's subject, as Levee makes it.
@@ -3714,6 +3734,20 @@ there to write it with.
 - `Lapsed = 3 -> Levee.Testing.InboundPollEnd`: Its lease ran out while it read: nothing kept.
 - `Lost = 6 -> Levee.Testing.InboundPollEnd`: Its lease, cursor or root changed while it read: nothing kept.
 - `Refused = 5 -> Levee.Testing.InboundPollEnd`: Refused, or the poll threw: backed off.
+
+**`Levee.Testing.JobBarrier`**: Holds a job's run at the point it's about to run (authorized, before its unit of work opens and before it sends anything), for one operation in one scope, until the test releases it: what a test of a state mid-flight (a reply queued, not yet sent) reads deterministically, where a timed wait would guess. Jobs of other operations or scopes run untouched.
+
+- `Hold<TOperation>(string! scope) -> Levee.Testing.JobHold!`
+
+**`Levee.Testing.JobBarrierServiceCollectionExtensions`**
+
+- `static AddLeveeJobBarrier(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.JobBarrier!`: The barrier a test holds a job's run at, in the Host that works the queue; it holds nothing until a test says what.
+
+**`Levee.Testing.JobHold`**: A job's run held at the barrier: reached once it waits there, released by the test, and released as it's disposed.
+
+- `Dispose() -> void`
+- `ReachedAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: Done once the job's run waits at the barrier: what the test asserts mid-flight after.
+- `Release() -> void`: Lets the held run go on.
 
 **`Levee.Testing.LeveeDevelopmentToken`**: A Development token, as a web's Development sign-in makes one, for a test that calls the Host over HTTP or MCP as a signed-in caller: `Authorization: Bearer` it, and the Host's `AddLeveeDevelopment()` makes each value a claim of its name, the first who signed in, so its principal is made by the same delegate production's token goes through. Outside a test, `dotnet levee token sub=ada` prints one.
 
@@ -3761,6 +3795,12 @@ there to write it with.
 - `Schema { get; init; } -> string!`: The schema Levee's objects are in, as production has them (`LeveeSchema.Create(schema)`): its grants follow.
 - `Shared { get; init; } -> bool`: Whether the database is one of its own, named by Levee.Testing, on a server the run's other shared starts of the same `LeveePostgresOptions.Image` share, rather than on a container of the fixture's own: a container started once, not once a fixture. Roles are the server's, so what a start does to one (made, granted a role, its settings, and Levee's grants taking back what it held on any database but connecting) every database on that server sees: a fixture whose roles must be its own leaves it off. The database is made from `template1`, so an image that installs what the app needs only into its own database (`POSTGRES_DB`) leaves it off too. Owner SQL names the database as `current_database()`, and `LeveePostgresOptions.Database` is left as it is.
 - `Sql { get; init; } -> string?`: SQL the owner runs after `LeveePostgresOptions.Migrate`: each table's isolation policy, seed rows.
+
+**`Levee.Testing.LeveeRefusals`**: Levee's own failures as Levee makes them, for a test's fake (a port's, a drain's, a stream's) to hand back: each code of `LeveeErrors` with the kind it always fails as, and the dispatcher's bug answer, which no app's code can make. Levee.Testing alone, which nothing that ships references, so production code still can't forge what the dispatcher decides.
+
+- `static Failed(Levee.Error! error) -> Levee.OperationFailedException!`: `error` thrown where no result carries it (a stream's end, a drain's delivery), as Levee throws one told from elsewhere.
+- `static Internal(string? trace = null, bool repeats = false) -> Levee.Error!`: What a caller is answered for a bug: `ErrorKind.Internal`, its `trace` (a fresh one where none is given), transient unless the same call meets it every time (`repeats`).
+- `static Of(string! code, string? message = null) -> Levee.Error!`: `code`, one of `LeveeErrors` an operation fails with, as the kind Levee always answers it as, so a fake never hands back a shape production doesn't. `LeveeErrors.Internal` is `LeveeRefusals.Internal`'s.
 
 **`Levee.Testing.LeveeStandardWebhook`**: A delivery signed as a Standard Webhooks vendor signs it, for a test that posts to a Host's webhook route (`o.Webhook<TSource>` in `AddLeveeHost`): verified by `InboundSignatures.StandardWebhooks` as production's is, kept and processed as production's is.
 

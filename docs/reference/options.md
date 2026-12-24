@@ -74,6 +74,7 @@ How one drain reads the audit and its share of what's observed.
 | `BatchSize` | `int` | `500` | How many audit records one read takes: at least one. |
 | `Interval` | `TimeSpan` | `TimeSpan.FromSeconds(5)` | How often the drain's job runs: at least a second, as Oxbow's periodic schedule allows. |
 | `RunFor` | `TimeSpan` | `TimeSpan.FromSeconds(30)` | How long one run of the job delivers before it ends and leaves the rest to the next, inside Oxbow's job timeout. |
+| `Attempts` | `int?` |  | How many times in a row a batch may fail transiently before it's sent an event at a time, and an event failing alone while the rest of its batch is taken is rejected (recorded, counted, replayable): null, the default, for never, the batch retried whole however long. A refusal is sent an event at a time whatever this is. Set it only for a receiver that dedupes on `EventId`: an event sent alone is a batch of its own id, and may repeat one whose answer was lost. |
 | `Queue` | `string?` |  | The queue the drain's job is enqueued on: one some process works. |
 | `ObservedFlush` | `TimeSpan` | `TimeSpan.FromSeconds(1)` | How long observed events gather in each process before they're sent, unless a batch fills first: with `Interval` and `BatchSize`, the latency what's downstream of the drain sees. |
 | `ObservedCapacity` | `int` | `10_000` | How many observed events wait for this drain in each process before the newest are dropped and counted. |
