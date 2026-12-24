@@ -94,7 +94,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor ScopeSetting = Rule(
         "LEVEE004", "Only the dispatcher saves and commits",
-        "This SQL sets what row-level security trusts (levee.scope, levee.platform, levee.parent, the holder: levee.holder, levee.holders, and the caller a job names: levee.subject, levee.system, levee.caller_scope, levee.caller_holder), pins or holds a parent, claims across a parent's partitions, or writes the audit, an idempotency key, a job's end (levee_job_end_*, levee.job_end), a vendor's delivery (levee_inbound_*, levee.inbound), a billed send's record, a once marker or an OAuth grant's ledger (levee_billed_send_*, levee_once_*, levee_oauth_*), a membership or an invitation, a partition's or a parent's (levee_membership_*, levee_invitation_*, levee_parent_membership_*, levee_parent_invitation_*, levee.joining), a tenant's webhooks (levee_webhook_*), an API key or a registered client (levee_api_key_*, levee_registered_client_*), a staff member's approval (levee_staff_approval_*), or staff's administration of what runs (levee.admin, levee_*admin_*), all the unit of work's alone. Fix: declare the operation's scope (IScopedOperation, CallerScoped, Level = ScopeLevel.Parent or Platform) and its holder (IHeldPrincipal, Holders = Holders.Any) for the dispatcher to set, read with current_setting; claim through IPartitionClaims; the dispatcher audits every write and keys its retries; Levee records a job's end (IDiscardedAs<TDiscard>), keeps a vendor's delivery (AddLeveeInbound) and records a provider's sends and grants (ProviderClient, AuthorizationCode); a person joins by their own write (Joins = Join.Found or Join.Invited); memberships and invitations change through IMemberships and IInvitations; a tenant's webhooks are managed through IWebhooks and sent by Levee's job; keys and clients are issued through IApiKeys and IRegisteredClients; an approval is spent by the destructive call it approves; staff administer jobs, deliveries, the audit and the drains through Levee's admin operations");
+        "This SQL sets what row-level security trusts (levee.scope, levee.platform, levee.parent, the holder: levee.holder, levee.holders, and the caller a job names: levee.subject, levee.system, levee.caller_scope, levee.caller_holder), pins or holds a parent, claims across a parent's partitions, or writes the audit, an idempotency key, a job's end (levee_job_end_*, levee.job_end), a vendor's delivery (levee_inbound_*, levee.inbound), a billed send's record, a usage report, a once marker or an OAuth grant's ledger (levee_billed_send_*, levee_usage_record, levee_once_*, levee_oauth_*), a membership or an invitation, a partition's or a parent's (levee_membership_*, levee_invitation_*, levee_parent_membership_*, levee_parent_invitation_*, levee.joining), a tenant's webhooks (levee_webhook_*), an API key or a registered client (levee_api_key_*, levee_registered_client_*), a staff member's approval (levee_staff_approval_*), or staff's administration of what runs (levee.admin, levee_*admin_*), all the unit of work's alone. Fix: declare the operation's scope (IScopedOperation, CallerScoped, Level = ScopeLevel.Parent or Platform) and its holder (IHeldPrincipal, Holders = Holders.Any) for the dispatcher to set, read with current_setting; claim through IPartitionClaims; the dispatcher audits every write and keys its retries; Levee records a job's end (IDiscardedAs<TDiscard>), keeps a vendor's delivery (AddLeveeInbound) and records a provider's sends and grants (ProviderClient, AuthorizationCode) and an adapter's usage (IUsage); a person joins by their own write (Joins = Join.Found or Join.Invited); memberships and invitations change through IMemberships and IInvitations; a tenant's webhooks are managed through IWebhooks and sent by Levee's job; keys and clients are issued through IApiKeys and IRegisteredClients; an approval is spent by the destructive call it approves; staff administer jobs, deliveries, the audit and the drains through Levee's admin operations");
 
     public static readonly DiagnosticDescriptor SignalByHand = Rule(
         "LEVEE022", "Change signals go only through IChangeSignals",
@@ -1272,6 +1272,21 @@ internal static class Descriptors
         + "Fix: send it with the provider, services.AddLeveeProvider<{2}>(http => http.BaseAddress = <YourVendorUri>).AddLeveeKey(ProviderKey.Bearer<{1}>(key => key.<YourKey>)) (Header, Headers, Basic or Query where the vendor reads it there), "
         + "in place of a handler that reads it; take what else the code needs (an address, a limit) from the provider's settings record");
 
+    public static readonly DiagnosticDescriptor MeterUndeclared = Rule(
+        "LEVEE145", "A meter is declared by the adapter that reports it",
+        "{0} reports the meter '{1}', which {0} doesn't declare, so nothing says its unit or whether it's recorded, and a report under another adapter's meter would count as that one. "
+        + "Fix: declare it on {0}, [Meter(\"{1}\", \"<YourUnit>\")] (Recorded = true for a durable record), or report a meter {0} declares");
+
+    public static readonly DiagnosticDescriptor MeterOutsideAdapter = Rule(
+        "LEVEE145", "A meter is declared by the adapter that reports it",
+        "{0} {1} in a {2} project, where no class declares a meter: usage is what a vendor counted, reported by the adapter that does the vendor's work. "
+        + "Fix: report it in the Adapter (or Infrastructure) project's class that calls the vendor, taking IUsage and declaring [Meter(\"<your-area>.<your-meter>\", \"<YourUnit>\")]");
+
+    public static readonly DiagnosticDescriptor MeterMalformed = Rule(
+        "LEVEE145", "A meter is declared by the adapter that reports it",
+        "{0} declares the meter '{1}' {2}. Fix: [Meter(\"<your-area>.<your-meter>\", \"<YourUnit>\")]: a name of lowercase words of letters, digits and underscores separated by dots (at most 128 characters), "
+        + "a unit of printable ASCII without spaces (at most 32), each meter declared once on a class");
+
     public static readonly DiagnosticDescriptor ToolNameClash = Rule(
         "LEVEE103", "Operation names are unique",
         "{0} and {1} would both be the MCP tool {2}, each dot an underscore: {3} and {4}. Fix: rename the app's own so the two differ apart from where a dot and an underscore stand; a name is the wire contract, so keep the one clients already call");
@@ -1307,7 +1322,7 @@ internal static class Descriptors
         "LEVEE112", "LEVEE113", "LEVEE114", "LEVEE115", "LEVEE116", "LEVEE117", "LEVEE118", "LEVEE119", "LEVEE120", "LEVEE121", "LEVEE122",
         "LEVEE123",
         "LEVEE124", "LEVEE125", "LEVEE126", "LEVEE127", "LEVEE128", "LEVEE129", "LEVEE130", "LEVEE131",
-        "LEVEE142", "LEVEE143", "LEVEE144",
+        "LEVEE142", "LEVEE143", "LEVEE144", "LEVEE145",
         "LEVEE150", "LEVEE151",
         "LEVEE152", "LEVEE153",
         "LEVEE154",

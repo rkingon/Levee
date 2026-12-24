@@ -1378,6 +1378,133 @@ transport of the app's own making (a test's fake, a vendor SDK's handler) is han
 writes itself is the app's to hold. There's no opt-in: a vendor that correlates by a request id of its own is sent one
 by a handler of the provider's, as its authentication is, and a keyed or billed send's key or send id is one already.
 
+## Usage an adapter meters
+
+A vendor that isn't called over `Levee.Http` (a CLI streaming tokens, a gRPC or WebSocket sidecar, a voice pipeline) counts
+usage Levee never sees: tokens, seconds of audio, a cost. The adapter reports it, in its own units, and Levee says whom it's
+for. Each meter is declared on the adapter, `[Meter("<name>", "<unit>")]`, and the adapter takes `IUsage` and reports what
+the vendor counted once it has, its calculations its own (a price table, its rounding):
+
+<!-- snippet: usage-adapter -->
+```csharp
+// The CLI prints its answer and what it used as JSON. The tokens are observed; the cost, computed from the adapter's own price
+// table, is recorded, so neither a step that fails after it nor a crash takes back what the vendor already counted.
+[Meter("assistant.tokens.input", "{token}")]
+[Meter("assistant.tokens.output", "{token}")]
+[Meter("assistant.cost", "USD", Recorded = true)]
+internal sealed class CliAssistant(IUsage usage) : IAssistant
+{
+    // Dollars per million tokens, as the vendor prices them.
+    private const decimal InputPrice = 3m;
+    private const decimal OutputPrice = 15m;
+
+    private static readonly JsonSerializerOptions Snake = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
+
+    public async Task<Result<Draft>> DraftAsync(string prompt, CancellationToken ct)
+    {
+        using var cli = new Process { StartInfo = new ProcessStartInfo("assistant", ["--print", "--output-format", "json", prompt]) { RedirectStandardOutput = true } };
+        cli.Start();
+        AssistantAnswer answer;
+        try
+        {
+            answer = await JsonSerializer.DeserializeAsync<AssistantAnswer>(cli.StandardOutput.BaseStream, Snake, ct)
+                ?? throw new InvalidDataException("The assistant answered nothing.");
+            await cli.WaitForExitAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            cli.Kill(entireProcessTree: true);
+            await cli.WaitForExitAsync(CancellationToken.None);
+            throw;
+        }
+        // Reported once the vendor counted it, whether or not the draft is any use.
+        await usage.RecordAsync("assistant.tokens.input", answer.Usage.InputTokens, ct);
+        await usage.RecordAsync("assistant.tokens.output", answer.Usage.OutputTokens, ct);
+        var cost = decimal.Round((answer.Usage.InputTokens * InputPrice + answer.Usage.OutputTokens * OutputPrice) / 1_000_000m, 6, MidpointRounding.AwayFromZero);
+        var recorded = await usage.RecordAsync("assistant.cost", cost, ct);
+        if (!recorded.IsSuccess)
+        {
+            return recorded.Error;
+        }
+        return cli.ExitCode == 0 ? new Draft(answer.Result) : Error.Unavailable("assistant.failed", $"The assistant exited {cli.ExitCode}.");
+    }
+
+    private sealed record AssistantAnswer(string Result, AssistantUsed Usage);
+
+    private sealed record AssistantUsed(long InputTokens, long OutputTokens);
+}
+```
+<!-- end-snippet -->
+
+The port says nothing of it: what a draft costs is the vendor's, and another adapter serving the port declares its own
+meters (or the same, alike).
+
+<!-- snippet: usage-port -->
+```csharp
+// A draft runs for minutes on an assistant's CLI, outside the platform: the port says what's needed, never what it costs.
+[Port(RunsLong = true)]
+public interface IAssistant
+{
+    Task<Result<Draft>> DraftAsync(string prompt, CancellationToken ct);
+}
+
+public sealed record Draft(string Text);
+```
+<!-- end-snippet -->
+
+Whom a report is for is Levee's, never the adapter's: the call running where it's reported, as a vendor's send is metered
+([Product events](events.md#usage-an-adapter-reports)). An operation's handler reports under its operation, scope, holder,
+subject and how it came in (a job's run is `job`); a process's step, ordinary or long, under its process and caller, entered
+as `process`. A handler a step sent reports as that handler. A report from anywhere else (an access policy, an admission, a
+hosted loop, a task a handler or step left running) is refused, as a meter no class declares, a negative quantity, and a
+recorded meter at a parent's level are ([run-time checks](reference/run-time-checks.md#metered-usage)).
+
+Every report is observed: a `usage` product event through the drains, best effort, and the `levee.usage` metric, by meter,
+unit, operation and entry, never a tenant or a subject ([Telemetry](telemetry.md)). Nothing is written for it. A meter
+declared `Recorded = true` is recorded too: before `RecordAsync` answers, a row (the meter, its unit, the quantity, the
+operation and subject, the scope and holder, when) commits in a transaction of its own, beside the operation's or, for a
+step's, in a short one held to the step's run, so the operation's rollback doesn't erase what the vendor already counted,
+and a run a rescuer took records nothing. A report whose record can't be confirmed (the database unreachable, a commit's
+answer lost) is tried again under its one id, which the database answers as the row it is, and then answered
+`store.unavailable`: it may have committed, and nothing is observed for it. Returning it as the adapter's failure is the
+conventional shape; a step or job that fails on it runs again, and its vendor's work may be counted again with it.
+
+`IUsageRecords` reads the recorded reports back in the operation's own transaction and scope (its handler, or an
+`IAdmission` of it): a tenant reads its own, a platform operation every tenant's, a held call its holder's and those no
+holder made. `TotalsAsync` sums them by scope, meter and unit, exactly:
+
+<!-- snippet: usage-read -->
+```csharp
+// A tenant's month of the assistant, a line per meter: its own recorded reports, summed by the database.
+internal sealed class AssistantUsageHandler(IUsageRecords usage) : IOperationHandler<AssistantUsage, IReadOnlyList<UsageLine>>
+{
+    public async Task<Result<IReadOnlyList<UsageLine>>> HandleAsync(AssistantUsage operation, OperationContext context, CancellationToken ct)
+    {
+        if (!DateTimeOffset.TryParseExact(operation.Month, "yyyy-MM", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var from))
+        {
+            return Error.Validation("assistant.month", "A month is written 2026-11.");
+        }
+        var totals = await usage.TotalsAsync(from, from.AddMonths(1), ct);
+        return Result<IReadOnlyList<UsageLine>>.Success([.. totals.Select(t => new UsageLine(t.Meter, t.Unit, t.Quantity))]);
+    }
+}
+```
+<!-- end-snippet -->
+
+A read of them keeps nothing, however `[Cached]`. A Host that declares a recorded meter doesn't start against an
+installation from before 0.23.0, or a runtime role not granted the reports' writer, until its owner upgrades it
+([startup checks](reference/startup-checks.md#metered-usage)); one that declares only observed meters needs nothing. An
+adapter's own test hands it an `IUsage` of the test's own and asserts what it was told.
+
+**Held:** a meter declared on an adapter-side class, well formed and once, and a name the build sees reported only by the
+class that declares it ([LEVEE145](rules.md#levee145-a-meter-is-declared-by-the-adapter-that-reports-it)); a report outside
+any operation's handler or step, of an undeclared meter, negative, or recorded at a parent's level is refused
+([run-time checks](reference/run-time-checks.md#metered-usage)); one name declared unalike, or a recorded meter with no
+store or an installation without its writer, stops the start ([startup checks](reference/startup-checks.md#metered-usage));
+a report is added only through Levee's writer and read by the runtime role held to its scope and holder
+([Postgres](postgres.md#the-runtime-role)). **You decide:** the meters, their units and which are recorded, what the adapter
+counts and how it prices it, and what the app reads back.
+
 ## In development
 
 Every provider says on its declaration what its sends reach in Development, so no handler branches on the environment
@@ -1708,6 +1835,9 @@ bearer key, whether it's `--billed`, and what each test holds.
   a primary `HttpClientHandler`; a `Host` naming another site; with client credentials, a credential of the action's own,
   the provider's client or its token endpoint's moved off its registered origin, a handler that changes the token; a
   tenant's credential under a read kept for every tenant. Each is thrown, or answered, before anything leaves.
+- **Usage:** a meter is declared on the adapter that reports it ([LEVEE145](rules.md#levee145-a-meter-is-declared-by-the-adapter-that-reports-it));
+  a report outside any call, undeclared or negative is refused, and a recorded meter with no store or writer stops the start
+  ([above](#usage-an-adapter-meters)).
 - **The database:** a billed send's record is added to, and its outcome set once, only through Levee's writers; so is a
   once marker, claimed, handed over and ended under its claim; the runtime role reads both, held to its scope
   ([Postgres](postgres.md#the-runtime-role)).
@@ -1718,7 +1848,8 @@ rather than a startup check.
 ## Your choice
 
 The vendor's contract is the typed client's: its records, its actions and their kinds, `Naming`, `KeyHeader`,
-`KeyQuery` or `KeyMember`, `Billed` and `SendIdHeader`. The deployment's are `ProviderOptions` (timeouts, retries, `RetryDelay`, `MaxAnswerBytes`, `StreamIdleTimeout`, `MaxStreamBytes`), the base address, the authentication
+`KeyQuery` or `KeyMember`, `Billed` and `SendIdHeader`. An adapter's meters are its own: their names, units, which are `Recorded`,
+and what it counts. The deployment's are `ProviderOptions` (timeouts, retries, `RetryDelay`, `MaxAnswerBytes`, `StreamIdleTimeout`, `MaxStreamBytes`), the base address, the authentication
 handler or client credentials (from a settings record, and `ClientCredentialsOptions`: the scope, how the client
 authenticates, the skew) or the app's own exchange per connection (`ProviderCredentialExchange`), and which adapter serves the port (its setting). How the calls are sent again, failed and
 logged, and how a client-credentials token is had, kept and had again, is Levee's.

@@ -82,6 +82,11 @@ internal static partial class CatalogCommand
             await output.WriteLineAsync();
             await TableAsync(output, ["EVENT", "TYPE"], [.. catalog.Events.Select(e => new[] { e.Name, e.Type })]);
         }
+        if (catalog.Meters.Count > 0)
+        {
+            await output.WriteLineAsync();
+            await TableAsync(output, ["METER", "UNIT", "RECORDED"], [.. catalog.Meters.Select(m => new[] { m.Name, m.Unit, m.Recorded ? "yes" : "no" })]);
+        }
         if (catalog.Processes.Count > 0)
         {
             await output.WriteLineAsync();
@@ -163,6 +168,12 @@ internal static partial class CatalogCommand
     /// <param name="Types">Every named type it reaches, by name.</param>
     internal sealed record EventView(string Name, string Type, IReadOnlyDictionary<string, TypeShape> Types);
 
+    /// <summary>A meter an adapter reports usage on (<c>[Meter]</c>): what a report downstream and a metric's dimension are keyed by.</summary>
+    /// <param name="Name">The meter's name.</param>
+    /// <param name="Unit">What its quantities count.</param>
+    /// <param name="Recorded">Each report is a durable record (<c>IUsageRecords</c>); written only when it is.</param>
+    internal sealed record MeterView(string Name, string Unit, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Recorded = false);
+
     /// <summary>A process's job, as what it keeps across a deploy: its input, and each step's recorded result.</summary>
     /// <param name="Name">What a queued job names it by: its input's type and assembly, as the worker resolves it.</param>
     /// <param name="Input">Its input's type, read strictly on every run: a named one is in <paramref name="Types"/>.</param>
@@ -186,6 +197,9 @@ internal static partial class CatalogCommand
 
         /// <summary>What each process's job keeps; none in a catalog from before they were published.</summary>
         public IReadOnlyList<ProcessView> Processes { get; init; } = [];
+
+        /// <summary>Each meter the adapters declare, by name; none in a catalog from before they were published.</summary>
+        public IReadOnlyList<MeterView> Meters { get; init; } = [];
 
         /// <summary>Each described access word's line, by the word (<c>[assembly: AccessWord]</c>); none in a catalog from before they were published.</summary>
         public IReadOnlyDictionary<string, string> Access { get; init; } = new SortedDictionary<string, string>(StringComparer.Ordinal);
@@ -217,7 +231,8 @@ internal static partial class CatalogCommand
     private sealed record WithEvents(IReadOnlyList<OperationView> Operations, IReadOnlyList<EventView> Events,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TestedView? Tested = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ProcessView>? Processes = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, string>? Access = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, string>? Access = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MeterView>? Meters = null);
 
     private sealed class CatalogJson : JsonConverter<CatalogView>
     {
@@ -228,20 +243,22 @@ internal static partial class CatalogCommand
             {
                 Processes = read.Processes ?? [],
                 Access = read.Access ?? new SortedDictionary<string, string>(StringComparer.Ordinal),
+                Meters = read.Meters ?? [],
             },
             _ => throw new JsonException("A catalog is the list of its operations, or an object of its operations and its events."),
         };
 
         public override void Write(Utf8JsonWriter writer, CatalogView value, JsonSerializerOptions options)
         {
-            if (value.Events.Count == 0 && value.Tested is null && value.Processes.Count == 0 && value.Access.Count == 0)
+            if (value.Events.Count == 0 && value.Tested is null && value.Processes.Count == 0 && value.Access.Count == 0 && value.Meters.Count == 0)
             {
                 JsonSerializer.Serialize(writer, value.Operations, options);
             }
             else
             {
                 JsonSerializer.Serialize(writer, new WithEvents(value.Operations, value.Events, value.Tested, value.Processes.Count == 0 ? null : value.Processes,
-                    value.Access.Count == 0 ? null : new SortedDictionary<string, string>(value.Access.ToDictionary(), StringComparer.Ordinal)), options);
+                    value.Access.Count == 0 ? null : new SortedDictionary<string, string>(value.Access.ToDictionary(), StringComparer.Ordinal),
+                    value.Meters.Count == 0 ? null : value.Meters), options);
             }
         }
     }
@@ -433,7 +450,29 @@ internal static partial class CatalogCommand
             .ToList();
         // A line is declared beside an operation of its word (LEVEE154), so it's read from the assemblies whose operations are served.
         var access = Access(owners is null ? roled : roled.Where(a => owners.Contains(a.FullName)), views);
-        return new(views, events) { Maps = maps, Unmapped = unmapped, Processes = processes, Access = access };
+        return new(views, events) { Maps = maps, Unmapped = unmapped, Processes = processes, Access = access, Meters = Meters(roled) };
+    }
+
+    /// <summary>
+    /// The meters the adapter-side assemblies in reach declare, each name once, as the Host's start holds them: one name declared
+    /// unalike by two classes is refused, as the Host would refuse to start.
+    /// </summary>
+    private static List<MeterView> Meters(IEnumerable<Assembly> roled)
+    {
+        var declared = roled
+            .Where(a => a.GetCustomAttributesData().FirstOrDefault(d => d.AttributeType.FullName == "Levee.LeveeRoleAttribute") is { ConstructorArguments: [{ Value: string role }] }
+                && role is "Adapter" or "Infrastructure")
+            .SelectMany(Types)
+            .SelectMany(t => t.GetCustomAttributesData().Where(d => d.AttributeType.FullName == "Levee.MeterAttribute" && d.ConstructorArguments.Count == 2)
+                .Select(d => (Declarer: t.FullName ?? t.Name, View: new MeterView((string)d.ConstructorArguments[0].Value!, (string)d.ConstructorArguments[1].Value!,
+                    d.NamedArguments.FirstOrDefault(n => n.MemberName == "Recorded").TypedValue.Value is true))))
+            .ToList();
+        foreach (var meter in declared.GroupBy(m => m.View.Name, StringComparer.Ordinal).Where(g => g.Select(m => m.View).Distinct().Count() > 1))
+        {
+            throw new CliException($"The meter {meter.Key} is declared unalike by {string.Join(" and ", meter.Select(m => $"{m.Declarer} ({m.View.Unit}{(m.View.Recorded ? ", Recorded" : "")})"))}, "
+                + "so the Host wouldn't start. Fix: declare it alike everywhere, or name the second its own meter.");
+        }
+        return [.. declared.Select(m => m.View).Distinct().OrderBy(m => m.Name, StringComparer.Ordinal)];
     }
 
     /// <summary>

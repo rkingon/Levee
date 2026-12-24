@@ -38,6 +38,7 @@
     <!-- The catalog names scalars as the generator does. -->
     <Compile Include="../Shared/ContractLanguage.cs" Link="ContractLanguage.cs" />
     <Compile Include="../Shared/AccessLines.cs" Link="AccessLines.cs" />
+    <Compile Include="../Shared/MeterNames.cs" Link="MeterNames.cs" />
     <Compile Include="../Shared/Queued.cs" Link="Queued.cs" />
     <Compile Include="../Shared/Declared.cs" Link="Declared.cs" />
     <Compile Include="../Shared/OxbowSql.cs" Link="OxbowSql.cs" />

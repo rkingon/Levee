@@ -70,6 +70,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             _ => [],
         };
         var setups = Setups(own, role, context);
+        var meters = Meters(own, role);
         // What the pipeline asks of a module, composed with it as its handlers are: its grants beside the handlers they answer
         // for, its start checks beside what they check.
         var grants = role == Role.Application ? own.Where(t => Asked(t, "Levee.IAccessGrants")).ToList() : [];
@@ -91,7 +92,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         var registration = "LeveeRegistration_" + Identifier(compilation.AssemblyName ?? "App");
         var standIns = StandIns(context, compilation, role, own);
         var registers = handlers.Count > 0 || adapters.Count > 0 || processes.Count > 0 || helpers.Count > 0 || setups.Count > 0 || settings.Count > 0
-            || grants.Count > 0 || checks.Count > 0 || standIns.Count > 0;
+            || grants.Count > 0 || checks.Count > 0 || standIns.Count > 0 || meters.Count > 0;
         var refusals = Refusals(own, context);
         var words = OwnWords(context, compilation, operations);
         var events = ProductEvents(own, role, compilation, context);
@@ -257,6 +258,10 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             if (settings.Count > 0)
             {
                 BindSettings(source, settings, adapters);
+            }
+            foreach (var (name, unit, recorded, declarer) in meters)
+            {
+                source.AppendLine($"            global::Levee.LeveeMeters.Declare(services, {Literal(name)}, {Literal(unit)}, {(recorded ? "true" : "false")}, {Literal(declarer)});");
             }
             if (setups.Count > 0)
             {
