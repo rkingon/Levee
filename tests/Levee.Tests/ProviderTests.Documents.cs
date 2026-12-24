@@ -13,6 +13,10 @@ internal sealed partial class Vendor
     public Task<Result<Unit>> PutScanAsync(string mediaType, byte[] bytes, CancellationToken ct) =>
         vendor.SendAsync<Unit>(ProviderRequest.Put("scans/1", ProviderContent.Bytes(mediaType, bytes)), ct);
 
+    [ProviderAction("scan.put_content", Acts.Idempotently)]
+    public Task<Result<Unit>> PutContentAsync(ProviderContent content, CancellationToken ct) =>
+        vendor.SendAsync<Unit>(ProviderRequest.Put("scans/1", content), ct);
+
     [ProviderAction("file.create", Acts.ByKey)]
     public Task<Result<FileMade>> CreateFileAsync(ProviderContent content, string key, CancellationToken ct) =>
         vendor.SendAsync<FileMade>(ProviderRequest.Post("upload/files?uploadType=multipart", content).WithIdempotencyKey(key), ct);
@@ -151,11 +155,9 @@ public sealed partial class ProviderTests
         var content = ProviderContent.Bytes("image/png", bytes);
         bytes[0] = 0;
 
-        await Charging(() => Vendor().PutScanAsync("image/png", Png, Ct));
-        var sent = Assert.Single(bodies);
+        await Charging(() => Vendor().PutContentAsync(content, Ct));
 
-        Assert.Equal(Png, sent.Bytes);
-        Assert.Equal(Png.Length, content.Handed);
+        Assert.Equal(Png, Assert.Single(bodies).Bytes);
     }
 
     [Fact]
@@ -217,6 +219,24 @@ public sealed partial class ProviderTests
         Assert.Empty(_transport.Sent);
     }
 
+    [Fact]
+    public async Task A_stand_in_reads_a_documents_parts_as_they_were_sent()
+    {
+        IReadOnlyList<SentPart>? seen = null;
+        var vendor = Developing(more: s => StandIn(s, (action, request) =>
+        {
+            seen = request.Parts;
+            return (StandInAnswer)(StandInAnswer<FileMade>)new FileMade("f-9");
+        }));
+
+        var made = await Charging(() => vendor.CreateFileAsync(Upload(), "upload-1", Ct));
+
+        Assert.Equal("f-9", made.Value.Id);
+        Assert.Equal(new FileMeta("scan.png", "image/png"), seen![0].Read<FileMeta>());
+        Assert.Equal(Png, seen[1].Bytes.ToArray());
+        Assert.Empty(_transport.Sent);
+    }
+
     [Theory]
     [InlineData("application/json")]
     [InlineData("application/vnd.api+json")]
@@ -228,11 +248,15 @@ public sealed partial class ProviderTests
         Assert.Throws<ArgumentException>(() => ProviderContent.Bytes(mediaType, Png));
 
     [Fact]
-    public void A_json_document_goes_as_a_part_beside_its_metadata()
+    public async Task A_json_document_goes_as_a_part_beside_its_metadata()
     {
-        var content = ProviderContent.Related(ProviderPart.Json(new FileMeta("export.json", "application/json")), ProviderPart.Bytes("application/json", "{}"u8.ToArray()));
+        var bodies = Bodies(HttpStatusCode.OK);
 
-        Assert.Equal(2, content.Handed);
+        await Charging(() => Vendor().CreateFileAsync(
+            ProviderContent.Related(ProviderPart.Json(new FileMeta("export.json", "application/json")), ProviderPart.Bytes("application/json", "{}"u8.ToArray())), "upload-1", Ct));
+
+        var (bytes, contentType) = Assert.Single(bodies);
+        Assert.Equal("{}", Encoding.UTF8.GetString(SentPart.Of(contentType, bytes, System.Text.Json.JsonSerializerOptions.Default)[1].Bytes.Span));
     }
 
     [Fact]

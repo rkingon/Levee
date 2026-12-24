@@ -87,9 +87,6 @@ public sealed class ProviderContent
         }
     }
 
-    /// <summary>How many bytes the app handed, every part's: what Levee keeps a copy of.</summary>
-    internal long Handed => _bytes?.LongLength ?? _parts.Sum(p => p.Handed);
-
     /// <summary>
     /// The body's length as it's sent (a multipart's parts, their headers and its framing), measured part by part before
     /// anything is framed and kept for the write; null once it passes <paramref name="max"/>, where it stops: no later part is
@@ -294,8 +291,6 @@ public sealed class ProviderPart
     internal string? FileName { get; }
 
     internal string MediaType => _mediaType;
-
-    internal long Handed => _bytes?.LongLength ?? 0;
 
     /// <summary>Its headers, each line ended and the blank line after them, and its bytes; null where they'd pass <paramref name="budget"/>.</summary>
     internal (byte[] Head, byte[] Bytes)? Written(JsonSerializerOptions wire, long budget)

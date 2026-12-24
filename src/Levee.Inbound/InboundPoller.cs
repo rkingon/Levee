@@ -16,12 +16,8 @@ internal sealed record PollTarget(Guid Key, string Namespace, string? Root, stri
 /// A fan-out's listing, all of it one snapshot: each target its roots and their children name, the namespaces of the roots
 /// <c>where</c> took, the cursors, and of those each whose row stands (whatever <c>where</c> makes of it), its root's grant.
 /// </summary>
-internal sealed record PollListing(IReadOnlyList<PollTarget> Targets, IReadOnlyList<PollCursor> Cursors)
-{
-    public IReadOnlySet<string> Listed { get; init; } = new HashSet<string>();
-
-    public IReadOnlyDictionary<string, RootGrant?> Standing { get; init; } = new Dictionary<string, RootGrant?>();
-}
+internal sealed record PollListing(IReadOnlyList<PollTarget> Targets, IReadOnlySet<string> Listed, IReadOnlyList<PollCursor> Cursors,
+    IReadOnlyDictionary<string, RootGrant?> Standing);
 
 /// <summary>
 /// A source's connections polled: the fan-out, as the platform, finds each root <c>where</c> takes and sweeps the cursors whose
@@ -78,7 +74,7 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
                     standing[binding.Namespace] = grant;
                 }
             }
-            return new PollListing(targets, cursors) { Listed = took, Standing = standing };
+            return new PollListing(targets, took, cursors, standing);
         }, ct);
     }
 

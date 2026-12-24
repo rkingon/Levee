@@ -53,7 +53,8 @@ internal sealed partial class PostgresInboundRoots(DbContext db, InboundRootProo
             ? Column(type, type.FindProperty(named) ?? throw new RepeatedBugException(InboundRootChecks.RootColumnUnmapped.Format(source, root.Type.Name, named)))
             : null;
         var endpoint = accepting && SealedColumns.EndpointsOf(type) is [var held] ? Column(type, held) : null;
-        var row = await RowAsync(relation, keyColumn, key, isolation.Column, isolation.Holder, account, endpoint, slots, accepting, ct);
+        var grantColumn = SealedColumns.GrantsOf(type) is [var granted] ? Column(type, granted) : null;
+        var row = await RowAsync(relation, keyColumn, key, isolation.Column, isolation.Holder, account, endpoint, grantColumn, slots, accepting, ct);
         if (row is null || (keyed && !row.Value.Keyed))
         {
             return null;
@@ -62,7 +63,7 @@ internal sealed partial class PostgresInboundRoots(DbContext db, InboundRootProo
         {
             return null;
         }
-        var grant = await GrantAsync(type, relation, schema, table, keyColumn, key, ct);
+        var grant = grantColumn is null ? null : new RootGrant(GrantRow(schema, table, key), row.Value.Grant is { } on ? Guid.Parse(on) : null);
         if (!accepting)
         {
             return new Connected(caller, binding, null, Owned: false) { Grant = grant };
@@ -105,20 +106,7 @@ internal sealed partial class PostgresInboundRoots(DbContext db, InboundRootProo
         return standing;
     }
 
-    /// <summary>The row's grant as the store names it (its table as the model maps it), read as the row is; null where its type keeps none.</summary>
-    private async Task<RootGrant?> GrantAsync(IEntityType type, string relation, string schema, string table, string keyColumn, Guid key, CancellationToken ct)
-    {
-        if (SealedColumns.GrantsOf(type) is not [var held])
-        {
-            return null;
-        }
-        await using var command = db.Database.GetDbConnection().CreateCommand();
-        command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
-        command.CommandText = $"select {Identifiers.Quote(Column(type, held))} from {relation} where {Identifiers.Quote(keyColumn)} = @levee_key";
-        command.Parameters.Add(new NpgsqlParameter<Guid>("levee_key", key));
-        return new RootGrant(GrantRow(schema, table, key), await command.ExecuteScalarAsync(ct) is Guid grant ? grant : null);
-    }
-
+    /// <summary>The row as the grant store names it: its table as the model maps it, never the partition a row of it is in.</summary>
     private static string GrantRow(string schema, string table, Guid key) => $"{schema}.{table}/{key:D}";
 
     public async Task<IReadOnlyList<(Guid Key, InboundBinding Binding)>> ListAsync(string source, InboundRoot root, CancellationToken ct)
@@ -481,10 +469,10 @@ internal sealed partial class PostgresInboundRoots(DbContext db, InboundRootProo
     /// The row's owner, holder and account as the database holds them (as text, whatever the model makes of them), its endpoint's
     /// text, which its keys are held to, and, when <paramref name="opening"/>, its keys' ciphertext; otherwise only whether any is set.
     /// </summary>
-    private async Task<(string? Owner, string? Holder, string? Account, string? Endpoint, byte[]?[] Keys, bool Keyed)?> RowAsync(string relation, string keyColumn,
-        Guid key, string? owner, string? holder, string? account, string? endpoint, List<string> slots, bool opening, CancellationToken ct)
+    private async Task<(string? Owner, string? Holder, string? Account, string? Endpoint, string? Grant, byte[]?[] Keys, bool Keyed)?> RowAsync(string relation,
+        string keyColumn, Guid key, string? owner, string? holder, string? account, string? endpoint, string? grant, List<string> slots, bool opening, CancellationToken ct)
     {
-        var columns = new List<string> { Text(owner), Text(holder), Text(account), Text(endpoint) };
+        var columns = new List<string> { Text(owner), Text(holder), Text(account), Text(endpoint), Text(grant) };
         columns.AddRange(opening ? slots.Select(Identifiers.Quote) : [slots.Count == 0 ? "false" : string.Join(" or ", slots.Select(s => $"{Identifiers.Quote(s)} is not null"))]);
         await using var command = db.Database.GetDbConnection().CreateCommand();
         command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
@@ -498,10 +486,10 @@ internal sealed partial class PostgresInboundRoots(DbContext db, InboundRootProo
         var keys = new byte[]?[opening ? slots.Count : 0];
         for (var i = 0; i < keys.Length; i++)
         {
-            keys[i] = await reader.IsDBNullAsync(i + 4, ct) ? null : reader.GetFieldValue<byte[]>(i + 4);
+            keys[i] = await reader.IsDBNullAsync(i + 5, ct) ? null : reader.GetFieldValue<byte[]>(i + 5);
         }
-        var keyed = opening ? keys.Any(k => k is not null) : reader.GetBoolean(4);
-        return (await Read(reader, 0, ct), await Read(reader, 1, ct), await Read(reader, 2, ct), await Read(reader, 3, ct), keys, keyed);
+        var keyed = opening ? keys.Any(k => k is not null) : reader.GetBoolean(5);
+        return (await Read(reader, 0, ct), await Read(reader, 1, ct), await Read(reader, 2, ct), await Read(reader, 3, ct), await Read(reader, 4, ct), keys, keyed);
 
         static async Task<string?> Read(DbDataReader reader, int at, CancellationToken ct) => await reader.IsDBNullAsync(at, ct) ? null : reader.GetString(at);
     }
