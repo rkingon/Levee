@@ -77,7 +77,7 @@ public static class LeveePostgresServiceCollectionExtensions
         services.TryAddSingleton<IOAuthGrantLedger, PostgresOAuthGrantLedger>();
         services.TryAddSingleton<IOAuthGrantSeal>(provider => new DataProtectionOAuthGrantSeal(provider.GetService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>()));
         services.TryAddSingleton(provider => new OAuthGrants(provider.GetRequiredService<IOAuthGrantLedger>(), provider.GetRequiredService<IOAuthGrantSeal>(),
-            provider.GetService<TimeProvider>() ?? TimeProvider.System));
+            provider.GetService<TimeProvider>() ?? TimeProvider.System) { Faults = provider.GetService<IGrantStoreFaults>() });
         services.AddScoped<IJobEnds, PostgresJobEnds<TContext>>();
         // Levee.Inbound's where the app composes it, whichever is registered first; refused with its reference where it doesn't.
         services.TryAddScoped<IInboundDeliveries, UncomposedInboundDeliveries>();
