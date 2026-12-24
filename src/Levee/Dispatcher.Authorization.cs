@@ -484,6 +484,10 @@ public sealed partial class Dispatcher
     /// </summary>
     private static Result<WorkScope> Holding(OperationDescriptor descriptor, IOperation operation, Principal principal, WorkScope scope)
     {
+        if (descriptor.Holders == Holders.Consent)
+        {
+            return Consenting(descriptor, operation, principal, scope);
+        }
         var every = descriptor.Holders == Holders.Any;
         if (operation is IHeldOperation named)
         {
@@ -504,6 +508,36 @@ public sealed partial class Dispatcher
         }
         // Refused, if it must be, where every caller is judged (HolderRefused); in no one's scope it holds nothing.
         return scope with { Holder = scope.Unscoped ? null : HeldBy(principal), EveryHolder = every };
+    }
+
+    /// <summary>
+    /// A person's consent for the holder its input names: its caller signed in (a sign-in it names) and holding none, in one
+    /// partition's scope, acting for that holder, whose rows the database shows it, never as the holder. A held caller, the
+    /// holder itself among them, is refused here, before anything of the consent runs.
+    /// </summary>
+    private static Result<WorkScope> Consenting(OperationDescriptor descriptor, IOperation operation, Principal principal, WorkScope scope)
+    {
+        if (HeldBy(principal) is { } held)
+        {
+            return Error.Forbidden(LeveeErrors.HolderElsewhere, $"{descriptor.Name} consents for a holder its caller doesn't hold, and its caller holds {held}: a holder's own call never consents for it.");
+        }
+        if (descriptor.Streams)
+        {
+            return Error.Forbidden(LeveeErrors.HolderElsewhere, $"{descriptor.Name} consents for a holder and streams, and a person consenting for a holder reads nothing of the holder's.");
+        }
+        if (operation is not IHeldOperation { HolderKey: { } key } || string.IsNullOrWhiteSpace(key))
+        {
+            return Error.Validation(LeveeErrors.InvalidInput, $"{descriptor.Name} consents for a holder, and its input names none.");
+        }
+        if (scope.Key is null || scope.Unscoped || scope.Parent is not null)
+        {
+            return Error.Forbidden(LeveeErrors.HolderElsewhere, $"{descriptor.Name} consents for a holder, and runs in no partition's scope, where a holder is.");
+        }
+        if (principal is not ISessionPrincipal { SessionId: { } session } || string.IsNullOrWhiteSpace(session))
+        {
+            return Error.Forbidden(LeveeErrors.HolderElsewhere, $"{descriptor.Name} consents for a holder, and its caller names no sign-in (ISessionPrincipal): a holder's consent is begun and finished in one sign-in.");
+        }
+        return scope with { Holder = key, Consenting = true };
     }
 
     private static Result<WorkScope> AtParent(OperationDescriptor descriptor, IOperation operation, Principal principal)

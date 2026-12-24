@@ -12,6 +12,13 @@ namespace Levee;
 /// <param name="Until">When the attempt ends, finished or not.</param>
 public sealed record OAuthConsentRequest([property: Secret] Uri Authorize, [property: Secret] string State, Uri Callback, string Scope, DateTimeOffset Until)
 {
+    /// <summary>
+    /// The holder a person's consent was begun for (<see cref="Holders.Consent"/>), which its finish is sent for; null for any
+    /// other consent. Left out of its JSON where null, as a client before it reads it.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Holder { get; init; }
+
     public override string ToString() => $"a consent to {Callback.GetLeftPart(UriPartial.Path)} in '{Scope}' until {Until:O}";
 }
 
@@ -25,5 +32,127 @@ public sealed record OAuthConsentRequest([property: Secret] Uri Authorize, [prop
 /// <param name="Code">The authorization code, spent once by Levee.</param>
 public sealed record OAuthConsentCallback(string Scope, [property: Secret] string State, [property: Secret] string Code)
 {
+    /// <summary>
+    /// The holder the consent was begun for (<see cref="Holders.Consent"/>): the finish's <see cref="IHeldOperation.HolderKey"/>;
+    /// null for any other consent. Left out of its JSON where null, as a Host before it reads it.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Holder { get; init; }
+
     public override string ToString() => $"a consent's callback in '{Scope}'";
+}
+
+/// <summary>
+/// Which consent of a connection's grant is the one that stands: the grant's own count, which grows with each consent and
+/// each disconnect and never comes back (<see cref="Value"/>), of that very grant (its provider, its row, and the grant as
+/// <c>OAuthGrant.New()</c> made it, so one made again on the same row counts apart). An app that keeps something per consent
+/// (the vendor account a consent reached) keeps it under its text (<see cref="ToString"/>, read back by <see cref="Parse"/>).
+/// A disconnect, or the row retired, moves the count on with no consent under it. Sent with
+/// <c>ProviderCredential.Granted(grant, generation)</c>, a send goes only under that very consent.
+/// </summary>
+public readonly record struct ConsentGeneration
+{
+    internal ConsentGeneration(string owner, Guid row, Guid grant, long value) => (Owner, Row, Grant, Value) = (owner, row, grant, value);
+
+    /// <summary>The grant's count: 0 for a grant never consented to.</summary>
+    public long Value { get; }
+
+    /// <summary>The provider whose grant it is: the one registered with its users' grants.</summary>
+    internal string Owner { get; }
+
+    internal Guid Row { get; }
+
+    internal Guid Grant { get; }
+
+    internal static ConsentGeneration Of(OAuthGrantKey key, long value) => new(key.Provider, key.Row.Key, key.Row.Grant, value);
+
+    /// <summary>Whether it's a generation of <paramref name="key"/>'s grant.</summary>
+    internal bool Of(OAuthGrantKey key, string owner) => Owner == owner && Row == key.Row.Key && Grant == key.Row.Grant;
+
+    /// <summary>Its text, which <see cref="Parse"/> reads back: what an app keeps of it.</summary>
+    public override string ToString() => $"{Value.ToString(System.Globalization.CultureInfo.InvariantCulture)}:{Row:N}:{Grant:N}:{Owner}";
+
+    /// <summary>A generation as <see cref="ToString"/> wrote it.</summary>
+    public static ConsentGeneration Parse(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        var parts = text.Split(':', 4);
+        return parts.Length == 4 && long.TryParse(parts[0], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var value)
+            && Guid.TryParseExact(parts[1], "N", out var row) && Guid.TryParseExact(parts[2], "N", out var grant) && parts[3].Length > 0
+            ? new ConsentGeneration(parts[3], row, grant, value)
+            : throw new FormatException("A consent's generation is read back from the text ConsentGeneration.ToString() wrote.");
+    }
+}
+
+/// <summary>
+/// A consent exchanged and waiting for the app's decision (<c>AuthorizationCode&lt;TClient&gt;.FinishPendingAsync</c>): its
+/// tokens are kept beside the consent that stands, which goes on being sent until the app confirms this one in its own write
+/// (<c>ConfirmAsync</c>), and nothing is sent under this one but its one read of who consented
+/// (<c>ProviderCredential.Pending</c>). Rejected (<c>RejectAsync</c>), superseded by a newer consent, disconnected, or left
+/// past its attempt's lifetime, it's forgotten. Good in the operation that finished it alone.
+/// </summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001", Justification = "Its gate is waited on asynchronously alone, so it never makes the wait handle that disposing frees.")]
+public sealed class PendingConsent
+{
+    private readonly SemaphoreSlim _gate = new(1, 1);
+
+    internal PendingConsent(OAuthGrantKey key, long turn, object unit, IReadOnlyList<string> scopes)
+    {
+        Key = key;
+        Turn = turn;
+        Unit = unit;
+        Scopes = scopes;
+    }
+
+    /// <summary>The key of the connection's row it's for: the app's own id for it, as the row's one-UUID key column holds it.</summary>
+    public Guid Connection => Key.Row.Key;
+
+    /// <summary>The generation it becomes once confirmed: <c>ConfirmAsync</c> answers it too.</summary>
+    public ConsentGeneration Generation => ConsentGeneration.Of(Key, Turn);
+
+    /// <summary>The scopes the vendor said it granted (its token answer's <c>scope</c>), in its order; none where it named none.</summary>
+    public IReadOnlyList<string> Scopes { get; }
+
+    internal OAuthGrantKey Key { get; }
+
+    internal long Turn { get; }
+
+    /// <summary>The unit of work of the operation that finished it: it's read, confirmed and rejected only there.</summary>
+    internal object Unit { get; }
+
+    internal PendingState State { get; set; }
+
+    /// <summary>
+    /// Taken before any store call of its read, confirm or reject, and held to its end: one of them at a time, so a decision never
+    /// overtakes a read already on its way to the wire.
+    /// </summary>
+    internal async Task<IDisposable> EnterAsync(CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct);
+        return new Exit(_gate);
+    }
+
+    public override string ToString() => $"[pending consent for {Key.Row.Connection} at {Turn}]";
+
+    private sealed class Exit(SemaphoreSlim gate) : IDisposable
+    {
+        private int _done;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _done, 1) == 0)
+            {
+                gate.Release();
+            }
+        }
+    }
+}
+
+/// <summary>Where a pending consent is: its read of who consented taken once, then decided once.</summary>
+internal enum PendingState
+{
+    Pending,
+    Read,
+    Confirmed,
+    Rejected,
 }

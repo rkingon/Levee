@@ -1349,6 +1349,24 @@ AddLeveeSchemeSecrets names … as where the secret is sealed, which isn't one o
 … asked IConsents to revoke consent …, and a call in flight spending under the staff connection it consents to holds it until its write commits, longer than a revocation from inside a call waits (5 seconds, none from a call another call's handler sent, since what it waits on may be waiting on it): nothing was revoked. Fix: revoke it from a call of its own, not sent from inside another, or send it again once the call holding it has returned.
 ```
 
+### Consent sent
+
+```text wrap
+… sent …, a person's consent for a holder (Holders = Holders.Consent), from its handler: a holder's consent is sent by the signed-in person alone, from the browser's begin and its callback. Fix: map it with MapLeveeConsent, and send nothing else to it.
+```
+
+### Consenting sends
+
+```text wrap
+… consents for … (Holders = Holders.Consent), and sent … from its handler: a person consenting for a holder begins and finishes that holder's grant's consent alone, and sends, enqueues, starts and opens nothing as the holder's. Fix: send … from an operation of its own, by its own caller, once the consent has committed.
+```
+
+### Consenting uses
+
+```text wrap
+… consents for … (Holders = Holders.Consent), and asked to …: a person consenting for a holder begins and finishes that holder's grant's consent alone, and uses nothing of the holder's. Fix: … from an operation the holder itself calls (its caller an IHeldPrincipal), or one that manages every holder's (Holders = Holders.Any).
+```
+
 ### Declared twice
 
 ```text wrap
@@ -1937,6 +1955,12 @@ A … written to the wire is default(…), never made by its own parse, and its 
 … … changes the vendor's state (Acts.…), and …: what an operation does outside the platform is declared in the catalog. Fix: send it from the handler of an operation declared [Operation(..., Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]; or, if it changes nothing at the vendor (a lookup, a quote), declare it [ProviderAction(..., Acts.Reads)].
 ```
 
+### After confirm
+
+```text wrap
+… asked to … with …'s OAuth grant for a connection after confirming a consent of it in the same operation, whose transaction holds the grant until it ends. Fix: confirm last, after the consent's read of who consented, and send from an operation of its own once the confirm has committed: a job the confirming write enqueues, await <yourJobs>.EnqueueAsync(new <YourSend>(<yourConnection>.Id), ct), or, for a person's consent for a holder, which enqueues nothing of the holder's, the holder's own next call.
+```
+
 ### At parent level
 
 ```text wrap
@@ -2031,6 +2055,12 @@ A … written to the wire is default(…), never made by its own parse, and its 
 
 ```text wrap
 … took a consent for …'s OAuth grant for a connection after disconnecting it in the same operation, whose transaction holds the grant until it ends. Fix: take the consent in an operation of its own, the callback's, once the disconnect has committed.
+```
+
+### Consent for another row
+
+```text wrap
+… consents for … (Holders = Holders.Consent), and asked … to … for …'s OAuth grant, …: a person consenting for a holder begins, finishes and disconnects that holder's own grant alone. Fix: load the connection held by …, and begin its consent from it; a connection that isn't the holder's is consented to by its own caller, or managed (Holders = Holders.Any).
 ```
 
 ### Consent outside external
@@ -2261,6 +2291,12 @@ A billed send's record would be written somewhere else than the operation's own 
 … … is never sent again once it may have reached the vendor, and a handler of the provider's sent one attempt of it to the vendor twice: nothing holds the vendor to acting on it once (no key, or what it carries spent by the first). Fix: send each attempt once from the provider's handlers (base.SendAsync once); Levee's retries send it again only after an attempt that failed before the wire.
 ```
 
+### Identity not a read
+
+```text wrap
+….… reads who consented (ReadsWhoConsented = true) and acts as Acts.…, and a pending consent's token is sent only to a read, before the app decides on it. Fix: [ProviderAction("<your-action>", Acts.Reads, ReadsWhoConsented = true)] on the vendor's read of its own user.
+```
+
 ### Key header set by hand
 
 ```text wrap
@@ -2379,6 +2415,48 @@ A billed send's record would be written somewhere else than the operation's own 
 
 ```text wrap
 … … was sent to a path, and … sends only to tenants' endpoints. Fix: send it to the endpoint on the connection the operation loaded, ProviderRequest.Post(<yourConnection>.Endpoint, <yourBody>).
+```
+
+### Pending decided twice
+
+```text wrap
+…'s pending consent for … was confirmed after it was …: a pending consent is decided on once. Fix: confirm or reject it once, in the handler that finished it.
+```
+
+### Pending elsewhere
+
+```text wrap
+… … was handed …'s pending consent outside the operation that finished it. Fix: read who consented, then confirm or reject it, in the handler that called FinishPendingAsync; keep what you learned, never the pending consent.
+```
+
+### Pending of another
+
+```text wrap
+… … was sent with the token of …'s pending consent at …, which is another provider's grant. Fix: read who consented with …'s own action, or a provider sharing its grant (AddLeveeGrantOf<YourOwnerApi>()).
+```
+
+### Pending outside a write
+
+```text wrap
+…'s pending consent was finished or decided on from …, which doesn't declare Effects.Write, and its confirm commits with the operation's own write. Fix: declare the callback's operation Effects = Effects.Write | Effects.External, and finish, confirm and reject in its handler.
+```
+
+### Pending read twice
+
+```text wrap
+… … was sent with the token of …'s pending consent, and …: it's sent once, before the app decides on it. Fix: read who consented once, keep what it answered, and confirm or reject after it.
+```
+
+### Pending required
+
+```text wrap
+… consents for a holder (Holders = Holders.Consent), and finished …'s consent with …, which keeps what the vendor answered at once: a holder's consent is the app's to confirm before anything is sent under it. Fix: finish it pending, var pending = await <yourAuthorizationCode>.FinishPendingAsync(<yourCallback>, ct), then await <yourAuthorizationCode>.ConfirmAsync(pending, ct) in the same handler once the app has checked it.
+```
+
+### Pending to another action
+
+```text wrap
+… … was sent with the token of …'s pending consent, which goes only to the read of who consented. Fix: mark that read [ProviderAction("<your-action>", Acts.Reads, ReadsWhoConsented = true)] and send the pending consent with it alone; send everything else once it's confirmed.
 ```
 
 ### Platform

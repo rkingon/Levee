@@ -527,6 +527,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         var parentLevel = named.TryGetValue("Level", out var lv) && lv is int level && level == 1;
         var joins = named.TryGetValue("Joins", out var jn) && jn is int join ? join : 0;
         var everyHolder = named.TryGetValue("Holders", out var hd) && hd is 1;
+        var consenting = hd is 2;
         var destructive = named.TryGetValue("Destructive", out var de) && de is true;
         var module = type.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == Known.ModuleOperationAttribute)
             ?.ConstructorArguments.FirstOrDefault().Value as string;
@@ -614,9 +615,19 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
                 : platform ? "across every scope" : "with no scope declared"));
         }
 
-        if (!@internal && type.AllInterfaces.Any(i => Known.Is(i, "IHeldOperation", 0)))
+        var namesHolder = type.AllInterfaces.Any(i => Known.Is(i, "IHeldOperation", 0));
+        // A person's consent for a holder names the holder it acts for, which its caller doesn't hold: a client's to call.
+        if (!@internal && namesHolder && !consenting)
         {
             context?.ReportDiagnostic(Diagnostic.Create(Descriptors.HolderFromInput, location, name, type.Name));
+        }
+        if (consenting && streams)
+        {
+            context?.ReportDiagnostic(Diagnostic.Create(Descriptors.ConsentStreamed, location, name, type.Name));
+        }
+        else if (consenting && (!namesHolder || !scoped || scopes != 1))
+        {
+            context?.ReportDiagnostic(Diagnostic.Create(Descriptors.ConsentHolderUnnamed, location, name, type.Name));
         }
 
         if (joins != 0 && JoinFit.Refusal(streams, (effects & 2) != 0, scoped && scopes == 1, namesParent && parentLevel && scopes == 1, joins == 1) is { } unfit)
@@ -639,7 +650,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             Reserved(type, name, access, module, location, context);
         }
         return new OperationModel(type, contract.TypeArguments[0], name, access, summary, effects, idempotency, platform, @internal, streams, metadata,
-            errors, callerScoped, unscoped, parentLevel, location) { Joins = joins, EveryHolder = everyHolder, Destructive = destructive, Module = module };
+            errors, callerScoped, unscoped, parentLevel, location) { Joins = joins, EveryHolder = everyHolder, Consenting = consenting, Destructive = destructive, Module = module };
     }
 
     /// <summary>
@@ -757,6 +768,8 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
 
         /// <summary>It declares <c>Holders = Holders.Any</c>.</summary>
         public bool EveryHolder { get; init; }
+
+        public bool Consenting { get; init; }
 
         /// <summary>It declares <c>Destructive = true</c>.</summary>
         public bool Destructive { get; init; }

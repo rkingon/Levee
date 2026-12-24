@@ -365,6 +365,16 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         {
             throw new InvalidOperationException(exceeds);
         }
+        // A person's consent for a holder begins and finishes that holder's grant, sent by the person alone: it sends nothing else
+        // on as the holder's, and nothing sends it.
+        if (observed.SentBy is { Scope.Consenting: true } consenting)
+        {
+            throw new InvalidOperationException(HolderConsentChecks.ConsentingSends.Format(consenting.Descriptor.Name, descriptor.Name, consenting.Scope.Holder));
+        }
+        if (descriptor.Holders == Holders.Consent && observed.SentBy is { } sending)
+        {
+            throw new InvalidOperationException(HolderConsentChecks.ConsentSent.Format(sending.Descriptor.Name, descriptor.Name));
+        }
         if (observed.SentBy is { Scope.Parent: not null, Descriptor.ReadOnly: false } from)
         {
             throw new InvalidOperationException(MembershipChecks.AtParentWrite.Format(from.Descriptor.Name, $"sends {descriptor.Name}",

@@ -34,6 +34,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.MapWebhookAccounts();
         modelBuilder.MapWebhooks();
         modelBuilder.MapDrive();
+        modelBuilder.MapAgentDrive();
         modelBuilder.MapSignOn();
         modelBuilder.MapSignOnDomains();
         modelBuilder.MapModules(); // every module's model this project references (Onboarding's)

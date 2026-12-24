@@ -332,6 +332,7 @@ internal static class HeldOpen
     /// <summary>Why the running call may not open a credential from a row held by <paramref name="holder"/>; null where it may.</summary>
     public static string? Refusal(WorkScope running, string? holder) =>
         running.EveryHolder ? "it reaches every holder's rows (Holders = Holders.Any), which manages a credential and never sends with one"
+        : running.Consenting ? $"it consents for {running.Holder} (Holders = Holders.Consent), which begins and finishes that holder's grant's consent and opens no credential"
         : holder is not null && running.Holder != holder ? $"its row is held by {holder}, and it holds {running.Holder ?? "none"}"
         : null;
 }

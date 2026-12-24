@@ -77,3 +77,25 @@ internal static class AcmeDriveSetup
                 });
 }
 // end-snippet
+
+// begin-snippet: consent-hosts
+// Acme's documents are at another host, under the member's one consent to Acme: a provider of its own, its own origin, sending
+// the Drive's grant. The Drive's provider owns it: it's consented to, refreshed and disconnected there.
+[Settings("AcmeDocs")]
+internal sealed partial record AcmeDocsSettings(Uri Url);
+
+[Provider("acme_docs", Naming = JsonKnownNamingPolicy.SnakeCaseLower, Dev = DevUses.Real, Because = "A user's documents are reached under their own consent to Acme Drive")]
+internal sealed class AcmeDocsApi(ProviderClient<AcmeDocsApi> docs)
+{
+    [ProviderAction("documents.list", Acts.Reads)]
+    public Task<Result<AcmeFiles>> DocumentsAsync(OAuthGrant grant, CancellationToken ct) =>
+        docs.SendAsync<AcmeFiles>(ProviderRequest.Get("documents").WithCredential(ProviderCredential.Granted(grant)), ct);
+}
+
+internal static class AcmeDocsSetup
+{
+    [AdapterSetup]
+    internal static void AddAcmeDocs(IServiceCollection services, IConfiguration configuration) =>
+        services.AddLeveeProvider<AcmeDocsApi, AcmeDocsSettings>(settings => settings.Url).AddLeveeGrantOf<AcmeDriveApi>();
+}
+// end-snippet

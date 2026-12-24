@@ -87,8 +87,13 @@ generated from them ([LEVEE044](rules.md#levee044-a-signed-in-caller-is-one-reco
 // Who a token the Host's identity provider issued is: one record of each kind, the mapping from the token's claims to
 // them generated (LeveeSignIn.Principal). Internal: Composition exposes only its registration (LEVEE014), and the Host
 // and the tests see them (InternalsVisibleTo).
-[SignedIn(Caller.Person)] // a person: where they belong is their memberships, never a claim the token carries
-internal sealed record Person(string Subject) : Principal(Subject), IMemberPrincipal;
+// A person: where they belong is their memberships, never a claim the token carries; and the provider's sign-in they came
+// from (the token's sid), which a consent they give for one of the tenant's agents is held to.
+[SignedIn(Caller.Person)]
+internal sealed record Person(string Subject, string? SessionId = null) : Principal(Subject), IMemberPrincipal, ISessionPrincipal
+{
+    string ISessionPrincipal.SessionId => SessionId ?? "";
+}
 
 // A tenant's server or API key: bound to one scope key, one mode of the tenant, and to the access words it was issued; a key
 // issued for one of the tenant's agents or sources, to that holder too ("" for the tenant's own).
@@ -1539,7 +1544,8 @@ Ending it ends it for every one of them ([Signing out](#signing-out)).
 A device's approval is a session of its own, and so is each native app's guest grant. A delegate's token carries none: its
 session is the member's consent. A person's, staff's or guest's record takes it as a positional
 `string SessionId` beside the others, and is then made only from a token carrying one; a record without it is made as
-before. A session issued before Levee kept `sid` takes its authorization's id at its first refresh, the same on every
+before. Declared `: ISessionPrincipal` too, it names that sign-in to Levee, which holds to it what's begun in one sign-in and
+finished in the same: a person's consent for one of the tenant's agents ([A person's consent for a holder](connections.md#a-persons-consent-for-a-holder)). A session issued before Levee kept `sid` takes its authorization's id at its first refresh, the same on every
 replica, and keeps it; its access tokens until then carry none, so a record that takes it answers them 401 until that
 refresh. Signing out at once with an identity token's hint also needs its `sid` to be this browser's sign-in: an earlier
 sign-in's hint asks first.

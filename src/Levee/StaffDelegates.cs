@@ -256,7 +256,10 @@ internal static class CredentialCeiling
             // A mapping supplies no sign-in of its own, and a record taking one (a `string SessionId`) is made only of a credential naming one.
             && (type.GetProperty("SessionId") is not { } session || session.PropertyType != typeof(string)
                 || (credential.Session is not null || Nullability.Create(session).ReadState == System.Reflection.NullabilityState.Nullable)
-                && string.Equals((string?)session.GetValue(made), credential.Session, StringComparison.Ordinal));
+                && string.Equals((string?)session.GetValue(made), credential.Session, StringComparison.Ordinal))
+            // The sign-in Levee holds a consent to is the one the principal names as a session principal, however it implements it.
+            && (made is not ISessionPrincipal named
+                || (string.IsNullOrWhiteSpace(named.SessionId) ? credential.Session is null : string.Equals(named.SessionId, credential.Session, StringComparison.Ordinal)));
     }
 
     private static System.Reflection.NullabilityInfoContext Nullability => new();

@@ -478,6 +478,12 @@ public sealed record WorkScope(string? Key, bool ReadOnly)
     /// <summary>It declares <see cref="Holders.Any"/>: every holder's rows in its scope, and no holder of its own.</summary>
     internal bool EveryHolder { get; init; }
 
+    /// <summary>
+    /// It declares <see cref="Holders.Consent"/>: its caller holds none and acts for <see cref="Holder"/>, whose rows the
+    /// database shows it, to begin and finish a consent for that holder's grant alone, never to use anything of the holder's.
+    /// </summary>
+    internal bool Consenting { get; init; }
+
     /// <summary>Across every scope: an operator's, never what anyone may call.</summary>
     public bool Platform => Key is null && !Unscoped && Parent is null;
 

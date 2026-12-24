@@ -67,6 +67,11 @@ public sealed class PipelineFixture : IAsyncLifetime
 
     public VendorWire DriveTokens { get; private set; } = null!;
 
+    /// <summary>The agents' Acme Drive and its token endpoint, faked apart: an owner's consent for an agent is exchanged at one, read at the other.</summary>
+    public VendorWire AgentDrive { get; private set; } = null!;
+
+    public VendorWire AgentDriveTokens { get; private set; } = null!;
+
     /// <summary>Acme's chat gateway, faked on loopback: the socket adapter connects to it as its setting names it, and a test plays Acme there.</summary>
     public VendorSocket Chat { get; private set; } = null!;
 
@@ -136,7 +141,7 @@ public sealed class PipelineFixture : IAsyncLifetime
             }
             host.UseSetting("Events:Directory", _events.FullName);
             // A secret no committed file holds: the test sets it as a deployment's environment does.
-            host.UseSetting("AcmePay:Key", "test-key").UseSetting("AcmeMail:Key", "test-mail-key").UseSetting("AcmeTexts:Key", "test-texts-key").UseSetting("AcmeLedger:ClientSecret", "test-secret").UseSetting("AcmeDrive:ClientSecret", "test-secret");
+            host.UseSetting("AcmePay:Key", "test-key").UseSetting("AcmeMail:Key", "test-mail-key").UseSetting("AcmeTexts:Key", "test-texts-key").UseSetting("AcmeLedger:ClientSecret", "test-secret").UseSetting("AcmeDrive:ClientSecret", "test-secret").UseSetting("AcmeAgentDrive:ClientSecret", "test-secret");
             // A test sees a failure as a client does, internal and a trace to quote: what threw is in the Host's logs,
             // written here to the output of the test whose call logged it.
             host.ConfigureLogging(logs => logs.AddProvider(new TestOutputLogs(line => TestContext.Current.TestOutputHelper?.WriteLine(line))));
@@ -150,6 +155,8 @@ public sealed class PipelineFixture : IAsyncLifetime
                 Outbound = services.AddLeveeVendorWire("levee_webhooks");
                 Drive = services.AddLeveeVendorWire("acme_drive");
                 DriveTokens = services.AddLeveeVendorWire("acme_drive_authorization_code");
+                AgentDrive = services.AddLeveeVendorWire("acme_agent_drive");
+                AgentDriveTokens = services.AddLeveeVendorWire("acme_agent_drive_authorization_code");
                 services.AddLeveeVendorSocket(Chat);
                 Endpoints = services.AddLeveeEndpointResolver();
                 // The worker's queues besides the Host's own, so an estimate's recompute a test starts runs here too.

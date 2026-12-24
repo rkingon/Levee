@@ -1,1 +1,10 @@
 #nullable enable
+static Levee.Http.LeveeProviderServiceCollectionExtensions.AddLeveeGrantOf<TOwner>(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!
+Levee.Http.AuthorizationCode<TClient>.ConfirmAsync(Levee.PendingConsent! pending, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.ConsentGeneration>>!
+Levee.Http.AuthorizationCode<TClient>.FinishPendingAsync(Levee.OAuthConsentCallback! callback, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.PendingConsent!>>!
+Levee.Http.AuthorizationCode<TClient>.GenerationAsync(Levee.OAuthGrant! grant, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.ConsentGeneration>!
+Levee.Http.AuthorizationCode<TClient>.RejectAsync(Levee.PendingConsent! pending, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
+Levee.Http.ProviderActionAttribute.ReadsWhoConsented.get -> bool
+Levee.Http.ProviderActionAttribute.ReadsWhoConsented.set -> void
+static Levee.Http.ProviderCredential.Granted(Levee.OAuthGrant! grant, Levee.ConsentGeneration generation) -> Levee.Http.ProviderCredential!
+static Levee.Http.ProviderCredential.Pending(Levee.PendingConsent! pending) -> Levee.Http.ProviderCredential!

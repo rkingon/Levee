@@ -205,11 +205,18 @@ internal static class CatalogDiff
         }
         if (was.Holders != now.Holders)
         {
-            Change(true, now.Holders == Holders.Any
-                ? "now reaches every holder's rows in its scope (Holders = Holders.Any), and reached its caller's holder's: a caller holding one is refused it now. "
-                    + "Fix: an operation of its own that reaches every holder, beside this one."
-                : "now reaches its caller's holder's rows alone, and reached every holder's (Holders = Holders.Any): a caller that managed every holder's "
-                    + "rows through it sees none held now. Fix: keep Holders = Holders.Any; an operation of its own for one holder's, beside this one.");
+            Change(true, (was.Holders, now.Holders) switch
+            {
+                (_, Holders.Any) => "now reaches every holder's rows in its scope (Holders = Holders.Any), and reached its caller's holder's: a caller holding one is refused it now. "
+                    + "Fix: an operation of its own that reaches every holder, beside this one.",
+                (_, Holders.Consent) => "now consents for the holder its input names (Holders = Holders.Consent), refused to a caller that holds one, and "
+                    + $"{(was.Holders == Holders.Any ? "reached every holder's rows" : "reached its caller's holder's")}: a caller that sent it before is refused it now. "
+                    + "Fix: a consent for a holder of its own, beside this one.",
+                (Holders.Consent, _) => "no longer consents for the holder its input names (Holders = Holders.Consent): a person's consent for an agent begun before "
+                    + "is finished by no caller now. Fix: keep Holders = Holders.Consent; an operation of its own for the rest, beside this one.",
+                _ => "now reaches its caller's holder's rows alone, and reached every holder's (Holders = Holders.Any): a caller that managed every holder's "
+                    + "rows through it sees none held now. Fix: keep Holders = Holders.Any; an operation of its own for one holder's, beside this one.",
+            });
         }
         if (was.Effects != now.Effects || was.Idempotency != now.Idempotency)
         {

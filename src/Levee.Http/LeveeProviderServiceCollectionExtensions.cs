@@ -243,6 +243,7 @@ public static class LeveeProviderServiceCollectionExtensions
             ClientCredentialsRegistration { ClientName: var named } when named == provider.ClientName => "AddLeveeClientCredentials",
             ConnectionClientsRegistration { ClientName: var named } when named == provider.ClientName => "AddLeveeConnectionClientCredentials",
             AuthorizationCodeRegistration { ClientName: var named } when named == provider.ClientName => "AddLeveeAuthorizationCode",
+            GrantShareRegistration { ClientName: var named } when named == provider.ClientName => "AddLeveeGrantOf",
             _ => null,
         }).FirstOrDefault(n => n is not null);
         if (tokened is not null)
@@ -401,6 +402,10 @@ public static class LeveeProviderServiceCollectionExtensions
         {
             throw new InvalidOperationException(ProviderKeyChecks.KeyBesideTokens.Format(provider.Name, "AddLeveeAuthorizationCode"));
         }
+        if (builder.Services.Any(d => d.ImplementationInstance is GrantShareRegistration { ClientName: var sharing } && sharing == provider.ClientName))
+        {
+            throw new InvalidOperationException(AuthorizationCodeChecks.ShareBeside.Format(provider.Name, "AddLeveeAuthorizationCode"));
+        }
         var options = new AuthorizationCodeOptions();
         configure?.Invoke(options);
         options.Checked(provider.Name);
@@ -438,6 +443,58 @@ public static class LeveeProviderServiceCollectionExtensions
         {
             throw new InvalidOperationException(AuthorizationCodeChecks.GrantsBeside.Format(provider.Name));
         }
+        if (services.Any(d => d.ImplementationInstance is GrantShareRegistration { ClientName: var sharing } && sharing == provider.ClientName))
+        {
+            throw new InvalidOperationException(AuthorizationCodeChecks.ShareBeside.Format(provider.Name, registering));
+        }
+    }
+
+    /// <summary>
+    /// The provider's calls authenticated by another provider's users' grants, the same vendor's at another of its hosts
+    /// (Google's gmail and people APIs, one consent): <c>AddLeveeProvider&lt;AcmePeopleApi, AcmeSettings&gt;(s =&gt; s.PeopleUrl).AddLeveeGrantOf&lt;AcmeMailApi&gt;()</c>,
+    /// <typeparamref name="TOwner"/> registered with <c>AddLeveeAuthorizationCode</c>. Its actions send
+    /// <c>WithCredential(ProviderCredential.Granted(connection.Grant))</c> to its own origin alone, on its own timeouts, logged,
+    /// traced and billed as its own; the grant, its token endpoint and its one refresh at a time are the owner's, so one consent
+    /// and one refresh serve both, and a disconnect or a newer consent through <c>AuthorizationCode&lt;TOwner&gt;</c> holds for
+    /// both. The owner's provider name keys every consent: renaming it, or moving the grant to another owner, orphans them.
+    /// </summary>
+    public static IHttpClientBuilder AddLeveeGrantOf<TOwner>(this IHttpClientBuilder builder)
+        where TOwner : class
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        var provider = builder.Services.Select(d => d.ImplementationInstance).OfType<ProviderRegistration>().FirstOrDefault(p => p.ClientName == builder.Name)
+            ?? throw new InvalidOperationException(
+                $"AddLeveeGrantOf is called on {builder.Name}, which isn't a typed provider client's. Fix: call it on what AddLeveeProvider returns, services.AddLeveeProvider<YourApi, YourSettings>(...).AddLeveeGrantOf<{typeof(TOwner).Name}>().");
+        if (provider.Client == typeof(TOwner))
+        {
+            throw new InvalidOperationException(AuthorizationCodeChecks.ShareOwnSelf.Format(provider.Name));
+        }
+        if (builder.Services.Any(d => d.ImplementationInstance is GrantShareRegistration { ClientName: var named } && named == provider.ClientName))
+        {
+            throw new InvalidOperationException($"{provider.Name}'s shared grant is registered twice. Fix: call AddLeveeGrantOf once, where its typed client is registered.");
+        }
+        var registering = builder.Services.Select(d => d.ImplementationInstance).Select(i => i switch
+        {
+            ClientCredentialsRegistration { ClientName: var named } when named == provider.ClientName => "AddLeveeClientCredentials",
+            ConnectionClientsRegistration { ClientName: var named } when named == provider.ClientName => "AddLeveeConnectionClientCredentials",
+            AuthorizationCodeRegistration { ClientName: var named } when named == provider.ClientName => "AddLeveeAuthorizationCode",
+            KeyRegistration { Key: not null } r when r.Provider == provider => "AddLeveeKey",
+            _ => null,
+        }).FirstOrDefault(n => n is not null);
+        if (registering is not null)
+        {
+            throw new InvalidOperationException(AuthorizationCodeChecks.ShareBeside.Format(provider.Name, registering));
+        }
+        if (provider.Endpoint)
+        {
+            throw new InvalidOperationException(ProviderChecks.EndpointTokened.Format(provider.Client.Name));
+        }
+        builder.Services.AddSingleton(new GrantShareRegistration(provider.ClientName, provider.Name, typeof(TOwner)));
+        // Resolved as the sharer's client is first made, so the owner may be registered after it.
+        builder.Services.AddKeyedSingleton(provider.ClientName, (s, _) => GrantShareAtStart.Owner(s, provider, typeof(TOwner)).For(provider, s));
+        StartChecks.Add(builder.Services, GrantShareAtStart.Instance);
+        builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, ProviderStartChecks>());
+        return builder;
     }
 
     /// <summary>

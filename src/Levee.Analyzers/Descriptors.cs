@@ -1167,6 +1167,16 @@ internal static class Descriptors
         + "so every client's call is refused scope.holder, and a caller that held one could otherwise name a sibling's. "
         + "Fix: a client's holder is its caller's: take IHeldOperation off {1} and make the caller an IScopedPrincipal and an IHeldPrincipal (its ScopeKey and string Holder from its credentials); "
         + "the platform's own work for one holder is [Operation(\"{0}\", \"<your-access>\", Internal = true)]");
+    public static readonly DiagnosticDescriptor ConsentHolderUnnamed = Rule(
+        "LEVEE215", "A holder named by the input is the platform's own operation's",
+        "{0} consents for a holder (Holders = Holders.Consent), and {1} doesn't name the one it consents for in the partition it runs in, so every call would be refused scope.holder. "
+        + "Fix: name the holder and its partition in the input, public sealed record {1}(string Tenant, string Holder, <YourMembers>) : IOperation<YourResult>, IScopedOperation, IHeldOperation "
+        + "{{ string IScopedOperation.ScopeKey => Tenant; string? IHeldOperation.HolderKey => Holder; }}, its finish's from its callback: Callback.Scope and Callback.Holder");
+    public static readonly DiagnosticDescriptor ConsentStreamed = Rule(
+        "LEVEE215", "A holder named by the input is the platform's own operation's",
+        "{0} consents for a holder (Holders = Holders.Consent) and is a subscription ({1}), and a person consenting for a holder begins and finishes its consent "
+        + "by writes, reading nothing of the holder's, so every call would be refused scope.holder. "
+        + "Fix: take Holders = Holders.Consent off {1}; the holder's own stream is opened by the holder (its caller an IHeldPrincipal), or managed by Holders = Holders.Any");
     public static readonly DiagnosticDescriptor CredentialEveryHolder = Rule(
         "LEVEE216", "A held credential is opened by its holder's call",
         "{0} handles {1}, which reaches every holder's rows (Holders = Holders.Any), and hands {2}, a credential read from a row, to {3}: a credential opens for "
@@ -1248,6 +1258,13 @@ internal static class Descriptors
         + "which marks the begin, checks its token for the session and holds the vendor's redirect URI to the callback. "
         + "Fix: map all three at once, the form's page at your form's path, its POST the begin, {1}; then delete this route, the form page's route and the callback's MapLeveeConsent");
 
+    public static readonly DiagnosticDescriptor HolderConsentMapped = Rule(
+        "LEVEE254", "A person's consent for a holder is begun and finished under one access word",
+        "This consent's begin, {0}, and its finish, {1}, {2}: a person's consent for a holder is begun and finished by operations that both consent for it "
+        + "(Holders = Holders.Consent), under one access word, so whoever may begin it is whoever may finish it. Fix: declare both so, each returned as its own type, "
+        + "[Operation(\"<your-begin>\", \"{3}\", Effects = Effects.Write, Idempotency = Idempotency.None, Holders = Holders.Consent)] on the begin and "
+        + "[Operation(\"<your-finish>\", \"{3}\", Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent, Holders = Holders.Consent)] on the finish");
+
     public static readonly DiagnosticDescriptor ProviderKeyTaken = Rule(
         "LEVEE270", "A provider's key is read by its registration alone",
         "{0} takes {1}, {2}'s key (KeyOf = typeof({2})), from the container: a provider's key is read by Levee for its registration alone and put only on the sends that reach the vendor, "
@@ -1308,7 +1325,7 @@ internal static class Descriptors
         "LEVEE215", "LEVEE216",
         "LEVEE235",
         "LEVEE240",
-        "LEVEE250", "LEVEE251", "LEVEE252", "LEVEE253",
+        "LEVEE250", "LEVEE251", "LEVEE252", "LEVEE253", "LEVEE254",
         "LEVEE260", "LEVEE261",
         "LEVEE270",
         "LEVEE280",

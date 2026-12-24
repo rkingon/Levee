@@ -636,8 +636,10 @@ call refuses to map without. A Host part (a library the Host maps) takes the pag
 its own it hands on, `MapDriveConsent<TForm>(...) where TForm : LeveePage<ConsentFormState>`.
 
 A connection that's the tenant's (a workspace's install) is begun the same way, by whoever its connect operation's access
-word admits, and finished only by them. A holder's grant (an agent's connection) is begun and finished by that holder alone;
-an operation reaching every holder (`Holders = Holders.Any`) begins none.
+word admits, and finished only by them. A holder's grant (an agent's connection) is begun and finished by a call holding
+that holder, or, for a holder with no browser, by a person consenting for it
+([a person's consent for a holder](#a-persons-consent-for-a-holder)); an operation reaching every holder
+(`Holders = Holders.Any`) begins none, and disconnects any.
 
 An app on the shape before 0.17 (its own authorization request, `state`, verifier and callback, handing the code to
 `ConsentAsync`) keeps running, and every grant it consented to keeps sending and refreshing, but no longer builds
@@ -696,6 +698,7 @@ by hand, fails the build ([LEVEE250](rules.md#levee250-a-users-authorization-req
 [LEVEE251](rules.md#levee251-a-users-pkce-verifier-is-made-and-kept-by-levee),
 [LEVEE252](rules.md#levee252-a-consents-callback-is-mapped-by-levee),
 [LEVEE253](rules.md#levee253-a-consents-form-begin-and-callback-are-mapped-by-one-call),
+[LEVEE254](rules.md#levee254-a-persons-consent-for-a-holder-is-begun-and-finished-under-one-access-word),
 [LEVEE150](rules.md#levee150-a-users-refresh-token-is-exchanged-by-levee),
 [LEVEE151](rules.md#levee151-a-users-authorization-code-is-exchanged-by-levee)); a callback this browser didn't begin, or on
 another path, is refused before anything is sent, and the browser goes back to a local address alone; a begin's token is
@@ -706,10 +709,297 @@ verifier sealed in Levee's store and taken with its code in one commit; a grant 
 to outside the operation that loaded it or in the one that made it, a consent outside an External operation, or a grant
 replaced or removed without its disconnect is refused as it runs ([run-time checks](reference/run-time-checks.md#vendor-calls));
 a row removed or given another grant by any write retires its grant and its attempt in that write's transaction, and a
-disconnect ends its attempt. **You decide:** the vendor's authorization endpoint, the scope and its own parameters, the
+disconnect ends its attempt; a consent finished pending is sent nothing but its one read of who consented until the app
+confirms it in its own write. **You decide:** the vendor's authorization endpoint, the scope and its own parameters, the
 connection and whose it is (its connect operation's access word), the form's page and its path, the callback's path, where
-the browser comes back to, and what
-`provider.consent_required` tells the member.
+the browser comes back to, whether a consent waits for the app's decision (and what it checks before confirming it), and
+what `provider.consent_required` tells the member.
+
+## A consent the app confirms
+
+A consent can reach a vendor account the app didn't mean: another of the member's accounts, or, for an agent's
+connection, one the agent mustn't use. Finished with `FinishPendingAsync` in place of `FinishAsync`, the callback's code
+is spent and exchanged as before, and what the vendor answered is kept beside the consent that stands, which goes on
+being sent: nothing else is sent under the new one until the app decides. It's read once, to learn who consented, by the
+provider's action marked `ReadsWhoConsented = true` (an `Acts.Reads` one, of the grant's own provider or one sharing it,
+and one such action among them), sent `ProviderCredential.Pending(pending)`; the app then confirms it with
+`ConfirmAsync`, in the callback operation's own transaction, so it commits, or rolls back, with what the app wrote of it,
+or rejects it with `RejectAsync`, beside that transaction, so it's forgotten whatever the operation then answers:
+
+<!-- snippet: agent-consent-client -->
+```csharp
+// An agent's Drive, its client at Acme the app's own for agents, with a callback of its own: who a consent reached is read
+// once, with its token, before the app confirms it; everything else is sent under the consent that stands.
+[Settings("AcmeAgentDrive")]
+internal sealed partial record AcmeAgentDriveSettings(Uri Url, Uri AuthorizeUrl, Uri TokenUrl, string ClientId, [property: Secret] string ClientSecret, Uri RedirectUrl);
+
+[Provider("acme_agent_drive", Naming = JsonKnownNamingPolicy.SnakeCaseLower, Dev = DevUses.Real, Because = "An agent's Drive is reached under its owner's consent, and Acme's sandbox has no consent screen to grant one")]
+internal sealed class AcmeAgentDriveApi(ProviderClient<AcmeAgentDriveApi> drive)
+{
+    [ProviderAction("me", Acts.Reads, ReadsWhoConsented = true)]
+    public Task<Result<AcmeDriveUser>> MeAsync(PendingConsent pending, CancellationToken ct) =>
+        drive.SendAsync<AcmeDriveUser>(ProviderRequest.Get("me").WithCredential(ProviderCredential.Pending(pending)), ct);
+}
+
+internal sealed record AcmeDriveUser(string Id);
+
+internal static class AcmeAgentDriveSetup
+{
+    [AdapterSetup]
+    internal static void AddAcmeAgentDrive(IServiceCollection services, IConfiguration configuration) =>
+        services.AddLeveeProvider<AcmeAgentDriveApi, AcmeAgentDriveSettings>(settings => settings.Url)
+            .AddLeveeAuthorizationCode<AcmeAgentDriveSettings>(
+                settings => new AuthorizationCodeClient(settings.AuthorizeUrl, settings.TokenUrl, settings.ClientId, settings.ClientSecret, settings.RedirectUrl),
+                options => options.Scope = "files.read profile offline_access");
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: agent-consent-adapter -->
+```csharp
+// The owner's consent for the agent: finished pending, read once, then confirmed in the app's write or rejected beside it.
+internal sealed class AcmeAgentDrive(AcmeAgentDriveApi drive, AuthorizationCode<AcmeAgentDriveApi> consents) : IAgentDrive
+{
+    public Task<Result<OAuthConsentRequest>> BeginConsentAsync(OAuthGrant grant, CancellationToken ct) => consents.BeginAsync(grant, ct);
+
+    public Task<Result<PendingConsent>> FinishConsentAsync(OAuthConsentCallback callback, CancellationToken ct) => consents.FinishPendingAsync(callback, ct);
+
+    public async Task<Result<string>> AccountAsync(PendingConsent pending, CancellationToken ct) => (await drive.MeAsync(pending, ct)).Map(a => a.Id);
+
+    public Task<Result<ConsentGeneration>> ConfirmAsync(PendingConsent pending, CancellationToken ct) => consents.ConfirmAsync(pending, ct);
+
+    public Task RejectAsync(PendingConsent pending, CancellationToken ct) => consents.RejectAsync(pending, ct);
+}
+```
+<!-- end-snippet -->
+
+The callback's operation declares `Effects.Write | Effects.External`, and its handler checks who consented, keeps it, and
+confirms last:
+
+<!-- snippet: agent-consent-handler -->
+```csharp
+// The start: the agent's connection, made the first time (held to the agent, as the database holds the owner's call to it,
+// which sees no other agent's) and flushed so its grant is saved, and the consent begun for it.
+internal sealed class ConnectAgentDriveHandler(IAgentDriveConnections connections, IFlush flush, IAgentDrive drive)
+    : IOperationHandler<ConnectAgentDrive, OAuthConsentRequest>
+{
+    public async Task<Result<OAuthConsentRequest>> HandleAsync(ConnectAgentDrive operation, OperationContext context, CancellationToken ct)
+    {
+        if (await connections.FindAsync(operation.Connection, ct) is not { } connection)
+        {
+            connections.Add(connection = AgentDriveConnection.Start(operation.Connection, operation.Tenant, context.Scope.Holder!));
+            await flush.FlushAsync(ct);
+        }
+        return await drive.BeginConsentAsync(connection.Grant, ct);
+    }
+}
+
+// The callback: nothing is sent under the new consent until the account it reached is checked and kept, and the consent
+// confirmed in this write; otherwise it's rejected, and the agent's Drive goes on as it was.
+internal sealed class ConsentAgentDriveHandler(IAgentDriveConnections connections, IAgentDrive drive) : IOperationHandler<ConsentAgentDrive, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(ConsentAgentDrive operation, OperationContext context, CancellationToken ct)
+    {
+        var finished = await drive.FinishConsentAsync(operation.Callback, ct);
+        if (!finished.IsSuccess)
+        {
+            return finished.Error;
+        }
+        var pending = finished.Value;
+        var account = await drive.AccountAsync(pending, ct);
+        var connection = await connections.GetAsync(pending.Connection, ct);
+        if (!account.IsSuccess || !connection.Reaches(account.Value))
+        {
+            await drive.RejectAsync(pending, ct);
+            return account.IsSuccess
+                ? Error.Conflict("agents.drive_other_account", "That consent reached another Acme account than the agent's Drive had: connect it to the same one.")
+                : account.Error;
+        }
+        connection.Reached(account.Value, pending.Generation);
+        var confirmed = await drive.ConfirmAsync(pending, ct);
+        return confirmed.IsSuccess ? Unit.Value : confirmed.Error;
+    }
+}
+```
+<!-- end-snippet -->
+
+While it waits, the consent before goes on being sent and refreshed. Confirmed, it's the one sent from then on, and every
+send and refresh under the one before is fenced: none of theirs is sent after it commits. Rejected, or its confirming
+transaction rolled back, the one before still stands. A newer consent supersedes one still waiting
+(`provider.consent_superseded` to a late confirm, and a late reject touches nothing), as does a disconnect or the row
+retired, which end both; and one no one decided on is forgotten once its attempt's lifetime (`AttemptLifetime`) has
+passed, by the store's clock, swept by Levee's jobs and by `LeveeSchema.SweepExpiredKeys` alike. A confirm answers
+`provider.consent_superseded` too where its row was given another holder since. The pending consent is good in the
+operation that finished it alone: its read is sent once, as one handoff to the wire (sent again only before the wire,
+never after a 401, which answers `provider.credential_refused`), to that one action, and nothing after a decision; a
+second decision, a send to any other action, and a send of the same grant after a confirm in the same operation (whose
+transaction holds the grant) are refused as they run. It names the row it's for (`Connection`, the row's key) and the
+scopes the vendor said it granted (`Scopes`).
+
+What a consent reached is kept with its generation (`ConsentGeneration`): which consent of the grant it is, a count of the
+grant's own that grows with each consent and each disconnect, of that very grant (its provider, its row, and the grant as
+`OAuthGrant.New()` made it, so one made again on the row counts apart). `ConfirmAsync` answers it, the pending consent
+names it (`Generation`), and `AuthorizationCode<T>.GenerationAsync(grant)` reads the one that stands, opening nothing. The
+app keeps its text (`ToString()`, read back by `ConsentGeneration.Parse`); a send made with
+`ProviderCredential.Granted(grant, generation)` goes only under that very consent, `provider.consent_superseded` and
+nothing sent once another stands.
+
+## A person's consent for a holder
+
+A holder with no browser (an agent) can't consent at a vendor. A person can, for it: an operation declaring
+`Holders = Holders.Consent` names the holder in its input (`IHeldOperation.HolderKey`, the finish's from its callback,
+`Callback.Holder`) and runs in its partition's scope, its caller signed in, holding none, and naming the sign-in it came
+from (`ISessionPrincipal`); a caller holding a holder, that one among them, is refused `scope.holder` before anything of
+the consent runs, and one naming no sign-in too. The database then shows the call that holder's rows, so it may make the
+holder's connection, flush it and begin its consent in the same operation, and finish it at the callback:
+
+<!-- snippet: agent-consent-root -->
+```csharp
+// An agent's Acme Drive, held to the agent: the row, and its grant's tokens, are the agent's, never a sibling agent's. The
+// agent has no browser, so an owner of the tenant consents for it; which account their consent reached is kept with that
+// consent's generation, so a later one that reaches another account is told apart.
+public sealed class AgentDriveConnection : IAggregateRoot
+{
+    private AgentDriveConnection(Guid id, string tenant, string agent)
+    {
+        Id = id;
+        Tenant = tenant;
+        Agent = agent;
+        Grant = OAuthGrant.New();
+    }
+
+    public Guid Id { get; private set; }
+
+    public string Tenant { get; private set; }
+
+    public string Agent { get; private set; }
+
+    public OAuthGrant Grant { get; private set; }
+
+    public string? Account { get; private set; }
+
+    public string? Consent { get; private set; }
+
+    public uint Version { get; private set; }
+
+    public static AgentDriveConnection Start(Guid id, string tenant, string agent) => new(id, tenant, agent);
+
+    /// <summary>Whether a consent that reached <paramref name="account"/> may stand: the account the agent's Drive reached before, or a first.</summary>
+    public bool Reaches(string account) => Account is null || Account == account;
+
+    public void Reached(string account, ConsentGeneration consent)
+    {
+        Account = account;
+        Consent = consent.ToString();
+    }
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: agent-consent-contract -->
+```csharp
+// An owner connects one of the tenant's agents to Acme Drive by their own consent, for the agent, which has no browser: both
+// steps consent for the agent the input names (Holders = Holders.Consent), under one access word, and the owner's call holds
+// no agent of its own.
+[Operation("agents.drive_connect", "owner", Summary = "Starts connecting an agent's Acme Drive by the owner's own consent: where their browser goes.",
+    Effects = Effects.Write, Idempotency = Idempotency.None, Holders = Holders.Consent)]
+public sealed record ConnectAgentDrive(string Tenant, Guid Agent, Guid Connection) : IOperation<OAuthConsentRequest>, IScopedOperation, IHeldOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+
+    string? IHeldOperation.HolderKey => $"agent:{Agent}";
+}
+
+// The callback's: the scope and the agent it was begun for, as the mapping checked them.
+[Operation("agents.drive_consent", "owner", Summary = "Finishes connecting an agent's Acme Drive, once the account it reached is the one it had.",
+    Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent, Holders = Holders.Consent,
+    Errors = ["agents.drive_other_account"])]
+public sealed record ConsentAgentDrive(OAuthConsentCallback Callback) : IOperation<Unit>, IScopedOperation, IHeldOperation
+{
+    string IScopedOperation.ScopeKey => Callback.Scope;
+
+    string? IHeldOperation.HolderKey => Callback.Holder;
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: agent-consent-web -->
+```csharp
+// An owner connects one of the tenant's agents: the same one call, its begin and its finish both consenting for the agent
+// (LEVEE254), the form's page at the agent's connection and Acme's way back its own path.
+public static IEndpointRouteBuilder MapAgentDriveConsent(this IEndpointRouteBuilder app)
+{
+    app.MapLeveeConsent<DriveConsentForm>("/{tenant}/agents/{agent:guid}/drive/{connection:guid}",
+        (string tenant, Guid agent, Guid connection) => new ConnectAgentDrive(tenant, agent, connection),
+        "/connections/agent-drive/callback", callback => new ConsentAgentDrive(callback));
+    return app;
+}
+```
+<!-- end-snippet -->
+
+It acts for the holder, never as it. Its begin, finish and disconnect reach a grant held by exactly that holder, never one
+another holds nor an unheld one; its finish is pending, always (`FinishAsync` and `ConsentAsync` are refused), its one
+read of who consented the only send it makes; and it opens no credential, sends nothing to any vendor, issues no key,
+enqueues no job, starts no process, opens and reads no subscription, sends no operation on, and keeps no read for the
+holder ([run-time checks](reference/run-time-checks.md#security)). No job, process or other operation sends it. Its attempt
+is bound to the person (their subject), the sign-in they began it in, the access word it was begun under and the holder:
+a callback another person sends, the same person from another sign-in, or a call holding the holder, finds none
+(`provider.consent_unknown`), spends nothing, and leaves it for the one who began it. Its tokens are sealed under the
+holder, as the holder's own consent's are: confirmed, they're sent by a call holding that holder, and opened by no other's.
+Its begin and finish both consent for the holder, under one access word, and the mapping that pairs them is refused
+otherwise ([LEVEE254](rules.md#levee254-a-persons-consent-for-a-holder-is-begun-and-finished-under-one-access-word)); each
+is authorized as it's sent, so a person whose access was taken between the begin and the callback is refused at the
+finish, nothing spent. One provider's callback sends one finish, so a vendor that members connect themselves and that a
+person connects agents to is two providers, each with its own redirect URI.
+
+A sign-in a principal names is the app's mapper's to make from the authenticated session: Levee's generated sign-in fills a
+record's `string SessionId` from the token's `sid`, and the record declares `: ISessionPrincipal`; an app on another
+identity provider maps its session's id the same way. A Host of 0.20 finishes no consent for a holder: roll every Host to
+0.21 before mapping one.
+
+## One consent, several hosts
+
+A vendor whose one consent reaches several hosts (Google's mail, contacts and documents, each at its own `googleapis.com`
+host) is a provider for each host, and one of them owns the grant: it's registered with `AddLeveeAuthorizationCode`, and
+the others with `AddLeveeGrantOf<TOwner>()`, sending the connection's grant as the owner's actions do:
+
+<!-- snippet: consent-hosts -->
+```csharp
+// Acme's documents are at another host, under the member's one consent to Acme: a provider of its own, its own origin, sending
+// the Drive's grant. The Drive's provider owns it: it's consented to, refreshed and disconnected there.
+[Settings("AcmeDocs")]
+internal sealed partial record AcmeDocsSettings(Uri Url);
+
+[Provider("acme_docs", Naming = JsonKnownNamingPolicy.SnakeCaseLower, Dev = DevUses.Real, Because = "A user's documents are reached under their own consent to Acme Drive")]
+internal sealed class AcmeDocsApi(ProviderClient<AcmeDocsApi> docs)
+{
+    [ProviderAction("documents.list", Acts.Reads)]
+    public Task<Result<AcmeFiles>> DocumentsAsync(OAuthGrant grant, CancellationToken ct) =>
+        docs.SendAsync<AcmeFiles>(ProviderRequest.Get("documents").WithCredential(ProviderCredential.Granted(grant)), ct);
+}
+
+internal static class AcmeDocsSetup
+{
+    [AdapterSetup]
+    internal static void AddAcmeDocs(IServiceCollection services, IConfiguration configuration) =>
+        services.AddLeveeProvider<AcmeDocsApi, AcmeDocsSettings>(settings => settings.Url).AddLeveeGrantOf<AcmeDriveApi>();
+}
+```
+<!-- end-snippet -->
+
+The grant is the owner's: kept once, under the owner's provider name, refreshed one exchange at a time at the owner's
+token endpoint, so a refresh one host made is the token the other sends next. It's begun, finished and disconnected
+through `AuthorizationCode<TOwner>` alone, and a disconnect or a newer consent holds for every host. What each send is
+stays its own provider's: it goes only to the origin that provider was registered with as the Host started (a sharer
+whose client is configured onto a sibling's origin, or any other, sends nothing), within its own timeouts, logged,
+traced, billed and told to `ICredentialOpenings` as its own provider and action; a 401 refreshes the grant and sends once
+more, as a retry of its own send. A redirect is an answer, never followed.
+
+The owner's provider name is the grant's identity: renaming it, or making another provider the owner, orphans every
+consent kept under it, and each member consents again. A sharer registered with a credential of its own
+(`AddLeveeKey`, client credentials, `AddLeveeAuthorizationCode`) is refused as it's registered; one naming an owner
+that isn't registered with grants, or that shares another's, or one whose address isn't https, is refused as the Host
+starts ([the decision](decisions/one-consent-sent-to-a-vendors-several-hosts.md)).
 
 ## A tenant's endpoint
 
@@ -1199,7 +1489,13 @@ inside the same fill, it queues behind the migration again.
   [LEVEE151](rules.md#levee151-a-users-authorization-code-is-exchanged-by-levee)); as it runs, a grant sent or consented to
   outside the operation that loaded it, in the one that made it, without one where the provider takes grants, a consent
   outside an External operation, a grant replaced or removed without its disconnect, a token endpoint's transport that
-  isn't Levee's ([run-time checks](reference/run-time-checks.md#vendor-calls)).
+  isn't Levee's; a pending consent sent to any action but its one read of who consented, twice, outside the operation
+  that finished it, or decided twice ([run-time checks](reference/run-time-checks.md#vendor-calls)).
+- **A person's consent for a holder:** a begin and finish that don't both consent for it under one access word
+  ([LEVEE254](rules.md#levee254-a-persons-consent-for-a-holder-is-begun-and-finished-under-one-access-word)), one that names
+  no holder or partition ([LEVEE215](rules.md#levee215-a-holder-named-by-the-input-is-the-platforms-own-operations)); as it
+  runs, a caller holding a holder or naming no sign-in, a grant held by another holder or none, a finish that isn't pending,
+  and anything of the holder's used ([run-time checks](reference/run-time-checks.md#security)).
 - **As it runs:** a credential not yet sealed reaching the database, set from another row or from no row, sent before it's
   saved, outside the operation that loaded it or in the one that sealed it, to an address that isn't https, or without a
   key ring; a selection that isn't one of the record's members; a connection's client sent

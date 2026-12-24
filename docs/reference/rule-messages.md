@@ -1185,6 +1185,14 @@ The app composes Levee.Invitations, whose staff's levee.invitations.invite invit
 … takes its holder from its input (… is an IHeldOperation) and a client can call it: Levee refuses an input's holder to every caller but the platform, so every client's call is refused scope.holder, and a caller that held one could otherwise name a sibling's. Fix: a client's holder is its caller's: take IHeldOperation off … and make the caller an IScopedPrincipal and an IHeldPrincipal (its ScopeKey and string Holder from its credentials); the platform's own work for one holder is [Operation("…", "<your-access>", Internal = true)]
 ```
 
+```text wrap
+… consents for a holder (Holders = Holders.Consent), and … doesn't name the one it consents for in the partition it runs in, so every call would be refused scope.holder. Fix: name the holder and its partition in the input, public sealed record …(string Tenant, string Holder, <YourMembers>) : IOperation<YourResult>, IScopedOperation, IHeldOperation { string IScopedOperation.ScopeKey => Tenant; string? IHeldOperation.HolderKey => Holder; }, its finish's from its callback: Callback.Scope and Callback.Holder
+```
+
+```text wrap
+… consents for a holder (Holders = Holders.Consent) and is a subscription (…), and a person consenting for a holder begins and finishes its consent by writes, reading nothing of the holder's, so every call would be refused scope.holder. Fix: take Holders = Holders.Consent off …; the holder's own stream is opened by the holder (its caller an IHeldPrincipal), or managed by Holders = Holders.Any
+```
+
 ## LEVEE216: A held credential is opened by its holder's call
 
 ```text wrap
@@ -1249,6 +1257,12 @@ The app composes Levee.Invitations, whose staff's levee.invitations.invite invit
 
 ```text wrap
 … answers a form's POST with LeveeConsent.Begin, as before 0.18, which no longer exists: its form's page, its begin and its callback are mapped by one call, which marks the begin, checks its token for the session and holds the vendor's redirect URI to the callback. Fix: map all three at once, the form's page at your form's path, its POST the begin, …; then delete this route, the form page's route and the callback's MapLeveeConsent
+```
+
+## LEVEE254: A person's consent for a holder is begun and finished under one access word
+
+```text wrap
+This consent's begin, …, and its finish, …, …: a person's consent for a holder is begun and finished by operations that both consent for it (Holders = Holders.Consent), under one access word, so whoever may begin it is whoever may finish it. Fix: declare both so, each returned as its own type, [Operation("<your-begin>", "…", Effects = Effects.Write, Idempotency = Idempotency.None, Holders = Holders.Consent)] on the begin and [Operation("<your-finish>", "…", Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent, Holders = Holders.Consent)] on the finish
 ```
 
 ## LEVEE260: A destructive operation is a write a person approves
