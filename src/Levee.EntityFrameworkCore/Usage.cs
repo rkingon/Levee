@@ -50,8 +50,7 @@ internal sealed class PostgresUsageLedger(IServiceProvider services, TimeProvide
 
     /// <summary>Unreached, out of connections, or a COMMIT whose answer was lost: tried again under the same id.</summary>
     private static bool Unconfirmed(Exception e) =>
-        e is NpgsqlException { IsTransient: true } or (NpgsqlException and not PostgresException) or CommitUnconfirmedException
-        || (e is InvalidOperationException && e.InnerException is not null && Unconfirmed(e.InnerException));
+        e is NpgsqlException { IsTransient: true } or (NpgsqlException and not PostgresException) or CommitUnconfirmedException;
 
     private static async Task BesideAsync(UsageEntry entry, UsageFor recordedFor, CancellationToken ct)
     {

@@ -40,13 +40,12 @@ public sealed class MeterAnalyzer : DiagnosticAnalyzer
     private static void OnType(SymbolAnalysisContext context, Role role, bool declares)
     {
         var type = (INamedTypeSymbol)context.Symbol;
-        var seen = new Dictionary<string, (string? Unit, bool Recorded)>(StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var attribute in type.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == Meter && a.ConstructorArguments.Length == 2))
         {
             var at = attribute.ApplicationSyntaxReference?.GetSyntax(context.CancellationToken).GetLocation() ?? type.Locations.FirstOrDefault() ?? Location.None;
             var name = attribute.ConstructorArguments[0].Value as string ?? "";
             var unit = attribute.ConstructorArguments[1].Value as string;
-            var recorded = attribute.NamedArguments.FirstOrDefault(n => n.Key == "Recorded").Value.Value is true;
             if (!declares)
             {
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.MeterOutsideAdapter, at, type.Name, $"declares the meter '{name}'", role));
@@ -54,13 +53,12 @@ public sealed class MeterAnalyzer : DiagnosticAnalyzer
             }
             var wrong = !MeterNames.IsName(name) ? "with a name that isn't lowercase words of letters, digits and underscores separated by dots, at most 128 characters"
                 : !MeterNames.IsUnit(unit) ? $"in the unit '{unit}', which isn't printable ASCII without spaces, at most 32 characters"
-                : seen.ContainsKey(name) ? "twice"
+                : !seen.Add(name) ? "twice"
                 : null;
             if (wrong is not null)
             {
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.MeterMalformed, at, type.Name, name, wrong));
             }
-            seen[name] = (unit, recorded);
         }
     }
 
