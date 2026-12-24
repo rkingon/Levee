@@ -39,8 +39,9 @@ public sealed class ConsentRefusedState
     public string Back { get; }
 
     /// <summary>
-    /// A callback whose finish didn't answer just now, nothing spent and its attempt kept: the same address again in a moment
-    /// (a reload) may finish it. Otherwise <see cref="Back"/> begins again.
+    /// A callback whose finish the key ring or the store didn't answer just now: the same address again in a moment (a reload)
+    /// finishes it where nothing was spent, and where its code was spent already answers that it begins again. Otherwise
+    /// <see cref="Back"/> begins again.
     /// </summary>
     public bool Retryable { get; }
 

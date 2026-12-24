@@ -411,7 +411,7 @@ public sealed class OAuthExchangeTests(PostgresFixture postgres) : IClassFixture
 
         var files = await On(a, new CountLinkFiles(link, ada.Tenant), ada);
 
-        Assert.Equal(LeveeErrors.ProviderUnavailable, files.Error?.Code);
+        Assert.Equal(LeveeErrors.StoreUnavailable, files.Error?.Code);
         Assert.Equal("Bearer a-1", Assert.Single(_api.Sent).Authorization);
     }
 

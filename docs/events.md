@@ -437,6 +437,11 @@ transiently alone) is sent an event at a time again on its retry, each event und
 taken alone. An effect that may have acted (`effect.may_have_acted`) is no refusal and is never rejected for its failure: it's
 retried as it was sent, for an operator to settle.
 
+A drain that sends each event as an operation has its failure as a result, not an exception: it rethrows the result's
+error, `if (!sent.IsSuccess) throw new OperationFailedException(sent.Error);`, so a refusal rejects that event and a
+transient failure retries the batch. `sent.Value` on a failed result throws `InvalidOperationException`, a bug's
+exception, which retries the batch whole whatever the error.
+
 A transient failure (anything else: a timeout, an unreachable receiver, `store.unavailable`) is retried whole, under the
 batch's own id, however long, unless the drain caps its attempts, `d.Attempts = 10`. The batch in flight's failures in a
 row are counted on its cursor (`failures`, `failure`, `failed_at`, and `alone` where it was last sent an event at a time),

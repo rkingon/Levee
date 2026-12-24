@@ -11,7 +11,9 @@ its handoff to the wire), once (`FailNext`) or until disposed (`Fail`), for one 
 `LeveeErrors`' codes as the kind Levee answers it as, the dispatcher's bug answer (`Internal`), and either thrown where no
 result carries it (`Failed`); `AddLeveeJobBarrier()` holds the next run of one operation's job in one scope before its unit
 of work opens, until the test releases it. The scaffold's `PipelineFixture` exposes the first and the last beside its wires
-([What Levee holds, failed or held by a test](../testing.md#what-levee-holds-failed-or-held-by-a-test)).
+([What Levee holds, failed or held by a test](../testing.md#what-levee-holds-failed-or-held-by-a-test)). A send the grant
+store fails is answered `store.unavailable`, the store's, apart from a vendor's `provider.unavailable`, as production's is
+from 0.22.
 
 **Why:** a consumer's tools couldn't test their unavailable path (a grant store that doesn't answer), its fakes couldn't hand
 back some of Levee's failures without firing the real path (a nested write, to get its refusal), and a test of a reply

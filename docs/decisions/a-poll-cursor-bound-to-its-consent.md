@@ -20,6 +20,18 @@ cursor bound to the consent before, which its next claim forgets. A root
 its row is gone or moved to another owner or holder, its consent superseded, or (a child's) its child no longer listed under
 a root `where` takes. A root with no grant is bound to its row alone, as before. A consent held as none (a send fenced at
 generation 0) is answered `provider.consent_required` while none stands, and `provider.consent_superseded` once one does.
+A page read as its root stopped being the one read (out of `where`, moved) releases its claim too, so the next poll is
+never answered held until the lease ends.
+
+Built, from a trial: a consent the app confirms as continuing the one it replaces
+(`AuthorizationCode<T>.ConfirmContinuingAsync(pending, replaced)`, the app's assertion after its read of who consented
+that the same account was reached) carries the cursors bound to the replaced consent over to the new one, atomically with
+the confirm: the grant keeps the generation the consent's line began at, written by that confirm alone, and a cursor whose
+consent lies in the line standing is claimed under the new consent and read on from where it was. Only the consent
+standing as the callback took its turn is continued; one disconnected, retired or never consented to answers
+`provider.consent_discontinued`, nothing changed and the pending consent still waiting
+([A consent the app confirms](../connections.md#a-consent-the-app-confirms)). A page read while the consent was continued
+is kept nowhere, its claim released, and read again from the cursor under the new consent.
 
 Upgrading: a cursor kept before 0.22 has no binding. One under a grant is read from nothing at its first claim; one with no
 grant is adopted. Through the rolling deploy a 0.21 Worker never claims a cursor a 0.22 one bound to a grant, and its
@@ -31,7 +43,15 @@ old consent's cursor was read against the new consent's mailbox, possibly anothe
 was read under, checked as it's claimed and as its page is kept, holds whatever ran or didn't; sweeping by what it's bound
 to rather than by the filter keeps what the filter only paused.
 
-Not taken: binding to the generation that stands at the first read after the upgrade (no Worker can tell a reconnect that
+A reconnect of the same account read its feed again from nothing: for a mailbox's history after weeks, the vendor's own
+cursor had expired, so the app fetched the whole mailbox again since the binding began. Levee can't tell an account, so
+the app says so, and the safe default stays the one taken when it doesn't.
+
+Not taken: carrying a cursor from any consent but the one standing (a consent before a disconnect, or one confirmed
+without the declaration, is of another line, whatever account the app reads later); Levee reading the account itself (a
+vendor's identity read is the app's action, `ReadsWhoConsented`); a page read during the continuation kept (its read was
+fenced to the consent before; reading it again costs a page, keeping it would make the fence's answer depend on timing);
+binding to the generation that stands at the first read after the upgrade (no Worker can tell a reconnect that
 happened while none ran); the inbox's dedupe identity made consent-aware (a poll and a webhook of one connection share it on
 purpose, and every kept key would change meaning: an account whose vendor's ids repeat across accounts names its events by
 the account too); a held socket's claim, bound the same way, [open](a-held-socket-bound-to-its-consent.md).

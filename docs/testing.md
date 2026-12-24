@@ -737,8 +737,8 @@ its `ConfigureTestServices`.
 `GrantStoreStep.Decision` (whether a token may be sent) or `Handoff` (a token handed to the wire), or fails either. It fails
 the test's own tenant alone (a partition's scope key: a send in no one's scope isn't targeted), so the classes running beside
 it send as before, and the store itself, with every check of it
-as the Host starts, stays the one the Host composes. The send answers what production's would, `provider.unavailable`, and
-nothing reaches the vendor:
+as the Host starts, stays the one the Host composes. The send answers what production's would, `store.unavailable`, the
+store's silence and never the vendor's `provider.unavailable`, and nothing reaches the vendor:
 
 <!-- snippet: grant-store-fault-test -->
 ```csharp
@@ -757,7 +757,7 @@ public async Task A_drive_whose_grant_store_doesnt_answer_is_unavailable_and_sen
 
     var files = await Dispatcher.SendAsync(new CountDriveFiles(connection, ada.Tenant), ada, Ct);
 
-    Outcomes.Failed(files, ErrorKind.Unavailable, LeveeErrors.ProviderUnavailable);
+    Outcomes.Failed(files, ErrorKind.Unavailable, LeveeErrors.StoreUnavailable);
     Assert.Equal(sent, pipeline.Drive.Sent.Count);
 }
 ```
@@ -775,6 +775,11 @@ operation's, or its discard's; a job in no one's scope isn't held) once it's aut
 queued it and the job's run, with no timed wait: `using var held = pipeline.Jobs.Hold<SendReply>(tenant);`, the write, `await
 held.ReachedAsync(ct);`, what's asserted mid-flight (the reply queued, nothing sent), then `held.Release();` and a wait for
 what the run commits. A run the policy refuses never reaches the barrier, since it's held once authorized.
+
+A process's step has no job to hold. A wait inside one needs no barrier where the process waits through the `TimeProvider`
+it's given (`await Task.Delay(wait, time, ct)`): the fixture's `FakeTimeProvider` advanced past it ends the wait. A
+`context.Snooze` is the queue's schedule, taken again by the database's clock, which a fake doesn't move
+([an open decision](decisions/a-barrier-at-a-process-step.md)).
 
 
 ## What holds it
@@ -814,6 +819,9 @@ A pipeline project beside the app's own (a suite over a fixture app, as Levee's 
 and read for the catalog all the same. A unit or browser project is never held to one.
 
 ## Not here
+
+- [A barrier at a process's step](decisions/a-barrier-at-a-process-step.md): open; a wait through the injected
+  `TimeProvider` is a fake clock's to end.
 
 - [A fixture's database cloned from one migrated once](decisions/a-migrated-template-cloned-per-fixture.md): held; a
   clone holds none of what's granted on the database it was cloned from.

@@ -279,3 +279,7 @@ static Levee.Http.ProviderRequest.Post(Levee.TenantEndpoint! endpoint, Levee.Htt
 static Levee.Http.ProviderRequest.Post(string! path, Levee.Http.ProviderContent! content) -> Levee.Http.ProviderRequest!
 static Levee.Http.ProviderRequest.Put(Levee.TenantEndpoint! endpoint, Levee.Http.ProviderContent! content) -> Levee.Http.ProviderRequest!
 static Levee.Http.ProviderRequest.Put(string! path, Levee.Http.ProviderContent! content) -> Levee.Http.ProviderRequest!
+<<<<<<< HEAD
+=======
+Levee.Http.AuthorizationCode<TClient>.ConfirmContinuingAsync(Levee.PendingConsent! pending, Levee.ConsentGeneration replaced, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.ConsentGeneration>>!
+>>>>>>> origin/release/levee-0.22.0

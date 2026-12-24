@@ -409,22 +409,43 @@ internal sealed class InboundSchema : ModuleSchema
                   from {{schema}}.{{InboundCursorTable}} c where c.source = p_source order by c.namespace, c.{{InboundCursorChildColumn}};
               end $$;
             -- What a poll of a root is bound to now (0.22.0): '{}' where its type has no grant (p_grant null); otherwise its grant (null
-            -- where the row has none, p_grant empty) and each provider's generation that stands on it, one never consented to left out.
+            -- where the row has none, p_grant empty) and each provider's generation that stands on it, one never consented to left out,
+            -- and, for a provider whose consent the app confirmed as continuing an earlier one, the generation its line began at.
             create or replace function {{schema}}.levee_inbound_poll_bound(p_grant text) returns jsonb
               language plpgsql stable security definer set search_path = {{schema}}, pg_temp
               as $$
+              declare v_lines jsonb;
               begin
                 if p_grant is null then
                   return '{}'::jsonb;
                 end if;
+                -- Read by name from the row, so a schema whose release migration hasn't run yet (no line kept) binds as before.
+                select jsonb_object_agg(r.provider, (to_jsonb(r) ->> 'line')::bigint order by r.provider) into v_lines
+                  from {{schema}}.{{LeveeSchema.OAuthGrantTable}} r
+                  where r.connection = p_grant and r.generation > 0 and (to_jsonb(r) ->> 'line_of')::bigint = r.generation
+                    and (to_jsonb(r) ->> 'line')::bigint <> r.generation;
                 return jsonb_build_object('grant', nullif(p_grant, ''), 'consents', coalesce((select jsonb_object_agg(r.provider, r.generation order by r.provider)
-                  from {{schema}}.{{LeveeSchema.OAuthGrantTable}} r where r.connection = p_grant and r.generation > 0), '{}'::jsonb));
+                  from {{schema}}.{{LeveeSchema.OAuthGrantTable}} r where r.connection = p_grant and r.generation > 0), '{}'::jsonb))
+                  || case when v_lines is null then '{}'::jsonb else jsonb_build_object('lines', v_lines) end;
               end $$;
             -- Whether a cursor bound to p_bound may be read for a root bound to p_now: the same binding, or one kept before 0.22.0 for a
-            -- root with no grant.
+            -- root with no grant. A page is kept, and a refusal backed off, only so.
             create or replace function {{schema}}.levee_inbound_poll_bound_holds(p_bound jsonb, p_now jsonb) returns boolean
               language sql immutable set search_path = {{schema}}, pg_temp
               as $$ select p_bound is not distinct from p_now or (p_bound is null and p_now = '{}'::jsonb) $$;
+            -- Whether a cursor bound to p_bound is the one to claim and keep for a root bound to p_now (0.22.0): it holds, or it's of the
+            -- same grant and providers, and each provider's consent it was read under is in the line that stands, from where that line
+            -- began to the generation standing. A generation in between stood only as a continuation: a consent no one continued begins
+            -- a line of its own, past every earlier one.
+            create or replace function {{schema}}.levee_inbound_poll_bound_continues(p_bound jsonb, p_now jsonb) returns boolean
+              language sql immutable set search_path = {{schema}}, pg_temp
+              as $$ select {{schema}}.levee_inbound_poll_bound_holds(p_bound, p_now)
+                or (p_now ? 'lines' and p_bound ? 'consents' and p_bound -> 'grant' is not distinct from p_now -> 'grant'
+                  and (select coalesce(array_agg(k order by k), '{}') from jsonb_object_keys(p_bound -> 'consents') k)
+                    = (select coalesce(array_agg(k order by k), '{}') from jsonb_object_keys(p_now -> 'consents') k)
+                  and not exists (select 1 from jsonb_each_text(p_now -> 'consents') n(provider, generation)
+                    where (p_bound -> 'consents' ->> n.provider)::bigint
+                      not between coalesce((p_now -> 'lines' ->> n.provider)::bigint, n.generation::bigint) and n.generation::bigint)) $$;
             -- A source's fan-out (0.22.0): as 0.12.0's, and each standing cursor of p_bound_* (its namespace, child, version as the
             -- listing read it, and its root's grant) whose binding no longer holds swept, unless it changed since or a poll holds
             -- it: a cursor is swept only when its row is gone or rebound (p_dead) or the consent it was read under is superseded,
@@ -441,7 +462,7 @@ internal sealed class InboundSchema : ModuleSchema
                     as b(namespace, child, version, grant_connection)
                   where c.source = p_source and c.namespace = b.namespace and c.{{InboundCursorChildColumn}} = b.child and c.xmin::text = b.version
                     and coalesce(c.claimed_until <= clock_timestamp(), true)
-                    and not {{schema}}.levee_inbound_poll_bound_holds(c.{{InboundCursorBoundColumn}}, {{schema}}.levee_inbound_poll_bound(b.grant_connection));
+                    and not {{schema}}.levee_inbound_poll_bound_continues(c.{{InboundCursorBoundColumn}}, {{schema}}.levee_inbound_poll_bound(b.grant_connection));
                 return query select * from {{schema}}.levee_inbound_poll_swept(p_jobs, p_source, p_queue, p_namespaces, p_children, p_connections, p_roots,
                   p_dead, p_dead_children, p_dead_versions, p_stale);
               end $$;
@@ -534,12 +555,13 @@ internal sealed class InboundSchema : ModuleSchema
                   return null;
                 end if;
                 -- Read again under the cursor's lock: a claimant that read an older consent before another's poll under the newer one
-                -- finds what that poll bound, and forgets none of it.
+                -- finds what that poll bound, and forgets none of it. One carried by a continuation is bound to the consent standing,
+                -- keeping all it was, so its read is fenced to that one.
                 v_bound := {{schema}}.levee_inbound_poll_bound(p_grant);
-                if not {{schema}}.levee_inbound_poll_bound_holds(r.{{InboundCursorBoundColumn}}, v_bound) then
+                if not {{schema}}.levee_inbound_poll_bound_continues(r.{{InboundCursorBoundColumn}}, v_bound) then
                   update {{schema}}.{{InboundCursorTable}} c set cursor = null, failures = 0, next_at = null, {{InboundCursorBoundColumn}} = v_bound, at = clock_timestamp()
                     where c.source = p_source and c.namespace = p_namespace and c.{{InboundCursorChildColumn}} = p_child returning * into r;
-                elsif r.{{InboundCursorBoundColumn}} is null then
+                elsif r.{{InboundCursorBoundColumn}} is distinct from v_bound then
                   update {{schema}}.{{InboundCursorTable}} c set {{InboundCursorBoundColumn}} = v_bound
                     where c.source = p_source and c.namespace = p_namespace and c.{{InboundCursorChildColumn}} = p_child returning * into r;
                 end if;
@@ -624,9 +646,10 @@ internal sealed class InboundSchema : ModuleSchema
                 return jsonb_build_object('held', true, 'accepted', v_accepted, 'duplicates', v_duplicates, 'reopened', v_reopened);
               end $$;
             -- A page kept only while the cursor's binding is what its root is bound to now (0.22.0): one read as the consent changed is
-            -- kept nowhere, its claim released, and the next poll reads from nothing under the consent that stands. The check is the
-            -- page's moment: its read was fenced to the claimed consent, so a consent that commits after it finds the cursor bound to
-            -- the one before, which its next claim forgets.
+            -- kept nowhere, its claim released, and the next poll reads under the consent that stands, from nothing, or from where it
+            -- was where the app confirmed that consent as continuing the one before. The check is the page's moment: its read was
+            -- fenced to the claimed consent, so a consent that commits after it finds the cursor bound to the one before, which its
+            -- next claim forgets or carries.
             create or replace function {{schema}}.levee_inbound_poll_accept(p_jobs regclass, p_source text, p_namespace text, p_child text, p_claim uuid, p_from text,
               p_next text, p_wait interval, p_events jsonb, p_connection text, p_subject text, p_scope text, p_parent text, p_partition text, p_queue text,
               p_max_attempts integer, p_holder text, p_grant text)
@@ -677,7 +700,7 @@ internal sealed class InboundSchema : ModuleSchema
                 return true;
               end $$;
             -- A refusal backed off only while the cursor's binding holds (0.22.0), as an accept is kept: one under a consent since
-            -- superseded releases its claim, and the next poll reads from nothing, at once.
+            -- superseded, or continued, releases its claim, and the next poll reads again at once.
             create or replace function {{schema}}.levee_inbound_poll_refused(p_source text, p_namespace text, p_child text, p_claim uuid, p_from text, p_every interval,
               p_grant text)
               returns boolean language plpgsql security definer set search_path = {{schema}}, pg_temp
@@ -1170,6 +1193,7 @@ internal sealed class InboundSchema : ModuleSchema
             revoke all on function {{schema}}.levee_inbound_poll_held(text, text, text, uuid, text) from public;
             revoke all on function {{schema}}.levee_inbound_poll_bound(text) from public;
             revoke all on function {{schema}}.levee_inbound_poll_bound_holds(jsonb, jsonb) from public;
+            revoke all on function {{schema}}.levee_inbound_poll_bound_continues(jsonb, jsonb) from public;
             revoke all on function {{schema}}.levee_inbound_poll_swept(regclass, text, text, text[], text[], text[], text[], text[], text[], text[], interval) from public;
             revoke all on function {{schema}}.levee_inbound_poll_guard() from public;
             revoke all on function {{schema}}.levee_inbound_socket_guard() from public;

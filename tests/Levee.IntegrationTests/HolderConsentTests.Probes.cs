@@ -93,6 +93,9 @@ internal static class FinishPlans
     public static readonly ConcurrentDictionary<Guid, FinishPlan> ByLink = new();
 
     public static FinishPlan Of(Guid link) => ByLink.TryGetValue(link, out var plan) ? plan : new FinishPlan(FinishStep.Confirm);
+
+    /// <summary>What a continuing confirm answered, by the link's id: its error's code, or <c>confirmed</c>.</summary>
+    public static readonly ConcurrentDictionary<Guid, string> Continued = new();
 }
 
 internal enum FinishStep
@@ -107,6 +110,12 @@ internal enum FinishStep
 
     /// <summary>Confirmed with no write of the app's: what Levee itself checks of the row is all that holds it.</summary>
     ConfirmAlone,
+
+    /// <summary>
+    /// The same account read again: confirmed as continuing the consent kept with it, and where that's refused, confirmed
+    /// without, as the refusal's fix says.
+    /// </summary>
+    Continue,
 }
 
 /// <summary>A finish's plan, and where it waits (after its read, before its decision; after its decision, before its commit).</summary>
@@ -274,12 +283,34 @@ internal abstract class FinishingAgentLink(IAgentLinks links, IFlush flush, Auth
             await consents.RejectAsync(pending, ct);
             return Error.Forbidden("probe.refused", "Not the account this agent may use.");
         }
+        var (account, kept) = (link.Account, link.Generation);
         if (plan.Step != FinishStep.ConfirmAlone)
         {
             link.Reached(who.Value.Email, pending.Generation);
             await flush.FlushAsync(ct);
         }
-        var confirmed = await consents.ConfirmAsync(pending, ct);
+        Result<ConsentGeneration> confirmed;
+        if (plan.Step == FinishStep.Continue && account == who.Value.Email && kept is not null)
+        {
+            try
+            {
+                confirmed = await consents.ConfirmContinuingAsync(pending, ConsentGeneration.Parse(kept), ct);
+            }
+            catch (InvalidOperationException e)
+            {
+                FinishPlans.Continued[pending.Connection] = e.Message;
+                throw;
+            }
+            FinishPlans.Continued[pending.Connection] = confirmed.Error?.Code ?? "confirmed";
+            if (confirmed.Error?.Code == LeveeErrors.ProviderConsentDiscontinued)
+            {
+                confirmed = await consents.ConfirmAsync(pending, ct);
+            }
+        }
+        else
+        {
+            confirmed = await consents.ConfirmAsync(pending, ct);
+        }
         if (plan.AfterDecision is { } after)
         {
             await after.PassAsync();

@@ -234,8 +234,7 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
         }
         if (!kept)
         {
-            LogLost(log, source.Name);
-            return PollEnd.Lost;
+            return await LostAsync(source, polled, target, claim, ct);
         }
         for (var i = 0; i < accepted; i++)
         {
@@ -250,6 +249,17 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
             Telemetry.Delivery(source.Name, "duplicate", log);
         }
         return PollEnd.Accepted;
+    }
+
+    /// <summary>
+    /// Nothing kept: the claim given up too, since a root no longer as read (out of <c>where</c>, moved) fails the check before
+    /// the store releases anything, and a claim left to its lease answers every poll until then as held.
+    /// </summary>
+    private async Task<PollEnd> LostAsync(InboundSource source, Connected polled, string child, PollClaim claim, CancellationToken ct)
+    {
+        LogLost(log, source.Name);
+        await ReleaseAsync(source, polled, child, claim, ct);
+        return PollEnd.Lost;
     }
 
     /// <summary>The claim given up, so the next tick polls the connection again; best effort, since its lease ends anyway.</summary>
@@ -276,8 +286,7 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
         {
             if (!await BackOffAsync(source, polled, child, claim, ct))
             {
-                LogLost(log, source.Name);
-                return PollEnd.Lost;
+                return await LostAsync(source, polled, target, claim, ct);
             }
         }
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)

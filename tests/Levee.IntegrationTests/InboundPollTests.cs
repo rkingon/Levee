@@ -417,6 +417,7 @@ public sealed class InboundPollTests(OwnPostgresFixture postgres) : IClassFixtur
 
         Assert.Equal(PollEnd.Lost, await polling);
         Assert.Equal("", await ReceiptsAsync(db));
+        // The other poll's claim: a lost poll releases only its own.
         Assert.Equal("-|0|True|", await CursorsAsync(db));
     }
 
@@ -456,7 +457,7 @@ public sealed class InboundPollTests(OwnPostgresFixture postgres) : IClassFixtur
 
         Assert.Equal(PollEnd.Lost, await polling);
         Assert.Equal("", await ReceiptsAsync(db));
-        Assert.Equal("-|0|True|", await CursorsAsync(db));
+        Assert.Equal("-|0|False|", await CursorsAsync(db));
     }
 
     [Fact]
@@ -497,7 +498,7 @@ public sealed class InboundPollTests(OwnPostgresFixture postgres) : IClassFixtur
 
         Assert.Equal(PollEnd.Lost, await polling);
         Assert.Equal("", await ReceiptsAsync(db));
-        Assert.Equal("-|0|True|", await CursorsAsync(db));
+        Assert.Equal("-|0|False|", await CursorsAsync(db));
     }
 
     [Fact]
