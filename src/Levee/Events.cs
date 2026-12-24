@@ -494,7 +494,7 @@ public sealed record EventBatch(string Drain, ProductEventSource Source, IReadOn
 /// Levee knows nothing downstream (funnels, identity, consent): a drain only carries the facts.
 /// </summary>
 [Brief("Product analytics: what every caller did, without instrumenting each screen",
-    Shape = "Levee.Events referenced from the project declaring the app's context, then in AddLeveeOperations: o.Events(e => e.Drain(\"warehouse\", EventsFrom.Beginning, sp => new MyDrain(...), d => { d.DataSource = _ => LeveeDataSource.Create(configuration, environment, \"drain\"); d.Filter.WithoutSubjects(SubjectKind.Operator); })), drained where the process adds Levee's jobs, and an IEventDrain: every operation an event. Staff out by that filter, never an app flag.",
+    Shape = "Levee.Events referenced from the project declaring the app's context, then in AddLeveeOperations: o.Events(e => e.Drain(\"warehouse\", EventsFrom.Beginning, sp => new MyDrain(...), d => { d.DataSource = _ => LeveeDataSource.Create(configuration, environment, \"drain\"); d.Filter.WithoutSubjects(SubjectKind.Operator); })), drained where the process adds Levee's jobs, and an IEventDrain: every operation an event. Staff out by that filter, never an app flag. A drain never retries an event itself: what it can never deliver it throws (a refusal, OperationFailedException, or ProductEventsRejectedException), rejected alone while the rest goes on; d.Attempts, only for a receiver deduping on event_id, caps a transient failure.",
     Index = "`o.Events(e => e.Drain(name, EventsFrom.Beginning, sp => drain, d => ...))` and an `IEventDrain`",
     Doc = "docs/events.md#Product analytics")]
 public interface IEventDrain

@@ -478,6 +478,32 @@ public Task<Result<Landing<AcmeLetter>>> FindAsync([SendId] string reference, Ca
 ```
 <!-- end-snippet -->
 
+A vendor may put an id of its own on what it sends in place of the one the app gave it (a mail vendor replacing the
+message's `Message-ID`), so a landing that looks the send up by the app's id misses one that went, and `Absent` sends it
+twice. The read looks up a marker the app chooses and the vendor keeps and answers with instead (a custom header, a metadata
+field), the send id itself, set on the request where the action sends it, never trusted to the caller, and read back through
+the same account. A vendor whose search by it lags its writes answers `Unknown` on a miss:
+
+<!-- snippet: provider-once-marker -->
+```csharp
+// Acme Post sends a notice under an id of its own, in place of the one the app gave it, so a landing keyed on the app's id
+// would miss a notice that went. The send id rides in a field Acme keeps and answers with, metadata.send_id, set here where
+// it's sent, and the landing looks that up in the same account. Acme's search by it can lag its writes: a miss is Unknown.
+[ProviderAction("notices.send", Acts.Once)]
+public Task<Result<AcmeNotice>> SendNoticeAsync(AcmeNoticeRequest notice, [SendId] string sendId, CancellationToken ct) =>
+    acme.SendAsync<AcmeNotice>(ProviderRequest.Post("notices", notice with { Metadata = new AcmeNoticeMetadata(sendId) }).WithIdempotencyKey(sendId),
+        c => FindNoticeAsync(sendId, c), ct);
+
+[ProviderAction("notices.find", Acts.Reads)]
+public Task<Result<Landing<AcmeNotice>>> FindNoticeAsync([SendId] string sendId, CancellationToken ct) =>
+    acme.SendAsync<Landing<AcmeNotice>>(ProviderRequest.Get($"notices?metadata.send_id={Uri.EscapeDataString(sendId)}"), reply => reply.Status switch
+    {
+        HttpStatusCode.OK => reply.Read<AcmeNotices>().Map(found => found.Data.Count > 0 ? Landing.Of(found.Data[0]) : Landing<AcmeNotice>.Unknown),
+        _ => reply.Unexpected(),
+    }, ct);
+```
+<!-- end-snippet -->
+
 The marker commits before anything leaves, in a transaction of its own beside the operation's, as a billed send's
 record does, so the operation's rollback never takes it. One run holds it at a time, by a claim with a lease (twice the
 call's `TotalTimeout`): a second run that finds it held answers `effect.in_flight`, transient, and sends nothing. The
@@ -1333,6 +1359,9 @@ internal sealed class AcmeRateLimited : IAcmeApiStandIn
 }
 ```
 <!-- end-snippet -->
+
+A provider sent under a connection's OAuth grant has no stand-in: it declares its sandbox, a local emulator or the vendor
+itself, and its product behaviour is tested on its faked wire ([in development](dev.md#providers)).
 
 An action that sends a typed request and reads its 2xx as a record by Levee's read (`SendAsync<AcmeRate>(request, ct)`, or
 an `Acts.Once` send's with its landed read) is answered a value of that record, sent back as a 200 on the provider's

@@ -130,7 +130,8 @@ internal static class SealedChecks
         "{0} would open {1}'s credential, and {2}: a holder's credential opens for its own holder's calls alone, and a call reaching every "
         + "holder lists, rotates and disconnects credentials without opening one. Fix: send it from an operation its holder calls "
         + "(an IHeldPrincipal), or the platform's own Internal = true operation whose input names the holder (IHeldOperation.HolderKey), "
-        + "never one declaring Holders = Holders.Any.");
+        + "never one declaring Holders = Holders.Any. A holder's OAuth grant is begun and finished by its holder's own call too, or, for a holder "
+        + "with no browser, by a person consenting for it: begin and finish both [Operation(..., Holders = Holders.Consent)] on an IHeldOperation input.");
 
     public static readonly RunTimeCheck HandedHeldToAnEndpoint = new(Area,
         "{0} was handed {1}'s credential, which is held to the tenant's endpoint on its row, and only a provider's send to that endpoint holds "
