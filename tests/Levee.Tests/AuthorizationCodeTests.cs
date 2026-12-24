@@ -17,6 +17,10 @@ internal sealed class DriveApi(ProviderClient<DriveApi> drive)
     public Task<Result<DriveFiles>> FilesAsync(OAuthGrant grant, CancellationToken ct) =>
         drive.SendAsync<DriveFiles>(ProviderRequest.Get("files").WithCredential(ProviderCredential.Granted(grant)), ct);
 
+    [ProviderAction("files.upload", Acts.Idempotently)]
+    public Task<Result<DriveFiles>> UploadAsync(OAuthGrant grant, ProviderContent content, CancellationToken ct) =>
+        drive.SendAsync<DriveFiles>(ProviderRequest.Post("upload/files?uploadType=multipart", content).WithCredential(ProviderCredential.Granted(grant)), ct);
+
     [ProviderAction("files.bare", Acts.Reads)]
     public Task<Result<DriveFiles>> BareAsync(CancellationToken ct) => drive.SendAsync<DriveFiles>(ProviderRequest.Get("files"), ct);
 }
@@ -242,6 +246,32 @@ public sealed class AuthorizationCodeTests : IDisposable
         Assert.Equal(["Bearer a-1", "Bearer a-2"], _api.Sent.Select(s => s.Authorization));
         Assert.Contains(_logs.Entries, e => e.Message.Contains("drive files.list was answered 401 to its OAuth grant's token, which is let go", StringComparison.Ordinal));
         Assert.DoesNotContain(_logs.Entries, e => e.Message.Contains("client-credentials", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_multipart_upload_refused_its_token_is_sent_again_under_the_refreshed_one_as_the_same_bytes()
+    {
+        _tokens.Issues("a-1", "r-1").Issues("a-2", "r-2");
+        var sent = new ConcurrentQueue<(string? Authorization, string? ContentType, byte[] Body)>();
+        foreach (var status in new[] { HttpStatusCode.Unauthorized, HttpStatusCode.OK })
+        {
+            _api.Then(async request =>
+            {
+                sent.Enqueue((request.Headers.Authorization?.ToString(), request.Content!.Headers.ContentType?.ToString(), await request.Content.ReadAsByteArrayAsync(Ct)));
+                return ScriptedWire.Answer(status, status == HttpStatusCode.OK ? Files(1) : "{}");
+            });
+        }
+        await ConsentAsync();
+        var upload = ProviderContent.Related(ProviderPart.Json(new DriveFiles(0)), ProviderPart.Bytes("application/pdf", [.. "%PDF-1.7"u8, 0x00, 0xFF]));
+
+        var uploaded = await InAsync((grant, _) => _services.GetRequiredService<DriveApi>().UploadAsync(grant, upload, Ct));
+
+        Assert.Equal(1, uploaded.Value.Count);
+        Assert.Equal(["Bearer a-1", "Bearer a-2"], sent.Select(s => s.Authorization));
+        Assert.Single(sent.Select(s => s.ContentType).Distinct());
+        Assert.Equal(sent.First().Body, sent.Last().Body);
+        Assert.Equal(["application/json; charset=UTF-8", "application/pdf"],
+            SentPart.Of(sent.First().ContentType, sent.First().Body, System.Text.Json.JsonSerializerOptions.Default).Select(p => p.ContentType));
     }
 
     [Fact]

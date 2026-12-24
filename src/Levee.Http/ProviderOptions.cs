@@ -38,6 +38,13 @@ public sealed class ProviderOptions
     public long MaxStreamBytes { get; set; } = 16 * 1024 * 1024;
 
     /// <summary>
+    /// The most of a document's body (<see cref="ProviderContent"/>) Levee sends, as written (a multipart's parts, headers
+    /// and framing included), from 1 KiB to 256 MiB: it's kept whole, so every attempt sends the same bytes, never streamed.
+    /// Past it, the send is <see cref="LeveeErrors.ProviderRequestTooLarge"/>, nothing recorded or sent.
+    /// </summary>
+    public long MaxRequestBytes { get; set; } = 32 * 1024 * 1024;
+
+    /// <summary>
     /// Whether a keyed action's key goes to the vendor as the send id itself, as before 0.11.0, rather than made of it and its
     /// scope. For the deploy that upgrades alone: a send made before it and sent again after would otherwise carry a new key,
     /// a new act at the vendor. Set off once nothing sent under the send id can be sent again (docs/providers.md).
@@ -64,6 +71,10 @@ public sealed class ProviderOptions
         if (Retries < 0 || RetryDelay < TimeSpan.Zero || RetryDelay > TimeSpan.FromDays(1))
         {
             throw new InvalidOperationException($"{provider}'s retries are none or more, the first after a wait of up to a day: {Retries} after {RetryDelay}.");
+        }
+        if (MaxRequestBytes is < 1024 or > 256L * 1024 * 1024)
+        {
+            throw new InvalidOperationException($"{provider}'s documents are sent up to 1 KiB to 256 MiB: {MaxRequestBytes} bytes.");
         }
         if (MaxAnswerBytes is < 1024 or > 256L * 1024 * 1024)
         {

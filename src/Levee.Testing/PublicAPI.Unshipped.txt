@@ -1,1 +1,2 @@
 #nullable enable
+Levee.Testing.VendorSend.Parts.get -> System.Collections.Generic.IReadOnlyList<Levee.Http.SentPart!>!

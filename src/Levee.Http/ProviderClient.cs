@@ -267,6 +267,12 @@ public sealed class ProviderClient<TClient>
         {
             throw new InvalidOperationException(EffectChecks.WhileReconciling.Format($"{_provider.Name} {action.Name} (Acts.{action.Acts})"));
         }
+        if (request.ContentBytes(_provider.Wire) is var length && length > _provider.Options.MaxRequestBytes)
+        {
+            return Error.Validation(LeveeErrors.ProviderRequestTooLarge,
+                $"{_provider.Name} {action.Name}'s document is {length} bytes as written, more than {_provider.Name} holds for a call (ProviderOptions.MaxRequestBytes, {_provider.Options.MaxRequestBytes}). "
+                + $"Fix: refuse a document this large where the app takes it; where {_provider.Name}'s contract takes it, raise MaxRequestBytes where its ProviderOptions are set (to at most 256 MiB); past that, send it in pieces by the vendor's resumable upload, an action per piece.");
+        }
         HoldFromConsenting(action, request);
         // Once per call, before any claim, record or send; an SDK's request was held as its call began.
         if (request.Sdk is null)

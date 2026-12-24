@@ -357,6 +357,10 @@ internal static class ProviderChecks
         "{0} {1} sends its key in the query's {2}, and was sent with {2} set by WithQuery or written into its path's query: a key has one value, the one it's held to. "
         + "Fix: take {2} off the path and WithQuery, and send the key WithIdempotencyKey(...) alone: Levee puts it in the query.");
 
+    public static readonly RunTimeCheck KeyMemberInDocument = new("Vendor calls",
+        "{0} {1} sends its key in its body's member {2}, and its body is a document's bytes or parts (ProviderContent), which has no member to carry it: every send would be a new act at the vendor. "
+        + "Fix: send the key where the vendor reads it for an upload, [ProviderAction(\"{1}\", Acts.ByKey, KeyHeader = \"<Your-Key-Header>\")] or KeyQuery = \"<your_key_parameter>\".");
+
     public static readonly RunTimeCheck KeyMemberUnheld = new("Vendor calls",
         "{0} {1} sends its key in its body's member {2}, and its body {3}: the vendor holds it to the key it reads there, so every send would be a new act, or another's. "
         + "Fix: put the key the action is handed in the body's {2} too, as the wire names it, ProviderRequest.Post(\"<your-path>\", new <YourRequest>(<yourFields>, <yourSendId>)).WithIdempotencyKey(<yourSendId>).");

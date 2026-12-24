@@ -52,6 +52,15 @@ public sealed class StandInRequest
             .FirstOrDefault();
     }
 
+    /// <summary>The body's bytes as it sent them (a document's, <c>ProviderContent.Bytes</c>), or empty for none.</summary>
+    public ReadOnlyMemory<byte> Bytes => _call.Request.Body?.Bytes ?? [];
+
+    /// <summary>The <c>Content-Type</c> its body was sent under, or null for none.</summary>
+    public string? ContentType => _call.Request.Body is { } body ? body.ContentType ?? $"{body.MediaType}; charset=utf-8" : null;
+
+    /// <summary>A multipart body's parts as it sent them, in order (<c>ProviderContent.Related</c>, <c>FormData</c>); empty for any other body.</summary>
+    public IReadOnlyList<SentPart> Parts => SentPart.Of(_call.Request.Body?.ContentType, Bytes.Span, _call.Provider.Wire);
+
     /// <summary>The body it sent, read on the provider's wire as <typeparamref name="T"/>.</summary>
     public T Body<T>()
         where T : notnull

@@ -454,6 +454,12 @@ public sealed class VendorSend
     public ReadOnlyMemory<byte> Bytes { get; }
 
     /// <summary>
+    /// A multipart body's parts as they arrived, in order (<c>ProviderContent.Related</c>, <c>FormData</c>), each its
+    /// <c>Content-Type</c>, a form's name, and its bytes; empty for any other body.
+    /// </summary>
+    public IReadOnlyList<SentPart> Parts => SentPart.Of(Sent("Content-Type"), _bytes, _wire);
+
+    /// <summary>
     /// The idempotency key the vendor read where its action sends it (a header, the query, a body's member): made of
     /// <see cref="SendId"/> and the operation's scope; null for an action that isn't keyed.
     /// </summary>

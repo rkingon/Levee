@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json.Serialization;
 using Examples.Application;
 using Examples.Domain;
@@ -33,7 +34,7 @@ internal sealed class EfDriveConnections(AppDbContext db) : IDriveConnections
 // begin-snippet: consent-client
 // Sent with the token Levee has for the member's consent: the action takes the grant, never a token.
 [Provider("acme_drive", Naming = JsonKnownNamingPolicy.SnakeCaseLower, Dev = DevUses.Real, Because = "A user's Drive is reached under their own consent, and Acme's sandbox has no consent screen to grant one")]
-internal sealed class AcmeDriveApi(ProviderClient<AcmeDriveApi> drive)
+internal sealed partial class AcmeDriveApi(ProviderClient<AcmeDriveApi> drive)
 {
     [ProviderAction("files.list", Acts.Reads)]
     public Task<Result<AcmeFiles>> FilesAsync(OAuthGrant grant, CancellationToken ct) =>
@@ -42,6 +43,33 @@ internal sealed class AcmeDriveApi(ProviderClient<AcmeDriveApi> drive)
 
 internal sealed record AcmeFiles(int Count);
 // end-snippet
+
+internal sealed partial class AcmeDriveApi
+{
+    // begin-snippet: provider-upload
+    // A mail's attachment saved to the member's Drive, under their consent: its metadata and its bytes, one multipart/related
+    // upload. Acme holds a create to no key, so Levee's marker does; the file's id is the send id, so a run that finds an
+    // earlier send may have landed reads the file back by it, which Acme documents as complete.
+    [ProviderAction("files.upload", Acts.Once)]
+    public Task<Result<AcmeFile>> UploadAsync(OAuthGrant grant, string name, string mediaType, byte[] bytes, [SendId] string sendId, CancellationToken ct) =>
+        drive.SendAsync<AcmeFile>(ProviderRequest.Post("upload/files?uploadType=multipart",
+                ProviderContent.Related(ProviderPart.Json(new AcmeFileMetadata(sendId, name, mediaType)), ProviderPart.Bytes(mediaType, bytes)))
+            .WithCredential(ProviderCredential.Granted(grant)).WithIdempotencyKey(sendId), c => FileAsync(grant, sendId, c), ct);
+
+    [ProviderAction("files.get", Acts.Reads)]
+    public Task<Result<Landing<AcmeFile>>> FileAsync(OAuthGrant grant, [SendId] string id, CancellationToken ct) =>
+        drive.SendAsync<Landing<AcmeFile>>(ProviderRequest.Get($"files/{Uri.EscapeDataString(id)}").WithCredential(ProviderCredential.Granted(grant)), reply => reply.Status switch
+        {
+            HttpStatusCode.OK => reply.Read<AcmeFile>().Map(file => Landing.Of(file)),
+            HttpStatusCode.NotFound => Landing<AcmeFile>.Absent,
+            _ => reply.Unexpected(),
+        }, ct);
+    // end-snippet
+}
+
+internal sealed record AcmeFileMetadata(string Id, string Name, string MimeType);
+
+internal sealed record AcmeFile(string Id, string Name);
 
 // begin-snippet: consent-adapter
 // The consent begun, finished and let go through Levee, which keeps the grant; the sends carry it.

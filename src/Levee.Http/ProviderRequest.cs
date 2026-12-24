@@ -4,8 +4,9 @@ namespace Levee.Http;
 
 /// <summary>
 /// What an action sends: a method, a path under its provider's base address, a query, headers, a body that's one of the
-/// vendor's records, written by the provider's wire as JSON or as a form, for a keyed action the vendor's idempotency key,
-/// and the connection it's authenticated with, where the app has more than one.
+/// vendor's records, written by the provider's wire as JSON or as a form, or a document's bytes or parts
+/// (<see cref="ProviderContent"/>), for a keyed action the vendor's idempotency key, and the connection it's authenticated
+/// with, where the app has more than one.
 /// </summary>
 public sealed class ProviderRequest
 {
@@ -103,6 +104,15 @@ public sealed class ProviderRequest
     public static ProviderRequest Patch<TBody>(string path, TBody body)
         where TBody : notnull => With(HttpMethod.Patch, path, body);
 
+    /// <summary>A POST of <paramref name="content"/>, a document's bytes or a multipart body, to <paramref name="path"/>.</summary>
+    public static ProviderRequest Post(string path, ProviderContent content) => With(HttpMethod.Post, path, content);
+
+    /// <summary>A PUT of <paramref name="content"/>, a document's bytes or a multipart body, to <paramref name="path"/>.</summary>
+    public static ProviderRequest Put(string path, ProviderContent content) => With(HttpMethod.Put, path, content);
+
+    /// <summary>A PATCH of <paramref name="content"/>, a document's bytes or a multipart body, to <paramref name="path"/>.</summary>
+    public static ProviderRequest Patch(string path, ProviderContent content) => With(HttpMethod.Patch, path, content);
+
     /// <summary>
     /// A GET of a tenant's endpoint, the one on the connection the operation loaded: its URL whole, opened as it's sent, through
     /// a client registered with <c>AddLeveeEndpointProvider</c>.
@@ -126,6 +136,21 @@ public sealed class ProviderRequest
     /// <summary>A PATCH of <paramref name="body"/> to a tenant's endpoint.</summary>
     public static ProviderRequest Patch<TBody>(TenantEndpoint endpoint, TBody body)
         where TBody : notnull => To(HttpMethod.Patch, endpoint, body);
+
+    /// <summary>A POST of <paramref name="content"/>, a document's bytes or a multipart body, to a tenant's endpoint.</summary>
+    public static ProviderRequest Post(TenantEndpoint endpoint, ProviderContent content) => To(HttpMethod.Post, endpoint, content);
+
+    /// <summary>A PUT of <paramref name="content"/> to a tenant's endpoint.</summary>
+    public static ProviderRequest Put(TenantEndpoint endpoint, ProviderContent content) => To(HttpMethod.Put, endpoint, content);
+
+    /// <summary>A PATCH of <paramref name="content"/> to a tenant's endpoint.</summary>
+    public static ProviderRequest Patch(TenantEndpoint endpoint, ProviderContent content) => To(HttpMethod.Patch, endpoint, content);
+
+    private static ProviderRequest To(HttpMethod method, TenantEndpoint endpoint, ProviderContent content)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        return new(method, endpoint, content);
+    }
 
     private static ProviderRequest To<TBody>(HttpMethod method, TenantEndpoint endpoint, TBody body)
         where TBody : notnull
@@ -249,8 +274,11 @@ public sealed class ProviderRequest
     /// <summary>The SDK call it was made in; null for a request of Levee's own making (a typed one, a token's exchange).</summary>
     internal SdkCall? Sdk => _sdk;
 
-    /// <summary>The record the action handed as its body, before it's written; null for none, and for a taken request.</summary>
-    internal object? TypedBody => _taken is null ? _body : null;
+    /// <summary>The record the action handed as its body, before it's written; null for none, for a document's bytes or parts, and for a taken request.</summary>
+    internal object? TypedBody => _taken is null && _body is not ProviderContent ? _body : null;
+
+    /// <summary>A document's body as it's sent, written once (its parts and framing included); zero for any other body.</summary>
+    internal long ContentBytes(JsonSerializerOptions wire) => (_body as ProviderContent)?.Length(wire) ?? 0;
 
     /// <summary>The key it was handed, which an <see cref="Acts.Once"/> action's marker is kept under.</summary>
     internal string? Key => _key;
@@ -357,6 +385,12 @@ public sealed class ProviderRequest
         .FirstOrDefault(h => h.Equals("Authorization", StringComparison.OrdinalIgnoreCase) || h.Equals("Cookie", StringComparison.OrdinalIgnoreCase)
             || h.Equals("Proxy-Authorization", StringComparison.OrdinalIgnoreCase));
 
+    private static ProviderRequest With(HttpMethod method, string path, ProviderContent content)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        return new(method, Relative(path), content);
+    }
+
     private static ProviderRequest With<TBody>(HttpMethod method, string path, TBody body)
         where TBody : notnull
     {
@@ -388,7 +422,7 @@ public sealed class ProviderRequest
     {
         var snapshot = Snapshotted(baseAddress, wire, action, provider, sendId, token, written, vendorKey);
         snapshot.Streamed = _streamed is not null && _taken is null;
-        snapshot.Typed = _body;
+        snapshot.Typed = TypedBody;
         snapshot.TypedType = _bodyType;
         return snapshot;
     }
@@ -485,6 +519,10 @@ public sealed class ProviderRequest
         if (handed is not { At.Place: KeyPlace.Member } member)
         {
             return written;
+        }
+        if (written?.ContentType is not null)
+        {
+            throw new InvalidOperationException(ProviderChecks.KeyMemberInDocument.Format(provider, action.Name, member.At.Name));
         }
         if (Unheld(written, member) is { } unheld)
         {
@@ -720,6 +758,7 @@ public sealed class ProviderRequest
             }
         }
         return _body is null ? null
+            : _body is ProviderContent content ? content.Written(wire)
             : _form ? Form(_body, _bodyType!, wire)
             : new ProviderBody(JsonSerializer.SerializeToUtf8Bytes(_body, _bodyType!, wire), "application/json");
     }
@@ -788,6 +827,12 @@ internal sealed record ProviderBody(byte[] Bytes, string MediaType)
 {
     /// <summary>The content headers of a body taken as another built it, put back as they were; null for one an action wrote.</summary>
     public KeyValuePair<string, string>[]? Headers { get; init; }
+
+    /// <summary>
+    /// The <c>Content-Type</c> of a document's bytes or parts (<see cref="ProviderContent"/>), sent as it is: its own
+    /// parameters, a multipart's boundary, no charset added. Null for a record's body, sent as UTF-8.
+    /// </summary>
+    public string? ContentType { get; init; }
 }
 
 /// <summary>A request someone else built, as it was taken: its address and its body.</summary>
