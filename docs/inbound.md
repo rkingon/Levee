@@ -1504,14 +1504,17 @@ what settles an item (`where`), and the aggregate's rule for which status is the
 
 - **A fan-out per source**, every `every` (its cadence's most frequent, by age), as the platform, on the source's `Queue`: it
   finds each root `where` takes, and each child of those its `PolledPer` takes, and enqueues a poll of each that's due,
-  naming its root, its namespace and its child, never while another of the same is still to run. A cursor no root names any longer (the row
-  gone, left out by `where`, or moved to another owner, another namespace) is dropped, so a root moved starts again with
-  none, as its webhook's deliveries start a new namespace. A fan-out or a poll left running by a node that died holds back
-  the next only for its `every` or its lease, not until Oxbow rescues it.
+  naming its root, its namespace and its child, never while another of the same is still to run. A cursor whose row is gone
+  or moved to another owner (another namespace) is dropped, so a root moved starts again with none, as its webhook's
+  deliveries start a new namespace; so is a child's no longer listed under a root `where` takes (gone, left out, aged out),
+  and one whose consent no longer stands ([below](#a-cursor-bound-to-its-consent)). A root `where` leaves out keeps its
+  cursor, and its children theirs, and is polled from them when it returns. A fan-out or a poll left running by a node that
+  died holds back the next only for its `every` or its lease, not until Oxbow rescues it.
 - **A lease, then the vendor, then the page.** A poll reads nothing when its root, connection or child isn't one now, or its
   connection's namespace isn't the one its fan-out listed; it answers `Held` while another poll holds it, while it backs off,
   or, for a child polled by age, until its age's step has passed since its last kept poll. It takes its connection's (or its
-  child's) lease in a short transaction of its own, reads the vendor in none, and is cancelled before the lease ends. Then one transaction holds the
+  child's) lease in a short transaction that holds its root as the poll found it, reads the vendor in none, and is cancelled
+  before the lease ends. Then one transaction holds the
   root, and its child, for share, checks it's still the connection the poll read for (its row, its owner, `where`; the child
   still its own, taken by its `where`, its owner fitting, within its ages), that the lease is still this poll's and the cursor
   the one it read from, keeps the page's events and advances the cursor. If any of it fails, none of the page is kept and
@@ -1526,6 +1529,35 @@ what settles an item (`where`), and the aggregate's rule for which status is the
 A source that connects from settings (`o.Connect`) has no row to enumerate, bind and keep a cursor for, and one that names
 deliveries by their body (`IdentifyByBody`) would name a polled event re-encoded as another: neither is polled, and both
 stop the app as it composes. A connection held open (a socket a vendor pushes over) is [held](#a-held-socket).
+
+### A cursor bound to its consent
+
+A root with an OAuth grant (a mailbox read under a member's consent) binds each cursor of it, and each of its children's, to
+the grant on the row and to the generation each provider's consent stood at as the cursor was claimed
+([`ConsentGeneration`](connections.md#a-consent-the-app-confirms)). A cursor taken under one consent is never read or advanced
+under another, whatever the Worker saw meanwhile: a disconnect, a reconnect (to the same account or another), a pending
+consent confirmed, the grant replaced or the row retired each moves what the root is bound to, and the next claim of the
+cursor forgets it (its cursor, its back-off, its failures) and polls from nothing. The poll's read is held to the claimed
+consent too: a send under the row's grant goes only under it, `provider.consent_superseded` otherwise, nothing sent (one
+claimed under none answers `provider.consent_required` while none stands); and nothing it reads is answered from a read's
+cache, or kept in one. A page read as the consent changed is kept nowhere, its claim released, and a refusal under a consent
+since superseded backs nothing off. The fan-out drops a cursor whose consent was superseded, so a root that returns polls at once.
+
+A root with no OAuth grant is bound to its row alone, its namespace, as before: it only keeps its cursor through `where`.
+
+What starts from nothing reads what the vendor's first page is: a poll whose first page is "from now" misses what arrived
+between the last page under the old consent and the first under the new, which is right for another account and, for the
+same account reconnected, what a reconnect costs. Events are kept under their vendor's id in the connection's namespace,
+so an account reconnected keeps its duplicates out; a vendor whose ids are unique only within one account is named by the
+account and its id, each escaped (`Uri.EscapeDataString`), on the poll and the webhook alike, the webhook's account read from
+what its signature covers. Changing an existing source's ids changes its receipts' keys, so what was kept already may be
+processed again once.
+
+**Upgrading from 0.21:** a cursor kept before has no binding. One under a grant is polled from nothing at its first claim,
+since no Worker can say whether its consent changed meanwhile: each such cursor (each child's) reads its first page again,
+once. One with no grant is adopted as it stands. Through the rolling deploy a 0.21 Worker never claims a cursor a 0.22 one
+bound to a grant, and its fan-out sweeps only cursors no 0.22 Worker bound; the guarantees hold for every cursor once no
+0.21 Worker polls ([its decision](decisions/a-poll-cursor-bound-to-its-consent.md)).
 
 ## A held socket
 
@@ -1677,7 +1709,7 @@ in a transaction that can't hold the claim.
   partition, for a partition's; no tenant's, as the system, for the platform's, until it's handed to one partition, and only
   that partition's after), so a superseded worker's
   write rolls back. A poll's job is made by the inbox alone, and its page kept only with its lease, its cursor and its root
-  held. A held socket's holder is made by the inbox's supervision alone, each envelope kept only under a claim held and live
+  held, and under the consent its cursor was claimed under; a cursor under another consent is read from nothing. A held socket's holder is made by the inbox's supervision alone, each envelope kept only under a claim held and live
   and its root held, no claim live past its term, and its credential read only under its claim.
   [LEVEE004](rules.md#levee004-only-the-dispatcher-saves-and-commits) refuses the inbox's functions and
   its mark (`levee.inbound`) to the app's SQL.

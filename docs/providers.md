@@ -240,8 +240,8 @@ put into a path (`Uri.EscapeDataString`).
 A body, sent or read, is a record class of the vendor's that the wire writes as an object, or `Unit` for none: never
 text, a `JsonElement`, a collection, an enumerable record, a record with its own `[JsonConverter]`, a class with settable
 members or a record struct, none of which holds the vendor to members of its own. One predicate decides, compiled into
-both LEVEE023 and the client. A document that's no record (a PDF, an image) is read as its bytes, held to its media type
-([below](#a-document-read-as-its-bytes)).
+both LEVEE023 and the client. A document that's no record (a PDF, an image) is sent as its bytes or parts
+([below](#a-document-sent-as-its-bytes)), and read as its bytes, held to its media type ([below](#a-document-read-as-its-bytes)).
 
 A typed client several adapters share (one vendor's transport behind two ports) lives in an Infrastructure project.
 `[AdapterSetup]` is an Adapter project's alone, so the shared client's registration is a public `IServiceCollection`
@@ -254,6 +254,64 @@ action and names none by hand, and its body is a vendor's record
 Infrastructure and composing roles reference `Levee.Http` ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may));
 a request that leads off its provider's origin is thrown before anything is sent. **You decide:** the provider's name and
 `Naming`, its actions and records as the vendor documents them, and how its answers map into the app's types.
+
+### A document, sent as its bytes
+
+A body that's no record (a scan, a mail's attachment saved to the member's Drive) is sent as its bytes,
+`ProviderContent.Bytes(mediaType, bytes)`, or as parts: `ProviderContent.Related(...)`, a `multipart/related` body whose first
+part is its root (a file's metadata, one of the vendor's records, `ProviderPart.Json(record)`, then its bytes,
+`ProviderPart.Bytes(mediaType, bytes)`), as Google's uploads take them, or `ProviderContent.FormData(...)`, each part named
+as the vendor's form names it (`.Named("file", "scan.png")`). `ProviderRequest.Post`, `Put` and `Patch` take it, to a path
+or a tenant's endpoint, with any credential, a grant's included:
+
+<!-- snippet: provider-upload -->
+```csharp
+// A mail's attachment saved to the member's Drive, under their consent: its metadata and its bytes, one multipart/related
+// upload. Acme holds a create to no key, so Levee's marker does; the file's id is the send id, so a run that finds an
+// earlier send may have landed reads the file back by it, which Acme documents as complete.
+[ProviderAction("files.upload", Acts.Once)]
+public Task<Result<AcmeFile>> UploadAsync(OAuthGrant grant, string name, string mediaType, byte[] bytes, [SendId] string sendId, CancellationToken ct) =>
+    drive.SendAsync<AcmeFile>(ProviderRequest.Post("upload/files?uploadType=multipart",
+            ProviderContent.Related(ProviderPart.Json(new AcmeFileMetadata(sendId, name, mediaType)), ProviderPart.Bytes(mediaType, bytes)))
+        .WithCredential(ProviderCredential.Granted(grant)).WithIdempotencyKey(sendId), c => FileAsync(grant, sendId, c), ct);
+
+[ProviderAction("files.get", Acts.Reads)]
+public Task<Result<Landing<AcmeFile>>> FileAsync(OAuthGrant grant, [SendId] string id, CancellationToken ct) =>
+    drive.SendAsync<Landing<AcmeFile>>(ProviderRequest.Get($"files/{Uri.EscapeDataString(id)}").WithCredential(ProviderCredential.Granted(grant)), reply => reply.Status switch
+    {
+        HttpStatusCode.OK => reply.Read<AcmeFile>().Map(file => Landing.Of(file)),
+        HttpStatusCode.NotFound => Landing<AcmeFile>.Absent,
+        _ => reply.Unexpected(),
+    }, ct);
+```
+<!-- end-snippet -->
+
+It's written once for the call, as a record is: its parts framed between a boundary made of what they carry, so the same
+parts are the same bytes, every attempt and the send after a 401 carry the same bytes under the same key, and a recording
+finds them. Every hold of a send holds it: its origin and no redirect, its key (in a header or the query: a key in a
+member of a document is refused with where it goes instead), a billed send's record, a once marker, its events and traces.
+Nothing of it is logged: a trace, and a dropped send in Development, say a body was sent, never what. Its media type is held
+as it's made: one `type/subtype`, its parameters as written (`text/csv; charset=utf-8`), sent as it is, no wildcard. JSON
+and a form are records, sent as one, and a JSON document goes as a part beside its metadata; multipart is made of parts, its
+boundary Levee's. A `multipart/related` body names its root's type (`type="application/json"`).
+
+Levee keeps a copy of the bytes it's handed (a change to the array after changes nothing sent) and, for parts, the body
+as framed; nothing is streamed. `MaxRequestBytes` (32 MiB unless the deployment raises it, 1 KiB to 256 MiB) bounds the
+body as written, its parts' headers and framing included, measured before it's framed: past it, the send is
+`provider.request_too_large`, nothing recorded or sent, its message the fix (refuse a document that large where the app
+takes it, raise the bound where the vendor takes more, or send it in pieces by the vendor's resumable upload, an action per
+piece). A recording names a document by all its bytes: a `[Secret]` member of its metadata isn't masked there.
+
+A stand-in reads what was sent, `request.Bytes`, `request.ContentType` and `request.Parts`, each a `SentPart` (its
+`ContentType`, a form's `Name` and `FileName`, its `Bytes`, `Read<T>()` for a record); a test asserts the same on the
+provider's faked wire, `<yourWire>.Sent[0].Parts` ([its decision](decisions/a-document-sent-as-its-bytes.md)).
+
+**Held:** a body sent is a vendor's record or a `ProviderContent`, a part's record held to the same rule
+([LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)); a media type that isn't one, or is
+JSON, a form or multipart as bytes, is refused as it's made; a document past `MaxRequestBytes` is answered
+`provider.request_too_large` before anything is recorded or sent; a key in a document's member is refused
+([run-time checks](reference/run-time-checks.md#vendor-calls)). **You decide:** the media type, the parts and their order,
+each provider's `MaxRequestBytes`, and how large a document the app takes.
 
 ## Every action is sent again
 
