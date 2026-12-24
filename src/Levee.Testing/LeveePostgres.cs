@@ -102,7 +102,7 @@ public sealed record LeveePostgresOptions
 /// context, the audit) live in the database, so a test of the pipeline runs against one, not a fake.
 /// </summary>
 [Brief("A test of the pipeline as production runs it, or of a vendor's webhook",
-    Shape = "The scaffold's PipelineFixture, in <App>.PipelineTests (<LeveeRole>PipelineTest</LeveeRole>): WebApplicationFactory<Entry> on LeveePostgres.StartAsync, connected as the app's role under row-level security, one for the run (an assembly fixture); test classes take it by constructor and run in parallel, each sending through the Dispatcher as a principal in a tenant of its own. An adapter's test fakes the vendor's wire.",
+    Shape = "The scaffold's PipelineFixture, in <App>.PipelineTests (<LeveeRole>PipelineTest</LeveeRole>): WebApplicationFactory<Entry> on LeveePostgres.StartAsync, connected as the app's role under row-level security, one for the run (an assembly fixture); test classes take it by constructor and run in parallel, each sending through the Dispatcher as a principal in a tenant of its own. An adapter's test fakes the vendor's wire. A store that doesn't answer: using var _ = pipeline.GrantStore.Fail(tenant); a job mid-flight: using var hold = pipeline.Jobs.Hold<YourOperation>(tenant), await hold.ReachedAsync(ct), hold.Release(); Levee's own failures in a fake: LeveeRefusals.Of(LeveeErrors.<YourCode>). Never a timed wait for a job.",
     Index = "`LeveePostgres.StartAsync` (Levee.Testing)",
     Doc = "docs/testing.md#You write")]
 public sealed class LeveePostgres : IAsyncDisposable

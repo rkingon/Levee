@@ -346,6 +346,15 @@ choices go to each Host dev runs in Development as `LEVEE_DEV_PROVIDERS`, never 
 profile; a Host handed them outside Development refuses to start, as does one handed a scenario its provider doesn't
 declare.
 
+A provider whose actions are sent under a connection's OAuth grant (Gmail's, Calendar's, Drive's) isn't stood in at all: a
+stand-in would answer what the grant's token is sent to, but the token would be refreshed at the vendor first, so the Host
+refuses to start ([Grant stood in](reference/run-time-checks.md#grant-stood-in)). Under `dotnet levee dev`, a granted
+action goes to its vendor's sandbox (`Dev = DevUses.Sandbox`), a local emulator where the vendor ships one (`DevUses.Local`),
+or the vendor itself (`--real <provider>`, or `DevUses.Real` with its reason), with a developer's own consent. What the
+product does with what such an action answers is a pipeline test's, on the vendor's wire faked
+([Testing](testing.md#what-levee-holds-failed-or-held-by-a-test)), never dev's: offline, dev exercises everything but the
+granted call itself ([a stand-in for granted actions](decisions/a-stand-in-for-granted-actions-under-dev.md), open).
+
 `--record` keeps each answer in the checkout's `.levee/recordings`, which git ignores, one file per request, named by a
 hash of the request as it was sent, never its record read again (its method, its request target as resolved, no
 fragment and its credential left out where it was placed, the headers it sets, its connection, its key, and its body as

@@ -81,6 +81,12 @@ public sealed class PipelineFixture : IAsyncLifetime
     /// <summary>Acme's chat gateway, faked on loopback: the socket adapter connects to it as its setting names it, and a test plays Acme there.</summary>
     public VendorSocket Chat { get; private set; } = null!;
 
+    /// <summary>The grant store, failed on demand for the sends of a test's own tenant.</summary>
+    public GrantStoreFaults GrantStore { get; private set; } = null!;
+
+    /// <summary>A job's run held as it's about to run, for one operation in a test's own tenant, until the test releases it.</summary>
+    public JobBarrier Jobs { get; private set; } = null!;
+
     /// <summary>The database as the app's deploy makes it: its migrations, run as the owner.</summary>
     internal static LeveePostgresOptions Migrated { get; } = new()
     {
@@ -165,6 +171,8 @@ public sealed class PipelineFixture : IAsyncLifetime
                 AgentDriveTokens = services.AddLeveeVendorWire("acme_agent_drive_authorization_code");
                 services.AddLeveeVendorSocket(Chat);
                 Endpoints = services.AddLeveeEndpointResolver();
+                GrantStore = services.AddLeveeGrantStoreFaults();
+                Jobs = services.AddLeveeJobBarrier();
                 // The worker's queues besides the Host's own, so an estimate's recompute a test starts runs here too.
                 services.Configure<OxbowOptions>(o => o.WorkEstimates());
             });

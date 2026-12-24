@@ -904,6 +904,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         }
 
         await using var services = OwnedScope.Of(scopes, log, descriptor.Name);
+        // Held before its unit opens, so a job a test holds keeps no transaction or lock while it waits.
+        if (job is not null && services.ServiceProvider.GetService<IJobGate>() is { } gate)
+        {
+            await gate.BeforeAsync(descriptor, scope, ct);
+        }
         var factory = services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
         try
         {

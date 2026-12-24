@@ -426,6 +426,33 @@ payload its receiver refuses whatever it's sent) throws `ProductEventsRejectedEx
 recorded in `levee_event_rejected` (the drain, the event as it was built, the reason), counted on
 `levee.events.rejected`, and skipped, and the rest of the batch goes on.
 
+### An event a drain always fails on
+
+A drain needn't catch what it can never deliver. One that throws a refusal (an `OperationFailedException` whose error isn't
+transient, the error `Error.Transient` says sending it again can't help: an operation the app's policy refuses,
+`access.denied`, an input that doesn't validate, `input.invalid`), as a drain dispatching each event meets, has its batch
+sent again an event at a time, at once: the event refused is rejected (its reason the error's code and message), the rest
+are taken, and the events after it are never held back. A batch sent an event at a time and still failing (an event failing
+transiently alone) is sent an event at a time again on its retry, each event under the id it had, never whole beside what was
+taken alone. An effect that may have acted (`effect.may_have_acted`) is no refusal and is never rejected for its failure: it's
+retried as it was sent, for an operator to settle.
+
+A transient failure (anything else: a timeout, an unreachable receiver, `store.unavailable`) is retried whole, under the
+batch's own id, however long, unless the drain caps its attempts, `d.Attempts = 10`. The batch in flight's failures in a
+row are counted on its cursor (`failures`, `failure`, `failed_at`, and `alone` where it was last sent an event at a time),
+reset as the next batch is read. At the cap, the batch
+is sent an event at a time, and an event failing alone while another of its batch is taken alone is rejected, `Failed 10
+times in a row` and the last failure. A batch none of whose events its receiver takes is the receiver's outage, never an
+event's, so it's retried whole past the cap, and a batch of one event failing transiently is too: nothing tells it from an
+outage. Cap a receiver that dedupes on `event_id` alone: an event sent alone is a batch of its own id
+(`{drain}.{source}.alone.{event}`), never the whole batch's, so it may repeat what a whole batch whose answer was lost
+already delivered, and a receiver recovering by halves may have an event rejected it would have taken later.
+
+Every rejection is logged as a warning with its reason and counted on `levee.events.rejected` by `levee.drain` and what
+rejected it, `levee.rejected_by` (`drain`, `refused`, `attempts`, `unplaceable`): alert on it, as on a job discarded.
+`levee.events.drains` shows each drain's count of rejections, and the owner replays them once the cause is fixed. The
+observed side does the same, counting in the process.
+
 ### Replaying what a drain rejected
 
 A rejection is kept until the owner asks for it again, once its cause is fixed (the receiver takes the payload now, the
@@ -445,7 +472,10 @@ lost answer delivers exactly it again, whatever the batch size, the filter or wh
 per batch is overwritten with the same events. Delivered, an event is no longer rejected, so a rewound cursor sends it as
 any other; rejected again, it's back at rest with its new reason and counted again, until the owner asks again. A run
 replays before it reads past its cursor, unless a batch is in flight there, which it delivers first, skipping what that
-batch rejected, as it did. A replay that fails is sent again on the next run, and holds back nothing past the cursor.
+batch rejected, as it did. A replay that fails is sent again on the next run, and holds back nothing past the cursor. A replay's batch is kept whole
+as it was taken, so only a batch of one event refused is told apart (rejected again, with the refusal): several refused
+together wait, pending, and asking again doesn't split them; the owner drops the one refused from what was asked
+(`delete from levee_event_replay where drain = '<drain>' and event_id = '<event>'`), and the rest go on the next run.
 One run at a time holds the drain, so two never send a replay at once.
 
 Staff ask too, from Levee's admin operations (`levee.events.replay`, one event by its id), the same request the owner's
@@ -495,7 +525,8 @@ subject's does.
 - **Startup and run time:** a drain with no connection to the database (or two), one whose role lacks the drains' grants, one scheduled under a second, one reading batches under one, two drains of one name, and a
   filter naming what's never an event are refused as the app starts ([startup checks](reference/startup-checks.md#product-events));
   tracking what isn't a declared event, and a record a filtered drain can't place, are refused or recorded as it runs
-  ([run-time checks](reference/run-time-checks.md#product-events)).
+  ([run-time checks](reference/run-time-checks.md#product-events)); an event its drain refuses, or fails on alone at its
+  cap, is rejected and the rest goes on ([an event a drain always fails on](#an-event-a-drain-always-fails-on)).
 - **The database:** the audit is append-only and written in the write's own transaction, so a committed event is exactly
   what committed; each record carries the transaction that wrote it, and a drain reads what each pass's snapshot holds
   committed, a transaction running then once it has. Its cursor refuses a worker from before 0.11.0 in the middle of a pass.
@@ -506,8 +537,9 @@ subject's does.
 
 ## Your choice
 
-The drains: what each is (`IEventDrain`), where it starts (`EventsFrom`), what it takes (`d.Filter`), and how often and
-how much it's sent (`Interval`, `BatchSize`, `ObservedFlush`, the latency downstream sees). Which operations are events,
+The drains: what each is (`IEventDrain`), where it starts (`EventsFrom`), what it takes (`d.Filter`), how often and
+how much it's sent (`Interval`, `BatchSize`, `ObservedFlush`, the latency downstream sees), and whether a transient failure
+gives up on an event (`Attempts`, never unless set). Which operations are events,
 and under what name (`[ProductEvent]`), and the events of the app's own. Who a caller is, as the events record them:
 `Principal.Kind` (an app's operator principal says `SubjectKind.Operator`) and `Principal.Credential` (one of Levee's
 `CredentialKind`s).

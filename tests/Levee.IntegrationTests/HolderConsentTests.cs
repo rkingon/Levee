@@ -203,6 +203,20 @@ public sealed class HolderConsentTests : IClassFixture<PostgresFixture>, IAsyncD
         Assert.Equal(1, await _postgres.CountAsync($"select count(*) from levee_oauth_attempt where scope = '{_tenant}'"));
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    public async Task A_consent_naming_no_holder_is_refused_before_anything_is_begun(string holder)
+    {
+        await HostAsync();
+
+        var refused = await SendAsync(new ConnectAgentLink(Guid.CreateVersion7(), _tenant, holder), Admin());
+
+        Assert.Equal(LeveeErrors.InvalidInput, refused.Error?.Code);
+        Assert.Contains("Fix: name the holder it consents for, string? IHeldOperation.HolderKey => <YourHolder>", refused.Error?.Message, StringComparison.Ordinal);
+        Assert.Equal(0, await _postgres.CountAsync($"select count(*) from levee_oauth_attempt where scope = '{_tenant}'"));
+    }
+
     [Fact]
     public async Task A_finish_by_another_subject_another_sign_in_another_word_or_a_call_holding_the_agent_spends_nothing()
     {

@@ -22,6 +22,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
 
+using Levee.Testing;
+
 namespace Levee.IntegrationTests;
 
 /// <summary>
@@ -58,7 +60,7 @@ public sealed class OAuthConsentTests(PostgresFixture postgres) : IClassFixture<
     /// The Host, its refusal's page named where <paramref name="page"/>, else Levee's plain text; antiforgery registered on its
     /// own where <paramref name="antiforgery"/>, else only as naming the page composes it.
     /// </summary>
-    private async Task<WebApplication> HostAsync(bool page = false, bool antiforgery = true)
+    private async Task<WebApplication> HostAsync(bool page = false, bool antiforgery = true, Action<IServiceCollection>? more = null)
     {
         if (await postgres.CountAsync($"select count(*) from pg_class where relname = '{VendorLinksDb.Table}'") == 0)
         {
@@ -94,6 +96,7 @@ public sealed class OAuthConsentTests(PostgresFixture postgres) : IClassFixture<
             .ConfigurePrimaryHttpMessageHandler(() => _api)
             .AddLeveeAuthorizationCode<ConsentDriveSettings>(s => new AuthorizationCodeClient(s.AuthorizeUrl, s.TokenUrl, "app", "s3cret", new Uri(Site, Callback)),
                 o => o.Scope = "files.read");
+        more?.Invoke(builder.Services);
         var app = _app = builder.Build();
         app.UseAuthentication();
         app.UseAuthorization();
@@ -187,6 +190,44 @@ public sealed class OAuthConsentTests(PostgresFixture postgres) : IClassFixture<
         Assert.Equal(request["code_challenge"], Convert.ToBase64String(SHA256.HashData(Encoding.ASCII.GetBytes(exchange["code_verifier"])))
             .TrimEnd('=').Replace('+', '-').Replace('/', '_'));
         Assert.Equal("https://app.test/drive/callback", exchange["redirect_uri"]);
+    }
+
+    [Fact]
+    public async Task A_grant_store_a_test_fails_in_its_scope_fails_that_scopes_sends_alone_once_or_until_its_cleared_and_nothing_reaches_the_vendor()
+    {
+        GrantStoreFaults faults = null!;
+        var app = await HostAsync(more: services => faults = services.AddLeveeGrantStoreFaults());
+        var ada = await BrowserAsync(app, $"ada@{_tenant}");
+        var link = Guid.CreateVersion7();
+        using var begun = await BeginAsync(ada, $"{_tenant}/links/{link}");
+        using var finished = await ada.GetAsync($"{Callback.TrimStart('/')}?code={Code()}&state={Uri.EscapeDataString(StateOf(begun))}", Ct);
+        var member = new Member($"ada@{_tenant}", _tenant);
+        Task<Result<int>> FilesAsync() => SendAsync(new CountConsentLinkFiles(link, _tenant), member);
+        Assert.Equal(3, (await FilesAsync()).Value);
+        var reached = _api.Sent.Count;
+
+        var elsewhere = faults.Fail($"t{Guid.CreateVersion7():N}");
+        var unfaulted = await FilesAsync();
+        var once = faults.FailNext(_tenant, GrantStoreStep.Decision);
+        var decided = await FilesAsync();
+        var after = await FilesAsync();
+        Result<int> handed;
+        using (var handoff = faults.Fail(_tenant, GrantStoreStep.Handoff))
+        {
+            handed = await FilesAsync();
+            Assert.True(handoff.Failed >= 1);
+        }
+        var cleared = await FilesAsync();
+
+        Assert.Equal(3, unfaulted.Value);
+        Assert.Equal(0, elsewhere.Failed);
+        Assert.Equal(LeveeErrors.ProviderUnavailable, decided.Error?.Code);
+        Assert.Equal(1, once.Failed);
+        Assert.Equal(3, after.Value);
+        Assert.Equal(LeveeErrors.ProviderUnavailable, handed.Error?.Code);
+        Assert.Equal(3, cleared.Value);
+        // The refused sends reached nothing: one request each for the three that went.
+        Assert.Equal(reached + 3, _api.Sent.Count);
     }
 
     [Fact]

@@ -481,7 +481,7 @@ public sealed class InboundUpgradeTests
     }
 
     /// <summary>
-    /// The module's third schema (0.21.0), its cursors bound to nothing: the deploy that installs its fourth keeps them, and
+    /// The module's third schema, as 0.21.0 installed it, its cursors bound to nothing: the deploy that installs its fourth keeps them, and
     /// the claim that binds one to its root adopts it for a root with no grant and reads it from nothing under a grant, since
     /// no one can say whether its consent changed meanwhile. The claim a Host from before calls is still granted beside it.
     /// </summary>
@@ -490,7 +490,7 @@ public sealed class InboundUpgradeTests
     {
         await using var installed = await Installed.StartAsync();
         await installed.OwnerAsync(LeveeSchema.Upgrade());
-        await installed.OwnerAsync(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Upgrades", "inbound-3", "module.sql"), Ct));
+        await installed.OwnerAsync(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Upgrades", "0.21.0", "modules.sql"), Ct));
         await installed.OwnerAsync(PostgresFixture.Grants);
         Assert.Equal("3", await installed.OwnerAsync("select version::text from levee_module where name = 'inbound'"));
         await installed.OwnerAsync("""

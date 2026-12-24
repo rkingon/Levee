@@ -656,6 +656,7 @@ internal static partial class NewApp
                 using Levee.Testing;
                 using Microsoft.AspNetCore.Hosting;
                 using Microsoft.AspNetCore.Mvc.Testing;
+                using Microsoft.AspNetCore.TestHost;
                 using Microsoft.EntityFrameworkCore;
                 using Microsoft.Extensions.DependencyInjection;
                 using Microsoft.Extensions.Logging;
@@ -687,6 +688,9 @@ internal static partial class NewApp
 
                     /// <summary>The billed vendor sends recorded in <paramref name="scope"/>, read as the app's role, held to that scope.</summary>
                     public Task<IReadOnlyList<BilledSend>> BilledSendsAsync(string scope) => _postgres!.BilledSendsAsync(scope, TestContext.Current.CancellationToken);
+
+                    /// <summary>The grant store failing on demand for a test's own tenant: GrantStore.FailNext(tenant), or using var _ = GrantStore.Fail(tenant).</summary>
+                    public GrantStoreFaults GrantStore { get; private set; } = null!;{{(shape.Jobs ? "\n\n    /// <summary>A job's run held before it runs, for one operation in a test's own tenant: using var hold = Jobs.Hold<YourOperation>(tenant).</summary>\n    public JobBarrier Jobs { get; private set; } = null!;" : "")}}
 
                     /// <summary>The billed vendor sends recorded in <paramref name="scope"/> as a call holding <paramref name="holder"/> reads them.</summary>
                     public Task<IReadOnlyList<BilledSend>> BilledSendsHoldingAsync(string scope, string holder) =>
@@ -731,6 +735,10 @@ internal static partial class NewApp
                             // A test sees a failure as a client does, internal and a trace to quote: what threw is in the Host's
                             // logs, written here to the output of the test whose call logged it.
                             host.ConfigureLogging(logs => logs.AddProvider(new TestOutputLogs(line => TestContext.Current.TestOutputHelper?.WriteLine(line))));
+                            host.ConfigureTestServices(services =>
+                            {
+                                GrantStore = services.AddLeveeGrantStoreFaults();{{(shape.Jobs ? "\n                Jobs = services.AddLeveeJobBarrier();" : "")}}
+                            });
                         });
                         // A handler failing with a code its operation doesn't declare fails its test, where production only logs it.
                         // Set on the options the Host registered, since its AddLeveeOperations takes none a test can reach.

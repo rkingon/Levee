@@ -209,6 +209,22 @@ internal enum OAuthHanded
     Required,
 }
 
+/// <summary>Where on a send's path the grant store is asked: whether a token may be sent (or what's staged, or what stands), or a token's handoff to the wire.</summary>
+internal enum GrantStoreCall
+{
+    Decision,
+    Handoff,
+}
+
+/// <summary>
+/// A test's faults on the grant store, asked before each call a send makes of it: throws as a store that doesn't answer does
+/// (<see cref="TimeoutException"/>) where one is set for <c>scope</c> and the call. Registered by Levee.Testing alone.
+/// </summary>
+internal interface IGrantStoreFaults
+{
+    void Before(string scope, GrantStoreCall call);
+}
+
 /// <summary>
 /// How a claimed refresh is handed to the wire and ended, held from the operation as it's claimed: nothing of the operation's
 /// unit or transaction is used after, so a refresh its caller stopped waiting for still ends.
@@ -394,6 +410,9 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
 {
     public const string Purpose = "Levee.OAuthGrant.v1";
 
+    /// <summary>What a test fails the store with on a send's path (Levee.Testing's <c>GrantStoreFaults</c>); null everywhere else.</summary>
+    public IGrantStoreFaults? Faults { get; init; }
+
     /// <summary>How long one of the grant's writes in a refresh's claim may take: never the caller's, which may stop waiting mid-claim.</summary>
     public static readonly TimeSpan StoreTimeout = TimeSpan.FromSeconds(15);
 
@@ -537,7 +556,8 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
     /// <summary>The generation that stands, as the operation's own transaction reads it.</summary>
     public async Task<ConsentGeneration> GenerationAsync(OAuthGrantKey key, OperationContext call, CancellationToken ct)
     {
-        Scope(key, call);
+        var scope = Scope(key, call);
+        Faults?.Before(scope, GrantStoreCall.Decision);
         return ConsentGeneration.Of(key, await ledger.GenerationAsync(key, call, ct));
     }
 
@@ -549,7 +569,12 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
     {
         var scope = Scope(pending.Key, call);
         HeldHere(call, scope, pending.Key, "read who consented");
-        if (DisconnectedHere(call, scope, pending.Key) || await ledger.StagedAsync(pending.Key, pending.Turn, call, ct) is not { } staged)
+        if (DisconnectedHere(call, scope, pending.Key))
+        {
+            return (null, SealedOutcome.Opened);
+        }
+        Faults?.Before(scope, GrantStoreCall.Decision);
+        if (await ledger.StagedAsync(pending.Key, pending.Turn, call, ct) is not { } staged)
         {
             return (null, SealedOutcome.Opened);
         }
@@ -561,7 +586,12 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
     public Task<bool> StagedHandsAsync(PendingConsent pending, OperationContext call, CancellationToken ct)
     {
         var scope = Scope(pending.Key, call);
-        return DisconnectedHere(call, scope, pending.Key) ? Task.FromResult(false) : ledger.StagedHandAsync(pending.Key, pending.Turn, call, ct);
+        if (DisconnectedHere(call, scope, pending.Key))
+        {
+            return Task.FromResult(false);
+        }
+        Faults?.Before(scope, GrantStoreCall.Handoff);
+        return ledger.StagedHandAsync(pending.Key, pending.Turn, call, ct);
     }
 
     /// <summary>
@@ -578,6 +608,7 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
         }
         HeldHere(call, scope, key, "send");
         var at = time.GetTimestamp();
+        Faults?.Before(scope, GrantStoreCall.Decision);
         var decided = await ledger.DecideAsync(key, ask, lease, skew, call, ct);
         return await decided.Match<Task<OAuthVerdict>>(
             send: s => Task.FromResult(Sent(key, s, at)),
@@ -586,7 +617,8 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
                 var (refresh, opened) = Open(key, c.Home, c.Generation, Part.Refresh, c.Refresh);
                 if (refresh is not null)
                 {
-                    return new OAuthVerdict.Claimed(new OAuthRefreshClaim(key, c.Claim, c.Generation, c.Home, refresh, c.End));
+                    return new OAuthVerdict.Claimed(new OAuthRefreshClaim(key, c.Claim, c.Generation, c.Home, refresh,
+                        Faults is { } faults ? new FaultedEnd(c.End, faults, scope) : c.End));
                 }
                 // Never handed to the wire, so not spent: the next claim's, once its ring reaches the key.
                 await using (c.End)
@@ -611,7 +643,22 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
             return Task.FromResult(OAuthHanded.Superseded);
         }
         HeldHere(call, scope, key, "send");
+        Faults?.Before(scope, GrantStoreCall.Handoff);
         return ledger.HandAsync(key, generation, call, ct);
+    }
+
+    /// <summary>A claim's end whose handoff a test fails as the store would; its end itself passes, so no claim is left unended.</summary>
+    private sealed class FaultedEnd(IOAuthGrantEnd end, IGrantStoreFaults faults, string scope) : IOAuthGrantEnd
+    {
+        public Task<OAuthHanded> HandAsync(CancellationToken ct)
+        {
+            faults.Before(scope, GrantStoreCall.Handoff);
+            return end.HandAsync(ct);
+        }
+
+        public Task<OAuthDecided> EndAsync(OAuthEnd ended, CancellationToken ct) => end.EndAsync(ended, ct);
+
+        public ValueTask DisposeAsync() => end.DisposeAsync();
     }
 
     /// <summary>A claimed refresh the vendor answered tokens to, ended: then what may be sent now.</summary>

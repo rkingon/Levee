@@ -28,9 +28,35 @@ internal sealed class AcmePostApi(ProviderClient<AcmePostApi> acme)
             _ => reply.Unexpected(),
         }, ct);
     // end-snippet
+
+    // begin-snippet: provider-once-marker
+    // Acme Post sends a notice under an id of its own, in place of the one the app gave it, so a landing keyed on the app's id
+    // would miss a notice that went. The send id rides in a field Acme keeps and answers with, metadata.send_id, set here where
+    // it's sent, and the landing looks that up in the same account. Acme's search by it can lag its writes: a miss is Unknown.
+    [ProviderAction("notices.send", Acts.Once)]
+    public Task<Result<AcmeNotice>> SendNoticeAsync(AcmeNoticeRequest notice, [SendId] string sendId, CancellationToken ct) =>
+        acme.SendAsync<AcmeNotice>(ProviderRequest.Post("notices", notice with { Metadata = new AcmeNoticeMetadata(sendId) }).WithIdempotencyKey(sendId),
+            c => FindNoticeAsync(sendId, c), ct);
+
+    [ProviderAction("notices.find", Acts.Reads)]
+    public Task<Result<Landing<AcmeNotice>>> FindNoticeAsync([SendId] string sendId, CancellationToken ct) =>
+        acme.SendAsync<Landing<AcmeNotice>>(ProviderRequest.Get($"notices?metadata.send_id={Uri.EscapeDataString(sendId)}"), reply => reply.Status switch
+        {
+            HttpStatusCode.OK => reply.Read<AcmeNotices>().Map(found => found.Data.Count > 0 ? Landing.Of(found.Data[0]) : Landing<AcmeNotice>.Unknown),
+            _ => reply.Unexpected(),
+        }, ct);
+    // end-snippet
 }
 
 internal sealed record AcmeLetterRequest(string To, string Text, string Reference);
+
+internal sealed record AcmeNoticeRequest(string To, string Text, AcmeNoticeMetadata? Metadata = null);
+
+internal sealed record AcmeNoticeMetadata(string SendId);
+
+internal sealed record AcmeNotice(string Id, AcmeNoticeMetadata Metadata);
+
+internal sealed record AcmeNotices(IReadOnlyList<AcmeNotice> Data);
 
 internal sealed record AcmeLetter(string Id);
 

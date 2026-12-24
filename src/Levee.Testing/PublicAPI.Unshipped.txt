@@ -1,2 +1,25 @@
 #nullable enable
+Levee.Testing.GrantStoreFault
+Levee.Testing.GrantStoreFault.Dispose() -> void
+Levee.Testing.GrantStoreFault.Failed.get -> int
+Levee.Testing.GrantStoreFaults
+Levee.Testing.GrantStoreFaults.Fail(string! scope, Levee.Testing.GrantStoreStep? step = null) -> Levee.Testing.GrantStoreFault!
+Levee.Testing.GrantStoreFaults.FailNext(string! scope, Levee.Testing.GrantStoreStep? step = null) -> Levee.Testing.GrantStoreFault!
+Levee.Testing.GrantStoreFaultsServiceCollectionExtensions
+Levee.Testing.GrantStoreStep
+Levee.Testing.GrantStoreStep.Decision = 0 -> Levee.Testing.GrantStoreStep
+Levee.Testing.GrantStoreStep.Handoff = 1 -> Levee.Testing.GrantStoreStep
+Levee.Testing.JobBarrier
+Levee.Testing.JobBarrier.Hold<TOperation>(string! scope) -> Levee.Testing.JobHold!
+Levee.Testing.JobBarrierServiceCollectionExtensions
+Levee.Testing.JobHold
+Levee.Testing.JobHold.Dispose() -> void
+Levee.Testing.JobHold.ReachedAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
+Levee.Testing.JobHold.Release() -> void
+Levee.Testing.LeveeRefusals
 Levee.Testing.VendorSend.Parts.get -> System.Collections.Generic.IReadOnlyList<Levee.Http.SentPart!>!
+static Levee.Testing.GrantStoreFaultsServiceCollectionExtensions.AddLeveeGrantStoreFaults(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.GrantStoreFaults!
+static Levee.Testing.JobBarrierServiceCollectionExtensions.AddLeveeJobBarrier(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.JobBarrier!
+static Levee.Testing.LeveeRefusals.Failed(Levee.Error! error) -> Levee.OperationFailedException!
+static Levee.Testing.LeveeRefusals.Internal(string? trace = null, bool repeats = false) -> Levee.Error!
+static Levee.Testing.LeveeRefusals.Of(string! code, string? message = null) -> Levee.Error!

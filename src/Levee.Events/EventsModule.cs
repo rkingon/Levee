@@ -143,6 +143,10 @@ public sealed class EventsOptions : LeveeModuleOptions
         {
             throw new ArgumentException(DrainChecks.BatchUnderOne.Format(drain, options.BatchSize), nameof(configure));
         }
+        if (options.Attempts < 1)
+        {
+            throw new ArgumentException(DrainChecks.AttemptsUnderOne.Format(drain, options.Attempts), nameof(configure));
+        }
         if (_drains.Any(d => d.Name == drain))
         {
             throw new ArgumentException(DrainChecks.NameTaken.Format(drain), nameof(drain));
@@ -190,6 +194,14 @@ public sealed class DrainOptions
 
     /// <summary>How long one run of the job delivers before it ends and leaves the rest to the next, inside Oxbow's job timeout.</summary>
     public TimeSpan RunFor { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// How many times in a row a batch may fail transiently before it's sent an event at a time, and an event failing alone
+    /// while the rest of its batch is taken is rejected (recorded, counted, replayable): null, the default, for never, the batch
+    /// retried whole however long. A refusal is sent an event at a time whatever this is. Set it only for a receiver that dedupes
+    /// on <see cref="ProductEvent.EventId"/>: an event sent alone is a batch of its own id, and may repeat one whose answer was lost.
+    /// </summary>
+    public int? Attempts { get; set; }
 
     /// <summary>The queue the drain's job is enqueued on: one some process works.</summary>
     public string? Queue { get; set; }

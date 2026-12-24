@@ -15,6 +15,12 @@ public sealed class HolderRuleTests
         true)]
     [InlineData("""[Operation("connections.list", "member")] public sealed record Op(string Tenant) : IOperation<int>, IScopedOperation { string IScopedOperation.ScopeKey => Tenant; }""",
         false)]
+    [InlineData("""[Operation("connections.rotate", "admin", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)] public sealed record Op(string Tenant) : IOperation<int>, IScopedOperation, IHeldOperation { string IScopedOperation.ScopeKey => Tenant; string? IHeldOperation.HolderKey => null; }""",
+        false)]
+    [InlineData("""[Operation("connections.rotate", "admin", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)] public sealed record Op(string Tenant) : IOperation<int>, IScopedOperation, IHeldOperation { string IScopedOperation.ScopeKey => Tenant; string? IHeldOperation.HolderKey { get { return ""; } } }""",
+        false)]
+    [InlineData("""[Operation("connections.rotate", "admin", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)] public sealed record Op(string Tenant) : IOperation<int>, IScopedOperation, IHeldOperation { string IScopedOperation.ScopeKey => Tenant; string? IHeldOperation.HolderKey => " "; }""",
+        true)]
     public async Task An_input_names_its_holder_only_on_the_platforms_own_operation(string operation, bool refused)
     {
         var name = $"Held{operation.GetHashCode(StringComparison.Ordinal):x8}";
@@ -37,6 +43,8 @@ public sealed class HolderRuleTests
     [InlineData("""[Operation("agents.drive_connect", "admin", Effects = Effects.Write, Idempotency = Idempotency.None, Holders = Holders.Consent)] public sealed record Op(string Tenant) : IOperation<int>, IScopedOperation { string IScopedOperation.ScopeKey => Tenant; }""",
         "agents.drive_connect consents for a holder (Holders = Holders.Consent), and Op doesn't name the one it consents for in the partition it runs in")]
     [InlineData("""[Operation("agents.drive_connect", "admin", Effects = Effects.Write, Idempotency = Idempotency.None, Holders = Holders.Consent, CallerScoped = true)] public sealed record Op(string Agent) : IOperation<int>, IHeldOperation { string? IHeldOperation.HolderKey => Agent; }""",
+        "agents.drive_connect consents for a holder (Holders = Holders.Consent), and Op doesn't name the one it consents for in the partition it runs in")]
+    [InlineData("""[Operation("agents.drive_connect", "admin", Effects = Effects.Write, Idempotency = Idempotency.None, Holders = Holders.Consent)] public sealed record Op(string Tenant) : IOperation<int>, IScopedOperation, IHeldOperation { string IScopedOperation.ScopeKey => Tenant; string? IHeldOperation.HolderKey => ""; }""",
         "agents.drive_connect consents for a holder (Holders = Holders.Consent), and Op doesn't name the one it consents for in the partition it runs in")]
     [InlineData("""[Operation("agents.drive_watch", "admin", Holders = Holders.Consent)] public sealed record Op(string Tenant, string Agent) : ISubscription<int>, IScopedOperation, IHeldOperation { string IScopedOperation.ScopeKey => Tenant; string? IHeldOperation.HolderKey => Agent; }""",
         "agents.drive_watch consents for a holder (Holders = Holders.Consent) and is a subscription (Op)")]

@@ -615,7 +615,8 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
                 : platform ? "across every scope" : "with no scope declared"));
         }
 
-        var namesHolder = type.AllInterfaces.Any(i => Known.Is(i, "IHeldOperation", 0));
+        // A HolderKey that's always null or empty names no holder, as the dispatcher reads it.
+        var namesHolder = type.AllInterfaces.FirstOrDefault(i => Known.Is(i, "IHeldOperation", 0)) is { } held && !NamesNoHolder(type, held);
         // A person's consent for a holder names the holder it acts for, which its caller doesn't hold: a client's to call.
         if (!@internal && namesHolder && !consenting)
         {
@@ -651,6 +652,32 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         }
         return new OperationModel(type, contract.TypeArguments[0], name, access, summary, effects, idempotency, platform, @internal, streams, metadata,
             errors, callerScoped, unscoped, parentLevel, location) { Joins = joins, EveryHolder = everyHolder, Consenting = consenting, Destructive = destructive, Module = module };
+    }
+
+    /// <summary>Whether <paramref name="type"/>'s <c>HolderKey</c> is always a literal <c>null</c>, <c>""</c> or <c>default</c>.</summary>
+    private static bool NamesNoHolder(INamedTypeSymbol type, INamedTypeSymbol held)
+    {
+        if (held.GetMembers("HolderKey").FirstOrDefault() is not IPropertySymbol key
+            || type.FindImplementationForInterfaceMember(key) is not IPropertySymbol { GetMethod: { } getter })
+        {
+            return false;
+        }
+        var bodies = getter.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).SelectMany<SyntaxNode, SyntaxNode?>(node => node switch
+        {
+            Microsoft.CodeAnalysis.CSharp.Syntax.ArrowExpressionClauseSyntax arrow => [arrow.Expression],
+            Microsoft.CodeAnalysis.CSharp.Syntax.AccessorDeclarationSyntax accessor => accessor.ExpressionBody is { } body ? [body.Expression]
+                : accessor.Body is { Statements.Count: 1 } block && block.Statements[0] is Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax { Expression: var returned } ? [returned]
+                : [null],
+            _ => [null],
+        }).ToList();
+        return bodies.Count > 0 && bodies.All(Empty);
+
+        static bool Empty(SyntaxNode? expression) => expression switch
+        {
+            Microsoft.CodeAnalysis.CSharp.Syntax.LiteralExpressionSyntax literal => literal.Kind() is SyntaxKind.NullLiteralExpression or SyntaxKind.DefaultLiteralExpression
+                || (literal.Kind() == SyntaxKind.StringLiteralExpression && literal.Token.ValueText.Length == 0),
+            _ => false,
+        };
     }
 
     /// <summary>
