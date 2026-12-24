@@ -26,9 +26,10 @@ wait. It's for work in flight, never for a rule across rows: that rule is the ag
 a row lock](../aggregates.md#a-rule-across-rows-without-a-row-lock)), and [`.ForUpdate()`](row-lock-operator.md) stays
 held.
 
-**The shape.** `[OneAtATime("sends.by_reference", Member = nameof(Reference))]`, named as a quota is: lowercase and
-dotted, and shared by every operation that names it, so a send, a settle and a find of one reference name one lock. At
-most one per operation. `Member` is optional; left out, it's one at a time per scope.
+**The shape.** `[OneAtATime("exports.by_batch", Member = nameof(BatchId))]`, named as a quota is: lowercase and dotted,
+and shared by every operation that names it, so the write that runs an export, the write that settles it and the read
+that finds what it became name one lock. At most one per operation. `Member` is optional; left out, it's one at a time
+per scope.
 
 - **On a write**, Levee takes the key exclusively, transaction-scoped, as early as the unit allows: right after its
   scope, pins and role check, before admissions and the handler. It's held to commit or rollback, so two writes naming
@@ -51,14 +52,16 @@ elsewhere). And the read's own unit must reach the same target as the wait's (se
 database, as Levee already resolves a target), since a transaction-mode bouncer may hand the second transaction to
 another backend. A different target is refused the same way.
 
-**The key.** An int8 advisory key: the first 8 bytes of SHA-256 over a framed, versioned encoding of length-prefixed
-fields. The fields are `levee.one_at_a_time/1`, the lock's name, the scope's kind (partition, parent, platform or
-unscoped), the full scope key or the parent, and the member, present or absent, its value as Levee writes a quota's
-member. Levee computes it from the authorized `WorkScope`; no app code computes it. So two tenants, and two subscopes of
-one partition, never wait on each other. The holder isn't part of it: the lock is the scope's, so sibling holders naming
-one value wait on each other, and a value a holder must keep to itself puts the holder in its member. Advisory locks are
-per database already. What's one value is the app's to say, in its value object: Levee folds nothing, so a reference
-that's trimmed is a value object whose parse trims.
+**The key.** An int8 advisory key: the first 8 bytes of SHA-256, read big-endian as a signed 64-bit integer, over a
+framed, versioned encoding. Each field is its UTF-8 bytes after their length as a 4-byte big-endian unsigned integer.
+The fields, in order, are `levee.one_at_a_time/1`, the lock's name, the scope's kind (`partition`, `parent`, `platform`
+or `unscoped`), and the full scope key or the parent (empty for platform and unscoped). Then comes the member: a field
+`1` followed by its value as Levee writes a quota's member, or a field `0` alone when there's none. A unit test pins
+golden vectors, so every process and culture computes one key. Levee computes it from the authorized `WorkScope`; no app
+code computes it. So two tenants, and two subscopes of one partition, never wait on each other. The holder isn't part of
+it: the lock is the scope's, so sibling holders naming one value wait on each other, and a value a holder must keep to
+itself puts the holder in its member. Advisory locks are per database already. What's one value is the app's to say, in
+its value object: Levee folds nothing, so a value that's trimmed is a value object whose parse trims.
 
 **Waits are bounded as every lock wait in Levee is.** A call sent from inside another waits at most 5s, or its session's
 `lock_timeout` where that's shorter. A call nothing sent waits as its session does, so a deployment that wants a bound
@@ -85,11 +88,11 @@ deploy that changes one is a rollout of its own (below), as a renamed quota is.
 
 **The build says.** LEVEE134, "One at a time names a member its input has": `Member` is a `nameof` of the input's
 property of a quota member's types, non-nullable. The attribute isn't on a subscription. Its message: "{operation} is
-one at a time by {member}, which {why it can't key}. Fix: `[OneAtATime(\"{name}\", Member = nameof(<YourMember>))]`,
-naming a non-nullable string, Guid, int or long property of {operation}, or a value object written as one." LEVEE121
-adds "a read that waits one at a time isn't `[Cached]`". A startup check refuses operations that name one lock but key a
-different member type or a different kind of scope, since they'd never meet. At run time, `SendChecks` entries cover the
-nested send and the read under a fill, each with its `Fix:`.
+one at a time by {member}, which {why it can't key}. Fix: `[OneAtATime("{name}", Member = nameof(<YourMember>))]` on
+{operation}, naming a non-nullable string, Guid, int or long property of {operation}, or a value object written as one."
+LEVEE121 adds "a read that waits one at a time isn't `[Cached]`". A startup check refuses operations that name one lock
+but key a different member type or a different kind of scope, since they'd never meet. At run time, `SendChecks` entries
+cover the nested send and the read under a fill, each with its `Fix:`.
 
 **What it costs.** A waiting read opens two units, the wait's and then its own, and runs its checks in both. Each
 waiting call holds a connection while it waits, so many readers behind one slow writer press on the pool, up to the
@@ -107,7 +110,10 @@ an app's own lock has to keep the ordering through a rolling deploy:
 
 Or make one coordinated cutover with nothing running. Keeping the raw lock inside the new read's handler is too late,
 because its snapshot is already taken. A read moved from `Effects.Write` is breaking in `levee diff` wherever the write
-kept its answer under a key.
+kept its answer under a key. Draining what runs doesn't drain what can replay it, so the move waits until no client key
+within its lifetime and no process able to resume a step that sent the old write remain, as [a read that records a write
+of its own](a-read-that-records-a-write-of-its-own.md) says; otherwise the read goes beside the write, which retires
+after that.
 
 **Not taken:**
 

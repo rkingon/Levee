@@ -23,8 +23,8 @@ give back is a read with no effects at all, so the read's catalog entry says whi
 the read's own transaction is declined. It would end the read-only access Postgres enforces, bring write conflicts
 refused as serialization failures, and roll the marker back with the read.
 
-**The shape.** `[Operation(..., Records = [typeof(MarkReconnecting)])]` on a read (`Effects` stays `Read`, the default).
-Its handler may send the operations it names, and only those. Each one is a call of its own through the pipeline:
+**The shape.** `Records = [typeof(FlagLinkBroken)]` on a read's `[Operation]` (`Effects` stays `Read`, the default). Its
+handler may send the operations it names, and only those. Each one is a call of its own through the pipeline:
 authorized, scoped, audited, and committed in a unit of its own on a connection of its own. The read's own unit is
 unchanged: repeatable read, read only, one snapshot, and an undeclared write is still `effects.undeclared`. That
 snapshot predates the record's commit, so the read's later statements don't see what it recorded; the handler has the
@@ -41,10 +41,12 @@ leaves the same state. So a read with records can still be retried freely: a ret
 again is held the same way. A record's staleness can surface late in its handler, so nothing that commits on its own may
 happen while an operation runs as a record. That holds transitively, through everything it sends and everything those
 send: no write, no recording read, no billed send or keyed vendor action. Only reads that record nothing, and provider
-calls that bill nothing, run under it. And it creates no job or process in 0.24: enqueued work would commit with the
-record, but nothing dedupes it across a retried read's records. An append-only record (a fresh id each call) isn't a
-record, since every retry would add another; it stays an operation of its own, sent from a write. A record's failure, or
-a commit whose answer was lost, reaches the read's handler as any send's result does (`store.stale`, `store.contention`,
+calls that bill nothing, run under it. Levee's own metering is the one exception: a read under a record that declares a
+quota is counted as any read's count is, on a connection apart, and stays counted whatever the record comes to, as a
+read's count always does. And it creates no job or process in 0.24: enqueued work would commit with the record, but
+nothing dedupes it across a retried read's records. An append-only record (a fresh id each call) isn't a record, since
+every retry would add another; it stays an operation of its own, sent from a write. A record's failure, or a commit
+whose answer was lost, reaches the read's handler as any send's result does (`store.stale`, `store.contention`,
 `store.unavailable`, `internal`). Whether the read then answers its own result or the record's error is the handler's
 choice.
 
@@ -94,11 +96,11 @@ a lock](a-read-that-waits-on-a-lock-sees-what-committed.md) says, and `Records` 
 everywhere: not read-only.
 
 **What the catalog and `levee diff` show.** The catalog's JSON and `dotnet levee catalog` list `records` beside the
-effects. The HTTP catalog says `readOnly: false` for a recording read, with `effects: read` and `records`, so a consumer
-that ignores `records` sees it as not read-only. MCP gives it a write's conservative hints: `readOnlyHint: false`,
-`destructiveHint: true` and `idempotentHint: false`. The same arguments sent again may find another root, or a newer
-version, and record again. An app's route that maps it is held to the write rule: no GET, no HEAD, no route open to
-every method. In `levee diff`:
+effects: the names of the operations it records, as the catalog names any operation. The HTTP catalog says `readOnly:
+false` for a recording read, with `effects: read` and `records`, so a consumer that ignores `records` sees it as not
+read-only. MCP gives it a write's conservative hints: `readOnlyHint: false`, `destructiveHint: true` and
+`idempotentHint: false`. The same arguments sent again may find another root, or a newer version, and record again. An
+app's route that maps it is held to the write rule: no GET, no HEAD, no route open to every method. In `levee diff`:
 
 - a read that gains a record is breaking: the published "reads only" ends, and an agent that runs read-only tools
   unasked, or a GET, relied on it;
@@ -111,17 +113,21 @@ every method. In `levee diff`:
 writes it names": each `Records` type is an operation that declares exactly `Effects.Write` and `Idempotency.Idempotent`
 and is an `IVersionedOperation<TId>`, and isn't `Destructive`, `Level = Parent`, a subscription or `Holders.Consent`.
 Its message: "{record} is recorded by {read}, and a read's record is an idempotent write held to the version the read
-saw: {what's missing}. Fix: declare {record} `[Operation(..., Effects = Effects.Write, Idempotency =
-Idempotency.Idempotent)]` as an `IVersionedOperation<YourRootId>`, or send it from a write." LEVEE133, "Records is a
-read's": refused on an operation that declares `Write` or `External` (it sends writes already), on a subscription, on
-`Holders.Consent` (it sends nothing), and at `Level = Parent`: there a record in the read's scope would be a write at
-the parent's own level sent from inside another call, which is already refused. Its message: "{operation} declares
-Records, and {why it can't}. Fix: take Records off {operation}; a write sends what it writes." LEVEE121 adds "a read
-that records isn't `[Cached]`". The catalog's construction refuses each of these at start too, a module's operations
-included. At run time, a `SendChecks` entry: "{read} is a read and sends {write}, which writes, and {read} doesn't name
-it. Fix: `[Operation(..., Records = [typeof({write's type})])]` on {read}, or send {write} from a write." Another
-refuses a record, or a recording read sent from one, as another principal or in another scope, and a third refuses a
-write a record sends.
+saw: {what's missing}. Fix: on {record}'s `[Operation]`, set `Effects = Effects.Write` and `Idempotency =
+Idempotency.Idempotent`, and make {record} an `IVersionedOperation<YourRootId>`; or send {record} from a write."
+LEVEE133, "Records is a read's": refused on an operation that declares `Write` (it sends writes already) or `External`
+alone (it isn't a read), on a subscription, on `Holders.Consent` (it sends nothing), and at `Level = Parent`: there a
+record in the read's scope would be a write at the parent's own level sent from inside another call, which is already
+refused. Its message, per what it refused: on a write, "{operation} declares Records and Effects.Write, and a write
+sends the writes it does already. Fix: take Records off {operation}'s `[Operation]`."; on `External` alone, "{operation}
+declares Records and Effects.External, which writes nothing of the platform's. Fix: on {operation}'s `[Operation]`, set
+`Effects = Effects.External | Effects.Write` and take Records off."; on a subscription, `Holders.Consent` or `Level =
+Parent`, "{operation} declares Records, and {why it can't}. Fix: take Records off {operation}'s `[Operation]`, and send
+the write from a write." LEVEE121 adds "a read that records isn't `[Cached]`". The catalog's construction refuses each
+of these at start too, a module's operations included. At run time, a `SendChecks` entry: "{read} is a read and sends
+{write}, which writes, and {read} doesn't name it. Fix: add `Records = [typeof({write's type})]` to {read}'s
+`[Operation]`, or send {write} from a write." Another refuses a record, or a recording read sent from one, as another
+principal or in another scope, and a third refuses a write a record sends.
 
 **What it costs.** While a read records, it holds two connections. Each committed record is audited and moves its
 partition's generation, dropping the partition's kept reads, whether or not it changed a row. A subscription hears a
