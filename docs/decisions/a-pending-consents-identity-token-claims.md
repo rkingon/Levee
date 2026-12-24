@@ -10,7 +10,7 @@ Open: `PendingConsent` names its row, the generation it becomes and the scopes t
 answer's OpenID Connect identity token claims. Asked for: its `sub`, `email` and `email_verified` on the pending consent,
 the token validated (its issuer and audience checked) before the app reads them, so who consented is known without a send.
 
-**Why it's not in 0.21:** a claim is worth reading only once the identity token is validated, which means its signature
+**Why:** not in 0.21, because a claim is worth reading only once the identity token is validated, which means its signature
 checked against the vendor's published keys (discovery, a key set fetched and cached, rotated keys, a key it doesn't know
 yet) and its issuer, audience, expiry and nonce held to the consent's own: a feature of its own, with its own failures to
 name, not a field on the pending consent. Meanwhile the vendor's own reads cover the need: each action marked

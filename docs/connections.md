@@ -999,10 +999,13 @@ traced, billed and told to `ICredentialOpenings` as its own provider and action;
 more, as a retry of its own send. A redirect is an answer, never followed.
 
 The owner's provider name is the grant's identity: renaming it, or making another provider the owner, orphans every
-consent kept under it, and each member consents again. A sharer registered with a credential of its own
-(`AddLeveeKey`, client credentials, `AddLeveeAuthorizationCode`) is refused as it's registered; one naming an owner
-that isn't registered with grants, or that shares another's, or one whose address isn't https, is refused as the Host
-starts ([the decision](decisions/one-consent-sent-to-a-vendors-several-hosts.md)).
+consent kept under it, and each member consents again.
+
+**Held:** a sharer registered with a credential of its own (`AddLeveeKey`, client credentials,
+`AddLeveeAuthorizationCode`) is refused as it's registered; one naming an owner that isn't registered with grants, or
+that shares another's, or one whose address isn't https, is refused as the Host starts; a sharer's send goes to its own
+startup origin alone ([the decision](decisions/one-consent-sent-to-a-vendors-several-hosts.md)). **You decide:** which
+host's provider owns the consent, and which hosts share it.
 
 ## A tenant's endpoint
 
