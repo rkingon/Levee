@@ -17,7 +17,7 @@ public sealed class HolderRuleTests
         false)]
     [InlineData("""[Operation("connections.rotate", "admin", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)] public sealed record Op(string Tenant) : IOperation<int>, IScopedOperation, IHeldOperation { string IScopedOperation.ScopeKey => Tenant; string? IHeldOperation.HolderKey => null; }""",
         false)]
-    [InlineData("""[Operation("connections.rotate", "admin", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)] public sealed record Op(string Tenant) : IOperation<int>, IScopedOperation, IHeldOperation { string IScopedOperation.ScopeKey => Tenant; string? IHeldOperation.HolderKey { get { return string.Empty; } } }""",
+    [InlineData("""[Operation("connections.rotate", "admin", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)] public sealed record Op(string Tenant) : IOperation<int>, IScopedOperation, IHeldOperation { string IScopedOperation.ScopeKey => Tenant; string? IHeldOperation.HolderKey { get { return ""; } } }""",
         false)]
     [InlineData("""[Operation("connections.rotate", "admin", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)] public sealed record Op(string Tenant) : IOperation<int>, IScopedOperation, IHeldOperation { string IScopedOperation.ScopeKey => Tenant; string? IHeldOperation.HolderKey => " "; }""",
         true)]

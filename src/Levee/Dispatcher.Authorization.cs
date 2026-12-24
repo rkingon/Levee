@@ -489,7 +489,7 @@ public sealed partial class Dispatcher
             return Consenting(descriptor, operation, principal, scope);
         }
         var every = descriptor.Holders == Holders.Any;
-        // A null or empty key names no holder, whoever sends it: an input that names one only where it has one runs unheld elsewhere.
+        // A null or empty key names no holder, whoever sends it.
         if (operation is IHeldOperation { HolderKey: { Length: > 0 } key })
         {
             if (!Platforms(principal))

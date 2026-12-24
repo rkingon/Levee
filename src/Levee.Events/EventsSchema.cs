@@ -135,8 +135,8 @@ internal sealed class EventsSchema : ModuleSchema
                     and (pass is not null or (pass_txid is null and pass_pending_txid is null)));
               end if;
             end $levee$;
-            -- The batch in flight's consecutive transient failures (0.22.0), what a drain capping its attempts counts: reset as each
-            -- batch is pended, so a count is only ever its batch's.
+            -- The batch in flight's consecutive transient failures (0.22.0), what a drain capping its attempts counts: reset by the
+            -- trigger below as the batch in flight changes, so a count is only ever its batch's.
             alter table {schema}.{LeveeSchema.EventCursorTable}
               add column if not exists failures integer not null default 0,
               add column if not exists failure text,

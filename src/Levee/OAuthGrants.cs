@@ -209,10 +209,6 @@ internal enum OAuthHanded
     Required,
 }
 
-/// <summary>
-/// How a claimed refresh is handed to the wire and ended, held from the operation as it's claimed: nothing of the operation's
-/// unit or transaction is used after, so a refresh its caller stopped waiting for still ends.
-/// </summary>
 /// <summary>Where on a send's path the grant store is asked: whether a token may be sent (or what's staged, or what stands), or a token's handoff to the wire.</summary>
 internal enum GrantStoreCall
 {
@@ -229,6 +225,10 @@ internal interface IGrantStoreFaults
     void Before(string scope, GrantStoreCall call);
 }
 
+/// <summary>
+/// How a claimed refresh is handed to the wire and ended, held from the operation as it's claimed: nothing of the operation's
+/// unit or transaction is used after, so a refresh its caller stopped waiting for still ends.
+/// </summary>
 internal interface IOAuthGrantEnd : IAsyncDisposable
 {
     /// <summary>The refresh form's handoff to the wire: its claim the live one, under the consent it was claimed in.</summary>

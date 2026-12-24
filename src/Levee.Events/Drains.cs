@@ -442,10 +442,10 @@ internal static class DrainSql
     }
 
     /// <summary>
-    /// The batch in flight failed again, transiently, as <paramref name="failure"/> says: its count, now. Committed apart, so the
-    /// count holds whatever the run does next; the cursor's trigger resets it as the batch in flight moves on.
+    /// The batch in flight failed again, transiently, as <paramref name="failure"/> says. Committed apart, so the count holds
+    /// whatever the run does next; the cursor's trigger resets it as the batch in flight moves on.
     /// </summary>
-    public static async Task<int> FailedAsync(NpgsqlConnection connection, string schema, string drain, bool passes, string failure, CancellationToken ct)
+    public static async Task FailedAsync(NpgsqlConnection connection, string schema, string drain, bool passes, string failure, CancellationToken ct)
     {
         await using var failing = await connection.BeginTransactionAsync(ct);
         if (passes)
@@ -453,13 +453,12 @@ internal static class DrainSql
             await ByPassesAsync(connection, failing, ct);
         }
         await using var count = new NpgsqlCommand($"""
-            update {schema}.levee_event_cursor set failures = failures + 1, failure = $2, failed_at = now() where drain = $1 returning failures
+            update {schema}.levee_event_cursor set failures = failures + 1, failure = $2, failed_at = now() where drain = $1
             """, connection, failing);
         count.Parameters.AddWithValue(drain);
         count.Parameters.AddWithValue(failure);
-        var failures = (int)(await count.ExecuteScalarAsync(ct))!;
+        await count.ExecuteNonQueryAsync(ct);
         await failing.CommitAsync(ct);
-        return failures;
     }
 
     /// <summary>Of <paramref name="ids"/>, those the drain rejected for good already: a range delivered again doesn't send them again.</summary>
@@ -1206,8 +1205,7 @@ internal sealed partial class ObservedDelivery(DrainRegistration registration, D
             failure = e;
         }
         var refusal = DrainIsolation.Refusal(failure) is not null;
-        _failures++;
-        var capped = !refusal && registration.Options.Attempts is { } cap && _failures >= cap;
+        var capped = !refusal && registration.Options.Attempts is { } cap && ++_failures >= cap;
         if (!refusal && !capped)
         {
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);

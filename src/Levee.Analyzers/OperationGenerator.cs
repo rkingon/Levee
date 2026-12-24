@@ -654,7 +654,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             errors, callerScoped, unscoped, parentLevel, location) { Joins = joins, EveryHolder = everyHolder, Consenting = consenting, Destructive = destructive, Module = module };
     }
 
-    /// <summary>Whether <paramref name="type"/>'s <c>HolderKey</c> is a literal null, <c>""</c>, <c>default</c> or <c>string.Empty</c>.</summary>
+    /// <summary>Whether <paramref name="type"/>'s <c>HolderKey</c> is always a literal <c>null</c>, <c>""</c> or <c>default</c>.</summary>
     private static bool NamesNoHolder(INamedTypeSymbol type, INamedTypeSymbol held)
     {
         if (held.GetMembers("HolderKey").FirstOrDefault() is not IPropertySymbol key
@@ -676,9 +676,6 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         {
             Microsoft.CodeAnalysis.CSharp.Syntax.LiteralExpressionSyntax literal => literal.Kind() is SyntaxKind.NullLiteralExpression or SyntaxKind.DefaultLiteralExpression
                 || (literal.Kind() == SyntaxKind.StringLiteralExpression && literal.Token.ValueText.Length == 0),
-            Microsoft.CodeAnalysis.CSharp.Syntax.DefaultExpressionSyntax => true,
-            Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Empty", Expression: var of } =>
-                of.ToString() is "string" or "String" or "System.String",
             _ => false,
         };
     }

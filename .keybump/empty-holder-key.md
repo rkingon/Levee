@@ -10,5 +10,5 @@ bump: patch
   ([A holder inside a scope](docs/postgres.md#a-holder-inside-a-scope)).
 
 ## Levee.Analyzers
-- **LEVEE215 passes an `IHeldOperation` whose `HolderKey` is always null or empty** (`=> null`, `=> ""`, `string.Empty`,
+- **LEVEE215 passes an `IHeldOperation` whose `HolderKey` is always null or empty** (a literal `null`, `""` or
   `default`), which names no holder, and refuses a consent for a holder whose `HolderKey` is, which names none.
