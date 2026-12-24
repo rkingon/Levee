@@ -1,6 +1,6 @@
 ---
 status: open
-release: next
+release: 0.22.0
 from: a trial
 ---
 
