@@ -1,1 +1,3 @@
 #nullable enable
+Levee.Events.DrainOptions.Attempts.get -> int?
+Levee.Events.DrainOptions.Attempts.set -> void

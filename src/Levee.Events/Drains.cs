@@ -137,7 +137,7 @@ internal static class DrainSql
         var passes = await PassesAsync(connection, transaction, schema, ct);
         await using var read = new NpgsqlCommand($"""
             select txid::text, id, since::text, pending_txid::text, pending_id, phase = 'before', before_at, pending_at,
-              j ->> 'pass', j ->> 'pass_txid', (j ->> 'pass_id')::uuid, j ->> 'pass_pending_txid', (j ->> 'pass_pending_id')::uuid
+              j ->> 'pass', j ->> 'pass_txid', (j ->> 'pass_id')::uuid, j ->> 'pass_pending_txid', (j ->> 'pass_pending_id')::uuid, (j ->> 'failures')::int
             from {schema}.levee_event_cursor c cross join lateral to_jsonb(c) j where drain = $1
             """, connection, transaction);
         read.Parameters.AddWithValue(drain);
@@ -155,6 +155,7 @@ internal static class DrainSql
             Pass = Text(8),
             PassAt = Text(9) is { } at ? (at, reader.GetGuid(10)) : null,
             PassPending = Text(11) is { } pending ? (pending, reader.GetGuid(12)) : null,
+            Failures = reader.IsDBNull(13) ? null : reader.GetInt32(13),
         };
     }
 
@@ -440,6 +441,27 @@ internal static class DrainSql
         await advance.ExecuteNonQueryAsync(ct);
     }
 
+    /// <summary>
+    /// The batch in flight failed again, transiently, as <paramref name="failure"/> says: its count, now. Committed apart, so the
+    /// count holds whatever the run does next; the cursor's trigger resets it as the batch in flight moves on.
+    /// </summary>
+    public static async Task<int> FailedAsync(NpgsqlConnection connection, string schema, string drain, bool passes, string failure, CancellationToken ct)
+    {
+        await using var failing = await connection.BeginTransactionAsync(ct);
+        if (passes)
+        {
+            await ByPassesAsync(connection, failing, ct);
+        }
+        await using var count = new NpgsqlCommand($"""
+            update {schema}.levee_event_cursor set failures = failures + 1, failure = $2, failed_at = now() where drain = $1 returning failures
+            """, connection, failing);
+        count.Parameters.AddWithValue(drain);
+        count.Parameters.AddWithValue(failure);
+        var failures = (int)(await count.ExecuteScalarAsync(ct))!;
+        await failing.CommitAsync(ct);
+        return failures;
+    }
+
     /// <summary>Of <paramref name="ids"/>, those the drain rejected for good already: a range delivered again doesn't send them again.</summary>
     public static async Task<HashSet<string>> RejectedAsync(NpgsqlConnection connection, string schema, string drain, IEnumerable<string> ids, CancellationToken ct)
     {
@@ -621,6 +643,9 @@ internal sealed record Cursor(string Txid, Guid Id, string? Since, (string Txid,
     /// <summary>The last record of the pass's batch in flight.</summary>
     public (string Txid, Guid Id)? PassPending { get; init; }
 
+    /// <summary>The batch in flight's consecutive transient failures; null where the installation keeps no count (before 0.22.0).</summary>
+    public int? Failures { get; init; }
+
     /// <summary>Whether a batch is in flight in the phase it's reading.</summary>
     public bool InFlight => Before ? PendingBefore is not null : Pending is not null || PassPending is not null;
 }
@@ -693,9 +718,11 @@ internal sealed record AuditRow(Guid Id, string? Txid, DateTimeOffset At, string
 /// <summary>
 /// One run of a drain's committed side, as Oxbow's job: batches past its cursor, each kept on the cursor as in flight before
 /// it's delivered, and the cursor advanced past it once it was, until it's caught up or its time is up. A delivery that fails
-/// is thrown: the batch stays in flight, Oxbow retries with its backoff, and the retry delivers that range again, exactly, so
-/// nothing is skipped and an object written per batch is overwritten with the same events. A drain that rejects events for
-/// good (<see cref="ProductEventsRejectedException"/>) has them recorded and counted, and the rest of the batch goes on.
+/// transiently is thrown: the batch stays in flight, Oxbow retries with its backoff, and the retry delivers that range again,
+/// exactly, so nothing is skipped and an object written per batch is overwritten with the same events. A drain that rejects
+/// events for good (<see cref="ProductEventsRejectedException"/>) has them recorded and counted, and the rest of the batch goes
+/// on; one that fails with a refusal, or past its cap on attempts, has the batch sent an event at a time, so the event it fails
+/// on never holds back the rest.
 /// </summary>
 internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time, ILogger<DrainEventsWorker> log) : IWorker<DrainEvents>
 {
@@ -785,7 +812,7 @@ internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time
                     }
                     return delivered;
                 }
-                delivered += await DeliverAsync(drain, connection, rows, ct);
+                delivered += await DeliverAsync(drain, connection, cursor, rows, ct);
                 await using (var advancing = await connection.BeginTransactionAsync(ct))
                 {
                     if (cursor.Passes)
@@ -827,19 +854,20 @@ internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time
     /// drain's record of an operation no longer in the catalog, or of an event the app no longer declares) are recorded and
     /// counted as it would reject them, never left out unseen; what it rejects now is recorded and counted too.
     /// </summary>
-    private async Task<int> DeliverAsync(Drain drain, NpgsqlConnection connection, List<AuditRow> rows, CancellationToken ct)
+    private async Task<int> DeliverAsync(Drain drain, NpgsqlConnection connection, Cursor cursor, List<AuditRow> rows, CancellationToken ct)
     {
         var all = rows.SelectMany(r => r.ProductEvents(drains.Catalog)).ToList();
         var filter = drain.Options.Filter;
         var unresolved = filter.Types.Count == 0 ? [] : all.Where(e => e.Kind == "custom" ? !drains.Declared.Contains(e.Event) : e.Declared is null).ToList();
         foreach (var each in unresolved)
         {
-            await RejectAsync(drain, connection, [each], Unplaceable(drain, each), ct);
+            await RejectAsync(drain, connection, [each], Unplaceable(drain, each), RejectedBy.Unplaceable, ct);
         }
         var before = await DrainSql.RejectedAsync(connection, drain.Options.Schema, drain.Name, all.Select(e => e.EventId), ct);
         var events = all.Except(unresolved).Where(filter.Takes).Where(e => !before.Contains(e.EventId)).ToList();
         while (events.Count > 0)
         {
+            Exception failure;
             try
             {
                 await drain.Sink.DeliverAsync(new EventBatch(drain.Name, ProductEventSource.Committed, events), ct);
@@ -848,12 +876,59 @@ internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time
             catch (ProductEventsRejectedException rejected) when (events.Any(e => rejected.EventIds.Contains(e.EventId)))
             {
                 var refused = events.Where(e => rejected.EventIds.Contains(e.EventId)).ToList();
-                await RejectAsync(drain, connection, refused, rejected.Message, ct);
+                await RejectAsync(drain, connection, refused, rejected.Message, RejectedBy.Drain, ct);
                 events = [.. events.Except(refused)];
+                continue;
             }
+            catch (Exception e) when (!(e is OperationCanceledException && ct.IsCancellationRequested))
+            {
+                failure = e;
+            }
+            return await FailedAsync(drain, connection, cursor, events, failure, ct);
         }
         return 0;
     }
+
+    /// <summary>
+    /// A batch its drain failed on. A refusal is sent again an event at a time at once: the one refused is rejected, the rest
+    /// taken. Anything else is transient and thrown, the batch retried whole under its own id, its failures counted where the
+    /// drain caps them (<see cref="DrainOptions.Attempts"/>); at the cap it's sent an event at a time too, and an event failing
+    /// alone is rejected only where another of the batch was taken alone: a batch none of whose events is taken is its
+    /// receiver's outage, never an event's, and is retried whole, however long.
+    /// </summary>
+    private async Task<int> FailedAsync(Drain drain, NpgsqlConnection connection, Cursor cursor, List<ProductEvent> events, Exception failure, CancellationToken ct)
+    {
+        var refused = DrainIsolation.Refusal(failure) is not null;
+        var capped = !refused && drain.Options.Attempts is { } cap && cursor.Failures is { } failures && failures + 1 >= cap;
+        if (refused || capped)
+        {
+            var alone = await DrainIsolation.SendAloneAsync(drain.Sink, drain.Name, ProductEventSource.Committed, events,
+                (each, why, by) => RejectAsync(drain, connection, [each], why, by, ct), ct);
+            if (alone.Failing.Count == 0)
+            {
+                return alone.Taken;
+            }
+            if (capped && alone.Taken > 0)
+            {
+                foreach (var (each, failed) in alone.Failing)
+                {
+                    await RejectAsync(drain, connection, [each], Spent(cursor.Failures!.Value + 1, failed), RejectedBy.Attempts, ct);
+                }
+                return alone.Taken;
+            }
+            failure = alone.Failing[0].Failure;
+        }
+        if (cursor.Failures is not null)
+        {
+            await DrainSql.FailedAsync(connection, drain.Options.Schema, drain.Name, cursor.Passes, DrainIsolation.Told(failure), ct);
+        }
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
+        return 0;
+    }
+
+    /// <summary>Why an event failing alone at the drain's cap is rejected.</summary>
+    internal static string Spent(int attempts, Exception failure) =>
+        $"Failed {attempts} times in a row, alone while the rest of its batch was taken; last: {DrainIsolation.Told(failure)}";
 
     /// <summary>
     /// What the owner asked of the drain's rejections again, delivered as the drain is now: each source's batches, the one
@@ -915,7 +990,7 @@ internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time
                 foreach (var reason in unplaceable)
                 {
                     LogRejected(log, drain.Name, 1, reason);
-                    Telemetry.Rejected(drain.Name, 1, log);
+                    Telemetry.Rejected(drain.Name, 1, RejectedBy.Unplaceable, log);
                 }
                 while (events.Count > 0)
                 {
@@ -931,8 +1006,19 @@ internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time
                         var refused = events.Where(e => rejected.EventIds.Contains(e.EventId)).ToList();
                         LogRejected(log, drain.Name, refused.Count, rejected.Message);
                         await DrainSql.SettleReplayAsync(connection, null, schema, drain.Name, refused, rejected.Message, ct);
-                        Telemetry.Rejected(drain.Name, refused.Count, log);
+                        Telemetry.Rejected(drain.Name, refused.Count, RejectedBy.Drain, log);
                         events = [.. events.Except(refused)];
+                    }
+                    // A replay's batch is kept whole as it was taken, so only one of a single event is told apart: several
+                    // refused together wait, pending, as anything else that fails.
+                    catch (Exception e) when (events.Count == 1 && !(e is OperationCanceledException && ct.IsCancellationRequested)
+                        && DrainIsolation.Refusal(e) is not null)
+                    {
+                        var why = DrainIsolation.Told(e);
+                        LogRejected(log, drain.Name, 1, why);
+                        await DrainSql.SettleReplayAsync(connection, null, schema, drain.Name, events, why, ct);
+                        Telemetry.Rejected(drain.Name, 1, RejectedBy.Refused, log);
+                        events = [];
                     }
                 }
             }
@@ -982,11 +1068,11 @@ internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time
             ? text
             : "'" + text.Replace("'", "'\\''", StringComparison.Ordinal) + "'";
 
-    private async Task RejectAsync(Drain drain, NpgsqlConnection connection, List<ProductEvent> refused, string reason, CancellationToken ct)
+    private async Task RejectAsync(Drain drain, NpgsqlConnection connection, List<ProductEvent> refused, string reason, string by, CancellationToken ct)
     {
         LogRejected(log, drain.Name, refused.Count, reason);
         await DrainSql.RejectAsync(connection, null, drain.Options.Schema, drain.Name, refused, reason, ct);
-        Telemetry.Rejected(drain.Name, refused.Count, log);
+        Telemetry.Rejected(drain.Name, refused.Count, by, log);
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "The drain {Drain} rejected {Count} events for good, recorded in levee_event_rejected: {Reason}")]
@@ -1066,9 +1152,13 @@ internal sealed partial class ObservedDelivery(DrainRegistration registration, D
 
     private readonly List<ProductEvent> _held = [];
 
+    // The held batch's consecutive transient failures, in this process alone, as everything observed is.
+    private int _failures;
+
     /// <summary>
     /// What's buffered, delivered: a batch that fails is held and sent again first, so nothing is reordered or lost for a
-    /// transient failure; what the drain rejects for good is recorded and skipped.
+    /// transient failure; what the drain rejects for good, and what it refuses alone, is recorded and skipped, as the committed
+    /// side does.
     /// </summary>
     internal async Task PassAsync(ObservedBuffer buffer, CancellationToken ct)
     {
@@ -1095,19 +1185,60 @@ internal sealed partial class ObservedDelivery(DrainRegistration registration, D
         {
             return;
         }
+        var sent = _held.ToList();
+        Exception failure;
         try
         {
-            await drain.Sink.DeliverAsync(new EventBatch(drain.Name, ProductEventSource.Observed, [.. _held]), ct);
+            await drain.Sink.DeliverAsync(new EventBatch(drain.Name, ProductEventSource.Observed, sent), ct);
             _held.Clear();
+            _failures = 0;
+            return;
         }
-        catch (ProductEventsRejectedException rejected) when (_held.Any(e => rejected.EventIds.Contains(e.EventId)))
+        catch (ProductEventsRejectedException rejected) when (sent.Any(e => rejected.EventIds.Contains(e.EventId)))
         {
-            var refused = _held.Where(e => rejected.EventIds.Contains(e.EventId)).ToList();
-            await using var connection = await drain.Source.OpenConnectionAsync(ct);
-            await DrainSql.RejectAsync(connection, null, drain.Options.Schema, drain.Name, refused, rejected.Message, ct);
-            Telemetry.Rejected(drain.Name, refused.Count, log);
+            var refused = sent.Where(e => rejected.EventIds.Contains(e.EventId)).ToList();
+            await RejectAsync(drain, refused, rejected.Message, RejectedBy.Drain, ct);
             _held.RemoveAll(refused.Contains);
+            return;
         }
+        catch (Exception e) when (!(e is OperationCanceledException && ct.IsCancellationRequested))
+        {
+            failure = e;
+        }
+        var refusal = DrainIsolation.Refusal(failure) is not null;
+        _failures++;
+        var capped = !refusal && registration.Options.Attempts is { } cap && _failures >= cap;
+        if (!refusal && !capped)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
+        }
+        var alone = await DrainIsolation.SendAloneAsync(drain.Sink, drain.Name, ProductEventSource.Observed, sent,
+            (each, why, by) => RejectAsync(drain, [each], why, by, ct), ct);
+        var failing = alone.Failing.Select(f => f.Event).ToHashSet();
+        if (capped && alone.Taken > 0)
+        {
+            foreach (var (each, failed) in alone.Failing)
+            {
+                await RejectAsync(drain, [each], DrainEventsWorker.Spent(_failures, failed), RejectedBy.Attempts, ct);
+            }
+            failing.Clear();
+        }
+        // What arrived as it was sent alone stays held, behind what still fails.
+        _held.RemoveAll(e => sent.Contains(e) && !failing.Contains(e));
+        if (failing.Count == 0)
+        {
+            _failures = 0;
+            return;
+        }
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(alone.Failing[0].Failure);
+    }
+
+    private async Task RejectAsync(Drain drain, List<ProductEvent> refused, string reason, string by, CancellationToken ct)
+    {
+        LogRejected(log, drain.Name, refused.Count, reason);
+        await using var connection = await drain.Source.OpenConnectionAsync(ct);
+        await DrainSql.RejectAsync(connection, null, drain.Options.Schema, drain.Name, refused, reason, ct);
+        Telemetry.Rejected(drain.Name, refused.Count, by, log);
     }
 
     public override async Task StopAsync(CancellationToken cancellationToken)
@@ -1134,6 +1265,9 @@ internal sealed partial class ObservedDelivery(DrainRegistration registration, D
             }
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The drain {Drain} rejected {Count} observed events for good, recorded in levee_event_rejected: {Reason}")]
+    private static partial void LogRejected(ILogger logger, string drain, int count, string reason);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "The drain {Drain} couldn't take observed events; they're held and sent again")]
     private static partial void LogDeliveryFailed(ILogger logger, Exception exception, string drain);

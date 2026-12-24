@@ -265,8 +265,10 @@ public sealed record ProductEventAggregate(string Schema, string Table, string I
 /// <summary>
 /// Thrown by a drain that will never take some of a batch's events (a payload its receiver refuses, whatever it's sent):
 /// those are recorded (<c>levee_event_rejected</c>), counted (<c>levee.events.rejected</c>) and skipped, and the rest is sent
-/// again. Anything else a drain throws is transient: the batch is sent again, with backoff, until it's taken, and nothing is
-/// ever skipped for it.
+/// again. A drain need not throw it for a refusal it's handed (an <see cref="OperationFailedException"/> whose error isn't
+/// <see cref="Error.Transient"/>, an operation the policy refused): the batch is sent an event at a time, and the event refused
+/// is rejected for it. Anything else a drain throws is transient: the batch is sent again, with backoff, until it's taken,
+/// and nothing is skipped for it unless the drain caps its attempts (<c>DrainOptions.Attempts</c>).
 /// </summary>
 public sealed class ProductEventsRejectedException : Exception
 {
@@ -462,16 +464,22 @@ internal sealed record StreamFacts(Entry Entry, string? TraceId, CredentialKind?
 /// so a drain that writes an object per batch keys it by <see cref="Id"/> and a retry after a crash overwrites it rather
 /// than adding another. A retried batch may hold more than the one that failed (what committed past it since), never less
 /// at its start, so the overwrite is a superset. A replay of rejected events is keyed by every event it holds
-/// (<c>{drain}.{source}.replay.{first}.{hash}</c>): its retry holds exactly the same, and no other batch shares its key.
+/// (<c>{drain}.{source}.replay.{first}.{hash}</c>): its retry holds exactly the same, and no other batch shares its key. A
+/// batch sent an event at a time to find the one its drain fails on is keyed by that event (<c>{drain}.{source}.alone.{event}</c>),
+/// so it never overwrites the whole batch's object, and may repeat events of a whole batch whose answer was lost.
 /// </summary>
 public sealed record EventBatch(string Drain, ProductEventSource Source, IReadOnlyList<ProductEvent> Events)
 {
     public string Id => Replay
         ? $"{Key}.replay.{First}.{Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join('\n', Events.Select(e => e.EventId)))))[..16]}"
+        : Alone ? $"{Key}.alone.{First}"
         : $"{Key}.{First}";
 
     /// <summary>Whether it's the owner's replay of events the drain rejected, rather than a batch read past its cursor or buffered.</summary>
     internal bool Replay { get; init; }
+
+    /// <summary>Whether it's one event of a failed batch, sent alone to find the one the drain fails on.</summary>
+    internal bool Alone { get; init; }
 
     private string Key => $"{Drain}.{(Source == ProductEventSource.Committed ? "committed" : "observed")}";
 
