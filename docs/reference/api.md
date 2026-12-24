@@ -3867,6 +3867,19 @@ there to write it with.
 
 - `static Failed<T>(Levee.Result<T> result, Levee.ErrorKind kind, string! code) -> Levee.Error!`
 
+**`Levee.Testing.RunningClock`**: The Host's clock for a test that moves it ahead: it runs at the system's pace, so a Worker's drains and queues, which wait on the same clock, keep running, and `RunningClock.Advance` or `RunningClock.AdvanceTo` moves it ahead, firing every timer and delay made through it that the skip passes, in the order they're due (those due together in the order they were set). A timer fires when real time or a skip reaches its due time, never before. `RunningClock.GetUtcNow` and `RunningClock.GetTimestamp` move together and never back.
+
+- `Advance(System.TimeSpan by) -> void`: Moves the clock ahead `by`, firing every timer it passes, in due order, before it returns.
+- `AdvanceTo(System.DateTimeOffset at) -> void`: Moves the clock ahead to `at`, firing every timer it passes, in due order, before it returns.
+- `override CreateTimer(System.Threading.TimerCallback! callback, object? state, System.TimeSpan dueTime, System.TimeSpan period) -> System.Threading.ITimer!`
+- `override GetTimestamp() -> long`
+- `override GetUtcNow() -> System.DateTimeOffset`
+- `override TimestampFrequency { get; } -> long`
+
+**`Levee.Testing.RunningClockServiceCollectionExtensions`**
+
+- `static AddLeveeRunningClock(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.RunningClock!`: The Host's `TimeProvider`, made a `RunningClock` a test moves ahead: composed where the fixture composes its test services, on the pipeline whose tests skip.
+
 **`Levee.Testing.SignInCallers`**: The callers Levee's identity provider sends the app's sign-in operations as, which in production it alone makes: for a test that sends one through the dispatcher as the provider would, so the access policy's grant to it is what admits it.
 
 - `static ParentClientAdmission(string! parent) -> Levee.ParentClientAdmitter!`: A parent's client's admission (`AdmitsParentClients`), held to `parent`.

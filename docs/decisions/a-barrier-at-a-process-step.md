@@ -20,6 +20,7 @@ time is computed by Oxbow from its own `TimeProvider` as it's scheduled, but the
 `now()`, which no fake moves. Decided once a test needs to hold a step that neither a fake clock nor a job barrier reaches.
 
 A trial since found the fake clock's limit: a frozen `FakeTimeProvider` on a Worker that also drains events or works
-queues stalls those, so the app swapped in a clock running at the system's pace that a test moves ahead, on the one
-pipeline its acceptance tests use. Levee.Testing shipping that clock (or a fake only a process's own waits read) is part
-of this decision when it's taken.
+queues stalls those. Levee.Testing ships the clock that trial used ([a clock a test moves
+ahead](a-clock-a-test-moves-ahead.md)): `AddLeveeRunningClock()` runs at the system's pace and a test moves it past a
+step's timed wait, the drains and queues running meanwhile. That covers the timed wait; a hold at a step a test reads
+mid-run, with no wait to skip, is still this decision's.
