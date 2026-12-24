@@ -18,7 +18,7 @@ public sealed class JobBarrier
     internal IJobGate Hook => _gate;
 
     /// <summary>
-    /// The next run of a job of <typeparamref name="TOperation"/> in <paramref name="scope"/> (its operation's or its discard's)
+    /// The next run of a job of <typeparamref name="TOperation"/> in <paramref name="scope"/>, a partition's key (its operation's or its discard's; one in no one's scope isn't held)
     /// waits at the barrier until <see cref="JobHold.Release"/>, or the hold is disposed. One run: those after it pass.
     /// </summary>
     public JobHold Hold<TOperation>(string scope)

@@ -27,7 +27,7 @@ public sealed class GrantStoreFaults
 
     internal IGrantStoreFaults Hook => _faults;
 
-    /// <summary>The next call a send in <paramref name="scope"/> makes of the store (at <paramref name="step"/>, or any) fails, once.</summary>
+    /// <summary>The next call a send in <paramref name="scope"/> (a partition's key; a send in no one's scope isn't one) makes of the store (at <paramref name="step"/>, or any) fails, once.</summary>
     public GrantStoreFault FailNext(string scope, GrantStoreStep? step = null) => _faults.Add(scope, step, once: true);
 
     /// <summary>Every call a send in <paramref name="scope"/> makes of the store (at <paramref name="step"/>, or any) fails, until the fault is disposed.</summary>

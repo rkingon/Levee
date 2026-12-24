@@ -135,12 +135,13 @@ internal sealed class EventsSchema : ModuleSchema
                     and (pass is not null or (pass_txid is null and pass_pending_txid is null)));
               end if;
             end $levee$;
-            -- The batch in flight's consecutive transient failures (0.22.0), what a drain capping its attempts counts: reset by the
-            -- trigger below as the batch in flight changes, so a count is only ever its batch's.
+            -- The batch in flight's consecutive transient failures (0.22.0), what a drain capping its attempts counts, and whether it
+            -- was last sent an event at a time: reset by the trigger below as the batch in flight changes, so each is only its batch's.
             alter table {schema}.{LeveeSchema.EventCursorTable}
               add column if not exists failures integer not null default 0,
               add column if not exists failure text,
-              add column if not exists failed_at timestamptz;
+              add column if not exists failed_at timestamptz,
+              add column if not exists alone boolean not null default false;
             -- What a drain rejected for good (a payload its receiver refuses whatever it's sent): skipped, kept here to read and send again by hand.
             create table if not exists {schema}.{LeveeSchema.EventRejectedTable} (
               drain text not null,
@@ -224,6 +225,7 @@ internal sealed class EventsSchema : ModuleSchema
                   NEW.failures := 0;
                   NEW.failure := null;
                   NEW.failed_at := null;
+                  NEW.alone := false;
                 end if;
                 return NEW;
               end $$;

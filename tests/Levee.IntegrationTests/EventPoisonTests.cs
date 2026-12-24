@@ -95,6 +95,64 @@ public sealed class EventPoisonTests(OwnPostgresFixture postgres) : IClassFixtur
     }
 
     [Fact]
+    public async Task A_batch_sent_alone_is_sent_alone_again_after_a_restart_each_event_under_the_id_it_first_had()
+    {
+        var (drain, name) = (new RecordingDrain(), Name());
+        var (poison, flaky) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        var flakes = 0;
+        drain.Before = (batch, _) => Holds(batch, poison)
+            ? throw new OperationFailedException(Error.Forbidden("access.denied", "The policy refuses this."), new InvalidOperationException())
+            : Holds(batch, flaky) && flakes++ < 1 ? throw new TimeoutException("the receiver is slow") : Task.CompletedTask;
+        var (tenant, ada) = NewTenant();
+        using (var first = Build(name, drain))
+        {
+            await RunAsync(first, name);
+            var dispatcher = first.Services.GetRequiredService<Dispatcher>();
+            await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "before"), ada, Ct);
+            await dispatcher.SendAsync(new CreateNote(poison, tenant, "poison"), ada, Ct);
+            await dispatcher.SendAsync(new CreateNote(flaky, tenant, "flaky"), ada, Ct);
+            await Assert.ThrowsAsync<TimeoutException>(() => RunAsync(first, name));
+        }
+        using var again = Build(name, drain);
+
+        await RunAsync(again, name);
+
+        Assert.Equal(["before", "flaky"], Texts(drain, tenant));
+        // What was taken alone is sent alone again, under its own id: never in a whole batch beside what failed.
+        var before = drain.Batches.Where(b => b.Events.Any(e => e.Scope == tenant && e.Input?.GetProperty("text").GetString() == "before")).ToList();
+        Assert.Equal(2, before.Count);
+        Assert.All(before, b => Assert.Contains(".alone.", b.Id, StringComparison.Ordinal));
+        Assert.Single(before.Select(b => b.Id).Distinct());
+        Assert.Equal((0, null), await CursorAsync(name));
+    }
+
+    [Fact]
+    public async Task An_effect_that_may_have_acted_is_never_rejected_at_the_cap_nor_sent_alone_for_its_own_failure()
+    {
+        var (drain, name) = (new RecordingDrain(), Name());
+        using var host = Build(name, drain, attempts: 1);
+        await RunAsync(host, name);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var (acted, refused) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        await dispatcher.SendAsync(new CreateNote(acted, tenant, "acted"), ada, Ct);
+        await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "fine"), ada, Ct);
+        await dispatcher.SendAsync(new CreateNote(refused, tenant, "refused"), ada, Ct);
+        drain.Before = (batch, _) => Holds(batch, refused)
+            ? throw new OperationFailedException(Error.Forbidden("access.denied", "The policy refuses this."), new InvalidOperationException())
+            : Holds(batch, acted) ? throw new AggregateException(new OperationFailedException(Error.Conflict(LeveeErrors.EffectMayHaveActed, "It may have acted."),
+                new InvalidOperationException())) : Task.CompletedTask;
+
+        // Sent alone for another's refusal, at the cap, with the rest taken: never rejected for having failed.
+        await Assert.ThrowsAsync<AggregateException>(() => RunAsync(host, name));
+        await Assert.ThrowsAsync<AggregateException>(() => RunAsync(host, name));
+
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_event_rejected where drain = $1 and event->'input'->>'text' = 'acted'", name));
+        Assert.Equal(1, await postgres.CountAsync("select count(*) from levee_event_rejected where drain = $1 and event->'input'->>'text' = 'refused'", name));
+        Assert.Contains("fine", Texts(drain, tenant));
+    }
+
+    [Fact]
     public async Task A_transient_failure_is_retried_whole_however_often_when_the_drain_caps_nothing()
     {
         var (drain, name) = (new RecordingDrain(), Name());
@@ -197,10 +255,10 @@ public sealed class EventPoisonTests(OwnPostgresFixture postgres) : IClassFixtur
     }
 
     [Fact]
-    public async Task An_effect_that_may_have_acted_is_no_refusal_and_is_retried_whole()
+    public async Task An_effect_that_may_have_acted_is_no_refusal_and_is_retried_whole_at_the_cap_too()
     {
         var (drain, name) = (new RecordingDrain(), Name());
-        using var host = Build(name, drain);
+        using var host = Build(name, drain, attempts: 1);
         await RunAsync(host, name);
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         var (tenant, ada) = NewTenant();
@@ -208,6 +266,7 @@ public sealed class EventPoisonTests(OwnPostgresFixture postgres) : IClassFixtur
         await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "two"), ada, Ct);
         drain.Before = (_, _) => throw new OperationFailedException(Error.Conflict(LeveeErrors.EffectMayHaveActed, "It may have acted."), new InvalidOperationException());
 
+        await Assert.ThrowsAsync<OperationFailedException>(() => RunAsync(host, name));
         await Assert.ThrowsAsync<OperationFailedException>(() => RunAsync(host, name));
 
         Assert.DoesNotContain(drain.Batches, b => b.Id.Contains(".alone.", StringComparison.Ordinal));

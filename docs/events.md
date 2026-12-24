@@ -432,12 +432,15 @@ A drain needn't catch what it can never deliver. One that throws a refusal (an `
 transient, the error `Error.Transient` says sending it again can't help: an operation the app's policy refuses,
 `access.denied`, an input that doesn't validate, `input.invalid`), as a drain dispatching each event meets, has its batch
 sent again an event at a time, at once: the event refused is rejected (its reason the error's code and message), the rest
-are taken, and the events after it are never held back. An effect that may have acted (`effect.may_have_acted`) is no
-refusal: it's retried whole, for an operator to settle.
+are taken, and the events after it are never held back. A batch sent an event at a time and still failing (an event failing
+transiently alone) is sent an event at a time again on its retry, each event under the id it had, never whole beside what was
+taken alone. An effect that may have acted (`effect.may_have_acted`) is no refusal and is never rejected for its failure: it's
+retried as it was sent, for an operator to settle.
 
 A transient failure (anything else: a timeout, an unreachable receiver, `store.unavailable`) is retried whole, under the
 batch's own id, however long, unless the drain caps its attempts, `d.Attempts = 10`. The batch in flight's failures in a
-row are counted on its cursor (`failures`, `failure`, `failed_at`), reset as the next batch is read. At the cap, the batch
+row are counted on its cursor (`failures`, `failure`, `failed_at`, and `alone` where it was last sent an event at a time),
+reset as the next batch is read. At the cap, the batch
 is sent an event at a time, and an event failing alone while another of its batch is taken alone is rejected, `Failed 10
 times in a row` and the last failure. A batch none of whose events its receiver takes is the receiver's outage, never an
 event's, so it's retried whole past the cap, and a batch of one event failing transiently is too: nothing tells it from an

@@ -526,7 +526,7 @@ public sealed partial class Dispatcher
         if (operation is not IHeldOperation { HolderKey: { } key } || string.IsNullOrWhiteSpace(key))
         {
             return Error.Validation(LeveeErrors.InvalidInput, $"{descriptor.Name} consents for a holder, and its input names none (its HolderKey null, empty or blank). "
-                + "Fix: name the holder it consents for, string? IHeldOperation.HolderKey => Agent, and its finish's from its callback, Callback.Holder.");
+                + "Fix: name the holder it consents for, string? IHeldOperation.HolderKey => <YourHolder>, and its finish's from its callback, <YourCallback>.Holder.");
         }
         if (scope.Key is null || scope.Unscoped || scope.Parent is not null)
         {

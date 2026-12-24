@@ -13,7 +13,8 @@ refused is rejected (recorded in `levee_event_rejected` with the error's code an
 is retried whole, as before, unless the drain caps its attempts (`DrainOptions.Attempts`, null by default): at the cap the
 batch is sent an event at a time, and an event failing alone while another of its batch is taken alone is rejected. The
 batch in flight's failures in a row are counted on its cursor (the events module's version 3), reset as the next batch is
-read, whichever worker reads it. The observed side does the same in its process; a replay rejects a lone event refused
+read, whichever worker reads it; a batch last sent an event at a time is sent so again, each event under the id it had, and
+an effect that may have acted is never rejected for its failure. The observed side does the same in its process; a replay rejects a lone event refused
 ([An event a drain always fails on](../events.md#an-event-a-drain-always-fails-on)).
 
 **Why:** a consumer's drain dispatched each event, and one event's operation was refused by its policy every time: the

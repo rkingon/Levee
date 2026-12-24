@@ -36,6 +36,15 @@ internal static class DrainIsolation
         _ => null,
     };
 
+    /// <summary>Whether <paramref name="failure"/>, or anything it wraps, says an effect may have acted: never sent another way than it was.</summary>
+    public static bool Ambiguous(Exception failure) => failure switch
+    {
+        OperationFailedException { Error.Code: LeveeErrors.EffectMayHaveActed } => true,
+        AggregateException all => all.InnerExceptions.Any(Ambiguous),
+        { InnerException: { } inner } => Ambiguous(inner),
+        _ => false,
+    };
+
     /// <summary>A failure as a rejection's reason and a count's record keep it: its code, or its type, and its message, bounded.</summary>
     public static string Told(Exception failure)
     {

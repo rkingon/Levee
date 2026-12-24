@@ -735,7 +735,8 @@ its `ConfigureTestServices`.
 **The grant store, failing.** `GrantStore.FailNext(tenant)` fails the next call a send in the tenant makes of the store, and
 `GrantStore.Fail(tenant)` every one until it's disposed, as a store that doesn't answer does; each takes a step,
 `GrantStoreStep.Decision` (whether a token may be sent) or `Handoff` (a token handed to the wire), or fails either. It fails
-the test's own tenant alone, so the classes running beside it send as before, and the store itself, with every check of it
+the test's own tenant alone (a partition's scope key: a send in no one's scope isn't targeted), so the classes running beside
+it send as before, and the store itself, with every check of it
 as the Host starts, stays the one the Host composes. The send answers what production's would, `provider.unavailable`, and
 nothing reaches the vendor:
 
@@ -769,7 +770,7 @@ it thrown where no result carries it, a stream's end or a drain's delivery. An a
 `Error.Forbidden("access.denied", ...)`.
 
 **A job held before it runs.** `Jobs.Hold<TOperation>(tenant)` holds the next run of a job of that operation in the tenant (its
-operation's, or its discard's) once it's authorized, before its unit of work opens or anything is sent, until the test calls
+operation's, or its discard's; a job in no one's scope isn't held) once it's authorized, before its unit of work opens or anything is sent, until the test calls
 `Release()` or disposes the hold; `ReachedAsync` says it's there. What the test reads then is the state between the write that
 queued it and the job's run, with no timed wait: `using var held = pipeline.Jobs.Hold<SendReply>(tenant);`, the write, `await
 held.ReachedAsync(ct);`, what's asserted mid-flight (the reply queued, nothing sent), then `held.Release();` and a wait for

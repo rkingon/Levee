@@ -213,7 +213,7 @@ public sealed class HolderConsentTests : IClassFixture<PostgresFixture>, IAsyncD
         var refused = await SendAsync(new ConnectAgentLink(Guid.CreateVersion7(), _tenant, holder), Admin());
 
         Assert.Equal(LeveeErrors.InvalidInput, refused.Error?.Code);
-        Assert.Contains("Fix: name the holder it consents for", refused.Error?.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: name the holder it consents for, string? IHeldOperation.HolderKey => <YourHolder>", refused.Error?.Message, StringComparison.Ordinal);
         Assert.Equal(0, await _postgres.CountAsync($"select count(*) from levee_oauth_attempt where scope = '{_tenant}'"));
     }
 

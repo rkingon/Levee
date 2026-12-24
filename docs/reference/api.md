@@ -3701,7 +3701,7 @@ there to write it with.
 **`Levee.Testing.GrantStoreFaults`**: The grant store failing on demand, as a store that doesn't answer does, for the sends of one scope: what a test of a tool's unavailable path sets, in a Host every test shares, each on a tenant of its own. A send failed here answers what production's would (`provider.unavailable`, its handler's own mapping after it), and nothing reaches the vendor's wire.
 
 - `Fail(string! scope, Levee.Testing.GrantStoreStep? step = null) -> Levee.Testing.GrantStoreFault!`: Every call a send in `scope` makes of the store (at `step`, or any) fails, until the fault is disposed.
-- `FailNext(string! scope, Levee.Testing.GrantStoreStep? step = null) -> Levee.Testing.GrantStoreFault!`: The next call a send in `scope` makes of the store (at `step`, or any) fails, once.
+- `FailNext(string! scope, Levee.Testing.GrantStoreStep? step = null) -> Levee.Testing.GrantStoreFault!`: The next call a send in `scope` (a partition's key; a send in no one's scope isn't one) makes of the store (at `step`, or any) fails, once.
 
 **`Levee.Testing.GrantStoreFaultsServiceCollectionExtensions`**
 

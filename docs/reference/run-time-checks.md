@@ -200,7 +200,7 @@ A …'s credential was asked for by its key, but its table … isn't held by one
 ### Opened by another holder
 
 ```text wrap
-… would open …'s credential, and …: a holder's credential opens for its own holder's calls alone, and a call reaching every holder lists, rotates and disconnects credentials without opening one. Fix: send it from an operation its holder calls (an IHeldPrincipal), or the platform's own Internal = true operation whose input names the holder (IHeldOperation.HolderKey), never one declaring Holders = Holders.Any. A holder's OAuth grant is begun and finished by its holder's own call too, or, for a holder with no browser, by a person consenting for it: begin and finish both [Operation(..., Holders = Holders.Consent)] on an IHeldOperation input.
+… would open …'s credential, and …: a holder's credential opens for its own holder's calls alone, and a call reaching every holder lists, rotates and disconnects credentials without opening one. Fix: send it from an operation its holder calls (an IHeldPrincipal), or the platform's own Internal = true operation whose input names the holder (IHeldOperation.HolderKey), never one declaring Holders = Holders.Any. A holder's OAuth grant is begun and finished by its holder's own call too, or, for a holder with no browser, by a person consenting for it: begin and finish both [Operation("<your-name>", "<your-access>", Holders = Holders.Consent)] on an IHeldOperation input.
 ```
 
 ### Sealed credential moved
