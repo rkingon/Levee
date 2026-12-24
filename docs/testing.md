@@ -777,8 +777,11 @@ held.ReachedAsync(ct);`, what's asserted mid-flight (the reply queued, nothing s
 what the run commits. A run the policy refuses never reaches the barrier, since it's held once authorized.
 
 A process's step has no job to hold. A wait inside one needs no barrier where the process waits through the `TimeProvider`
-it's given (`await Task.Delay(wait, time, ct)`): the fixture's `FakeTimeProvider` advanced past it ends the wait. A
-`context.Snooze` is the queue's schedule, taken again by the database's clock, which a fake doesn't move
+it's given (`await Task.Delay(wait, time, ct)`): a clock the test moves past it ends the wait. A frozen
+`FakeTimeProvider` does that only on a pipeline where nothing else waits on the same clock: in a Worker that also drains
+product events or works queues, those wait on it too and stall while it's frozen. There, give the pipeline a clock that
+runs at the system's pace and that the test moves ahead (firing the timers it passes), on that pipeline alone. A
+`context.Snooze` is the queue's schedule, taken again by the database's clock, which no fake moves
 ([an open decision](decisions/a-barrier-at-a-process-step.md)).
 
 

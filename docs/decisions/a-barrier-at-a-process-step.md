@@ -18,3 +18,8 @@ held a timed wait, which a fake clock already removes: a process resolved from t
 `await Task.Delay(wait, time, ct)`, is the test's `FakeTimeProvider`'s to advance. A snooze isn't: `context.Snooze`'s due
 time is computed by Oxbow from its own `TimeProvider` as it's scheduled, but the run is taken again by Postgres's
 `now()`, which no fake moves. Decided once a test needs to hold a step that neither a fake clock nor a job barrier reaches.
+
+A trial since found the fake clock's limit: a frozen `FakeTimeProvider` on a Worker that also drains events or works
+queues stalls those, so the app swapped in a clock running at the system's pace that a test moves ahead, on the one
+pipeline its acceptance tests use. Levee.Testing shipping that clock (or a fake only a process's own waits read) is part
+of this decision when it's taken.
