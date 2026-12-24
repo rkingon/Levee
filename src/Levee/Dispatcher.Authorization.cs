@@ -489,22 +489,20 @@ public sealed partial class Dispatcher
             return Consenting(descriptor, operation, principal, scope);
         }
         var every = descriptor.Holders == Holders.Any;
-        if (operation is IHeldOperation named)
+        // A null or empty key names no holder, whoever sends it: an input that names one only where it has one runs unheld elsewhere.
+        if (operation is IHeldOperation { HolderKey: { Length: > 0 } key })
         {
             if (!Platforms(principal))
             {
                 return Error.Forbidden(LeveeErrors.HolderElsewhere, $"{descriptor.Name} names its holder in its input, which only the platform's own work does: a caller's holder is its credentials'.");
             }
-            if (named.HolderKey is { Length: > 0 } key)
-            {
-                return string.IsNullOrWhiteSpace(key) ? Error.Validation(LeveeErrors.InvalidInput, $"{descriptor.Name} names a blank holder.")
-                    : every ? Error.Forbidden(LeveeErrors.HolderElsewhere, $"{descriptor.Name} reaches every holder's rows, and its input names one.")
-                    : scope.Key is null ? Error.Forbidden(LeveeErrors.HolderElsewhere, $"{descriptor.Name} names a holder, and runs in no partition's scope, where none is.")
-                    // The platform's own work held to one holder (a job or a process it started for it) names no other.
-                    : HeldBy(principal) is { } held && held != key
-                        ? Error.Forbidden(LeveeErrors.HolderElsewhere, $"{descriptor.Name} names {key} in its input, and its caller holds {held}.")
-                    : scope with { Holder = key };
-            }
+            return string.IsNullOrWhiteSpace(key) ? Error.Validation(LeveeErrors.InvalidInput, $"{descriptor.Name} names a blank holder.")
+                : every ? Error.Forbidden(LeveeErrors.HolderElsewhere, $"{descriptor.Name} reaches every holder's rows, and its input names one.")
+                : scope.Key is null ? Error.Forbidden(LeveeErrors.HolderElsewhere, $"{descriptor.Name} names a holder, and runs in no partition's scope, where none is.")
+                // The platform's own work held to one holder (a job or a process it started for it) names no other.
+                : HeldBy(principal) is { } held && held != key
+                    ? Error.Forbidden(LeveeErrors.HolderElsewhere, $"{descriptor.Name} names {key} in its input, and its caller holds {held}.")
+                : scope with { Holder = key };
         }
         // Refused, if it must be, where every caller is judged (HolderRefused); in no one's scope it holds nothing.
         return scope with { Holder = scope.Unscoped ? null : HeldBy(principal), EveryHolder = every };
@@ -527,7 +525,8 @@ public sealed partial class Dispatcher
         }
         if (operation is not IHeldOperation { HolderKey: { } key } || string.IsNullOrWhiteSpace(key))
         {
-            return Error.Validation(LeveeErrors.InvalidInput, $"{descriptor.Name} consents for a holder, and its input names none.");
+            return Error.Validation(LeveeErrors.InvalidInput, $"{descriptor.Name} consents for a holder, and its input names none (its HolderKey null, empty or blank). "
+                + "Fix: name the holder it consents for, string? IHeldOperation.HolderKey => Agent, and its finish's from its callback, Callback.Holder.");
         }
         if (scope.Key is null || scope.Unscoped || scope.Parent is not null)
         {

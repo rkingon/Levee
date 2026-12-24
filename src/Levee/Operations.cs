@@ -55,7 +55,11 @@ public interface IParentScopedOperation
 /// </summary>
 public interface IHeldOperation
 {
-    /// <summary>The holder, compared exactly as the database's holder column reads as text; null or empty for none.</summary>
+    /// <summary>
+    /// The holder, compared exactly as the database's holder column reads as text. Null or empty names none, whoever sends it:
+    /// the call runs as its caller holds (an operation that names a holder only where it has one runs unheld elsewhere). A blank
+    /// one is refused, and so is a consent (<see cref="Holders.Consent"/>) naming none.
+    /// </summary>
     string? HolderKey { get; }
 }
 

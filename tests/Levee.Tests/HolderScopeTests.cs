@@ -163,18 +163,44 @@ public sealed class HolderScopeTests
         var platform = await dispatcher.SendAsync(new HeldFor("acme", "agent:2"), new SystemPrincipal("rotation"), Ct);
         var unheld = await dispatcher.SendAsync(new HeldFor("acme", null), new SystemPrincipal("rotation"), Ct);
         var member = await dispatcher.SendAsync(new HeldFor("acme", "agent:2"), new Member("ada", "acme", Admin: true), Ct);
-        var memberUnnamed = await dispatcher.SendAsync(new HeldFor("acme", null), new Member("ada", "acme", Admin: true), Ct);
         var agent = await dispatcher.SendAsync(new HeldFor("acme", "agent:2"), new Agent("agent-1", "acme", "agent:1"), Ct);
         var job = await dispatcher.SendAsync(new HeldFor("acme", "agent:2"), new JobPrincipal("rotation", System: true, Scope: null), Ct);
 
         Assert.Equal("agent:2", platform.Value);
         Assert.Equal("", unheld.Value);
         Assert.Equal(LeveeErrors.HolderElsewhere, member.Error?.Code);
-        Assert.Equal(LeveeErrors.HolderElsewhere, memberUnnamed.Error?.Code);
         Assert.Equal(LeveeErrors.HolderElsewhere, agent.Error?.Code);
         // Its holder is admitted; what refuses it is the app's policy, which grants this job nothing.
         Assert.NotEqual(LeveeErrors.HolderElsewhere, job.Error?.Code);
         Assert.Equal(["agent:2", null], _store.Begun.Select(b => b.Holder));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public async Task An_input_naming_no_holder_runs_as_its_caller_holds_whoever_sends_it(string? holder)
+    {
+        var dispatcher = Build();
+
+        var member = await dispatcher.SendAsync(new HeldFor("acme", holder), new Member("ada", "acme", Admin: true), Ct);
+        var agent = await dispatcher.SendAsync(new HeldFor("acme", holder), new Agent("agent-1", "acme", "agent:1"), Ct);
+        var platform = await dispatcher.SendAsync(new HeldFor("acme", holder), new SystemPrincipal("rotation"), Ct);
+
+        Assert.Equal("", member.Value);
+        Assert.Equal("agent:1", agent.Value);
+        Assert.Equal("", platform.Value);
+    }
+
+    [Fact]
+    public async Task A_blank_holder_named_by_an_input_is_refused_as_invalid_by_the_platform_and_as_a_holder_by_anyone_else()
+    {
+        var dispatcher = Build();
+
+        var platform = await dispatcher.SendAsync(new HeldFor("acme", "  "), new SystemPrincipal("rotation"), Ct);
+        var member = await dispatcher.SendAsync(new HeldFor("acme", "  "), new Member("ada", "acme", Admin: true), Ct);
+
+        Assert.Equal(LeveeErrors.InvalidInput, platform.Error?.Code);
+        Assert.Equal(LeveeErrors.HolderElsewhere, member.Error?.Code);
     }
 
     [Fact]
