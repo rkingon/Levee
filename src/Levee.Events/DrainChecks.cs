@@ -66,6 +66,10 @@ internal static class DrainChecks
     public static readonly StartupCheck IntervalUnderASecond = new(Area,
         "The drain {0} runs every {1}, and Oxbow schedules at most once a second. Fix: set o.Interval to a second or more.");
 
+    public static readonly StartupCheck AttemptsUnderOne = new(Area,
+        "The drain {0} caps a batch's attempts at {1}, so no batch would ever be tried once before its events are sent alone and rejected. "
+        + "Fix: set o.Attempts to 1 or more, or leave it null, a transient failure retried however long.");
+
     public static readonly StartupCheck BatchUnderOne = new(Area,
         "The drain {0} reads batches of {1}, so a read past its cursor finds nothing however much is waiting, and the drain takes that for caught up. "
         + "Fix: set o.BatchSize to 1 or more (500 unless set).");

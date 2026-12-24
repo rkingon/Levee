@@ -904,6 +904,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         }
 
         await using var services = OwnedScope.Of(scopes, log, descriptor.Name);
+        // Held before its unit opens, so a job a test holds keeps no transaction or lock while it waits.
+        if (job is not null && services.ServiceProvider.GetService<IJobGate>() is { } gate)
+        {
+            await gate.BeforeAsync(descriptor, scope, ct);
+        }
         var factory = services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
         try
         {
@@ -981,7 +986,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             }
             // What its admissions read beyond its partition, its handler may answer from; and a held read's answer, kept or filled
             // without its hold, may hold what the hold refuses: nothing kept under its key, nor another's fill, is its answer.
-            if (context.ReadsBeyondItsPartition || context.HeldTo is not null)
+            // A poll's read under its claimed consent, too: a page kept under another consent would be this one's.
+            if (context.ReadsBeyondItsPartition || context.HeldTo is not null || PolledConsent.Current is not null)
             {
                 keeping = null;
             }

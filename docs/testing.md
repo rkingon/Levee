@@ -75,6 +75,12 @@ public sealed class PipelineFixture : IAsyncLifetime
     /// <summary>Acme's chat gateway, faked on loopback: the socket adapter connects to it as its setting names it, and a test plays Acme there.</summary>
     public VendorSocket Chat { get; private set; } = null!;
 
+    /// <summary>The grant store, failed on demand for the sends of a test's own tenant.</summary>
+    public GrantStoreFaults GrantStore { get; private set; } = null!;
+
+    /// <summary>A job's run held as it's about to run, for one operation in a test's own tenant, until the test releases it.</summary>
+    public JobBarrier Jobs { get; private set; } = null!;
+
     /// <summary>The database as the app's deploy makes it: its migrations, run as the owner.</summary>
     internal static LeveePostgresOptions Migrated { get; } = new()
     {
@@ -159,6 +165,8 @@ public sealed class PipelineFixture : IAsyncLifetime
                 AgentDriveTokens = services.AddLeveeVendorWire("acme_agent_drive_authorization_code");
                 services.AddLeveeVendorSocket(Chat);
                 Endpoints = services.AddLeveeEndpointResolver();
+                GrantStore = services.AddLeveeGrantStoreFaults();
+                Jobs = services.AddLeveeJobBarrier();
                 // The worker's queues besides the Host's own, so an estimate's recompute a test starts runs here too.
                 services.Configure<OxbowOptions>(o => o.WorkEstimates());
             });
@@ -716,6 +724,67 @@ public async Task A_message_Acme_pushes_is_kept_as_the_tenants_connection_before
 ```
 <!-- end-snippet -->
 
+## What Levee holds, failed or held by a test
+
+A test of a tool's unavailable path needs the store Levee keeps grants in to fail, a fake of a port needs Levee's own
+failures, and a test of a state mid-flight needs a job held before it runs. Each is Levee.Testing's, so nothing that ships
+reaches it ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)), and each is the fixture's, beside
+its wires: `GrantStore` (`services.AddLeveeGrantStoreFaults()`) and `Jobs` (`services.AddLeveeJobBarrier()`), registered in
+its `ConfigureTestServices`.
+
+**The grant store, failing.** `GrantStore.FailNext(tenant)` fails the next call a send in the tenant makes of the store, and
+`GrantStore.Fail(tenant)` every one until it's disposed, as a store that doesn't answer does; each takes a step,
+`GrantStoreStep.Decision` (whether a token may be sent) or `Handoff` (a token handed to the wire), or fails either. It fails
+the test's own tenant alone (a partition's scope key: a send in no one's scope isn't targeted), so the classes running beside
+it send as before, and the store itself, with every check of it
+as the Host starts, stays the one the Host composes. The send answers what production's would, `store.unavailable`, the
+store's silence and never the vendor's `provider.unavailable`, and nothing reaches the vendor:
+
+<!-- snippet: grant-store-fault-test -->
+```csharp
+[Fact]
+public async Task A_drive_whose_grant_store_doesnt_answer_is_unavailable_and_sends_nothing()
+{
+    var ada = NewMember();
+    var connection = Guid.CreateVersion7();
+    pipeline.DriveTokens.AnswersJson(HttpStatusCode.OK, """{"access_token":"a-1","token_type":"bearer","expires_in":3600,"refresh_token":"r-1"}""");
+    var begun = await Dispatcher.SendAsync(new ConnectDrive(connection, ada.Tenant), ada, Ct);
+    Assert.True((await Dispatcher.SendAsync(new ConsentDrive(new OAuthConsentCallback(begun.Value.Scope, begun.Value.State, "code-ada")), ada, Ct)).IsSuccess);
+    var sent = pipeline.Drive.Sent.Count;
+
+    // The store fails for this test's tenant alone, until the fault is disposed: every other test's sends go on.
+    using var store = pipeline.GrantStore.Fail(ada.Tenant);
+
+    var files = await Dispatcher.SendAsync(new CountDriveFiles(connection, ada.Tenant), ada, Ct);
+
+    Outcomes.Failed(files, ErrorKind.Unavailable, LeveeErrors.StoreUnavailable);
+    Assert.Equal(sent, pipeline.Drive.Sent.Count);
+}
+```
+<!-- end-snippet -->
+
+**Levee's own failures.** `LeveeRefusals.Of(LeveeErrors.ProviderConsentRequired)` is the code as the kind Levee always answers
+it as, so a fake never hands back a shape production doesn't; `LeveeRefusals.Internal()` is the dispatcher's answer for a
+bug, with a trace, which no app's code can make (`Error.Of` refuses `ErrorKind.Internal`); `LeveeRefusals.Failed(error)` is
+it thrown where no result carries it, a stream's end or a drain's delivery. An app's own codes are its own to make,
+`Error.Forbidden("access.denied", ...)`.
+
+**A job held before it runs.** `Jobs.Hold<TOperation>(tenant)` holds the next run of a job of that operation in the tenant (its
+operation's, or its discard's; a job in no one's scope isn't held) once it's authorized, before its unit of work opens or anything is sent, until the test calls
+`Release()` or disposes the hold; `ReachedAsync` says it's there. What the test reads then is the state between the write that
+queued it and the job's run, with no timed wait: `using var held = pipeline.Jobs.Hold<SendReply>(tenant);`, the write, `await
+held.ReachedAsync(ct);`, what's asserted mid-flight (the reply queued, nothing sent), then `held.Release();` and a wait for
+what the run commits. A run the policy refuses never reaches the barrier, since it's held once authorized.
+
+A process's step has no job to hold. A wait inside one needs no barrier where the process waits through the `TimeProvider`
+it's given (`await Task.Delay(wait, time, ct)`): a clock the test moves past it ends the wait. A frozen
+`FakeTimeProvider` does that only on a pipeline where nothing else waits on the same clock: in a Worker that also drains
+product events or works queues, those wait on it too and stall while it's frozen. There, give the pipeline a clock that
+runs at the system's pace and that the test moves ahead (firing the timers it passes), on that pipeline alone. A
+`context.Snooze` is the queue's schedule, taken again by the database's clock, which no fake moves
+([an open decision](decisions/a-barrier-at-a-process-step.md)).
+
+
 ## What holds it
 
 - **The build:** `Levee.Testing` in any project but a pipeline or browser test or a TestSupport one fails the build
@@ -753,6 +822,9 @@ A pipeline project beside the app's own (a suite over a fixture app, as Levee's 
 and read for the catalog all the same. A unit or browser project is never held to one.
 
 ## Not here
+
+- [A barrier at a process's step](decisions/a-barrier-at-a-process-step.md): open; a wait through the injected
+  `TimeProvider` is a fake clock's to end.
 
 - [A fixture's database cloned from one migrated once](decisions/a-migrated-template-cloned-per-fixture.md): held; a
   clone holds none of what's granted on the database it was cloned from.

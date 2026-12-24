@@ -28,6 +28,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
 {
     private const string ProviderClient = "Levee.Http.ProviderClient`1";
     private const string ProviderRequest = "Levee.Http.ProviderRequest";
+    private const string ProviderPart = "Levee.Http.ProviderPart";
     private const string ProviderReply = "Levee.Http.ProviderReply";
     private const string ProviderEvent = "Levee.Http.ProviderEvent";
     private const string Registration = "Levee.Http.LeveeProviderServiceCollectionExtensions";
@@ -142,7 +143,8 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>
-    /// A vendor's body, sent (<c>ProviderRequest.Post</c>, <c>Put</c>, <c>Patch</c>, <c>PostForm</c>) or read
+    /// A vendor's body, sent (<c>ProviderRequest.Post</c>, <c>Put</c>, <c>Patch</c>, <c>PostForm</c>, a multipart's
+    /// <c>ProviderPart.Json</c>) or read
     /// (<c>ProviderReply.Read</c>, or the 2xx's body <c>SendAsync&lt;T&gt;</c> reads): a record class of the vendor's, or
     /// <c>Unit</c> for nothing read, and a form's every member one value; the rules the client holds again before a send.
     /// </summary>
@@ -154,6 +156,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         {
             ProviderRequest when method.Name is "Post" or "Put" or "Patch" or "PostForm" && method.TypeArguments.Length == 1 => method.TypeArguments[0],
             ProviderReply when method.Name == "Read" => method.TypeArguments[0],
+            ProviderPart when method.Name == "Json" => method.TypeArguments[0],
             ProviderEvent when method.Name == "Read" => method.TypeArguments[0],
             // Each event read as the record it names; the overload with a read of its own maps them to what it answers.
             ProviderReply when method.Name == "Events" && method.Parameters.Length == 0 => method.TypeArguments[0],

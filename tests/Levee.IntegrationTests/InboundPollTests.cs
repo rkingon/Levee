@@ -417,6 +417,7 @@ public sealed class InboundPollTests(OwnPostgresFixture postgres) : IClassFixtur
 
         Assert.Equal(PollEnd.Lost, await polling);
         Assert.Equal("", await ReceiptsAsync(db));
+        // The other poll's claim: a lost poll releases only its own.
         Assert.Equal("-|0|True|", await CursorsAsync(db));
     }
 
@@ -456,7 +457,7 @@ public sealed class InboundPollTests(OwnPostgresFixture postgres) : IClassFixtur
 
         Assert.Equal(PollEnd.Lost, await polling);
         Assert.Equal("", await ReceiptsAsync(db));
-        Assert.Equal("-|0|True|", await CursorsAsync(db));
+        Assert.Equal("-|0|False|", await CursorsAsync(db));
     }
 
     [Fact]
@@ -497,7 +498,7 @@ public sealed class InboundPollTests(OwnPostgresFixture postgres) : IClassFixtur
 
         Assert.Equal(PollEnd.Lost, await polling);
         Assert.Equal("", await ReceiptsAsync(db));
-        Assert.Equal("-|0|True|", await CursorsAsync(db));
+        Assert.Equal("-|0|False|", await CursorsAsync(db));
     }
 
     [Fact]
@@ -591,26 +592,98 @@ public sealed class InboundPollTests(OwnPostgresFixture postgres) : IClassFixtur
     }
 
     [Fact]
-    public async Task A_connection_gone_or_left_out_by_where_is_no_longer_polled_and_its_cursor_is_swept()
+    public async Task A_connection_gone_is_no_longer_polled_and_its_cursor_is_swept()
     {
         var db = await DatabaseAsync();
         await using var host = await StartAsync(db);
         var (kept, _) = await LineAsync(host);
-        var (disabled, _) = await LineAsync(host);
         var (deleted, _) = await LineAsync(host);
-        foreach (var line in new[] { kept, disabled, deleted })
+        foreach (var line in new[] { kept, deleted })
         {
             Assert.Equal(PollEnd.Accepted, await host.PollAsync(line));
         }
-        Assert.Equal(3L, await OwnerAsync(db.Owner, "select count(*) from levee_inbound_cursor"));
 
-        Assert.True((await host.Dispatcher.SendAsync(new ChangeHookLine("project", disabled, "disable"), Setup, Ct)).IsSuccess);
         await AcrossAsync(db, $"delete from project_lines where id = '{deleted}'");
 
         Assert.Equal([kept], (await host.Poller.DueAsync(host.Source, Ct)).Select(t => t.Key));
         Assert.Equal($"public.project_lines/{kept:D}@scope:acme", (string)(await OwnerAsync(db.Owner, "select string_agg(namespace, ',') from levee_inbound_cursor"))!);
-        Assert.Equal(PollEnd.Gone, await host.PollAsync(disabled));
         Assert.Equal(PollEnd.Gone, await host.PollAsync(deleted));
+    }
+
+    [Fact]
+    public async Task A_connection_where_leaves_out_isnt_polled_and_keeps_its_cursor_to_resume_from_when_it_returns()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db, works: false);
+        var (line, _) = await LineAsync(host);
+        Vendor(line, "f1");
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync(line));
+
+        Assert.True((await host.Dispatcher.SendAsync(new ChangeHookLine("project", line, "disable"), Setup, Ct)).IsSuccess);
+        Assert.Empty(await host.Poller.DueAsync(host.Source, Ct));
+        Assert.Equal(PollEnd.Gone, await host.PollAsync(line));
+        Assert.Equal("1|0|False|", await CursorsAsync(db));
+
+        Assert.True((await host.Dispatcher.SendAsync(new ChangeHookLine("project", line, "enable"), Setup, Ct)).IsSuccess);
+        Vendor(line, "f2");
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync(line));
+
+        Assert.Equal("f1:poll,f2:poll", await ReceiptsAsync(db));
+        Assert.Equal("2|0|False|", await CursorsAsync(db));
+    }
+
+    [Fact]
+    public async Task A_cursor_kept_before_cursors_were_bound_is_resumed_from_for_a_root_with_no_grant()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db, works: false);
+        var (line, _) = await LineAsync(host);
+        Vendor(line, "u1");
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync(line));
+        // As 0.21.0 left it: bound to nothing.
+        await OwnerAsync(db.Owner, "update levee_inbound_cursor set bound = null");
+
+        Vendor(line, "u2");
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync(line));
+
+        Assert.Equal("u1:poll,u2:poll", await ReceiptsAsync(db));
+        Assert.Equal("{}", (string)(await OwnerAsync(db.Owner, "select bound::text from levee_inbound_cursor"))!);
+    }
+
+    [Fact]
+    public async Task A_fan_out_from_before_bound_cursors_sweeps_none_a_Host_of_this_release_bound()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db, works: false);
+        var (bound, _) = await LineAsync(host);
+        var (unbound, _) = await LineAsync(host);
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync(bound));
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync(unbound));
+        await OwnerAsync(db.Owner, $"update levee_inbound_cursor set bound = null where connection = '{unbound}'");
+        foreach (var line in new[] { bound, unbound })
+        {
+            Assert.True((await host.Dispatcher.SendAsync(new ChangeHookLine("project", line, "disable"), Setup, Ct)).IsSuccess);
+        }
+        var dead = (string)(await OwnerAsync(db.Owner,
+            "select string_agg(format('(%L, %L)', namespace, xmin::text), ', ') from levee_inbound_cursor"))!;
+
+        await using (var connection = new NpgsqlConnection(db.App))
+        {
+            await connection.OpenAsync(Ct);
+            await using var transaction = await connection.BeginTransactionAsync(Ct);
+            await using var setup = new NpgsqlCommand("select set_config('levee.inbound', 'levee', true), set_config('levee.platform', 'on', true)", connection, transaction);
+            await setup.ExecuteNonQueryAsync(Ct);
+            // As a Host of 0.21.0 sweeps: every cursor its listing didn't name.
+            await using var due = new NpgsqlCommand($"""
+                select count(*) from levee_inbound_poll_due('oxbow_job'::regclass, 'projects', 'default', array[]::text[], array[]::text[], array[]::text[], array[]::text[],
+                  (select array_agg(d.n) from (values {dead}) d(n, v)), (select array_agg(''::text) from (values {dead}) d(n, v)),
+                  (select array_agg(d.v) from (values {dead}) d(n, v)), interval '1 minute')
+                """, connection, transaction);
+            await due.ExecuteScalarAsync(Ct);
+            await transaction.CommitAsync(Ct);
+        }
+
+        Assert.Equal(bound.ToString("D"), (string)(await OwnerAsync(db.Owner, "select string_agg(connection, ',') from levee_inbound_cursor"))!);
     }
 
     [Fact]

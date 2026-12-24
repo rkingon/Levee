@@ -132,7 +132,7 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
             }
             return content;
         }
-        content.Headers.ContentType = new MediaTypeHeaderValue(body.MediaType) { CharSet = "utf-8" };
+        content.Headers.ContentType = body.ContentType is { } type ? MediaTypeHeaderValue.Parse(type) : new MediaTypeHeaderValue(body.MediaType) { CharSet = "utf-8" };
         return content;
     }
 

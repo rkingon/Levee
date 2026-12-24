@@ -27,6 +27,8 @@ public interface IAgentDrive
 
     Task<Result<ConsentGeneration>> ConfirmAsync(PendingConsent pending, CancellationToken ct);
 
+    Task<Result<ConsentGeneration>> ConfirmContinuingAsync(PendingConsent pending, ConsentGeneration replaced, CancellationToken ct);
+
     Task RejectAsync(PendingConsent pending, CancellationToken ct);
 }
 // end-snippet
@@ -69,8 +71,15 @@ internal sealed class ConsentAgentDriveHandler(IAgentDriveConnections connection
                 ? Error.Conflict("agents.drive_other_account", "That consent reached another Acme account than the agent's Drive had: connect it to the same one.")
                 : account.Error;
         }
+        // The account its last consent reached, read again: this one continues that one, so what's read of the Drive under it
+        // goes on from where it was; one standing no longer (disconnected since) is confirmed afresh.
+        var replaced = connection.Account == account.Value && connection.Consent is { } kept ? ConsentGeneration.Parse(kept) : (ConsentGeneration?)null;
         connection.Reached(account.Value, pending.Generation);
-        var confirmed = await drive.ConfirmAsync(pending, ct);
+        var confirmed = replaced is { } continues ? await drive.ConfirmContinuingAsync(pending, continues, ct) : await drive.ConfirmAsync(pending, ct);
+        if (confirmed.Error?.Code == LeveeErrors.ProviderConsentDiscontinued)
+        {
+            confirmed = await drive.ConfirmAsync(pending, ct);
+        }
         return confirmed.IsSuccess ? Unit.Value : confirmed.Error;
     }
 }

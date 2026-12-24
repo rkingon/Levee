@@ -368,6 +368,14 @@ public static class LeveeErrors
     public const string ProviderConsentSuperseded = "provider.consent_superseded";
 
     /// <summary>
+    /// A pending consent confirmed as continuing a consent (<c>ConfirmContinuingAsync</c>) that isn't the one standing: the
+    /// connection disconnected or its grant retired, never consented to, or another consent standing. Nothing was confirmed, and
+    /// the pending consent still waits: confirm it without the continuation, its poll cursors starting afresh, or reject it.
+    /// </summary>
+    [LeveeCode(ErrorKind.Conflict)]
+    public const string ProviderConsentDiscontinued = "provider.consent_discontinued";
+
+    /// <summary>
     /// No attempt of the caller's, begun in this scope for this provider, waits for that consent's callback: never begun, finished
     /// already, ended, begun again since, disconnected, or another's. Nothing was spent; the user begins again.
     /// </summary>
@@ -387,6 +395,13 @@ public static class LeveeErrors
     /// </summary>
     [LeveeCode(ErrorKind.Forbidden)]
     public const string ProviderDestinationRefused = "provider.destination_refused";
+
+    /// <summary>
+    /// A document's body (<c>ProviderContent</c>) larger than its provider holds for a call (<c>ProviderOptions.MaxRequestBytes</c>):
+    /// nothing was recorded or sent, and repeating it can't help.
+    /// </summary>
+    [LeveeCode(ErrorKind.Validation)]
+    public const string ProviderRequestTooLarge = "provider.request_too_large";
 
     /// <summary>
     /// An endpoint subscribed to an event name the catalog doesn't publish to a tenant: no write operation's event, nor an
@@ -619,7 +634,7 @@ public static class LeveeErrors
         Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, HolderElsewhere, RoleRefused, LastOwner, Taken, ParentHeld, Uninvited, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, AccessReserved, ReceiptUnavailable, StaffConnectionQueued, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed, ViewChanged,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
-        ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderConsentRequired, ProviderConsentSuperseded, ProviderConsentUnknown, ProviderEndpointRefused, ProviderDestinationRefused, WebhookEventUnknown, JobDeadlinePassed, EffectInFlight, EffectMayHaveActed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundHandedElsewhere, InboundAttemptsSpent,
+        ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderConsentRequired, ProviderConsentSuperseded, ProviderConsentDiscontinued, ProviderConsentUnknown, ProviderEndpointRefused, ProviderDestinationRefused, ProviderRequestTooLarge, WebhookEventUnknown, JobDeadlinePassed, EffectInFlight, EffectMayHaveActed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundHandedElsewhere, InboundAttemptsSpent,
         QuotaExceeded, FlagOff, StaffOnly, ApprovalRequired,
     };
 }

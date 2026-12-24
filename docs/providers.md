@@ -240,8 +240,8 @@ put into a path (`Uri.EscapeDataString`).
 A body, sent or read, is a record class of the vendor's that the wire writes as an object, or `Unit` for none: never
 text, a `JsonElement`, a collection, an enumerable record, a record with its own `[JsonConverter]`, a class with settable
 members or a record struct, none of which holds the vendor to members of its own. One predicate decides, compiled into
-both LEVEE023 and the client. A document that's no record (a PDF, an image) is read as its bytes, held to its media type
-([below](#a-document-read-as-its-bytes)).
+both LEVEE023 and the client. A document that's no record (a PDF, an image) is sent as its bytes or parts
+([below](#a-document-sent-as-its-bytes)), and read as its bytes, held to its media type ([below](#a-document-read-as-its-bytes)).
 
 A typed client several adapters share (one vendor's transport behind two ports) lives in an Infrastructure project.
 `[AdapterSetup]` is an Adapter project's alone, so the shared client's registration is a public `IServiceCollection`
@@ -254,6 +254,54 @@ action and names none by hand, and its body is a vendor's record
 Infrastructure and composing roles reference `Levee.Http` ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may));
 a request that leads off its provider's origin is thrown before anything is sent. **You decide:** the provider's name and
 `Naming`, its actions and records as the vendor documents them, and how its answers map into the app's types.
+
+### A document, sent as its bytes
+
+A body that's no record (a scan, a mail's attachment saved to the member's Drive) is sent as its bytes,
+`ProviderContent.Bytes(mediaType, bytes)`, or as parts: `ProviderContent.Related(...)`, a `multipart/related` body whose first
+part is its root (a file's metadata, one of the vendor's records, `ProviderPart.Json(record)`, then its bytes,
+`ProviderPart.Bytes(mediaType, bytes)`), as Google's uploads take them, or `ProviderContent.FormData(...)`, each part named
+as the vendor's form names it (`.Named("file", "scan.png")`). `ProviderRequest.Post`, `Put` and `Patch` take it, to a path
+or a tenant's endpoint, with any credential, a grant's included:
+
+<!-- snippet: provider-upload -->
+```csharp
+// A mail's attachment saved to the member's Drive, under their consent: its metadata and its bytes, one multipart/related
+// upload, keyed so every send of it is one file at Acme.
+[ProviderAction("files.upload", Acts.ByKey)]
+public Task<Result<AcmeFile>> UploadAsync(OAuthGrant grant, string name, string mediaType, byte[] bytes, [SendId] string sendId, CancellationToken ct) =>
+    drive.SendAsync<AcmeFile>(ProviderRequest.Post("upload/files?uploadType=multipart",
+            ProviderContent.Related(ProviderPart.Json(new AcmeFileMetadata(name, mediaType)), ProviderPart.Bytes(mediaType, bytes)))
+        .WithCredential(ProviderCredential.Granted(grant)).WithIdempotencyKey(sendId), ct);
+```
+<!-- end-snippet -->
+
+It's written once for the call, as a record is: its parts framed between a boundary made of what they carry, so the same
+parts are the same bytes, every attempt and the send after a 401 carry the same bytes under the same key, and a recording
+finds them. Every hold of a send holds it: its origin and no redirect, its key (in a header or the query: a key in a
+member of a document is refused with where it goes instead), a billed send's record, a once marker, its events and traces.
+Nothing of it is logged: a trace, and a dropped send in Development, say a body was sent, never what. Its media type is held
+as it's made: one `type/subtype`, its parameters as written (`text/csv; charset=utf-8`), sent as it is, no wildcard. JSON
+and a form are records, sent as one, and a JSON document goes as a part beside its metadata; multipart is made of parts, its
+boundary Levee's. A `multipart/related` body names its root's type (`type="application/json"`).
+
+Levee keeps a copy of the bytes it's handed (a change to the array after changes nothing sent) and, for parts, the body
+as framed; nothing is streamed. `MaxRequestBytes` (32 MiB unless the deployment raises it, 1 KiB to 256 MiB) bounds the
+body as written, its parts' headers and framing included, measured before it's framed: past it, the send is
+`provider.request_too_large`, nothing recorded or sent, its message the fix (refuse a document that large where the app
+takes it, raise the bound where the vendor takes more, or send it in pieces by the vendor's resumable upload, an action per
+piece). A recording names a document by all its bytes: a `[Secret]` member of its metadata isn't masked there.
+
+A stand-in reads what was sent, `request.Bytes`, `request.ContentType` and `request.Parts`, each a `SentPart` (its
+`ContentType`, a form's `Name` and `FileName`, its `Bytes`, `Read<T>()` for a record); a test asserts the same on the
+provider's faked wire, `<yourWire>.Sent[0].Parts` ([its decision](decisions/a-document-sent-as-its-bytes.md)).
+
+**Held:** a body sent is a vendor's record or a `ProviderContent`, a part's record held to the same rule
+([LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)); a media type that isn't one, or is
+JSON, a form or multipart as bytes, is refused as it's made; a document past `MaxRequestBytes` is answered
+`provider.request_too_large` before anything is recorded or sent; a key in a document's member is refused
+([run-time checks](reference/run-time-checks.md#vendor-calls)). **You decide:** the media type, the parts and their order,
+each provider's `MaxRequestBytes`, and how large a document the app takes.
 
 ## Every action is sent again
 
@@ -473,6 +521,32 @@ public Task<Result<Landing<AcmeLetter>>> FindAsync([SendId] string reference, Ca
         HttpStatusCode.NotFound => Landing<AcmeLetter>.Absent,
         // Acme says the letter is still being made: whether it landed can't be told yet.
         HttpStatusCode.Accepted => Landing<AcmeLetter>.Unknown,
+        _ => reply.Unexpected(),
+    }, ct);
+```
+<!-- end-snippet -->
+
+A vendor may put an id of its own on what it sends in place of the one the app gave it (a mail vendor replacing the
+message's `Message-ID`), so a landing that looks the send up by the app's id misses one that went, and `Absent` sends it
+twice. The read looks up a marker the app chooses and the vendor keeps and answers with instead (a custom header, a metadata
+field), the send id itself, set on the request where the action sends it, never trusted to the caller, and read back through
+the same account. A vendor whose search by it lags its writes answers `Unknown` on a miss:
+
+<!-- snippet: provider-once-marker -->
+```csharp
+// Acme Post sends a notice under an id of its own, in place of the one the app gave it, so a landing keyed on the app's id
+// would miss a notice that went. The send id rides in a field Acme keeps and answers with, metadata.send_id, set here where
+// it's sent, and the landing looks that up in the same account. Acme's search by it can lag its writes: a miss is Unknown.
+[ProviderAction("notices.send", Acts.Once)]
+public Task<Result<AcmeNotice>> SendNoticeAsync(AcmeNoticeRequest notice, [SendId] string sendId, CancellationToken ct) =>
+    acme.SendAsync<AcmeNotice>(ProviderRequest.Post("notices", notice with { Metadata = new AcmeNoticeMetadata(sendId) }).WithIdempotencyKey(sendId),
+        c => FindNoticeAsync(sendId, c), ct);
+
+[ProviderAction("notices.find", Acts.Reads)]
+public Task<Result<Landing<AcmeNotice>>> FindNoticeAsync([SendId] string sendId, CancellationToken ct) =>
+    acme.SendAsync<Landing<AcmeNotice>>(ProviderRequest.Get($"notices?metadata.send_id={Uri.EscapeDataString(sendId)}"), reply => reply.Status switch
+    {
+        HttpStatusCode.OK => reply.Read<AcmeNotices>().Map(found => found.Data.Count > 0 ? Landing.Of(found.Data[0]) : Landing<AcmeNotice>.Unknown),
         _ => reply.Unexpected(),
     }, ct);
 ```
@@ -1333,6 +1407,9 @@ internal sealed class AcmeRateLimited : IAcmeApiStandIn
 }
 ```
 <!-- end-snippet -->
+
+A provider sent under a connection's OAuth grant has no stand-in: it declares its sandbox, a local emulator or the vendor
+itself, and its product behaviour is tested on its faked wire ([in development](dev.md#providers)).
 
 An action that sends a typed request and reads its 2xx as a record by Levee's read (`SendAsync<AcmeRate>(request, ct)`, or
 an `Acts.Once` send's with its landed read) is answered a value of that record, sent back as a 200 on the provider's

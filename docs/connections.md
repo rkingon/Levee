@@ -362,7 +362,7 @@ internal sealed class AcmeDrive(AcmeDriveApi drive, AuthorizationCode<AcmeDriveA
 ```csharp
 // Sent with the token Levee has for the member's consent: the action takes the grant, never a token.
 [Provider("acme_drive", Naming = JsonKnownNamingPolicy.SnakeCaseLower, Dev = DevUses.Real, Because = "A user's Drive is reached under their own consent, and Acme's sandbox has no consent screen to grant one")]
-internal sealed class AcmeDriveApi(ProviderClient<AcmeDriveApi> drive)
+internal sealed partial class AcmeDriveApi(ProviderClient<AcmeDriveApi> drive)
 {
     [ProviderAction("files.list", Acts.Reads)]
     public Task<Result<AcmeFiles>> FilesAsync(OAuthGrant grant, CancellationToken ct) =>
@@ -769,6 +769,9 @@ internal sealed class AcmeAgentDrive(AcmeAgentDriveApi drive, AuthorizationCode<
 
     public Task<Result<ConsentGeneration>> ConfirmAsync(PendingConsent pending, CancellationToken ct) => consents.ConfirmAsync(pending, ct);
 
+    public Task<Result<ConsentGeneration>> ConfirmContinuingAsync(PendingConsent pending, ConsentGeneration replaced, CancellationToken ct) =>
+        consents.ConfirmContinuingAsync(pending, replaced, ct);
+
     public Task RejectAsync(PendingConsent pending, CancellationToken ct) => consents.RejectAsync(pending, ct);
 }
 ```
@@ -816,8 +819,15 @@ internal sealed class ConsentAgentDriveHandler(IAgentDriveConnections connection
                 ? Error.Conflict("agents.drive_other_account", "That consent reached another Acme account than the agent's Drive had: connect it to the same one.")
                 : account.Error;
         }
+        // The account its last consent reached, read again: this one continues that one, so what's read of the Drive under it
+        // goes on from where it was; one standing no longer (disconnected since) is confirmed afresh.
+        var replaced = connection.Account == account.Value && connection.Consent is { } kept ? ConsentGeneration.Parse(kept) : (ConsentGeneration?)null;
         connection.Reached(account.Value, pending.Generation);
-        var confirmed = await drive.ConfirmAsync(pending, ct);
+        var confirmed = replaced is { } continues ? await drive.ConfirmContinuingAsync(pending, continues, ct) : await drive.ConfirmAsync(pending, ct);
+        if (confirmed.Error?.Code == LeveeErrors.ProviderConsentDiscontinued)
+        {
+            confirmed = await drive.ConfirmAsync(pending, ct);
+        }
         return confirmed.IsSuccess ? Unit.Value : confirmed.Error;
     }
 }
@@ -846,6 +856,20 @@ names it (`Generation`), and `AuthorizationCode<T>.GenerationAsync(grant)` reads
 app keeps its text (`ToString()`, read back by `ConsentGeneration.Parse`); a send made with
 `ProviderCredential.Granted(grant, generation)` goes only under that very consent, `provider.consent_superseded` and
 nothing sent once another stands.
+
+A consent that reaches the same account as the one it replaces (a person reconnecting after the vendor stopped honouring
+the refresh, the same mailbox read again) is confirmed with `ConfirmContinuingAsync(pending, replaced)`, as the handler
+above does: `replaced` is the generation the app kept with this connection's account, and the call is the app's assertion,
+made after its read of who consented, that the new consent reached that same account. Levee can't check an account: it
+holds the declaration to the grant (a generation of another provider, row or grant is a bug, thrown with its fix; two
+tables' rows sharing a key and a grant value it can't tell apart) and to the consent standing, the one that stood as the
+callback took its turn (FinishPendingAsync), since a newer turn, a disconnect or the row retired supersedes the pending
+one. Confirmed so, it does all `ConfirmAsync` does, and in the same transaction a [poll cursor](inbound.md#a-cursor-bound-to-its-consent)
+bound to the consent it replaces carries over to it, so the feed resumes where it was rather than reading the account again
+from nothing. Where `replaced` isn't the consent standing (the connection disconnected or its grant retired before this
+consent began, never consented to, or another consent standing) it answers `provider.consent_discontinued`, nothing changed
+and the pending consent still waiting: the same handler confirms it with `ConfirmAsync`, its cursors starting afresh, or
+rejects it. A confirm otherwise refused answers as `ConfirmAsync`'s.
 
 ## A person's consent for a holder
 

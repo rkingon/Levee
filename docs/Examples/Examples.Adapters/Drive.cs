@@ -33,7 +33,7 @@ internal sealed class EfDriveConnections(AppDbContext db) : IDriveConnections
 // begin-snippet: consent-client
 // Sent with the token Levee has for the member's consent: the action takes the grant, never a token.
 [Provider("acme_drive", Naming = JsonKnownNamingPolicy.SnakeCaseLower, Dev = DevUses.Real, Because = "A user's Drive is reached under their own consent, and Acme's sandbox has no consent screen to grant one")]
-internal sealed class AcmeDriveApi(ProviderClient<AcmeDriveApi> drive)
+internal sealed partial class AcmeDriveApi(ProviderClient<AcmeDriveApi> drive)
 {
     [ProviderAction("files.list", Acts.Reads)]
     public Task<Result<AcmeFiles>> FilesAsync(OAuthGrant grant, CancellationToken ct) =>
@@ -42,6 +42,23 @@ internal sealed class AcmeDriveApi(ProviderClient<AcmeDriveApi> drive)
 
 internal sealed record AcmeFiles(int Count);
 // end-snippet
+
+internal sealed partial class AcmeDriveApi
+{
+    // begin-snippet: provider-upload
+    // A mail's attachment saved to the member's Drive, under their consent: its metadata and its bytes, one multipart/related
+    // upload, keyed so every send of it is one file at Acme.
+    [ProviderAction("files.upload", Acts.ByKey)]
+    public Task<Result<AcmeFile>> UploadAsync(OAuthGrant grant, string name, string mediaType, byte[] bytes, [SendId] string sendId, CancellationToken ct) =>
+        drive.SendAsync<AcmeFile>(ProviderRequest.Post("upload/files?uploadType=multipart",
+                ProviderContent.Related(ProviderPart.Json(new AcmeFileMetadata(name, mediaType)), ProviderPart.Bytes(mediaType, bytes)))
+            .WithCredential(ProviderCredential.Granted(grant)).WithIdempotencyKey(sendId), ct);
+    // end-snippet
+}
+
+internal sealed record AcmeFileMetadata(string Name, string MimeType);
+
+internal sealed record AcmeFile(string Id, string Name);
 
 // begin-snippet: consent-adapter
 // The consent begun, finished and let go through Levee, which keeps the grant; the sends carry it.

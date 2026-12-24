@@ -2148,3 +2148,6 @@ Levee.OAuthConsentCallback.Holder.get -> string?
 Levee.OAuthConsentCallback.Holder.init -> void
 Levee.OAuthConsentRequest.Holder.get -> string?
 Levee.OAuthConsentRequest.Holder.init -> void
+const Levee.LeveeErrors.ProviderRequestTooLarge = "provider.request_too_large" -> string!
+Levee.OperationFailedException.OperationFailedException(Levee.Error! error) -> void
+const Levee.LeveeErrors.ProviderConsentDiscontinued = "provider.consent_discontinued" -> string!

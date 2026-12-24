@@ -9,6 +9,14 @@ internal static class TestingChecks
 {
     private const string Area = "Testing";
 
+    internal static readonly RunTimeCheck RefusalInternal = new(Area,
+        "LeveeRefusals.Of(LeveeErrors.Internal) would make a bug's answer without its trace. Fix: LeveeRefusals.Internal(), or "
+        + "LeveeRefusals.Internal(\"<yourTrace>\") where the test reads the trace back.");
+
+    internal static readonly RunTimeCheck RefusalUnknown = new(Area,
+        "LeveeRefusals.Of(\"{0}\") names no code of Levee's an operation fails with, so it has no kind Levee answers it as. Fix: a code of "
+        + "LeveeErrors (LeveeErrors.ProviderUnavailable); the app's own codes are its own to make, Error.Forbidden(\"{0}\", \"<your message>\").");
+
     internal static readonly RunTimeCheck JobsWithoutTables = new(Area,
         "Jobs is set, but Oxbow's tables aren't there after Migrate. Fix: leave JobsSchema on, or install them in the app's migrations "
         + "(OxbowSchema.GetMigrations, then what dotnet levee db jobs-guard prints).");

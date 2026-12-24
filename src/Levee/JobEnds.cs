@@ -57,6 +57,15 @@ internal sealed record JobLink(string Table, long Id)
 }
 
 /// <summary>
+/// A test's hold on a job's run (Levee.Testing's <c>JobBarrier</c>): asked as a job's operation, or its discard, is about to run,
+/// authorized in <c>scope</c> and before its unit of work opens. Registered by Levee.Testing alone.
+/// </summary>
+internal interface IJobGate
+{
+    Task BeforeAsync(OperationDescriptor operation, WorkScope scope, CancellationToken ct);
+}
+
+/// <summary>
 /// What a job's run adds to its operation's call: its deadline, the job its billed sends name, what runs first in its unit
 /// (the attempt's lock, a discard's hold on its end) and last before it commits (its success, a discard delivered), whether
 /// it's a discard (what it sends is held to its own unit), and the scope a discard must run in.

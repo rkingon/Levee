@@ -42,6 +42,27 @@ public sealed class DriveTests(PipelineFixture pipeline)
     }
     // end-snippet
 
+    // begin-snippet: grant-store-fault-test
+    [Fact]
+    public async Task A_drive_whose_grant_store_doesnt_answer_is_unavailable_and_sends_nothing()
+    {
+        var ada = NewMember();
+        var connection = Guid.CreateVersion7();
+        pipeline.DriveTokens.AnswersJson(HttpStatusCode.OK, """{"access_token":"a-1","token_type":"bearer","expires_in":3600,"refresh_token":"r-1"}""");
+        var begun = await Dispatcher.SendAsync(new ConnectDrive(connection, ada.Tenant), ada, Ct);
+        Assert.True((await Dispatcher.SendAsync(new ConsentDrive(new OAuthConsentCallback(begun.Value.Scope, begun.Value.State, "code-ada")), ada, Ct)).IsSuccess);
+        var sent = pipeline.Drive.Sent.Count;
+
+        // The store fails for this test's tenant alone, until the fault is disposed: every other test's sends go on.
+        using var store = pipeline.GrantStore.Fail(ada.Tenant);
+
+        var files = await Dispatcher.SendAsync(new CountDriveFiles(connection, ada.Tenant), ada, Ct);
+
+        Outcomes.Failed(files, ErrorKind.Unavailable, LeveeErrors.StoreUnavailable);
+        Assert.Equal(sent, pipeline.Drive.Sent.Count);
+    }
+    // end-snippet
+
     [Fact]
     public async Task Another_members_callback_finishes_nothing_and_a_disconnected_drive_is_sent_nothing()
     {

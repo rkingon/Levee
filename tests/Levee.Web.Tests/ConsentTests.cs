@@ -330,7 +330,7 @@ public sealed partial class ConsentTests : IAsyncDisposable
     [Theory]
     [InlineData(LeveeErrors.ProviderCredentialUnavailable)]
     [InlineData(LeveeErrors.StoreUnavailable)]
-    public async Task A_finish_held_up_before_anything_was_spent_keeps_the_cookie_for_the_same_link_and_any_other_refusal_ends_it(string code)
+    public async Task A_finish_the_ring_or_store_didnt_answer_keeps_the_cookie_for_the_same_link_and_its_retry_once_spent_ends_it(string code)
     {
         var web = await WebAsync();
         var (_, cookie) = await BeginAsync(web);
@@ -342,6 +342,8 @@ public sealed partial class ConsentTests : IAsyncDisposable
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, held.StatusCode);
         Assert.False(held.Headers.Contains("Set-Cookie"));
+        // Whether its code was spent before the silence, the link can't tell: its retry answers unknown where it was.
+        Assert.Contains("if it asks you to begin again, begin again", await held.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
         Assert.Contains(unknown.Headers.GetValues("Set-Cookie"), c => c.StartsWith($"{NameOf(cookie)}=;", StringComparison.Ordinal));
         Assert.Matches(new Regex("Begin again"), await unknown.Content.ReadAsStringAsync(Ct));

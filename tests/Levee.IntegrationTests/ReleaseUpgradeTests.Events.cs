@@ -270,3 +270,78 @@ public sealed partial class ReleaseUpgradeTests
         return Convert.ToInt64(await command.ExecuteScalarAsync(Ct), System.Globalization.CultureInfo.InvariantCulture);
     }
 }
+
+/// <summary>
+/// 0.22.0's events module (version 3) counts a batch's failures on the drain's cursor: a drain on 0.21.0's module, its batch in
+/// flight and a refusal rejected there, carries on once the owner installs it and grants the drain again, counting from then.
+/// </summary>
+public sealed partial class ReleaseUpgradeTests
+{
+    [Fact]
+    public async Task A_0_21_drain_with_a_batch_in_flight_delivers_it_and_counts_its_failures_once_the_owner_installs_the_events_module_and_grants_it()
+    {
+        var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", "0.21.0");
+        var owner = await InstalledAsync("counted", File.ReadAllText(Path.Combine(upgrades, "schema.sql")),
+            File.ReadAllText(Path.Combine(upgrades, "modules.sql")) + "\n" + File.ReadAllText(Path.Combine(upgrades, "grants.sql")) + "\n"
+            + File.ReadAllText(Path.Combine(upgrades, "drain.sql")));
+        var (sink, name) = (new RecordingDrain(), $"d{Guid.CreateVersion7():N}");
+        using var host = Drainer(owner, name, sink);
+        var drains = host.Services.GetRequiredService<DrainEventsWorker>();
+        foreach (var scope in new[] { "first", "refused", "second" })
+        {
+            await OwnerAsync(owner, $"begin; {Written(scope)} commit;");
+        }
+        var lost = false;
+        sink.Before = (batch, _) =>
+        {
+            if (batch.Events.Any(e => e.Scope == "refused"))
+            {
+                throw new OperationFailedException(Error.Forbidden("access.denied", "The policy refuses this."), new InvalidOperationException());
+            }
+            if (batch.Events.Any(e => e.Scope == "second") && !lost)
+            {
+                lost = true;
+                throw new InvalidOperationException("The answer is lost.");
+            }
+            return batch.Events.Any(e => e.Scope == "third") ? throw new TimeoutException("the receiver is slow") : Task.CompletedTask;
+        };
+        // On 0.21.0's module a refusal is rejected alone, and a transient failure is retried with nothing counted.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => drains.RunAsync(name, Ct));
+
+        await OwnerAsync(owner, Deployed());
+        await drains.RunAsync(name, Ct);
+        await OwnerAsync(owner, $"begin; {Written("third")} commit;");
+        await Assert.ThrowsAsync<TimeoutException>(() => drains.RunAsync(name, Ct));
+
+        Assert.Equal(["first", "second"], sink.Events.Select(e => e.Scope).Distinct());
+        await using var connection = new NpgsqlConnection(owner);
+        await connection.OpenAsync(Ct);
+        await using (var read = new NpgsqlCommand($"""
+            select (select failures from levee_event_cursor where drain = '{name}'),
+              (select count(*) from levee_event_rejected where drain = '{name}' and reason = 'access.denied: The policy refuses this.'),
+              levee_module_version('events')
+            """, connection))
+        await using (var reader = await read.ExecuteReaderAsync(Ct))
+        {
+            await reader.ReadAsync(Ct);
+            Assert.Equal((1, 1L, 3), (reader.GetInt32(0), reader.GetInt64(1), reader.GetInt32(2)));
+        }
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, await AppSelectsAsync(owner, "select failures from levee_event_cursor"));
+    }
+
+    private async Task<string> AppSelectsAsync(string owner, string sql)
+    {
+        await using var connection = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(postgres.App) { Database = new NpgsqlConnectionStringBuilder(owner).Database }.ConnectionString);
+        await connection.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand(sql, connection);
+        try
+        {
+            await command.ExecuteNonQueryAsync(Ct);
+            return "";
+        }
+        catch (PostgresException e)
+        {
+            return e.SqlState;
+        }
+    }
+}

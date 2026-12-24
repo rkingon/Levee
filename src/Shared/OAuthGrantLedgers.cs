@@ -91,14 +91,18 @@ internal sealed class OAuthGrantsInMemory(TimeProvider time) : IOAuthGrantLedger
         }
     }
 
-    public Task<bool> ConfirmAsync(OAuthGrantKey key, long turn, OperationContext call, CancellationToken ct)
+    public Task<OAuthConfirmed> ConfirmAsync(OAuthGrantKey key, long turn, long? continues, OperationContext call, CancellationToken ct)
     {
         lock (_lock)
         {
             var now = time.GetUtcNow();
             if (Find(key, call) is not { } row || row.Staged != turn || row.StagedUntil <= now)
             {
-                return Task.FromResult(false);
+                return Task.FromResult(OAuthConfirmed.Superseded);
+            }
+            if (continues is { } replaced && (row.Generation != replaced || row.Generation == 0 || row.State == "none"))
+            {
+                return Task.FromResult(OAuthConfirmed.Discontinued);
             }
             row.Generation = turn;
             row.Issuance++;
@@ -106,7 +110,7 @@ internal sealed class OAuthGrantsInMemory(TimeProvider time) : IOAuthGrantLedger
             (row.Access, row.AccessUntil, row.Refresh) = (row.StagedAccess, row.StagedAccessUntil, row.StagedRefresh);
             (row.Claim, row.ClaimedUntil, row.EndedClaim) = (null, null, null);
             Unstage(row);
-            return Task.FromResult(true);
+            return Task.FromResult(OAuthConfirmed.Confirmed);
         }
     }
 
@@ -166,7 +170,7 @@ internal sealed class OAuthGrantsInMemory(TimeProvider time) : IOAuthGrantLedger
         {
             var now = time.GetUtcNow();
             var row = Find(key, call);
-            if (generation is { } held && (row is null || row.Generation != held))
+            if (generation is { } held && (row?.Generation ?? 0) != held)
             {
                 return Decided(new OAuthDecided.Superseded());
             }
@@ -570,7 +574,8 @@ internal sealed class RecordingLedger(IOAuthGrantLedger ledger) : IOAuthGrantLed
         return Faulted(() => ledger.StageConsentAsync(key, turn, tokens, lifetime, call, ct));
     }
 
-    public Task<bool> ConfirmAsync(OAuthGrantKey key, long turn, OperationContext call, CancellationToken ct) => ledger.ConfirmAsync(key, turn, call, ct);
+    public Task<OAuthConfirmed> ConfirmAsync(OAuthGrantKey key, long turn, long? continues, OperationContext call, CancellationToken ct) =>
+        ledger.ConfirmAsync(key, turn, continues, call, ct);
 
     public Task RejectAsync(OAuthGrantKey key, long turn, OperationContext call, CancellationToken ct) => ledger.RejectAsync(key, turn, call, ct);
 
@@ -831,7 +836,7 @@ internal static class OAuthGrantConformance
         {
             var turn = await On(0, scope, (g, call) => TurnOf(g.BeginConsentAsync(key, Code(), call, ct)), ct);
             Hold(turn is not null, "a code not seen before takes a consent's turn", key);
-            Hold(await On(0, scope, (g, call) => g.EndConsentAsync(key, turn!, Issued(name, lifetime, refresh), call), ct), "a consent's end under its pending turn is kept", key);
+            Hold(await On(0, scope, (g, call) => g.EndConsentAsync(key, turn!, Issued(name, lifetime, refresh), call), ct) == OAuthKept.Kept, "a consent's end under its pending turn is kept", key);
             return Sent(await FreshAsync(0, scope, key, ct), $"a consent's token is sent after it ({name})", key);
         }
 
@@ -903,22 +908,22 @@ internal static class OAuthGrantConformance
             var key = Key();
             var first = await On(0, tenant, (g, call) => TurnOf(g.BeginConsentAsync(key, Code(), call, ct)), ct);
             var second = await On(1, tenant, (g, call) => TurnOf(g.BeginConsentAsync(key, Code(), call, ct)), ct);
-            Hold(!await On(0, tenant, (g, call) => g.EndConsentAsync(key, first!, Issued("first"), call), ct), "a consent's end after a newer consent's turn writes nothing", key);
+            Hold(await On(0, tenant, (g, call) => g.EndConsentAsync(key, first!, Issued("first"), call), ct) == OAuthKept.Superseded, "a consent's end after a newer consent's turn writes nothing", key);
             Hold(await FreshAsync(0, tenant, key, ct) is OAuthVerdict.Required, "a first consent under way sends nothing", key);
-            Hold(await On(1, tenant, (g, call) => g.EndConsentAsync(key, second!, Issued("second"), call), ct), "the newest consent's end is kept", key);
+            Hold(await On(1, tenant, (g, call) => g.EndConsentAsync(key, second!, Issued("second"), call), ct) == OAuthKept.Kept, "the newest consent's end is kept", key);
             var connected = Sent(await FreshAsync(0, tenant, key, ct), "the newest consent's token is sent", key);
             Hold(connected.Generation == second!.Turn && connected.Access.Value == Plain("second"), "a consent's end is the generation of its turn", key);
 
             // Its answer lost, the end sent again after a refresh rotated the grant: acknowledged, nothing written again.
             var claimed = await RefusedAsync(0, tenant, key, connected, ct);
             Hold(Access(await RefreshedAsync(0, tenant, claimed, Issued("rotated"), ct)) == Plain("rotated"), "a refresh under its claim is kept and sent", key);
-            Hold(await On(1, tenant, (g, call) => g.EndConsentAsync(key, second, Issued("replayed"), call), ct), "a consent's end sent again is acknowledged", key);
+            Hold(await On(1, tenant, (g, call) => g.EndConsentAsync(key, second, Issued("replayed"), call), ct) == OAuthKept.Kept, "a consent's end sent again is acknowledged", key);
             Hold(Access(await FreshAsync(1, tenant, key, ct)) == Plain("rotated"), "a consent's end sent again writes nothing over a later refresh", key);
 
             var reconnect = await On(0, tenant, (g, call) => TurnOf(g.BeginConsentAsync(key, Code(), call, ct)), ct);
             Hold(Access(await FreshAsync(1, tenant, key, ct)) == Plain("rotated"), "a reconnect under way sends the grant it would replace", key);
             await On(1, tenant, async (g, call) => { await g.DisconnectAsync(key, call, ct); return 0; }, ct);
-            Hold(!await On(0, tenant, (g, call) => g.EndConsentAsync(key, reconnect!, Issued("late"), call), ct), "a consent's end after a disconnect writes nothing", key);
+            Hold(await On(0, tenant, (g, call) => g.EndConsentAsync(key, reconnect!, Issued("late"), call), ct) == OAuthKept.Superseded, "a consent's end after a disconnect writes nothing", key);
             Hold(await FreshAsync(0, tenant, key, ct) is OAuthVerdict.Required, "a disconnected grant sends nothing", key);
             Hold(await DecideAsync(0, tenant, key, new OAuthAsk.Held(connected.Generation, null), ct) is OAuthVerdict.Superseded,
                 "a disconnect is a generation past the grant's", key);
@@ -1176,7 +1181,7 @@ internal static class OAuthGrantConformance
             Hold(await On(1, tenant, (g, call) => g.GenerationAsync(key, call, ct), ct) == ConsentGeneration.Of(key, connected.Generation),
                 "the generation read is the one sent", key);
             var turn = await On(0, tenant, (g, call) => TurnOf(g.BeginConsentAsync(key, Code(), call, ct)), ct);
-            Hold(!await On(0, tenant, (g, call) => g.StageConsentAsync(key, turn!, Issued("never-staged"), TimeSpan.FromMinutes(10), call), ct),
+            Hold(await On(0, tenant, (g, call) => g.StageConsentAsync(key, turn!, Issued("never-staged"), TimeSpan.FromMinutes(10), call), ct) == OAuthKept.Superseded,
                 "a turn taken to be kept at once is never staged", key);
             await On(1, tenant, async (_, call) =>
             {
@@ -1184,7 +1189,7 @@ internal static class OAuthGrantConformance
                 return Unit.Value;
             }, ct);
             Hold(Access(await FreshAsync(1, tenant, key, ct)) == Plain("staged-apart"), "a turn neither staged nor kept leaves the consent that stands sent", key);
-            Hold(await On(0, tenant, (g, call) => g.EndConsentAsync(key, turn!, Issued("kept-at-once"), call), ct), "a turn rejected unstaged is still kept at once", key);
+            Hold(await On(0, tenant, (g, call) => g.EndConsentAsync(key, turn!, Issued("kept-at-once"), call), ct) == OAuthKept.Kept, "a turn rejected unstaged is still kept at once", key);
             Hold(Access(await FreshAsync(1, tenant, key, ct)) == Plain("kept-at-once"), "a turn kept at once is sent", key);
         }
 

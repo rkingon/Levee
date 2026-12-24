@@ -169,7 +169,7 @@ public interface ISessionPrincipal
 /// at a parent's level, or in an operation reaching every holder (<see cref="Holders.Any"/>), whatever the policy grants.
 /// </summary>
 [Brief("Rows and credentials of one agent (a source, a connection) inside a project, kept from its siblings",
-    Shape = "The holder's table under migrationBuilder.EnableScopeHolderIsolation(table, \"<YourHolderColumn>\") after its scope's isolation (or HasScopeHolderIsolation on its mapping); its caller an IScopedPrincipal and IHeldPrincipal, Holder from authentication (\"agent:<id>\"); what manages every holder's rows [Operation(..., Holders = Holders.Any)]; the platform's own work for one holder an Internal = true operation whose input is an IHeldOperation (HolderKey). Never a holder filter in a handler, nor the holder in the scope key.",
+    Shape = "The holder's table under migrationBuilder.EnableScopeHolderIsolation(table, \"<YourHolderColumn>\") after its scope's isolation (or HasScopeHolderIsolation on its mapping); its caller an IScopedPrincipal and IHeldPrincipal, Holder from authentication (\"agent:<id>\"); what manages every holder's rows [Operation(..., Holders = Holders.Any)]; the platform's own work for one holder an Internal = true operation whose input is an IHeldOperation (HolderKey; null or empty names none, whoever sends it). Never a holder filter in a handler, nor the holder in the scope key.",
     Index = "an `IHeldPrincipal`, each held table under `EnableScopeHolderIsolation`",
     Doc = "docs/postgres.md#A holder inside a scope")]
 public interface IHeldPrincipal : IScopedPrincipal

@@ -200,7 +200,7 @@ A …'s credential was asked for by its key, but its table … isn't held by one
 ### Opened by another holder
 
 ```text wrap
-… would open …'s credential, and …: a holder's credential opens for its own holder's calls alone, and a call reaching every holder lists, rotates and disconnects credentials without opening one. Fix: send it from an operation its holder calls (an IHeldPrincipal), or the platform's own Internal = true operation whose input names the holder (IHeldOperation.HolderKey), never one declaring Holders = Holders.Any.
+… would open …'s credential, and …: a holder's credential opens for its own holder's calls alone, and a call reaching every holder lists, rotates and disconnects credentials without opening one. Fix: send it from an operation its holder calls (an IHeldPrincipal), or the platform's own Internal = true operation whose input names the holder (IHeldOperation.HolderKey), never one declaring Holders = Holders.Any. A holder's OAuth grant is begun and finished by its holder's own call too, or, for a holder with no browser, by a person consenting for it: begin and finish both [Operation("<your-name>", "<your-access>", Holders = Holders.Consent)] on an IHeldOperation input.
 ```
 
 ### Sealed credential moved
@@ -1855,6 +1855,18 @@ Jobs is set, but Oxbow's tables aren't there after Migrate. Fix: leave JobsSchem
 … runs Postgres …, and Levee's schema needs 16 or later. Fix: name an image on Postgres 16 or later (postgres:17-alpine; with pgvector, pgvector/pgvector:pg17) where the fixture's comes from: its LeveePostgresOptions.Image where it sets one, else the app's <LeveeDevPostgresImage>, which dotnet levee dev runs too.
 ```
 
+### Refusal internal
+
+```text wrap
+LeveeRefusals.Of(LeveeErrors.Internal) would make a bug's answer without its trace. Fix: LeveeRefusals.Internal(), or LeveeRefusals.Internal("<yourTrace>") where the test reads the trace back.
+```
+
+### Refusal unknown
+
+```text wrap
+LeveeRefusals.Of("…") names no code of Levee's an operation fails with, so it has no kind Levee answers it as. Fix: a code of LeveeErrors (LeveeErrors.ProviderUnavailable); the app's own codes are its own to make, Error.Forbidden("…", "<your message>").
+```
+
 ### Resolver unanswered
 
 ```text wrap
@@ -2067,6 +2079,18 @@ A … written to the wire is default(…), never made by its own parse, and its 
 
 ```text wrap
 …'s consent was exchanged …: it spends the user's code at the vendor. Fix: exchange it from the handler of the callback's operation, declared Effects.External, through the adapter's port.
+```
+
+### Continue uninstalled
+
+```text wrap
+… confirmed …'s pending consent as continuing the one it replaces, and Levee's schema in … has no such confirm yet (0.22's migration hasn't run): nothing was confirmed. Fix: as the schema's owner, add a new migration (dotnet ef migrations add Levee022) whose Up is migrationBuilder.UpgradeLeveeSchema(…), then run the Tool; until then, ConfirmAsync(pending, ct).
+```
+
+### Continues another grant
+
+```text wrap
+…'s pending consent for … was confirmed as continuing a generation of another grant (another provider's, row's, or a grant made again on the row): a consent continues only the one it replaces on its own grant. Fix: pass the ConsentGeneration the app kept with this connection's account (ConsentGeneration.Parse of what it stored when it last confirmed or read it), or ConfirmAsync(pending, ct) where it kept none.
 ```
 
 ### Credential changed
@@ -2301,6 +2325,12 @@ A billed send's record would be written somewhere else than the operation's own 
 
 ```text wrap
 … … sends its key in …, and was sent with that header set by WithHeader: a key has one value, the one it's held to. Fix: send the key WithIdempotencyKey(...) alone.
+```
+
+### Key member in document
+
+```text wrap
+… … sends its key in its body's member …, and its body is a document's bytes or parts (ProviderContent), which has no member to carry it: every send would be a new act at the vendor. Fix: send the key where the vendor reads it for an upload, [ProviderAction("…", Acts.ByKey, KeyHeader = "<Your-Key-Header>")] or KeyQuery = "<your_key_parameter>".
 ```
 
 ### Key member unheld

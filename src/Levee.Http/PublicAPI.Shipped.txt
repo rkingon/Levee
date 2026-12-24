@@ -254,3 +254,29 @@ Levee.Http.ProviderActionAttribute.ReadsWhoConsented.get -> bool
 Levee.Http.ProviderActionAttribute.ReadsWhoConsented.set -> void
 static Levee.Http.ProviderCredential.Granted(Levee.OAuthGrant! grant, Levee.ConsentGeneration generation) -> Levee.Http.ProviderCredential!
 static Levee.Http.ProviderCredential.Pending(Levee.PendingConsent! pending) -> Levee.Http.ProviderCredential!
+Levee.Http.ProviderContent
+Levee.Http.ProviderOptions.MaxRequestBytes.get -> long
+Levee.Http.ProviderOptions.MaxRequestBytes.set -> void
+Levee.Http.ProviderPart
+Levee.Http.ProviderPart.Named(string! name, string? fileName = null) -> Levee.Http.ProviderPart!
+Levee.Http.SentPart
+Levee.Http.SentPart.Bytes.get -> System.ReadOnlyMemory<byte>
+Levee.Http.SentPart.ContentType.get -> string!
+Levee.Http.SentPart.FileName.get -> string?
+Levee.Http.SentPart.Name.get -> string?
+Levee.Http.SentPart.Read<T>() -> T!
+Levee.Http.StandInRequest.Bytes.get -> System.ReadOnlyMemory<byte>
+Levee.Http.StandInRequest.ContentType.get -> string?
+Levee.Http.StandInRequest.Parts.get -> System.Collections.Generic.IReadOnlyList<Levee.Http.SentPart!>!
+static Levee.Http.ProviderContent.Bytes(string! mediaType, byte[]! bytes) -> Levee.Http.ProviderContent!
+static Levee.Http.ProviderContent.FormData(params Levee.Http.ProviderPart![]! parts) -> Levee.Http.ProviderContent!
+static Levee.Http.ProviderContent.Related(params Levee.Http.ProviderPart![]! parts) -> Levee.Http.ProviderContent!
+static Levee.Http.ProviderPart.Bytes(string! mediaType, byte[]! bytes) -> Levee.Http.ProviderPart!
+static Levee.Http.ProviderPart.Json<TRecord>(TRecord record) -> Levee.Http.ProviderPart!
+static Levee.Http.ProviderRequest.Patch(Levee.TenantEndpoint! endpoint, Levee.Http.ProviderContent! content) -> Levee.Http.ProviderRequest!
+static Levee.Http.ProviderRequest.Patch(string! path, Levee.Http.ProviderContent! content) -> Levee.Http.ProviderRequest!
+static Levee.Http.ProviderRequest.Post(Levee.TenantEndpoint! endpoint, Levee.Http.ProviderContent! content) -> Levee.Http.ProviderRequest!
+static Levee.Http.ProviderRequest.Post(string! path, Levee.Http.ProviderContent! content) -> Levee.Http.ProviderRequest!
+static Levee.Http.ProviderRequest.Put(Levee.TenantEndpoint! endpoint, Levee.Http.ProviderContent! content) -> Levee.Http.ProviderRequest!
+static Levee.Http.ProviderRequest.Put(string! path, Levee.Http.ProviderContent! content) -> Levee.Http.ProviderRequest!
+Levee.Http.AuthorizationCode<TClient>.ConfirmContinuingAsync(Levee.PendingConsent! pending, Levee.ConsentGeneration replaced, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.ConsentGeneration>>!

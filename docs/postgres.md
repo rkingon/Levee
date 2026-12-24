@@ -427,8 +427,10 @@ The unit of work sets the holder beside the scope as its transaction opens, and 
   `[Operation(..., Holders = Holders.Any)]`; the catalog shows it, `dotnet levee diff` reports a change to it as
   breaking, and a caller holding a holder is refused it, `scope.holder`.
 - **The platform's own work for one holder** names it in its input (`IHeldOperation.HolderKey`), sent by a
-  `SystemPrincipal` or a job it enqueued alone: any other caller is refused `scope.holder`, and the operation is internal
-  ([LEVEE215](rules.md#levee215-a-holder-named-by-the-input-is-the-platforms-own-operations)).
+  `SystemPrincipal` or a job it enqueued alone: any other caller naming one is refused `scope.holder`, and the operation is
+  internal ([LEVEE215](rules.md#levee215-a-holder-named-by-the-input-is-the-platforms-own-operations)). A null or empty
+  `HolderKey` names no holder, whoever sends it: an operation that names one only where it has one (an agent in one
+  environment, none in another) runs as its caller holds elsewhere, and the policy sees no holder. A blank one is refused.
 
 The policy is restrictive: it narrows what the scope's isolation admits and never widens it. A holder may write its own
 rows and the project's unheld ones, so it may also clear its own row's holder or take an unheld row as its own: neither

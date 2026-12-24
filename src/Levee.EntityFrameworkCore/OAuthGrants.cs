@@ -46,7 +46,7 @@ internal sealed class PostgresOAuthGrantLedger : IOAuthGrantLedger
             () => [.. Key(beside.Scope, key), new() { Value = turn }, .. Tokens(tokens), new() { Value = lifetime }], async read => await read.ReadAsync(ct) && read.GetBoolean(0), ct);
     }
 
-    public async Task<bool> ConfirmAsync(OAuthGrantKey key, long turn, OperationContext call, CancellationToken ct)
+    public async Task<OAuthConfirmed> ConfirmAsync(OAuthGrantKey key, long turn, long? continues, OperationContext call, CancellationToken ct)
     {
         var db = (call.Unit as PostgresUnitOfWork)?.Context ?? throw new InvalidOperationException(OAuthGrantChecks.NoUnit.Format(call.Descriptor.Name, key.Provider));
         var connection = (NpgsqlConnection)db.Database.GetDbConnection();
@@ -54,27 +54,51 @@ internal sealed class PostgresOAuthGrantLedger : IOAuthGrantLedger
             ?? throw new InvalidOperationException(OAuthGrantChecks.NoUnit.Format(call.Descriptor.Name, key.Provider));
         if (AttemptRows.Of(db, key.Row) is not { } row)
         {
-            return false;
+            return OAuthConfirmed.Superseded;
         }
         // The grant before the row, as a disconnect and the removal after it take them; the row then held until the confirm
         // commits, so one given another holder since the consent began waits for it, or is seen here and undoes the confirm.
         const string before = "levee_oauth_consent_confirm";
         await tx.SaveAsync(before, ct);
-        bool confirmed;
+        string answered;
         try
         {
-            confirmed = await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
-                $"select {db.LeveeSchemaName()}.levee_oauth_consent_confirm({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}) as \"Value\"",
-                call.Scope.Key ?? "", key.Provider, key.Row.Schema, key.Row.Table, key.Row.Key, key.Row.Grant, turn)).SingleAsync(ct);
+            // A confirm continuing nothing is 0.21's, so it runs on a schema whose 0.22 migration hasn't yet.
+            answered = continues is { } replaced
+                ? await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
+                    $"select {db.LeveeSchemaName()}.levee_oauth_consent_confirm({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}) as \"Value\"",
+                    call.Scope.Key ?? "", key.Provider, key.Row.Schema, key.Row.Table, key.Row.Key, key.Row.Grant, turn, replaced)).SingleAsync(ct)
+                : await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
+                    $"select {db.LeveeSchemaName()}.levee_oauth_consent_confirm({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}) as \"Value\"",
+                    call.Scope.Key ?? "", key.Provider, key.Row.Schema, key.Row.Table, key.Row.Key, key.Row.Grant, turn)).SingleAsync(ct) ? "confirmed" : "superseded";
+        }
+        catch (PostgresException e) when (continues is not null && e.SqlState == PostgresErrorCodes.UndefinedFunction)
+        {
+            var schema = db.LeveeSchemaName();
+            throw new InvalidOperationException(OAuthGrantChecks.ContinueUninstalled.Format(call.Descriptor.Name, key.Provider, schema,
+                schema == "public" ? "" : $"\"{schema}\""), e);
         }
         catch (PostgresException e) when (Refusal(e, call.Descriptor.Name, call.Scope, key) is { } refused)
         {
             throw refused;
         }
-        if (confirmed && !await row.StandsAsync(connection, tx, key.Row, key.Holder, ct, share: true))
+        var confirmed = answered switch
+        {
+            "confirmed" => OAuthConfirmed.Confirmed,
+            "discontinued" => OAuthConfirmed.Discontinued,
+            _ => OAuthConfirmed.Superseded,
+        };
+        // A row given another holder is superseded however the grant answered, a declared continuation included.
+        if (confirmed != OAuthConfirmed.Superseded && !await row.StandsAsync(connection, tx, key.Row, key.Holder, ct, share: true))
         {
             await tx.RollbackAsync(before, ct);
-            return false;
+            return OAuthConfirmed.Superseded;
+        }
+        // Refused for what it declared, it wrote nothing: the grant's lock let go, so the pending consent is the handler's as before.
+        if (confirmed == OAuthConfirmed.Discontinued)
+        {
+            await tx.RollbackAsync(before, ct);
+            return confirmed;
         }
         await tx.ReleaseAsync(before, ct);
         return confirmed;

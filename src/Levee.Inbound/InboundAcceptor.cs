@@ -87,29 +87,32 @@ internal interface IInbox
     /// <summary>
     /// The targets (a connection's namespace and child, empty for the connection whole) due a poll, of those its roots and their
     /// children name now, each given a poll job unless one is still to run, or running and started within <paramref name="stale"/>:
-    /// a cursor nothing named as they were listed (gone, left out by <c>where</c>, reassigned, aged out), <paramref name="dead"/>,
-    /// is swept unless it changed since.
+    /// a cursor whose row is gone or rebound, or a child no longer listed under its listed root, <paramref name="dead"/>, and one
+    /// of <paramref name="standing"/> whose binding its root's grant no longer holds, are swept unless they changed since.
     /// </summary>
     Task<IReadOnlyList<(string Namespace, string Child)>> PollDueAsync(string jobs, string source, string queue, IReadOnlyList<PollTarget> targets,
-        IReadOnlyList<PollCursor> dead, TimeSpan stale, CancellationToken ct);
+        IReadOnlyList<PollCursor> dead, IReadOnlyList<(PollCursor Cursor, RootGrant? Grant)> standing, TimeSpan stale, CancellationToken ct);
 
     /// <summary>The source's cursors, each its row's version, as this transaction's snapshot has them.</summary>
     Task<IReadOnlyList<PollCursor>> PollCursorsAsync(string source, CancellationToken ct);
 
-    /// <summary>The connection's or child's lease, unless another poll holds it or it's backing off: null then.</summary>
-    Task<PollClaim?> PollClaimAsync(string source, string @namespace, string child, string connection, TimeSpan lease, CancellationToken ct);
+    /// <summary>
+    /// The connection's or child's lease, bound to <paramref name="grant"/> as it stands (its cursor read from nothing where it was
+    /// bound to another), unless another poll holds it or it's backing off: null then.
+    /// </summary>
+    Task<PollClaim?> PollClaimAsync(string source, string @namespace, string child, string connection, TimeSpan lease, RootGrant? grant, CancellationToken ct);
 
     /// <summary>
     /// The page a claim read, each event kept as a webhook's is, and the cursor advanced to <paramref name="next"/>, the next poll
     /// due after <paramref name="wait"/> (null: at the next fan-out): only while the claim is still this one's and live and the
-    /// cursor what its poll started from; false, keeping nothing, otherwise.
+    /// cursor what its poll started from, bound to what <paramref name="grant"/> stands under now; false, keeping nothing, otherwise.
     /// </summary>
     Task<(bool Held, int Accepted, int Duplicates, IReadOnlyList<string> Reopened)> PollAcceptAsync(string jobs, string source, InboundBinding binding, string child,
         PollClaim claim, string? next, TimeSpan? wait, IReadOnlyList<(Guid Id, string KeyKind, string Key, string Payload)> events, string connection, string subject,
-        string queue, int maxAttempts, CancellationToken ct);
+        string queue, int maxAttempts, RootGrant? grant, CancellationToken ct);
 
-    /// <summary>A refused poll backing its connection or child off, fenced as an accept is; false when the claim isn't this one's.</summary>
-    Task<bool> PollRefusedAsync(string source, string @namespace, string child, PollClaim claim, TimeSpan every, CancellationToken ct);
+    /// <summary>A refused poll backing its connection or child off, fenced as an accept is; false when the claim or its binding isn't this one's.</summary>
+    Task<bool> PollRefusedAsync(string source, string @namespace, string child, PollClaim claim, TimeSpan every, RootGrant? grant, CancellationToken ct);
 
     /// <summary>A poll that ended with no page, its claim released so the next tick takes the connection or child.</summary>
     Task PollReleaseAsync(string source, string @namespace, string child, PollClaim claim, CancellationToken ct);
@@ -150,11 +153,30 @@ internal interface IInbox
         IReadOnlyList<SocketHolder> dead, TimeSpan lead, TimeSpan stale, CancellationToken ct);
 }
 
-/// <summary>A polled connection's or child's cursor as a fan-out read it: its namespace, its child, and its row's version, what its sweep requires unchanged.</summary>
-internal sealed record PollCursor(string Namespace, string Child, string Version);
+/// <summary>
+/// A polled connection's or child's cursor as a fan-out read it: its namespace, its child, its row's version, what its sweep
+/// requires unchanged, and its root's key.
+/// </summary>
+internal sealed record PollCursor(string Namespace, string Child, string Version, string Connection);
 
-/// <summary>A connection's lease, as its claim took it: the token every write of the poll's is fenced by, and the cursor it read from.</summary>
-internal sealed record PollClaim(Guid Token, string? Cursor);
+/// <summary>
+/// A connection's lease, as its claim took it: the token every write of the poll's is fenced by, the cursor it read from, and
+/// under a grant the generation each provider's consent stood at as it was claimed (null for a root with no grant).
+/// </summary>
+internal sealed record PollClaim(Guid Token, string? Cursor)
+{
+    public IReadOnlyDictionary<string, long>? Consents { get; init; }
+}
+
+/// <summary>
+/// A root's OAuth grant as a poll binds to it: the row as the grant store names it, and the grant on it now, null where it
+/// has none. Null itself for a root whose type keeps no grant.
+/// </summary>
+internal sealed record RootGrant(string Row, Guid? Grant)
+{
+    /// <summary>The grant as the store keys it, or empty where the row has none.</summary>
+    public string Ledger => Grant is { } grant ? $"{Row}/{grant:D}" : "";
+}
 
 
 /// <summary>

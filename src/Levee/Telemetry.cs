@@ -531,14 +531,14 @@ internal static partial class Telemetry
 
     private static Counter<long>? _rejected;
 
-    /// <summary>Product events a drain said it will never take: recorded and skipped.</summary>
-    internal static void Rejected(string drain, long count, ILogger log)
+    /// <summary>Product events a drain rejected for good, by what rejected them (<paramref name="by"/>, a few values): recorded and skipped.</summary>
+    internal static void Rejected(string drain, long count, string by, ILogger log)
     {
         try
         {
             var counter = Volatile.Read(ref _rejected) ?? Interlocked.CompareExchange(ref _rejected,
                 Meter.CreateCounter<long>("levee.events.rejected", "{event}", "Product events a drain rejected for good: recorded in levee_event_rejected and skipped."), null) ?? _rejected;
-            counter!.Add(count, new KeyValuePair<string, object?>("levee.drain", drain));
+            counter!.Add(count, new KeyValuePair<string, object?>("levee.drain", drain), new KeyValuePair<string, object?>("levee.rejected_by", by));
         }
         catch (Exception e)
         {

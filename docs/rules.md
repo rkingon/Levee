@@ -1011,16 +1011,17 @@ public Task<Result<AcmeTransfer>> TransferAsync(string account, decimal amount, 
     acme.SendAsync<AcmeTransfer>(ProviderRequest.Post("transfers", new AcmeTransferRequest(account, amount, sendId)).WithIdempotencyKey(sendId), ct);
 ```
 
-A vendor's body, sent (`ProviderRequest.Post`, `Put`, `Patch`, `PostForm`) or read (`ProviderReply.Read<T>`, the 2xx body
-`SendAsync<T>(request, ct)` reads, or a streamed answer's events: `StreamAsync<T>(request, ct)`, `reply.Events<T>()`,
-`ProviderEvent.Read<T>`), is a record class of the vendor's, in every role: a record's members are its
+A vendor's body, sent (`ProviderRequest.Post`, `Put`, `Patch`, `PostForm`, a multipart's `ProviderPart.Json`) or read
+(`ProviderReply.Read<T>`, the 2xx body `SendAsync<T>(request, ct)` reads, or a streamed answer's events:
+`StreamAsync<T>(request, ct)`, `reply.Events<T>()`, `ProviderEvent.Read<T>`), is a record class of the vendor's, in every role: a record's members are its
 constructor's, required as declared, so the provider's strict wire holds the vendor to them, and the record is the
 vendor's schema, written as an object of them. A `string`, a `JsonElement`, a collection, a record that's enumerable
 (the wire writes it as an array) or names its own `[JsonConverter]`, a class with settable members or a record struct
 holds the vendor to nothing of its own. The rule is one predicate (`VendorBodies.Admits`), compiled into this analyzer
 and into the client's check before a send, each handing it the same facts of the type (a record class or not; written
 as an object, a collection, or by its own converter), so the build and the wire can't disagree. A body with nothing to read is
-`Unit`; what an action's own read answers (a header's value) needn't be a record.
+`Unit`; what an action's own read answers (a header's value) needn't be a record. A document that's no record (a scan, a
+file) is sent as its bytes or parts, `ProviderContent` ([its section](providers.md#a-document-sent-as-its-bytes)).
 
 ```csharp
 // Wrong: text, which holds the vendor to nothing
@@ -3472,7 +3473,7 @@ Right: the provider registered with the users' grants, and the action sending th
 ```csharp
 // Sent with the token Levee has for the member's consent: the action takes the grant, never a token.
 [Provider("acme_drive", Naming = JsonKnownNamingPolicy.SnakeCaseLower, Dev = DevUses.Real, Because = "A user's Drive is reached under their own consent, and Acme's sandbox has no consent screen to grant one")]
-internal sealed class AcmeDriveApi(ProviderClient<AcmeDriveApi> drive)
+internal sealed partial class AcmeDriveApi(ProviderClient<AcmeDriveApi> drive)
 {
     [ProviderAction("files.list", Acts.Reads)]
     public Task<Result<AcmeFiles>> FilesAsync(OAuthGrant grant, CancellationToken ct) =>
@@ -4466,8 +4467,9 @@ A holder (an app's agent, a source, a connection inside a project) holds rows it
 holder is who its credentials say it is: its caller, an `IHeldPrincipal`. An input that names a holder
 (`IHeldOperation`) names whatever its sender writes, so Levee refuses it to every caller but the platform's own work (a
 `SystemPrincipal`, or a job it enqueued), `scope.holder`. An operation a client can call with such an input is refused on
-every call, and written to work it would let one agent name another. So an input that names its holder is the platform's
-own operation's, `Internal = true`; a client's operation takes its holder from its caller.
+every call that names one, and written to work it would let one agent name another. So an input that names its holder is
+the platform's own operation's, `Internal = true`; a client's operation takes its holder from its caller. A null or empty
+`HolderKey` names no holder, for any caller; one that's always so (`=> null`, `=> ""`) names none, and the rule passes it.
 
 Wrong: the agent names itself.
 

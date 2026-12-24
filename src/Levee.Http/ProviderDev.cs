@@ -601,7 +601,7 @@ internal sealed partial class ProviderDev
             Text(null);
             return hash.GetHashAndReset();
         }
-        Text(body.MediaType);
+        Text(body.ContentType ?? body.MediaType);
         Part(Unsecret(body, call.Request.TypedType, call.Provider.Wire));
         return hash.GetHashAndReset();
     }

@@ -481,6 +481,36 @@ public sealed class InboundUpgradeTests
     }
 
     /// <summary>
+    /// The module's third schema, as 0.21.0 installed it, its cursors bound to nothing: the deploy that installs its fourth keeps them, and
+    /// the claim that binds one to its root adopts it for a root with no grant and reads it from nothing under a grant, since
+    /// no one can say whether its consent changed meanwhile. The claim a Host from before calls is still granted beside it.
+    /// </summary>
+    [Fact]
+    public async Task The_modules_third_schemas_cursors_are_adopted_without_a_grant_and_read_from_nothing_under_one()
+    {
+        await using var installed = await Installed.StartAsync();
+        await installed.OwnerAsync(LeveeSchema.Upgrade());
+        await installed.OwnerAsync(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Upgrades", "0.21.0", "modules.sql"), Ct));
+        await installed.OwnerAsync(PostgresFixture.Grants);
+        Assert.Equal("3", await installed.OwnerAsync("select version::text from levee_module where name = 'inbound'"));
+        await installed.OwnerAsync("""
+            insert into levee_inbound_cursor (source, namespace, connection, cursor) values
+              ('polls', 'plain', 'c1', 'page-7'), ('polls', 'granted', 'c2', 'page-9')
+            """);
+
+        await installed.OwnerAsync(Deployed());
+
+        Assert.Equal($"{InboundSchema.Version}", await installed.OwnerAsync("select version::text from levee_module where name = 'inbound'"));
+        Assert.Equal("2|0", await installed.OwnerAsync("select count(*)::text || '|' || count(bound)::text from levee_inbound_cursor"));
+        Assert.Contains("page-7", await installed.InboxAsync("select public.levee_inbound_poll_claim('polls', 'plain', '', 'c1', interval '2 minutes', null)::text"),
+            StringComparison.Ordinal);
+        Assert.Contains("\"cursor\": null", await installed.InboxAsync(
+            "select public.levee_inbound_poll_claim('polls', 'granted', '', 'c2', interval '2 minutes', 'public.mail_lines/c2/g2')::text"), StringComparison.Ordinal);
+        Assert.Equal("true", await installed.OwnerAsync(
+            "select has_function_privilege('app', 'public.levee_inbound_poll_claim(text, text, text, text, interval)', 'execute')::text"));
+    }
+
+    /// <summary>
     /// An installation that kept a vendor's deliveries before 0.17.0 and composes no inbound module now: its rows stay, as Levee
     /// drops nothing, and the grants no longer give the app's role the inbox's functions.
     /// </summary>

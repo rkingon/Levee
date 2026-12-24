@@ -230,6 +230,20 @@ public sealed class ConsentBeginTests : IDisposable
     }
 
     [Fact]
+    public async Task A_consent_whose_end_the_store_never_answered_is_the_stores_and_its_code_spent()
+    {
+        var begun = (await BeginAsync()).Value;
+        _tokens.Issues("a-1", "r-1");
+        _held.EndsUnanswered = true;
+
+        var unkept = await FinishAsync(begun, "code-1");
+
+        Assert.Equal((ErrorKind.Unavailable, LeveeErrors.StoreUnavailable), (unkept.Error?.Kind, unkept.Error?.Code));
+        Assert.Contains("its code is spent. The user consents again.", unkept.Error!.Message, StringComparison.Ordinal);
+        Assert.Single(_tokens.Sent);
+    }
+
+    [Fact]
     public async Task A_spend_whose_store_didnt_answer_after_its_caller_left_is_answered_as_possibly_spent()
     {
         var begun = (await BeginAsync()).Value;
@@ -242,7 +256,7 @@ public sealed class ConsentBeginTests : IDisposable
         spend.Open.TrySetCanceled(Ct);
         var silent = await finishing;
 
-        Assert.Equal(LeveeErrors.ProviderUnavailable, silent.Error?.Code);
+        Assert.Equal(LeveeErrors.StoreUnavailable, silent.Error?.Code);
         Assert.Contains("may be recorded spent", silent.Error!.Message, StringComparison.Ordinal);
         Assert.Empty(_tokens.Sent);
     }
@@ -468,13 +482,16 @@ internal sealed class HeldLedger(IOAuthGrantLedger ledger) : IOAuthGrantLedger
     public Task<OAuthConsentBegun> BeginConsentAsync(OAuthGrantKey key, byte[] codeDigest, OperationContext call, CancellationToken ct) =>
         ledger.BeginConsentAsync(key, codeDigest, call, ct);
 
+    /// <summary>Every consent's end goes unanswered, as a store that doesn't answer once the code is spent.</summary>
+    public bool EndsUnanswered { get; set; }
+
     public Task<bool> EndConsentAsync(OAuthGrantKey key, long turn, OAuthSealedTokens tokens, OperationContext call, CancellationToken ct) =>
-        ledger.EndConsentAsync(key, turn, tokens, call, ct);
+        EndsUnanswered ? throw new TimeoutException("The store didn't answer.") : ledger.EndConsentAsync(key, turn, tokens, call, ct);
 
     public Task<bool> StageConsentAsync(OAuthGrantKey key, long turn, OAuthSealedTokens tokens, TimeSpan lifetime, OperationContext call, CancellationToken ct) =>
         ledger.StageConsentAsync(key, turn, tokens, lifetime, call, ct);
 
-    public Task<bool> ConfirmAsync(OAuthGrantKey key, long turn, OperationContext call, CancellationToken ct) => ledger.ConfirmAsync(key, turn, call, ct);
+    public Task<OAuthConfirmed> ConfirmAsync(OAuthGrantKey key, long turn, long? continues, OperationContext call, CancellationToken ct) => ledger.ConfirmAsync(key, turn, continues, call, ct);
 
     public Task RejectAsync(OAuthGrantKey key, long turn, OperationContext call, CancellationToken ct) => ledger.RejectAsync(key, turn, call, ct);
 

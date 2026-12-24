@@ -122,6 +122,40 @@ An upgrade is a release like any other, its Tool first. Each step, in order:
 6. **Then the Hosts**, as [the release](#the-release) rolls them, or, where the release's section below says so, started once
    the Tool is done, the old release stopped before it ran.
 
+### From 0.21 to 0.22
+
+0.22 adds to Levee's schema a consent's line (two columns of a grant, and the confirm that continues a consent beside
+0.21's, which stays), to the inbound module (its version 4) a cursor bound to its consent, and to the events module (its
+version 3) a drain's cursor counting its batch in flight's failures. In order:
+
+1. **The tool and the packages, to 0.22.0**, as for any release ([Upgrading](#upgrading)).
+2. **The release's migration:** a new migration of the app's (`dotnet ef migrations add Levee022`) whose `Up` is
+   `migrationBuilder.UpgradeLeveeSchema()` (`UpgradeLeveeSchema("<schema>")` where Levee is in a schema of the app's; add
+   `using Levee.EntityFrameworkCore;` to the file `dotnet ef` writes). Until it runs, Hosts start and poll as before, a send
+   fenced at generation 0 is answered as 0.21 answered it, and a confirm declared continuing
+   (`ConfirmContinuingAsync`) is refused, naming this fix.
+3. **The Tool, then the Hosts**, as for any release: the migrations, the modules
+   (`LeveeSchema.Modules(LeveeComposition.Modules)`), Levee's grants and a drain's. A Host of 0.22 composing drains
+   doesn't start on the events module 0.21 installed. A 0.21 Host runs beside 0.22 ones on the upgraded database (it
+   confirms consents through 0.21's confirm, and drains as before), its image the rollback: roll back the Hosts only.
+
+It brings the inbound module to version 4 too: a polled cursor is bound to its root's row and, where the root keeps an
+OAuth grant, to that grant's consent. The same run of the Tool installs it. A cursor 0.21 kept has no binding: one of a
+root with a grant is read from nothing at its first claim (its first page again, once, each child's too; a source whose
+first page means "from now" skips what arrived since its last 0.21 poll, once), one without a grant is adopted as it
+stands. Through the rolling deploy a 0.21 Worker never claims a cursor a 0.22 one bound to a grant, and its fan-out sweeps
+only cursors none bound: roll every Worker to 0.22 for the binding to hold for every cursor.
+
+Nothing the app wrote has to change. Where it applies:
+
+- **A send fenced at generation 0** (`ProviderCredential.Granted(grant, generation)` with a generation read before any
+  consent) is answered `provider.consent_required` while none stands, no longer `provider.consent_superseded`.
+- **A drain whose events can't all be delivered:** a refusal (`access.denied`, `input.invalid`) is rejected on its own and
+  the rest delivered, where 0.21 retried the whole batch forever; a transient failure still retries unless the drain sets
+  `DrainOptions.Attempts` ([Product events](events.md)).
+- **An `IHeldOperation` whose `HolderKey` is `""` or null** names no holder, where 0.21 counted it held and refused it to
+  anyone but the platform.
+
 ### From 0.20.1 to 0.21.0
 
 0.21.0 adds to Levee's schema: a consent's staged tokens beside the one that stands, and an attempt's sign-in, access
