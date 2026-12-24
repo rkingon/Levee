@@ -11,8 +11,8 @@ namespace Levee;
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = true, Inherited = false)]
 [Brief("Usage a vendor counts outside Levee.Http (a CLI's tokens, a socket's seconds of audio, a computed cost), per tenant",
-    Shape = "[Meter(\"<your-area>.<your-meter>\", \"<YourUnit>\")] on the adapter (Recorded = true for a durable row), which takes IUsage and calls await usage.RecordAsync(\"<your-area>.<your-meter>\", quantity, ct) after the vendor's work; read back with IUsageRecords in a handler. Never a tenant, subject or table of the app's for it.",
-    Index = "`[Meter]` on the adapter, `IUsage.RecordAsync` in it, `IUsageRecords` in a handler",
+    Shape = "[Meter(\"<your-area>.<your-meter>\", \"<YourUnit>\")] on the adapter-side class that reports it (Recorded = true for a durable row): a bounded name and its unit, never on the port, a handler or anything in Application.",
+    Index = "`[Meter(name, unit)]` on the adapter",
     Doc = "docs/providers.md#Usage an adapter meters")]
 public sealed class MeterAttribute : Attribute
 {
@@ -62,8 +62,8 @@ public interface IUsage
 /// those no holder's call made. A read of them keeps nothing, however <see cref="CachedAttribute"/>.
 /// </summary>
 [Brief("Usage a vendor counts outside Levee.Http (a CLI's tokens, a socket's seconds of audio, a computed cost), per tenant",
-    Shape = "[Meter(\"<your-area>.<your-meter>\", \"<YourUnit>\")] on the adapter (Recorded = true for a durable row), which takes IUsage and calls await usage.RecordAsync(\"<your-area>.<your-meter>\", quantity, ct) after the vendor's work; read back with IUsageRecords in a handler. Never a tenant, subject or table of the app's for it.",
-    Index = "`[Meter]` on the adapter, `IUsage.RecordAsync` in it, `IUsageRecords` in a handler",
+    Shape = "IUsageRecords.TotalsAsync(from, to, ct) (or ListAsync) in a handler reads the recorded reports of its scope and holder. No ledger, table or SQL of the app's for it.",
+    Index = "`IUsageRecords.TotalsAsync(from, to, ct)` in a handler",
     Doc = "docs/providers.md#Usage an adapter meters")]
 public interface IUsageRecords
 {
