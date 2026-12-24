@@ -324,6 +324,213 @@ public sealed class InboundConsentTests(OwnPostgresFixture postgres) : IClassFix
         Assert.StartsWith("1 ", await CursorAsync(db, line), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A consent finished pending at <paramref name="turn"/> (staged as the owner), then confirmed as the app's role, in the
+    /// tenant's scope, by the store's own confirm: continuing <paramref name="continues"/>, or nothing. What the confirm answered.
+    /// </summary>
+    private static async Task<string> ConfirmAsync(Database db, Guid line, Guid grant, long turn, long? continues)
+    {
+        await OwnerAsync(db.Owner, $"""
+            update levee_oauth_grant set consent = {turn}, staged = {turn}, staged_until = now() + interval '1 hour'
+              where connection = 'public.mail_lines/{line}/{grant}'
+            """);
+        return (string)(await AppAsync(db, $"""
+            select levee_oauth_consent_confirm('{Tenant}', 'mail', 'public', 'mail_lines', '{line}', '{grant}', {turn}, {(continues is { } c ? c : "null")})
+            """))!;
+    }
+
+    /// <summary>The grant disconnected as the app's role, by the store's own disconnect: its consent moved on, with none under it.</summary>
+    private static Task<object?> DisconnectAsync(Database db, Guid line, Guid grant) =>
+        AppAsync(db, $"select levee_oauth_disconnect('{Tenant}', 'mail', 'public', 'mail_lines', '{line}', '{grant}')::text");
+
+    /// <summary>As the app's role, in the tenant's scope, committed.</summary>
+    private static async Task<object?> AppAsync(Database db, string sql)
+    {
+        await using var connection = new NpgsqlConnection(db.App);
+        await connection.OpenAsync(Ct);
+        await using var transaction = await connection.BeginTransactionAsync(Ct);
+        await using (var scoped = new NpgsqlCommand($"select set_config('levee.scope', '{Tenant}', true)", connection, transaction))
+        {
+            await scoped.ExecuteNonQueryAsync(Ct);
+        }
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        var value = await command.ExecuteScalarAsync(Ct);
+        await transaction.CommitAsync(Ct);
+        return value;
+    }
+
+    private static Task<object?> SpentAsync(Database db, Guid line, Guid grant) =>
+        OwnerAsync(db.Owner, $"update levee_oauth_grant set state = 'spent' where connection = 'public.mail_lines/{line}/{grant}'");
+
+    /// <param name="continues">Confirmed as continuing the consent it replaced (the app read the same account), or not.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_mailbox_reconnected_to_the_same_account_keeps_its_cursor_only_where_the_confirm_continues_its_consent(bool continues)
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (line, grant) = await LineAsync(db);
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync(line));
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync(line));
+
+        // Its refresh refused (the app asks the person to reconnect), then the same account consents again.
+        await SpentAsync(db, line, grant);
+        Assert.Equal("confirmed", await ConfirmAsync(db, line, grant, 2, continues ? 1 : null));
+        await host.FanOutAsync();
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync(line));
+
+        var (cursor, consent) = LastRead(line);
+        Assert.Equal(2, consent!.Consents["mail"]);
+        if (continues)
+        {
+            Assert.Equal("2", cursor);
+            Assert.Equal("3 " + $$$"""{"grant": "public.mail_lines/{{{line}}}/{{{grant}}}", "lines": {"mail": 1}, "consents": {"mail": 2}}""", await CursorAsync(db, line));
+        }
+        else
+        {
+            Assert.Null(cursor);
+            Assert.Equal("1 " + Bound(line, grant, 2), await CursorAsync(db, line));
+        }
+    }
+
+    [Fact]
+    public async Task A_confirm_continuing_a_consent_across_a_disconnect_is_refused_and_changes_nothing()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (line, grant) = await LineAsync(db);
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync(line));
+        await DisconnectAsync(db, line, grant);
+
+        // Begun after the disconnect: neither the consent before it nor the disconnect is one to continue.
+        Assert.Equal("discontinued", await ConfirmAsync(db, line, grant, 3, 1));
+        Assert.Equal("discontinued", await ConfirmAsync(db, line, grant, 3, 2));
+        Assert.Equal("confirmed", await ConfirmAsync(db, line, grant, 3, null));
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync(line));
+
+        Assert.Null(LastRead(line).Cursor);
+        Assert.Equal(3, LastRead(line).Consent!.Consents["mail"]);
+    }
+
+    [Fact]
+    public async Task A_confirm_continuing_a_consent_staged_before_a_disconnect_is_superseded()
+    {
+        var db = await DatabaseAsync();
+        var (line, grant) = await LineAsync(db);
+        await OwnerAsync(db.Owner, $"""
+            update levee_oauth_grant set consent = 2, staged = 2, staged_until = now() + interval '1 hour' where connection = 'public.mail_lines/{line}/{grant}'
+            """);
+        await DisconnectAsync(db, line, grant);
+
+        Assert.Equal("superseded", await AppAsync(db, $"""
+            select levee_oauth_consent_confirm('{Tenant}', 'mail', 'public', 'mail_lines', '{line}', '{grant}', 2, 1)
+            """));
+    }
+
+    [Fact]
+    public async Task A_schema_whose_release_migration_hasnt_run_polls_as_before()
+    {
+        var db = await DatabaseAsync();
+        // As 0.21's schema is, the modules installed by this release's Tool beside it.
+        await OwnerAsync(db.Owner, "alter table levee_oauth_grant drop column line, drop column line_of");
+        await using var host = await StartAsync(db);
+        var (line, grant) = await LineAsync(db);
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync(line));
+        await host.FanOutAsync();
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync(line));
+
+        Assert.Equal("2 " + Bound(line, grant, 1), await CursorAsync(db, line));
+    }
+
+    /// <summary>No poll runs between the consents: the Worker was down across them all.</summary>
+    [Fact]
+    public async Task With_the_Worker_down_a_cursor_carries_through_continuations_alone()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (twice, twiceGrant) = await LineAsync(db);
+        var (cut, cutGrant) = await LineAsync(db);
+        var (late, lateGrant) = await LineAsync(db);
+        foreach (var line in new[] { twice, cut, late })
+        {
+            Assert.Equal(PollEnd.Accepted, await host.PollAsync(line));
+        }
+
+        // Continued twice: still the same account's line.
+        Assert.Equal("confirmed", await ConfirmAsync(db, twice, twiceGrant, 2, 1));
+        Assert.Equal("confirmed", await ConfirmAsync(db, twice, twiceGrant, 3, 2));
+        // Continued, then disconnected and connected again without: a line of its own.
+        Assert.Equal("confirmed", await ConfirmAsync(db, cut, cutGrant, 2, 1));
+        await DisconnectAsync(db, cut, cutGrant);
+        Assert.Equal("confirmed", await ConfirmAsync(db, cut, cutGrant, 4, null));
+        // Confirmed without, then continued: the cursor read before the first is of another line.
+        Assert.Equal("confirmed", await ConfirmAsync(db, late, lateGrant, 2, null));
+        Assert.Equal("confirmed", await ConfirmAsync(db, late, lateGrant, 3, 2));
+        await host.FanOutAsync();
+
+        Assert.StartsWith("1 ", await CursorAsync(db, twice), StringComparison.Ordinal);
+        Assert.Equal("", await CursorAsync(db, cut));
+        Assert.Equal("", await CursorAsync(db, late));
+        foreach (var line in new[] { twice, cut, late })
+        {
+            Assert.Equal(PollEnd.Accepted, await host.PollAsync(line));
+        }
+        Assert.Equal("1", LastRead(twice).Cursor);
+        Assert.Equal(3, LastRead(twice).Consent!.Consents["mail"]);
+        Assert.Null(LastRead(cut).Cursor);
+        Assert.Null(LastRead(late).Cursor);
+    }
+
+    /// <param name="refused">The read refused for good, rather than answering a page.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_read_under_a_consent_continued_meanwhile_keeps_nothing_and_the_next_reads_again_from_its_cursor(bool refused)
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (line, grant) = await LineAsync(db);
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync(line));
+        MailPoll.During[line] = async () => Assert.Equal("confirmed", await ConfirmAsync(db, line, grant, 2, 1));
+        if (refused)
+        {
+            MailPoll.Refusing[line] = true;
+        }
+
+        Assert.Equal(PollEnd.Lost, await host.PollAsync(line));
+        Assert.Equal(1L, await OwnerAsync(db.Owner, "select count(*) from levee_inbound where source = 'mail'"));
+        // Nothing backed off, and its claim released.
+        Assert.Equal("0 - -", await OwnerAsync(db.Owner,
+            $"select failures || ' ' || coalesce(next_at::text, '-') || ' ' || coalesce(claim::text, '-') from levee_inbound_cursor where connection = '{line}'"));
+
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync(line));
+        Assert.Equal(("1", 2L), (LastRead(line).Cursor, LastRead(line).Consent!.Consents["mail"]));
+    }
+
+    /// <param name="refused">The read refused for good, rather than answering a page.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_read_whose_root_left_where_meanwhile_releases_its_claim_so_the_next_poll_isnt_held(bool refused)
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (line, _) = await LineAsync(db);
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync(line));
+        MailPoll.During[line] = () => StatusAsync(db, line, "reconnecting");
+        if (refused)
+        {
+            MailPoll.Refusing[line] = true;
+        }
+
+        Assert.Equal(PollEnd.Lost, await host.PollAsync(line));
+        await StatusAsync(db, line, "connected");
+
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync(line));
+        Assert.Equal("1", LastRead(line).Cursor);
+    }
+
     private static async Task<(string Namespace, string Version)> CursorRowAsync(Database db, Guid line)
     {
         var row = (string)(await OwnerAsync(db.Owner, $"select namespace || '|' || xmin::text from levee_inbound_cursor where connection = '{line}'"))!;

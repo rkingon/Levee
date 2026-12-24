@@ -74,6 +74,9 @@ internal sealed class AcmeAgentDrive(AcmeAgentDriveApi drive, AuthorizationCode<
 
     public Task<Result<ConsentGeneration>> ConfirmAsync(PendingConsent pending, CancellationToken ct) => consents.ConfirmAsync(pending, ct);
 
+    public Task<Result<ConsentGeneration>> ConfirmContinuingAsync(PendingConsent pending, ConsentGeneration replaced, CancellationToken ct) =>
+        consents.ConfirmContinuingAsync(pending, replaced, ct);
+
     public Task RejectAsync(PendingConsent pending, CancellationToken ct) => consents.RejectAsync(pending, ct);
 }
 // end-snippet

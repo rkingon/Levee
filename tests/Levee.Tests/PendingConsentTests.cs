@@ -66,6 +66,21 @@ public sealed class PendingConsentTests : IDisposable
     private readonly WorkScope _tenant = new($"t{Guid.CreateVersion7():N}", ReadOnly: false);
     private readonly Guid _row = Guid.CreateVersion7();
     private Guid _grant = Guid.CreateVersion7();
+    private readonly SilentStore _silent = new();
+
+    /// <summary>The store going silent at one kind of call, as it times out.</summary>
+    private sealed class SilentStore : IGrantStoreFaults
+    {
+        public GrantStoreCall? At { get; set; }
+
+        public void Before(string scope, GrantStoreCall call)
+        {
+            if (At == call)
+            {
+                throw new TimeoutException("The grant store didn't answer.");
+            }
+        }
+    }
 
     public PendingConsentTests()
     {
@@ -90,7 +105,7 @@ public sealed class PendingConsentTests : IDisposable
             "app", "s3cret", new Uri("https://app.test/drive/callback")));
         services.AddSingleton<IOAuthGrantLedger>(_recording);
         services.AddSingleton<IOAuthGrantSeal, PurposeSeal>();
-        services.AddSingleton(s => new OAuthGrants(s.GetRequiredService<IOAuthGrantLedger>(), s.GetRequiredService<IOAuthGrantSeal>(), _time));
+        services.AddSingleton(s => new OAuthGrants(s.GetRequiredService<IOAuthGrantLedger>(), s.GetRequiredService<IOAuthGrantSeal>(), _time) { Faults = _silent });
         services.AddKeyedSingleton<HttpMessageHandler>(GrantTransport.FakeKey("pdrive_authorization_code"), _tokens);
         services.AddKeyedSingleton<HttpMessageHandler>(GrantTransport.FakeKey("pmail_authorization_code"), _tokens);
         services.AddLeveeProvider<PendingDriveApi>(http => http.BaseAddress = new Uri("https://drive.test/"), o => o.RetryDelay = TimeSpan.Zero)
@@ -384,6 +399,61 @@ public sealed class PendingConsentTests : IDisposable
         Assert.Equal(LeveeErrors.ProviderConsentSuperseded, stale.Error?.Code);
         Assert.Equal(5, current.Value.Count);
         Assert.Equal("Bearer b-1", Assert.Single(_api.Sent).Authorization);
+    }
+
+    [Fact]
+    public async Task A_confirm_continues_only_the_consent_standing_and_a_refused_continuation_leaves_it_waiting()
+    {
+        await ConsentAsync("a-1");
+        var standing = await InAsync(grant => Drive.GenerationAsync(grant, Ct));
+        await PendingAsync("a-2", async (pending, _) => (await Drive.ConfirmAsync(pending, Ct)).Value);
+        var older = standing;
+        standing = await InAsync(grant => Drive.GenerationAsync(grant, Ct));
+
+        var (refused, confirmed) = await PendingAsync("b-1", async (pending, _) =>
+            (await Drive.ConfirmContinuingAsync(pending, older, Ct), await Drive.ConfirmContinuingAsync(pending, standing, Ct)));
+
+        Assert.Equal((ErrorKind.Conflict, LeveeErrors.ProviderConsentDiscontinued), (refused.Error?.Kind, refused.Error?.Code));
+        Assert.Contains("Fix: confirm it with ConfirmAsync(pending, ct)", refused.Error!.Message, StringComparison.Ordinal);
+        Assert.True(confirmed.IsSuccess, confirmed.Error?.Message);
+        Assert.Equal(confirmed.Value, await InAsync(grant => Drive.GenerationAsync(grant, Ct)));
+    }
+
+    [Fact]
+    public async Task A_confirm_continuing_another_grants_generation_is_refused_as_a_bug()
+    {
+        await ConsentAsync("a-1");
+        var former = await InAsync(grant => Drive.GenerationAsync(grant, Ct));
+        _grant = Guid.CreateVersion7();
+        await ConsentAsync("n-1");
+
+        var thrown = await PendingAsync("n-2", (pending, _) => Assert.ThrowsAsync<InvalidOperationException>(() => Drive.ConfirmContinuingAsync(pending, former, Ct)));
+
+        Assert.StartsWith("pdrive's pending consent for ", thrown.Message, StringComparison.Ordinal);
+        Assert.Contains("as continuing a generation of another grant", thrown.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_store_that_doesnt_answer_a_read_of_who_consented_or_of_the_consent_standing_is_the_stores()
+    {
+        await ConsentAsync("a-1");
+
+        var (read, generation) = await PendingAsync("b-1", async (pending, grant) =>
+        {
+            _silent.At = GrantStoreCall.Decision;
+            try
+            {
+                return (await MeAsync(pending), await Assert.ThrowsAsync<OperationFailedException>(() => Drive.GenerationAsync(grant, Ct)));
+            }
+            finally
+            {
+                _silent.At = null;
+            }
+        });
+
+        Assert.Equal(LeveeErrors.StoreUnavailable, read.Error?.Code);
+        Assert.Equal((ErrorKind.Unavailable, LeveeErrors.StoreUnavailable), (generation.Error.Kind, generation.Error.Code));
+        Assert.Empty(_api.Sent);
     }
 
     [Fact]

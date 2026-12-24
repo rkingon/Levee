@@ -746,7 +746,7 @@ public sealed class AuthorizationCodeTests : IDisposable
 
         var files = await FilesAsync();
 
-        Assert.Equal(LeveeErrors.ProviderUnavailable, files.Error?.Code);
+        Assert.Equal(LeveeErrors.StoreUnavailable, files.Error?.Code);
         Assert.Equal("Bearer a-1", Assert.Single(_api.Sent).Authorization);
     }
 
@@ -941,7 +941,7 @@ public sealed class AuthorizationCodeTests : IDisposable
 
         var files = await FilesAsync();
 
-        Assert.Equal(LeveeErrors.ProviderUnavailable, files.Error?.Code);
+        Assert.Equal(LeveeErrors.StoreUnavailable, files.Error?.Code);
         Assert.Empty(_api.Sent);
     }
 }

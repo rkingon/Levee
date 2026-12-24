@@ -76,10 +76,9 @@ public sealed class EventPoisonTests(OwnPostgresFixture postgres) : IClassFixtur
         await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "before"), ada, Ct);
         await dispatcher.SendAsync(new CreateNote(poison, tenant, "poison"), ada, Ct);
         await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "after"), ada, Ct);
-        // What a drain dispatching each event meets: the app's policy refusing one, every time, thrown as the operation's failure.
-        drain.Before = (batch, _) => Holds(batch, poison)
-            ? throw new OperationFailedException(Error.Forbidden("access.denied", "The policy refuses this."), new InvalidOperationException("refused"))
-            : Task.CompletedTask;
+        // What a drain dispatching each event meets: the app's policy refusing one, every time, its failed result rethrown.
+        Result<Unit> sent = Error.Forbidden("access.denied", "The policy refuses this.");
+        drain.Before = (batch, _) => Holds(batch, poison) && !sent.IsSuccess ? throw new OperationFailedException(sent.Error) : Task.CompletedTask;
 
         await RunAsync(host, name);
         await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "later"), ada, Ct);

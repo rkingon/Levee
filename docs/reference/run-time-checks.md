@@ -2081,6 +2081,18 @@ A … written to the wire is default(…), never made by its own parse, and its 
 …'s consent was exchanged …: it spends the user's code at the vendor. Fix: exchange it from the handler of the callback's operation, declared Effects.External, through the adapter's port.
 ```
 
+### Continue uninstalled
+
+```text wrap
+… confirmed …'s pending consent as continuing the one it replaces, and Levee's schema in … has no such confirm yet (0.22's migration hasn't run): nothing was confirmed. Fix: as the schema's owner, add a new migration (dotnet ef migrations add Levee022) whose Up is migrationBuilder.UpgradeLeveeSchema(…), then run the Tool; until then, ConfirmAsync(pending, ct).
+```
+
+### Continues another grant
+
+```text wrap
+…'s pending consent for … was confirmed as continuing a generation of another grant (another provider's, row's, or a grant made again on the row): a consent continues only the one it replaces on its own grant. Fix: pass the ConsentGeneration the app kept with this connection's account (ConsentGeneration.Parse of what it stored when it last confirmed or read it), or ConfirmAsync(pending, ct) where it kept none.
+```
+
 ### Credential changed
 
 ```text wrap

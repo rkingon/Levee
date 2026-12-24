@@ -141,6 +141,10 @@ public static partial class LeveeSchema
               if to_regprocedure('{OAuthConsentFunctions(schema)[0]}') is not null then
                 execute 'grant execute on function {string.Join(", ", OAuthConsentFunctions(schema))} to {role}';
               end if;
+              -- An installation from before 0.22.0 confirms no consent as continuing another until the owner upgrades it.
+              if to_regprocedure('{OAuthContinueFunctions(schema)[0]}') is not null then
+                execute 'grant execute on function {string.Join(", ", OAuthContinueFunctions(schema))} to {role}';
+              end if;
               -- An installation from before alpha.6.1 keeps no read until the owner upgrades it.
               if to_regprocedure('{schema}.levee_read_generations()') is not null then
                 execute 'grant execute on function {schema}.levee_read_generations() to {role}';

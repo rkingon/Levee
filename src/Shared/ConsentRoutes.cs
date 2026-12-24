@@ -227,8 +227,8 @@ internal static partial class ConsentRoutes
             return Results.Redirect(MountedAddress.Local(correlation.Return, http.Request));
         }
         var finished = await finish(new OAuthConsentCallback(correlation.Scope, state, code) { Holder = correlation.Holder });
-        // Kept where the same link may finish yet (a key ring or a store that didn't answer): the store takes an attempt once,
-        // so a retry of one already spent is answered unknown, and forgets it then.
+        // Kept where the same link may finish yet (a key ring or a store that didn't answer, before or after the code was spent):
+        // the store takes an attempt once, so a retry of one already spent is answered unknown, and forgets it then.
         if (finished.IsSuccess || !Retryable(finished.Error))
         {
             Forget(http, correlation);
@@ -239,7 +239,7 @@ internal static partial class ConsentRoutes
         }
         var retryable = Retryable(finished.Error);
         return Refused(http, ProblemView.StatusOf(finished.Error.Code, finished.Error.Kind), retryable
-                ? "The connection may not have finished. Try the same link again in a moment."
+                ? "The connection may not have finished. Try the same link again in a moment; if it asks you to begin again, begin again."
                 : "The connection didn't finish. Begin again.",
             Why(finished.Error, ConsentRefusal.NotFinished), MountedAddress.Local(correlation.Return, http.Request), retryable, finished.Error);
     }

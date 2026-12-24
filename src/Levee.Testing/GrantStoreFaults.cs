@@ -15,7 +15,8 @@ public enum GrantStoreStep
 /// <summary>
 /// The grant store failing on demand, as a store that doesn't answer does, for the sends of one scope: what a test of a tool's
 /// unavailable path sets, in a Host every test shares, each on a tenant of its own. A send failed here answers what production's
-/// would (<c>provider.unavailable</c>, its handler's own mapping after it), and nothing reaches the vendor's wire.
+/// would (<c>store.unavailable</c>, the store's and never the vendor's, its handler's own mapping after it), and nothing reaches
+/// the vendor's wire.
 /// </summary>
 public sealed class GrantStoreFaults
 {

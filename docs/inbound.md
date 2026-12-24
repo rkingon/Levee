@@ -1541,13 +1541,23 @@ cursor forgets it (its cursor, its back-off, its failures) and polls from nothin
 consent too: a send under the row's grant goes only under it, `provider.consent_superseded` otherwise, nothing sent (one
 claimed under none answers `provider.consent_required` while none stands); and nothing it reads is answered from a read's
 cache, or kept in one. A page read as the consent changed is kept nowhere, its claim released, and a refusal under a consent
-since superseded backs nothing off. The fan-out drops a cursor whose consent was superseded, so a root that returns polls at once.
+since superseded backs nothing off. So is one read as its root stopped being the one read (out of `where`, moved): its
+claim is released, never left to its lease, so the next poll isn't answered held. The fan-out drops a cursor whose consent was superseded, so a root that returns polls at once.
+
+A reconnect of the same account the app confirms as continuing the consent it replaces
+([`ConfirmContinuingAsync`](connections.md#a-consent-the-app-confirms)) carries the cursor over, in the confirm's own
+transaction: its next claim binds it to the new consent and reads on from where it was, however long the vendor's history
+keeps it. Only a consent continued from the one standing is: a cursor read under a consent before a disconnect, a
+retirement, a replaced grant or any consent confirmed without the declaration starts from nothing, and with the Worker
+down across several consents a cursor carries only where every consent since it was a continuation. A page read while
+the consent was continued is kept nowhere all the same, its claim released, and the next poll reads it again from the
+cursor under the new consent.
 
 A root with no OAuth grant is bound to its row alone, its namespace, as before: it only keeps its cursor through `where`.
 
 What starts from nothing reads what the vendor's first page is: a poll whose first page is "from now" misses what arrived
 between the last page under the old consent and the first under the new, which is right for another account and, for the
-same account reconnected, what a reconnect costs. Events are kept under their vendor's id in the connection's namespace,
+same account reconnected without its continuation declared, what a reconnect costs. Events are kept under their vendor's id in the connection's namespace,
 so an account reconnected keeps its duplicates out; a vendor whose ids are unique only within one account is named by the
 account and its id, each escaped (`Uri.EscapeDataString`), on the poll and the webhook alike, the webhook's account read from
 what its signature covers. Changing an existing source's ids changes its receipts' keys, so what was kept already may be

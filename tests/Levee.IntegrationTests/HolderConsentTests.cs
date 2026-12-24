@@ -335,6 +335,85 @@ public sealed class HolderConsentTests : IClassFixture<PostgresFixture>, IAsyncD
     }
 
     [Fact]
+    public async Task A_reconnect_of_the_same_account_confirmed_as_continuing_keeps_the_line_of_the_consent_it_replaced()
+    {
+        await HostAsync();
+        var link = await ConnectedAsync();
+        var first = ConsentGeneration.Parse((await RowAsync(link)).Generation!).Value;
+        FinishPlans.ByLink[link] = new FinishPlan(FinishStep.Continue);
+
+        var begun = (await SendAsync(new ConnectAgentLink(link, _tenant, Agent), Admin())).Value;
+        var finished = await SendAsync(new FinishAgentLink(CallbackOf(begun)), Admin());
+        FinishPlans.ByLink.TryRemove(link, out _);
+
+        Assert.True(finished.IsSuccess, finished.Error?.Message);
+        Assert.Equal("confirmed", FinishPlans.Continued[link]);
+        var second = ConsentGeneration.Parse((await RowAsync(link)).Generation!).Value;
+        Assert.Equal($"{first}:{second}", await LineAsync(link));
+        Assert.True((await SendAsync(new AgentLinkFiles(link, _tenant), AsAgent())).IsSuccess);
+    }
+
+    [Fact]
+    public async Task A_confirm_continuing_across_a_disconnect_is_refused_and_the_pending_consent_is_confirmed_without_it()
+    {
+        await HostAsync();
+        var link = await ConnectedAsync();
+        Assert.True((await SendAsync(new DisconnectAgentLink(link, _tenant, Agent), Admin())).IsSuccess);
+        FinishPlans.ByLink[link] = new FinishPlan(FinishStep.Continue);
+
+        var begun = (await SendAsync(new ConnectAgentLink(link, _tenant, Agent), Admin())).Value;
+        var finished = await SendAsync(new FinishAgentLink(CallbackOf(begun)), Admin());
+        FinishPlans.ByLink.TryRemove(link, out _);
+
+        Assert.True(finished.IsSuccess, finished.Error?.Message);
+        Assert.Equal(LeveeErrors.ProviderConsentDiscontinued, FinishPlans.Continued[link]);
+        Assert.Equal("-", await LineAsync(link));
+        Assert.True((await SendAsync(new AgentLinkFiles(link, _tenant), AsAgent())).IsSuccess);
+    }
+
+    [Fact]
+    public async Task A_confirm_continuing_a_consent_on_a_schema_its_release_migration_hasnt_reached_is_refused_with_its_fix_and_changes_nothing()
+    {
+        await HostAsync();
+        var link = await ConnectedAsync();
+        var before = (await RowAsync(link)).Generation;
+        FinishPlans.ByLink[link] = new FinishPlan(FinishStep.Continue);
+        var begun = (await SendAsync(new ConnectAgentLink(link, _tenant, Agent), Admin())).Value;
+        // As a schema whose 0.22 migration hasn't run: no continuing confirm.
+        await _postgres.ExecuteAsync("alter function levee_oauth_consent_confirm(text, text, text, text, uuid, uuid, bigint, bigint) rename to levee_oauth_consent_confirm_unmigrated");
+        Result<Unit> refused;
+        try
+        {
+            refused = await SendAsync(new FinishAgentLink(CallbackOf(begun)), Admin());
+        }
+        finally
+        {
+            await _postgres.ExecuteAsync("alter function levee_oauth_consent_confirm_unmigrated(text, text, text, text, uuid, uuid, bigint, bigint) rename to levee_oauth_consent_confirm");
+            FinishPlans.ByLink.TryRemove(link, out _);
+        }
+
+        Assert.Equal(ErrorKind.Internal, refused.Error?.Kind);
+        Assert.Equal(OAuthGrantChecks.ContinueUninstalled.Format("probe.agent_consent", "agent_drive", "public", ""), FinishPlans.Continued[link]);
+        Assert.Equal(before, (await RowAsync(link)).Generation);
+        Assert.Equal("-", await LineAsync(link));
+        // The consent before still stands, sent as it was.
+        Assert.True((await SendAsync(new AgentLinkFiles(link, _tenant), AsAgent())).IsSuccess);
+        Assert.Equal(["Bearer a-1"], FilesSentWith);
+    }
+
+    /// <summary>The line the grant's consent keeps (where it began, and the generation it's valid for), or <c>-</c> where none was continued.</summary>
+    private async Task<string> LineAsync(Guid link)
+    {
+        await using var owner = new NpgsqlConnection(_postgres.Owner);
+        await owner.OpenAsync(Ct);
+        await using var read = new NpgsqlCommand("select coalesce(line || ':' || line_of, '-') from levee_oauth_grant where connection like '%/' || $1 || '/%'", owner)
+        {
+            Parameters = { new() { Value = link.ToString() } },
+        };
+        return (string)(await read.ExecuteScalarAsync(Ct))!;
+    }
+
+    [Fact]
     public async Task A_confirm_commits_with_the_apps_write_or_not_at_all_and_a_send_waits_for_it()
     {
         await HostAsync();

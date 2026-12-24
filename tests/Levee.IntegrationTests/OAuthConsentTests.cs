@@ -221,10 +221,10 @@ public sealed class OAuthConsentTests(PostgresFixture postgres) : IClassFixture<
 
         Assert.Equal(3, unfaulted.Value);
         Assert.Equal(0, elsewhere.Failed);
-        Assert.Equal(LeveeErrors.ProviderUnavailable, decided.Error?.Code);
+        Assert.Equal(LeveeErrors.StoreUnavailable, decided.Error?.Code);
         Assert.Equal(1, once.Failed);
         Assert.Equal(3, after.Value);
-        Assert.Equal(LeveeErrors.ProviderUnavailable, handed.Error?.Code);
+        Assert.Equal(LeveeErrors.StoreUnavailable, handed.Error?.Code);
         Assert.Equal(3, cleared.Value);
         // The refused sends reached nothing: one request each for the three that went.
         Assert.Equal(reached + 3, _api.Sent.Count);
