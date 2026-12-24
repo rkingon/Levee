@@ -40,6 +40,12 @@ internal sealed record Unwritable(string Name)
     public string Stamp => throw new InvalidOperationException("written past the bound");
 }
 
+/// <summary>Metadata whose first member alone passes a small bound, its last throwing as it's read.</summary>
+internal sealed record UnwritableAfter(string Name, string Note)
+{
+    public string Stamp => throw new InvalidOperationException("written past the bound");
+}
+
 /// <summary>Metadata whose member is computed each time it's read, as a getter a body is written from may be.</summary>
 internal sealed record StampedMeta(string Name)
 {
@@ -208,6 +214,16 @@ public sealed partial class ProviderTests
             ProviderContent.Related(ProviderPart.Bytes("image/png", new byte[2048]), ProviderPart.Json(new Unwritable("never read"))), "upload-1", Ct));
 
         Assert.Equal(LeveeErrors.ProviderRequestTooLarge, made.Error!.Code);
+    }
+
+    [Fact]
+    public async Task A_record_past_the_bound_is_read_no_further_than_the_member_that_passed_it()
+    {
+        var made = await Charging(() => Vendor(o => o.MaxRequestBytes = 1024).CreateFileAsync(
+            ProviderContent.Related(ProviderPart.Json(new UnwritableAfter(new string('a', 2048), "never read"))), "upload-1", Ct));
+
+        Assert.Equal(LeveeErrors.ProviderRequestTooLarge, made.Error!.Code);
+        Assert.Empty(_transport.Sent);
     }
 
     [Fact]

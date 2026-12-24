@@ -13,7 +13,9 @@ under another, whatever the Worker saw: a disconnect, a reconnect, a pending con
 row retired moves what the root is bound to, and the next claim reads from nothing. The claim is taken with the root held as
 the poll found it; the poll's read is held to the claimed consent (a send under the row's grant answers
 `provider.consent_superseded` under another, nothing sent, and nothing it reads is answered from or kept in a read's cache);
-a page read as the consent changed is kept nowhere, and a refusal under a superseded consent backs nothing off. A root
+a page read as the consent changed is kept nowhere, and a refusal under a superseded consent backs nothing off. A page's
+moment is its accept's check: its read was fenced to the claimed consent, so one that commits after the check finds the
+cursor bound to the consent before, which its next claim forgets. A root
 `where` leaves out keeps its cursor, and resumes from it when it returns under the same consent: a cursor is swept only when
 its row is gone or moved to another owner or holder, its consent superseded, or (a child's) its child no longer listed under
 a root `where` takes. A root with no grant is bound to its row alone, as before. A consent held as none (a send fenced at

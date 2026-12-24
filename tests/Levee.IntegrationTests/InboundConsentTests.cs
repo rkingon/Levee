@@ -97,9 +97,9 @@ public sealed class InboundConsentTests(OwnPostgresFixture postgres) : IClassFix
     }
 
     /// <summary>A mailbox of the tenant's, or one of its agents', connected, its consent at <paramref name="generation"/> (none: never consented).</summary>
-    private static async Task<(Guid Line, Guid Grant)> LineAsync(Database db, string? agent = null, long generation = 1)
+    private static async Task<(Guid Line, Guid Grant)> LineAsync(Database db, string? agent = null, long generation = 1, Guid? id = null)
     {
-        var (line, grant) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        var (line, grant) = (id ?? Guid.CreateVersion7(), Guid.CreateVersion7());
         await OwnerAsync(db.Owner, $"insert into mail_lines values ('{line}', '{Tenant}', {(agent is null ? "null" : $"'{agent}'")}, '{grant}', 'connected')");
         if (generation > 0)
         {
@@ -146,6 +146,20 @@ public sealed class InboundConsentTests(OwnPostgresFixture postgres) : IClassFix
 
         Assert.Equal("1", LastRead(line).Cursor);
         Assert.StartsWith("2 ", await CursorAsync(db, line), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_mailbox_keyed_by_the_empty_uuid_keeps_its_cursor_through_where_too()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (line, _) = await LineAsync(db, id: Guid.Empty);
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync(line));
+
+        await StatusAsync(db, line, "reconnecting");
+        await host.FanOutAsync();
+
+        Assert.StartsWith("1 ", await CursorAsync(db, line), StringComparison.Ordinal);
     }
 
     /// <param name="generation">3: disconnected and connected again; 2: a pending consent confirmed.</param>

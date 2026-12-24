@@ -65,7 +65,7 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
             var inbox = unit.GetRequiredService<IInbox>();
             await inbox.OwnAsync(token);
             var cursors = await inbox.PollCursorsAsync(source.Name, token);
-            var keys = cursors.Select(c => Guid.TryParseExact(c.Connection, "D", out var key) ? key : Guid.Empty).Where(k => k != Guid.Empty).ToHashSet();
+            var keys = cursors.Select(c => Guid.TryParseExact(c.Connection, "D", out var key) ? key : (Guid?)null).OfType<Guid>().ToHashSet();
             var standing = new Dictionary<string, RootGrant?>(StringComparer.Ordinal);
             foreach (var polled in source.Options.Roots)
             {

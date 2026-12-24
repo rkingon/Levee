@@ -533,6 +533,9 @@ internal sealed class InboundSchema : ModuleSchema
                 if not found or r.claimed_until > clock_timestamp() then
                   return null;
                 end if;
+                -- Read again under the cursor's lock: a claimant that read an older consent before another's poll under the newer one
+                -- finds what that poll bound, and forgets none of it.
+                v_bound := {{schema}}.levee_inbound_poll_bound(p_grant);
                 if not {{schema}}.levee_inbound_poll_bound_holds(r.{{InboundCursorBoundColumn}}, v_bound) then
                   update {{schema}}.{{InboundCursorTable}} c set cursor = null, failures = 0, next_at = null, {{InboundCursorBoundColumn}} = v_bound, at = clock_timestamp()
                     where c.source = p_source and c.namespace = p_namespace and c.{{InboundCursorChildColumn}} = p_child returning * into r;
@@ -621,7 +624,9 @@ internal sealed class InboundSchema : ModuleSchema
                 return jsonb_build_object('held', true, 'accepted', v_accepted, 'duplicates', v_duplicates, 'reopened', v_reopened);
               end $$;
             -- A page kept only while the cursor's binding is what its root is bound to now (0.22.0): one read as the consent changed is
-            -- kept nowhere, its claim released, and the next poll reads from nothing under the consent that stands.
+            -- kept nowhere, its claim released, and the next poll reads from nothing under the consent that stands. The check is the
+            -- page's moment: its read was fenced to the claimed consent, so a consent that commits after it finds the cursor bound to
+            -- the one before, which its next claim forgets.
             create or replace function {{schema}}.levee_inbound_poll_accept(p_jobs regclass, p_source text, p_namespace text, p_child text, p_claim uuid, p_from text,
               p_next text, p_wait interval, p_events jsonb, p_connection text, p_subject text, p_scope text, p_parent text, p_partition text, p_queue text,
               p_max_attempts integer, p_holder text, p_grant text)

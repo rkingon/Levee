@@ -292,32 +292,36 @@ public sealed class ProviderPart
 
     internal string MediaType => _mediaType;
 
-    /// <summary>Its headers, each line ended and the blank line after them, and its bytes; null where they'd pass <paramref name="budget"/>.</summary>
+    /// <summary>
+    /// Its headers, each line ended and the blank line after them, and its bytes; null where they'd pass <paramref name="budget"/>,
+    /// its headers counted before its record is read.
+    /// </summary>
     internal (byte[] Head, byte[] Bytes)? Written(JsonSerializerOptions wire, long budget)
     {
-        byte[] bytes;
-        if (_recordType is { } type)
+        var head = Head();
+        budget -= head.LongLength;
+        if (_recordType is not { } type)
         {
-            VendorRecords.Hold(type);
-            using var capped = new CappedStream(budget);
+            return _bytes!.LongLength > budget ? null : (head, _bytes);
+        }
+        VendorRecords.Hold(type);
+        var capped = new CappedWriter(budget);
+        using (var json = new Utf8JsonWriter(capped))
+        {
             try
             {
-                JsonSerializer.Serialize(capped, _record, type, wire);
+                JsonSerializer.Serialize(json, _record, type, wire);
             }
-            catch (CappedStream.Passed)
+            catch (CappedWriter.Passed)
             {
                 return null;
             }
-            bytes = capped.ToArray();
         }
-        else if (_bytes!.LongLength > budget)
-        {
-            return null;
-        }
-        else
-        {
-            bytes = _bytes;
-        }
+        return capped.WrittenCount > budget ? null : (head, capped.WrittenSpan.ToArray());
+    }
+
+    private byte[] Head()
+    {
         var head = new StringBuilder();
         if (Name is { } name)
         {
@@ -329,33 +333,28 @@ public sealed class ProviderPart
             head.Append("\r\n");
         }
         head.Append("Content-Type: ").Append(_mediaType).Append("\r\n\r\n");
-        var written = Encoding.UTF8.GetBytes(head.ToString());
-        return written.LongLength + bytes.LongLength > budget ? null : (written, bytes);
+        return Encoding.UTF8.GetBytes(head.ToString());
     }
 
-    /// <summary>A record's JSON written no further than a budget: past it, the write stops, and nothing more of the record is read.</summary>
-    private sealed class CappedStream(long budget) : MemoryStream
+    /// <summary>
+    /// A record's JSON written no further than a budget, refused as the writer asks for room past it: before the value that
+    /// would pass it is buffered, and before any later member of the record is read.
+    /// </summary>
+    private sealed class CappedWriter(long budget) : System.Buffers.IBufferWriter<byte>
     {
-        // MemoryStream's span and async writes of a derived stream come back through this one.
-        public override void Write(byte[] buffer, int offset, int count)
-        {
-            Hold(count);
-            base.Write(buffer, offset, count);
-        }
+        private readonly System.Buffers.ArrayBufferWriter<byte> _written = new();
 
-        public override void WriteByte(byte value)
-        {
-            Hold(1);
-            base.WriteByte(value);
-        }
+        public int WrittenCount => _written.WrittenCount;
 
-        private void Hold(int count)
-        {
-            if (Length + count > budget)
-            {
-                throw new Passed();
-            }
-        }
+        public ReadOnlySpan<byte> WrittenSpan => _written.WrittenSpan;
+
+        public void Advance(int count) => _written.Advance(count);
+
+        public Memory<byte> GetMemory(int sizeHint = 0) => _written.GetMemory(Room(sizeHint));
+
+        public Span<byte> GetSpan(int sizeHint = 0) => _written.GetSpan(Room(sizeHint));
+
+        private int Room(int sizeHint) => _written.WrittenCount + (long)Math.Max(sizeHint, 1) > budget ? throw new Passed() : sizeHint;
 
         internal sealed class Passed : Exception;
     }
