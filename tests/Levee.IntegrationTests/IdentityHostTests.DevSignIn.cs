@@ -308,6 +308,24 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task An_openid_connect_scheme_is_told_who_the_authorization_hints_as_google_is()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await DevHostAsync(db, services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton<DevSignInCollector>(new ArmedCollector()));
+            services.AddAuthentication().AddOpenIdConnect("acme-sso", "Acme's sign-on", oidc => (oidc.Authority, oidc.CallbackPath) = ("https://sso.acme.test/", "/signin-acme-sso"));
+        });
+        using var http = Client(app);
+        var hinted = "/connect/authorize?client_id=web&response_type=code&login_hint=" + HttpUtility.UrlEncode("rod@d2.test");
+
+        using var challenged = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "acme-sso"), ("ReturnUrl", hinted));
+        var shown = await ShownAsync(http, Picker(challenged));
+
+        Assert.Contains("name=email type=email autocomplete=off value=\"rod@d2.test\"", shown, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_picker_answers_only_its_own_browser_from_its_own_page_once()
     {
         var db = await DatabaseAsync();

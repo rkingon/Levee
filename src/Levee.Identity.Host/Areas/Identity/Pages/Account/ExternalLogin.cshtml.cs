@@ -113,7 +113,7 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
         }
         // No account holds it: where it goes is the person's to say, so nothing is made yet.
         var pending = new PendingLogin(info.LoginProvider, info.ProviderKey, scheme.DisplayName, info.Principal.FindFirstValue(ClaimTypes.Name),
-            Guid.NewGuid(), ReturnUrl, Evidence: evidence, Answer: answers.Answer(info), Authority: authority, Address: address, Vouched: vouched);
+            Guid.NewGuid(), ReturnUrl, Evidence: evidence, Answer: answers.Answer(info), Authority: authority, Address: address);
         var kept = pending.Keep(HttpContext);
         if (!kept && pending.Answer is { Identities: not null } answer)
         {
@@ -185,10 +185,11 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             Error = Withdrawn;
             return Page();
         }
-        // Asked again as it's made: an invitation revoked while the person chose is no invitation.
-        if (!await AdmittedAsync(scheme, pending.Vouched, ct))
+        // Asked again as it's made, of the provider's answer it kept, by the app's trust and the invitations as they are now.
+        var vouched = invited.Holds && pending.Answer?.Identities is { } identities ? invited.Vouched(scheme, LoginAnswer.Principal(identities)) : null;
+        if (!await AdmittedAsync(scheme, vouched, ct))
         {
-            Refused(scheme, pending.Vouched);
+            Refused(scheme, vouched);
             return Page();
         }
         return await NewAsync(scheme, new UserLoginInfo(pending.Provider, pending.Key, pending.Display), pending.Evidence, pending.Address, pending.Answer,

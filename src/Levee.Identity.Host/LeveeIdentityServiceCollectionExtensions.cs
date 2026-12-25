@@ -298,6 +298,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
             o.DefaultSignInScheme = IdentityConstants.ExternalScheme;
         });
         services.AddScoped<ExternalSchemes>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<OpenIdConnectOptions>, AddressRoutes.OpenIdConnectHint>());
         services.AddScoped<AddressRoutes>();
         if (methods.Source is not null)
         {

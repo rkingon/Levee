@@ -7,7 +7,7 @@ namespace Levee.Identity;
 /// an external login's provider vouches for) that a pending invitation names, a partition's or a parent's, read as the system
 /// before anything is made. Undeclared, every account may be.
 /// </summary>
-internal sealed class InviteOnlyAdmission(SignInMethods methods, Dispatcher dispatcher)
+internal sealed class InviteOnlyAdmission(SignInMethods methods, Dispatcher dispatcher, LoginEvidence evidence)
 {
     public bool Holds => methods.InviteOnlyDeclared;
 
@@ -27,11 +27,11 @@ internal sealed class InviteOnlyAdmission(SignInMethods methods, Dispatcher disp
     }
 
     /// <summary>
-    /// The address a new account by <paramref name="scheme"/>'s login would bring: the email its provider vouches for, as the
-    /// app trusts that scheme to (<c>EmailVouchedBy</c>), from its answer now. Null where the scheme vouches for none.
+    /// The address a new account by <paramref name="scheme"/>'s login would bring: the email its provider vouches for in
+    /// <paramref name="answer"/>, by the app's trust as it is now (<c>EmailVouchedBy</c>). Null where the scheme vouches for none.
     /// </summary>
-    public string? Vouched(OfferedScheme scheme, ClaimsPrincipal answer) =>
-        scheme.Supplied is null && methods.Vouches.TryGetValue(scheme.Name, out var vouch) ? vouch(answer) : null;
+    public string? Vouched(OfferedScheme scheme, ClaimsPrincipal? answer) =>
+        scheme.Supplied is null && answer is not null ? evidence.Vouched(scheme.Name, answer) : null;
 
     /// <summary>What a person told no account was made is told: who they proved they are, and where to go.</summary>
     public static string Refusal(string? who) =>

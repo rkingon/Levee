@@ -1,8 +1,12 @@
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using OpenIddict.Abstractions;
 
 namespace Levee.Identity;
@@ -127,6 +131,27 @@ internal sealed partial class AddressRoutes(SignInMethods methods, Dispatcher di
         }
         return QueryHelpers.ParseQuery(returnUrl[query..]).TryGetValue(OpenIddictConstants.Parameters.LoginHint, out var hints) && hints.Count == 1
             ? Addresses.Classify(hints[0]) : null;
+    }
+
+    /// <summary>
+    /// An OpenID Connect handler's authorization request told the challenge's <c>login_hint</c>, which Google's and Microsoft's
+    /// handlers send of themselves and OpenID Connect's doesn't: before the app's own event, so the app may still change it.
+    /// </summary>
+    internal sealed class OpenIdConnectHint : IPostConfigureOptions<OpenIdConnectOptions>
+    {
+        public void PostConfigure(string? name, OpenIdConnectOptions options)
+        {
+            var app = options.Events.OnRedirectToIdentityProvider;
+            options.Events.OnRedirectToIdentityProvider = context =>
+            {
+                if (string.IsNullOrEmpty(context.ProtocolMessage.LoginHint)
+                    && context.Properties.GetParameter<string>(OpenIdConnectParameterNames.LoginHint) is { Length: > 0 } hint)
+                {
+                    context.ProtocolMessage.LoginHint = hint;
+                }
+                return app(context);
+            };
+        }
     }
 
     /// <summary>The external sign-in's own challenge, which its callback signs in for alone.</summary>

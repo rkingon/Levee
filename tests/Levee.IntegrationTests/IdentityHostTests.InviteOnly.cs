@@ -112,6 +112,27 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task Under_invite_only_a_login_whose_providers_trust_is_withdrawn_before_its_new_account_is_made_makes_none()
+    {
+        var db = await DatabaseAsync();
+        var trusted = true;
+        await using var app = await HostAsync(db, m => { Codes(m.ExternalLogins().EmailVouchedBy("Test", login => Volatile.Read(ref trusted) ? Vouched(login) : null)); m.InviteOnly(); },
+            services: TestProviderAdded);
+        var (invited, key) = (Address(), Guid.NewGuid().ToString("N"));
+        await InvitedAsync(app, db, invited);
+
+        using var http = ExternalClient(app, key, $"Ada|{invited}|true");
+        using var asked = await ExternalAsync(http);
+        var offered = await asked.Content.ReadAsStringAsync(Ct);
+        Volatile.Write(ref trusted, false);
+        using var made = await PostAsync(http, "Identity/Account/ExternalLogin", "New", ("Nonce", Nonce(offered)));
+
+        Assert.Contains("I'm new here", offered, StringComparison.Ordinal);
+        Assert.Contains("has no invitation here", await made.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Null(await HolderOfAsync(app, key));
+    }
+
+    [Fact]
     public async Task Under_invite_only_a_first_party_verification_of_an_address_no_invitation_names_makes_no_account_and_says_why()
     {
         var db = await DatabaseAsync();
