@@ -63,6 +63,10 @@ public static partial class IdentityEndpoints
         if (user is null)
         {
             var claimed = await accounts.ClaimAsync(redeemed.Channel, redeemed.Address, registering: null, ct);
+            if (claimed.Outcome == ClaimOutcome.Uninvited)
+            {
+                return Refused(Errors.AccessDenied, "No invitation names this address, so no account was made.", Uninvited.Item);
+            }
             if (claimed is not { Outcome: ClaimOutcome.Made or ClaimOutcome.Held, User: { } made })
             {
                 return Refused(Errors.ServerError, "The account couldn't be made.");
@@ -89,6 +93,32 @@ public static partial class IdentityEndpoints
         }
         return await CallerAsync(users, identity, options, user, decided.Kind!.Value, proof, request.GetScopes(), decided.StaffGrant,
             firstParty: asking.Client);
+    }
+}
+
+/// <summary>
+/// The verification grant's refusal of an address no invitation names, under <c>o.SignIn.InviteOnly()</c>, told the client beside
+/// its <c>access_denied</c> as <c>levee_reason=uninvited</c>, so the web answers <c>sign_in.uninvited</c> rather than a refusal it can't explain.
+/// </summary>
+internal sealed class Uninvited : IOpenIddictServerHandler<OpenIddictServerEvents.ProcessChallengeContext>
+{
+    public const string Item = "levee.uninvited";
+
+    public static OpenIddictServerHandlerDescriptor Descriptor { get; } = OpenIddictServerHandlerDescriptor
+        .CreateBuilder<OpenIddictServerEvents.ProcessChallengeContext>()
+        .UseSingletonHandler<Uninvited>()
+        .SetOrder(OpenIddictServerHandlers.AttachDefaultChallengeError.Descriptor.Order + 600)
+        .SetType(OpenIddictServerHandlerType.Custom)
+        .Build();
+
+    public ValueTask HandleAsync(OpenIddictServerEvents.ProcessChallengeContext context)
+    {
+        if (context.Transaction.GetProperty<Microsoft.AspNetCore.Authentication.AuthenticationProperties>(
+                typeof(Microsoft.AspNetCore.Authentication.AuthenticationProperties).FullName!)?.Items.ContainsKey(Item) == true)
+        {
+            context.Response[RoutedElsewhere.Reason] = "uninvited";
+        }
+        return ValueTask.CompletedTask;
     }
 }
 

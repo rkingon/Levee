@@ -59,7 +59,7 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         switch (channel is { } routed ? await routes.AskAsync(routed, address, ct) : AddressRoute.Open)
         {
             case AddressRoute.To(var scheme):
-                return AddressRoutes.Challenge(signIn, Url, scheme, ReturnUrl);
+                return AddressRoutes.Challenge(signIn, Url, scheme, ReturnUrl, channel == CodeChannel.Email ? address : null);
             case AddressRoute.Unavailable:
                 Error = "Signing up with this address isn't possible just now. Try again in a few minutes.";
                 return Page();

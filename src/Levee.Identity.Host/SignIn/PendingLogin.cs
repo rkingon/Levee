@@ -14,7 +14,9 @@ namespace Levee.Identity;
 /// <see cref="Address"/> the email a supplied scheme's provider said, judged before the login is provisioned.
 /// </summary>
 internal sealed record PendingLogin(string Provider, string Key, string Display, string? Account, Guid Nonce, string ReturnUrl,
-    string? Subject = null, string? SignIn = null, string? Evidence = null, LoginAnswer? Answer = null, string? Authority = null, string? Address = null)
+    string? Subject = null, string? SignIn = null, string? Evidence = null, LoginAnswer? Answer = null, string? Authority = null, string? Address = null,
+    // Left out where it's none, so a login held before invite-only fits the cookie it always fit.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Vouched = null)
 {
     private const string Cookie = ".Levee.Identity.Link";
 

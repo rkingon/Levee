@@ -1571,7 +1571,8 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   and any sent with the same cookie in the thirty seconds after (another tab's at once), is answered before anything of
   the app's runs, the browser sent to sign in again and back to the page it was on, as the page's own request is. A page
   is sent there itself; htmx is answered 401 `unauthenticated` with `HX-Redirect` to the web's sign-in,
-  `/sign-in?returnUrl=<the page>` (`o.Paths.SignIn`, which `MapLeveeSignIn` maps: the provider's sign-in, then back); a
+  `/sign-in?returnUrl=<the page>` (`o.Paths.SignIn`, which `MapLeveeSignIn` maps: the provider's sign-in, then back,
+  `&loginHint=<address>` telling the provider who's expected, as an invitation's link does); a
   live page's stream is answered `levee:sign-in`, and its recheck 401 saying where, on whichever replica it lands;
   anything else is 401. A web that signs people in from its own page names it, and each of those goes there instead
   (the app's own sign-in page, below). A fragment is never sent on to the platform as no one, nor its page reloaded as no one.

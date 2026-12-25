@@ -203,24 +203,11 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
         }
     }
 
-    // The authorization request the person is on their way back to, as the provider's challenge carried it here, and one hint
-    // in it: an address of neither form, a second hint or another return is no hint at all.
-    private (CodeChannel, string)? Hinted(string returnUrl)
-    {
-        var query = returnUrl.IndexOf('?', StringComparison.Ordinal);
-        if (query < 0 || !SignInPages.Is(returnUrl[..query], Request.PathBase.Add(IdentityEndpoints.Paths(HttpContext).Authorize)))
-        {
-            return null;
-        }
-        return QueryHelpers.ParseQuery(returnUrl[query..]).TryGetValue(OpenIddict.Abstractions.OpenIddictConstants.Parameters.LoginHint, out var hints)
-            && hints.Count == 1 ? Addresses.Classify(hints[0]) : null;
-    }
-
     private async Task ShowAsync(string? error)
     {
         Error = error;
         ReturnUrl = Addresses.Local(HttpContext, ReturnUrl);
-        (EmailHint, PhoneHint) = Hinted(ReturnUrl) switch
+        (EmailHint, PhoneHint) = AddressRoutes.Hinted(HttpContext, ReturnUrl) switch
         {
             (CodeChannel.Email, var email) when methods.Email is not null => (email, null),
             (CodeChannel.Sms, var phone) when methods.Sms is not null => ((string?)null, phone),

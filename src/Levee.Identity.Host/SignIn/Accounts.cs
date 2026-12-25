@@ -20,6 +20,9 @@ internal enum ClaimOutcome
 
     /// <summary>Identity refused the account.</summary>
     Refused,
+
+    /// <summary>Sign-in is invite-only and no pending invitation names the address: nothing was made, and a registration is left to its sweep.</summary>
+    Uninvited,
 }
 
 /// <summary>What claiming an address came to, and the account it names (<see cref="ClaimOutcome.Made"/>, <see cref="ClaimOutcome.Held"/>).</summary>
@@ -81,7 +84,7 @@ internal enum SignedIn
 /// </summary>
 internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, GuestStore guests, TimeProvider time,
     SignInMethods methods, Registrations registrations, LeveeUsersDb db, ExternalSchemes schemes, LoginEvidence evidence, AddressRoutes routes,
-    Provisionings provisionings, HeldConnections held, SessionEnds ends, IUserConfirmation<IdentityUser> confirmation)
+    Provisionings provisionings, HeldConnections held, SessionEnds ends, IUserConfirmation<IdentityUser> confirmation, InviteOnlyAdmission invited)
 {
     /// <summary>When the cookie's sign-in was proved, kept in its ticket, so a renewed ticket keeps it.</summary>
     public const string AuthTime = "levee.auth_time";
@@ -336,6 +339,11 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         if (await claim.HolderAsync(registering?.Id, ct) is { } holder)
         {
             return await users.FindByIdAsync(holder) is { } held ? new(ClaimOutcome.Held, held) : new(ClaimOutcome.Refused);
+        }
+        // Read under the address's claim, so the account it would make and the invitation it's made for are judged together.
+        if (!await invited.AdmitsAsync(address, ct))
+        {
+            return new(ClaimOutcome.Uninvited);
         }
         var user = registering;
         if (user is null)

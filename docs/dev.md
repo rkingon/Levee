@@ -300,7 +300,10 @@ Each is an email or a subject at least (the subject the email lower-cased unless
 claims the provider doesn't say itself (an array is a claim of several values); a subject declared twice, or a person the
 page couldn't take as typed, refuses the start. They're read as the page is shown, so one added while dev runs is offered
 at the next sign-in; one that's unfit then is listed beneath, not offered. A declared person's account is one the app means
-to exist: their first sign-in makes it, never asking "new here, or add to an account?", and every one after signs into it.
+to exist: their first sign-in makes it, never asking "new here, or add to an account?", under `InviteOnly()` with no
+invitation too, and every one after signs into it.
+
+A sign-in hinted who's expected (`login_hint`, an invitation's link) fills the page's email with it.
 
 `dotnet levee dev signin` arms the collector with who the next sign-in is, then opens the web's sign-in: choose the
 scheme there and you're signed in as that identity without the dev page. An email signs in with the email lower-cased as

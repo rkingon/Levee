@@ -244,6 +244,10 @@ public static partial class LeveeSignIn
         {
             return Error.Forbidden(LeveeErrors.SignInElsewhere, "This address signs in at its own provider.");
         }
+        if (asked is { Error: "access_denied" } && asked.Body is { } uninvited && Text(uninvited, "levee_reason") == "uninvited")
+        {
+            return Error.Forbidden(LeveeErrors.SignInUninvited, "No invitation names this address, so no account was made: sign in with the address the invitation was sent to.");
+        }
         switch (asked)
         {
             case { Status: StatusCodes.Status400BadRequest, Error: "invalid_grant" }:

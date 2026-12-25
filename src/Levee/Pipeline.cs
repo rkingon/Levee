@@ -542,9 +542,10 @@ public enum ScopeLevel
 
 /// <summary>
 /// What a person's joining write joins as: <paramref name="Roles"/> every declared role from the top down, and for an invitation
-/// the canonical forms of the person's verified <paramref name="Addresses"/>.
+/// the canonical forms of the person's verified <paramref name="Addresses"/>, and the <paramref name="Invitation"/> it names, if any
+/// (<see cref="IAcceptsInvitation"/>).
 /// </summary>
-internal sealed record JoinRequest(Join Kind, string[] Roles, string[] Addresses)
+internal sealed record JoinRequest(Join Kind, string[] Roles, string[] Addresses, Guid? Invitation = null)
 {
     public string Top => Roles[0];
 }

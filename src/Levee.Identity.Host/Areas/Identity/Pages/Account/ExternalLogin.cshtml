@@ -23,13 +23,25 @@
 else if (Model.Pending is { } unknown)
 {
     <p>No account here uses this @unknown.Display login yet.</p>
-    <form method="post" asp-page-handler="New">
-        <input type="hidden" name="Nonce" value="@unknown.Nonce" />
-        <button type="submit">I'm new here</button>
-    </form>
+    @if (Model.Uninvited is null)
+    {
+        <form method="post" asp-page-handler="New">
+            <input type="hidden" name="Nonce" value="@unknown.Nonce" />
+            <button type="submit">I'm new here</button>
+        </form>
+    }
     <form method="post" asp-page-handler="Link">
         <input type="hidden" name="Nonce" value="@unknown.Nonce" />
         <button type="submit">I have an account: sign in to add @unknown.Display to it</button>
+    </form>
+}
+@if (Model.Uninvited is { } again)
+{
+    <form method="post" asp-page="ExternalLogin">
+        <input type="hidden" name="Provider" value="@again" />
+        <input type="hidden" name="Another" value="true" />
+        <input type="hidden" name="ReturnUrl" value="@Model.ReturnUrl" />
+        <button type="submit">Use another account</button>
     </form>
 }
 @if (Model.Continue is { } next)

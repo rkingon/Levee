@@ -73,7 +73,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         switch (await routes.AskAsync(via, address, ct))
         {
             case AddressRoute.To(var scheme):
-                return AddressRoutes.Challenge(signIn, Url, scheme, ReturnUrl);
+                return AddressRoutes.Challenge(signIn, Url, scheme, ReturnUrl, via == CodeChannel.Email ? address : null);
             case AddressRoute.Unavailable:
                 (Error, Refused, Back) = (Unrouted, true, Addresses.Local(HttpContext, ReturnUrl));
                 return Page();
@@ -233,6 +233,9 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                     await registrations.EndAsync(made.Id, ct);
                 }
                 return Done(await accounts.SignInAsync(HttpContext, made, "otp", ct, spentAt: flow.Channel), flow);
+            case { Outcome: ClaimOutcome.Uninvited }:
+                Error = InviteOnlyAdmission.Refusal(flow.Address);
+                return Page();
             case { Outcome: ClaimOutcome.Held, User: { } held } when !Accounts.HeldAs(held, flow.Channel, flow.Address):
                 return await NotHereAsync(registering, ct);
             case { Outcome: ClaimOutcome.Held, User: { } held }:

@@ -315,13 +315,14 @@ public sealed record InviteMember(string Tenant, [property: Personal] string Add
 }
 
 // The invitee's side, before they're in the tenant: theirs to list and decline in no one's scope, and to accept in the tenant's,
-// as the write that makes them a member (scope.uninvited when no invitation to one of their verified addresses is pending).
+// as the write that makes them a member (scope.uninvited when no invitation to one of their verified addresses is pending;
+// invitation.another_address when the one its link named is pending to an address this account doesn't hold).
 [Operation("invitations.mine", "person", Summary = "The invitations pending for the caller's verified addresses.", Unscoped = true)]
 public sealed record MyInvitations : IOperation<IReadOnlyList<MyInvitation>>;
 
 [Operation("invitations.accept", "person", Summary = "Accepts the invitation to a tenant, joining it with its role.", Effects = Effects.Write,
     Idempotency = Idempotency.Idempotent, Joins = Join.Invited)]
-public sealed record AcceptInvitation(string Tenant) : IOperation<MyTenant>, IScopedOperation
+public sealed record AcceptInvitation(string Tenant, Guid? Invitation = null) : IOperation<MyTenant>, IScopedOperation, IAcceptsInvitation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }

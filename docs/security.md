@@ -1025,13 +1025,14 @@ public sealed record InviteMember(string Tenant, [property: Personal] string Add
 }
 
 // The invitee's side, before they're in the tenant: theirs to list and decline in no one's scope, and to accept in the tenant's,
-// as the write that makes them a member (scope.uninvited when no invitation to one of their verified addresses is pending).
+// as the write that makes them a member (scope.uninvited when no invitation to one of their verified addresses is pending;
+// invitation.another_address when the one its link named is pending to an address this account doesn't hold).
 [Operation("invitations.mine", "person", Summary = "The invitations pending for the caller's verified addresses.", Unscoped = true)]
 public sealed record MyInvitations : IOperation<IReadOnlyList<MyInvitation>>;
 
 [Operation("invitations.accept", "person", Summary = "Accepts the invitation to a tenant, joining it with its role.", Effects = Effects.Write,
     Idempotency = Idempotency.Idempotent, Joins = Join.Invited)]
-public sealed record AcceptInvitation(string Tenant) : IOperation<MyTenant>, IScopedOperation
+public sealed record AcceptInvitation(string Tenant, Guid? Invitation = null) : IOperation<MyTenant>, IScopedOperation, IAcceptsInvitation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
@@ -1081,7 +1082,10 @@ internal sealed class AcceptInvitationHandler : IOperationHandler<AcceptInvitati
   Levee.Identity's confirmed email and phone, and an email a provider the app trusts vouches for, never one given and not
   proved) becomes their membership, the highest role
   first. None pending (never sent, expired, revoked, declined) is `scope.uninvited`; a member already keeps their role, the
-  invitation accepted. A forwarded email lets no one else in: the address is what's proved.
+  invitation accepted. A forwarded email lets no one else in: the address is what's proved. An accepting write that names
+  the invitation its link carried (`IAcceptsInvitation`) and finds it pending to an address the caller doesn't hold is
+  `invitation.another_address`, the address masked in its message, so the page can say they're signed in as another
+  account; only who holds the id learns it ([Invite-only](sign-in.md#invite-only)).
 - **The invitee's own.** Before they're in the tenant, a person lists the invitations to their verified addresses
   (`MineAsync`, from an unscoped read) and declines one (`DeclineAsync`, an unscoped write). The tenant lists its own
   (`ListAsync`), each pending, accepted, declined, revoked or expired, and revokes one (`RevokeAsync`).
@@ -1118,8 +1122,12 @@ internal sealed class SendInvitationEmailHandler(IMailer mailer) : IOperationHan
 {
     public Task<Result<Unit>> HandleAsync(SendInvitationEmail operation, OperationContext context, CancellationToken ct) =>
         mailer.SendAsync(new Mail(operation.Tenant, $"You're invited to {operation.Tenant}",
-                $"Sign in with this address at https://app.example/invitations to join as {operation.Role}, before {operation.Expires:d}.", operation.To),
+                $"Join as {operation.Role} before {operation.Expires:d}: {Link(operation.Invitation, operation.To)}", operation.To),
             operation.SendId, ct);
+
+    // Who it's for, as the provider's hint, and the invitation, which the page's accept names: signed in as another account, it says so.
+    private static string Link(Guid invitation, string to) =>
+        $"https://app.example/sign-in?returnUrl={Uri.EscapeDataString($"/invitations/{invitation}")}&loginHint={Uri.EscapeDataString(to)}";
 }
 ```
 <!-- end-snippet -->

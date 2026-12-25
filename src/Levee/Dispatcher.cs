@@ -912,7 +912,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         var factory = services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
         try
         {
-            await using var unit = await factory.BeginAsync(scope, principal, observed, ct, await JoinOfAsync(descriptor, principal, services.ServiceProvider, ct));
+            await using var unit = await factory.BeginAsync(scope, principal, observed, ct, await JoinOfAsync(descriptor, operation, principal, services.ServiceProvider, ct));
             if (RoleRefuses(descriptor, principal, scope, unit) is { } unentitled)
             {
                 return unentitled;

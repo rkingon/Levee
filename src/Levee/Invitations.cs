@@ -71,6 +71,23 @@ public interface IInvitations
     Task<IReadOnlyList<Invitation>> ListAsync(string parent, CancellationToken ct);
 }
 
+/// <summary>
+/// An accepting write (<c>Joins = Join.Invited</c>) that names the invitation it accepts, the id its email linked to: where that
+/// invitation is pending in the partition to an address the person doesn't hold, it's refused
+/// <see cref="LeveeErrors.InvitationAnotherAddress"/>, its message naming the address masked, so the app can say they're signed
+/// in as another account; anything else is accepted, or refused <see cref="LeveeErrors.Uninvited"/>, as an accept that names
+/// none is. Only who holds the id learns anything of it. A parent's invitation is accepted as one that names none.
+/// </summary>
+[Brief("Who may do what",
+    Shape = "The invitee's accepting write names the invitation its email's link carried: record AcceptInvitation(string Tenant, Guid? Invitation) : IOperation<YourTenant>, IScopedOperation, IAcceptsInvitation, with Joins = Join.Invited; signed in as another account, it's refused invitation.another_address, the invited address masked in its message.",
+    Index = "`IAcceptsInvitation` on an invitation's accept, which tells the wrong account so",
+    Doc = "docs/sign-in.md#Invite-only")]
+public interface IAcceptsInvitation
+{
+    /// <summary>The invitation's id, as its delivery carried it (<see cref="InvitationDelivery.Id"/>); null names none.</summary>
+    Guid? Invitation { get; }
+}
+
 /// <summary>An invitation of the partition, as its members see it.</summary>
 public sealed record Invitation(Guid Id, [property: Personal] string Address, string Role, string InvitedBy, DateTimeOffset InvitedAt, DateTimeOffset ExpiresAt,
     InvitationState State, DateTimeOffset? EndedAt);

@@ -4,6 +4,7 @@
 [Levee]
 Levee.Addresses
 Levee.Addresses.Canonical(string)
+Levee.Addresses.Masked(string)
 Levee.AmbientOperation
 Levee.AmbientOperation.Current
 Levee.CodeBearingOperation
@@ -18,6 +19,7 @@ Levee.IPlatformJobs.EnqueueAsAsync(Levee.SystemPrincipal, Levee.IOperation, Leve
 Levee.InvitationSender.Principal
 Levee.JoinRequest
 Levee.JoinRequest.Addresses
+Levee.JoinRequest.Invitation
 Levee.JoinRequest.Roles
 Levee.JoinRequest.Top
 Levee.LeveeJson.Redact(object, System.Type, System.Text.Json.JsonSerializerOptions)
@@ -75,6 +77,8 @@ Levee.EntityFrameworkCore.ModuleSchema.Functions(string)
 Levee.EntityFrameworkCore.ModuleSchema.Install(string)
 Levee.EntityFrameworkCore.ModuleSchema.ModuleSchema()
 Levee.EntityFrameworkCore.ModuleSchema.States
+Levee.EntityFrameworkCore.OperationRefusedException
+Levee.EntityFrameworkCore.OperationRefusedException.OperationRefusedException(Levee.Error)
 Levee.EntityFrameworkCore.ParentAdministration
 Levee.EntityFrameworkCore.ParentAdministration.OpenAsync(Microsoft.EntityFrameworkCore.DbContext, Levee.OperationContext, string, string, string, bool, System.Threading.CancellationToken, (System.Collections.Generic.IReadOnlyList<string> Functions, System.Func<string, string> Refused)?)
 Levee.EntityFrameworkCore.ParentMembership

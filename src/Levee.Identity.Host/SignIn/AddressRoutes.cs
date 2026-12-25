@@ -1,6 +1,9 @@
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Logging;
+using OpenIddict.Abstractions;
 
 namespace Levee.Identity;
 
@@ -81,10 +84,18 @@ internal sealed partial class AddressRoutes(SignInMethods methods, Dispatcher di
     /// named in both its properties and its way back: the browser's one external cookie may hold another tab's answer by then,
     /// for the same return or another.
     /// </summary>
-    public static ChallengeResult Challenge(SignInManager<IdentityUser> signIn, IUrlHelper url, OfferedScheme scheme, string? returnUrl)
+    /// <remarks>
+    /// The provider is told who's expected (<c>login_hint</c>, which Google's, Microsoft's and OpenID Connect's handlers send):
+    /// <paramref name="hint"/>, an email the person typed, or else the one the authorization request it returns to hints.
+    /// It only preselects an account at the provider; whoever signs in there is who comes back. <paramref name="another"/>
+    /// asks the provider to offer every account it holds (<c>prompt=select_account</c>), for a person who came back as the wrong one.
+    /// </remarks>
+    public static ChallengeResult Challenge(SignInManager<IdentityUser> signIn, IUrlHelper url, OfferedScheme scheme, string? returnUrl, string? hint = null,
+        bool another = false)
     {
+        var http = url.ActionContext.HttpContext;
         var challenge = Guid.NewGuid().ToString("N");
-        var back = Addresses.Local(url.ActionContext.HttpContext, returnUrl);
+        var back = Addresses.Local(http, returnUrl);
         var properties = signIn.ConfigureExternalAuthenticationProperties(scheme.Name,
             url.Page("/Account/ExternalLogin", "Callback", new { area = "Identity", returnUrl = back, challenge }));
         properties.Items[ChallengeItem] = challenge;
@@ -92,7 +103,30 @@ internal sealed partial class AddressRoutes(SignInMethods methods, Dispatcher di
         {
             properties.Items[ReturnItem] = back;
         }
+        if ((hint ?? (Hinted(http, back) is (CodeChannel.Email, var hinted) ? hinted : null)) is { } email)
+        {
+            properties.Parameters[OpenIddictConstants.Parameters.LoginHint] = email;
+        }
+        if (another)
+        {
+            properties.Parameters[OpenIddictConstants.Parameters.Prompt] = "select_account";
+        }
         return new ChallengeResult(scheme.Name, properties);
+    }
+
+    /// <summary>
+    /// The one address the authorization request <paramref name="returnUrl"/> leads back to hints (<c>login_hint</c>): null for
+    /// another return, a second hint, or one of neither form.
+    /// </summary>
+    public static (CodeChannel Channel, string Address)? Hinted(HttpContext http, string? returnUrl)
+    {
+        var query = returnUrl?.IndexOf('?', StringComparison.Ordinal) ?? -1;
+        if (query < 0 || !SignInPages.Is(returnUrl![..query], http.Request.PathBase.Add(IdentityEndpoints.Paths(http).Authorize)))
+        {
+            return null;
+        }
+        return QueryHelpers.ParseQuery(returnUrl[query..]).TryGetValue(OpenIddictConstants.Parameters.LoginHint, out var hints) && hints.Count == 1
+            ? Addresses.Classify(hints[0]) : null;
     }
 
     /// <summary>The external sign-in's own challenge, which its callback signs in for alone.</summary>

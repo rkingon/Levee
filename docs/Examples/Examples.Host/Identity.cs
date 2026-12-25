@@ -5,6 +5,7 @@ using Examples.Contracts;
 using Levee;
 using Levee.Identity;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Google;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
@@ -103,6 +104,21 @@ internal static class Identity
                     user => user.TryGetProperty("email_verified", out var verified) && verified.ValueKind == JsonValueKind.True ? "true" : null);
                 google.ClaimActions.MapJsonKey("hd", "hd");
             })));
+        // end-snippet
+    }
+
+    // A B2B app whose people arrive by invitation alone.
+    public static void AddInviteOnly(this WebApplicationBuilder builder)
+    {
+        // begin-snippet: invite-only
+        // No account but for an invitation: a code's address, or the email Google vouches for, is one a pending invitation names.
+        builder.AddLeveeHost(host => host.Identity(o => o.SignIn
+                .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
+                .ExternalLogins()
+                .EmailVouchedBy(GoogleDefaults.AuthenticationScheme, google => google.FindFirstValue("email_verified") == "true" ? google.FindFirstValue(ClaimTypes.Email) : null)
+                .NewWithoutAsking(GoogleDefaults.AuthenticationScheme)
+                .InviteOnly(),
+            auth => auth.AddGoogle()));
         // end-snippet
     }
 

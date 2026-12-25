@@ -14,7 +14,7 @@ namespace Levee.Identity.Pages.Account;
 /// provider does. An address the provider names is never matched to an account: only a code confirms one.
 /// </summary>
 internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Accounts accounts, SignInDecisions decisions,
-    LoginEvidence answers, ExternalSchemes schemes, Provisionings provisionings, SignInMethods methods, ILogger<ExternalLoginModel> log, DevSignIn? dev = null) : PageModel, IStatedPage
+    LoginEvidence answers, ExternalSchemes schemes, Provisionings provisionings, SignInMethods methods, InviteOnlyAdmission invited, ILogger<ExternalLoginModel> log, DevSignIn? dev = null) : PageModel, IStatedPage
 {
     public string? Error { get; private set; }
 
@@ -35,6 +35,13 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
     [BindProperty]
     public Guid Nonce { get; set; }
 
+    /// <summary>Asks the provider to offer every account it holds, for a person who came back as the wrong one.</summary>
+    [BindProperty]
+    public bool Another { get; set; }
+
+    /// <summary>The scheme a sign-in no invitation admitted was made with, which <see cref="ExternalLoginState.Another"/> asks again.</summary>
+    public string? Uninvited { get; private set; }
+
     public IActionResult OnGet() => RedirectToPage("Login", new { returnUrl = Addresses.Local(HttpContext, ReturnUrl) });
 
     public async Task<IActionResult> OnPostAsync()
@@ -44,7 +51,7 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
         {
             return RedirectToPage("Login", new { returnUrl = ReturnUrl });
         }
-        return AddressRoutes.Challenge(signIn, Url, scheme, ReturnUrl);
+        return AddressRoutes.Challenge(signIn, Url, scheme, ReturnUrl, another: Another);
     }
 
     private const string Withdrawn = "That provider isn't offered here now, so you weren't signed in with it. Try another way in.";
@@ -93,15 +100,20 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
         {
             return await HeldAsync(holder, scheme, login, evidence, address, ct, info);
         }
-        if (scheme.Supplied is { NewWithoutAsking: true } && provisionings.Provisioned(scheme)
+        var declared = dev?.Declares(scheme.Name, info.ProviderKey) == true;
+        var vouched = invited.Holds ? invited.Vouched(scheme, info.Principal) : null;
+        // Asked before the person is: under invite-only, no choice of theirs makes an account no invitation names, though one
+        // with an account may still add the login to it.
+        var admitted = declared || await AdmittedAsync(scheme, vouched, ct);
+        if (admitted && (scheme.Supplied is { NewWithoutAsking: true } && provisionings.Provisioned(scheme)
             || scheme.Supplied is null && methods.NewWithoutAskingSchemes.Contains(scheme.Name)
-            || dev?.Declares(scheme.Name, info.ProviderKey) == true)
+            || declared))
         {
             return await NewAsync(scheme, login, evidence, address, answers.Answer(info), direct: true, ct);
         }
         // No account holds it: where it goes is the person's to say, so nothing is made yet.
         var pending = new PendingLogin(info.LoginProvider, info.ProviderKey, scheme.DisplayName, info.Principal.FindFirstValue(ClaimTypes.Name),
-            Guid.NewGuid(), ReturnUrl, Evidence: evidence, Answer: answers.Answer(info), Authority: authority, Address: address);
+            Guid.NewGuid(), ReturnUrl, Evidence: evidence, Answer: answers.Answer(info), Authority: authority, Address: address, Vouched: vouched);
         var kept = pending.Keep(HttpContext);
         if (!kept && pending.Answer is { Identities: not null } answer)
         {
@@ -114,6 +126,10 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             LogUnheld(log, info.LoginProvider);
             Error = "That sign-in couldn't be held here. Start again from the app.";
             return Page();
+        }
+        if (!admitted)
+        {
+            Refused(scheme, vouched ?? info.Principal.FindFirstValue(ClaimTypes.Email));
         }
         Pending = pending;
         return Page();
@@ -169,9 +185,26 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             Error = Withdrawn;
             return Page();
         }
+        // Asked again as it's made: an invitation revoked while the person chose is no invitation.
+        if (!await AdmittedAsync(scheme, pending.Vouched, ct))
+        {
+            Refused(scheme, pending.Vouched);
+            return Page();
+        }
         return await NewAsync(scheme, new UserLoginInfo(pending.Provider, pending.Key, pending.Display), pending.Evidence, pending.Address, pending.Answer,
             direct: false, ct);
     }
+
+    /// <summary>
+    /// Whether a new account may be made with <paramref name="scheme"/>'s login: always, but under invite-only, where only the
+    /// address its provider vouches for, a pending invitation naming it, admits one; or, for a scheme the app supplies, its
+    /// provisioning in its tenant's partition, which is that tenant's admission.
+    /// </summary>
+    private async Task<bool> AdmittedAsync(OfferedScheme scheme, string? vouched, CancellationToken ct) =>
+        !invited.Holds || (scheme.Supplied is not null ? provisionings.Provisioned(scheme) : await invited.AdmitsAsync(vouched, ct));
+
+    private void Refused(OfferedScheme scheme, string? who) =>
+        (Error, Uninvited) = (InviteOnlyAdmission.Refusal(who) + " With an account here, sign in to it to add this login.", scheme.Name);
 
     /// <summary>
     /// The login's own new account: what "new here" does, and a provisioned scheme that doesn't ask does straight from its
@@ -310,7 +343,8 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
     public object State() => new ExternalLoginState(Error, Pending?.Display, Pending?.Account,
         Pending is { } adding && Confirming ? AppPages.Form(HttpContext, Url.Page("ExternalLogin", "Confirm"), ("Nonce", adding.Nonce.ToString()), ("ReturnUrl", ReturnUrl)) : null,
         Pending is not null && Confirming ? AppPages.Form(HttpContext, Url.Page("ExternalLogin", "Decline"), ("ReturnUrl", ReturnUrl)) : null,
-        Pending is { } placing && !Confirming ? AppPages.Form(HttpContext, Url.Page("ExternalLogin", "New"), ("Nonce", placing.Nonce.ToString())) : null,
+        Pending is { } placing && !Confirming && Uninvited is null ? AppPages.Form(HttpContext, Url.Page("ExternalLogin", "New"), ("Nonce", placing.Nonce.ToString())) : null,
         Pending is { } linking && !Confirming ? AppPages.Form(HttpContext, Url.Page("ExternalLogin", "Link"), ("Nonce", linking.Nonce.ToString())) : null,
-        Continue, Url.Page("Login", new { returnUrl = ReturnUrl })!);
+        Continue, Url.Page("Login", new { returnUrl = ReturnUrl })!,
+        Uninvited is { } again ? AppPages.Form(HttpContext, Url.Page("ExternalLogin")!, ("Provider", again), ("Another", "true"), ("ReturnUrl", ReturnUrl ?? "")) : null);
 }

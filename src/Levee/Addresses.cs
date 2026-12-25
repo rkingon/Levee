@@ -156,6 +156,13 @@ internal static class Addresses
         return phone is ['+', .. var digits] && digits.Length is >= 8 and <= 15 && digits.All(char.IsAsciiDigit) ? phone : null;
     }
 
+    /// <summary>An address shown to someone who may not hold it: an email's first character and its domain, a phone number's last two digits.</summary>
+    public static string Masked(string address)
+    {
+        var at = address.LastIndexOf('@');
+        return at > 0 ? address[0] + "***" + address[at..] : address.Length > 4 ? address[..2] + new string('*', address.Length - 4) + address[^2..] : "***";
+    }
+
     /// <summary>The address in sign-in's form, an <c>@</c> making it an email; null when it's neither.</summary>
     public static (AddressKind Kind, string Address)? SignIn(string? typed)
     {

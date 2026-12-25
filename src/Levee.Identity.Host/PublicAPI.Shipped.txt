@@ -520,3 +520,5 @@ static Levee.Identity.LeveeIdentitySetup.WebClientAsync(Npgsql.NpgsqlDataSource!
 Levee.Identity.CodeState.Authenticator.get -> bool
 Levee.Identity.LeveeThirdPartyClients.Subscopes(params string![]! names) -> Levee.Identity.LeveeThirdPartyClients!
 Levee.Identity.SignInMethods.SecondFactorBy(string! tokenProvider) -> Levee.Identity.SignInMethods!
+Levee.Identity.SignInMethods.InviteOnly() -> Levee.Identity.SignInMethods!
+Levee.Identity.ExternalLoginState.Another.get -> Levee.Web.PostTarget?

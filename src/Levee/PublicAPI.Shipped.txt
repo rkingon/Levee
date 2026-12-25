@@ -2239,3 +2239,7 @@ Levee.UsageTotal.Deconstruct(out string? Scope, out string? Holder, out string! 
 Levee.UsageTotal.Holder.get -> string?
 Levee.UsageTotal.Holder.init -> void
 Levee.UsageTotal.UsageTotal(string? Scope, string? Holder, string! Meter, string! Unit, decimal Quantity, long Records) -> void
+Levee.IAcceptsInvitation
+Levee.IAcceptsInvitation.Invitation.get -> System.Guid?
+const Levee.LeveeErrors.InvitationAnotherAddress = "invitation.another_address" -> string!
+const Levee.LeveeErrors.SignInUninvited = "sign_in.uninvited" -> string!

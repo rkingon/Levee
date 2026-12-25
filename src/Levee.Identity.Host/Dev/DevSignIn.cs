@@ -108,6 +108,9 @@ internal sealed record DevPending(string Scheme, string Client, string RedirectU
 
     /// <summary>The people the app declares, as the page offered them: a choice names one by its place here.</summary>
     public IReadOnlyList<DevIdentity> People { get; init; } = [];
+
+    /// <summary>Who the challenge said is expected (<c>login_hint</c>), the page's email filled with it: only ever a prefill.</summary>
+    public string? Hint { get; init; }
 }
 
 internal sealed record DevCode(string Scheme, string Client, string RedirectUri, string? Challenge, string? Method, string? Nonce, DevIdentity Identity,
@@ -414,7 +417,10 @@ internal sealed partial class DevSignIn : IDisposable
         var now = _time.GetUtcNow();
         var handle = Random();
         var pending = new DevPending(mark.Scheme, query["client_id"]!, query["redirect_uri"]!, One(query, "state"), One(query, "nonce"),
-            One(query, "code_challenge"), One(query, "code_challenge_method"), Random(), mark.Link, mark.WebClient, mark.WebOrigin, now + PendingLifetime);
+            One(query, "code_challenge"), One(query, "code_challenge_method"), Random(), mark.Link, mark.WebClient, mark.WebOrigin, now + PendingLifetime)
+        {
+            Hint = One(query, "login_hint") is { Length: > 0 and <= Longest } hint ? hint : null,
+        };
         Keep(_pending, handle, pending, p => p.Expires, now);
         response.Cookies.Append(BindingCookie(handle), pending.Binding, new CookieOptions
         {

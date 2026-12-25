@@ -129,12 +129,15 @@ public sealed class MembersTests(PipelineFixture pipeline)
         var invited = await InvitedAsync(tenant, email, MemberRole.Member, ada);
         var mine = await Dispatcher.SendAsync(new MyInvitations(), bo, Ct);
         var byClaimant = await Dispatcher.SendAsync(new AcceptInvitation(tenant), claimant, Ct);
-        var accepted = await Dispatcher.SendAsync(new AcceptInvitation(tenant), bo, Ct);
+        // Following the email's link while signed in as another account: told so, rather than that there's no invitation.
+        var byLink = await Dispatcher.SendAsync(new AcceptInvitation(tenant, invited.Value.Id), claimant, Ct);
+        var accepted = await Dispatcher.SendAsync(new AcceptInvitation(tenant, invited.Value.Id), bo, Ct);
         var listed = await Dispatcher.SendAsync(new ListInvitations(tenant), ada, Ct);
 
         Assert.Equal(InvitationStatus.Pending, invited.Value.Status);
         Assert.Equal([new MyInvitation(invited.Value.Id, tenant, "member", invited.Value.ExpiresAt)], mine.Value);
         Outcomes.Failed(byClaimant, ErrorKind.Forbidden, LeveeErrors.Uninvited);
+        Outcomes.Failed(byLink, ErrorKind.Forbidden, LeveeErrors.InvitationAnotherAddress);
         Assert.Equal(new MyTenant(tenant, "member"), accepted.Value);
         Assert.Equal([InvitationStatus.Accepted], listed.Value.Select(i => i.Status));
     }

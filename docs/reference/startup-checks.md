@@ -1313,6 +1313,24 @@ The access word '…' is answered by … and by …, and an operation's word is 
 The Host's sign-in declares guests and no way for one to verify who it is, so none could become a member. Fix: declare passkeys or a code alongside them, o.SignIn.Passkeys().Guests(promotion => new <YourKeepGuestWork>(promotion.Partition, promotion.Member)).
 ```
 
+### Invite only guests
+
+```text wrap
+Sign-in is invite-only (o.SignIn.InviteOnly()) and starts guests (o.SignIn.Guests(...)), and a guest is an account made for no one's invitation. Fix: take Guests(...) out where the Host composes sign-in, or InviteOnly() out.
+```
+
+### Invite only uninvitable
+
+```text wrap
+Sign-in is invite-only (o.SignIn.InviteOnly()) and the app doesn't compose Levee's invitations, so no invitation could ever admit anyone. Fix: reference the Levee.Invitations package from the project that declares the app's context, <PackageReference Include="Levee.Invitations" />, and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants; or take InviteOnly() out.
+```
+
+### Invite only unproved
+
+```text wrap
+Sign-in is invite-only (o.SignIn.InviteOnly()) and o.SignIn.… registers an account by a name no code proves, so no invitation could ever be matched to it. Fix: declare a code to prove the address with where the Host composes sign-in, o.SignIn.EmailCodes(code => new <YourSendCode>(code.Address, code.Code)); or take InviteOnly() out.
+```
+
 ### Issuer unset
 
 ```text wrap

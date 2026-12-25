@@ -168,6 +168,19 @@ internal sealed class AcceptInvitationHandler(IMembershipNotes notes) : IOperati
         new MemberSeen(await notes.CountAsync(ct), context.Role);
 }
 
+/// <summary>Accepting the invitation an email's link named: one to an address the caller doesn't hold says so.</summary>
+[Operation("joining.accept_named", "member.join", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Joins = Join.Invited)]
+public sealed record AcceptNamedInvitation(string Workspace, Guid? Invitation) : IOperation<MemberSeen>, IScopedOperation, IAcceptsInvitation
+{
+    string IScopedOperation.ScopeKey => Workspace;
+}
+
+internal sealed class AcceptNamedInvitationHandler(IMembershipNotes notes) : IOperationHandler<AcceptNamedInvitation, MemberSeen>
+{
+    public async Task<Result<MemberSeen>> HandleAsync(AcceptNamedInvitation operation, OperationContext context, CancellationToken ct) =>
+        new MemberSeen(await notes.CountAsync(ct), context.Role);
+}
+
 /// <summary>An invitation's email, the app's own: what the vendor was handed, kept here.</summary>
 [Operation("joining.send_invitation", "member.deliver", Internal = true, Unscoped = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
 public sealed record SendInvitation(Guid Invitation, [property: Personal] string To, string Workspace, string Role, string InvitedBy) : IOperation<Unit>;

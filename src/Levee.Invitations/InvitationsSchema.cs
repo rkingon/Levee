@@ -12,9 +12,10 @@ internal sealed class InvitationsSchema : ModuleSchema
 {
     /// <summary>
     /// The schema's version: 2 reads what's pending to a person through one function of a fixed shape; 3 lists the parents with a
-    /// pending invitation to the platform's directory; 4 ends a parent's pending invitations as it's ended.
+    /// pending invitation to the platform's directory; 4 ends a parent's pending invitations as it's ended; 5 tells an accepting
+    /// write that names its invitation the address it's for, where that's another account's.
     /// </summary>
-    public const int Version = 4;
+    public const int Version = 5;
 
     /// <summary>Invitations to each partition, by address.</summary>
     public const string Table = "levee_invitation";
@@ -40,7 +41,7 @@ internal sealed class InvitationsSchema : ModuleSchema
     /// <summary>The functions the runtime role reaches invitations, and accepts one, through.</summary>
     internal static string[] Runtime(string schema) =>
     [
-        $"{schema}.levee_invitation_accept(text[], text[], text)", $"{schema}.levee_invitation_slot(text)",
+        $"{schema}.levee_invitation_accept(text[], text[], text)", $"{schema}.levee_invitation_addressed(uuid, text[])", $"{schema}.levee_invitation_slot(text)",
         $"{schema}.levee_invitation_invite(uuid, text, text, text, timestamptz)", $"{schema}.levee_invitation_revoke(uuid)",
         $"{schema}.levee_invitation_list()", $"{schema}.levee_invitation_mine(text[])", $"{schema}.levee_invitation_decline(uuid, text[])",
         $"{schema}.levee_parent_invitation_slot(text)", $"{schema}.levee_parent_invitation_invite(uuid, text, text, text, timestamptz)",
@@ -130,6 +131,17 @@ internal sealed class InvitationsSchema : ModuleSchema
                   where i.partition = v_partition and i.canonical = any (p_addresses) and i.state = 'pending' and i.expires_at > clock_timestamp();
                 perform set_config('levee.member', '{{LeveeSchema.PinnedMember}}' || v_partition, true);
                 return query select v_invited, true;
+              end $$;
+            -- The address the joining partition's pending invitation p_id is to, where it's none of p_addresses (the person's
+            -- verified ones, canonical): an accepting write that named it is told it's another account's. Null for any other.
+            create or replace function {{schema}}.levee_invitation_addressed(p_id uuid, p_addresses text[]) returns text language plpgsql stable security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              declare v_partition text := {{schema}}.levee_membership_joining('invited');
+              begin
+                return (select i.address from {{schema}}.{{Table}} i
+                  where i.id = p_id and i.partition = v_partition and i.state = 'pending' and i.expires_at > clock_timestamp()
+                    and not (i.canonical = any (coalesce(p_addresses, '{}'))));
               end $$;
             -- Who may change a partition's invitations: a write in that partition, never the platform's across every scope.
             create or replace function {{schema}}.levee_invitation_partition(p_write boolean) returns text language plpgsql stable security definer
@@ -262,6 +274,7 @@ internal sealed class InvitationsSchema : ModuleSchema
                 return v_removed;
               end $$;
             revoke all on function {{schema}}.levee_invitation_accept(text[], text[], text) from public;
+            revoke all on function {{schema}}.levee_invitation_addressed(uuid, text[]) from public;
             revoke all on function {{schema}}.levee_invitation_partition(boolean) from public;
             revoke all on function {{schema}}.levee_invitation_slot(text) from public;
             revoke all on function {{schema}}.levee_invitation_invite(uuid, text, text, text, timestamptz) from public;

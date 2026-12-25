@@ -217,7 +217,7 @@ internal static class DevSignInPages
             body.Append(CultureInfo.InvariantCulture, $"<p class=quiet>Not offered: {e.Encode(string.Join(" ", unfit))}</p>");
         }
         body.Append(CultureInfo.InvariantCulture, $"<form method=post>{token}");
-        string Given(string field) => e.Encode(given?[field].ToString() ?? "");
+        string Given(string field) => e.Encode(given?[field].ToString() ?? (field == "email" ? pending.Hint : null) ?? "");
         body.Append(CultureInfo.InvariantCulture, $"<label>Email <input name=email type=email autocomplete=off value=\"{Given("email")}\"></label>");
         body.Append(CultureInfo.InvariantCulture, $"<label>Subject <input name=subject autocomplete=off placeholder=\"the email, lower-cased\" value=\"{Given("subject")}\"></label>");
         body.Append(CultureInfo.InvariantCulture, $"<label>Name <input name=name autocomplete=off value=\"{Given("name")}\"></label>");

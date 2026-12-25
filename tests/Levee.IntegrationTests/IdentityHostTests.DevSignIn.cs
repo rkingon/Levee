@@ -294,6 +294,20 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task The_dev_page_fills_its_email_with_who_the_authorization_hints()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await DevHostAsync(db, Google(new ArmedCollector()));
+        using var http = Client(app);
+        var hinted = "/connect/authorize?client_id=web&response_type=code&login_hint=" + HttpUtility.UrlEncode("rod@d2.test");
+
+        using var challenged = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", hinted));
+        var shown = await ShownAsync(http, Picker(challenged));
+
+        Assert.Contains("name=email type=email autocomplete=off value=\"rod@d2.test\"", shown, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_picker_answers_only_its_own_browser_from_its_own_page_once()
     {
         var db = await DatabaseAsync();
