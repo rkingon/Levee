@@ -136,7 +136,7 @@ no migration. In order:
 
 Under `o.SignIn.InviteOnly()` with `o.Staff()`, a live staff grant now admits a new account for an address it would match,
 as a pending invitation does ([Invite-only](sign-in.md#invite-only)). An app that meant invitations alone to make its staff's
-accounts revokes its domain grants and invites them instead.
+accounts revokes its domain grants and the address grants no one has taken, and invites them instead.
 
 ### From 0.23 to 0.24
 

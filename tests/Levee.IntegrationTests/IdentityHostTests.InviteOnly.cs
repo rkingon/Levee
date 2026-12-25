@@ -278,12 +278,18 @@ public sealed partial class IdentityHostTests
         // An answer too large to keep vouches for nothing at the next match, so it admits nothing now.
         using var unkepts = ExternalClient(app, unkept, $"Bo|bo@{domain}|true|pad:160");
         using var notKept = await ExternalAsync(unkepts);
+        // So does an invitation's: an account it admitted would never be matched to it.
+        var (invited, invitedUnkept) = (Address(), Guid.NewGuid().ToString("N"));
+        await InvitedAsync(app, db, invited);
+        using var invitedUnkepts = ExternalClient(app, invitedUnkept, $"Cy|{invited}|true|pad:160");
+        using var invitedNotKept = await ExternalAsync(invitedUnkepts);
 
         Assert.Equal("/", made.Headers.Location?.ToString());
         Assert.Equal(grant, await StaffMatchedAsync(app, (await HolderOfAsync(app, kim))!));
         Assert.Contains("has no invitation here", await notVouched.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         Assert.Null(await HolderOfAsync(app, unvouched));
         Assert.Null(await HolderOfAsync(app, unkept));
+        Assert.Null(await HolderOfAsync(app, invitedUnkept));
     }
 
     [Fact]

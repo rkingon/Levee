@@ -11,7 +11,8 @@ Staff under invite-only. 0.24.0's `o.SignIn.InviteOnly()` admitted a first sign-
   on an older one. A 0.24.0 Host runs beside it, and is the rollback; never run the 0.24.0 Tool after
   ([From 0.24.0 to 0.24.1](docs/deploying.md#from-0240-to-0241)).
 - **Under `o.SignIn.InviteOnly()` with `o.Staff()`, a live staff grant admits a new account:** an app that meant invitations
-  alone to make its staff's accounts revokes its domain grants and invites them instead.
+  alone to make its staff's accounts revokes its domain grants and the address grants no one has taken, and invites them
+  instead.
 
 ### Levee.Identity
 - **`levee_staff_admits`:** whether a live grant would match an address (an address's no one has taken, or an email at a
