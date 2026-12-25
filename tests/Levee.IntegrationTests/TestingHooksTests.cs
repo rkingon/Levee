@@ -96,7 +96,11 @@ public sealed class TestingHooksTests(PostgresFixture postgres) : IClassFixture<
         var name = $"d{Guid.CreateVersion7():N}";
         ObservedEventCapture observed = null!;
         using var host = Build(out _, services => observed = services.AddLeveeObservedEvents(),
-            o => o.Events(e => e.Drain(name, EventsFrom.Now, _ => drain, x => x.ConnectionString = postgres.Drain)));
+            o => o.Events(e => e.Drain(name, EventsFrom.Now, _ => drain, x =>
+            {
+                x.ConnectionString = postgres.Drain;
+                x.Filter.Where(p => p.Kind != "provider.attempt");
+            })));
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         var (tenant, ada) = NewTenant();
         _wire.Answers("p-1", 2.5m);
@@ -114,6 +118,47 @@ public sealed class TestingHooksTests(PostgresFixture postgres) : IClassFixture<
         Assert.Contains(observed.OfKind("usage"), e => e.EventId == usage.EventId);
         Assert.DoesNotContain(observed.OfKind("usage"), e => e.Kind != "usage");
         Assert.Equal(usage, Assert.Single(drain.Events, e => e.Kind == "usage" && e.Scope == tenant));
+        Assert.DoesNotContain(drain.Events, e => e.Kind == "provider.attempt");
+    }
+
+    [Fact]
+    public async Task The_capture_sees_observed_events_where_the_only_drain_takes_committed_ones()
+    {
+        var name = $"d{Guid.CreateVersion7():N}";
+        ObservedEventCapture observed = null!;
+        using var host = Build(out _, services => observed = services.AddLeveeObservedEvents(),
+            o => o.Events(e => e.Drain(name, EventsFrom.Now, _ => new RecordingDrain(), x =>
+            {
+                x.ConnectionString = postgres.Drain;
+                x.Filter.Committed();
+            })));
+        var (tenant, ada) = NewTenant();
+
+        await host.Services.GetRequiredService<Dispatcher>().SendAsync(new ReportProbeUsage(tenant, "probe.usage.tokens", 1m), ada, Ct);
+
+        Assert.Equal(tenant, (await observed.WaitForAsync("usage", e => e.Scope == tenant, Ct)).Scope);
+        Assert.Empty(host.Services.GetRequiredService<ObservedEvents>().Drains);
+    }
+
+    /// <summary>A predicate that throws fails its own wait, whether the event was captured before the wait or after.</summary>
+    [Fact]
+    public async Task A_wait_whose_predicate_throws_fails_alike_before_and_after_the_event()
+    {
+        ObservedEventCapture observed = null!;
+        using var host = Build(out _, s => observed = s.AddLeveeObservedEvents());
+        var events = host.Services.GetRequiredService<ObservedEvents>();
+        ProductEvent Event(string id) => new() { EventId = id, Source = "observed", Kind = "usage", Event = "probe.usage.tokens", At = DateTimeOffset.UtcNow };
+        static bool Throws(ProductEvent e) => throw new InvalidOperationException(e.EventId);
+        var before = $"before-{Guid.CreateVersion7():N}";
+        events.Publish(Event(before));
+
+        var scanned = await Assert.ThrowsAsync<InvalidOperationException>(() => observed.WaitForAsync("usage", e => e.EventId == before && Throws(e), Ct));
+        var after = $"after-{Guid.CreateVersion7():N}";
+        var waiting = observed.WaitForAsync("usage", e => e.EventId == after && Throws(e), Ct);
+        events.Publish(Event(after));
+        var published = await Assert.ThrowsAsync<InvalidOperationException>(() => waiting.WaitAsync(TimeSpan.FromSeconds(5), Ct));
+
+        Assert.Equal((before, after), (scanned.Message, published.Message));
     }
 
     [Fact]

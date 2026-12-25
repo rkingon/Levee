@@ -56,8 +56,26 @@ public sealed class TestPartTests
             }
             """, "App.Tests", await ComposedAsync());
 
-        Assert.Contains("LEVEE104", output.Ids);
-        Assert.DoesNotContain("LEVEE102", output.Ids);
+        Assert.Equal(["LEVEE104"], output.Errors.Select(e => e.Id).Distinct());
+    }
+
+    [Fact]
+    public async Task A_tests_own_operation_with_its_handler_builds()
+    {
+        var output = await Probe.CompileAsync(Secondary, """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Levee;
+            namespace App.Tests;
+            [Operation("probes.count", "member", Summary = "Counts.", Platform = true)]
+            public sealed record CountProbes : IOperation<int>;
+            internal sealed class CountProbesHandler : IOperationHandler<CountProbes, int>
+            {
+                public Task<Result<int>> HandleAsync(CountProbes operation, OperationContext context, CancellationToken ct) => Task.FromResult(Result<int>.Success(1));
+            }
+            """, "App.Tests", await ComposedAsync());
+
+        Assert.Empty(output.Errors);
     }
 
     [Fact]

@@ -161,7 +161,8 @@ adds the read beside the write and retires the write after that.
   ([a recompute held to the inputs it read](a-recompute-held-to-the-inputs-it-read.md)). What that decision lacks for a
   record is the order: a recompute's inputs are compared after its last save, on a root it only reads, where a record
   edits the root that holds them. So a record held to inputs loads its root `for update` and compares the named inputs as
-  stored there with its fingerprint before its own edit runs; the row lock holds them through its commit. A version moved
+  stored there with its fingerprint before its own edit runs; the row lock holds them through its commit. A record that
+  also declares `[OneAtATime]` takes its key first, as every write does, so its row lock never comes before a key. A version moved
   by anything else isn't stale; a reconsent is `store.stale`, and nothing of the record commits. LEVEE132 admits a record
   that's an `IVersionedOperation<TId>` or carries `ReadInputs` for its root's named inputs. Tests: a rename committed
   between the read and the mark leaves both; a reconsent there makes the mark stale and writes nothing.

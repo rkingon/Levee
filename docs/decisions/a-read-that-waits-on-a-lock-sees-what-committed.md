@@ -127,7 +127,8 @@ after that.
   it (the same name, scope and member encoding), so `email.receive` and `email.send` meet on one reference. Refused, each
   with its `Fix:`, in a read (its snapshot is taken; reopening it would end its one snapshot, so a read declares its
   member), in a call holding a key already (at most one per call, so no cycle runs through two), after the unit has saved
-  anything (the key comes before any row lock the handler takes), and under the nesting rule above. LEVEE134 holds the
+  or row-locked anything, a root a record loads `for update` included (the key comes before any row lock, as the
+  declared form's does), and under the nesting rule above. LEVEE134 holds the
   name's literal and the key's type to the declared uses of that name, and the startup check counts it among them.
 - *What fits as proposed:* `engine_find_reply` is exactly `[OneAtATime]`: a read declaring the reference as its member
   waits for the send in flight and reads what it committed.

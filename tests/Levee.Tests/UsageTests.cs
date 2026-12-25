@@ -190,6 +190,28 @@ public sealed class UsageTests : IDisposable
         }
     }
 
+    /// <summary>Readiness goes by when reports began, whatever order they end in.</summary>
+    [Fact]
+    public void A_stores_failure_is_cleared_only_by_a_report_begun_after_it_and_never_rearmed_by_an_older_one()
+    {
+        var t = DateTimeOffset.UnixEpoch;
+        var newer = new UsageRecording();
+        newer.Failed(t.AddSeconds(3), "probe.cost", LeveeErrors.StoreUnavailable);
+        newer.Failed(t.AddSeconds(1), "probe.older", LeveeErrors.StoreUnavailable);
+        newer.Recorded(t.AddSeconds(2));
+        var late = new UsageRecording();
+        late.Recorded(t.AddSeconds(2));
+        late.Failed(t.AddSeconds(1), "probe.cost", LeveeErrors.StoreUnavailable);
+        var cleared = new UsageRecording();
+        cleared.Failed(t.AddSeconds(1), "probe.cost", LeveeErrors.StoreUnavailable);
+        cleared.Recorded(t.AddSeconds(2));
+        cleared.Failed(t.AddSeconds(3), "probe.cost", "scope.forbidden");
+
+        Assert.Equal((t.AddSeconds(3), "probe.cost"), newer.Failing);
+        Assert.Null(late.Failing);
+        Assert.Null(cleared.Failing);
+    }
+
     [Fact]
     public async Task A_recorded_report_is_neither_logged_nor_counted_as_unrecorded()
     {

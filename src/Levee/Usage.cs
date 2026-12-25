@@ -363,8 +363,9 @@ internal sealed class UsageRecording
 {
     private readonly Lock _gate = new();
     private (DateTimeOffset At, string Meter)? _failed;
+    private DateTimeOffset _recorded = DateTimeOffset.MinValue;
 
-    /// <summary>The last report the store couldn't record or confirm, where none has been recorded since.</summary>
+    /// <summary>The newest report the store couldn't record or confirm, where none begun after it has been recorded.</summary>
     public (DateTimeOffset At, string Meter)? Failing
     {
         get
@@ -376,6 +377,10 @@ internal sealed class UsageRecording
         }
     }
 
+    /// <remarks>
+    /// Reports are judged by when they began, not when they ended: one begun before a report the store recorded, or before the
+    /// failure already held, says nothing newer of the store.
+    /// </remarks>
     public void Failed(DateTimeOffset at, string meter, string code)
     {
         if (code != LeveeErrors.StoreUnavailable)
@@ -384,7 +389,10 @@ internal sealed class UsageRecording
         }
         lock (_gate)
         {
-            _failed = (at, meter);
+            if (at > _recorded && (_failed is not { } failed || at > failed.At))
+            {
+                _failed = (at, meter);
+            }
         }
     }
 
@@ -392,7 +400,7 @@ internal sealed class UsageRecording
     {
         lock (_gate)
         {
-            // A report begun before the failure says nothing of the store since.
+            _recorded = at > _recorded ? at : _recorded;
             if (_failed is { } failed && failed.At <= at)
             {
                 _failed = null;

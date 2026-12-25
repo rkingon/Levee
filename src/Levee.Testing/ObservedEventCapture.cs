@@ -46,22 +46,38 @@ public sealed class ObservedEventCapture
 
         public void Publish(ProductEvent observed)
         {
-            List<TaskCompletionSource<ProductEvent>> found = [];
+            List<(TaskCompletionSource<ProductEvent> Found, Exception? Thrown)> answered = [];
             lock (_lock)
             {
                 _events.Add(observed);
                 for (var i = _waiting.Count - 1; i >= 0; i--)
                 {
-                    if (Matches(_waiting[i].Match, observed))
+                    try
                     {
-                        found.Add(_waiting[i].Found);
-                        _waiting.RemoveAt(i);
+                        if (!_waiting[i].Match(observed))
+                        {
+                            continue;
+                        }
+                        answered.Add((_waiting[i].Found, null));
                     }
+                    catch (Exception e)
+                    {
+                        // The test's predicate fails its own wait, as it would scanning what's captured; the call that published goes on.
+                        answered.Add((_waiting[i].Found, e));
+                    }
+                    _waiting.RemoveAt(i);
                 }
             }
-            foreach (var each in found)
+            foreach (var (found, thrown) in answered)
             {
-                each.TrySetResult(observed);
+                if (thrown is null)
+                {
+                    found.TrySetResult(observed);
+                }
+                else
+                {
+                    found.TrySetException(thrown);
+                }
             }
         }
 
@@ -95,19 +111,6 @@ public sealed class ObservedEventCapture
                 {
                     _waiting.Remove(waiter);
                 }
-            }
-        }
-
-        // A test's predicate that throws as a call publishes matches nothing: that call isn't the test's to fail.
-        private static bool Matches(Func<ProductEvent, bool> match, ProductEvent observed)
-        {
-            try
-            {
-                return match(observed);
-            }
-            catch (Exception)
-            {
-                return false;
             }
         }
     }
