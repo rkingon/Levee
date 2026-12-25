@@ -1815,6 +1815,13 @@ address masked (`r***@d2.com`), so the page can say "you're signed in as `rod@d1
 another address" and offer to sign out, rather than `scope.uninvited`. Nothing is accepted, linked or merged: someone with
 two addresses at two organizations has two accounts, each joining by its own invitation.
 
+**Held:** under `InviteOnly()` no first sign-in makes an account for an address it didn't prove or no pending invitation
+names, by a code, the first-party grant or an external login, whatever the person posts; beside guests, a registration
+with no address to prove, or no Levee.Invitations, it doesn't start ([startup checks](reference/startup-checks.md#sign-in));
+an accept naming its invitation is told the address only where that invitation is pending in its partition, and joins no
+one by it. **You decide:** whether sign-in is invite-only, which providers vouch for an address, what the invitation's
+email links to, and what the page says to the wrong account.
+
 ## The pages
 
 The sign-in pages are Levee's own Razor Pages under `/Identity/Account` (`o.Paths.Account` moves them all, `o.Paths.Pages`
