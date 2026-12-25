@@ -111,6 +111,12 @@ public static class LeveeServiceCollectionExtensions
         services.TryAddScoped<Flags>();
         services.TryAddScoped<IFlags>(provider => provider.GetRequiredService<Flags>());
         StartChecks.Add(services, new FlagsAtStart());
+        services.TryAddSingleton<Meters>();
+        // Where no drain takes observed events (Levee.Events registers its own where one does), a test's tap may.
+        services.TryAddSingleton(provider => new ObservedEvents([], provider.GetRequiredService<LeveeOptions>().AppVersion, [.. provider.GetServices<IObservedTap>()]));
+        services.TryAddSingleton<UsageRecording>();
+        services.TryAddSingleton<IUsage, Usage>();
+        StartChecks.Add(services, new MetersAtStart());
         Gated(services, catalog.All);
         // Levee.Identity's Host side's where the process activates it (AddLeveeIdentity), whichever is registered first.
         services.TryAddScoped<IConsents, UnservedConsents>();

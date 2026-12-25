@@ -885,6 +885,74 @@ Step … sent … twice with the same input in one run: a step's write is kept u
 … was sent while a once marker's read ran (its landed callback): the read asks what an earlier send did, so it may only read. Fix: read in the landed callback with Acts.Reads actions alone, and answer Landing.Of(<yourValue>), Landing<YourRecord>.Absent or Landing<YourRecord>.Unknown.
 ```
 
+## Metered usage
+
+### At parent level
+
+```text wrap
+The recorded meter '…' was reported from …, which runs at a parent's level, and a record is kept under a partition's scope, which a parent's level has none of. Fix: report it from a partition's operation (IScopedOperation), or declare the meter observed alone (Recorded = false).
+```
+
+### Elsewhere
+
+```text wrap
+A recorded meter's report would be written somewhere else than the operation's own transaction is (…): the record goes where the operation's data is, so nothing was recorded. Fix: name the app's host, database, role and search path in its connection string, not a physical connection initializer or a list of hosts, so a connection made from it reaches what the operation's does.
+```
+
+### Inexact
+
+```text wrap
+The meter …'s reports in … sum to …, which a decimal can't hold exactly, so no total is answered rather than a rounded one. Fix: read the reports (IUsageRecords.ListAsync) over a shorter range, and sum them where the app keeps its own precision.
+```
+
+### Malformed
+
+```text wrap
+… declares a meter named '…' in '…': a name is lowercase words of letters, digits and underscores separated by dots, at most 128 characters, and a unit printable ASCII without spaces, at most 32. Fix: [Meter("<your-area>.<your-meter>", "<YourUnit>")].
+```
+
+### Negative
+
+```text wrap
+The meter '…' was reported …: a report counts what was used, never a credit, so nothing was reported. Fix: report what the vendor counted, zero or more; a refund is the app's own record against the invoice.
+```
+
+### No unit
+
+```text wrap
+The recorded meter '…' was reported from …, which runs in no unit of work Levee records beside (a subscription's). Fix: report it from an operation's handler: a subscription reads, and work it needs is an operation it sends.
+```
+
+### Outside call
+
+```text wrap
+The meter '…' was reported …, so nothing names whom it's for, and an adapter never names a tenant itself. Fix: report it from the adapter an operation's handler, a process's step or a long step calls, awaited before that call returns.
+```
+
+### Outside operation
+
+```text wrap
+IUsageRecords is read outside any operation (its handler or an admission's check), where no scope holds what it reads. Fix: read it in an operation's handler, or an IAdmission's AdmitAsync of it: a tenant's reads its own reports, a platform operation's every scope's.
+```
+
+### Unacknowledged
+
+```text wrap
+The meter '…''s report … wasn't acknowledged by the database, so it isn't recorded: something between Levee and its writer answered for it. Fix: let nothing intercept Levee's usage writer (levee_usage_record), and run Levee's schema and grants as released.
+```
+
+### Undeclared
+
+```text wrap
+The meter '…' was reported, and no class declares it (…), so nothing bounds the names a report, a metric or the catalog carries. Fix: declare it on the adapter that reports it, [Meter("…", "<YourUnit>")], or report one it declares.
+```
+
+### Unrecordable
+
+```text wrap
+The recorded meter '…' (…) was reported, and nothing records it: the app registers no store of Levee's. Fix: services.AddLeveePostgres<YourDbContext>() where the app composes, or declare the meter observed alone (Recorded = false).
+```
+
 ## Operations
 
 ### Unwritten
@@ -1824,6 +1892,24 @@ A signal's key is at most 200 characters: it names what changed, not what it is.
 ```
 
 ## Testing
+
+### Clock backward
+
+```text wrap
+RunningClock.… would move the clock back …, and a clock the Host reads only moves ahead: a due time or a stamp it already took would come after what it caused. Fix: move it ahead, clock.Advance(<yourWait>), a TimeSpan of zero or more, or clock.AdvanceTo(<yourTime>), a time after clock.GetUtcNow().
+```
+
+### Clock moved in callback
+
+```text wrap
+RunningClock.… was called from a timer's callback, and callbacks run one at a time, in due order: one that moves the clock would fire the timers it passes inside itself, its own among them. Fix: move the clock from the test, once the callback has returned (await what it completes, then clock.Advance(<yourWait>)).
+```
+
+### Clock past range
+
+```text wrap
+RunningClock.… would move the clock … ahead, past what its timestamps hold. Fix: move it ahead as far as the test's waits need, clock.Advance(<yourWait>).
+```
 
 ### Drain role taken
 

@@ -81,6 +81,9 @@ public sealed class PipelineFixture : IAsyncLifetime
     /// <summary>A job's run held as it's about to run, for one operation in a test's own tenant, until the test releases it.</summary>
     public JobBarrier Jobs { get; private set; } = null!;
 
+    /// <summary>Every observed product event the Host built (an adapter's usage, a vendor's attempt), whatever the app's drain takes.</summary>
+    public ObservedEventCapture Observed { get; private set; } = null!;
+
     /// <summary>The database as the app's deploy makes it: its migrations, run as the owner.</summary>
     internal static LeveePostgresOptions Migrated { get; } = new()
     {
@@ -167,6 +170,7 @@ public sealed class PipelineFixture : IAsyncLifetime
                 Endpoints = services.AddLeveeEndpointResolver();
                 GrantStore = services.AddLeveeGrantStoreFaults();
                 Jobs = services.AddLeveeJobBarrier();
+                Observed = services.AddLeveeObservedEvents();
                 // The worker's queues besides the Host's own, so an estimate's recompute a test starts runs here too.
                 services.Configure<OxbowOptions>(o => o.WorkEstimates());
             });
@@ -727,10 +731,11 @@ public async Task A_message_Acme_pushes_is_kept_as_the_tenants_connection_before
 ## What Levee holds, failed or held by a test
 
 A test of a tool's unavailable path needs the store Levee keeps grants in to fail, a fake of a port needs Levee's own
-failures, and a test of a state mid-flight needs a job held before it runs. Each is Levee.Testing's, so nothing that ships
-reaches it ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)), and each is the fixture's, beside
-its wires: `GrantStore` (`services.AddLeveeGrantStoreFaults()`) and `Jobs` (`services.AddLeveeJobBarrier()`), registered in
-its `ConfigureTestServices`.
+failures, a test of a state mid-flight needs a job held before it runs, and a test of attribution needs the observed product
+events. Each is Levee.Testing's, so nothing that ships reaches it ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)),
+and each is the fixture's, beside its wires: `GrantStore` (`services.AddLeveeGrantStoreFaults()`), `Jobs`
+(`services.AddLeveeJobBarrier()`) and `Observed` (`services.AddLeveeObservedEvents()`), registered in its
+`ConfigureTestServices`.
 
 **The grant store, failing.** `GrantStore.FailNext(tenant)` fails the next call a send in the tenant makes of the store, and
 `GrantStore.Fail(tenant)` every one until it's disposed, as a store that doesn't answer does; each takes a step,
@@ -763,6 +768,35 @@ public async Task A_drive_whose_grant_store_doesnt_answer_is_unavailable_and_sen
 ```
 <!-- end-snippet -->
 
+**The observed events, captured.** `Observed` holds every observed product event the Host built, as Levee built it: an
+adapter's `usage` report, a vendor's `provider.attempt`, an operation's, a stream's, whatever the app's drains take, and a
+drain receives the same events as without it. `Observed.OfKind("usage")` reads them so far; `Observed.WaitForAsync(kind,
+match, ct)` answers the first that matches, captured already or once it is, since an observed event is published as its
+call ends. Every test on the pipeline shares the capture, so a test matches its own tenant (`e.Scope == tenant`), never a
+count of all of them:
+
+<!-- snippet: observed-events-test -->
+```csharp
+[Fact]
+public async Task A_drives_send_is_observed_as_an_attempt_under_the_member_who_counted()
+{
+    var ada = NewMember();
+    var connection = Guid.CreateVersion7();
+    pipeline.DriveTokens.AnswersJson(HttpStatusCode.OK, """{"access_token":"a-1","token_type":"bearer","expires_in":3600,"refresh_token":"r-1"}""");
+    pipeline.Drive.AnswersJson(HttpStatusCode.OK, """{"count":3}""");
+    var begun = await Dispatcher.SendAsync(new ConnectDrive(connection, ada.Tenant), ada, Ct);
+    var consented = await Dispatcher.SendAsync(new ConsentDrive(new OAuthConsentCallback(begun.Value.Scope, begun.Value.State, $"code-{Guid.NewGuid():N}")), ada, Ct);
+    Assert.True(consented.IsSuccess, consented.Error?.Message);
+
+    await Dispatcher.SendAsync(new CountDriveFiles(connection, ada.Tenant), ada, Ct);
+
+    // This test's tenant alone: every test on the pipeline shares the capture.
+    var attempt = await pipeline.Observed.WaitForAsync("provider.attempt", e => e.Scope == ada.Tenant && e.Operation == "drive.files", Ct);
+    Assert.Equal(("ada", "acme_drive", "2xx"), (attempt.Subject, attempt.Provider?.Name, attempt.Provider?.Outcome));
+}
+```
+<!-- end-snippet -->
+
 **Levee's own failures.** `LeveeRefusals.Of(LeveeErrors.ProviderConsentRequired)` is the code as the kind Levee always answers
 it as, so a fake never hands back a shape production doesn't; `LeveeRefusals.Internal()` is the dispatcher's answer for a
 bug, with a trace, which no app's code can make (`Error.Of` refuses `ErrorKind.Internal`); `LeveeRefusals.Failed(error)` is
@@ -779,10 +813,16 @@ what the run commits. A run the policy refuses never reaches the barrier, since 
 A process's step has no job to hold. A wait inside one needs no barrier where the process waits through the `TimeProvider`
 it's given (`await Task.Delay(wait, time, ct)`): a clock the test moves past it ends the wait. A frozen
 `FakeTimeProvider` does that only on a pipeline where nothing else waits on the same clock: in a Worker that also drains
-product events or works queues, those wait on it too and stall while it's frozen. There, give the pipeline a clock that
-runs at the system's pace and that the test moves ahead (firing the timers it passes), on that pipeline alone. A
-`context.Snooze` is the queue's schedule, taken again by the database's clock, which no fake moves
-([an open decision](decisions/a-barrier-at-a-process-step.md)).
+product events or works queues, those wait on it too and stall while it's frozen. There, a fixture of its own composes
+`Clock = services.AddLeveeRunningClock();` in its test services: a `RunningClock` runs at the system's pace, so the drains
+and queues keep running, and `pipeline.Clock.Advance(wait)` (or `AdvanceTo(at)`) moves it ahead, firing every timer and
+delay it passes in the order they're due and none before. A skip fires all of them, a job's timeout among them, so a
+process that waits longer than Oxbow's minute sets its job's `Timeout` past the wait, as production's must. A skip moves
+every test's clock on that Host, so the clock goes on the pipeline the tests that skip share, never the one every test
+runs on in parallel. What Postgres's `now()` decides it doesn't move: a `context.Snooze`, the queue's schedule, a periodic job's next run,
+and every time a store stamps run on the database's time, behind the clock after a skip
+([a clock a test moves ahead](decisions/a-clock-a-test-moves-ahead.md); a barrier at a process's step is
+[an open decision](decisions/a-barrier-at-a-process-step.md)).
 
 
 ## What holds it
@@ -824,7 +864,9 @@ and read for the catalog all the same. A unit or browser project is never held t
 ## Not here
 
 - [A barrier at a process's step](decisions/a-barrier-at-a-process-step.md): open; a wait through the injected
-  `TimeProvider` is a fake clock's to end.
+  `TimeProvider` is a `RunningClock`'s to end.
+- [A clock a test moves ahead](decisions/a-clock-a-test-moves-ahead.md): built; `AddLeveeRunningClock()` on a pipeline of
+  its own.
 
 - [A fixture's database cloned from one migrated once](decisions/a-migrated-template-cloned-per-fixture.md): held; a
   clone holds none of what's granted on the database it was cloned from.

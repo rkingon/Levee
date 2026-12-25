@@ -6,7 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Examples.Tests.Declared;
 
-/// <summary>Bills issued once, subscriptions renewed a period at a time, and what a month's billed quotes are.</summary>
+/// <summary>Bills issued once, subscriptions renewed a period at a time, and what a month's billed quotes and assistant usage are.</summary>
 public sealed class BillingTests(PipelineFixture pipeline)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -88,5 +88,17 @@ public sealed class BillingTests(PipelineFixture pipeline)
 
         Assert.Empty(billed.Value);
         Outcomes.Failed(refused, ErrorKind.Validation, "quotes.month");
+    }
+
+    [Fact]
+    public async Task A_months_assistant_usage_is_its_tenants_lines_and_a_month_not_written_so_is_refused()
+    {
+        var ada = NewMember();
+
+        var used = await Dispatcher.SendAsync(new AssistantUsage(ada.Tenant, "2026-11"), ada, Ct);
+        var refused = await Dispatcher.SendAsync(new AssistantUsage(ada.Tenant, "November"), ada, Ct);
+
+        Assert.Empty(used.Value);
+        Outcomes.Failed(refused, ErrorKind.Validation, "assistant.month");
     }
 }

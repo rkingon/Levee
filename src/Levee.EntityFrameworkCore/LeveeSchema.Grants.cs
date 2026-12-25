@@ -122,6 +122,12 @@ public static partial class LeveeSchema
                 execute 'grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text), '
                   || '{schema}.levee_billed_send_end(uuid, text, integer, text, boolean, integer) to {role}';
               end if;
+              -- An installation from before 0.23.0 records no usage until the owner upgrades it, and a Host declaring a recorded meter
+              -- doesn't start. Read as the billed sends are, after the holder's reads above, and written only through its writer.
+              if to_regclass('{schema}.{UsageTable}') is not null then
+                execute 'grant select on {schema}.{UsageTable} to {role}';
+                execute 'grant execute on function {UsageWriter(schema)} to {role}';
+              end if;
               -- An installation from before 0.9.0 keeps no once marker until the owner upgrades it. Read as the billed sends are,
               -- and written only through its writers.
               if to_regclass('{schema}.{OnceTable}') is not null then
@@ -236,7 +242,7 @@ public static partial class LeveeSchema
                          and d.refobjid in ('{schema}.levee_scope()'::regprocedure, '{schema}.levee_platform()'::regprocedure) loop
                 execute format('grant usage on schema %I to {role}', (select n.nspname from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.oid = t));
                 execute format(case when t in ('{schema}.{AuditTable}'::regclass, to_regclass('{schema}.{AuditAggregateTable}'), to_regclass('{schema}.{AuditPartTable}'),
-                                              to_regclass('{schema}.{BilledSendTable}'), to_regclass('{schema}.{OnceTable}')) then 'grant select on %s to {role}'
+                                              to_regclass('{schema}.{BilledSendTable}'), to_regclass('{schema}.{OnceTable}'), to_regclass('{schema}.{UsageTable}')) then 'grant select on %s to {role}'
                                     else 'grant select, insert, update, delete on %s to {role}' end, t);
                 perform {schema}.levee_runtime_sequences(t);
               end loop;
@@ -261,9 +267,9 @@ public static partial class LeveeSchema
                   or exists (select 1 from held h
                     where h.oid = c.oid and (h.grantee = 0 or pg_has_role('{role}', h.grantee, 'member'))
                       and h.privilege_type <> all (case
-                        -- Its audit, its billed sends and its once markers: read, and added to through Levee's writers alone.
+                        -- Its audit, its billed sends, its once markers and its usage: read, and added to through Levee's writers alone.
                         when c.oid in ('{schema}.{AuditTable}'::regclass, to_regclass('{schema}.{AuditAggregateTable}'), to_regclass('{schema}.{AuditPartTable}'),
-                          to_regclass('{schema}.{BilledSendTable}'), to_regclass('{schema}.{OnceTable}')) then array['SELECT']
+                          to_regclass('{schema}.{BilledSendTable}'), to_regclass('{schema}.{OnceTable}'), to_regclass('{schema}.{UsageTable}')) then array['SELECT']
                         -- Its own tables: what row-level security holds (truncate, say, empties every scope's rows).
                         when c.oid in (select oid from ours) then array['SELECT', 'INSERT', 'UPDATE', 'DELETE']
                         -- Their sequences: what an insert draws from.

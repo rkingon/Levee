@@ -223,7 +223,7 @@ public sealed partial class CodeRules
     // IWebhooks' and Levee's job's alone: SQL of the app's could otherwise claim, open or settle a tenant's delivery. A key, a
     // registered client and a receipt for one are IApiKeys', IRegisteredClients' and Levee's own alone: SQL of the app's could otherwise issue one beyond its caller's words.
     // A staff member's approval is Levee.Identity's alone: SQL of the app's could otherwise spend one on a write its handler never ran.
-    private static readonly Regex LeveeCall = new(@"levee_(?:audit_write|idempotency_[a-z_]+|scope_parent_(?:pin|hold)[a-z_]*|partition_(?:claim|route)[a-z_]*|job_end_[a-z_]+|inbound_[a-z_]+|(?:parent_)?membership_[a-z_]+|parent_directory[a-z_]*|(?:parent_)?invitation_[a-z_]+|once_[a-z_]+|billed_send_[a-z_]+|oauth_[a-z_]+|webhook_[a-z_]+|api_key_[a-z_]+|registered_client_[a-z_]+|credential_(?:receipt|named)[a-z_]*|staff_approval_[a-z_]+)\(",
+    private static readonly Regex LeveeCall = new(@"levee_(?:audit_write|idempotency_[a-z_]+|scope_parent_(?:pin|hold)[a-z_]*|partition_(?:claim|route)[a-z_]*|job_end_[a-z_]+|inbound_[a-z_]+|(?:parent_)?membership_[a-z_]+|parent_directory[a-z_]*|(?:parent_)?invitation_[a-z_]+|once_[a-z_]+|billed_send_[a-z_]+|usage_record[a-z_]*|oauth_[a-z_]+|webhook_[a-z_]+|api_key_[a-z_]+|registered_client_[a-z_]+|credential_(?:receipt|named)[a-z_]*|staff_approval_[a-z_]+)\(",
         RegexOptions.CultureInvariant);
 
     // How a statement that calls a function begins: a query, a CTE, a write whose values or condition call it, or a DO block (whose body PERFORMs it).

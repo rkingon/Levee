@@ -79,7 +79,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null,
     IEnumerable<OnceActions>? once = null, IEnumerable<OAuthGrantUse>? grants = null, IOAuthGrantLedger? grantLedger = null,
     IEnumerable<KeyedActions>? keyed = null, IVendorKeyring? keyring = null, CeilingChecked? ceilings = null,
-    IEnumerable<IModuleCheck>? modules = null, ComposedModules? composed = null, IInvitationAcceptance? invited = null) : IUnitOfWorkFactory
+    IEnumerable<IModuleCheck>? modules = null, ComposedModules? composed = null, IInvitationAcceptance? invited = null,
+    IEnumerable<MeterDeclaration>? meters = null) : IUnitOfWorkFactory
     where TContext : DbContext
 {
     // Outside a host nothing validates on start: the first operation does.
@@ -217,6 +218,10 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         if (await BilledSendChecks.MissingAsync(db, billed, ct) is { } unrecordable)
         {
             refusals.Add(unrecordable);
+        }
+        if (await UsageReadChecks.MissingAsync(db, meters ?? [], ct) is { } unmetered)
+        {
+            refusals.Add(unmetered);
         }
         if (await OnceChecks.MissingAsync(db, once ?? [], ct) is { } unmarked)
         {

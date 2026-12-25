@@ -13,8 +13,8 @@ One fact about the platform, as a drain receives it: an operation that committed
 |---|---|---|
 | `event_id` | `string` | The dedupe key: a committed operation's audit id, its `n`th declared event's `{id}:{n}`; a new one for an observed fact. |
 | `source` | `string` | `committed` (read from the audit: complete) or `observed` (buffered in the process: best effort). |
-| `kind` | `string` | `operation`, `custom` (an event the app declared), `subscription.open`, `subscription.close`, `provider.attempt` (a vendor's send, `Provider`), or `events.dropped`. |
-| `event` | `string` | What it's called downstream: the operation's catalog name, or the name its `ProductEventAttribute` gives it; a declared event's name. |
+| `kind` | `string` | `operation`, `custom` (an event the app declared), `subscription.open`, `subscription.close`, `provider.attempt` (a vendor's send, `Provider`), `usage` (an adapter's report, `Usage`), or `events.dropped`. |
+| `event` | `string` | What it's called downstream: the operation's catalog name, or the name its `ProductEventAttribute` gives it; a declared event's name; a usage report's meter. |
 | `at` | `DateTimeOffset` | When: the time of a committed write's transaction, or an observed call's start. |
 | `operation` | `string?` | The operation that ran (its catalog name), or that a declared event was tracked in. |
 | `scope` | `string?` | The scope it ran in; null at platform scope, in no scope, at a parent's level, or before it had one. |
@@ -37,6 +37,7 @@ One fact about the platform, as a drain receives it: an operation that committed
 | `app_version` | `string?` | The release that wrote it (`AppVersion`). |
 | `ui` | `ProductEventUi?` | For an operation a web sent through `Levee.Client`: the page and the element it came from, as the web says. Asserted by the client, so analytics alone: nothing authorizes, scopes or decides by it. Null when no web sent it, or what was sent wasn't well-formed. |
 | `provider` | `ProductEventProvider?` | For a `provider.attempt`: a vendor's send, observed as each attempt ends, under the operation whose handler made it; or one a kept read saved. Null for every other kind. |
+| `usage` | `ProductEventUsage?` | For a `usage`: what an adapter reported of a declared meter (`IUsage`), under the call it was reported in. Null for every other kind. |
 
 ## ProductEventAggregate
 
@@ -86,3 +87,14 @@ A vendor's send, as a `provider.attempt` event records it: one attempt of it, or
 | `connection` | `string?` | The connection its credential names; null for the provider's own. |
 | `origin` | `string?` | A tenant's endpoint's origin (its scheme, host and port), never its path; null for a provider's own address. |
 | `saved_from` | `string?` | For one saved, the billed send whose answer the kept read holds: that send's `Call`. |
+
+## ProductEventUsage
+
+A `usage` event's report: how much of which meter, in its unit.
+
+| Field | Type | What it holds |
+|---|---|---|
+| `meter` | `string` | The meter, as `MeterAttribute` names it. |
+| `unit` | `string` | Its unit, as declared. |
+| `quantity` | `decimal` | How much was reported. |
+| `record` | `Guid?` | A recorded meter's report's id, as `IUsageRecords` reads it back; null for a meter observed alone. |

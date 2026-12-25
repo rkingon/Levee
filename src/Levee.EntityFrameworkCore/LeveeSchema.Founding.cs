@@ -49,7 +49,9 @@ public static partial class LeveeSchema
                 v_written := exists (select 1 from {{schema}}.{{AuditTable}} a
                     where split_part(a.scope, '{{WorkScope.PartitionSeparator}}', 1) = p_partition)
                   or exists (select 1 from {{schema}}.{{BilledSendTable}} b where b.scope = p_partition or b.scope like v_after)
-                  or exists (select 1 from {{schema}}.{{OnceTable}} o where o.scope = p_partition or o.scope like v_after);
+                  or exists (select 1 from {{schema}}.{{OnceTable}} o where o.scope = p_partition or o.scope like v_after)
+                  or (to_regclass('{{schema}}.{{UsageTable}}') is not null
+                    and exists (select 1 from {{schema}}.{{UsageTable}} u where u.scope = p_partition or u.scope like v_after));
                 for v_table in
                   select distinct p.polrelid::regclass as relation, a.attname as name, a.atttypid::regtype as type,
                     pg_catalog.pg_get_expr(p.polqual, p.polrelid) like '%split_part(%' as partition_level, t.typcategory = 'S' as spelled

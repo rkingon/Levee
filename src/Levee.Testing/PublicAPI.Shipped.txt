@@ -216,3 +216,18 @@ static Levee.Testing.JobBarrierServiceCollectionExtensions.AddLeveeJobBarrier(th
 static Levee.Testing.LeveeRefusals.Failed(Levee.Error! error) -> Levee.OperationFailedException!
 static Levee.Testing.LeveeRefusals.Internal(string? trace = null, bool repeats = false) -> Levee.Error!
 static Levee.Testing.LeveeRefusals.Of(string! code, string? message = null) -> Levee.Error!
+Levee.Testing.RunningClock
+Levee.Testing.RunningClock.Advance(System.TimeSpan by) -> void
+Levee.Testing.RunningClock.AdvanceTo(System.DateTimeOffset at) -> void
+Levee.Testing.RunningClockServiceCollectionExtensions
+override Levee.Testing.RunningClock.CreateTimer(System.Threading.TimerCallback! callback, object? state, System.TimeSpan dueTime, System.TimeSpan period) -> System.Threading.ITimer!
+override Levee.Testing.RunningClock.GetTimestamp() -> long
+override Levee.Testing.RunningClock.GetUtcNow() -> System.DateTimeOffset
+override Levee.Testing.RunningClock.TimestampFrequency.get -> long
+static Levee.Testing.RunningClockServiceCollectionExtensions.AddLeveeRunningClock(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.RunningClock!
+Levee.Testing.ObservedEventCapture
+Levee.Testing.ObservedEventCapture.Events.get -> System.Collections.Generic.IReadOnlyList<Levee.ProductEvent!>!
+Levee.Testing.ObservedEventCapture.OfKind(string! kind) -> System.Collections.Generic.IReadOnlyList<Levee.ProductEvent!>!
+Levee.Testing.ObservedEventCapture.WaitForAsync(string! kind, System.Func<Levee.ProductEvent!, bool>! match, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.ProductEvent!>!
+Levee.Testing.ObservedEventCaptureServiceCollectionExtensions
+static Levee.Testing.ObservedEventCaptureServiceCollectionExtensions.AddLeveeObservedEvents(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.ObservedEventCapture!

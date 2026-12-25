@@ -58,6 +58,7 @@ public static class LeveePostgresServiceCollectionExtensions
         services.AddScoped<IAggregateHistory, PostgresAggregateHistory<TContext>>();
         services.AddScoped<IAuditAdmin, AuditAdmin<TContext>>();
         services.AddScoped<IBilledSends, PostgresBilledSends<TContext>>();
+        services.AddScoped<IUsageRecords, PostgresUsageRecords<TContext>>();
         services.AddScoped<IPartitionClaims, PostgresPartitionClaims<TContext>>();
         services.AddScoped<IMemberships, PostgresMemberships<TContext>>();
         services.AddScoped<IMemberPartitions, PostgresMemberPartitions<TContext>>();
@@ -71,6 +72,7 @@ public static class LeveePostgresServiceCollectionExtensions
         services.TryAddScoped<IRegisteredClients, UncomposedRegisteredClients>();
         services.TryAddScoped<ICredentialReceipts, UncomposedCredentialReceipts>();
         services.TryAddSingleton<IBilledSendLedger, PostgresBilledSendLedger>();
+        services.TryAddSingleton<IUsageLedger, PostgresUsageLedger>();
         services.TryAddSingleton<IVendorKeyring, PostgresVendorKeyring>();
         services.TryAddSingleton<IJobReach, PostgresJobReach>();
         services.TryAddSingleton<IOnceLedger, PostgresOnceLedger>();
@@ -125,6 +127,7 @@ public static class LeveePostgresServiceCollectionExtensions
         // Readiness, as the Host runs: each connection held above, and every one another package holds, probed as its role.
         HostStartedAt(services);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckServiceOptions>, HeldConnectionChecks>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckServiceOptions>, RecordedUsageChecks>());
         return services;
     }
 

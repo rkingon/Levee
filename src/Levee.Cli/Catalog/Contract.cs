@@ -450,6 +450,14 @@ internal static class CatalogFile
         {
             throw Unwritten(source, $"the process {processTwice.Key} is in it twice");
         }
+        if (catalog.Meters.Any(m => m is null || !MeterNames.IsName(m.Name) || !MeterNames.IsUnit(m.Unit)))
+        {
+            throw Unwritten(source, "a meter in it is null, or isn't named or united as a [Meter] is");
+        }
+        if (catalog.Meters.GroupBy(m => m.Name, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } meterTwice)
+        {
+            throw Unwritten(source, $"the meter {meterTwice.Key} is in it twice");
+        }
         var contracts = Contracts(catalog).ToList();
         if (contracts.Select(Twice).FirstOrDefault(t => t is not null) is { } named)
         {

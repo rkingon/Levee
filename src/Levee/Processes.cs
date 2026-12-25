@@ -101,7 +101,18 @@ public sealed class ProcessContext
         {
             throw new InvalidOperationException(ProcessChecks.StepSecret.Format(name, declared));
         }
-        return RecordAsync(name, run, ct);
+        if (_run is not { } processRun || _long is not { } steps)
+        {
+            return RecordAsync(name, run, ct);
+        }
+        // What a port the callback calls reports is the process's, until the callback returns.
+        return RecordAsync(name, async token =>
+        {
+            using (StepMetering.Enter(new StepMetering(Principal, steps.Scope, steps.Process, name, processRun)))
+            {
+                return await run(token).ConfigureAwait(false);
+            }
+        }, ct);
     }
 
     /// <summary>

@@ -603,6 +603,60 @@ internal static partial class Telemetry
             }),
             new KeyValuePair<string, object?>("levee.billed.reached", mayHaveReached));
 
+    private static Counter<double>? _usage;
+
+    /// <summary>
+    /// An adapter's report, by its declared meter and unit, the operation (or process) it was reported under and how that came
+    /// in: never its scope, holder or subject, which grow with callers.
+    /// </summary>
+    internal static void Usage(string meter, string unit, string operation, string entry, decimal quantity, ILogger log)
+    {
+        try
+        {
+            var counter = Volatile.Read(ref _usage) ?? Interlocked.CompareExchange(ref _usage,
+                Meter.CreateCounter<double>("levee.usage", null, "What adapters reported of each declared meter, in its unit (levee.meter.unit): sum by meter, never across them."), null) ?? _usage;
+            counter!.Add((double)quantity, new KeyValuePair<string, object?>("levee.meter", meter), new KeyValuePair<string, object?>("levee.meter.unit", unit),
+                new KeyValuePair<string, object?>(Tag.Operation, operation), new KeyValuePair<string, object?>(Tag.Entry, entry));
+        }
+        catch (Exception e)
+        {
+            try
+            {
+                LogListenerFailed(log, e, "levee.usage");
+            }
+            catch (Exception)
+            {
+            }
+        }
+    }
+
+    private static Counter<long>? _unrecorded;
+
+    /// <summary>
+    /// A recorded meter's report that wasn't recorded or couldn't be confirmed (<paramref name="code"/>, Levee's own), by the
+    /// dimensions <c>levee.usage</c> has: logged and counted here, so an adapter that goes on without reading its result loses nothing
+    /// an operator would need. Never its quantity, scope, holder or subject, nor the error's message, which may name them.
+    /// </summary>
+    internal static void UsageUnrecorded(string meter, string unit, string operation, string entry, string code, ILogger log)
+    {
+        try
+        {
+            LogUsageUnrecorded(log, meter, operation, entry, code);
+        }
+        catch (Exception)
+        {
+            // A logger that throws mustn't replace the report's answer, which its caller may be discarding.
+        }
+        Count(ref _unrecorded, "levee.usage.unrecorded", "{report}", "Recorded meters' reports not recorded, or not confirmed recorded, by meter, unit, operation, entry and why.", log,
+            new KeyValuePair<string, object?>("levee.meter", meter), new KeyValuePair<string, object?>("levee.meter.unit", unit),
+            new KeyValuePair<string, object?>(Tag.Operation, operation), new KeyValuePair<string, object?>(Tag.Entry, entry),
+            new KeyValuePair<string, object?>(Tag.ErrorType, code));
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning,
+        Message = "The meter {Meter}'s report under {Operation} ({Entry}) wasn't recorded, or couldn't be confirmed recorded ({Code}); its caller has the result")]
+    private static partial void LogUsageUnrecorded(ILogger logger, string meter, string operation, string entry, string code);
+
     private static void Count(ref Counter<long>? counter, string name, string unit, string description, ILogger log, params ReadOnlySpan<KeyValuePair<string, object?>> tags)
     {
         try

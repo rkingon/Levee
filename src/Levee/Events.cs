@@ -24,13 +24,14 @@ public sealed record ProductEvent
 
     /// <summary>
     /// <c>operation</c>, <c>custom</c> (an event the app declared), <c>subscription.open</c>, <c>subscription.close</c>,
-    /// <c>provider.attempt</c> (a vendor's send, <see cref="Provider"/>), or <c>events.dropped</c>.
+    /// <c>provider.attempt</c> (a vendor's send, <see cref="Provider"/>), <c>usage</c> (an adapter's report, <see cref="Usage"/>), or
+    /// <c>events.dropped</c>.
     /// </summary>
     public required string Kind { get; init; }
 
     /// <summary>
     /// What it's called downstream: the operation's catalog name, or the name its <see cref="ProductEventAttribute"/> gives
-    /// it; a declared event's name.
+    /// it; a declared event's name; a usage report's meter.
     /// </summary>
     public required string Event { get; init; }
 
@@ -120,6 +121,12 @@ public sealed record ProductEvent
     /// it; or one a kept read saved. Null for every other kind.
     /// </summary>
     public ProductEventProvider? Provider { get; init; }
+
+    /// <summary>
+    /// For a <c>usage</c>: what an adapter reported of a declared meter (<see cref="IUsage"/>), under the call it was reported in.
+    /// Null for every other kind.
+    /// </summary>
+    public ProductEventUsage? Usage { get; init; }
 
     /// <summary>The operation's input type, found by its catalog name: what <see cref="Is{T}"/> compares an operation's event by.</summary>
     internal Type? Declared { get; init; }
@@ -327,6 +334,16 @@ public sealed record ProductEventProvider(string Name, string Action, string Out
 
     /// <summary>For one saved, the billed send whose answer the kept read holds: that send's <see cref="Call"/>.</summary>
     public string? SavedFrom { get; init; }
+}
+
+/// <summary>A <c>usage</c> event's report: how much of which meter, in its unit.</summary>
+/// <param name="Meter">The meter, as <see cref="MeterAttribute"/> names it.</param>
+/// <param name="Unit">Its unit, as declared.</param>
+/// <param name="Quantity">How much was reported.</param>
+public sealed record ProductEventUsage(string Meter, string Unit, decimal Quantity)
+{
+    /// <summary>A recorded meter's report's id, as <see cref="IUsageRecords"/> reads it back; null for a meter observed alone.</summary>
+    public Guid? Record { get; init; }
 }
 
 /// <summary>
@@ -661,13 +678,16 @@ internal sealed record TrackedEvent(Type Type, string Name, string Properties);
 
 /// <summary>
 /// What's observed in the process and has no row to be read from (a refusal, a read, a stream, a request), handed to every
-/// drain's own buffer: a slow or failing drain fills its own and drops from it, never another's.
+/// drain's own buffer: a slow or failing drain fills its own and drops from it, never another's. And to each tap a test
+/// composed (Levee.Testing's capture), as Levee built it, whatever a drain's filter takes.
 /// </summary>
-internal sealed class ObservedEvents(IReadOnlyList<ObservedBuffer> drains, string? appVersion)
+internal sealed class ObservedEvents(IReadOnlyList<ObservedBuffer> drains, string? appVersion, IReadOnlyList<IObservedTap>? taps = null)
 {
     public string? AppVersion { get; } = appVersion;
 
     public IReadOnlyList<ObservedBuffer> Drains { get; } = drains;
+
+    public IReadOnlyList<IObservedTap> Taps { get; } = taps ?? [];
 
     public ObservedBuffer Of(string drain) => Drains.First(d => d.Drain == drain);
 
@@ -678,13 +698,31 @@ internal sealed class ObservedEvents(IReadOnlyList<ObservedBuffer> drains, strin
         {
             each.Publish(observed);
         }
+        foreach (var tap in Taps)
+        {
+            try
+            {
+                tap.Publish(observed);
+            }
+            catch (Exception)
+            {
+                // A test's tap failing loses the event for that tap alone, as a drain's filter failing does.
+            }
+        }
     }
 
     public static string NewId() => Guid.CreateVersion7().ToString();
 
-    /// <summary>The app's, where a drain takes observed events; null where none does, so nothing is built for them.</summary>
+    /// <summary>The app's, where a drain takes observed events or a test taps them; null where none does, so nothing is built for them.</summary>
     public static ObservedEvents? In(IServiceProvider services) =>
-        services.GetService(typeof(ObservedEvents)) is ObservedEvents { Drains.Count: > 0 } events ? events : null;
+        services.GetService(typeof(ObservedEvents)) is ObservedEvents events && (events.Drains.Count > 0 || events.Taps.Count > 0) ? events : null;
+}
+
+/// <summary>Where a test sees each observed event as Levee built it (Levee.Testing's <c>AddLeveeObservedEvents</c>); never the app's.</summary>
+internal interface IObservedTap
+{
+    /// <summary>Told on the call's own path: it never blocks or throws.</summary>
+    void Publish(ProductEvent observed);
 }
 
 /// <summary>
@@ -784,6 +822,8 @@ internal static class ObservedFacts
 
     public const string ProviderKind = "provider.attempt";
 
+    public const string UsageKind = "usage";
+
     public static IEnumerable<ProductEvent> Of(Observation observed, TimeSpan elapsed, string? appVersion)
     {
         // A recheck is the stream going on, not a call; a write that committed is read from its audit record, and one answered
@@ -860,6 +900,26 @@ internal static class ObservedFacts
             AppVersion = appVersion,
             Provider = provider,
         };
+
+    /// <summary>An adapter's report of <paramref name="usage"/>, under <paramref name="caller"/>, the call it was reported in.</summary>
+    public static ProductEvent Usage(ProviderCaller caller, ProductEventUsage usage, DateTimeOffset at, string? traceId, string? appVersion) => new()
+    {
+        EventId = ObservedEvents.NewId(),
+        Source = EventFacts.Observed,
+        Kind = UsageKind,
+        Event = usage.Meter,
+        At = at,
+        Operation = caller.Operation,
+        Scope = caller.Scope.Key,
+        Holder = HolderOf(caller.Scope),
+        Subject = caller.Principal.Subject,
+        SubjectKind = EventFacts.Name(Dispatcher.KindOf(caller.Principal)),
+        Credential = EventFacts.Name(caller.Credential),
+        Entry = EventFacts.Name(caller.Entry),
+        TraceId = traceId,
+        AppVersion = appVersion,
+        Usage = usage,
+    };
 
     /// <summary>A stream's end, however it ended: its reader done with it (<c>ok</c>), its handler failing mid-way, or cancelled.</summary>
     public static ProductEvent? Closed(SubscriptionContext context, StreamFacts facts, DateTimeOffset at, TimeSpan open, Error? error, string? appVersion) =>

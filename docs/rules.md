@@ -3443,6 +3443,86 @@ Right: the machine's id, its access token the adapter's own.
 public sealed record Machine(string Id);
 ```
 
+## LEVEE145: A meter is declared by the adapter that reports it
+
+Usage a vendor counts outside `Levee.Http` (a CLI's tokens, a socket's seconds of audio, a cost the adapter computed) is
+reported through `IUsage.RecordAsync`, under a meter's name. The name is what a report downstream is keyed by and what the
+`levee.usage` metric is dimensioned by, so it's a bounded set the catalog lists: each is declared, with its unit and
+whether its reports are recorded, by `[Meter("assistant.tokens.input", "{token}")]` on the class that reports it, where the
+vendor's units are known ([Usage an adapter meters](providers.md#usage-an-adapter-meters)).
+
+So the build holds three things:
+
+- **A meter is declared on an adapter-side class**: a class of an Adapter or Infrastructure project (a port's adapter, a
+  provider's typed client, a transport adapters share), or a test's own. Application, the core and a web neither declare
+  one nor report usage: a vendor's count is the adapter's to know.
+- **It's well formed and declared once on its class**: a name of lowercase words of letters, digits and underscores
+  separated by dots (at most 128 characters), a unit of printable ASCII without spaces (at most 32, OpenTelemetry's form:
+  `{token}`, `s`, `USD`).
+- **A name the build can see is one the reporting class declares**: a constant, either side of a conditional or a
+  coalescing, a switch's arms, each declared by the class calling `RecordAsync` or one it's nested in. A shared helper
+  declares what it reports itself; two classes may declare one meter, alike. A name computed at run time is held as it's
+  reported, to every meter the composition declares, and refused when none does
+  ([run-time checks](reference/run-time-checks.md#metered-usage)); one name declared unalike by two classes stops the
+  Host's start ([startup checks](reference/startup-checks.md#metered-usage)).
+
+Wrong: a meter the adapter doesn't declare.
+
+<!-- snippet: levee145-wrong -->
+```csharp
+// Wrong: a meter the adapter doesn't declare, so nothing says its unit, and a dashboard keyed by it counts a name no one declared.
+public Task<Result<Unit>> CountAsync(long tokens, CancellationToken ct) =>
+    usage.RecordAsync("assistant.tokens", tokens, ct);
+```
+<!-- end-snippet -->
+
+Right: each meter declared on the adapter that reports it, its unit with it.
+
+<!-- snippet: usage-adapter -->
+```csharp
+// The CLI prints its answer, what it used and what that cost as JSON. The tokens are observed; the cost is recorded, so neither
+// a step that fails after it nor a crash takes back what the vendor already counted.
+[Meter("assistant.tokens.input", "{token}")]
+[Meter("assistant.tokens.output", "{token}")]
+[Meter("assistant.cost", "USD", Recorded = true)]
+internal sealed class CliAssistant(IUsage usage) : IAssistant
+{
+    private static readonly JsonSerializerOptions Snake = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
+
+    public async Task<Result<Draft>> DraftAsync(string prompt, CancellationToken ct)
+    {
+        using var cli = new Process { StartInfo = new ProcessStartInfo("assistant", ["--print", "--output-format", "json", prompt]) { RedirectStandardOutput = true } };
+        cli.Start();
+        AssistantAnswer answer;
+        try
+        {
+            answer = await JsonSerializer.DeserializeAsync<AssistantAnswer>(cli.StandardOutput.BaseStream, Snake, ct)
+                ?? throw new InvalidDataException("The assistant answered nothing.");
+            await cli.WaitForExitAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            cli.Kill(entireProcessTree: true);
+            await cli.WaitForExitAsync(CancellationToken.None);
+            throw;
+        }
+        // Reported once the vendor counted it, whether or not the draft is any use. The vendor already spent it, so a report
+        // that isn't recorded doesn't fail the draft: Levee logs it, counts it and says so in readiness.
+        await usage.RecordAsync("assistant.tokens.input", answer.Usage.InputTokens, ct);
+        await usage.RecordAsync("assistant.tokens.output", answer.Usage.OutputTokens, ct);
+        // The CLI's cost is a binary double (0.0015531999999999998): read as a decimal, it's rounded once, to the
+        // millionth of a dollar the app bills in, before it's reported.
+        await usage.RecordAsync("assistant.cost", decimal.Round(answer.TotalCostUsd, 6, MidpointRounding.AwayFromZero), ct);
+        return cli.ExitCode == 0 ? new Draft(answer.Result) : Error.Unavailable("assistant.failed", $"The assistant exited {cli.ExitCode}.");
+    }
+
+    private sealed record AssistantAnswer(string Result, decimal TotalCostUsd, AssistantUsed Usage);
+
+    private sealed record AssistantUsed(long InputTokens, long OutputTokens);
+}
+```
+<!-- end-snippet -->
+
 ## LEVEE150: A user's refresh token is exchanged by Levee
 
 A refresh token is spent as it's sent: rotated by the vendor, and sent again (a retry after the wire, a job's next run,
