@@ -101,7 +101,10 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             return await HeldAsync(holder, scheme, login, evidence, address, ct, info);
         }
         var declared = dev?.Declares(scheme.Name, info.ProviderKey) == true;
-        var vouched = invited.Holds ? invited.Vouched(scheme, info.Principal) : null;
+        var answer = answers.Answer(info);
+        // Judged by the answer the new account keeps, which the match of its invitation or staff grant reads next: one that
+        // keeps no claims vouches for nothing.
+        var vouched = invited.Holds && answer.Identities is { } identities ? invited.Vouched(scheme, LoginAnswer.Principal(identities)) : null;
         // Asked before the person is: under invite-only, no choice of theirs makes an account no invitation names, though one
         // with an account may still add the login to it.
         var admitted = declared || await AdmittedAsync(scheme, vouched, ct);
@@ -109,13 +112,13 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             || scheme.Supplied is null && methods.NewWithoutAskingSchemes.Contains(scheme.Name)
             || declared))
         {
-            return await NewAsync(scheme, login, evidence, address, answers.Answer(info), direct: true, ct);
+            return await NewAsync(scheme, login, evidence, address, answer, direct: true, ct);
         }
         // No account holds it: where it goes is the person's to say, so nothing is made yet.
         var pending = new PendingLogin(info.LoginProvider, info.ProviderKey, scheme.DisplayName, info.Principal.FindFirstValue(ClaimTypes.Name),
-            Guid.NewGuid(), ReturnUrl, Evidence: evidence, Answer: answers.Answer(info), Authority: authority, Address: address);
+            Guid.NewGuid(), ReturnUrl, Evidence: evidence, Answer: answer, Authority: authority, Address: address);
         var kept = pending.Keep(HttpContext);
-        if (!kept && pending.Answer is { Identities: not null } answer)
+        if (!kept && answer.Identities is not null)
         {
             // An answer too large to carry here vouches for nothing, rather than refusing the login.
             pending = pending with { Answer = answer with { Identities = null } };

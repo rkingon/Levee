@@ -200,6 +200,86 @@ public sealed class StaffTests(PostgresFixture postgres) : IClassFixture<Postgre
     }
 
     [Fact]
+    public async Task Staffs_admission_answers_as_a_match_would_and_matches_no_one_and_only_levees_staff_unit_asks_it()
+    {
+        var (app, _) = await DatabaseAsync();
+        using var host = Build(app);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var staff = new StaffUnit(dispatcher);
+        var byAddress = await GrantAsync(dispatcher, address: "Ada@Corp.test");
+        var byPhone = await GrantAsync(dispatcher, address: "+1 (555) 010-0100");
+        var byDomain = await GrantAsync(dispatcher, domain: "inside.corp.test");
+        var revoked = await GrantAsync(dispatcher, domain: "gone.corp.test");
+        Assert.True((await dispatcher.SendAsync(new RevokeStaff(revoked.Id), Admin, Ct)).Value);
+        string[] Canonical(string address) => [Addresses.Canonical(address)!];
+
+        var admitted = new[]
+        {
+            await staff.AdmitsAsync(Canonical(" ADA@corp.TEST "), Ct),
+            await staff.AdmitsAsync(Canonical("+15550100100"), Ct),
+            await staff.AdmitsAsync(Canonical("Zoe@Inside.Corp.Test"), Ct),
+            await staff.AdmitsAsync(Canonical("\"a@b\"@inside.corp.test"), Ct),
+        };
+        var refused = new[]
+        {
+            await staff.AdmitsAsync(Canonical("\"x@inside.corp.test@y\"@attacker.test"), Ct),
+            await staff.AdmitsAsync(Canonical("eve@gone.corp.test"), Ct),
+            await staff.AdmitsAsync(Canonical("eve@sub.inside.corp.test"), Ct),
+            await staff.AdmitsAsync([], Ct),
+        };
+        var listed = (await dispatcher.SendAsync(new ListStaff(), Admin, Ct)).Value;
+        await staff.MatchAsync(Unique("ada"), Canonical("ada@corp.test"), Ct);
+        var taken = await staff.AdmitsAsync(Canonical("ada@corp.test"), Ct);
+        await using var connection = new NpgsqlConnection(app);
+        await connection.OpenAsync(Ct);
+        var direct = await Assert.ThrowsAsync<PostgresException>(async () =>
+        {
+            await using var command = new NpgsqlCommand("select levee_staff_admits(array['ADA@CORP.TEST'])", connection);
+            await command.ExecuteScalarAsync(Ct);
+        });
+
+        Assert.All(admitted, Assert.True);
+        Assert.All(refused, Assert.False);
+        Assert.All(listed.Where(g => g.Id == byAddress.Id || g.Id == byPhone.Id || g.Id == byDomain.Id), g => Assert.Empty(g.Subjects));
+        Assert.False(taken);
+        Assert.Equal("42501", direct.SqlState);
+    }
+
+    /// <summary>
+    /// 0.24.1's identity schema (4) adds only <c>levee_staff_admits</c>: a 0.24.0 installation (3) refuses a Host's start until the
+    /// owner runs the modules and the grants, and then the runtime role matches and admits through Levee's staff unit.
+    /// </summary>
+    [Fact]
+    public async Task An_identity_installation_of_version_3_refuses_the_start_until_its_modules_and_grants_run_then_matches_and_admits()
+    {
+        var (app, owner) = await DatabaseAsync();
+        StaffSeen grant;
+        using (var granting = Build(app))
+        {
+            grant = await GrantAsync(granting.Services.GetRequiredService<Dispatcher>(), domain: "upgraded.corp.test");
+        }
+        await OwnerAsync(owner, $"""
+            drop function levee_staff_admits(text[]);
+            delete from levee_module_function where module = '{IdentityModuleSchema.Name}' and function = 'public.levee_staff_admits(text[])';
+            update levee_module set version = 3 where name = '{IdentityModuleSchema.Name}';
+            """);
+        using (var older = Build(app))
+        {
+            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => older.StartAsync(Ct));
+            Assert.Contains(PostgresChecks.ModuleOlder.Format(IdentityModuleSchema.Name, "public", 3, IdentityModuleSchema.Version), refused.Message, StringComparison.Ordinal);
+        }
+
+        await OwnerAsync(owner, PostgresFixture.Modules + "\n" + LeveeSchema.Grants("app"));
+        using var host = Build(app);
+        await host.StartAsync(Ct);
+        var staff = new StaffUnit(host.Services.GetRequiredService<Dispatcher>());
+
+        Assert.True(await staff.AdmitsAsync(["ADA@UPGRADED.CORP.TEST"], Ct));
+        Assert.Equal(grant.Id, await staff.MatchAsync(Unique("ada"), ["ADA@UPGRADED.CORP.TEST"], Ct));
+        await host.StopAsync(Ct);
+    }
+
+    [Fact]
     public async Task A_kept_read_reaching_the_staff_list_through_another_is_never_kept_past_a_sign_in()
     {
         var (app, _) = await DatabaseAsync();

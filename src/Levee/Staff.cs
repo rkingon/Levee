@@ -60,6 +60,9 @@ internal interface IStaffStore
 {
     Task<Guid?> MatchAsync(string subject, IReadOnlyList<string> addresses, CancellationToken ct);
 
+    /// <summary>Whether <see cref="MatchAsync"/> would match one of <paramref name="addresses"/> to a live grant; nothing is matched.</summary>
+    Task<bool> AdmitsAsync(IReadOnlyList<string> addresses, CancellationToken ct);
+
     Task<bool> LiveAsync(Guid id, string subject, CancellationToken ct);
 
     /// <summary>

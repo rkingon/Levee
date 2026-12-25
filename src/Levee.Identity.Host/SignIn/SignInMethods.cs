@@ -217,8 +217,9 @@ public sealed class SignInMethods
     /// <summary>
     /// No account is made but for an invitation: a first sign-in makes one only for the address it just proved (a code's, or
     /// the email an external login's provider vouches for, <see cref="EmailVouchedBy(string, Func{ClaimsPrincipal, string?})"/>)
-    /// where a pending invitation names it, a partition's or a parent's. Anyone else is told so, and nothing is made: the app's
-    /// own pages read <c>sign_in.uninvited</c>. An account that exists signs in as it does, and the Tool's
+    /// where a pending invitation names it, a partition's or a parent's, or, where the app declares staff, a live staff grant would
+    /// match it as they sign in. Anyone else is told so, and nothing is made: the app's own pages read <c>sign_in.uninvited</c>.
+    /// An account that exists signs in as it does, and the Tool's
     /// <c>LeveeIdentitySetup.PersonAsync</c> makes a person whatever this says. A login of a scheme the app supplies makes an
     /// account only where it's provisioned in its tenant's partition (<see cref="ExternalScheme.ProvisionedIn"/>), which is
     /// that tenant's admission. Refused at start beside guests, or a way to register with no address to prove.

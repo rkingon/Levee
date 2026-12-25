@@ -527,6 +527,11 @@ the persona signs in by a code to it, so the Host declares that method (`SmsCode
 email): one seeded for a method the Host doesn't declare has no way in. Seed once every Host runs this release, since an
 earlier one decides a guest's promotion without the claim.
 
+A persona is reached by a code to its address alone: an external login's first sign-in makes an account of its own, never
+the persona's (an address a provider vouches for is never matched to an account), and what was seeded for the persona stays
+with it. Where staff sign in by an external login alone, grant them ([Staff granted by the platform](#staff-granted-by-the-platform))
+rather than seeding personas.
+
 ## An external login added to an account
 
 A person who signed up by a code and then tries a provider gets no second account: the page their provider sends them back
@@ -1628,6 +1633,9 @@ decided afresh. That holds once every Host that validates or introspects a staff
 nor a read that reaches it through others is ever kept (`[Cached]`). Undeclared, `IStaff` is refused and no one is matched; declared, the Host starts only
 where the database keeps staff (an installation from before 0.12.0 runs `UpgradeLeveeSchema` and its grants first).
 Staff the app decides from a table of its own are held as before, to its decision at each refresh.
+Under invite-only ([Invite-only](#invite-only)) a grant admits a new account too: the first sign-in of an address a live
+grant would match (an address's no one has taken, or an email at a domain's) makes its account, which the grant then
+matches, so staff a domain grants need no invitation and no persona the Tool makes.
 
 **Held:** `IStaff` outside a handler or the platform's operations, changed from an operation declaring no write, undeclared, or listed by a
 `[Cached]` read throws ([run-time checks](reference/run-time-checks.md#security)); staff declared where the database
@@ -1767,8 +1775,10 @@ An app on [an external provider](#an-external-provider) reads them from its own 
 ### Invite-only
 
 A B2B app whose people arrive by invitation alone says so: `o.SignIn.InviteOnly()`. A first sign-in then makes an account
-only for the address it just proved where a pending invitation names it, a partition's or a parent's: a code's address,
-as the code is redeemed, or the email an external login's provider vouches for (`EmailVouchedBy`), at its callback. Anyone
+only for the address it just proved where a pending invitation names it, a partition's or a parent's, or, where the app
+declares staff (`o.Staff()`), where a live staff grant would match it ([Staff granted by the platform](#staff-granted-by-the-platform)):
+a code's address, as the code is redeemed, or the email an external login's provider vouches for (`EmailVouchedBy`) in the
+answer the new account keeps, at its callback. Anyone
 else is told who they proved they are and that no account was made, and nothing is: the provider's pages say so, the
 external login's offering "Use another account" (the provider asked again, `prompt=select_account`) and, for someone with
 an account, signing into it to add the login, never "I'm new here"; the app's own pages read `sign_in.uninvited`. Sending a
@@ -1815,8 +1825,14 @@ address masked (`r***@d2.com`), so the page can say "you're signed in as `rod@d1
 another address" and offer to sign out, rather than `scope.uninvited`. Nothing is accepted, linked or merged: someone with
 two addresses at two organizations has two accounts, each joining by its own invitation.
 
-**Held:** under `InviteOnly()` no first sign-in makes an account for an address it didn't prove or no pending invitation
-names, by a code, the first-party grant or an external login, whatever the person posts; beside guests, a registration
+A staff grant admits the account and nothing more: the grant is matched as anyone's is, where the sign-in decision or the
+staff pages ask, so with no decision the token a new account's first sign-in is issued is a person's, a revoked grant
+taking nothing from it. An address's grant admits each account that proves its address until one of them is matched to it,
+as a pending invitation does; after, it admits no one.
+
+**Held:** under `InviteOnly()` no first sign-in makes an account for an address it didn't prove, or that neither a pending
+invitation names nor a live staff grant would match, by a code, the first-party grant or an external login, whatever the
+person posts; beside guests, a registration
 with no address to prove, or no Levee.Invitations, it doesn't start ([startup checks](reference/startup-checks.md#sign-in));
 an accept naming its invitation is told the address only where that invitation is pending in its partition, and joins no
 one by it. **You decide:** whether sign-in is invite-only, which providers vouch for an address, what the invitation's
