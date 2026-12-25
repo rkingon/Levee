@@ -17,6 +17,7 @@ Levee.IStaffApprovals.HeldAsync(string, System.Threading.CancellationToken)
 Levee.IStaffApprovals.PendingAsync(string, System.Threading.CancellationToken)
 Levee.IStaffApprovals.SpendAsync(Levee.StaffApproval, System.Threading.CancellationToken)
 Levee.IStaffStore
+Levee.IStaffStore.AdmitsAsync(System.Collections.Generic.IReadOnlyList<string>, System.Threading.CancellationToken)
 Levee.IStaffStore.HoldAsync(System.Guid, string, System.Threading.CancellationToken)
 Levee.IStaffStore.LiveAsync(System.Guid, string, System.Threading.CancellationToken)
 Levee.IStaffStore.MatchAsync(string, System.Collections.Generic.IReadOnlyList<string>, System.Threading.CancellationToken)

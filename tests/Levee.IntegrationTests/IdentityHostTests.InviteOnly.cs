@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.RegularExpressions;
 using System.Web;
 using Levee.Identity;
 using Microsoft.AspNetCore.Builder;
@@ -152,6 +153,162 @@ public sealed partial class IdentityHostTests
         Assert.Null(await FirstPartyHolderAsync(app, stranger));
         Assert.Equal(HttpStatusCode.OK, granted);
         Assert.NotNull(await FirstPartyHolderAsync(app, invited));
+    }
+
+    private static async Task<Guid> GrantedAsync(WebApplication app, IOperation<StaffSeen> grant)
+    {
+        var granted = await app.Services.GetRequiredService<Dispatcher>().SendAsync(grant, PlatformAdmin, Ct);
+        Assert.True(granted.IsSuccess, granted.Error?.Code);
+        return granted.Value.Id;
+    }
+
+    /// <summary>The grant <paramref name="subject"/> is matched to by the addresses their account holds, as their next sign-in's decision matches it.</summary>
+    private static async Task<Guid?> StaffMatchedAsync(WebApplication app, string subject)
+    {
+        using var scope = app.Services.CreateScope();
+        var addresses = await VerifiedAddresses.OfAsync(scope.ServiceProvider, new Person(subject), "test", Ct);
+        return await app.Services.GetRequiredService<StaffUnit>().MatchAsync(subject, addresses, Ct);
+    }
+
+    private static async Task<string> CodeRefusedAsync(WebApplication app, string address)
+    {
+        using var http = Client(app);
+        using (await SendCodeAsync(http, address))
+        {
+        }
+        using var refused = await VerifyAsync(http, address);
+        return await refused.Content.ReadAsStringAsync(Ct);
+    }
+
+    /// <summary>A wrong code for <paramref name="address"/>: its status and its error, which say nothing of who the address is.</summary>
+    private static async Task<(HttpStatusCode Status, string Error)> WrongCodeAsync(WebApplication app, string address)
+    {
+        using var http = Client(app);
+        using (await SendCodeAsync(http, address))
+        {
+        }
+        using var wrong = await VerifyAsync(http, address, Outbox.Last(address) == "000000" ? "111111" : "000000");
+        var page = await wrong.Content.ReadAsStringAsync(Ct);
+        return (wrong.StatusCode, string.Join(" ", Regex.Matches(page, "role=\"alert\"[^>]*>([^<]+)<").Select(m => WebUtility.HtmlDecode(m.Groups[1].Value).Trim()).Where(t => t.Length > 0)));
+    }
+
+    [Fact]
+    public async Task Under_invite_only_a_live_staff_grant_admits_a_new_account_for_an_address_it_would_match_and_then_matches_it()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, InviteOnly, staff: true);
+        var domain = $"staff{Guid.NewGuid():N}.test";
+        var (kim, lee, byAddress, revoked, taken, stranger) = ($"kim@{domain}", $"lee@{domain}", Address(), Address(), Address(), Address());
+        var domainGrant = await GrantedAsync(app, new GrantStaffDomain(domain));
+        var addressGrant = await GrantedAsync(app, new GrantStaff(byAddress));
+        await StaffRevokedAsync(app, await GrantedAsync(app, new GrantStaff(revoked)));
+        await GrantedAsync(app, new GrantStaff(taken));
+        await app.Services.GetRequiredService<StaffUnit>().MatchAsync($"another-{Guid.NewGuid():N}", [Addresses.Canonical(taken)!], Ct);
+
+        // A code's send says nothing of a grant: it answers a granted address as any other.
+        using var sending = Client(app);
+        using var strangers = Client(app);
+        using var grantedSend = await SendCodeAsync(sending, kim);
+        using var strangerSend = await SendCodeAsync(strangers, stranger);
+        using (await CodeBrowserAsync(app, kim))
+        {
+        }
+        using (await CodeBrowserAsync(app, byAddress))
+        {
+        }
+        using var api = Client(app);
+        var (session, verification) = await FirstVerifiedAsync(api, lee);
+        var (firstParty, tokens) = await FirstGrantAsync(api, verification, session);
+        var refused = new[] { await CodeRefusedAsync(app, revoked), await CodeRefusedAsync(app, taken), await CodeRefusedAsync(app, stranger) };
+        var wrongStranger = Address();
+        var (grantedWrong, strangerWrong) = (await WrongCodeAsync(app, $"ann@{domain}"), await WrongCodeAsync(app, wrongStranger));
+        var (grantedWrongHeld, strangerWrongHeld) = (await HeldByEmailAsync(app, $"ann@{domain}"), await HeldByEmailAsync(app, wrongStranger));
+        var kimMatched = await StaffMatchedAsync(app, (await HeldByEmailAsync(app, kim))!.Id);
+        var who = await WhoAsync(api, tokens);
+        // With no decision declared, the grant admits the account and issues no staff token.
+        await StaffRevokedAsync(app, domainGrant);
+        var afterRevoked = await WhoAsync(api, tokens);
+
+        Assert.Equal((grantedSend.StatusCode, grantedSend.Headers.Location?.ToString().Split('?')[0]), (strangerSend.StatusCode, strangerSend.Headers.Location?.ToString().Split('?')[0]));
+        Assert.Equal(strangerWrong, grantedWrong);
+        Assert.Contains("That code isn't right.", grantedWrong.Error, StringComparison.Ordinal);
+        Assert.Null(grantedWrongHeld);
+        Assert.Null(strangerWrongHeld);
+        Assert.Equal(("Person", (await FirstPartyHolderAsync(app, lee))!.Id), (who.Kind, who.Subject));
+        Assert.Equal(who.Subject, afterRevoked.Subject);
+        Assert.Equal(addressGrant, await StaffMatchedAsync(app, (await HeldByEmailAsync(app, byAddress))!.Id));
+        Assert.Equal(HttpStatusCode.OK, firstParty);
+        Assert.Equal(domainGrant, kimMatched);
+        Assert.All(refused, told => Assert.Contains("has no invitation here, so no account was made.", told, StringComparison.Ordinal));
+        Assert.Null(await HeldByEmailAsync(app, revoked));
+        Assert.Null(await HeldByEmailAsync(app, taken));
+        Assert.Null(await HeldByEmailAsync(app, stranger));
+    }
+
+    [Fact]
+    public async Task Under_invite_only_a_staff_grant_admits_no_one_where_the_app_no_longer_declares_staff()
+    {
+        var db = await DatabaseAsync();
+        var domain = $"staff{Guid.NewGuid():N}.test";
+        await using (var granting = await HostAsync(db, InviteOnly, staff: true))
+        {
+            await GrantedAsync(granting, new GrantStaffDomain(domain));
+        }
+        await using var app = await HostAsync(db, InviteOnly);
+
+        var told = await CodeRefusedAsync(app, $"kim@{domain}");
+
+        Assert.Contains("has no invitation here, so no account was made.", told, StringComparison.Ordinal);
+        Assert.Null(await HeldByEmailAsync(app, $"kim@{domain}"));
+    }
+
+    [Fact]
+    public async Task Under_invite_only_a_google_only_login_vouching_a_granted_address_makes_its_account_which_the_grant_then_matches()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => m.ExternalLogins().EmailVouchedBy("Test", Vouched).NewWithoutAsking("Test").InviteOnly(), services: TestProviderAdded, staff: true);
+        var domain = $"staff{Guid.NewGuid():N}.test";
+        var grant = await GrantedAsync(app, new GrantStaffDomain(domain));
+        var (kim, unvouched, unkept) = (Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"));
+
+        using var kims = ExternalClient(app, kim, $"Kim|kim@{domain}|true");
+        using var made = await ExternalAsync(kims);
+        using var unvoucheds = ExternalClient(app, unvouched, $"Ann|ann@{domain}|false");
+        using var notVouched = await ExternalAsync(unvoucheds);
+        // An answer too large to keep vouches for nothing at the next match, so it admits nothing now.
+        using var unkepts = ExternalClient(app, unkept, $"Bo|bo@{domain}|true|pad:160");
+        using var notKept = await ExternalAsync(unkepts);
+        // So does an invitation's: an account it admitted would never be matched to it.
+        var (invited, invitedUnkept) = (Address(), Guid.NewGuid().ToString("N"));
+        await InvitedAsync(app, db, invited);
+        using var invitedUnkepts = ExternalClient(app, invitedUnkept, $"Cy|{invited}|true|pad:160");
+        using var invitedNotKept = await ExternalAsync(invitedUnkepts);
+
+        Assert.Equal("/", made.Headers.Location?.ToString());
+        Assert.Equal(grant, await StaffMatchedAsync(app, (await HolderOfAsync(app, kim))!));
+        Assert.Contains("has no invitation here", await notVouched.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Null(await HolderOfAsync(app, unvouched));
+        Assert.Null(await HolderOfAsync(app, unkept));
+        Assert.Null(await HolderOfAsync(app, invitedUnkept));
+    }
+
+    [Fact]
+    public async Task Under_invite_only_a_staff_grant_revoked_before_new_here_is_posted_makes_no_account()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => { Vouching(m); m.InviteOnly(); }, services: TestProviderAdded, staff: true);
+        var (address, key) = (Address(), Guid.NewGuid().ToString("N"));
+        var grant = await GrantedAsync(app, new GrantStaff(address));
+
+        using var http = ExternalClient(app, key, $"Kim|{address}|true");
+        using var asked = await ExternalAsync(http);
+        var offered = await asked.Content.ReadAsStringAsync(Ct);
+        await StaffRevokedAsync(app, grant);
+        using var made = await PostAsync(http, "Identity/Account/ExternalLogin", "New", ("Nonce", Nonce(offered)));
+
+        Assert.Contains("I'm new here", offered, StringComparison.Ordinal);
+        Assert.Contains("has no invitation here", await made.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Null(await HolderOfAsync(app, key));
     }
 
     [Fact]

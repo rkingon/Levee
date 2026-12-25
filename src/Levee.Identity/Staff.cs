@@ -114,6 +114,9 @@ internal sealed class PostgresStaffStore(DbContext db, IAmbientTransaction ambie
         await db.Database.SqlQuery<Guid?>(FormattableStringFactory.Create(
             $"select {Schema}.levee_staff_match({{0}}, {{1}}) as \"Value\"", subject, (object)addresses.ToArray())).SingleAsync(ct);
 
+    public Task<bool> AdmitsAsync(IReadOnlyList<string> addresses, CancellationToken ct) =>
+        db.Database.SqlQuery<bool>(FormattableStringFactory.Create($"select {Schema}.levee_staff_admits({{0}}) as \"Value\"", (object)addresses.ToArray())).SingleAsync(ct);
+
     public Task<bool> LiveAsync(Guid id, string subject, CancellationToken ct) =>
         db.Database.SqlQuery<bool>(FormattableStringFactory.Create($"select {Schema}.levee_staff_live({{0}}, {{1}}) as \"Value\"", id, subject)).SingleAsync(ct);
 

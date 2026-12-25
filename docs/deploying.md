@@ -122,6 +122,22 @@ An upgrade is a release like any other, its Tool first. Each step, in order:
 6. **Then the Hosts**, as [the release](#the-release) rolls them, or, where the release's section below says so, started once
    the Tool is done, the old release stopped before it ran.
 
+### From 0.24.0 to 0.24.1
+
+0.24.1 moves sign-in's module (`Levee.Identity`) to schema 4: a read of whether a staff grant would match an address,
+which invite-only's admission asks, beside what 0.24.0 reads. Levee's own schema is as 0.24.0 left it, and the app writes
+no migration. In order:
+
+1. **The tool and the packages, to 0.24.1**, as for any release ([Upgrading](#upgrading)).
+2. **The Tool, then the Hosts**, as for any release: the modules and Levee's grants. Until both have run, every 0.24.1 Host
+   that composes `Levee.Identity`, staff declared or not, refuses to start, naming this fix (`ModuleOlder`). A 0.24.0 Host
+   runs as before on schema 4, so the 0.24.0 image stays the rollback: roll back the Hosts only, never the Tool, since the
+   0.24.0 Tool refuses to install schema 3 over 4.
+
+Under `o.SignIn.InviteOnly()` with `o.Staff()`, a live staff grant now admits a new account for an address it would match,
+as a pending invitation does ([Invite-only](sign-in.md#invite-only)). An app that meant invitations alone to make its staff's
+accounts revokes its domain grants and the address grants no one has taken, and invites them instead.
+
 ### From 0.23 to 0.24
 
 0.24 adds to Levee.Invitations' schema (version 5) the read an accepting write that names its invitation is told the

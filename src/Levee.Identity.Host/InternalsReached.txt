@@ -265,6 +265,7 @@ Levee.IStaffStanding
 Levee.IStaffStanding.HoldsAsync(string, Levee.StaffConsent, System.Threading.CancellationToken)
 Levee.IStaffStanding.Still(string, Levee.StaffConsent)
 Levee.IStaffStore
+Levee.IStaffStore.AdmitsAsync(System.Collections.Generic.IReadOnlyList<string>, System.Threading.CancellationToken)
 Levee.IStaffStore.LiveAsync(System.Guid, string, System.Threading.CancellationToken)
 Levee.IStaffStore.MatchAsync(string, System.Collections.Generic.IReadOnlyList<string>, System.Threading.CancellationToken)
 Levee.LeveeClaims.FirstParty

@@ -13,8 +13,11 @@ internal sealed class IdentityModuleSchema : ModuleSchema
     /// <summary>The module's name, as its package and its Host side declare it.</summary>
     public const string Name = "identity";
 
-    /// <summary>The module's schema's version: raised whenever its install makes something an earlier one didn't.</summary>
-    public const int Version = 3;
+    /// <summary>
+    /// The module's schema's version: raised whenever its install makes something an earlier one didn't. 4 asks whether a grant
+    /// would match an address without matching it (<c>levee_staff_admits</c>).
+    /// </summary>
+    public const int Version = 4;
 
     /// <summary>The platform's grants of staff standing (<see cref="IStaff"/>), each an address or a domain.</summary>
     internal const string StaffTable = "levee_staff";
@@ -386,7 +389,7 @@ internal sealed class IdentityModuleSchema : ModuleSchema
     internal static string[] StaffFunctions(string schema) =>
     [
         $"{schema}.levee_staff_grant(uuid, text, text)", $"{schema}.levee_staff_revoke(uuid)", $"{schema}.levee_staff_revoke_now(uuid)", $"{schema}.levee_staff_list()",
-        $"{schema}.levee_staff_match(text, text[])", $"{schema}.levee_staff_live(uuid, text)",
+        $"{schema}.levee_staff_match(text, text[])", $"{schema}.levee_staff_admits(text[])", $"{schema}.levee_staff_live(uuid, text)",
     ];
 
     /// <summary>
@@ -517,6 +520,21 @@ internal sealed class IdentityModuleSchema : ModuleSchema
                   order by s.granted_at, s.id limit 1 for share;
                 return v_id;
               end $$;
+            -- Whether levee_staff_match would match one of p_addresses (canonical) to a live grant, matching nothing: an address
+            -- grant no one has taken, or a grant of an email's domain. What invite-only admits a new account by (4).
+            create or replace function {{schema}}.levee_staff_admits(p_addresses text[]) returns boolean
+              language plpgsql stable security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                if not {{schema}}.levee_staff_reader() then
+                  raise exception 'Staff are matched by Levee''s staff unit' using errcode = '42501';
+                end if;
+                return exists (select from {{schema}}.{{StaffTable}} s
+                  where s.revoked_at is null
+                    and (s.subject is null and s.address = any (coalesce(p_addresses, '{}'))
+                      or s.domain = any (array(select substring(a from '@([^@]+)$') from unnest(coalesce(p_addresses, '{}')) a where position('@' in a) > 0))));
+              end $$;
             -- Whether grant p_id is live and matched p_subject: what a staff token is held to as it's used.
             create or replace function {{schema}}.levee_staff_live(p_id uuid, p_subject text) returns boolean language sql stable security definer
               set search_path = {{schema}}, pg_temp
@@ -531,6 +549,7 @@ internal sealed class IdentityModuleSchema : ModuleSchema
             revoke all on function {{schema}}.levee_staff_revoke_now(uuid) from public;
             revoke all on function {{schema}}.levee_staff_list() from public;
             revoke all on function {{schema}}.levee_staff_match(text, text[]) from public;
+            revoke all on function {{schema}}.levee_staff_admits(text[]) from public;
             revoke all on function {{schema}}.levee_staff_live(uuid, text) from public;
             do $levee$
             begin

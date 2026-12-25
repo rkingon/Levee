@@ -142,6 +142,11 @@ internal sealed class StaffUnit(Dispatcher dispatcher)
             return await unit.GetRequiredService<IStaffStore>().MatchAsync(subject, addresses, token);
         }, ct);
 
+    /// <summary>Whether a live grant would match one of <paramref name="addresses"/>, matching nothing: what invite-only admits a new account by.</summary>
+    public Task<bool> AdmitsAsync(IReadOnlyList<string> addresses, CancellationToken ct) =>
+        dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true), Matcher, "staff's admission",
+            (unit, token) => unit.GetRequiredService<IStaffStore>().AdmitsAsync(addresses, token), ct);
+
     /// <summary>Whether a staff connection's row stands, and its grant: as each of its tokens is used.</summary>
     public Task<bool> LiveAsync(string consent, string subject, Guid grant, CancellationToken ct) =>
         dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true), Matcher, "a staff connection's standing",
