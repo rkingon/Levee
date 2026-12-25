@@ -231,8 +231,8 @@ public sealed class PasswordState
 public sealed class ExternalLoginState
 {
     internal ExternalLoginState(string? error, string? provider, string? account, PostTarget? add, PostTarget? decline, PostTarget? @new, PostTarget? link,
-        string? @continue, string signIn) =>
-        (Error, Provider, Account, Add, Decline, New, Link, Continue, SignIn) = (error, provider, account, add, decline, @new, link, @continue, signIn);
+        string? @continue, string signIn, PostTarget? another = null) =>
+        (Error, Provider, Account, Add, Decline, New, Link, Continue, SignIn, Another) = (error, provider, account, add, decline, @new, link, @continue, signIn, another);
 
     /// <summary>Why the sign-in or the login didn't go through; null otherwise.</summary>
     public string? Error { get; }
@@ -260,6 +260,12 @@ public sealed class ExternalLoginState
 
     /// <summary>Back to sign-in.</summary>
     public string SignIn { get; }
+
+    /// <summary>
+    /// Under invite-only, a sign-in no invitation admitted, so no account was made (<see cref="Error"/> says who it was): the same
+    /// provider asked again to offer every account it holds, a button alone. Null otherwise.
+    /// </summary>
+    public PostTarget? Another { get; }
 }
 
 /// <summary>The signed-in person's external logins: one added only just after a sign-in, one removed only while another way in works.</summary>

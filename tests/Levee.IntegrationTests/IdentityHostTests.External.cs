@@ -126,6 +126,36 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task A_login_of_a_scheme_named_new_without_asking_makes_its_own_account_at_its_first_sign_in()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => Codes(m.ExternalLogins().NewWithoutAsking("Test")), services: TestProviderAdded);
+        var key = Guid.NewGuid().ToString("N");
+        using var http = ExternalClient(app, key, "Ada");
+
+        using var signedIn = await ExternalAsync(http);
+        var holder = await HolderOfAsync(app, key);
+        using var again = ExternalClient(app, key, "Ada");
+        using var signedInAgain = await ExternalAsync(again);
+
+        Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
+        Assert.Equal("/", signedIn.Headers.Location?.ToString());
+        Assert.NotNull(holder);
+        Assert.Equal("/", signedInAgain.Headers.Location?.ToString());
+        Assert.Equal(holder, await HolderOfAsync(app, key));
+    }
+
+    [Fact]
+    public async Task New_without_asking_naming_no_scheme_the_sign_in_page_offers_refuses_the_start()
+    {
+        var db = await DatabaseAsync();
+
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => HostAsync(db, m => Codes(m.ExternalLogins().NewWithoutAsking("Google")), services: TestProviderAdded));
+
+        Assert.Contains("o.SignIn.NewWithoutAsking(\"Google\") names no external login added at start", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_login_no_account_holds_makes_its_own_only_when_the_person_says_theyre_new()
     {
         var db = await DatabaseAsync();

@@ -204,6 +204,27 @@ internal sealed partial class LoginEvidence(LeveeUsersDb db, SignInMethods metho
     /// The email a supplied scheme's login says, as <see cref="SignInMethods.EmailVouchedBy{TOperation}"/> reads it from the
     /// provider's own principal and sign-in keeps it; null where it says none or the delegate threw.
     /// </summary>
+    /// <summary>
+    /// The email <paramref name="provider"/>, a scheme added at start, vouches for in <paramref name="principal"/>, its answer, by the
+    /// app's trust as it is now; null where it trusts none, says none, or the delegate threw.
+    /// </summary>
+    public string? Vouched(string provider, ClaimsPrincipal principal)
+    {
+        if (!methods.Vouches.TryGetValue(provider, out var vouch))
+        {
+            return null;
+        }
+        try
+        {
+            return Addresses.Normalize(CodeChannel.Email, vouch(principal));
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            LogVouchFailed(log, e, provider);
+            return null;
+        }
+    }
+
     public string? Said(string provider, ClaimsPrincipal principal)
     {
         if (methods.SuppliedVouches is not { } supplied)

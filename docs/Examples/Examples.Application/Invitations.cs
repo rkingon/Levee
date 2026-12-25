@@ -65,8 +65,12 @@ internal sealed class SendInvitationEmailHandler(IMailer mailer) : IOperationHan
 {
     public Task<Result<Unit>> HandleAsync(SendInvitationEmail operation, OperationContext context, CancellationToken ct) =>
         mailer.SendAsync(new Mail(operation.Tenant, $"You're invited to {operation.Tenant}",
-                $"Sign in with this address at https://app.example/invitations to join as {operation.Role}, before {operation.Expires:d}.", operation.To),
+                $"Join as {operation.Role} before {operation.Expires:d}: {Link(operation.Invitation, operation.To)}", operation.To),
             operation.SendId, ct);
+
+    // Who it's for, as the provider's hint, and the invitation, which the page's accept names: signed in as another account, it says so.
+    private static string Link(Guid invitation, string to) =>
+        $"https://app.example/sign-in?returnUrl={Uri.EscapeDataString($"/invitations/{invitation}")}&loginHint={Uri.EscapeDataString(to)}";
 }
 // end-snippet
 

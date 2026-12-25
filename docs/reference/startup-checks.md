@@ -1313,6 +1313,24 @@ The access word '…' is answered by … and by …, and an operation's word is 
 The Host's sign-in declares guests and no way for one to verify who it is, so none could become a member. Fix: declare passkeys or a code alongside them, o.SignIn.Passkeys().Guests(promotion => new <YourKeepGuestWork>(promotion.Partition, promotion.Member)).
 ```
 
+### Invite only guests
+
+```text wrap
+Sign-in is invite-only (o.SignIn.InviteOnly()) and starts guests (o.SignIn.Guests(...)), and a guest is an account made for no one's invitation. Fix: take Guests(...) out where the Host composes sign-in, or InviteOnly() out.
+```
+
+### Invite only uninvitable
+
+```text wrap
+Sign-in is invite-only (o.SignIn.InviteOnly()) and the app doesn't compose Levee's invitations, so no invitation could ever admit anyone. Fix: reference the Levee.Invitations package from the project that declares the app's context, <PackageReference Include="Levee.Invitations" />, and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants; or take InviteOnly() out.
+```
+
+### Invite only unproved
+
+```text wrap
+Sign-in is invite-only (o.SignIn.InviteOnly()) and o.SignIn.… registers an account by a name no code proves, so no invitation could ever be matched to it. Fix: declare a code to prove the address with where the Host composes sign-in, o.SignIn.EmailCodes(code => new <YourSendCode>(code.Address, code.Code)); or take InviteOnly() out.
+```
+
 ### Issuer unset
 
 ```text wrap
@@ -1335,6 +1353,12 @@ Sign-in's supplied external logins reach a provider on this machine (ReachesLoca
 
 ```text wrap
 The Host's sign-in fetches third-party clients' metadata documents from this machine (ThirdPartyClients(localhost: true)), and the environment is …, its issuer and what it listens on …: a client's document reaches no address of the platform's own except in Development, with the provider on loopback alone. Fix: take it in Development alone, o.ThirdPartyClients(localhost: builder.Environment.IsDevelopment()), the issuer https://localhost:<your-port>/ there.
+```
+
+### New unoffered
+
+```text wrap
+Sign-in's o.SignIn.NewWithoutAsking("…") names no external login added at start that the sign-in page offers, so no sign-in would skip the question. Fix: declare external logins and add the scheme it names, builder.AddLeveeHost(host => host.Identity(o => o.SignIn.ExternalLogins().NewWithoutAsking("…"), auth => auth.AddGoogle("…", <YourGoogleOptions>))) or its provider's own; a scheme the app supplies, answer it new ExternalScheme(...).ProvisionedIn(<YourPartition>, newWithoutAsking: true); or take NewWithoutAsking out.
 ```
 
 ### No source
@@ -1580,6 +1604,12 @@ Sign-in's o.Paths.… is …, and …: each of the provider's paths is its own r
 
 ```text wrap
 Sign-in's … (…) meets … (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give the one the app set a path of its own, builder.AddLeveeHost(host => host.Identity(o => … = "/<your-path>")).
+```
+
+### Person unfit
+
+```text wrap
+Under dotnet levee dev, the dev provider's page offers each person the Host's settings declare, and one it can't sign in refuses the start: … Fix: each person in the Host's appsettings.Development.json an email or a subject at least, a name, and claims the provider doesn't say itself, "Identity": { "Dev": { "People": [ { "Email": "<email>", "Name": "<name>", "Claims": { "<type>": "<value>" } } ] } }, each subject (the email lower-cased, unless Subject names another) once.
 ```
 
 ### Pooled

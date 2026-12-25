@@ -280,9 +280,35 @@ dotnet levee dev signin site --as 00u-kim --scheme acme-sso     # with that sche
 dotnet levee dev signin site --as kim@acme.com --tenant acme    # with any scheme of acme's
 ```
 
+The people a team signs in as are declared once, in the Host's `appsettings.Development.json`, and the page offers each
+first, in the order written, so signing in as one is a single choice:
+
+```json
+{
+  "Identity": {
+    "Dev": {
+      "People": [
+        { "Email": "ada@acme.com", "Name": "Ada Lovelace", "Claims": { "hd": "acme.com" } },
+        { "Subject": "00u-kim", "Email": "kim@acme.com", "Claims": { "groups": [ "admins", "staff" ], "email_verified": false } }
+      ]
+    }
+  }
+}
+```
+
+Each is an email or a subject at least (the subject the email lower-cased unless `Subject` names another), a name, and
+claims the provider doesn't say itself (an array is a claim of several values); a subject declared twice, or a person the
+page couldn't take as typed, refuses the start. They're read as the page is shown, so one added while dev runs is offered
+at the next sign-in; one that's unfit then is listed beneath, not offered. A declared person's account is one the app means
+to exist: their first sign-in makes it, never asking "new here, or add to an account?", under `InviteOnly()` with no
+invitation too, and every one after signs into it.
+
+A sign-in hinted who's expected (`login_hint`, an invitation's link) fills the page's email with it.
+
 `dotnet levee dev signin` arms the collector with who the next sign-in is, then opens the web's sign-in: choose the
 scheme there and you're signed in as that identity without the dev page. An email signs in with the email lower-cased as
-its subject; anything else is a subject alone. It's good once, for two minutes, held to the web's client (`--client`, or
+its subject; anything else is a subject alone; either naming a declared person (their email in any case, their subject
+as written) signs in as that person, their name and claims too. It's good once, for two minutes, held to the web's client (`--client`, or
 the `Identity:ClientId` dev read from how it started the web: its environment, launch profile, user secrets and settings
 files; where dev read none, `--client` is required and nothing is armed without it) and to `--scheme` or `--tenant` where given; adding a login to an account
 never takes it. A browser signed in already goes straight back as whoever it is: sign out first. `--no-browser` prints the

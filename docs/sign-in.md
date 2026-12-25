@@ -332,7 +332,10 @@ Each method is declared where the Host composes sign-in, on `o.SignIn`, and noth
   build, [LEVEE280](rules.md#levee280-a-host-that-adds-an-external-sign-in-scheme-declares-external-logins)); with a read of the app's,
   `ExternalLogins(name => ..., answer => ...)`, also those it supplies as it runs ([below](#external-logins-the-app-supplies)). A login signs into the account it was
   linked to. One no account holds asks the person: new here (an account of its own), or an account they have, which they
-  sign into as they always do and then confirm adding the login to. An address a provider names is never matched to an
+  sign into as they always do and then confirm adding the login to. `NewWithoutAsking("Google")` names a scheme added at
+  start whose first sign-in makes the account without asking, as "new here" does, for an app where a person can't have an
+  account by another way in (one that signs in by that scheme alone): one who has would get a second, and adding the login to
+  an account they have stays theirs to do, from its Logins page. An address a provider names is never matched to an
   account, since only a code (or the Tool, [below](#a-persona-the-tool-makes)) confirms one; a provider the app trusts to
   vouch for an email (`EmailVouchedBy`) has it matched by an invitation ([below](#an-invitations-first-sign-in)) and read as
   vouched by the person's own read ([Security](security.md#a-callers-own-addresses)), never by who holds an address.
@@ -1760,6 +1763,64 @@ signed in.
 
 An app on [an external provider](#an-external-provider) reads them from its own caller instead
 ([Security](security.md#verified-addresses)).
+
+### Invite-only
+
+A B2B app whose people arrive by invitation alone says so: `o.SignIn.InviteOnly()`. A first sign-in then makes an account
+only for the address it just proved where a pending invitation names it, a partition's or a parent's: a code's address,
+as the code is redeemed, or the email an external login's provider vouches for (`EmailVouchedBy`), at its callback. Anyone
+else is told who they proved they are and that no account was made, and nothing is: the provider's pages say so, the
+external login's offering "Use another account" (the provider asked again, `prompt=select_account`) and, for someone with
+an account, signing into it to add the login, never "I'm new here"; the app's own pages read `sign_in.uninvited`. Sending a
+code answers the same either way, so no one learns which addresses are invited. An account that exists signs in as it
+always did, its invitation accepted or not, and the Tool's `PersonAsync` makes a person whatever it says. A password's
+registration is held as it always is, unconfirmed and signing no one in, until its code proves the address: one no
+invitation names is never confirmed, and the sweep removes it an hour on. A scheme the app supplies is the tenant's to
+admit by: only one provisioned in its tenant's partition (`ProvisionedIn`) makes an account, and its provisioning write,
+which may refuse the sign-in, decides who's signed in, as it does without invite-only. Guests, or a way to register with no address to prove (`Passwords()` or `Passkeys()` with no code declared),
+refuse the start beside it, and so does an app that doesn't compose Levee.Invitations.
+
+<!-- snippet: invite-only -->
+```csharp
+// No account but for an invitation: a code's address, or the email Google vouches for (as vouched-email takes Google's
+// word), is one a pending invitation names.
+builder.AddLeveeHost(host => host.Identity(o => o.SignIn
+        .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
+        .ExternalLogins()
+        .EmailVouchedBy(GoogleDefaults.AuthenticationScheme, google => google.FindFirstValue("email_verified") == "true"
+            && google.FindFirstValue(ClaimTypes.Email) is { } email
+            && (email.EndsWith("@gmail.com", StringComparison.OrdinalIgnoreCase)
+                || google.FindFirstValue("hd") is { Length: > 0 } domain && email.EndsWith("@" + domain, StringComparison.OrdinalIgnoreCase))
+            ? email : null)
+        .NewWithoutAsking(GoogleDefaults.AuthenticationScheme)
+        .InviteOnly(),
+    auth => auth.AddGoogle(google =>
+    {
+        google.ClientId = builder.Configuration["Google:ClientId"]!;
+        google.ClientSecret = builder.Configuration["Google:ClientSecret"]!;
+        google.ClaimActions.MapCustomJson("email_verified",
+            user => user.TryGetProperty("email_verified", out var verified) && verified.ValueKind == JsonValueKind.True ? "true" : null);
+        google.ClaimActions.MapJsonKey("hd", "hd");
+    })));
+```
+<!-- end-snippet -->
+
+The invitation's email names who it's for, twice over. Its link to the web's sign-in carries the address as `loginHint`
+(`/sign-in?returnUrl=/invitations/<id>&loginHint=<address>`): the web passes it to the provider's authorization, the Login
+page fills the code field with it, and an external login's provider is told it (`login_hint`, which Google, Microsoft and
+OpenID Connect preselect an account by). It's only ever a prefill: whoever signs in at the provider is who comes back. And
+the accepting write names the invitation the link carried (`IAcceptsInvitation`, its `Invitation` the id): accepted by an
+account that doesn't hold the address it's pending to, it's refused `invitation.another_address`, its message naming the
+address masked (`r***@d2.com`), so the page can say "you're signed in as `rod@d1.com`, and this invitation is for
+another address" and offer to sign out, rather than `scope.uninvited`. Nothing is accepted, linked or merged: someone with
+two addresses at two organizations has two accounts, each joining by its own invitation.
+
+**Held:** under `InviteOnly()` no first sign-in makes an account for an address it didn't prove or no pending invitation
+names, by a code, the first-party grant or an external login, whatever the person posts; beside guests, a registration
+with no address to prove, or no Levee.Invitations, it doesn't start ([startup checks](reference/startup-checks.md#sign-in));
+an accept naming its invitation is told the address only where that invitation is pending in its partition, and joins no
+one by it. **You decide:** whether sign-in is invite-only, which providers vouch for an address, what the invitation's
+email links to, and what the page says to the wrong account.
 
 ## The pages
 
@@ -3483,7 +3544,7 @@ leads are later; it's pending until its first token, as any client is, and read 
 - **A web's guests:** made on its server (`SignInAsGuestAsync`, the client registered `guests: true`), or through the
   provider (`SignInAsGuest`); when the app makes one is its own, on one action that needs a caller.
 - **The pages:** the app's own components, page by page (`o.Pages`), or Levee's plain ones restyled by the layout; and
-  the external logins offered.
+  the external logins offered, and which of them make a first sign-in's account without asking (`NewWithoutAsking`).
 - **The providers a tenant brings:** the app's own table, read by `ExternalLogins(name => ..., answer => ...)`; which of
   them the pages list, if any; which are provisioned in their tenant's partition, what that makes (`Provisions`), and
   whether a first sign-in by one skips "new here?".

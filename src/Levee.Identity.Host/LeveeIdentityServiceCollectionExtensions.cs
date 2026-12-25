@@ -154,6 +154,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         services.AddHttpContextAccessor();
         services.TryAddScoped<IRequestCredential, IdentityRequestCredential>();
         services.AddScoped<Accounts>();
+        services.AddScoped<InviteOnlyAdmission>();
         services.AddScoped<LoginEvidence>();
         services.AddScoped<IVerifiedAddresses, IdentityVerifiedAddresses>();
         services.AddScoped<IAddressHolders, IdentityAddressHolders>();
@@ -214,6 +215,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
                     // A first-party client's verification redeemed for a sign-in, offered only where codes are declared.
                     o.AllowCustomFlow(FirstPartyClients.Grant);
                     o.AddEventHandler(RoutedElsewhere.Descriptor);
+                    o.AddEventHandler(Uninvited.Descriptor);
                 }
                 LeveeIntrospection.Compose(o, paths.Introspect[1..]);
                 o.AddEventHandler(IssuedGrant.Descriptor);
@@ -296,6 +298,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
             o.DefaultSignInScheme = IdentityConstants.ExternalScheme;
         });
         services.AddScoped<ExternalSchemes>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<OpenIdConnectOptions>, AddressRoutes.OpenIdConnectHint>());
         services.AddScoped<AddressRoutes>();
         if (methods.Source is not null)
         {

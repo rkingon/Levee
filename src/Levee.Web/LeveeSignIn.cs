@@ -207,6 +207,10 @@ public static partial class LeveeSignIn
                     }
                     await GuestMerge.BindAsync(context);
                 }
+                if (context.Properties.Items.TryGetValue(HintItem, out var hint) && hint is not null)
+                {
+                    context.ProtocolMessage.LoginHint = hint;
+                }
                 await GuestMerge.NoteStartAsync(context);
             };
             o.Events.OnTicketReceived = async context =>
@@ -297,7 +301,7 @@ public static partial class LeveeSignIn
             .WithMetadata(LeveeWebPaths.Route(nameof(LeveeWebPaths.SignOut)));
         if (paths.SignIn is { } signIn)
         {
-            endpoints.MapGet(signIn, (string? returnUrl, HttpContext http) => SignIn(returnUrl, http)).AllowAnonymous()
+            endpoints.MapGet(signIn, (string? returnUrl, string? loginHint, HttpContext http) => SignIn(returnUrl, loginHint, http)).AllowAnonymous()
                 .WithMetadata(LeveeWebPaths.Route(nameof(LeveeWebPaths.SignIn)));
         }
         endpoints.MapGet(paths.Continue, (string? state, HttpContext http) => GuestMerge.Continue(state, http)).AllowAnonymous()
@@ -317,13 +321,26 @@ public static partial class LeveeSignIn
     /// </summary>
     public static IResult SignInAsGuest(string? returnUrl = null) => new GuestResult(returnUrl);
 
-    private static IResult SignIn(string? returnUrl, HttpContext http)
+    private static IResult SignIn(string? returnUrl, string? loginHint, HttpContext http)
     {
         // A person goes straight back; a guest signs in from here, carrying what it made.
-        return http.User.SignedIn() && http.User.LeveeCaller() != Caller.Guest
-            ? Results.LocalRedirect(Local(returnUrl, http.Request))
-            : Results.Challenge(new AuthenticationProperties { RedirectUri = Local(returnUrl, http.Request) }, [OpenIdConnectDefaults.AuthenticationScheme]);
+        if (http.User.SignedIn() && http.User.LeveeCaller() != Caller.Guest)
+        {
+            return Results.LocalRedirect(Local(returnUrl, http.Request));
+        }
+        var properties = new AuthenticationProperties { RedirectUri = Local(returnUrl, http.Request) };
+        // Who's expected (an invitation's address): the provider prefills it and passes it on to an external login's provider, and judges nothing by it.
+        if (loginHint is { Length: > 0 and <= HintLongest } hint && !hint.Any(char.IsControl))
+        {
+            properties.Items[HintItem] = hint;
+        }
+        return Results.Challenge(properties, [OpenIdConnectDefaults.AuthenticationScheme]);
     }
+
+    private const int HintLongest = 320;
+
+    // An item, not a parameter: the challenge's same-site step starts it again from its properties as they were kept.
+    private const string HintItem = "levee.login_hint";
 
     /// <summary>A guest's session started, unless anyone is signed in to the web already.</summary>
     private sealed class GuestResult(string? returnUrl) : IResult

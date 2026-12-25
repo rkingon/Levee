@@ -8,6 +8,7 @@ Levee.AddressReads
 Levee.AddressReads.Platforms(Levee.Principal)
 Levee.AddressReads.Running(Levee.CurrentOperation, string)
 Levee.Addresses
+Levee.Addresses.Canonical(string)
 Levee.Addresses.Email(string)
 Levee.Addresses.SignIn(string)
 Levee.AmbientOperation
@@ -61,6 +62,7 @@ Levee.CodeBearingOperation
 Levee.CodeBearingOperation.CodeBearingOperation(System.Type)
 Levee.ComposedModules
 Levee.ComposedModules.All
+Levee.ComposedModules.Provides<TPort>()
 Levee.ConsentChecks
 Levee.ConsentChecks.Caller(Levee.OperationContext, string, bool)
 Levee.ConsentChecks.ConsentHeld

@@ -58,6 +58,13 @@ public sealed class SignInMethods
 
     internal bool Vouching => _vouches.Count > 0 || SuppliedVouches is not null;
 
+    internal bool InviteOnlyDeclared { get; private set; }
+
+    private readonly HashSet<string> _newWithoutAsking = new(StringComparer.Ordinal);
+
+    /// <summary>The schemes added at start whose login no account holds makes an account of its own, never asking.</summary>
+    internal IReadOnlySet<string> NewWithoutAskingSchemes => _newWithoutAsking;
+
     /// <summary>
     /// How long a guest lasts unused: its refresh token's lifetime, after which the guest and its tokens are removed. What it
     /// made is the app's to keep or sweep.
@@ -190,6 +197,35 @@ public sealed class SignInMethods
     {
         ArgumentNullException.ThrowIfNull(route);
         Router = new(typeof(TRoute), address => route(address));
+        return this;
+    }
+
+    /// <summary>
+    /// A login of the external login <paramref name="scheme"/>, added at start, that no account holds makes a new account of
+    /// its own at its first sign-in, as "I'm new here" does, never asking "new here, or add to an account?". Adding it to an
+    /// account the person has stays theirs to do, from that account's Logins page; a person with an account by another way in
+    /// who signs in with it first gets a second account instead, so it's for an app where that's no risk (one that signs in by
+    /// that scheme alone). A scheme the app supplies says so itself (<see cref="ExternalScheme.ProvisionedIn"/>).
+    /// </summary>
+    public SignInMethods NewWithoutAsking(string scheme)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(scheme);
+        _newWithoutAsking.Add(scheme);
+        return this;
+    }
+
+    /// <summary>
+    /// No account is made but for an invitation: a first sign-in makes one only for the address it just proved (a code's, or
+    /// the email an external login's provider vouches for, <see cref="EmailVouchedBy(string, Func{ClaimsPrincipal, string?})"/>)
+    /// where a pending invitation names it, a partition's or a parent's. Anyone else is told so, and nothing is made: the app's
+    /// own pages read <c>sign_in.uninvited</c>. An account that exists signs in as it does, and the Tool's
+    /// <c>LeveeIdentitySetup.PersonAsync</c> makes a person whatever this says. A login of a scheme the app supplies makes an
+    /// account only where it's provisioned in its tenant's partition (<see cref="ExternalScheme.ProvisionedIn"/>), which is
+    /// that tenant's admission. Refused at start beside guests, or a way to register with no address to prove.
+    /// </summary>
+    public SignInMethods InviteOnly()
+    {
+        InviteOnlyDeclared = true;
         return this;
     }
 

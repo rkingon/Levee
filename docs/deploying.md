@@ -122,6 +122,19 @@ An upgrade is a release like any other, its Tool first. Each step, in order:
 6. **Then the Hosts**, as [the release](#the-release) rolls them, or, where the release's section below says so, started once
    the Tool is done, the old release stopped before it ran.
 
+### From 0.23 to 0.24
+
+0.24 adds to Levee.Invitations' schema (version 5) the read an accepting write that names its invitation is told the
+invited address by, beside what 0.23 reads, so a 0.23 Host runs beside 0.24 ones on the upgraded database and its image
+stays the rollback: roll back the Hosts only. Levee's own schema is as 0.23 left it. In order:
+
+1. **The tool and the packages, to 0.24.0**, as for any release ([Upgrading](#upgrading)).
+2. **The Tool, then the Hosts**, as for any release: the modules and Levee's grants. Until the modules have run, a Host that
+   composes invitations doesn't start, naming this fix (`ModuleOlder`); one that composes none starts as before.
+
+Nothing the app wrote has to change. Invite-only sign-in, the provider's hint and an accept that names its invitation are
+each the app's to take up ([Invite-only](sign-in.md#invite-only)).
+
 ### From 0.22 to 0.23
 
 0.23 adds to Levee's schema the record of a recorded meter's reports (`levee_usage`) and its writer, beside what 0.22

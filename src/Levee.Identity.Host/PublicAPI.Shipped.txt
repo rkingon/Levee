@@ -238,6 +238,7 @@ Levee.Identity.SignInMethods.GuestsPerAddressPerHour.get -> int
 Levee.Identity.SignInMethods.GuestsPerAddressPerHour.set -> void
 Levee.Identity.SignInMethods.GuestsPerDevicePerHour.get -> int
 Levee.Identity.SignInMethods.GuestsPerDevicePerHour.set -> void
+Levee.Identity.SignInMethods.NewWithoutAsking(string! scheme) -> Levee.Identity.SignInMethods!
 Levee.Identity.SignInMethods.Passkeys() -> Levee.Identity.SignInMethods!
 Levee.Identity.SignInMethods.Passwords(bool secondFactor = false) -> Levee.Identity.SignInMethods!
 Levee.Identity.SignInMethods.Provisions<TOperation>(System.Func<Levee.Identity.FirstSignIn!, TOperation>! provision) -> Levee.Identity.SignInMethods!
@@ -519,3 +520,5 @@ static Levee.Identity.LeveeIdentitySetup.WebClientAsync(Npgsql.NpgsqlDataSource!
 Levee.Identity.CodeState.Authenticator.get -> bool
 Levee.Identity.LeveeThirdPartyClients.Subscopes(params string![]! names) -> Levee.Identity.LeveeThirdPartyClients!
 Levee.Identity.SignInMethods.SecondFactorBy(string! tokenProvider) -> Levee.Identity.SignInMethods!
+Levee.Identity.SignInMethods.InviteOnly() -> Levee.Identity.SignInMethods!
+Levee.Identity.ExternalLoginState.Another.get -> Levee.Web.PostTarget?

@@ -6,7 +6,7 @@ from: a trial
 
 # A read that records a write of its own
 
-Open, with a proposal for 0.24 below. Today an operation that declares only reads sends nothing that writes: a write its
+Open, with a proposal for 0.25 below. Today an operation that declares only reads sends nothing that writes: a write its
 handler sends is refused before it runs, answered `internal` (`SendsBeyondItsEffects`: what it sends is held to what it
 declares), and a write of its own in its read-only unit is `effects.undeclared`. Asked for: a read that records one
 write of its own beside what it reads, so an agent's tool that reads a mailbox can mark the connection as needing
@@ -43,7 +43,7 @@ happen while an operation runs as a record. That holds transitively, through eve
 send: no write, no recording read, no billed send or keyed vendor action. Only reads that record nothing, and provider
 calls that bill nothing, run under it. Levee's own metering is the one exception: a read under a record that declares a
 quota is counted as any read's count is, on a connection apart, and stays counted whatever the record comes to, as a
-read's count always does. And it creates no job or process in 0.24: enqueued work would commit with the record, but
+read's count always does. And it creates no job or process in 0.25: enqueued work would commit with the record, but
 nothing dedupes it across a retried read's records. An append-only record (a fresh id each call) isn't a record, since
 every retry would add another; it stays an operation of its own, sent from a write. A record's failure, or a commit
 whose answer was lost, reaches the read's handler as any send's result does (`store.stale`, `store.contention`,
@@ -184,7 +184,7 @@ adds the read beside the write and retires the write after that.
 - A read at read committed, per operation: [a read on one snapshot](a-read-on-one-snapshot.md) declined it.
 - An `External` record: a vendor action keyed by nothing the read carries; a read that acts on the world outside isn't a
   read.
-- Records on a subscription: not in 0.24.
+- Records on a subscription: not in 0.25.
 - A recovery that settles what an uncertain act became: it writes the settlement, so it's a write, and the catalog is
   right to say so (held).
 

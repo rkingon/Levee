@@ -6,7 +6,7 @@ from: a trial
 
 # A read that waits on a lock sees what committed while it waited
 
-Open, with a proposal for 0.24 below. Today an operation that declares only reads runs at repeatable read ([its
+Open, with a proposal for 0.25 below. Today an operation that declares only reads runs at repeatable read ([its
 decision](a-read-on-one-snapshot.md)), so every statement reads the snapshot its first statement took. That first
 statement is Levee's own, as the unit opens, before the handler runs. A read that waits on a lock (another call's send
 or refresh of the same thing, held by an advisory lock or a row the write holds) and then reads what that call wrote

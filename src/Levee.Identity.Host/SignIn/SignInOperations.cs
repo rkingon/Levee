@@ -96,6 +96,18 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
         {
             throw new InvalidOperationException(SignInChecks.SecondFactorWithoutCode.Format());
         }
+        if (methods.InviteOnlyDeclared && methods.Guest is not null)
+        {
+            throw new InvalidOperationException(SignInChecks.InviteOnlyGuests.Format());
+        }
+        if (methods.InviteOnlyDeclared && !methods.Codes && (methods.PasswordsRegister || methods.PasskeysDeclared))
+        {
+            throw new InvalidOperationException(SignInChecks.InviteOnlyUnproved.Format(methods.PasskeysDeclared ? "Passkeys()" : "Passwords()"));
+        }
+        if (methods.InviteOnlyDeclared && services.GetService<ComposedModules>()?.Provides<IInvitations>() != true)
+        {
+            throw new InvalidOperationException(SignInChecks.InviteOnlyUninvitable.Format());
+        }
         if (methods.Guest is not null && !methods.Codes && !methods.PasskeysDeclared)
         {
             throw new InvalidOperationException(SignInChecks.GuestsUnverifiable.Format());
@@ -128,6 +140,13 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
         if (methods.SuppliedVouches is not null && methods.Source is null)
         {
             throw new InvalidOperationException(SignInChecks.VouchUnsupplied.Format());
+        }
+        foreach (var scheme in methods.NewWithoutAskingSchemes)
+        {
+            if (!methods.ExternalDeclared || !offered.Contains(scheme))
+            {
+                throw new InvalidOperationException(SignInChecks.NewUnoffered.Format(scheme));
+            }
         }
         // A scheme added with no external logins declared has no page to reach it, and its handler's options are never read until a request fails on them.
         if (!methods.ExternalDeclared && offered.Count > 0)
@@ -315,6 +334,26 @@ internal static class SignInChecks
         + "Fix: declare external logins and add the scheme it names, "
         + HostComposition.SignInWith("o.SignIn.ExternalLogins().EmailVouchedBy(\"{0}\", <YourVouchedEmail>)", "auth.AddGoogle(\"{0}\", <YourGoogleOptions>)")
         + " or its provider's own; or take EmailVouchedBy out.");
+
+    public static readonly StartupCheck InviteOnlyGuests = new(Area,
+        "Sign-in is invite-only (o.SignIn.InviteOnly()) and starts guests (o.SignIn.Guests(...)), and a guest is an account made for no one's invitation. "
+        + "Fix: take Guests(...) out where the Host composes sign-in, or InviteOnly() out.");
+
+    public static readonly StartupCheck InviteOnlyUnproved = new(Area,
+        "Sign-in is invite-only (o.SignIn.InviteOnly()) and o.SignIn.{0} registers an account by a name no code proves, so no invitation could ever be matched to it. "
+        + "Fix: declare a code to prove the address with where the Host composes sign-in, o.SignIn.EmailCodes(code => new <YourSendCode>(code.Address, code.Code)); "
+        + "or take InviteOnly() out.");
+
+    public static readonly StartupCheck InviteOnlyUninvitable = new(Area,
+        "Sign-in is invite-only (o.SignIn.InviteOnly()) and the app doesn't compose Levee's invitations, so no invitation could ever admit anyone. "
+        + "Fix: reference the Levee.Invitations package from the project that declares the app's context, <PackageReference Include=\"Levee.Invitations\" />, "
+        + "and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants; or take InviteOnly() out.");
+
+    public static readonly StartupCheck NewUnoffered = new(Area,
+        "Sign-in's o.SignIn.NewWithoutAsking(\"{0}\") names no external login added at start that the sign-in page offers, so no sign-in would skip the question. "
+        + "Fix: declare external logins and add the scheme it names, "
+        + HostComposition.SignInWith("o.SignIn.ExternalLogins().NewWithoutAsking(\"{0}\")", "auth.AddGoogle(\"{0}\", <YourGoogleOptions>)")
+        + " or its provider's own; a scheme the app supplies, answer it new ExternalScheme(...).ProvisionedIn(<YourPartition>, newWithoutAsking: true); or take NewWithoutAsking out.");
 
     public static readonly StartupCheck RouteWithoutWay = new(Area,
         "Sign-in's o.SignIn.RoutesAddresses(...) routes an address by {0}, and the Host declares no code to send it or no external login to route it to, so it would route nothing. "

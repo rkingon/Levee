@@ -523,6 +523,34 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task A_webs_sign_in_hinted_who_is_expected_asks_the_provider_with_that_hint_through_its_same_site_step()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await HostAsync(db, Codes);
+        var (web, _) = await WebAsync(host, recheck: TimeSpan.FromMinutes(5));
+        await using var _web = web;
+        using var client = web.GetTestClient();
+
+        async Task<HttpResponseMessage> SignInAsync(string query)
+        {
+            using var step = await client.GetAsync("https://web.test" + AppSignIn.SignIn + "?returnUrl=/me" + query, Ct);
+            Assert.Equal(HttpStatusCode.OK, step.StatusCode);
+            var at = WebUtility.HtmlDecode(Refresh().Match(await step.Content.ReadAsStringAsync(Ct)).Groups[1].Value);
+            using var request = new HttpRequestMessage(HttpMethod.Get, "https://web.test" + at);
+            request.Headers.Add("Cookie", string.Join("; ", step.Headers.GetValues("Set-Cookie").Select(c => c.Split(';')[0])));
+            return await client.SendAsync(request, Ct);
+        }
+        using var hinted = await SignInAsync("&loginHint=" + WebUtility.UrlEncode("rod@d2.test"));
+        using var unhinted = await SignInAsync("");
+        using var unprintable = await SignInAsync("&loginHint=" + WebUtility.UrlEncode("rod@d2.test\nX"));
+
+        Assert.StartsWith("https://localhost/connect/authorize", hinted.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.Equal("rod@d2.test", Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(hinted.Headers.Location.Query)["login_hint"].ToString());
+        Assert.False(Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(unhinted.Headers.Location!.Query).ContainsKey("login_hint"));
+        Assert.False(Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(unprintable.Headers.Location!.Query).ContainsKey("login_hint"));
+    }
+
+    [Fact]
     public async Task A_sign_out_another_site_posts_is_refused()
     {
         var db = await DatabaseAsync();

@@ -188,7 +188,7 @@ public sealed partial class Dispatcher
     /// What a person joins as their write's unit of work opens: the top role of a partition no one holds, or an invitation to one
     /// of their verified addresses, asked of the provider before anything opens. Null for an operation that joins nothing.
     /// </summary>
-    private async Task<JoinRequest?> JoinOfAsync(OperationDescriptor descriptor, Principal principal, IServiceProvider services, CancellationToken ct)
+    private async Task<JoinRequest?> JoinOfAsync(OperationDescriptor descriptor, IOperation operation, Principal principal, IServiceProvider services, CancellationToken ct)
     {
         if (descriptor.Joins == Join.None || principal is not IMemberPrincipal)
         {
@@ -204,7 +204,8 @@ public sealed partial class Dispatcher
             throw new InvalidOperationException(UncomposedInvitations.Uncomposed.Format(descriptor.Name, "joins its caller by an invitation (Joins = Join.Invited)"));
         }
         return new JoinRequest(descriptor.Joins, [.. options.Roles.Names],
-            descriptor.Joins == Join.Invited ? await VerifiedAddresses.OfAsync(services, principal, descriptor.Name, ct) : []);
+            descriptor.Joins == Join.Invited ? await VerifiedAddresses.OfAsync(services, principal, descriptor.Name, ct) : [],
+            descriptor.Joins == Join.Invited ? (operation as IAcceptsInvitation)?.Invitation : null);
     }
 
     /// <summary>

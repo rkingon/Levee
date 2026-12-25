@@ -455,6 +455,36 @@ public sealed class JoiningTests(OwnPostgresFixture postgres) : IClassFixture<Ow
     }
 
     [Fact]
+    public async Task An_accept_naming_an_invitation_to_another_address_says_whose_it_is_masked_and_joins_no_one()
+    {
+        var db = await DatabaseAsync();
+        Levee.Testing.VerifiedAddressBook? book = null;
+        using var host = Build(db, services => book = Levee.Testing.VerifiedAddressBookServiceCollectionExtensions.AddLeveeVerifiedAddressBook(services));
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (rod, other) = (new Person(Unique("rod")), new Person(Unique("rod")));
+        var (invitedTo, otherAddress) = ($"{rod.Subject}@d2.test", $"{other.Subject}@d1.test");
+        book!.Verify(rod.Subject, invitedTo);
+        book.Verify(other.Subject, otherAddress);
+
+        var invited = await dispatcher.SendAsync(new InviteByAddress(Acme, invitedTo, "reader"), new Person("ada"), Ct);
+        var wrongAccount = await dispatcher.SendAsync(new AcceptNamedInvitation(Acme, invited.Value.Id), other, Ct);
+        var unnamed = await dispatcher.SendAsync(new AcceptNamedInvitation(Acme, null), other, Ct);
+        var unknown = await dispatcher.SendAsync(new AcceptNamedInvitation(Acme, Guid.NewGuid()), other, Ct);
+        var accepted = await dispatcher.SendAsync(new AcceptNamedInvitation(Acme, invited.Value.Id), rod, Ct);
+        var spent = await dispatcher.SendAsync(new AcceptNamedInvitation(Acme, invited.Value.Id), other, Ct);
+
+        Assert.Equal(LeveeErrors.InvitationAnotherAddress, wrongAccount.Error?.Code);
+        Assert.Contains($"{invitedTo[0]}***@d2.test", wrongAccount.Error!.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(invitedTo, wrongAccount.Error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(LeveeErrors.Uninvited, unnamed.Error?.Code);
+        Assert.Equal(LeveeErrors.Uninvited, unknown.Error?.Code);
+        Assert.Equal(new MemberSeen(2, "reader"), accepted.Value);
+        // Accepted, it's no longer pending to anyone: a link followed again names nothing.
+        Assert.Equal(LeveeErrors.Uninvited, spent.Error?.Code);
+        Assert.Equal($"ada:owner,{rod.Subject}:reader", await MembersAsync(db, Acme));
+    }
+
+    [Fact]
     public async Task A_pipeline_tests_book_answers_the_callers_addresses_typed_confirmed_or_vouched()
     {
         var db = await DatabaseAsync();

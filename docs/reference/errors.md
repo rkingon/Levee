@@ -31,6 +31,7 @@ jobs and `LeveeClient` try it again.
 | `inbound.unreadable` | Validation | 400 | no | A delivery whose payload isn't its source's record, or names no event: kept, not processed. |
 | `input.invalid` | Validation | 400 | no | Input malformed, mistyped or missing a member, or refused by its validation; the error's fields say where. |
 | `internal` | Internal | 500 | unless it repeats | The operation threw: a bug, logged under the error's trace. |
+| `invitation.another_address` | Forbidden | 403 | no | An acceptance that names its invitation (`IAcceptsInvitation`, the id its email linked to) found it pending to an address the person doesn't hold: they're signed in as another account. Its message names the invited address masked; nothing was read or joined. |
 | `job.deadline_passed` | Conflict | 409 | no | The job's `JobOptions.Deadline` passed: not run, and none of it that changes a vendor sent. Repeating it can't help. |
 | `not_implemented` | Unavailable | 503 | yes | A generated handler not written yet. |
 | `operation.answers_once` | Validation | 400 | no | An operation that answers once, subscribed to: send it. |
@@ -99,6 +100,7 @@ A `Levee.Web` web's own answers to a browser, never an operation's: no catalog l
 | `sign_in.signed_in` | Conflict | 409 | no | Someone is signed in on this browser already: sign them out first. Nothing was redeemed. |
 | `sign_in.too_many` | Unavailable | 429 | yes | The visitor's address asked for its hour's challenges: try again after `RetryAfter`. 429 over HTTP: the visitor's own rate. (A code whose tries are spent is `SignInCodeExpired`: a new code, not a wait.) |
 | `sign_in.unavailable` | Unavailable | 503 | yes | The provider couldn't be asked, or couldn't answer just now (its decision unanswered, a guest's move unsettled): try again. |
+| `sign_in.uninvited` | Forbidden | 403 | no | Sign-in is invite-only (`o.SignIn.InviteOnly()`) and the address just proved has no account, and no pending invitation names it: no account was made. Sign in with the address the invitation was sent to. |
 | `sign_in.verification_invalid` | Validation | 400 | no | The verification is spent, expired, another browser's or another client's: verify the address again. Nothing was signed in. |
 
 ## A device's sign-in

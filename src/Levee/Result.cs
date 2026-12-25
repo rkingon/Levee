@@ -223,6 +223,14 @@ public static class LeveeErrors
     public const string Uninvited = "scope.uninvited";
 
     /// <summary>
+    /// An acceptance that names its invitation (<see cref="IAcceptsInvitation"/>, the id its email linked to) found it pending
+    /// to an address the person doesn't hold: they're signed in as another account. Its message names the invited address
+    /// masked; nothing was read or joined.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string InvitationAnotherAddress = "invitation.another_address";
+
+    /// <summary>
     /// The caller's credential (an API key, a registered client) lacks the operation's access word: nothing was read. Asked
     /// once the access policy grants the call, so it holds whatever the policy grants; a call the policy refuses is its refusal.
     /// A credential's call asking for what only a person's own session reaches (their consents, <c>IConsents</c>) is refused
@@ -525,6 +533,13 @@ public static class LeveeErrors
     public const string SignInElsewhere = "sign_in.elsewhere";
 
     /// <summary>
+    /// Sign-in is invite-only (<c>o.SignIn.InviteOnly()</c>) and the address just proved has no account, and no pending
+    /// invitation names it: no account was made. Sign in with the address the invitation was sent to.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden, Web = true)]
+    public const string SignInUninvited = "sign_in.uninvited";
+
+    /// <summary>
     /// The code isn't the one live for this browser's challenge (mistyped, or a newer send replaced it): try it again (a few tries a
     /// challenge), or send a new one.
     /// </summary>
@@ -631,7 +646,7 @@ public static class LeveeErrors
 
     public static IReadOnlySet<string> All { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
-        Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, HolderElsewhere, RoleRefused, LastOwner, Taken, ParentHeld, Uninvited, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, AccessReserved, ReceiptUnavailable, StaffConnectionQueued, Cancelled, NotImplemented,
+        Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, HolderElsewhere, RoleRefused, LastOwner, Taken, ParentHeld, Uninvited, InvitationAnotherAddress, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, AccessReserved, ReceiptUnavailable, StaffConnectionQueued, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed, ViewChanged,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
         ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderConsentRequired, ProviderConsentSuperseded, ProviderConsentDiscontinued, ProviderConsentUnknown, ProviderEndpointRefused, ProviderDestinationRefused, ProviderRequestTooLarge, WebhookEventUnknown, JobDeadlinePassed, EffectInFlight, EffectMayHaveActed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundHandedElsewhere, InboundAttemptsSpent,

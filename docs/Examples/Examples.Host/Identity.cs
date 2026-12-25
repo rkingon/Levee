@@ -5,6 +5,7 @@ using Examples.Contracts;
 using Levee;
 using Levee.Identity;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Google;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
@@ -99,6 +100,33 @@ internal static class Identity
                 google.ClientId = builder.Configuration["Google:ClientId"]!;
                 google.ClientSecret = builder.Configuration["Google:ClientSecret"]!;
                 // Google's handler maps neither; "true" only for a JSON true, so nothing else reads as verified.
+                google.ClaimActions.MapCustomJson("email_verified",
+                    user => user.TryGetProperty("email_verified", out var verified) && verified.ValueKind == JsonValueKind.True ? "true" : null);
+                google.ClaimActions.MapJsonKey("hd", "hd");
+            })));
+        // end-snippet
+    }
+
+    // A B2B app whose people arrive by invitation alone.
+    public static void AddInviteOnly(this WebApplicationBuilder builder)
+    {
+        // begin-snippet: invite-only
+        // No account but for an invitation: a code's address, or the email Google vouches for (as vouched-email takes Google's
+        // word), is one a pending invitation names.
+        builder.AddLeveeHost(host => host.Identity(o => o.SignIn
+                .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
+                .ExternalLogins()
+                .EmailVouchedBy(GoogleDefaults.AuthenticationScheme, google => google.FindFirstValue("email_verified") == "true"
+                    && google.FindFirstValue(ClaimTypes.Email) is { } email
+                    && (email.EndsWith("@gmail.com", StringComparison.OrdinalIgnoreCase)
+                        || google.FindFirstValue("hd") is { Length: > 0 } domain && email.EndsWith("@" + domain, StringComparison.OrdinalIgnoreCase))
+                    ? email : null)
+                .NewWithoutAsking(GoogleDefaults.AuthenticationScheme)
+                .InviteOnly(),
+            auth => auth.AddGoogle(google =>
+            {
+                google.ClientId = builder.Configuration["Google:ClientId"]!;
+                google.ClientSecret = builder.Configuration["Google:ClientSecret"]!;
                 google.ClaimActions.MapCustomJson("email_verified",
                     user => user.TryGetProperty("email_verified", out var verified) && verified.ValueKind == JsonValueKind.True ? "true" : null);
                 google.ClaimActions.MapJsonKey("hd", "hd");

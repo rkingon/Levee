@@ -37,13 +37,14 @@ internal static class DevSignInPages
         {
             return Page(http, StatusCodes.Status400BadRequest, "Not signed in", Said(why!.Value));
         }
+        var (people, _) = provider.People();
         // A login being added to an account is the person's to name, never a command's.
         if (!pending.Link && await collector.TakeAsync(new DevSignInTake(pending.Scheme, SchemeName.PartitionOf(pending.Scheme), pending.WebClient), http.RequestAborted) is { } armed
-            && provider.Answer(handle, pending, DevIdentity.Of(armed.As)) is { } back)
+            && provider.Answer(handle, pending, DevPeople.Named(people, armed.As) ?? DevIdentity.Of(armed.As)) is { } back)
         {
             return Results.Redirect(back);
         }
-        return await FormAsync(http, provider.Offering(handle, pending), schemes, null, null);
+        return await FormAsync(http, provider, provider.Offering(handle, pending, people), schemes, null, null);
     }
 
     private static async Task<IResult> PickedAsync(HttpContext http, string handle, DevSignIn provider, ExternalSchemes schemes)
@@ -68,14 +69,12 @@ internal static class DevSignInPages
         {
             return Page(http, StatusCodes.Status403Forbidden, "Not signed in", Said(DevSignIn.Refused.Origin));
         }
-        var (who, problem) = form["pick"].ToString() is { Length: > 0 } pick
-            ? int.TryParse(pick, NumberStyles.None, CultureInfo.InvariantCulture, out var at) && at < pending.Recent.Count
-                ? (pending.Recent[at], null)
-                : (null, "That identity isn't among those offered: type one.")
+        var (who, problem) = form["person"].ToString() is { Length: > 0 } person ? Offered(person, pending.People)
+            : form["pick"].ToString() is { Length: > 0 } pick ? Offered(pick, pending.Recent)
             : Typed(form["email"], form["subject"], form["name"], form["claims"]);
         if (who is null)
         {
-            return await FormAsync(http, pending, schemes, problem, form);
+            return await FormAsync(http, provider, pending, schemes, problem, form);
         }
         if (provider.Answer(handle, pending, who) is not { } back)
         {
@@ -85,8 +84,30 @@ internal static class DevSignInPages
         return Results.Redirect(back);
     }
 
+    private static (DevIdentity? Who, string? Problem) Offered(string chosen, IReadOnlyList<DevIdentity> offered) =>
+        int.TryParse(chosen, NumberStyles.None, CultureInfo.InvariantCulture, out var at) && at < offered.Count
+            ? (offered[at], null)
+            : (null, "That identity isn't among those offered: type one.");
+
     /// <summary>Who the form names: an email or a subject at least, the subject the email lower-cased where it's left empty.</summary>
     internal static (DevIdentity? Who, string? Problem) Typed(string? email, string? subject, string? name, string? claims)
+    {
+        List<KeyValuePair<string, string>> said = [];
+        foreach (var line in (claims ?? "").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0))
+        {
+            var equals = line.IndexOf('=', StringComparison.Ordinal);
+            var (type, value) = equals > 0 ? (line[..equals].Trim(), line[(equals + 1)..].Trim()) : ("", "");
+            if (!ClaimFits(type, value))
+            {
+                return (null, $"\"{line}\" isn't a claim: one type=value a line, the type without spaces, the value {DevSignIn.LongestValue} characters at most.");
+            }
+            said.Add(new(type, value));
+        }
+        return Person(email, subject, name, said);
+    }
+
+    /// <summary>Who an email, a subject, a name and claims say, held as the form holds what's typed: a person declared, or one typed.</summary>
+    internal static (DevIdentity? Who, string? Problem) Person(string? email, string? subject, string? name, IReadOnlyList<KeyValuePair<string, string>> claims)
     {
         email = Trimmed(email);
         subject = Trimmed(subject) ?? email?.ToLowerInvariant();
@@ -102,29 +123,25 @@ internal static class DevSignInPages
         {
             return (null, $"{email} isn't an email: name@domain, or leave it empty and give a subject.");
         }
-        List<KeyValuePair<string, string>> said = [];
-        foreach (var line in (claims ?? "").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0))
+        if (claims.FirstOrDefault(c => !ClaimFits(c.Key, c.Value)) is { Key: not null } unfit)
         {
-            var equals = line.IndexOf('=', StringComparison.Ordinal);
-            var (type, value) = equals > 0 ? (line[..equals].Trim(), line[(equals + 1)..].Trim()) : ("", "");
-            if (type.Length == 0 || type.Length > DevSignIn.Longest || type.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)) || value.Length > DevSignIn.LongestValue
-                || value.Any(char.IsControl))
-            {
-                return (null, $"\"{line}\" isn't a claim: one type=value a line, the type without spaces, the value {DevSignIn.LongestValue} characters at most.");
-            }
-            if (DevSignIn.Reserved.Contains(type))
-            {
-                return (null, $"{type} is the provider's to say, or a field's above: {string.Join(", ", DevSignIn.Reserved.Order(StringComparer.Ordinal))} can't be claims here.");
-            }
-            said.Add(new(type, value));
+            return (null, $"{unfit.Key}={unfit.Value} isn't a claim: the type without spaces, the value {DevSignIn.LongestValue} characters at most.");
         }
-        if (said.Count > DevSignIn.MostClaims)
+        if (claims.FirstOrDefault(c => DevSignIn.Reserved.Contains(c.Key)) is { Key: { } reserved })
+        {
+            return (null, $"{reserved} is the provider's to say, or a field's above: {string.Join(", ", DevSignIn.Reserved.Order(StringComparer.Ordinal))} can't be claims here.");
+        }
+        if (claims.Count > DevSignIn.MostClaims)
         {
             return (null, $"{DevSignIn.MostClaims} claims at most.");
         }
         var named = Trimmed(name) ?? (email is null ? subject : email[..email.IndexOf('@', StringComparison.Ordinal)]);
-        return (new DevIdentity(subject, email, named, said), null);
+        return (new DevIdentity(subject, email, named, claims), null);
     }
+
+    private static bool ClaimFits(string type, string value) =>
+        type.Length is > 0 and <= DevSignIn.Longest && !type.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)) && value.Length <= DevSignIn.LongestValue
+        && !value.Any(char.IsControl);
 
     internal const string FormField = "form";
 
@@ -137,7 +154,7 @@ internal static class DevSignInPages
 
     private static string? Trimmed(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
-    private static async Task<IResult> FormAsync(HttpContext http, DevPending pending, ExternalSchemes schemes, string? problem, IFormCollection? given)
+    private static async Task<IResult> FormAsync(HttpContext http, DevSignIn provider, DevPending pending, ExternalSchemes schemes, string? problem, IFormCollection? given)
     {
         var offered = await schemes.FindAsync(pending.Scheme, http.RequestAborted);
         var shown = offered?.DisplayName ?? pending.Scheme;
@@ -164,7 +181,24 @@ internal static class DevSignInPages
         {
             body.Append(CultureInfo.InvariantCulture, $"<p class=problem role=alert>{e.Encode(problem)}</p>");
         }
-        body.Append(CultureInfo.InvariantCulture, $"<form method=post><input type=hidden name={FormField} value=\"{FormToken(pending)}\">");
+        var token = $"<input type=hidden name={FormField} value=\"{FormToken(pending)}\">";
+        // The choices a form of their own, so Enter in a typed field submits what's typed, never the first choice.
+        if (pending.People.Count > 0 || pending.Recent.Count > 0)
+        {
+            body.Append(CultureInfo.InvariantCulture, $"<form method=post>{token}");
+        }
+        if (pending.People.Count > 0)
+        {
+            body.Append("<p>People:</p><p>");
+            for (var i = 0; i < pending.People.Count; i++)
+            {
+                var person = pending.People[i];
+                var claims = string.Join(", ", person.Claims.Select(c => $"{c.Key}={c.Value}"));
+                body.Append(CultureInfo.InvariantCulture,
+                    $"<button name=person value={i}>{e.Encode(person.Name ?? person.Shown)} <span class=quiet>{e.Encode(claims.Length == 0 ? person.Shown : $"{person.Shown}, {claims}")}</span></button> ");
+            }
+            body.Append("</p>");
+        }
         if (pending.Recent.Count > 0)
         {
             body.Append("<p>Lately:</p><p>");
@@ -172,9 +206,18 @@ internal static class DevSignInPages
             {
                 body.Append(CultureInfo.InvariantCulture, $"<button name=pick value={i}>{e.Encode(pending.Recent[i].Shown)}</button> ");
             }
-            body.Append("</p><p>Or someone else:</p>");
+            body.Append("</p>");
         }
-        string Given(string field) => e.Encode(given?[field].ToString() ?? "");
+        if (pending.People.Count > 0 || pending.Recent.Count > 0)
+        {
+            body.Append("</form><p>Or someone else:</p>");
+        }
+        if (provider.People().Problems is { Count: > 0 } unfit)
+        {
+            body.Append(CultureInfo.InvariantCulture, $"<p class=quiet>Not offered: {e.Encode(string.Join(" ", unfit))}</p>");
+        }
+        body.Append(CultureInfo.InvariantCulture, $"<form method=post>{token}");
+        string Given(string field) => e.Encode(given?[field].ToString() ?? (field == "email" ? pending.Hint : null) ?? "");
         body.Append(CultureInfo.InvariantCulture, $"<label>Email <input name=email type=email autocomplete=off value=\"{Given("email")}\"></label>");
         body.Append(CultureInfo.InvariantCulture, $"<label>Subject <input name=subject autocomplete=off placeholder=\"the email, lower-cased\" value=\"{Given("subject")}\"></label>");
         body.Append(CultureInfo.InvariantCulture, $"<label>Name <input name=name autocomplete=off value=\"{Given("name")}\"></label>");
