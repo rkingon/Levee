@@ -238,6 +238,7 @@ Levee.Identity.SignInMethods.GuestsPerAddressPerHour.get -> int
 Levee.Identity.SignInMethods.GuestsPerAddressPerHour.set -> void
 Levee.Identity.SignInMethods.GuestsPerDevicePerHour.get -> int
 Levee.Identity.SignInMethods.GuestsPerDevicePerHour.set -> void
+Levee.Identity.SignInMethods.NewWithoutAsking(string! scheme) -> Levee.Identity.SignInMethods!
 Levee.Identity.SignInMethods.Passkeys() -> Levee.Identity.SignInMethods!
 Levee.Identity.SignInMethods.Passwords(bool secondFactor = false) -> Levee.Identity.SignInMethods!
 Levee.Identity.SignInMethods.Provisions<TOperation>(System.Func<Levee.Identity.FirstSignIn!, TOperation>! provision) -> Levee.Identity.SignInMethods!

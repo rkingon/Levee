@@ -129,6 +129,13 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
         {
             throw new InvalidOperationException(SignInChecks.VouchUnsupplied.Format());
         }
+        foreach (var scheme in methods.NewWithoutAskingSchemes)
+        {
+            if (!methods.ExternalDeclared || !offered.Contains(scheme))
+            {
+                throw new InvalidOperationException(SignInChecks.NewUnoffered.Format(scheme));
+            }
+        }
         // A scheme added with no external logins declared has no page to reach it, and its handler's options are never read until a request fails on them.
         if (!methods.ExternalDeclared && offered.Count > 0)
         {
@@ -315,6 +322,12 @@ internal static class SignInChecks
         + "Fix: declare external logins and add the scheme it names, "
         + HostComposition.SignInWith("o.SignIn.ExternalLogins().EmailVouchedBy(\"{0}\", <YourVouchedEmail>)", "auth.AddGoogle(\"{0}\", <YourGoogleOptions>)")
         + " or its provider's own; or take EmailVouchedBy out.");
+
+    public static readonly StartupCheck NewUnoffered = new(Area,
+        "Sign-in's o.SignIn.NewWithoutAsking(\"{0}\") names no external login added at start that the sign-in page offers, so no sign-in would skip the question. "
+        + "Fix: declare external logins and add the scheme it names, "
+        + HostComposition.SignInWith("o.SignIn.ExternalLogins().NewWithoutAsking(\"{0}\")", "auth.AddGoogle(\"{0}\", <YourGoogleOptions>)")
+        + " or its provider's own; a scheme the app supplies, answer it new ExternalScheme(...).ProvisionedIn(<YourPartition>, newWithoutAsking: true); or take NewWithoutAsking out.");
 
     public static readonly StartupCheck RouteWithoutWay = new(Area,
         "Sign-in's o.SignIn.RoutesAddresses(...) routes an address by {0}, and the Host declares no code to send it or no external login to route it to, so it would route nothing. "

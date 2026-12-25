@@ -332,7 +332,10 @@ Each method is declared where the Host composes sign-in, on `o.SignIn`, and noth
   build, [LEVEE280](rules.md#levee280-a-host-that-adds-an-external-sign-in-scheme-declares-external-logins)); with a read of the app's,
   `ExternalLogins(name => ..., answer => ...)`, also those it supplies as it runs ([below](#external-logins-the-app-supplies)). A login signs into the account it was
   linked to. One no account holds asks the person: new here (an account of its own), or an account they have, which they
-  sign into as they always do and then confirm adding the login to. An address a provider names is never matched to an
+  sign into as they always do and then confirm adding the login to. `NewWithoutAsking("Google")` names a scheme added at
+  start whose first sign-in makes the account without asking, as "new here" does, for an app where a person can't have an
+  account by another way in (one that signs in by that scheme alone): one who has would get a second, and adding the login to
+  an account they have stays theirs to do, from its Logins page. An address a provider names is never matched to an
   account, since only a code (or the Tool, [below](#a-persona-the-tool-makes)) confirms one; a provider the app trusts to
   vouch for an email (`EmailVouchedBy`) has it matched by an invitation ([below](#an-invitations-first-sign-in)) and read as
   vouched by the person's own read ([Security](security.md#a-callers-own-addresses)), never by who holds an address.
@@ -3483,7 +3486,7 @@ leads are later; it's pending until its first token, as any client is, and read 
 - **A web's guests:** made on its server (`SignInAsGuestAsync`, the client registered `guests: true`), or through the
   provider (`SignInAsGuest`); when the app makes one is its own, on one action that needs a caller.
 - **The pages:** the app's own components, page by page (`o.Pages`), or Levee's plain ones restyled by the layout; and
-  the external logins offered.
+  the external logins offered, and which of them make a first sign-in's account without asking (`NewWithoutAsking`).
 - **The providers a tenant brings:** the app's own table, read by `ExternalLogins(name => ..., answer => ...)`; which of
   them the pages list, if any; which are provisioned in their tenant's partition, what that makes (`Provisions`), and
   whether a first sign-in by one skips "new here?".

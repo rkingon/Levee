@@ -56,7 +56,7 @@ internal static class DevSignInComposition
             return;
         }
         HashSet<string> real = [.. configuration.GetSection(RealSetting).GetChildren().Select(c => c.Value).OfType<string>().Where(v => v.Length > 0)];
-        services.AddSingleton(provider => new DevSignIn(real, provider.GetRequiredService<IOptions<AuthenticationOptions>>(),
+        services.AddSingleton(provider => new DevSignIn(real, configuration, provider.GetRequiredService<IOptions<AuthenticationOptions>>(),
             provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<ILogger<DevSignIn>>()));
         services.TryAddSingleton(_ => new DevSignInCollector(new Uri(collector!), token));
         // The options pipeline's own last step before validation, whichever factory honours it; one that doesn't, the start check refuses.
@@ -88,6 +88,9 @@ internal sealed record DevIdentity(string Subject, string? Email, string? Name, 
         : new(given, null, given, []);
 
     public string Shown => Email is null || string.Equals(Email, Subject, StringComparison.OrdinalIgnoreCase) ? Email ?? Subject : $"{Email} ({Subject})";
+
+    /// <summary>The same person, claims and all: the record's own equality compares its claims by reference.</summary>
+    public bool Same(DevIdentity other) => Subject == other.Subject && Email == other.Email && Name == other.Name && Claims.SequenceEqual(other.Claims);
 }
 
 /// <summary>A challenge Levee's authentication service saw for a stood-in scheme, which the rewrite of its redirect requires.</summary>
@@ -102,6 +105,9 @@ internal sealed record DevPending(string Scheme, string Client, string RedirectU
 {
     /// <summary>The recent identities the page offered, as it offered them: a pick names one by its place here.</summary>
     public IReadOnlyList<DevIdentity> Recent { get; init; } = [];
+
+    /// <summary>The people the app declares, as the page offered them: a choice names one by its place here.</summary>
+    public IReadOnlyList<DevIdentity> People { get; init; } = [];
 }
 
 internal sealed record DevCode(string Scheme, string Client, string RedirectUri, string? Challenge, string? Method, string? Nonce, DevIdentity Identity,
@@ -148,6 +154,7 @@ internal sealed partial class DevSignIn : IDisposable
     };
 
     private readonly IReadOnlySet<string> _real;
+    private readonly IConfiguration _configuration;
     private readonly IOptions<AuthenticationOptions> _authentication;
     private readonly TimeProvider _time;
     private readonly ILogger<DevSignIn> _log;
@@ -160,9 +167,10 @@ internal sealed partial class DevSignIn : IDisposable
     private readonly Lock _recentGate = new();
     private readonly List<DevIdentity> _recent = [];
 
-    public DevSignIn(IReadOnlySet<string> real, IOptions<AuthenticationOptions> authentication, TimeProvider time, ILogger<DevSignIn> log)
+    public DevSignIn(IReadOnlySet<string> real, IConfiguration configuration, IOptions<AuthenticationOptions> authentication, TimeProvider time, ILogger<DevSignIn> log)
     {
         _real = real;
+        _configuration = configuration;
         _authentication = authentication;
         _time = time;
         _log = log;
@@ -174,6 +182,15 @@ internal sealed partial class DevSignIn : IDisposable
     public HttpMessageHandler Wire { get; }
 
     public IReadOnlySet<string> Real => _real;
+
+    /// <summary>The people the Host's settings declare now, and what of them it can't sign in.</summary>
+    public (IReadOnlyList<DevIdentity> People, IReadOnlyList<string> Problems) People() => DevPeople.Read(_configuration);
+
+    /// <summary>
+    /// Whether a login of <paramref name="scheme"/> is a person the Host declares, as this provider signed them in: an account
+    /// the app's fixtures mean to exist, so one no account holds yet is made at once, never asked "new here?".
+    /// </summary>
+    public bool Declares(string scheme, string providerKey) => StandsIn(scheme) && People().People.Any(p => p.Subject == providerKey);
 
     public static string Marker(string scheme, string what) => $"http://{Host}/{Uri.EscapeDataString(scheme)}/{what}";
 
@@ -478,11 +495,11 @@ internal sealed partial class DevSignIn : IDisposable
             ? (pending, null) : (null, Refused.Unbound);
     }
 
-    public DevPending Offering(string handle, DevPending pending)
+    public DevPending Offering(string handle, DevPending pending, IReadOnlyList<DevIdentity> people)
     {
         lock (_recentGate)
         {
-            var offered = pending with { Recent = [.. _recent] };
+            var offered = pending with { People = people, Recent = [.. _recent.Where(r => !people.Any(r.Same))] };
             _pending.TryUpdate(handle, offered, pending);
             return offered;
         }
@@ -513,7 +530,7 @@ internal sealed partial class DevSignIn : IDisposable
     {
         lock (_recentGate)
         {
-            _recent.RemoveAll(r => r == who || r.Subject == who.Subject && r.Email == who.Email && r.Name == who.Name && r.Claims.SequenceEqual(who.Claims));
+            _recent.RemoveAll(who.Same);
             _recent.Insert(0, who);
             if (_recent.Count > RecentKept)
             {
@@ -985,7 +1002,8 @@ internal sealed class DevSignInRedirects : IStartupFilter
 
 /// <summary>
 /// The dev provider's start: a start external scheme it can't stand in for (neither OAuth 2.0 nor OpenID Connect) refuses it,
-/// unless the setting names it real; and which schemes stand in, and which are real, said once.
+/// unless the setting names it real, and so does a person the Host declares that it can't sign in; and which schemes stand
+/// in, and which are real, said once.
 /// </summary>
 internal sealed partial class DevSignInAtStart : ILeveeStartCheck
 {
@@ -1004,10 +1022,16 @@ internal sealed partial class DevSignInAtStart : ILeveeStartCheck
         + "post-configuration of {0} that sets its endpoints, backchannel, discovery, client, audience or flow before AddLeveeHost; or sign in with the real provider under dev, its name "
         + "in the Host's appsettings.Development.json, \"Identity\": {{ \"Dev\": {{ \"Real\": [ \"{0}\" ] }} }}.");
 
+    public static readonly StartupCheck PersonUnfit = new("Sign-in",
+        "Under dotnet levee dev, the dev provider's page offers each person the Host's settings declare, and one it can't sign in refuses the start: {0} "
+        + "Fix: each person in the Host's appsettings.Development.json an email or a subject at least, a name, and claims the provider doesn't say itself, "
+        + "\"Identity\": {{ \"Dev\": {{ \"People\": [ {{ \"Email\": \"<email>\", \"Name\": \"<name>\", \"Claims\": {{ \"<type>\": \"<value>\" }} }} ] }} }}, "
+        + "each subject (the email lower-cased, unless Subject names another) once.");
+
     public Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct)
     {
         var provider = services.GetRequiredService<DevSignIn>();
-        List<string> problems = [];
+        List<string> problems = [.. provider.People().Problems.Select(p => DevSignInAtStart.PersonUnfit.Format(p))];
         List<string> standing = [];
         foreach (var scheme in provider.External)
         {

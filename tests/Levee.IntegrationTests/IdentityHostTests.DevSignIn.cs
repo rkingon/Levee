@@ -209,6 +209,90 @@ public sealed partial class IdentityHostTests
         Assert.DoesNotContain(logs.Entries, e => e.Message.StartsWith("Signed in with", StringComparison.Ordinal) && e.Message.Contains("grace", StringComparison.Ordinal));
     }
 
+    /// <summary>The people a Host's appsettings.Development.json declares, as configuration reads them.</summary>
+    private static readonly Dictionary<string, string?> Declared = new()
+    {
+        [DevPeople.Setting + ":0:Email"] = "Ada@Acme.com",
+        [DevPeople.Setting + ":0:Name"] = "Ada Lovelace",
+        [DevPeople.Setting + ":0:Claims:hd"] = "acme.com",
+        [DevPeople.Setting + ":1:Subject"] = "00u-kim",
+        [DevPeople.Setting + ":1:Email"] = "kim@acme.com",
+        [DevPeople.Setting + ":1:Claims:email_verified"] = "False",
+    };
+
+    [Fact]
+    public async Task A_person_the_app_declares_is_offered_first_and_one_choice_signs_them_in_with_their_claims()
+    {
+        var db = await DatabaseAsync();
+        ClaimsPrincipal? said = null;
+        await using var app = await DevHostAsync(db, Google(new ArmedCollector(), p => said = p), settings: Declared);
+        using var http = Client(app);
+
+        using var challenged = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
+        var picker = Picker(challenged);
+        var shown = await ShownAsync(http, picker);
+        using var picked = await PickAsync(http, picker, shown, fields: [("person", "1")]);
+        using var asked = await CalledBackFromPickerAsync(http, picked, "https://localhost/signin-google");
+        using var again = Client(app);
+        using var challengedAgain = await PostAsync(again, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
+        var offeredAgain = await ShownAsync(again, Picker(challengedAgain));
+
+        Assert.True(shown.IndexOf("Ada Lovelace", StringComparison.Ordinal) < shown.IndexOf("kim@acme.com (00u-kim)", StringComparison.Ordinal));
+        Assert.Contains("Ada@Acme.com, hd=acme.com", shown, StringComparison.Ordinal);
+        // A declared person's account is made at their first sign-in, never asked "new here?".
+        Assert.Equal("/", asked.Headers.Location?.ToString());
+        Assert.NotNull(await LoginHolderAsync(app, "Google", "00u-kim"));
+        Assert.Equal("00u-kim", said!.FindFirstValue(ClaimTypes.NameIdentifier));
+        Assert.Equal("kim@acme.com", said!.FindFirstValue(ClaimTypes.Email));
+        // JSON's false, as configuration reads it, is the provider's false: Google's handler maps only a true.
+        Assert.Null(said!.FindFirstValue("email_verified"));
+        // One the page offers as declared isn't offered again among those lately.
+        Assert.DoesNotContain("Lately", offeredAgain, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_arm_naming_a_declared_persons_email_signs_them_in_with_their_claims_and_one_naming_no_one_declared_as_itself()
+    {
+        var db = await DatabaseAsync();
+        var collector = new ArmedCollector { Armed = new DevSignInArm("ada@acme.com", "Google", null, null) };
+        ClaimsPrincipal? said = null;
+        await using var app = await DevHostAsync(db, Google(collector, p => said = p), settings: Declared);
+        using var http = Client(app);
+
+        using var challenged = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
+        using var answered = await http.GetAsync(Picker(challenged).TrimStart('/'), Ct);
+        using var asked = await CalledBackFromPickerAsync(http, answered, "https://localhost/signin-google");
+        var declared = said;
+        collector.Armed = new DevSignInArm("grace@acme.com", "Google", null, null);
+        using var other = Client(app);
+        using var challengedOther = await PostAsync(other, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
+        using var answeredOther = await other.GetAsync(Picker(challengedOther).TrimStart('/'), Ct);
+        using var askedOther = await CalledBackFromPickerAsync(other, answeredOther, "https://localhost/signin-google");
+
+        Assert.Equal("ada@acme.com", declared!.FindFirstValue(ClaimTypes.NameIdentifier));
+        Assert.Equal("Ada Lovelace", declared!.FindFirstValue(ClaimTypes.Name));
+        Assert.Equal("acme.com", declared!.FindFirstValue("hd"));
+        Assert.Equal("/", asked.Headers.Location?.ToString());
+        Assert.Contains("No account here uses this Google login yet.", await TextAsync(askedOther), StringComparison.Ordinal);
+        Assert.Equal("grace@acme.com", said!.FindFirstValue(ClaimTypes.NameIdentifier));
+        Assert.Null(said!.FindFirstValue("hd"));
+    }
+
+    [Theory]
+    [InlineData(":2:Name", "Ada", "Identity:Dev:People:2: Name who signs in: an email, or a subject.")]
+    [InlineData(":0:Claims:sub", "someone-else", "Identity:Dev:People:0: sub is the provider's to say")]
+    [InlineData(":2:Email", "ADA@acme.com", "Identity:Dev:People:2: its subject ada@acme.com is Identity:Dev:People:0's too")]
+    public async Task A_declared_person_the_dev_provider_cant_sign_in_refuses_the_start(string setting, string value, string said)
+    {
+        var db = await DatabaseAsync();
+
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => DevHostAsync(db, Google(new ArmedCollector()),
+            settings: new Dictionary<string, string?>(Declared) { [DevPeople.Setting + setting] = value }));
+
+        Assert.Contains(said, refused.Message, StringComparison.Ordinal);
+        Assert.Contains("\"People\": [ { \"Email\"", refused.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task The_picker_answers_only_its_own_browser_from_its_own_page_once()
     {

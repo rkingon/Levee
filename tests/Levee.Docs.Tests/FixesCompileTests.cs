@@ -35,6 +35,7 @@ public sealed partial class FixesCompileTests
         ["HostPaths.Overlapping"] = [["Operations", "/ops", "Live", "/ops/live"]],
         ["HostPaths.Taken"] = [["Operations", "/ops", "the app's /ops"]],
         ["SignInChecks.VouchUnoffered"] = [["google"]],
+        ["SignInChecks.NewUnoffered"] = [["google"]],
         ["WebhookChecks.RootUnnamed"] = [["/webhooks/acme/{connection}", "AcmeSource", "AcmeLines, AcmeAccounts"]],
         // The leads as CredentialLeads.Declared() writes them.
         ["PostgresChecks.CredentialLeadsDiffer"] = [["new CredentialLeads { ApiKeys = new(\"acmek_\") }", "public", "new CredentialLeads { ApiKeys = new(\"lvk_\") }"]],

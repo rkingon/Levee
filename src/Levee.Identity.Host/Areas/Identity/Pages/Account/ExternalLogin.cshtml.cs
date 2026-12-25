@@ -10,11 +10,11 @@ namespace Levee.Identity.Pages.Account;
 /// <summary>
 /// An external login: off to the provider, and back to the account that login belongs to. One no account holds is the
 /// person's to place: a new account of its own, or added to one they have once they sign into it and confirm it there;
-/// a scheme the app provisions may skip the question, making the new account. An address the provider names is never
-/// matched to an account: only a code confirms one.
+/// a scheme the app provisions or names to skip the question makes the new account, as a person the Host declares for dev's
+/// provider does. An address the provider names is never matched to an account: only a code confirms one.
 /// </summary>
 internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Accounts accounts, SignInDecisions decisions,
-    LoginEvidence answers, ExternalSchemes schemes, Provisionings provisionings, ILogger<ExternalLoginModel> log) : PageModel, IStatedPage
+    LoginEvidence answers, ExternalSchemes schemes, Provisionings provisionings, SignInMethods methods, ILogger<ExternalLoginModel> log, DevSignIn? dev = null) : PageModel, IStatedPage
 {
     public string? Error { get; private set; }
 
@@ -93,7 +93,9 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
         {
             return await HeldAsync(holder, scheme, login, evidence, address, ct, info);
         }
-        if (scheme.Supplied is { NewWithoutAsking: true } && provisionings.Provisioned(scheme))
+        if (scheme.Supplied is { NewWithoutAsking: true } && provisionings.Provisioned(scheme)
+            || scheme.Supplied is null && methods.NewWithoutAskingSchemes.Contains(scheme.Name)
+            || dev?.Declares(scheme.Name, info.ProviderKey) == true)
         {
             return await NewAsync(scheme, login, evidence, address, answers.Answer(info), direct: true, ct);
         }

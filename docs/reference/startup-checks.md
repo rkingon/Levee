@@ -1337,6 +1337,12 @@ Sign-in's supplied external logins reach a provider on this machine (ReachesLoca
 The Host's sign-in fetches third-party clients' metadata documents from this machine (ThirdPartyClients(localhost: true)), and the environment is …, its issuer and what it listens on …: a client's document reaches no address of the platform's own except in Development, with the provider on loopback alone. Fix: take it in Development alone, o.ThirdPartyClients(localhost: builder.Environment.IsDevelopment()), the issuer https://localhost:<your-port>/ there.
 ```
 
+### New unoffered
+
+```text wrap
+Sign-in's o.SignIn.NewWithoutAsking("…") names no external login added at start that the sign-in page offers, so no sign-in would skip the question. Fix: declare external logins and add the scheme it names, builder.AddLeveeHost(host => host.Identity(o => o.SignIn.ExternalLogins().NewWithoutAsking("…"), auth => auth.AddGoogle("…", <YourGoogleOptions>))) or its provider's own; a scheme the app supplies, answer it new ExternalScheme(...).ProvisionedIn(<YourPartition>, newWithoutAsking: true); or take NewWithoutAsking out.
+```
+
 ### No source
 
 ```text wrap
@@ -1580,6 +1586,12 @@ Sign-in's o.Paths.… is …, and …: each of the provider's paths is its own r
 
 ```text wrap
 Sign-in's … (…) meets … (…): the same route, or one beneath the other, which answers every path beneath it, so one would answer the other's requests. Fix: give the one the app set a path of its own, builder.AddLeveeHost(host => host.Identity(o => … = "/<your-path>")).
+```
+
+### Person unfit
+
+```text wrap
+Under dotnet levee dev, the dev provider's page offers each person the Host's settings declare, and one it can't sign in refuses the start: … Fix: each person in the Host's appsettings.Development.json an email or a subject at least, a name, and claims the provider doesn't say itself, "Identity": { "Dev": { "People": [ { "Email": "<email>", "Name": "<name>", "Claims": { "<type>": "<value>" } } ] } }, each subject (the email lower-cased, unless Subject names another) once.
 ```
 
 ### Pooled

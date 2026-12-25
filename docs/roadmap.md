@@ -4,7 +4,7 @@ What's planned for the next releases; each item becomes a decision in `docs/deci
 section leaves once it ships: what shipped is in [the changelog](../CHANGELOG.md), its earlier releases in
 [docs/changelog](https://github.com/rkingon/Levee/tree/main/docs/changelog), and the decisions.
 
-## 0.24.0
+## 0.25.0
 
 - **A read that records a write of its own, and a read that waits for the write in flight:** proposed as the headline,
   open until it's taken. A read names the idempotent, versioned writes it may record (`Records`), each committed apart

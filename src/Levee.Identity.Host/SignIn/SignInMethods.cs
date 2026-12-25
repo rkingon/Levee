@@ -58,6 +58,11 @@ public sealed class SignInMethods
 
     internal bool Vouching => _vouches.Count > 0 || SuppliedVouches is not null;
 
+    private readonly HashSet<string> _newWithoutAsking = new(StringComparer.Ordinal);
+
+    /// <summary>The schemes added at start whose login no account holds makes an account of its own, never asking.</summary>
+    internal IReadOnlySet<string> NewWithoutAskingSchemes => _newWithoutAsking;
+
     /// <summary>
     /// How long a guest lasts unused: its refresh token's lifetime, after which the guest and its tokens are removed. What it
     /// made is the app's to keep or sweep.
@@ -190,6 +195,20 @@ public sealed class SignInMethods
     {
         ArgumentNullException.ThrowIfNull(route);
         Router = new(typeof(TRoute), address => route(address));
+        return this;
+    }
+
+    /// <summary>
+    /// A login of the external login <paramref name="scheme"/>, added at start, that no account holds makes a new account of
+    /// its own at its first sign-in, as "I'm new here" does, never asking "new here, or add to an account?". Adding it to an
+    /// account the person has stays theirs to do, from that account's Logins page; a person with an account by another way in
+    /// who signs in with it first gets a second account instead, so it's for an app where that's no risk (one that signs in by
+    /// that scheme alone). A scheme the app supplies says so itself (<see cref="ExternalScheme.ProvisionedIn"/>).
+    /// </summary>
+    public SignInMethods NewWithoutAsking(string scheme)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(scheme);
+        _newWithoutAsking.Add(scheme);
         return this;
     }
 
