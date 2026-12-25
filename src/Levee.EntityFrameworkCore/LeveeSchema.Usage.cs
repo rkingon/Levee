@@ -6,7 +6,7 @@ public static partial class LeveeSchema
     internal const string UsageTable = "levee_usage";
 
     /// <summary>The writer of a report, as the start check and the grants name it.</summary>
-    internal static string UsageWriter(string schema) => $"{schema}.levee_usage_record(uuid, text, text, text, text, text, numeric)";
+    internal static string UsageWriter(string schema) => $"{schema}.levee_usage_record(uuid, text, text, text, text, text, text, text, numeric)";
 
     /// <summary>
     /// Each recorded meter's report (0.23.0). The runtime role reads it, held to its scope as a billed send is and to its holder
@@ -20,7 +20,9 @@ public static partial class LeveeSchema
               at timestamptz not null,
               scope text,
               subject text not null,
+              subject_kind text not null,
               operation text not null,
+              entry text not null,
               meter text not null,
               unit text not null,
               quantity numeric not null check (quantity >= 0)
@@ -41,8 +43,8 @@ public static partial class LeveeSchema
             revoke all on table {schema}.{UsageTable} from public;
             -- Held to the transaction's scope whoever owns it, as a billed send's writer is. Written again under its id (a commit
             -- whose answer was lost, tried again) it confirms the row is this report, or refuses: an id names one report.
-            create or replace function {schema}.levee_usage_record(p_id uuid, p_scope text, p_subject text, p_operation text, p_meter text,
-              p_unit text, p_quantity numeric)
+            create or replace function {schema}.levee_usage_record(p_id uuid, p_scope text, p_subject text, p_subject_kind text, p_operation text,
+              p_entry text, p_meter text, p_unit text, p_quantity numeric)
               returns uuid language plpgsql security definer set search_path = {schema}, pg_temp
               as $$
               declare v_scope text := {schema}.levee_billed_send_scope();
@@ -51,14 +53,14 @@ public static partial class LeveeSchema
                 if p_scope is distinct from v_scope then
                   raise exception 'A usage report is recorded in its own transaction''s scope, not %', coalesce(p_scope, 'every scope''s') using errcode = '42501';
                 end if;
-                insert into {schema}.{UsageTable} (id, at, scope, subject, operation, meter, unit, quantity)
-                  values (p_id, now(), v_scope, p_subject, p_operation, p_meter, p_unit, p_quantity)
+                insert into {schema}.{UsageTable} (id, at, scope, subject, subject_kind, operation, entry, meter, unit, quantity)
+                  values (p_id, now(), v_scope, p_subject, p_subject_kind, p_operation, p_entry, p_meter, p_unit, p_quantity)
                   on conflict (id) do nothing
                   returning id into v_id;
                 if v_id is null then
                   select u.id into v_id from {schema}.{UsageTable} u
-                    where u.id = p_id and u.scope is not distinct from v_scope and u.subject = p_subject and u.operation = p_operation
-                      and u.meter = p_meter and u.unit = p_unit and u.quantity = p_quantity
+                    where u.id = p_id and u.scope is not distinct from v_scope and u.subject = p_subject and u.subject_kind = p_subject_kind
+                      and u.operation = p_operation and u.entry = p_entry and u.meter = p_meter and u.unit = p_unit and u.quantity = p_quantity
                       and u.holder is not distinct from nullif(current_setting('levee.holder', true), '')
                       and u.every_holder = (coalesce(current_setting('levee.holders', true), '') = 'any');
                   if v_id is null then

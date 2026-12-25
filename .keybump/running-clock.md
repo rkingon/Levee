@@ -10,5 +10,11 @@ bump: minor
   schedule and a store's stamps run on the database's time. Compose it on a pipeline of its own: a skip moves every test's
   clock on its Host.
 
+- **The observed events, captured:** `services.AddLeveeObservedEvents()` returns an `ObservedEventCapture` holding every
+  observed product event the Host built (`usage`, `provider.attempt`, an operation's), as Levee built it, whatever the
+  app's drains take: `OfKind(kind)`, and `WaitForAsync(kind, match, ct)` for the first that matches, captured already or
+  once it is. The scaffold's fixture composes it as `Observed`
+  ([decision](docs/decisions/observed-events-captured-in-a-test.md)).
+
 ## Docs
-- **docs/testing.md** shows the running clock where it told an app to build one.
+- **docs/testing.md** shows the running clock where it told an app to build one, and the observed events' capture.

@@ -3480,17 +3480,13 @@ Right: each meter declared on the adapter that reports it, its unit with it.
 
 <!-- snippet: usage-adapter -->
 ```csharp
-// The CLI prints its answer and what it used as JSON. The tokens are observed; the cost, computed from the adapter's own price
-// table, is recorded, so neither a step that fails after it nor a crash takes back what the vendor already counted.
+// The CLI prints its answer, what it used and what that cost as JSON. The tokens are observed; the cost is recorded, so neither
+// a step that fails after it nor a crash takes back what the vendor already counted.
 [Meter("assistant.tokens.input", "{token}")]
 [Meter("assistant.tokens.output", "{token}")]
 [Meter("assistant.cost", "USD", Recorded = true)]
 internal sealed class CliAssistant(IUsage usage) : IAssistant
 {
-    // Dollars per million tokens, as the vendor prices them.
-    private const decimal InputPrice = 3m;
-    private const decimal OutputPrice = 15m;
-
     private static readonly JsonSerializerOptions Snake = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
 
     public async Task<Result<Draft>> DraftAsync(string prompt, CancellationToken ct)
@@ -3510,19 +3506,17 @@ internal sealed class CliAssistant(IUsage usage) : IAssistant
             await cli.WaitForExitAsync(CancellationToken.None);
             throw;
         }
-        // Reported once the vendor counted it, whether or not the draft is any use.
+        // Reported once the vendor counted it, whether or not the draft is any use. The vendor already spent it, so a report
+        // that isn't recorded doesn't fail the draft: Levee logs it, counts it and says so in readiness.
         await usage.RecordAsync("assistant.tokens.input", answer.Usage.InputTokens, ct);
         await usage.RecordAsync("assistant.tokens.output", answer.Usage.OutputTokens, ct);
-        var cost = decimal.Round((answer.Usage.InputTokens * InputPrice + answer.Usage.OutputTokens * OutputPrice) / 1_000_000m, 6, MidpointRounding.AwayFromZero);
-        var recorded = await usage.RecordAsync("assistant.cost", cost, ct);
-        if (!recorded.IsSuccess)
-        {
-            return recorded.Error;
-        }
+        // The CLI's cost is a binary double (0.0015531999999999998): read as a decimal, it's rounded once, to the
+        // millionth of a dollar the app bills in, before it's reported.
+        await usage.RecordAsync("assistant.cost", decimal.Round(answer.TotalCostUsd, 6, MidpointRounding.AwayFromZero), ct);
         return cli.ExitCode == 0 ? new Draft(answer.Result) : Error.Unavailable("assistant.failed", $"The assistant exited {cli.ExitCode}.");
     }
 
-    private sealed record AssistantAnswer(string Result, AssistantUsed Usage);
+    private sealed record AssistantAnswer(string Result, decimal TotalCostUsd, AssistantUsed Usage);
 
     private sealed record AssistantUsed(long InputTokens, long OutputTokens);
 }

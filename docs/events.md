@@ -231,7 +231,7 @@ observed event of its own, `usage`, named for its meter. It's under the call it 
 operation (a step's process), scope, holder, subject and kind, `entry` and `credential`. Its `usage` says the meter, its unit
 and the quantity, and, for a meter declared `Recorded`, the `record` id `IUsageRecords` reads it back by. A recorded
 report's event is built once its record commits, never for one whose record couldn't be confirmed. Nothing is written to
-the database for an observed meter, and where no drain takes observed events none is built.
+the database for an observed meter, and where no drain takes observed events (nor a test's capture, `AddLeveeObservedEvents`) none is built.
 
 ## In the catalog
 

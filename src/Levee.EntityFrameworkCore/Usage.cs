@@ -100,12 +100,13 @@ internal sealed class PostgresUsageLedger(IServiceProvider services, TimeProvide
 
     private static async Task WriteAsync(UsageEntry entry, UsageFor recordedFor, string schema, NpgsqlConnection connection, NpgsqlTransaction tx, CancellationToken ct)
     {
-        await using var write = new NpgsqlCommand($"select {schema}.levee_usage_record($1, $2, $3, $4, $5, $6, $7)", connection, tx)
+        await using var write = new NpgsqlCommand($"select {schema}.levee_usage_record($1, $2, $3, $4, $5, $6, $7, $8, $9)", connection, tx)
         {
             Parameters =
             {
                 new() { Value = entry.Id }, new() { Value = (object?)recordedFor.Scope.LedgerKey ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text },
-                new() { Value = recordedFor.Principal.Subject }, new() { Value = recordedFor.Caller.Operation }, new() { Value = entry.Meter },
+                new() { Value = recordedFor.Principal.Subject }, new() { Value = recordedFor.SubjectKind }, new() { Value = recordedFor.Caller.Operation },
+                new() { Value = recordedFor.Entry }, new() { Value = entry.Meter },
                 new() { Value = entry.Unit }, new() { Value = entry.Quantity, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Numeric },
             },
         };
@@ -124,27 +125,35 @@ internal sealed class PostgresUsageRecords<TContext>(TContext db, CurrentOperati
     {
         var (schema, scoped, key) = Read();
         var rows = await db.Database.SqlQuery<RecordRow>(FormattableStringFactory.Create($$"""
-            select id as "Id", at as "At", scope as "Scope", meter as "Meter", unit as "Unit", quantity as "Quantity", operation as "Operation", subject as "Subject"
+            select id as "Id", at as "At", scope as "Scope", {{Held}} as "Holder", meter as "Meter", unit as "Unit", quantity as "Quantity",
+              operation as "Operation", entry as "Entry", subject as "Subject", subject_kind as "SubjectKind"
             from {{schema}}.{{LeveeSchema.UsageTable}}
             where at >= {0} and at < {1} {{scoped}}
             order by at, id
             """, from.ToUniversalTime(), to.ToUniversalTime(), key)).ToListAsync(ct);
-        return [.. rows.Select(r => new UsageRecord(r.Id, r.At, r.Scope, r.Meter, r.Unit, r.Quantity, r.Operation, r.Subject))];
+        return [.. rows.Select(r => new UsageRecord(r.Id, r.At, r.Scope, r.Holder, r.Meter, r.Unit, r.Quantity, r.Operation, r.Entry, r.Subject, r.SubjectKind))];
     }
 
-    public async Task<IReadOnlyList<UsageTotal>> TotalsAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
+    public Task<IReadOnlyList<UsageTotal>> TotalsAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct) => TotalsAsync(from, to, "null::text", ct);
+
+    public Task<IReadOnlyList<UsageTotal>> TotalsByHolderAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct) => TotalsAsync(from, to, Held, ct);
+
+    private async Task<IReadOnlyList<UsageTotal>> TotalsAsync(DateTimeOffset from, DateTimeOffset to, string holder, CancellationToken ct)
     {
         var (schema, scoped, key) = Read();
         // Summed exactly, as numeric; a sum a decimal can't hold exactly is refused, never rounded.
         var rows = await db.Database.SqlQuery<TotalRow>(FormattableStringFactory.Create($$"""
-            select scope as "Scope", meter as "Meter", unit as "Unit", sum(quantity)::text as "Quantity", count(*) as "Records"
+            select scope as "Scope", {{holder}} as "Holder", meter as "Meter", unit as "Unit", sum(quantity)::text as "Quantity", count(*) as "Records"
             from {{schema}}.{{LeveeSchema.UsageTable}}
             where at >= {0} and at < {1} {{scoped}}
-            group by scope, meter, unit
-            order by scope nulls first, meter, unit
+            group by 1, 2, meter, unit
+            order by 1 nulls first, 2 nulls first, meter, unit
             """, from.ToUniversalTime(), to.ToUniversalTime(), key)).ToListAsync(ct);
-        return [.. rows.Select(r => new UsageTotal(r.Scope, r.Meter, r.Unit, Exact(r), r.Records))];
+        return [.. rows.Select(r => new UsageTotal(r.Scope, r.Holder, r.Meter, r.Unit, Exact(r), r.Records))];
     }
+
+    /// <summary>The holder a report's call held, as a product event names it: none where it reached every holder's rows.</summary>
+    private const string Held = "case when every_holder then null else holder end";
 
     private (string Schema, string Scoped, string Key) Read()
     {
@@ -166,9 +175,10 @@ internal sealed class PostgresUsageRecords<TContext>(TContext db, CurrentOperati
 
     private static string Trimmed(string text) => text.Contains('.', StringComparison.Ordinal) ? text.TrimEnd('0').TrimEnd('.') : text;
 
-    internal sealed record RecordRow(Guid Id, DateTimeOffset At, string? Scope, string Meter, string Unit, decimal Quantity, string Operation, string Subject);
+    internal sealed record RecordRow(Guid Id, DateTimeOffset At, string? Scope, string? Holder, string Meter, string Unit, decimal Quantity, string Operation,
+        string Entry, string Subject, string SubjectKind);
 
-    internal sealed record TotalRow(string? Scope, string Meter, string Unit, string Quantity, long Records);
+    internal sealed record TotalRow(string? Scope, string? Holder, string Meter, string Unit, string Quantity, long Records);
 }
 
 internal static class UsageReadChecks

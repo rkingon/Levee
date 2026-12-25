@@ -321,8 +321,10 @@ public sealed partial class OperationGenerator
                     : Diagnostic.Create(Descriptors.DuplicateHandler, op.Location, op.Name, op.Type.ToDisplayString(), count));
             }
         }
-        // A test's handler for the app's own operation would quietly replace the app's at run time.
-        foreach (var h in ownHandlers.Where(h => !own.Any(o => SymbolEqualityComparer.Default.Equals(o.Type, h.Operation))))
+        // A test's handler for the app's own operation would quietly replace the app's at run time. One for an operation of the
+        // test's own that isn't in own was refused already (LEVEE104), and that refusal is the error to fix.
+        foreach (var h in ownHandlers.Where(h => !own.Any(o => SymbolEqualityComparer.Default.Equals(o.Type, h.Operation))
+            && !SymbolEqualityComparer.Default.Equals(h.Operation.ContainingAssembly, compilation.Assembly)))
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.DuplicateHandler, h.Handler.Locations.FirstOrDefault() ?? Location.None,
                 h.Operation.Name, h.Operation.ToDisplayString(), 2));

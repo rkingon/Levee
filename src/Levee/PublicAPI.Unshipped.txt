@@ -4,6 +4,7 @@ Levee.IUsage.RecordAsync(string! meter, decimal quantity, System.Threading.Cance
 Levee.IUsageRecords
 Levee.IUsageRecords.ListAsync(System.DateTimeOffset from, System.DateTimeOffset to, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.UsageRecord!>!>!
 Levee.IUsageRecords.TotalsAsync(System.DateTimeOffset from, System.DateTimeOffset to, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.UsageTotal!>!>!
+Levee.IUsageRecords.TotalsByHolderAsync(System.DateTimeOffset from, System.DateTimeOffset to, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.UsageTotal!>!>!
 Levee.LeveeMeters
 Levee.MeterAttribute
 Levee.MeterAttribute.MeterAttribute(string! name, string! unit) -> void
@@ -30,8 +31,12 @@ Levee.UsageRecord
 Levee.UsageRecord.<Clone>$() -> Levee.UsageRecord!
 Levee.UsageRecord.At.get -> System.DateTimeOffset
 Levee.UsageRecord.At.init -> void
-Levee.UsageRecord.Deconstruct(out System.Guid Id, out System.DateTimeOffset At, out string? Scope, out string! Meter, out string! Unit, out decimal Quantity, out string! Operation, out string! Subject) -> void
+Levee.UsageRecord.Deconstruct(out System.Guid Id, out System.DateTimeOffset At, out string? Scope, out string? Holder, out string! Meter, out string! Unit, out decimal Quantity, out string! Operation, out string! Entry, out string! Subject, out string! SubjectKind) -> void
+Levee.UsageRecord.Entry.get -> string!
+Levee.UsageRecord.Entry.init -> void
 Levee.UsageRecord.Equals(Levee.UsageRecord? other) -> bool
+Levee.UsageRecord.Holder.get -> string?
+Levee.UsageRecord.Holder.init -> void
 Levee.UsageRecord.Id.get -> System.Guid
 Levee.UsageRecord.Id.init -> void
 Levee.UsageRecord.Meter.get -> string!
@@ -44,13 +49,17 @@ Levee.UsageRecord.Scope.get -> string?
 Levee.UsageRecord.Scope.init -> void
 Levee.UsageRecord.Subject.get -> string!
 Levee.UsageRecord.Subject.init -> void
+Levee.UsageRecord.SubjectKind.get -> string!
+Levee.UsageRecord.SubjectKind.init -> void
 Levee.UsageRecord.Unit.get -> string!
 Levee.UsageRecord.Unit.init -> void
-Levee.UsageRecord.UsageRecord(System.Guid Id, System.DateTimeOffset At, string? Scope, string! Meter, string! Unit, decimal Quantity, string! Operation, string! Subject) -> void
+Levee.UsageRecord.UsageRecord(System.Guid Id, System.DateTimeOffset At, string? Scope, string? Holder, string! Meter, string! Unit, decimal Quantity, string! Operation, string! Entry, string! Subject, string! SubjectKind) -> void
 Levee.UsageTotal
 Levee.UsageTotal.<Clone>$() -> Levee.UsageTotal!
-Levee.UsageTotal.Deconstruct(out string? Scope, out string! Meter, out string! Unit, out decimal Quantity, out long Records) -> void
+Levee.UsageTotal.Deconstruct(out string? Scope, out string? Holder, out string! Meter, out string! Unit, out decimal Quantity, out long Records) -> void
 Levee.UsageTotal.Equals(Levee.UsageTotal? other) -> bool
+Levee.UsageTotal.Holder.get -> string?
+Levee.UsageTotal.Holder.init -> void
 Levee.UsageTotal.Meter.get -> string!
 Levee.UsageTotal.Meter.init -> void
 Levee.UsageTotal.Quantity.get -> decimal
@@ -61,7 +70,7 @@ Levee.UsageTotal.Scope.get -> string?
 Levee.UsageTotal.Scope.init -> void
 Levee.UsageTotal.Unit.get -> string!
 Levee.UsageTotal.Unit.init -> void
-Levee.UsageTotal.UsageTotal(string? Scope, string! Meter, string! Unit, decimal Quantity, long Records) -> void
+Levee.UsageTotal.UsageTotal(string? Scope, string? Holder, string! Meter, string! Unit, decimal Quantity, long Records) -> void
 override Levee.ProductEventUsage.Equals(object? obj) -> bool
 override Levee.ProductEventUsage.GetHashCode() -> int
 override Levee.ProductEventUsage.ToString() -> string!

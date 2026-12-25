@@ -25,6 +25,7 @@ Levee.HttpArrival
 Levee.HttpArrival.Answered(Levee.Error)
 Levee.ILeveeStartCheck
 Levee.ILeveeStartCheck.ProblemsAsync(System.IServiceProvider, System.Threading.CancellationToken)
+Levee.IObservedTap
 Levee.JsonLinesEventDrain.Options
 Levee.LeveeModule.DrainLogins(Levee.LeveeOptions)
 Levee.LeveeModule.LeveeModule()
@@ -38,7 +39,7 @@ Levee.ObservedBuffer.TakeDropped()
 Levee.ObservedEvents
 Levee.ObservedEvents.AppVersion
 Levee.ObservedEvents.NewId()
-Levee.ObservedEvents.ObservedEvents(System.Collections.Generic.IReadOnlyList<Levee.ObservedBuffer>, string)
+Levee.ObservedEvents.ObservedEvents(System.Collections.Generic.IReadOnlyList<Levee.ObservedBuffer>, string, System.Collections.Generic.IReadOnlyList<Levee.IObservedTap>)
 Levee.ObservedEvents.Of(string)
 Levee.ObservedFacts
 Levee.ObservedFacts.DroppedKind

@@ -115,6 +115,23 @@ within its lifetime and no process able to resume a step that sent the old write
 of its own](a-read-that-records-a-write-of-its-own.md) says; otherwise the read goes beside the write, which retires
 after that.
 
+**From 0.23's trial (Chassis), with a proposed answer for each:**
+
+- *The reference is trimmed before it's locked.* Answered by the key as proposed: Levee folds nothing, so the member is a
+  value object whose parse trims (`EmailReference`), and LEVEE134 admits it as a value object written as a string. Two
+  spellings of one reference are one key because the value object makes them one value, never because Levee normalized
+  the text.
+- *`email.receive` takes the same lock with the reference found inside the mail, not its input.* Proposed, open: a key
+  taken in the handler through a port, `IOneAtATime.WaitAsync<TKey>("email.by_reference", reference, ct)`, beside the
+  declared `Member` form, for a write alone. It's held exclusively to the write's commit, keyed as the declared form keys
+  it (the same name, scope and member encoding), so `email.receive` and `email.send` meet on one reference. Refused, each
+  with its `Fix:`, in a read (its snapshot is taken; reopening it would end its one snapshot, so a read declares its
+  member), in a call holding a key already (at most one per call, so no cycle runs through two), after the unit has saved
+  anything (the key comes before any row lock the handler takes), and under the nesting rule above. LEVEE134 holds the
+  name's literal and the key's type to the declared uses of that name, and the startup check counts it among them.
+- *What fits as proposed:* `engine_find_reply` is exactly `[OneAtATime]`: a read declaring the reference as its member
+  waits for the send in flight and reads what it committed.
+
 **Not taken:**
 
 - A lock taken as the read's transaction's first statement: the snapshot comes before the wait.

@@ -42,6 +42,26 @@ public sealed class DriveTests(PipelineFixture pipeline)
     }
     // end-snippet
 
+    // begin-snippet: observed-events-test
+    [Fact]
+    public async Task A_drives_send_is_observed_as_an_attempt_under_the_member_who_counted()
+    {
+        var ada = NewMember();
+        var connection = Guid.CreateVersion7();
+        pipeline.DriveTokens.AnswersJson(HttpStatusCode.OK, """{"access_token":"a-1","token_type":"bearer","expires_in":3600,"refresh_token":"r-1"}""");
+        pipeline.Drive.AnswersJson(HttpStatusCode.OK, """{"count":3}""");
+        var begun = await Dispatcher.SendAsync(new ConnectDrive(connection, ada.Tenant), ada, Ct);
+        var consented = await Dispatcher.SendAsync(new ConsentDrive(new OAuthConsentCallback(begun.Value.Scope, begun.Value.State, $"code-{Guid.NewGuid():N}")), ada, Ct);
+        Assert.True(consented.IsSuccess, consented.Error?.Message);
+
+        await Dispatcher.SendAsync(new CountDriveFiles(connection, ada.Tenant), ada, Ct);
+
+        // This test's tenant alone: every test on the pipeline shares the capture.
+        var attempt = await pipeline.Observed.WaitForAsync("provider.attempt", e => e.Scope == ada.Tenant && e.Operation == "drive.files", Ct);
+        Assert.Equal(("ada", "acme_drive", "2xx"), (attempt.Subject, attempt.Provider?.Name, attempt.Provider?.Outcome));
+    }
+    // end-snippet
+
     // begin-snippet: grant-store-fault-test
     [Fact]
     public async Task A_drive_whose_grant_store_doesnt_answer_is_unavailable_and_sends_nothing()
