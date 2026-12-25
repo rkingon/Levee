@@ -1383,21 +1383,21 @@ by a handler of the provider's, as its authentication is, and a keyed or billed 
 A vendor that isn't called over `Levee.Http` (a CLI streaming tokens, a gRPC or WebSocket sidecar, a voice pipeline) counts
 usage Levee never sees: tokens, seconds of audio, a cost. The adapter reports it, in its own units, and Levee says whom it's
 for. Each meter is declared on the adapter, `[Meter("<name>", "<unit>")]`, and the adapter takes `IUsage` and reports what
-the vendor counted once it has, its calculations its own (a price table, its rounding):
+the vendor counted once it has, its calculations its own (a price table, its rounding). A unit is written as OpenTelemetry
+writes one: a count in braces (`{token}`, `{request}`), `s` for seconds, `By` for bytes, and money as its ISO 4217 code
+(`USD`, `EUR`), a meter per currency. A quantity is a `decimal`: a vendor's figure given as a JSON number is read as one,
+never through a `double`, and one the vendor computed in binary (a cost of `0.0015531999999999998`) is rounded once, to the
+precision the app bills in, stated where it's reported:
 
 <!-- snippet: usage-adapter -->
 ```csharp
-// The CLI prints its answer and what it used as JSON. The tokens are observed; the cost, computed from the adapter's own price
-// table, is recorded, so neither a step that fails after it nor a crash takes back what the vendor already counted.
+// The CLI prints its answer, what it used and what that cost as JSON. The tokens are observed; the cost is recorded, so neither
+// a step that fails after it nor a crash takes back what the vendor already counted.
 [Meter("assistant.tokens.input", "{token}")]
 [Meter("assistant.tokens.output", "{token}")]
 [Meter("assistant.cost", "USD", Recorded = true)]
 internal sealed class CliAssistant(IUsage usage) : IAssistant
 {
-    // Dollars per million tokens, as the vendor prices them.
-    private const decimal InputPrice = 3m;
-    private const decimal OutputPrice = 15m;
-
     private static readonly JsonSerializerOptions Snake = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
 
     public async Task<Result<Draft>> DraftAsync(string prompt, CancellationToken ct)
@@ -1417,19 +1417,17 @@ internal sealed class CliAssistant(IUsage usage) : IAssistant
             await cli.WaitForExitAsync(CancellationToken.None);
             throw;
         }
-        // Reported once the vendor counted it, whether or not the draft is any use.
+        // Reported once the vendor counted it, whether or not the draft is any use. The vendor already spent it, so a report
+        // that isn't recorded doesn't fail the draft: Levee logs it, counts it and says so in readiness.
         await usage.RecordAsync("assistant.tokens.input", answer.Usage.InputTokens, ct);
         await usage.RecordAsync("assistant.tokens.output", answer.Usage.OutputTokens, ct);
-        var cost = decimal.Round((answer.Usage.InputTokens * InputPrice + answer.Usage.OutputTokens * OutputPrice) / 1_000_000m, 6, MidpointRounding.AwayFromZero);
-        var recorded = await usage.RecordAsync("assistant.cost", cost, ct);
-        if (!recorded.IsSuccess)
-        {
-            return recorded.Error;
-        }
+        // The CLI's cost is a binary double (0.0015531999999999998): read as a decimal, it's rounded once, to the
+        // millionth of a dollar the app bills in, before it's reported.
+        await usage.RecordAsync("assistant.cost", decimal.Round(answer.TotalCostUsd, 6, MidpointRounding.AwayFromZero), ct);
         return cli.ExitCode == 0 ? new Draft(answer.Result) : Error.Unavailable("assistant.failed", $"The assistant exited {cli.ExitCode}.");
     }
 
-    private sealed record AssistantAnswer(string Result, AssistantUsed Usage);
+    private sealed record AssistantAnswer(string Result, decimal TotalCostUsd, AssistantUsed Usage);
 
     private sealed record AssistantUsed(long InputTokens, long OutputTokens);
 }
@@ -1455,9 +1453,11 @@ public sealed record Draft(string Text);
 Whom a report is for is Levee's, never the adapter's: the call running where it's reported, as a vendor's send is metered
 ([Product events](events.md#usage-an-adapter-reports)). An operation's handler reports under its operation, scope, holder,
 subject and how it came in (a job's run is `job`); a process's step, ordinary or long, under its process and caller, entered
-as `process`. A handler a step sent reports as that handler. A report from anywhere else (an access policy, an admission, a
-hosted loop, a task a handler or step left running) is refused, as a meter no class declares, a negative quantity, and a
-recorded meter at a parent's level are ([run-time checks](reference/run-time-checks.md#metered-usage)).
+as `process`. A handler a step sent reports as that handler, and a long step's adapter reports as the step from inside its
+credential's handover too (`ICredentialHandover.OpenAsync`'s callback), however long it runs. A report from anywhere else
+(an access policy, an admission, a hosted loop, a task a handler or step left running) is refused, as a meter no class
+declares, a negative quantity, and a recorded meter at a parent's level are
+([run-time checks](reference/run-time-checks.md#metered-usage)).
 
 Every report is observed: a `usage` product event through the drains, best effort, and the `levee.usage` metric, by meter,
 unit, operation and entry, never a tenant or a subject ([Telemetry](telemetry.md)). Nothing is written for it. A meter
@@ -1468,12 +1468,23 @@ and a run a rescuer took records nothing. A step's record is written as its proc
 caller no longer let into the scope (a membership revoked while the vendor worked) records nothing, and the report is
 refused as that caller's write would be. A report whose record can't be confirmed (the database unreachable, a commit's
 answer lost) is tried again under its one id, which the database answers as the row it is, and then answered
-`store.unavailable`: it may have committed, and nothing is observed for it. Returning it as the adapter's failure is the
-conventional shape; a step or job that fails on it runs again, and its vendor's work may be counted again with it.
+`store.unavailable`: it may have committed, and nothing is observed for it. A recorded meter reported from a read's handler
+commits its row all the same, as a billed send's record does: the vendor counted it whatever the read answers.
+
+Discarding the result is supported, and the conventional shape where the vendor's work is already done: an agent's turn
+that acted doesn't fail over its metering. Levee says what wasn't recorded for it: a warning naming the meter, the
+operation, how it came in and the error's code (never the quantity, the scope, the holder or the subject), the
+`levee.usage.unrecorded` counter by those dimensions ([Telemetry](telemetry.md)), and, while the store is failing, the
+Host's readiness Degraded (`Levee: recorded usage`) until a report is recorded again. Read it where the app mustn't go on
+unrecorded (a prepaid balance spent only once its spend is recorded), and fail there: never report it again, since a report
+is a new id, and one that wasn't confirmed may have committed.
 
 `IUsageRecords` reads the recorded reports back in the operation's own transaction and scope (its handler, or an
 `IAdmission` of it): a tenant reads its own, a platform operation every tenant's, a held call its holder's and those no
-holder made. `TotalsAsync` sums them by scope, meter and unit, exactly:
+holder made. Each says whose it is: its scope, the holder its call held (null for none, or for a call reaching every
+holder's rows), the operation, how that call came in (`Entry`), its subject and the subject's kind. `TotalsAsync` sums
+them by scope, meter and unit, exactly, and `TotalsByHolderAsync` by holder too, so what each agent cost is one call; a
+total per day is one call per day's window:
 
 <!-- snippet: usage-read -->
 ```csharp
@@ -1496,7 +1507,8 @@ internal sealed class AssistantUsageHandler(IUsageRecords usage) : IOperationHan
 A read of them keeps nothing, however `[Cached]`. A Host that declares a recorded meter doesn't start against an
 installation from before 0.23.0, or a runtime role not granted the reports' writer, until its owner upgrades it
 ([startup checks](reference/startup-checks.md#metered-usage)); one that declares only observed meters needs nothing. An
-adapter's own test hands it an `IUsage` of the test's own and asserts what it was told.
+adapter's own test hands it an `IUsage` of the test's own and asserts what it was told; a pipeline test reads the `usage`
+events Levee built from the fixture's capture ([the observed events, captured](testing.md#what-levee-holds-failed-or-held-by-a-test)).
 
 **Held:** a meter declared on an adapter-side class, well formed and once, and a name the build sees reported only by the
 class that declares it ([LEVEE145](rules.md#levee145-a-meter-is-declared-by-the-adapter-that-reports-it)); a report outside
@@ -1504,8 +1516,9 @@ any operation's handler or step, of an undeclared meter, negative, or recorded a
 ([run-time checks](reference/run-time-checks.md#metered-usage)); one name declared unalike, or a recorded meter with no
 store or an installation without its writer, stops the start ([startup checks](reference/startup-checks.md#metered-usage));
 a report is added only through Levee's writer and read by the runtime role held to its scope and holder
-([Postgres](postgres.md#the-runtime-role)). **You decide:** the meters, their units and which are recorded, what the adapter
-counts and how it prices it, and what the app reads back.
+([Postgres](postgres.md#the-runtime-role)); a report that isn't recorded is logged, counted and, while the store fails, in
+readiness, whether or not its caller reads the result. **You decide:** the meters, their units and which are recorded,
+what the adapter counts, how it prices and rounds it, whether it reads a report's result, and what the app reads back.
 
 ## In development
 

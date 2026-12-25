@@ -145,6 +145,38 @@ It splits the marker into an operation of its own, versioned on the root it mark
 the old write: no client key within its lifetime, and no process that sent it still able to resume a step. Otherwise it
 adds the read beside the write and retires the write after that.
 
+**From 0.23's trial (Chassis), with a proposed answer for each:**
+
+- *The reconnect mark is sent as the system; the proposal sends a record as the read's own caller.* Proposed: decline
+  another principal. A record is the read's caller's write: run as the system, any read a caller may run would write as
+  the platform, past what the caller's access grants, and the audit would name the system for what an agent observed. The
+  mark becomes the agent's, granted by the access policy as any call's `Access` is. A mark that mustn't be the caller's
+  stays the outliving record sent from a write ([a record that outlives its operation's
+  rollback](../operations.md#a-record-that-outlives-its-operations-rollback)). Left open beside it: the mark as Levee's
+  own on a vendor's consent refusal, since the consent is Levee's to know; a decision of its own if it's taken.
+- *The mark is fenced by the consent's generation, not the row's version, so `ExpectedVersion` makes a correct mark stale
+  when the row moves for something else.* Proposed: no new fence API. A record may be held to the inputs it observed
+  instead of the root's version: the root's model names them as a recompute's are (`e.HasInputs("consent", c => new {
+  c.ConsentGeneration })`) and the record carries their fingerprint as `ReadInputs`, which the read took with what it read
+  ([a recompute held to the inputs it read](a-recompute-held-to-the-inputs-it-read.md)). What that decision lacks for a
+  record is the order: a recompute's inputs are compared after its last save, on a root it only reads, where a record
+  edits the root that holds them. So a record held to inputs loads its root `for update` and compares the named inputs as
+  stored there with its fingerprint before its own edit runs; the row lock holds them through its commit. A record that
+  also declares `[OneAtATime]` takes its key first, as every write does, so its row lock never comes before a key. A version moved
+  by anything else isn't stale; a reconsent is `store.stale`, and nothing of the record commits. LEVEE132 admits a record
+  that's an `IVersionedOperation<TId>` or carries `ReadInputs` for its root's named inputs. Tests: a rename committed
+  between the read and the mark leaves both; a reconsent there makes the mark stale and writes nothing.
+- *`find_sent_email` is sent from a write that already holds the reference's lock, so a record that takes that lock waits
+  out its timeout.* Proposed: records follow [`[OneAtATime]`'s nesting rule](a-read-that-waits-on-a-lock-sees-what-committed.md):
+  a record, or a recording read, that would take or wait for any key while a call it's sent from holds one is refused
+  before it runs, with a `Fix:` to send the write itself from the write holding the lock, which may send writes already.
+  A record in its sender's transaction is declined: the sender's rollback would take the record with it, the case
+  `Records` is for.
+- *A usage report under a record.* Settled: a recorded meter's report ([Usage an adapter
+  meters](../providers.md#usage-an-adapter-meters)) commits beside a record whatever the record comes to, stale
+  included, as a read's quota count does: what the vendor counted is spent. It's Levee's own metering, the one exception
+  to nothing committing on its own under a record.
+
 **Declined:**
 
 - A write in the read's own transaction: no longer read-only access Postgres enforces, write conflicts refused as

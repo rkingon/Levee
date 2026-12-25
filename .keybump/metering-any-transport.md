@@ -26,11 +26,22 @@ bump: minor
   call its holder's.
 - **The Host doesn't start** where one meter is declared unalike by two classes, or a recorded meter has no store of Levee's
   to record it in.
+- **A record says whose it is, and totals sum by holder:** `UsageRecord` carries the holder its call held (null for none,
+  or for a call reaching every holder's rows), its `Entry` and its `SubjectKind`, and `UsageTotal` its `Holder`, which
+  `IUsageRecords.TotalsByHolderAsync` sums by, so what each agent cost is one call; a total per day is one `TotalsAsync`
+  per window.
+- **Discarding `RecordAsync`'s result is safe:** a report its store didn't record (or couldn't confirm) is logged as a
+  warning (the meter, operation, entry and error code, never whom or how much) and counted on `levee.usage.unrecorded`,
+  by `levee.meter`, `levee.meter.unit`, `levee.operation`, `levee.entry` and `error.type`; while the store fails, readiness's
+  `Levee: recorded usage` is Degraded until a report is recorded again.
 
 ## Levee.EntityFrameworkCore
 - **`levee_usage` and its writer (`levee_usage_record`)**, in `LeveeSchema.Upgrade`: read by the runtime role held to its
   scope and holder, added to only through the writer, granted by `LeveeSchema.Grants`; a usage report keeps a partition from
-  being founded again, as a billed send does. A Host declaring a recorded meter checks both at start.
+  being founded again, as a billed send does. A Host declaring a recorded meter checks both at start. Each row keeps its
+  entry and subject kind beside its subject, holder and operation.
+- **Readiness: `Levee: recorded usage`**, where a recorded meter is declared: Degraded while the store isn't recording its
+  reports.
 
 ## Levee.Cli
 - **The catalog lists the meters** (`dotnet levee catalog`: name, unit, recorded; `meters` in `catalog.json`), and `diff`
@@ -42,9 +53,14 @@ bump: minor
   report no usage ([LEVEE145](docs/rules.md#levee145-a-meter-is-declared-by-the-adapter-that-reports-it)).
 - **LEVEE004 refuses the app's SQL calling `levee_usage_record`**, and LEVEE020 a meter declared by hand
   (`LeveeMeters.Declare`, the generated registration's).
+- **A test's own operation that LEVEE104 refuses no longer raises LEVEE102 too:** in a test project over an app's
+  Composition, its handler was taken for one of the app's operations ("2 handlers"); the refusal is now the one error.
 
 ## Docs
 - **[Usage an adapter meters](docs/providers.md#usage-an-adapter-meters)**, compiled: an assistant's CLI recording its
-  tokens and a computed cost, and a month's totals read back.
-- **Decisions:** [usage metered from any transport](docs/decisions/usage-metered-from-any-transport.md), built; [a quota on
-  usage](docs/decisions/a-usage-quota.md), open.
+  tokens and the cost it reports, and a month's totals read back.
+- **Usage an adapter meters** says how a vendor's binary cost becomes a `decimal` (read as one, rounded once), which
+  units to write (`{token}`, `s`, ISO 4217's `USD`), that a long step reports from inside its credential's handover, that
+  a recorded meter reported from a read commits its row, and when to read a report's result.
+- **Decisions:** [usage metered from any transport](docs/decisions/usage-metered-from-any-transport.md), built (with
+  0.23's trial); [a quota on usage](docs/decisions/a-usage-quota.md), open.

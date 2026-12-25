@@ -42,7 +42,7 @@ public sealed class MeterAttribute : Attribute
 /// long step running, as a vendor's send is metered, so an adapter never names a tenant. A report outside any of them is refused.
 /// </summary>
 [Brief("Usage a vendor counts outside Levee.Http (a CLI's tokens, a socket's seconds of audio, a computed cost), per tenant",
-    Shape = "[Meter(\"<your-area>.<your-meter>\", \"<YourUnit>\")] on the adapter (Recorded = true for a durable row), which takes IUsage and calls await usage.RecordAsync(\"<your-area>.<your-meter>\", quantity, ct) after the vendor's work; read back with IUsageRecords in a handler. Never a tenant, subject or table of the app's for it.",
+    Shape = "[Meter(\"<your-area>.<your-meter>\", \"<YourUnit>\")] on the adapter (Recorded = true for a durable row; a unit as OpenTelemetry writes it, {token}, s, or an ISO 4217 code, USD), which takes IUsage and calls await usage.RecordAsync(\"<your-area>.<your-meter>\", quantity, ct) after the vendor's work, a decimal (a vendor's double read as decimal and rounded once, decimal.Round(cost, 6, MidpointRounding.AwayFromZero)); its result may be discarded (Levee logs and counts what isn't recorded), read where the app mustn't go on unrecorded, never reported again. Read back with IUsageRecords in a handler. Never a tenant, subject or table of the app's for it.",
     Index = "`[Meter]` on the adapter, `IUsage.RecordAsync` in it, `IUsageRecords` in a handler",
     Doc = "docs/providers.md#Usage an adapter meters")]
 public interface IUsage
@@ -50,8 +50,10 @@ public interface IUsage
     /// <summary>
     /// Reports <paramref name="quantity"/> of <paramref name="meter"/>, attributed to the call running here. A recorded meter's
     /// report commits before this answers: <c>store.unavailable</c> when its record couldn't be confirmed (it may have committed),
-    /// or a step's caller's refusal where it's no longer let into its scope, and nothing is observed for it. A meter no class declares, a negative quantity, or a report outside any operation's
-    /// handler, process step or long step is a bug, thrown.
+    /// or a step's caller's refusal where it's no longer let into its scope, and nothing is observed for it. Either may be
+    /// discarded: Levee logs it, counts it (<c>levee.usage.unrecorded</c>) and, while the store fails, says so in readiness.
+    /// Read it where the caller mustn't go on unrecorded, and never report it again: that's another report. A meter no class
+    /// declares, a negative quantity, or a report outside any operation's handler, process step or long step is a bug, thrown.
     /// </summary>
     Task<Result<Unit>> RecordAsync(string meter, decimal quantity, CancellationToken ct);
 }
@@ -62,7 +64,7 @@ public interface IUsage
 /// those no holder's call made. A read of them keeps nothing, however <see cref="CachedAttribute"/>.
 /// </summary>
 [Brief("Usage a vendor counts outside Levee.Http (a CLI's tokens, a socket's seconds of audio, a computed cost), per tenant",
-    Shape = "IUsageRecords.TotalsAsync(from, to, ct) (or ListAsync) in a handler reads the recorded reports of its scope and holder. No ledger, table or SQL of the app's for it.",
+    Shape = "IUsageRecords.TotalsAsync(from, to, ct) in a handler reads the recorded reports of its scope and holder, summed (TotalsByHolderAsync per holder: what each agent cost; a call per window for a total per day), or ListAsync, each saying whose it is. No ledger, table or SQL of the app's for it.",
     Index = "`IUsageRecords.TotalsAsync(from, to, ct)` in a handler",
     Doc = "docs/providers.md#Usage an adapter meters")]
 public interface IUsageRecords
@@ -70,28 +72,48 @@ public interface IUsageRecords
     /// <summary>The reports recorded from <paramref name="from"/> up to <paramref name="to"/>, oldest first.</summary>
     Task<IReadOnlyList<UsageRecord>> ListAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct);
 
-    /// <summary>The reports from <paramref name="from"/> up to <paramref name="to"/> summed by scope, meter and unit: an invoice's lines.</summary>
+    /// <summary>
+    /// The reports from <paramref name="from"/> up to <paramref name="to"/> summed by scope, meter and unit: an invoice's lines.
+    /// A total per day (or any window) is one call per window.
+    /// </summary>
     Task<IReadOnlyList<UsageTotal>> TotalsAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct);
+
+    /// <summary>
+    /// The reports from <paramref name="from"/> up to <paramref name="to"/> summed by scope, holder, meter and unit: what each
+    /// agent (or whatever the app's holders are) cost, those no holder's call made on a line of their own.
+    /// </summary>
+    Task<IReadOnlyList<UsageTotal>> TotalsByHolderAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct);
 }
 
 /// <summary>One recorded report.</summary>
 /// <param name="Id">The report's id, which its <c>usage</c> product event carries.</param>
 /// <param name="At">When it was recorded: the time of the transaction that wrote it.</param>
 /// <param name="Scope">The scope it was recorded in: a tenant's key, <c>""</c> for an unscoped operation's, null for a platform operation's.</param>
+/// <param name="Holder">
+/// The holder its call held (<see cref="IHeldPrincipal"/>), as <see cref="ProductEvent.Holder"/> names it: null where the call
+/// held none or reached every holder's rows.
+/// </param>
 /// <param name="Meter">The meter, as <see cref="MeterAttribute"/> names it.</param>
 /// <param name="Unit">Its unit, as the meter declared it when it was recorded.</param>
 /// <param name="Quantity">How much.</param>
 /// <param name="Operation">The operation it was reported under: its handler's, or a process's (its input's type) for a step's.</param>
+/// <param name="Entry">What dispatched that call, as <see cref="ProductEvent.Entry"/> names it: <c>http</c>, <c>job</c>, <c>process</c>, ...</param>
 /// <param name="Subject">Who that operation or process ran for (<see cref="Principal.Subject"/>).</param>
-public sealed record UsageRecord(Guid Id, DateTimeOffset At, string? Scope, string Meter, string Unit, decimal Quantity, string Operation, string Subject);
+/// <param name="SubjectKind">What kind of principal that was, as <see cref="ProductEvent.SubjectKind"/> names it: <c>user</c>, <c>system</c>, ...</param>
+public sealed record UsageRecord(Guid Id, DateTimeOffset At, string? Scope, string? Holder, string Meter, string Unit, decimal Quantity, string Operation,
+    string Entry, string Subject, string SubjectKind);
 
-/// <summary>A meter's reports in one scope and unit, summed.</summary>
+/// <summary>A meter's reports in one scope and unit (and holder, where summed by it), summed.</summary>
 /// <param name="Scope">The scope, as <see cref="UsageRecord.Scope"/> names it.</param>
+/// <param name="Holder">
+/// The holder, as <see cref="UsageRecord.Holder"/> names it, from <see cref="IUsageRecords.TotalsByHolderAsync"/>: null on the
+/// line of reports no holder's call made. Always null from <see cref="IUsageRecords.TotalsAsync"/>.
+/// </param>
 /// <param name="Meter">The meter.</param>
 /// <param name="Unit">The unit its reports were recorded in.</param>
 /// <param name="Quantity">Their sum, exact.</param>
 /// <param name="Records">How many reports it sums.</param>
-public sealed record UsageTotal(string? Scope, string Meter, string Unit, decimal Quantity, long Records);
+public sealed record UsageTotal(string? Scope, string? Holder, string Meter, string Unit, decimal Quantity, long Records);
 
 /// <summary>Registered by the generated composition for each <see cref="MeterAttribute"/>; refused by hand (LEVEE020).</summary>
 [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
@@ -171,6 +193,12 @@ internal sealed class UsageFor
     public Principal Principal => Call?.Principal ?? Long?.Caller ?? Step!.Caller;
 
     public WorkScope Scope => Call?.Scope ?? Caller.Scope;
+
+    /// <summary>What dispatched it, as its record and its <c>usage</c> event spell it.</summary>
+    public string Entry => EventFacts.Name(Caller.Entry);
+
+    /// <summary>Its principal's kind, as its record and its <c>usage</c> event spell it.</summary>
+    public string SubjectKind => EventFacts.Name(Dispatcher.KindOf(Principal));
 
     /// <summary>The run a step's record is held to; null for an operation's.</summary>
     public ProcessRun? Run => Long?.Run ?? Step?.Run;
@@ -261,7 +289,7 @@ internal interface IUsageLedger
 }
 
 /// <summary>Levee's <see cref="IUsage"/>: the meter checked, the report recorded where its meter says so, then observed.</summary>
-internal sealed class Usage(Meters meters, IServiceProvider services, TimeProvider time, ILoggerFactory? logs = null) : IUsage
+internal sealed class Usage(Meters meters, IServiceProvider services, TimeProvider time, UsageRecording recording, ILoggerFactory? logs = null) : IUsage
 {
     private readonly ILogger _log = logs?.CreateLogger("Levee") ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
 
@@ -289,8 +317,11 @@ internal sealed class Usage(Meters meters, IServiceProvider services, TimeProvid
             var written = await ledger.RecordAsync(new UsageEntry(id, meter, declared.Unit, quantity), recordedFor, ct).ConfigureAwait(false);
             if (!written.IsSuccess)
             {
+                Telemetry.UsageUnrecorded(meter, declared.Unit, recordedFor.Caller.Operation, recordedFor.Entry, written.Error.Code, _log);
+                recording.Failed(at, meter, written.Error.Code);
                 return written.Error;
             }
+            recording.Recorded(at);
             record = id;
         }
         Observe(recordedFor.Caller, declared, quantity, record, at);
@@ -321,6 +352,61 @@ internal sealed class Usage(Meters meters, IServiceProvider services, TimeProvid
         AmbientOperation.Checking ? "in a check (an access policy, an admission), which acts for no call"
         : AmbientOperation.Expired ? "from a task a handler or a check left running after it ended"
         : "where no operation's handler, process step or long step runs (a hosted loop, a Tool's own work, a task a step left running)";
+}
+
+/// <summary>
+/// Whether the store is recording the recorded meters' reports, as the last one found it: what the Host's readiness says
+/// (Levee.EntityFrameworkCore's check). Only the store failing (<c>store.unavailable</c>) counts against it: a caller refused
+/// its scope is that caller's, never the Host's.
+/// </summary>
+internal sealed class UsageRecording
+{
+    private readonly Lock _gate = new();
+    private (DateTimeOffset At, string Meter)? _failed;
+    private DateTimeOffset _recorded = DateTimeOffset.MinValue;
+
+    /// <summary>The newest report the store couldn't record or confirm, where none begun after it has been recorded.</summary>
+    public (DateTimeOffset At, string Meter)? Failing
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _failed;
+            }
+        }
+    }
+
+    /// <remarks>
+    /// Reports are judged by when they began, not when they ended: one begun before a report the store recorded, or before the
+    /// failure already held, says nothing newer of the store.
+    /// </remarks>
+    public void Failed(DateTimeOffset at, string meter, string code)
+    {
+        if (code != LeveeErrors.StoreUnavailable)
+        {
+            return;
+        }
+        lock (_gate)
+        {
+            if (at > _recorded && (_failed is not { } failed || at > failed.At))
+            {
+                _failed = (at, meter);
+            }
+        }
+    }
+
+    public void Recorded(DateTimeOffset at)
+    {
+        lock (_gate)
+        {
+            _recorded = at > _recorded ? at : _recorded;
+            if (_failed is { } failed && failed.At <= at)
+            {
+                _failed = null;
+            }
+        }
+    }
 }
 
 /// <summary>What the Host's start refuses of the declared meters: one name two classes declare unalike.</summary>

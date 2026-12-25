@@ -127,6 +127,7 @@ public static class LeveePostgresServiceCollectionExtensions
         // Readiness, as the Host runs: each connection held above, and every one another package holds, probed as its role.
         HostStartedAt(services);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckServiceOptions>, HeldConnectionChecks>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckServiceOptions>, RecordedUsageChecks>());
         return services;
     }
 

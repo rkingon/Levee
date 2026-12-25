@@ -87,6 +87,9 @@ public sealed class PipelineFixture : IAsyncLifetime
     /// <summary>A job's run held as it's about to run, for one operation in a test's own tenant, until the test releases it.</summary>
     public JobBarrier Jobs { get; private set; } = null!;
 
+    /// <summary>Every observed product event the Host built (an adapter's usage, a vendor's attempt), whatever the app's drain takes.</summary>
+    public ObservedEventCapture Observed { get; private set; } = null!;
+
     /// <summary>The database as the app's deploy makes it: its migrations, run as the owner.</summary>
     internal static LeveePostgresOptions Migrated { get; } = new()
     {
@@ -173,6 +176,7 @@ public sealed class PipelineFixture : IAsyncLifetime
                 Endpoints = services.AddLeveeEndpointResolver();
                 GrantStore = services.AddLeveeGrantStoreFaults();
                 Jobs = services.AddLeveeJobBarrier();
+                Observed = services.AddLeveeObservedEvents();
                 // The worker's queues besides the Host's own, so an estimate's recompute a test starts runs here too.
                 services.Configure<OxbowOptions>(o => o.WorkEstimates());
             });

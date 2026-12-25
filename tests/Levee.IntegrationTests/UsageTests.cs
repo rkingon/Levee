@@ -5,6 +5,7 @@ using Levee.Oxbow;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
 using Oxbow;
@@ -23,7 +24,7 @@ public sealed class UsageTests(OwnPostgresFixture postgres) : IClassFixture<OwnP
     // One per database, never disposed with a Host: EF builds a service provider per data source, and a process holds twenty.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, NpgsqlDataSource> Sources = new();
 
-    private IHost Build(bool work = false, (string Name, IEventDrain Drain)? drain = null)
+    private IHost Build(bool work = false, (string Name, IEventDrain Drain)? drain = null, bool recorded = true)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = "none";
@@ -32,7 +33,10 @@ public sealed class UsageTests(OwnPostgresFixture postgres) : IClassFixture<OwnP
         builder.Services.AddLeveeOperations(builder.Configuration, drain is { } d ? o => o.Events(e => e.Drain(d.Name, EventsFrom.Now, _ => d.Drain, x => x.ConnectionString = postgres.Drain)) : null);
         builder.Services.AddLeveePostgres<SampleDbContext>();
         builder.Services.AddSingleton(new MeterDeclaration("probe.usage.tokens", "{token}", false, nameof(UsageMeter)));
-        builder.Services.AddSingleton(new MeterDeclaration("probe.usage.cost", "USD", true, nameof(UsageMeter)));
+        if (recorded)
+        {
+            builder.Services.AddSingleton(new MeterDeclaration("probe.usage.cost", "USD", true, nameof(UsageMeter)));
+        }
         builder.Services.AddDataProtection();
         builder.Services.AddLeveeOxbow(postgres.JobsSource, o =>
         {
@@ -103,17 +107,20 @@ public sealed class UsageTests(OwnPostgresFixture postgres) : IClassFixture<OwnP
         var every = (await dispatcher.SendAsync(new ListEveryUsage(), system, Ct)).Value;
 
         Assert.Equal([(acme, 1.5m), (acme, 2.25m)], acmes.Records.Select(r => (r.Scope!, r.Quantity)));
-        Assert.Equal([new UsageSum(acme, "probe.usage.cost", "USD", 3.75m, 2)], acmes.Totals);
-        Assert.Equal([new UsageSum(globex, "probe.usage.cost", "USD", 7m, 1)], globexs.Totals);
+        Assert.Equal([new UsageSum(acme, null, "probe.usage.cost", "USD", 3.75m, 2)], acmes.Totals);
+        Assert.Equal([new UsageSum(globex, null, "probe.usage.cost", "USD", 7m, 1)], globexs.Totals);
         Assert.All(unscoped.Records, r => Assert.Equal("", r.Scope));
         Assert.Contains(unscoped.Records, r => r.Quantity == 3m && r.Operation == "probe.usage_report_unscoped");
-        Assert.Contains(every.Totals, t => t == new UsageSum(acme, "probe.usage.cost", "USD", 3.75m, 2));
-        Assert.Contains(every.Totals, t => t == new UsageSum(globex, "probe.usage.cost", "USD", 7m, 1));
+        Assert.Contains(every.Totals, t => t == new UsageSum(acme, null, "probe.usage.cost", "USD", 3.75m, 2));
+        Assert.Contains(every.Totals, t => t == new UsageSum(globex, null, "probe.usage.cost", "USD", 7m, 1));
         Assert.Contains(every.Records, r => r.Scope is null && r.Quantity == 4m);
         Assert.Contains(every.Records, r => r.Scope == "" && r.Quantity == 3m);
     }
 
-    /// <summary>A held call reads its holder's reports and those no holder's call made; a read reaching every holder reads all.</summary>
+    /// <summary>
+    /// A held call reads its holder's reports and those no holder's call made, a read reaching every holder reads all; each says
+    /// whose it is, and summed by holder they're a line per holder, those no holder held on one line.
+    /// </summary>
     [Fact]
     public async Task A_holders_reports_are_its_own_and_a_sibling_holder_never_reads_them()
     {
@@ -125,18 +132,25 @@ public sealed class UsageTests(OwnPostgresFixture postgres) : IClassFixture<OwnP
         await dispatcher.SendAsync(new ReportProbeUsage(tenant, "probe.usage.cost", 1m), one, Ct);
         await dispatcher.SendAsync(new ReportProbeUsage(tenant, "probe.usage.cost", 2m), two, Ct);
         await dispatcher.SendAsync(new ReportProbeUsage(tenant, "probe.usage.cost", 4m), ada, Ct);
+        var acrossHolders = await dispatcher.SendAsync(new ReportEveryHoldersUsage(tenant, 8m), ada, Ct);
 
         var ones = (await dispatcher.SendAsync(new ListUsage(tenant), one, Ct)).Value;
         var twos = (await dispatcher.SendAsync(new ListUsage(tenant), two, Ct)).Value;
         var unheld = (await dispatcher.SendAsync(new ListUsage(tenant), ada, Ct)).Value;
         var everyHolder = (await dispatcher.SendAsync(new ListEveryHoldersUsage(tenant), ada, Ct)).Value;
 
+        Assert.True(acrossHolders.IsSuccess, acrossHolders.Error?.Code);
         Assert.Equal([1m, 4m], ones.Records.Select(r => r.Quantity));
         Assert.Equal(5m, Assert.Single(ones.Totals).Quantity);
         Assert.Equal([2m, 4m], twos.Records.Select(r => r.Quantity));
         Assert.Equal([4m], unheld.Records.Select(r => r.Quantity));
-        Assert.Equal(7m, Assert.Single(everyHolder.Totals).Quantity);
-        Assert.Equal("agent:1,agent:2", await postgres.TextAsync("select string_agg(holder, ',' order by holder) from levee_usage where scope = $1", tenant));
+        Assert.Equal(15m, Assert.Single(everyHolder.Totals).Quantity);
+        Assert.Equal(("agent:1", "app", one.Subject, "user"), ones.Records[0] is var own ? (own.Holder, own.Entry, own.Subject, own.SubjectKind) : default);
+        Assert.Equal([("agent:1", 1m), ("agent:2", 2m), (null, 4m), (null, 8m)], everyHolder.Records.Select(r => (r.Holder, r.Quantity)).OrderBy(r => r.Quantity));
+        Assert.Equal([new UsageSum(tenant, null, "probe.usage.cost", "USD", 12m, 2), new UsageSum(tenant, "agent:1", "probe.usage.cost", "USD", 1m, 1),
+            new UsageSum(tenant, "agent:2", "probe.usage.cost", "USD", 2m, 1)], everyHolder.ByHolder);
+        Assert.Equal([new UsageSum(tenant, null, "probe.usage.cost", "USD", 4m, 1), new UsageSum(tenant, "agent:1", "probe.usage.cost", "USD", 1m, 1)], ones.ByHolder);
+        Assert.All(ones.Totals, t => Assert.Null(t.Holder));
     }
 
     [Fact]
@@ -163,9 +177,9 @@ public sealed class UsageTests(OwnPostgresFixture postgres) : IClassFixture<OwnP
         await postgres.ExecuteAsync($"""
             begin;
             select set_config('levee.platform', 'on', true);
-            insert into levee_usage (id, at, scope, subject, operation, meter, unit, quantity) values
-              (gen_random_uuid(), now(), '{tenant}', 'ada', 'probe.usage_report', 'probe.usage.cost', 'USD', 10),
-              (gen_random_uuid(), now(), '{tenant}', 'ada', 'probe.usage_report', 'probe.usage.cost', 'USD', 0.0000000000000000000000000001);
+            insert into levee_usage (id, at, scope, subject, subject_kind, operation, entry, meter, unit, quantity) values
+              (gen_random_uuid(), now(), '{tenant}', 'ada', 'user', 'probe.usage_report', 'app', 'probe.usage.cost', 'USD', 10),
+              (gen_random_uuid(), now(), '{tenant}', 'ada', 'user', 'probe.usage_report', 'app', 'probe.usage.cost', 'USD', 0.0000000000000000000000000001);
             commit;
             """);
 
@@ -239,6 +253,36 @@ public sealed class UsageTests(OwnPostgresFixture postgres) : IClassFixture<OwnP
         Assert.Equal(new ProductEventUsage("probe.usage.tokens", "{token}", 900m), report.Usage);
     }
 
+    /// <summary>Readiness says the store isn't recording a recorded meter's reports until one is recorded again; Degraded, never Unhealthy.</summary>
+    [Fact]
+    public async Task A_recorded_meters_store_failing_degrades_readiness_until_a_report_is_recorded()
+    {
+        using var host = Build();
+        var (tenant, ada) = NewTenant();
+        var health = host.Services.GetRequiredService<HealthCheckService>();
+        async Task<HealthReportEntry> CheckAsync() => (await health.CheckHealthAsync(r => r.Name == "Levee: recorded usage", Ct)).Entries.Single().Value;
+
+        var before = await CheckAsync();
+        host.Services.GetRequiredService<UsageRecording>().Failed(DateTimeOffset.UtcNow.AddSeconds(-1), "probe.usage.cost", LeveeErrors.StoreUnavailable);
+        var failing = await CheckAsync();
+        await host.Services.GetRequiredService<Dispatcher>().SendAsync(new ReportProbeUsage(tenant, "probe.usage.cost", 1m), ada, Ct);
+        var after = await CheckAsync();
+
+        Assert.Equal((HealthStatus.Healthy, HealthStatus.Degraded, HealthStatus.Healthy), (before.Status, failing.Status, after.Status));
+        Assert.StartsWith("The meter probe.usage.cost's report couldn't be recorded at", failing.Description, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_host_declaring_only_observed_meters_has_no_readiness_check_of_them()
+    {
+        using var host = Build(recorded: false);
+
+        var report = await host.Services.GetRequiredService<HealthCheckService>().CheckHealthAsync(r => r.Name.StartsWith("Levee:", StringComparison.Ordinal), Ct);
+
+        Assert.DoesNotContain("Levee: recorded usage", report.Entries.Keys);
+        Assert.NotEmpty(report.Entries);
+    }
+
     [Fact]
     public async Task A_usage_report_alone_keeps_its_partition_from_being_founded_again()
     {
@@ -276,17 +320,18 @@ public sealed class UsageTests(OwnPostgresFixture postgres) : IClassFixture<OwnP
             await tx.CommitAsync(Ct);
             return answered;
         }
-        var write = $"select levee_usage_record('{id}', '{tenant}', 'ada', 'probe.usage_report', 'probe.usage.cost', 'USD', 1.5)";
+        var write = $"select levee_usage_record('{id}', '{tenant}', 'ada', 'user', 'probe.usage_report', 'app', 'probe.usage.cost', 'USD', 1.5)";
 
         Assert.Equal(id, await AsAppAsync(write));
         Assert.Equal(id, await AsAppAsync(write));
         var other = await Assert.ThrowsAsync<PostgresException>(() => AsAppAsync(write.Replace("1.5)", "2)", StringComparison.Ordinal)));
+        var otherEntry = await Assert.ThrowsAsync<PostgresException>(() => AsAppAsync(write.Replace("'app'", "'job'", StringComparison.Ordinal)));
+        var otherKind = await Assert.ThrowsAsync<PostgresException>(() => AsAppAsync(write.Replace("'user'", "'system'", StringComparison.Ordinal)));
         var elsewhere = await Assert.ThrowsAsync<PostgresException>(() => AsAppAsync(write.Replace($"', '{tenant}', 'ada'", "', 'someone-else', 'ada'", StringComparison.Ordinal)));
         var direct = await Assert.ThrowsAsync<PostgresException>(() => AsAppAsync(
-            $"insert into levee_usage (id, at, scope, subject, operation, meter, unit, quantity) values (gen_random_uuid(), now(), '{tenant}', 'ada', 'x', 'probe.usage.cost', 'USD', 1)"));
+            $"insert into levee_usage (id, at, scope, subject, subject_kind, operation, entry, meter, unit, quantity) values (gen_random_uuid(), now(), '{tenant}', 'ada', 'user', 'x', 'app', 'probe.usage.cost', 'USD', 1)"));
 
-        Assert.Equal((PostgresErrorCodes.InsufficientPrivilege, PostgresErrorCodes.InsufficientPrivilege, PostgresErrorCodes.InsufficientPrivilege),
-            (other.SqlState, elsewhere.SqlState, direct.SqlState));
+        Assert.All([other, otherEntry, otherKind, elsewhere, direct], e => Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, e.SqlState));
         Assert.Equal(1, await postgres.CountAsync("select count(*) from levee_usage where scope = $1", tenant));
     }
 }

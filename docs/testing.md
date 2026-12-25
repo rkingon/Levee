@@ -81,6 +81,9 @@ public sealed class PipelineFixture : IAsyncLifetime
     /// <summary>A job's run held as it's about to run, for one operation in a test's own tenant, until the test releases it.</summary>
     public JobBarrier Jobs { get; private set; } = null!;
 
+    /// <summary>Every observed product event the Host built (an adapter's usage, a vendor's attempt), whatever the app's drain takes.</summary>
+    public ObservedEventCapture Observed { get; private set; } = null!;
+
     /// <summary>The database as the app's deploy makes it: its migrations, run as the owner.</summary>
     internal static LeveePostgresOptions Migrated { get; } = new()
     {
@@ -167,6 +170,7 @@ public sealed class PipelineFixture : IAsyncLifetime
                 Endpoints = services.AddLeveeEndpointResolver();
                 GrantStore = services.AddLeveeGrantStoreFaults();
                 Jobs = services.AddLeveeJobBarrier();
+                Observed = services.AddLeveeObservedEvents();
                 // The worker's queues besides the Host's own, so an estimate's recompute a test starts runs here too.
                 services.Configure<OxbowOptions>(o => o.WorkEstimates());
             });
@@ -727,10 +731,11 @@ public async Task A_message_Acme_pushes_is_kept_as_the_tenants_connection_before
 ## What Levee holds, failed or held by a test
 
 A test of a tool's unavailable path needs the store Levee keeps grants in to fail, a fake of a port needs Levee's own
-failures, and a test of a state mid-flight needs a job held before it runs. Each is Levee.Testing's, so nothing that ships
-reaches it ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)), and each is the fixture's, beside
-its wires: `GrantStore` (`services.AddLeveeGrantStoreFaults()`) and `Jobs` (`services.AddLeveeJobBarrier()`), registered in
-its `ConfigureTestServices`.
+failures, a test of a state mid-flight needs a job held before it runs, and a test of attribution needs the observed product
+events. Each is Levee.Testing's, so nothing that ships reaches it ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)),
+and each is the fixture's, beside its wires: `GrantStore` (`services.AddLeveeGrantStoreFaults()`), `Jobs`
+(`services.AddLeveeJobBarrier()`) and `Observed` (`services.AddLeveeObservedEvents()`), registered in its
+`ConfigureTestServices`.
 
 **The grant store, failing.** `GrantStore.FailNext(tenant)` fails the next call a send in the tenant makes of the store, and
 `GrantStore.Fail(tenant)` every one until it's disposed, as a store that doesn't answer does; each takes a step,
@@ -759,6 +764,35 @@ public async Task A_drive_whose_grant_store_doesnt_answer_is_unavailable_and_sen
 
     Outcomes.Failed(files, ErrorKind.Unavailable, LeveeErrors.StoreUnavailable);
     Assert.Equal(sent, pipeline.Drive.Sent.Count);
+}
+```
+<!-- end-snippet -->
+
+**The observed events, captured.** `Observed` holds every observed product event the Host built, as Levee built it: an
+adapter's `usage` report, a vendor's `provider.attempt`, an operation's, a stream's, whatever the app's drains take, and a
+drain receives the same events as without it. `Observed.OfKind("usage")` reads them so far; `Observed.WaitForAsync(kind,
+match, ct)` answers the first that matches, captured already or once it is, since an observed event is published as its
+call ends. Every test on the pipeline shares the capture, so a test matches its own tenant (`e.Scope == tenant`), never a
+count of all of them:
+
+<!-- snippet: observed-events-test -->
+```csharp
+[Fact]
+public async Task A_drives_send_is_observed_as_an_attempt_under_the_member_who_counted()
+{
+    var ada = NewMember();
+    var connection = Guid.CreateVersion7();
+    pipeline.DriveTokens.AnswersJson(HttpStatusCode.OK, """{"access_token":"a-1","token_type":"bearer","expires_in":3600,"refresh_token":"r-1"}""");
+    pipeline.Drive.AnswersJson(HttpStatusCode.OK, """{"count":3}""");
+    var begun = await Dispatcher.SendAsync(new ConnectDrive(connection, ada.Tenant), ada, Ct);
+    var consented = await Dispatcher.SendAsync(new ConsentDrive(new OAuthConsentCallback(begun.Value.Scope, begun.Value.State, $"code-{Guid.NewGuid():N}")), ada, Ct);
+    Assert.True(consented.IsSuccess, consented.Error?.Message);
+
+    await Dispatcher.SendAsync(new CountDriveFiles(connection, ada.Tenant), ada, Ct);
+
+    // This test's tenant alone: every test on the pipeline shares the capture.
+    var attempt = await pipeline.Observed.WaitForAsync("provider.attempt", e => e.Scope == ada.Tenant && e.Operation == "drive.files", Ct);
+    Assert.Equal(("ada", "acme_drive", "2xx"), (attempt.Subject, attempt.Provider?.Name, attempt.Provider?.Outcome));
 }
 ```
 <!-- end-snippet -->

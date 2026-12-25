@@ -2,6 +2,7 @@ using System.Diagnostics.Metrics;
 using System.Text.Json;
 using Levee.Generated;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Levee.Tests;
 
@@ -57,7 +58,7 @@ internal sealed class ReportUsageLaterHandler(IUsage usage) : IOperationHandler<
 /// metric, and recorded through the store where its meter says so; refused outside any call, for a meter no class declares,
 /// or a negative quantity.
 /// </summary>
-public sealed class UsageTests
+public sealed class UsageTests : IDisposable
 {
     private readonly ObservedBuffer _buffer = new("test", 100);
     private readonly Ledger _ledger = new();
@@ -66,9 +67,13 @@ public sealed class UsageTests
 
     private static readonly Member Ada = new("ada", "acme");
 
+    private readonly Logs _logs = new();
+
+    public void Dispose() => _logs.Dispose();
+
     private IServiceProvider Services(bool ledger = true) => DispatcherTests.Services(new Store(), new Outcomes(), more: s =>
     {
-        s.AddLogging();
+        s.AddLogging(b => b.AddProvider(_logs));
         s.AddSingleton(new ObservedEvents([_buffer], "9.9.9"));
         s.AddSingleton(new MeterDeclaration("probe.cost", "USD", true, typeof(ReportUsageHandler).FullName!));
         if (ledger)
@@ -145,6 +150,109 @@ public sealed class UsageTests
 
         Assert.Equal(LeveeErrors.StoreUnavailable, reported.Error?.Code);
         Assert.Empty(Reports());
+    }
+
+    /// <summary>
+    /// A report its store didn't record is the caller's to read, and safe to discard: Levee logs it, counts it and, where the
+    /// store failed, says so in readiness until a report is recorded again. A caller's own refusal is counted, never readiness.
+    /// </summary>
+    [Fact]
+    public async Task A_report_not_recorded_is_logged_and_counted_without_whom_and_a_stores_failure_holds_until_one_is_recorded()
+    {
+        var services = Services();
+        var dispatcher = services.GetRequiredService<Dispatcher>();
+        var recording = services.GetRequiredService<UsageRecording>();
+        using var root = new System.Diagnostics.Activity("usage-unrecorded").Start();
+        var counted = Unrecorded(root.TraceId, out var listener);
+        using (listener)
+        {
+            _ledger.Answer = Error.Unavailable(LeveeErrors.StoreUnavailable, "Lost acme's agent:7 for ada.");
+            var lost = await dispatcher.SendAsync(new ReportUsage("acme", "probe.cost", 0.0417m), Ada, Ct);
+            var failing = recording.Failing;
+            _ledger.Answer = Error.Forbidden("scope.forbidden", "ada isn't let into acme.");
+            var refused = await dispatcher.SendAsync(new ReportUsage("acme", "probe.cost", 1m), Ada, Ct);
+            var stillFailing = recording.Failing;
+            _ledger.Answer = null;
+            await dispatcher.SendAsync(new ReportUsage("acme", "probe.cost", 2m), Ada, Ct);
+
+            Assert.Equal((LeveeErrors.StoreUnavailable, "scope.forbidden"), (lost.Error?.Code, refused.Error?.Code));
+            Assert.Equal("probe.cost", failing?.Meter);
+            Assert.Equal(failing, stillFailing);
+            Assert.Null(recording.Failing);
+            var warnings = _logs.Entries.Where(e => e.Level == LogLevel.Warning).Select(e => e.Message).ToList();
+            Assert.Equal(2, warnings.Count);
+            Assert.All(warnings, w => Assert.Contains("The meter probe.cost's report under probe.usage (app) wasn't recorded", w, StringComparison.Ordinal));
+            Assert.All(warnings, w => Assert.DoesNotContain("acme", w, StringComparison.Ordinal));
+            Assert.All(warnings, w => Assert.DoesNotContain("ada", w, StringComparison.Ordinal));
+            Assert.All(warnings, w => Assert.DoesNotContain("0.0417", w, StringComparison.Ordinal));
+            Assert.Equal([LeveeErrors.StoreUnavailable, "scope.forbidden"], counted.Select(t => (string?)t["error.type"]));
+            Assert.All(counted, t => Assert.Equal(["error.type", "levee.entry", "levee.meter", "levee.meter.unit", "levee.operation"], t.Keys.Order(StringComparer.Ordinal)));
+        }
+    }
+
+    /// <summary>Readiness goes by when reports began, whatever order they end in.</summary>
+    [Fact]
+    public void A_stores_failure_is_cleared_only_by_a_report_begun_after_it_and_never_rearmed_by_an_older_one()
+    {
+        var t = DateTimeOffset.UnixEpoch;
+        var newer = new UsageRecording();
+        newer.Failed(t.AddSeconds(3), "probe.cost", LeveeErrors.StoreUnavailable);
+        newer.Failed(t.AddSeconds(1), "probe.older", LeveeErrors.StoreUnavailable);
+        newer.Recorded(t.AddSeconds(2));
+        var late = new UsageRecording();
+        late.Recorded(t.AddSeconds(2));
+        late.Failed(t.AddSeconds(1), "probe.cost", LeveeErrors.StoreUnavailable);
+        var cleared = new UsageRecording();
+        cleared.Failed(t.AddSeconds(1), "probe.cost", LeveeErrors.StoreUnavailable);
+        cleared.Recorded(t.AddSeconds(2));
+        cleared.Failed(t.AddSeconds(3), "probe.cost", "scope.forbidden");
+
+        Assert.Equal((t.AddSeconds(3), "probe.cost"), newer.Failing);
+        Assert.Null(late.Failing);
+        Assert.Null(cleared.Failing);
+    }
+
+    [Fact]
+    public async Task A_recorded_report_is_neither_logged_nor_counted_as_unrecorded()
+    {
+        var services = Services();
+        using var root = new System.Diagnostics.Activity("usage-unrecorded").Start();
+        var counted = Unrecorded(root.TraceId, out var listener);
+        using (listener)
+        {
+            var reported = await services.GetRequiredService<Dispatcher>().SendAsync(new ReportUsage("acme", "probe.cost", 1m), Ada, Ct);
+
+            Assert.True(reported.IsSuccess);
+            Assert.Empty(counted);
+            Assert.DoesNotContain(_logs.Entries, e => e.Level >= LogLevel.Warning);
+            Assert.Null(services.GetRequiredService<UsageRecording>().Failing);
+        }
+    }
+
+    /// <summary>What <c>levee.usage.unrecorded</c> counts in this test's own trace, each by its tags.</summary>
+    private static List<Dictionary<string, object?>> Unrecorded(System.Diagnostics.ActivityTraceId trace, out MeterListener listener)
+    {
+        var counted = new List<Dictionary<string, object?>>();
+        listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, l) =>
+        {
+            if (instrument.Meter.Name == LeveeTelemetry.MeterName && instrument.Name == "levee.usage.unrecorded")
+            {
+                l.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((_, _, tags, _) =>
+        {
+            if (System.Diagnostics.Activity.Current?.TraceId == trace)
+            {
+                lock (counted)
+                {
+                    counted.Add(tags.ToArray().ToDictionary(t => t.Key, t => t.Value));
+                }
+            }
+        });
+        listener.Start();
+        return counted;
     }
 
     [Fact]
