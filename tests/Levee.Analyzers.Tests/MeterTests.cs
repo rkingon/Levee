@@ -104,6 +104,23 @@ public sealed class MeterTests
         Assert.Contains(output.Errors, e => e.GetMessage(CultureInfo.InvariantCulture).Contains("Drafts reports usage in a Application project", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("Application", "Drafts reports usage in a Application project")]
+    [InlineData("Adapter", null)]
+    public async Task A_delegate_made_of_RecordAsync_reports_usage_as_a_call_does(string role, string? saying)
+    {
+        var output = await Probe.CompileAsync(role, Usings + """
+            namespace App;
+
+            internal sealed class Drafts(IUsage usage)
+            {
+                public Func<string, decimal, CancellationToken, Task<Result<Unit>>> Report => usage.RecordAsync;
+            }
+            """, "App." + role, [GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration]);
+
+        Holds(output, saying);
+    }
+
     [Fact]
     public async Task Each_declared_meter_is_registered_by_its_projects_generated_registration_whatever_its_class_is()
     {

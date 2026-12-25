@@ -624,7 +624,7 @@ there to write it with.
 
 **`Levee.IUsage`**: Where an adapter reports usage a vendor counts outside `Levee.Http` (a CLI's tokens, a socket's seconds of audio, a cost it computed): what happened, in a declared meter's unit. Whom it's for is Levee's: the operation, job, process step or long step running, as a vendor's send is metered, so an adapter never names a tenant. A report outside any of them is refused.
 
-- `RecordAsync(string! meter, decimal quantity, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Reports `quantity` of `meter`, attributed to the call running here. A recorded meter's report commits before this answers: `store.unavailable` when its record couldn't be confirmed (it may have committed), and nothing is observed for it. A meter no class declares, a negative quantity, or a report outside any operation's handler, process step or long step is a bug, thrown.
+- `RecordAsync(string! meter, decimal quantity, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Reports `quantity` of `meter`, attributed to the call running here. A recorded meter's report commits before this answers: `store.unavailable` when its record couldn't be confirmed (it may have committed), or a step's caller's refusal where it's no longer let into its scope, and nothing is observed for it. A meter no class declares, a negative quantity, or a report outside any operation's handler, process step or long step is a bug, thrown.
 
 **`Levee.IUsageRecords`**: The recorded meters' reports (`MeterAttribute.Recorded`), read in the operation's own transaction and scope (its handler, or an admission of it): a tenant reads its own, a platform operation every tenant's; a held call its holder's and those no holder's call made. A read of them keeps nothing, however `CachedAttribute`.
 
@@ -1802,7 +1802,7 @@ there to write it with.
 
 **`Levee.UsageRecord`**: One recorded report.
 
-- `At { get; init; } -> System.DateTimeOffset`: When its record committed.
+- `At { get; init; } -> System.DateTimeOffset`: When it was recorded: the time of the transaction that wrote it.
 - `Id { get; init; } -> System.Guid`: The report's id, which its `usage` product event carries.
 - `Meter { get; init; } -> string!`: The meter, as `MeterAttribute` names it.
 - `Operation { get; init; } -> string!`: The operation it was reported under: its handler's, or a process's (its input's type) for a step's.

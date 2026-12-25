@@ -34,6 +34,10 @@ public sealed class MeterAnalyzer : DiagnosticAnalyzer
             var declares = role is Role.Adapter or Role.Infrastructure || Roles.IsTest(role);
             start.RegisterSymbolAction(c => OnType(c, role, declares), SymbolKind.NamedType);
             start.RegisterOperationAction(c => Known.Unless(c, () => OnInvocation(c, usage, role, declares)), OperationKind.Invocation);
+            if (!declares)
+            {
+                start.RegisterOperationAction(c => Known.Unless(c, () => OnReference(c, usage, role)), OperationKind.MethodReference);
+            }
         });
     }
 
@@ -94,6 +98,17 @@ public sealed class MeterAnalyzer : DiagnosticAnalyzer
         foreach (var (name, at) in Names(meter).Where(n => !declared.Contains(n.Name)))
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.MeterUndeclared, at.Syntax.GetLocation(), reporter.Name, name));
+        }
+    }
+
+    /// <summary>A delegate made of <c>RecordAsync</c> reports usage as surely as a call does, wherever it's invoked.</summary>
+    private static void OnReference(OperationAnalysisContext context, INamedTypeSymbol usage, Role role)
+    {
+        var reference = (IMethodReferenceOperation)context.Operation;
+        if (reference.Method.Name == "RecordAsync" && SymbolEqualityComparer.Default.Equals(reference.Method.ContainingType, usage))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.MeterOutsideAdapter, reference.Syntax.GetLocation(),
+                context.ContainingSymbol.ContainingType?.Name ?? context.ContainingSymbol.Name, "reports usage", role));
         }
     }
 

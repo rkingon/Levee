@@ -1464,7 +1464,9 @@ unit, operation and entry, never a tenant or a subject ([Telemetry](telemetry.md
 declared `Recorded = true` is recorded too: before `RecordAsync` answers, a row (the meter, its unit, the quantity, the
 operation and subject, the scope and holder, when) commits in a transaction of its own, beside the operation's or, for a
 step's, in a short one held to the step's run, so the operation's rollback doesn't erase what the vendor already counted,
-and a run a rescuer took records nothing. A report whose record can't be confirmed (the database unreachable, a commit's
+and a run a rescuer took records nothing. A step's record is written as its process's caller, as its writes are: a
+caller no longer let into the scope (a membership revoked while the vendor worked) records nothing, and the report is
+refused as that caller's write would be. A report whose record can't be confirmed (the database unreachable, a commit's
 answer lost) is tried again under its one id, which the database answers as the row it is, and then answered
 `store.unavailable`: it may have committed, and nothing is observed for it. Returning it as the adapter's failure is the
 conventional shape; a step or job that fails on it runs again, and its vendor's work may be counted again with it.

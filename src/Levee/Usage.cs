@@ -50,7 +50,7 @@ public interface IUsage
     /// <summary>
     /// Reports <paramref name="quantity"/> of <paramref name="meter"/>, attributed to the call running here. A recorded meter's
     /// report commits before this answers: <c>store.unavailable</c> when its record couldn't be confirmed (it may have committed),
-    /// and nothing is observed for it. A meter no class declares, a negative quantity, or a report outside any operation's
+    /// or a step's caller's refusal where it's no longer let into its scope, and nothing is observed for it. A meter no class declares, a negative quantity, or a report outside any operation's
     /// handler, process step or long step is a bug, thrown.
     /// </summary>
     Task<Result<Unit>> RecordAsync(string meter, decimal quantity, CancellationToken ct);
@@ -76,7 +76,7 @@ public interface IUsageRecords
 
 /// <summary>One recorded report.</summary>
 /// <param name="Id">The report's id, which its <c>usage</c> product event carries.</param>
-/// <param name="At">When its record committed.</param>
+/// <param name="At">When it was recorded: the time of the transaction that wrote it.</param>
 /// <param name="Scope">The scope it was recorded in: a tenant's key, <c>""</c> for an unscoped operation's, null for a platform operation's.</param>
 /// <param name="Meter">The meter, as <see cref="MeterAttribute"/> names it.</param>
 /// <param name="Unit">Its unit, as the meter declared it when it was recorded.</param>
