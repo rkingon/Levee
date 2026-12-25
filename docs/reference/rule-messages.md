@@ -70,7 +70,7 @@ A … project may not reference …, the Host side of Levee's module …: what i
 ```
 
 ```text wrap
-This SQL sets what row-level security trusts (levee.scope, levee.platform, levee.parent, the holder: levee.holder, levee.holders, and the caller a job names: levee.subject, levee.system, levee.caller_scope, levee.caller_holder), pins or holds a parent, claims across a parent's partitions, or writes the audit, an idempotency key, a job's end (levee_job_end_*, levee.job_end), a vendor's delivery (levee_inbound_*, levee.inbound), a billed send's record, a once marker or an OAuth grant's ledger (levee_billed_send_*, levee_once_*, levee_oauth_*), a membership or an invitation, a partition's or a parent's (levee_membership_*, levee_invitation_*, levee_parent_membership_*, levee_parent_invitation_*, levee.joining), a tenant's webhooks (levee_webhook_*), an API key or a registered client (levee_api_key_*, levee_registered_client_*), a staff member's approval (levee_staff_approval_*), or staff's administration of what runs (levee.admin, levee_*admin_*), all the unit of work's alone. Fix: declare the operation's scope (IScopedOperation, CallerScoped, Level = ScopeLevel.Parent or Platform) and its holder (IHeldPrincipal, Holders = Holders.Any) for the dispatcher to set, read with current_setting; claim through IPartitionClaims; the dispatcher audits every write and keys its retries; Levee records a job's end (IDiscardedAs<TDiscard>), keeps a vendor's delivery (AddLeveeInbound) and records a provider's sends and grants (ProviderClient, AuthorizationCode); a person joins by their own write (Joins = Join.Found or Join.Invited); memberships and invitations change through IMemberships and IInvitations; a tenant's webhooks are managed through IWebhooks and sent by Levee's job; keys and clients are issued through IApiKeys and IRegisteredClients; an approval is spent by the destructive call it approves; staff administer jobs, deliveries, the audit and the drains through Levee's admin operations
+This SQL sets what row-level security trusts (levee.scope, levee.platform, levee.parent, the holder: levee.holder, levee.holders, and the caller a job names: levee.subject, levee.system, levee.caller_scope, levee.caller_holder), pins or holds a parent, claims across a parent's partitions, or writes the audit, an idempotency key, a job's end (levee_job_end_*, levee.job_end), a vendor's delivery (levee_inbound_*, levee.inbound), a billed send's record, a usage report, a once marker or an OAuth grant's ledger (levee_billed_send_*, levee_usage_record, levee_once_*, levee_oauth_*), a membership or an invitation, a partition's or a parent's (levee_membership_*, levee_invitation_*, levee_parent_membership_*, levee_parent_invitation_*, levee.joining), a tenant's webhooks (levee_webhook_*), an API key or a registered client (levee_api_key_*, levee_registered_client_*), a staff member's approval (levee_staff_approval_*), or staff's administration of what runs (levee.admin, levee_*admin_*), all the unit of work's alone. Fix: declare the operation's scope (IScopedOperation, CallerScoped, Level = ScopeLevel.Parent or Platform) and its holder (IHeldPrincipal, Holders = Holders.Any) for the dispatcher to set, read with current_setting; claim through IPartitionClaims; the dispatcher audits every write and keys its retries; Levee records a job's end (IDiscardedAs<TDiscard>), keeps a vendor's delivery (AddLeveeInbound) and records a provider's sends and grants (ProviderClient, AuthorizationCode) and an adapter's usage (IUsage); a person joins by their own write (Joins = Join.Found or Join.Invited); memberships and invitations change through IMemberships and IInvitations; a tenant's webhooks are managed through IWebhooks and sent by Levee's job; keys and clients are issued through IApiKeys and IRegisteredClients; an approval is spent by the destructive call it approves; staff administer jobs, deliveries, the audit and the drains through Levee's admin operations
 ```
 
 ## LEVEE005: No service location outside hosts
@@ -927,6 +927,20 @@ Long step … calls …, a repository, whose aggregates are loaded and saved in 
 
 ```text wrap
 Long step … answers …, which carries a secret (…), and what a long step answers is kept for every later run, sealed or not, beside the adapter a credential is opened into. Fix: answer a reference to it (its row's id), never the value.
+```
+
+## LEVEE145: A meter is declared by the adapter that reports it
+
+```text wrap
+… reports the meter '…', which … doesn't declare, so nothing says its unit or whether it's recorded, and a report under another adapter's meter would count as that one. Fix: declare it on …, [Meter("…", "<YourUnit>")] (Recorded = true for a durable record), or report a meter … declares
+```
+
+```text wrap
+… … in a … project, where no class declares a meter: usage is what a vendor counted, reported by the adapter that does the vendor's work. Fix: report it in the Adapter (or Infrastructure) project's class that calls the vendor, taking IUsage and declaring [Meter("<your-area>.<your-meter>", "<YourUnit>")]
+```
+
+```text wrap
+… declares the meter '…' …. Fix: [Meter("<your-area>.<your-meter>", "<YourUnit>")]: a name of lowercase words of letters, digits and underscores separated by dots (at most 128 characters), a unit of printable ASCII without spaces (at most 32), each meter declared once on a class
 ```
 
 ## LEVEE150: A user's refresh token is exchanged by Levee

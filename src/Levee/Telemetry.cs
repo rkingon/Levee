@@ -603,6 +603,33 @@ internal static partial class Telemetry
             }),
             new KeyValuePair<string, object?>("levee.billed.reached", mayHaveReached));
 
+    private static Counter<double>? _usage;
+
+    /// <summary>
+    /// An adapter's report, by its declared meter and unit, the operation (or process) it was reported under and how that came
+    /// in: never its scope, holder or subject, which grow with callers.
+    /// </summary>
+    internal static void Usage(string meter, string unit, string operation, string entry, decimal quantity, ILogger log)
+    {
+        try
+        {
+            var counter = Volatile.Read(ref _usage) ?? Interlocked.CompareExchange(ref _usage,
+                Meter.CreateCounter<double>("levee.usage", null, "What adapters reported of each declared meter, in its unit (levee.meter.unit): sum by meter, never across them."), null) ?? _usage;
+            counter!.Add((double)quantity, new KeyValuePair<string, object?>("levee.meter", meter), new KeyValuePair<string, object?>("levee.meter.unit", unit),
+                new KeyValuePair<string, object?>(Tag.Operation, operation), new KeyValuePair<string, object?>(Tag.Entry, entry));
+        }
+        catch (Exception e)
+        {
+            try
+            {
+                LogListenerFailed(log, e, "levee.usage");
+            }
+            catch (Exception)
+            {
+            }
+        }
+    }
+
     private static void Count(ref Counter<long>? counter, string name, string unit, string description, ILogger log, params ReadOnlySpan<KeyValuePair<string, object?>> tags)
     {
         try

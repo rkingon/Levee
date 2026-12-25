@@ -224,6 +224,15 @@ kept read that answers a call ([Caching](caching.md#kept-for-every-tenant)) tell
 made, `outcome: saved`, `saved_from` that send's id. Nothing is written to the database for any of them, and where no
 drain takes observed events none is built.
 
+### Usage an adapter reports
+
+Every report an adapter makes through `IUsage` ([Usage an adapter meters](providers.md#usage-an-adapter-meters)) is an
+observed event of its own, `usage`, named for its meter. It's under the call it was reported in, as a vendor's send is: its
+operation (a step's process), scope, holder, subject and kind, `entry` and `credential`. Its `usage` says the meter, its unit
+and the quantity, and, for a meter declared `Recorded`, the `record` id `IUsageRecords` reads it back by. A recorded
+report's event is built once its record commits, never for one whose record couldn't be confirmed. Nothing is written to
+the database for an observed meter, and where no drain takes observed events none is built.
+
 ## In the catalog
 
 Every operation is a product event under its catalog name, and a `[ProductEvent]` record in Contracts is an event of the

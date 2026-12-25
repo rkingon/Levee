@@ -122,6 +122,22 @@ An upgrade is a release like any other, its Tool first. Each step, in order:
 6. **Then the Hosts**, as [the release](#the-release) rolls them, or, where the release's section below says so, started once
    the Tool is done, the old release stopped before it ran.
 
+### From 0.22 to 0.23
+
+0.23 adds to Levee's schema the record of a recorded meter's reports (`levee_usage`) and its writer, beside what 0.22
+reads, so a 0.22 Host runs beside 0.23 ones on the upgraded database and its image stays the rollback: roll back the
+Hosts only. In order:
+
+1. **The tool and the packages, to 0.23.0**, as for any release ([Upgrading](#upgrading)).
+2. **The release's migration:** a new migration of the app's (`dotnet ef migrations add Levee023`) whose `Up` is
+   `migrationBuilder.UpgradeLeveeSchema()` (`UpgradeLeveeSchema("<schema>")` where Levee is in a schema of the app's; add
+   `using Levee.EntityFrameworkCore;` to the file `dotnet ef` writes).
+3. **The Tool, then the Hosts**, as for any release: the migrations, the modules and Levee's grants, which grant the runtime
+   role the reports' read and writer once the holder's reads are on them. Until the grants have run, a Host declaring a
+   recorded meter (`[Meter(..., Recorded = true)]`) doesn't start, naming this fix; one declaring none starts as before.
+
+Nothing the app wrote has to change.
+
 ### From 0.21 to 0.22
 
 0.22 adds to Levee's schema a consent's line (two columns of a grant, and the confirm that continues a consent beside

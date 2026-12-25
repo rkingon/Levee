@@ -68,8 +68,11 @@ public sealed partial class ReleaseUpgradeTests
         from pg_policies where schemaname = 'public' and ((tablename like 'ro\_%' and tablename not like 'ro\_look\_%') or policyname = 'levee_holder_reads')
         """;
 
-    /// <summary>Each policy <see cref="OncePolicies"/> prints, as this release writes it: each of Levee's calls in a subquery.</summary>
-    private static string OnceExpected()
+    /// <summary>
+    /// Each policy <see cref="OncePolicies"/> prints, as this release writes it: each of Levee's calls in a subquery. Before the
+    /// grants run on this release's upgrade, a record it added has no holder's reads yet (<paramref name="granted"/>).
+    /// </summary>
+    private static string OnceExpected(bool granted = true)
     {
         const string Platform = "( SELECT levee_platform() AS levee_platform)";
         static string Key(string key) => $"(( SELECT NULLIF({key}, ''::text) AS \"nullif\") COLLATE \"C\")";
@@ -82,7 +85,7 @@ public sealed partial class ReleaseUpgradeTests
         string All(string table, string policy, string predicate) => $"{table} {policy} {{public}} ALL using={predicate} check={predicate}";
         string[] lines =
         [
-            .. new[] { "levee_audit", "levee_audit_aggregate", "levee_audit_part", "levee_billed_send", "levee_once" }
+            .. new[] { "levee_audit", "levee_audit_aggregate", "levee_audit_part", "levee_billed_send", "levee_once" }.Concat(granted ? ["levee_usage"] : [])
                 .Select(t => $"{t} levee_holder_reads {{app}} SELECT using={Reads} check="),
             All("ro_countries", "levee_shared_write", Platform),
             "ro_countries levee_shared_read {public} SELECT using=true check=",
@@ -191,7 +194,7 @@ public sealed partial class ReleaseUpgradeTests
         // The holder reads the lookalikes took over are the grants' to make again, below.
         string[] Moved(object? policies) => [.. ((string)policies!).Split('\n').Where(l => !l.StartsWith("levee_once levee_holder_reads", StringComparison.Ordinal)
             && !l.StartsWith("levee_billed_send levee_holder_reads", StringComparison.Ordinal))];
-        Assert.Equal(Moved(OnceExpected()), Moved(await OwnerScalarAsync(owner, OncePolicies)));
+        Assert.Equal(Moved(OnceExpected(granted: false)), Moved(await OwnerScalarAsync(owner, OncePolicies)));
         Assert.Equal(lookalikes, await OwnerScalarAsync(owner, LookalikePolicies));
 
         await using (var connection = new NpgsqlConnection(owner))
@@ -274,7 +277,7 @@ public sealed partial class ReleaseUpgradeTests
         Assert.Equal(before, await OwnerScalarAsync(owner, OncePolicies));
         await OwnerAsync(owner, "drop event trigger ro_refuse;");
         await OwnerAsync(owner, LeveeSchema.Upgrade());
-        Assert.Equal(OnceExpected(), await OwnerScalarAsync(owner, OncePolicies));
+        Assert.Equal(OnceExpected(granted: false), await OwnerScalarAsync(owner, OncePolicies));
     }
 
     private static string Scoped(string scope, string? holder = null, bool every = false) =>

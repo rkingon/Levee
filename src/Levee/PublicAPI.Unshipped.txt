@@ -1,1 +1,80 @@
 #nullable enable
+Levee.IUsage
+Levee.IUsage.RecordAsync(string! meter, decimal quantity, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!
+Levee.IUsageRecords
+Levee.IUsageRecords.ListAsync(System.DateTimeOffset from, System.DateTimeOffset to, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.UsageRecord!>!>!
+Levee.IUsageRecords.TotalsAsync(System.DateTimeOffset from, System.DateTimeOffset to, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.UsageTotal!>!>!
+Levee.LeveeMeters
+Levee.MeterAttribute
+Levee.MeterAttribute.MeterAttribute(string! name, string! unit) -> void
+Levee.MeterAttribute.Name.get -> string!
+Levee.MeterAttribute.Recorded.get -> bool
+Levee.MeterAttribute.Recorded.set -> void
+Levee.MeterAttribute.Unit.get -> string!
+Levee.ProductEvent.Usage.get -> Levee.ProductEventUsage?
+Levee.ProductEvent.Usage.init -> void
+Levee.ProductEventUsage
+Levee.ProductEventUsage.<Clone>$() -> Levee.ProductEventUsage!
+Levee.ProductEventUsage.Deconstruct(out string! Meter, out string! Unit, out decimal Quantity) -> void
+Levee.ProductEventUsage.Equals(Levee.ProductEventUsage? other) -> bool
+Levee.ProductEventUsage.Meter.get -> string!
+Levee.ProductEventUsage.Meter.init -> void
+Levee.ProductEventUsage.ProductEventUsage(string! Meter, string! Unit, decimal Quantity) -> void
+Levee.ProductEventUsage.Quantity.get -> decimal
+Levee.ProductEventUsage.Quantity.init -> void
+Levee.ProductEventUsage.Record.get -> System.Guid?
+Levee.ProductEventUsage.Record.init -> void
+Levee.ProductEventUsage.Unit.get -> string!
+Levee.ProductEventUsage.Unit.init -> void
+Levee.UsageRecord
+Levee.UsageRecord.<Clone>$() -> Levee.UsageRecord!
+Levee.UsageRecord.At.get -> System.DateTimeOffset
+Levee.UsageRecord.At.init -> void
+Levee.UsageRecord.Deconstruct(out System.Guid Id, out System.DateTimeOffset At, out string? Scope, out string! Meter, out string! Unit, out decimal Quantity, out string! Operation, out string! Subject) -> void
+Levee.UsageRecord.Equals(Levee.UsageRecord? other) -> bool
+Levee.UsageRecord.Id.get -> System.Guid
+Levee.UsageRecord.Id.init -> void
+Levee.UsageRecord.Meter.get -> string!
+Levee.UsageRecord.Meter.init -> void
+Levee.UsageRecord.Operation.get -> string!
+Levee.UsageRecord.Operation.init -> void
+Levee.UsageRecord.Quantity.get -> decimal
+Levee.UsageRecord.Quantity.init -> void
+Levee.UsageRecord.Scope.get -> string?
+Levee.UsageRecord.Scope.init -> void
+Levee.UsageRecord.Subject.get -> string!
+Levee.UsageRecord.Subject.init -> void
+Levee.UsageRecord.Unit.get -> string!
+Levee.UsageRecord.Unit.init -> void
+Levee.UsageRecord.UsageRecord(System.Guid Id, System.DateTimeOffset At, string? Scope, string! Meter, string! Unit, decimal Quantity, string! Operation, string! Subject) -> void
+Levee.UsageTotal
+Levee.UsageTotal.<Clone>$() -> Levee.UsageTotal!
+Levee.UsageTotal.Deconstruct(out string? Scope, out string! Meter, out string! Unit, out decimal Quantity, out long Records) -> void
+Levee.UsageTotal.Equals(Levee.UsageTotal? other) -> bool
+Levee.UsageTotal.Meter.get -> string!
+Levee.UsageTotal.Meter.init -> void
+Levee.UsageTotal.Quantity.get -> decimal
+Levee.UsageTotal.Quantity.init -> void
+Levee.UsageTotal.Records.get -> long
+Levee.UsageTotal.Records.init -> void
+Levee.UsageTotal.Scope.get -> string?
+Levee.UsageTotal.Scope.init -> void
+Levee.UsageTotal.Unit.get -> string!
+Levee.UsageTotal.Unit.init -> void
+Levee.UsageTotal.UsageTotal(string? Scope, string! Meter, string! Unit, decimal Quantity, long Records) -> void
+override Levee.ProductEventUsage.Equals(object? obj) -> bool
+override Levee.ProductEventUsage.GetHashCode() -> int
+override Levee.ProductEventUsage.ToString() -> string!
+override Levee.UsageRecord.Equals(object? obj) -> bool
+override Levee.UsageRecord.GetHashCode() -> int
+override Levee.UsageRecord.ToString() -> string!
+override Levee.UsageTotal.Equals(object? obj) -> bool
+override Levee.UsageTotal.GetHashCode() -> int
+override Levee.UsageTotal.ToString() -> string!
+static Levee.LeveeMeters.Declare(Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! name, string! unit, bool recorded, string! declarer) -> void
+static Levee.ProductEventUsage.operator !=(Levee.ProductEventUsage? left, Levee.ProductEventUsage? right) -> bool
+static Levee.ProductEventUsage.operator ==(Levee.ProductEventUsage? left, Levee.ProductEventUsage? right) -> bool
+static Levee.UsageRecord.operator !=(Levee.UsageRecord? left, Levee.UsageRecord? right) -> bool
+static Levee.UsageRecord.operator ==(Levee.UsageRecord? left, Levee.UsageRecord? right) -> bool
+static Levee.UsageTotal.operator !=(Levee.UsageTotal? left, Levee.UsageTotal? right) -> bool
+static Levee.UsageTotal.operator ==(Levee.UsageTotal? left, Levee.UsageTotal? right) -> bool

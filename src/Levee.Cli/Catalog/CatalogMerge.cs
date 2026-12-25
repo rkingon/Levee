@@ -86,7 +86,8 @@ internal static class CatalogMerge
         var access = Keyed(@base.Access, ours.Access, theirs.Access, w => $"the access word {w}'s line", conflicts);
         // Each side's edits may be to different entries and still leave a line whose every operation the other side removed.
         conflicts.AddRange(access.Keys.Where(w => !operations.Any(o => o.Access == w)).Select(w => $"the access word {w}'s line (no operation declares {w} once merged)"));
-        var merged = new Catalog(operations, events) { Processes = processes, Access = access };
+        var meters = Entries(@base.Meters, ours.Meters, theirs.Meters, m => m.Name, n => $"the meter {n}", conflicts);
+        var merged = new Catalog(operations, events) { Processes = processes, Access = access, Meters = meters };
         merged = merged with { Tested = Tested(@base, ours, theirs, merged, conflicts) };
         conflicts.AddRange(Described(@base, ours, theirs, merged));
         return conflicts.Count > 0 ? (null, conflicts) : (merged, []);

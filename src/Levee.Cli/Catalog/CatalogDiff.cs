@@ -13,10 +13,12 @@ namespace Levee.Cli;
 /// <param name="Event">The product event the app declares it's in, by name; null, and not written, for anything else.</param>
 /// <param name="Untested">What a test asserted that none does now: no client stranded, but nothing holds it; written only when it is.</param>
 /// <param name="Process">The process whose job keeps it, by what a queued job names it; null, and not written, for anything else.</param>
+/// <param name="Meter">The meter it's of, by name; null, and not written, for anything else.</param>
 internal sealed record CatalogChange(string? Operation, bool Breaking, string Message,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Event = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Untested = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Process = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Process = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Meter = null);
 
 /// <summary>
 /// The published catalog against the build's. An operation's name, access, scope and effects are what a caller and a job
@@ -53,8 +55,38 @@ internal static class CatalogDiff
         Events(published.Events, built.Events, changes);
         Processes(published.Processes, built.Processes, changes);
         Access(published.Access, built.Access, changes);
+        Meters(published.Meters, built.Meters, changes);
         Tested(published, built, changes);
         return changes;
+    }
+
+    /// <summary>
+    /// A meter, by name: what a report downstream and the <c>levee.usage</c> metric are keyed by, its unit what its quantities
+    /// mean. One gone or renamed strands a report keyed by it, and one whose unit changed sums two units under one name; whether
+    /// it's recorded is the adapter's choice, strands no one, and is said.
+    /// </summary>
+    private static void Meters(IReadOnlyList<CatalogCommand.MeterView> published, IReadOnlyList<CatalogCommand.MeterView> built, List<CatalogChange> changes)
+    {
+        var now = built.ToDictionary(m => m.Name, StringComparer.Ordinal);
+        foreach (var was in published)
+        {
+            void Change(bool breaking, string message) => changes.Add(new(null, breaking, $"The meter {was.Name}: {message}", Meter: was.Name));
+            if (!now.TryGetValue(was.Name, out var current))
+            {
+                Change(true, "removed. A report downstream keyed by it, and its levee.usage series, stop counting it. "
+                    + $"Fix: keep declaring it, [Meter(\"{was.Name}\", \"{was.Unit}\")], on the adapter that reports it, until nothing downstream reads it.");
+            }
+            else if (current.Unit != was.Unit)
+            {
+                Change(true, $"its unit is {current.Unit} now, was {was.Unit}. A report downstream sums both under one name. "
+                    + $"Fix: keep its unit, [Meter(\"{was.Name}\", \"{was.Unit}\")], and declare the new unit's quantities as a meter of their own.");
+            }
+            else if (current.Recorded != was.Recorded)
+            {
+                Change(false, current.Recorded ? "recorded now: each report is a durable record from this deploy on." : "no longer recorded: reports from this deploy on are observed alone, and IUsageRecords reads none of them.");
+            }
+        }
+        changes.AddRange(built.Where(m => !published.Any(p => p.Name == m.Name)).Select(m => new CatalogChange(null, false, $"The meter {m.Name}: added.", Meter: m.Name)));
     }
 
     /// <summary>An access word's line, which a person reads before they consent: what it says strands no client or job.</summary>

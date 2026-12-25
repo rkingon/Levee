@@ -24,5 +24,6 @@
     <Compile Include="../Shared/DiscardFit.cs" Link="DiscardFit.cs" />
     <Compile Include="../Shared/Vocabularies.cs" Link="Vocabularies.cs" />
     <Compile Include="../Shared/OfferedSchemes.cs" Link="OfferedSchemes.cs" />
+    <Compile Include="../Shared/MeterNames.cs" Link="MeterNames.cs" />
   </ItemGroup>
 </Project>

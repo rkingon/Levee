@@ -131,14 +131,14 @@ public static partial class LeveeSchema
             """;
 
     /// <summary>
-    /// The runtime role's reads of Levee's records of held calls (the audit, a billed send, a once marker): a record a holder's call
+    /// The runtime role's reads of Levee's records of held calls (the audit, a billed send, a once marker, a usage report): a record a holder's call
     /// wrote, or one reaching every holder's rows, only as the database shows that call's rows, its holder's own or every holder's to an
     /// operation reaching them. Restrictive, to <paramref name="role"/> alone: a drain's role and the owner read every record.
     /// </summary>
     internal static string HolderReads(string schema, string role) => $"""
               if to_regprocedure('{schema}.levee_holder()') is not null then
                 for t in select c.oid::regclass from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
-                         where n.nspname = '{schema}' and c.relname in ('{AuditTable}', '{AuditAggregateTable}', '{AuditPartTable}', '{BilledSendTable}', '{OnceTable}')
+                         where n.nspname = '{schema}' and c.relname in ('{AuditTable}', '{AuditAggregateTable}', '{AuditPartTable}', '{BilledSendTable}', '{OnceTable}', '{UsageTable}')
                            and exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = c.oid and a.attname = 'every_holder' and not a.attisdropped) loop
                   execute format('drop policy if exists {HolderReadsPolicy} on %s', t);
                   execute format('create policy {HolderReadsPolicy} on %s as restrictive for select to {role} using ((select {schema}.levee_holders_any()) '

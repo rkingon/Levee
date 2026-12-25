@@ -448,7 +448,7 @@ The holder goes wherever the scope goes ([the decision](decisions/a-holder-carri
   together fit at any length, its holder's too: the ledger holds the whole key by its SHA-256 and compares it whole
   ([the decision](decisions/a-ledger-key-of-any-length.md)), as a once marker's does. A Host still takes an `Idempotency-Key` of 1 to
   255 characters, none a control character (`LeveeClient` sends only visible ASCII).
-- **The audit, a billed send's record and a once marker** carry the holder and whether the call reached every holder; the
+- **The audit, a billed send's record, a once marker and a usage report** carry the holder and whether the call reached every holder; the
   app's role reads a held call's record as it reads that call's rows: its holder's own and the project's plain ones, every
   holder's to an operation reaching them. A drain's role reads them all, and each product event carries its
   call's `holder` ([Product events](events.md#two-sources)).
@@ -1138,6 +1138,11 @@ The grants are an allow-list:
   `levee_billed_send_end` (an outcome set once, never changed), each held to the transaction's own scope
   ([Vendor calls](providers.md#a-send-the-vendor-bills-for)). Its policies are its own, not an app table's, so `Grants`
   grants its read by name; a Host with a billed action doesn't start while the role can't read it, or may write it.
+- **Metered usage:** `select` on `levee_usage`, held to the scope as the billed sends are and to the holder as the audit
+  is, and adding to it only through `levee_usage_record` (stamped with the transaction's time, held to its own scope, a
+  report written again under its id only as itself) ([Vendor calls](providers.md#usage-an-adapter-meters)). Granted by
+  `Grants` alone, after the holder's reads are on it, never by the upgrade; a Host declaring a recorded meter doesn't start
+  while the role can't read it or run its writer, or may write it.
 - **Kept reads' generations:** nothing of `levee_read_generation` itself, only `levee_read_generations()`, which answers
   its own transaction's partition's and the shared one, and the parent it reads as; the audit's trigger counts each
   write as it commits ([Caching](caching.md#when-its-dropped)).

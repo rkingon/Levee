@@ -657,6 +657,32 @@ Oxbow works the queue as …, the app's role, which only enqueues: its worker ca
 This process works Oxbow's queue or periodic jobs (…) but was given no jobs role's data source: the app's role only enqueues. Fix: AddLeveeOxbow(_ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "jobs"), o => ...) where the process works queues; AddLeveeOxbow(jobs: null) only where it works none.
 ```
 
+## Metered usage
+
+### Declared apart
+
+```text wrap
+The meter '…' is declared by … as … and by … as …: one name is one meter downstream, so the Host doesn't start. Fix: declare it alike everywhere, or name the second its own meter.
+```
+
+### No ledger
+
+```text wrap
+… recorded, and the app registers no store of Levee's to record a report in, so the Host doesn't start. Fix: services.AddLeveePostgres<YourDbContext>() where the app composes, or declare each observed alone (Recorded = false).
+```
+
+### Not installed
+
+```text wrap
+… recorded, and …: each report is recorded there, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (a new migration whose Up is migrationBuilder.UpgradeLeveeSchema()), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants); the Host starts once both have run.
+```
+
+### Overgranted
+
+```text wrap
+… recorded, and the runtime role may write … past its writer (insert, update, delete or truncate), so a report could be forged, changed or removed. Fix: as the schema's owner, run this release's grants (LeveeSchema.Grants, dotnet levee db grants), which reset the role to its read of it.
+```
+
 ## Modules
 
 ### Composed twice

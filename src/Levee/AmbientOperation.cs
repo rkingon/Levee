@@ -109,6 +109,8 @@ internal static class AmbientOperation
         Checked.Value = null;
         // Nor is what it runs part of the call's dev trace: an outcome recorder's statements are its own.
         var captured = DevCapture.Enter(null);
+        // Nor any step's: what it reports is no one's.
+        using var unstepped = StepMetering.Without();
         try
         {
             // Nor the long step's it was started in: it acts for no step either.

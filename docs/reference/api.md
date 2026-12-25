@@ -622,6 +622,15 @@ there to write it with.
 
 **`Levee.ISubscription<TItem>`**: A stream of `TItem`: what changed, as it happens. Declared like an operation and authorized and scoped once, as it opens; it only reads, holds no transaction, and is projected as server-sent events.
 
+**`Levee.IUsage`**: Where an adapter reports usage a vendor counts outside `Levee.Http` (a CLI's tokens, a socket's seconds of audio, a cost it computed): what happened, in a declared meter's unit. Whom it's for is Levee's: the operation, job, process step or long step running, as a vendor's send is metered, so an adapter never names a tenant. A report outside any of them is refused.
+
+- `RecordAsync(string! meter, decimal quantity, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Reports `quantity` of `meter`, attributed to the call running here. A recorded meter's report commits before this answers: `store.unavailable` when its record couldn't be confirmed (it may have committed), or a step's caller's refusal where it's no longer let into its scope, and nothing is observed for it. A meter no class declares, a negative quantity, or a report outside any operation's handler, process step or long step is a bug, thrown.
+
+**`Levee.IUsageRecords`**: The recorded meters' reports (`MeterAttribute.Recorded`), read in the operation's own transaction and scope (its handler, or an admission of it): a tenant reads its own, a platform operation every tenant's; a held call its holder's and those no holder's call made. A read of them keeps nothing, however `CachedAttribute`.
+
+- `ListAsync(System.DateTimeOffset from, System.DateTimeOffset to, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.UsageRecord!>!>!`: The reports recorded from `from` up to `to`, oldest first.
+- `TotalsAsync(System.DateTimeOffset from, System.DateTimeOffset to, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.UsageTotal!>!>!`: The reports from `from` up to `to` summed by scope, meter and unit: an invoice's lines.
+
 **`Levee.IVerifiedAddresses`**: The verified addresses (an email, a phone number) of a person: what an invitation is matched against and `ICallerAddresses` answers, only ever those confirmed on their account, or vouched for by a provider the app trusts to, never one given and not proved. Levee.Identity's, registered where the Host serves sign-in (`o.Identity` in `AddLeveeHost`); an app on another provider reads them from its caller (`AddLeveeVerifiedAddresses`), each vouched. Levee alone asks, for the calling person.
 
 - `OfAsync(Levee.VerifiedAddressRequest! request, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.VerifiedAddress!>!>!`
@@ -1098,6 +1107,10 @@ there to write it with.
 - `Provider { get; } -> string!`
 - `Status { get; } -> int`
 
+**`Levee.LeveeMeters`**: Registered by the generated composition for each `MeterAttribute`; refused by hand (LEVEE020).
+
+- `static Declare(Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! name, string! unit, bool recorded, string! declarer) -> void`
+
 **`Levee.LeveeModule`**: A module of Levee's own: a package of Levee's (its schema, its services, its options) composed into an app by one reference, as an app's own module is. Only Levee's packages derive one: they ship in lockstep with it and reach what it keeps internal, so no contract has to hold across releases. An app never names one: the composition root's generated `LeveeComposition.Modules` lists those it composes.
 
 **`Levee.LeveeModuleAttribute`**: Declares the Levee module a package holds, read by the generator in each composition root that references the package: its type, its name, its schema's version (0 for none), and the ports of Levee's core it provides, as constants the build reads without running its code. Written by Levee's own packages; an app's is the generator's (LEVEE020).
@@ -1214,6 +1227,13 @@ there to write it with.
 
 - `MembershipRoles() -> void`
 - `Role(string! role, params string![]! access) -> Levee.MembershipRoles!`: Declares `role`, granting each of `access` (operations' access words).
+
+**`Levee.MeterAttribute`**: A meter an adapter records usage on (`IUsage`): its name, the unit its quantities are in, and whether each report is recorded durably. Declared on the adapter-side class that records it (an Adapter or Infrastructure project's), where the vendor's units are known: the names are a bounded set the catalog lists and a metric is dimensioned by (LEVEE145).
+
+- `MeterAttribute(string! name, string! unit) -> void`
+- `Name { get; } -> string!`
+- `Recorded { get; set; } -> bool`: Each report is a row committed in a transaction of its own beside the operation's (`IUsageRecords`), so neither its rollback nor a crash after it takes back what the vendor already counted. Unset, a report is observed alone: a `usage` product event and the `levee.usage` metric, nothing written.
+- `Unit { get; } -> string!`
 
 **`Levee.OAuthConsentCallback`**: The vendor's answer at a consent's callback, as the mapping that checked it hands it on (`MapLeveeConsent`): the attempt, by its `OAuthConsentCallback.State` in its `OAuthConsentCallback.Scope`, and the code. The callback's operation carries it whole to `AuthorizationCode<TClient>.FinishAsync`, made by the mapping alone (LEVEE252).
 
@@ -1480,13 +1500,13 @@ there to write it with.
 - `Entry { get; init; } -> string?`: What dispatched it: `http`, `mcp`, `job`, `process`, `operation` (another's handler), `subscription` (a stream's handler), `check` (an access policy or admission), or `app` (the app's own code).
 - `ErrorCode { get; init; } -> string?`: The error's code, when it didn't end `ok`: one the catalog declares.
 - `ErrorKind { get; init; } -> string?`: The error's kind, lowercase, when it didn't end `ok`.
-- `Event { get; init; } -> string!`: What it's called downstream: the operation's catalog name, or the name its `ProductEventAttribute` gives it; a declared event's name.
+- `Event { get; init; } -> string!`: What it's called downstream: the operation's catalog name, or the name its `ProductEventAttribute` gives it; a declared event's name; a usage report's meter.
 - `EventId { get; init; } -> string!`: The dedupe key: a committed operation's audit id, its `n`th declared event's `{id}:{n}`; a new one for an observed fact.
 - `Holder { get; init; } -> string?`: The holder it ran as inside its scope (`IHeldPrincipal`), opaque as the scope is: the app's own key (`agent:42`). Null where it held none, had no scope yet, reached every holder's rows, or was written before 0.17.0.
 - `Http { get; init; } -> Levee.ProductEventHttp?`: For an operation sent over Levee's own HTTP endpoints: the route template (never its path), method and status it was answered with. A request that never reached the dispatcher is no product event, only telemetry.
 - `Input { get; init; } -> System.Text.Json.JsonElement?`: The operation's input, redacted.
 - `Is<T>() -> bool`
-- `Kind { get; init; } -> string!`: `operation`, `custom` (an event the app declared), `subscription.open`, `subscription.close`, `provider.attempt` (a vendor's send, `ProductEvent.Provider`), or `events.dropped`.
+- `Kind { get; init; } -> string!`: `operation`, `custom` (an event the app declared), `subscription.open`, `subscription.close`, `provider.attempt` (a vendor's send, `ProductEvent.Provider`), `usage` (an adapter's report, `ProductEvent.Usage`), or `events.dropped`.
 - `Operation { get; init; } -> string?`: The operation that ran (its catalog name), or that a declared event was tracked in.
 - `Outcome { get; init; } -> string?`: `ok`, `refused` (the platform said no), `failed` (a bug, or something unavailable: the store, a vendor) or `cancelled`.
 - `Parent { get; init; } -> string?`: The parent (an organization) a member's write at its level committed under, as the database pinned it and spells it; null for every other event, an observed call's included: an input's spelling of a parent isn't one its caller was held to.
@@ -1500,6 +1520,7 @@ there to write it with.
 - `SubjectKind { get; init; } -> string?`: `user`, `anonymous`, `system` or `operator`, as the principal declares (`Principal.Kind`).
 - `TraceId { get; init; } -> string?`
 - `Ui { get; init; } -> Levee.ProductEventUi?`: For an operation a web sent through `Levee.Client`: the page and the element it came from, as the web says. Asserted by the client, so analytics alone: nothing authorizes, scopes or decides by it. Null when no web sent it, or what was sent wasn't well-formed.
+- `Usage { get; init; } -> Levee.ProductEventUsage?`: For a `usage`: what an adapter reported of a declared meter (`IUsage`), under the call it was reported in. Null for every other kind.
 
 **`Levee.ProductEventAggregate`**: An aggregate a committed write saved: its table, its id, and its version as the write found it (null when the write added it) and left it (null when it removed it). Events aren't delivered in the order they committed: one aggregate's are put in order by these, each write's `ProductEventAggregate.VersionFrom` the `ProductEventAggregate.VersionTo` of the one before it.
 
@@ -1556,6 +1577,14 @@ there to write it with.
 - `TriggerId { get; init; } -> string?`: The `id` of the element that sent the request (htmx's `HX-Trigger`), when it has one.
 - `TriggerName { get; init; } -> string?`: The `name` of the element that sent the request (htmx's `HX-Trigger-Name`), when it has one.
 - `Web { get; init; } -> string?`: The web that sent it, by its application name (`IHostEnvironment.ApplicationName`, its assembly's unless it's set: `Acme.Admin`), so an app's webs are told apart.
+
+**`Levee.ProductEventUsage`**: A `usage` event's report: how much of which meter, in its unit.
+
+- `Meter { get; init; } -> string!`: The meter, as `MeterAttribute` names it.
+- `ProductEventUsage(string! Meter, string! Unit, decimal Quantity) -> void`
+- `Quantity { get; init; } -> decimal`: How much was reported.
+- `Record { get; init; } -> System.Guid?`: A recorded meter's report's id, as `IUsageRecords` reads it back; null for a meter observed alone.
+- `Unit { get; init; } -> string!`: Its unit, as declared.
 
 **`Levee.ProductEventsRejectedException`**: Thrown by a drain that will never take some of a batch's events (a payload its receiver refuses, whatever it's sent): those are recorded (`levee_event_rejected`), counted (`levee.events.rejected`) and skipped, and the rest is sent again. A drain need not throw it for a refusal it's handed (an `OperationFailedException` whose error isn't `Error.Transient`, an operation the policy refused): the batch is sent an event at a time, and the event refused is rejected for it. Anything else a drain throws is transient: the batch is sent again, with backoff, until it's taken, and nothing is skipped for it unless the drain caps its attempts (`DrainOptions.Attempts`).
 
@@ -1770,6 +1799,27 @@ there to write it with.
 
 - `Name { get; } -> string!`
 - `UnitAttribute(string! name) -> void`
+
+**`Levee.UsageRecord`**: One recorded report.
+
+- `At { get; init; } -> System.DateTimeOffset`: When it was recorded: the time of the transaction that wrote it.
+- `Id { get; init; } -> System.Guid`: The report's id, which its `usage` product event carries.
+- `Meter { get; init; } -> string!`: The meter, as `MeterAttribute` names it.
+- `Operation { get; init; } -> string!`: The operation it was reported under: its handler's, or a process's (its input's type) for a step's.
+- `Quantity { get; init; } -> decimal`: How much.
+- `Scope { get; init; } -> string?`: The scope it was recorded in: a tenant's key, `""` for an unscoped operation's, null for a platform operation's.
+- `Subject { get; init; } -> string!`: Who that operation or process ran for (`Principal.Subject`).
+- `Unit { get; init; } -> string!`: Its unit, as the meter declared it when it was recorded.
+- `UsageRecord(System.Guid Id, System.DateTimeOffset At, string? Scope, string! Meter, string! Unit, decimal Quantity, string! Operation, string! Subject) -> void`
+
+**`Levee.UsageTotal`**: A meter's reports in one scope and unit, summed.
+
+- `Meter { get; init; } -> string!`: The meter.
+- `Quantity { get; init; } -> decimal`: Their sum, exact.
+- `Records { get; init; } -> long`: How many reports it sums.
+- `Scope { get; init; } -> string?`: The scope, as `UsageRecord.Scope` names it.
+- `Unit { get; init; } -> string!`: The unit its reports were recorded in.
+- `UsageTotal(string? Scope, string! Meter, string! Unit, decimal Quantity, long Records) -> void`
 
 **`Levee.ValueObjectAttribute`**: A value object written on the wire as a primitive by a converter of its own (a typed id as a string, a zip code, a date of birth): what every schema shows for it, since no schema can read the converter. A contract type written by its own converter declares one (LEVEE104).
 
@@ -2021,7 +2071,7 @@ there to write it with.
 - `static Shared(string! table, string! schema = "public") -> string!`: Row-level security on a table every scope reads (plans, countries, feature flags), which only a platform operation writes. Every table the app's context maps has a policy, this one or `LeveeSchema.Isolation`: one with none is refused before the first operation, so a forgotten policy fails closed instead of opening the table to every tenant.
 - `static Sql { get; } -> string!`: Levee's objects in `public`: `LeveeSchema.Create`.
 - `static SweepExpiredKeys(string! schema = "public") -> string!`: Removes the keys whose lifetime has passed, every scope's, the once markers past their keeping that no job's end still waits on, and the consents no one decided on and attempts past their lifetime, run by the owner: for an app no process of which works a queue, on a schedule of its own, since Levee's jobs sweep them every few minutes wherever one does. A key past its lifetime is claimed afresh whether or not this has run; this only keeps the table small.
-- `static Upgrade(string! schema = "public") -> string!`: What later releases add to an installation from before them: the audit's select and insert policies (0.0.1-alpha.2), idempotency keys (0.0.1-alpha.3), the aggregates each audit record names, its result and how it came in, and the transaction that wrote it, which product events are drained by (0.0.1-alpha.5), the record of each billed vendor send (0.0.1-alpha.5.1), the page and element a web says a write came from (0.0.1-alpha.6), the generation each partition's kept reads are under (0.0.1-alpha.6.1), the parent above each partition (0.0.1-alpha.6.3), and, in 0.0.1-alpha.6.6, a caller held to a parent, its reads at the parent's level and its claims across the parent's partitions, and each job's end with the job a billed send was made in, in 0.0.1-alpha.6.7 a vendor's deliveries, kept before they're acknowledged, in 0.0.1-alpha.6.9 a delivery bound to the platform, and in 0.8.0 who belongs to each partition and the invitations to each partition, in 0.9.0 each quota's count, a billed send's writers counted in no read's generation, and the markers of effects done once, and in 0.10.0 the origin of a billed send's tenant endpoint, who belongs to each parent and the invitations to it, a drain's rejected events asked for again, and a quota's count by a member's keyed value, and in 0.11.0 each connection's OAuth grant for a vendor and the secret a vendor's idempotency key is made under, and in 0.15.0 each of Levee's isolation policies on an app's table comparing its key exactly, and in 0.17.0 where Levee's modules are recorded, the holder inside a scope, and that holder kept with each idempotency key, once marker, audit record, billed send and job end, and in 0.17.1 the idempotency keys and once markers keyed by that holder's SHA-256 once it's long, so a holder of any length fits, and in 0.18.0 each of Levee's calls in the policies its installers wrote read once a statement. API keys (0.8.0), registered clients (0.10.0) and credential leads (0.15.0) are API access's, and the platform's grants of staff (0.12.0) sign-in's (Levee.Identity), each a module of Levee's own from 0.17.0: an installation from before keeps them, and the module's install takes them over; so are a vendor's deliveries (0.0.1-alpha.6.7 to 0.12.0), the inbound module's. Part of `LeveeSchema.Create`, and run alone by the owner to bring an earlier installation up to date (`LeveeMigrationBuilderExtensions.UpgradeLeveeSchema`). Safe to run again, so a migration history that has both makes them once.
+- `static Upgrade(string! schema = "public") -> string!`: What later releases add to an installation from before them: the audit's select and insert policies (0.0.1-alpha.2), idempotency keys (0.0.1-alpha.3), the aggregates each audit record names, its result and how it came in, and the transaction that wrote it, which product events are drained by (0.0.1-alpha.5), the record of each billed vendor send (0.0.1-alpha.5.1), the page and element a web says a write came from (0.0.1-alpha.6), the generation each partition's kept reads are under (0.0.1-alpha.6.1), the parent above each partition (0.0.1-alpha.6.3), and, in 0.0.1-alpha.6.6, a caller held to a parent, its reads at the parent's level and its claims across the parent's partitions, and each job's end with the job a billed send was made in, in 0.0.1-alpha.6.7 a vendor's deliveries, kept before they're acknowledged, in 0.0.1-alpha.6.9 a delivery bound to the platform, and in 0.8.0 who belongs to each partition and the invitations to each partition, in 0.9.0 each quota's count, a billed send's writers counted in no read's generation, and the markers of effects done once, and in 0.10.0 the origin of a billed send's tenant endpoint, who belongs to each parent and the invitations to it, a drain's rejected events asked for again, and a quota's count by a member's keyed value, and in 0.11.0 each connection's OAuth grant for a vendor and the secret a vendor's idempotency key is made under, and in 0.15.0 each of Levee's isolation policies on an app's table comparing its key exactly, and in 0.17.0 where Levee's modules are recorded, the holder inside a scope, and that holder kept with each idempotency key, once marker, audit record, billed send and job end, and in 0.17.1 the idempotency keys and once markers keyed by that holder's SHA-256 once it's long, so a holder of any length fits, and in 0.18.0 each of Levee's calls in the policies its installers wrote read once a statement, and in 0.23.0 each recorded meter's report. API keys (0.8.0), registered clients (0.10.0) and credential leads (0.15.0) are API access's, and the platform's grants of staff (0.12.0) sign-in's (Levee.Identity), each a module of Levee's own from 0.17.0: an installation from before keeps them, and the module's install takes them over; so are a vendor's deliveries (0.0.1-alpha.6.7 to 0.12.0), the inbound module's. Part of `LeveeSchema.Create`, and run alone by the owner to bring an earlier installation up to date (`LeveeMigrationBuilderExtensions.UpgradeLeveeSchema`). Safe to run again, so a migration history that has both makes them once.
 
 **`Levee.EntityFrameworkCore.LeveeSeparateContextServiceCollectionExtensions`**
 
