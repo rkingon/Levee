@@ -624,12 +624,13 @@ there to write it with.
 
 **`Levee.IUsage`**: Where an adapter reports usage a vendor counts outside `Levee.Http` (a CLI's tokens, a socket's seconds of audio, a cost it computed): what happened, in a declared meter's unit. Whom it's for is Levee's: the operation, job, process step or long step running, as a vendor's send is metered, so an adapter never names a tenant. A report outside any of them is refused.
 
-- `RecordAsync(string! meter, decimal quantity, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Reports `quantity` of `meter`, attributed to the call running here. A recorded meter's report commits before this answers: `store.unavailable` when its record couldn't be confirmed (it may have committed), or a step's caller's refusal where it's no longer let into its scope, and nothing is observed for it. A meter no class declares, a negative quantity, or a report outside any operation's handler, process step or long step is a bug, thrown.
+- `RecordAsync(string! meter, decimal quantity, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Reports `quantity` of `meter`, attributed to the call running here. A recorded meter's report commits before this answers: `store.unavailable` when its record couldn't be confirmed (it may have committed), or a step's caller's refusal where it's no longer let into its scope, and nothing is observed for it. Either may be discarded: Levee logs it, counts it (`levee.usage.unrecorded`) and, while the store fails, says so in readiness. Read it where the caller mustn't go on unrecorded, and never report it again: that's another report. A meter no class declares, a negative quantity, or a report outside any operation's handler, process step or long step is a bug, thrown.
 
 **`Levee.IUsageRecords`**: The recorded meters' reports (`MeterAttribute.Recorded`), read in the operation's own transaction and scope (its handler, or an admission of it): a tenant reads its own, a platform operation every tenant's; a held call its holder's and those no holder's call made. A read of them keeps nothing, however `CachedAttribute`.
 
 - `ListAsync(System.DateTimeOffset from, System.DateTimeOffset to, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.UsageRecord!>!>!`: The reports recorded from `from` up to `to`, oldest first.
-- `TotalsAsync(System.DateTimeOffset from, System.DateTimeOffset to, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.UsageTotal!>!>!`: The reports from `from` up to `to` summed by scope, meter and unit: an invoice's lines.
+- `TotalsAsync(System.DateTimeOffset from, System.DateTimeOffset to, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.UsageTotal!>!>!`: The reports from `from` up to `to` summed by scope, meter and unit: an invoice's lines. A total per day (or any window) is one call per window.
+- `TotalsByHolderAsync(System.DateTimeOffset from, System.DateTimeOffset to, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.UsageTotal!>!>!`: The reports from `from` up to `to` summed by scope, holder, meter and unit: what each agent (or whatever the app's holders are) cost, those no holder's call made on a line of their own.
 
 **`Levee.IVerifiedAddresses`**: The verified addresses (an email, a phone number) of a person: what an invitation is matched against and `ICallerAddresses` answers, only ever those confirmed on their account, or vouched for by a provider the app trusts to, never one given and not proved. Levee.Identity's, registered where the Host serves sign-in (`o.Identity` in `AddLeveeHost`); an app on another provider reads them from its caller (`AddLeveeVerifiedAddresses`), each vouched. Levee alone asks, for the calling person.
 
@@ -1803,23 +1804,27 @@ there to write it with.
 **`Levee.UsageRecord`**: One recorded report.
 
 - `At { get; init; } -> System.DateTimeOffset`: When it was recorded: the time of the transaction that wrote it.
+- `Entry { get; init; } -> string!`: What dispatched that call, as `ProductEvent.Entry` names it: `http`, `job`, `process`, ...
+- `Holder { get; init; } -> string?`: The holder its call held (`IHeldPrincipal`), as `ProductEvent.Holder` names it: null where the call held none or reached every holder's rows.
 - `Id { get; init; } -> System.Guid`: The report's id, which its `usage` product event carries.
 - `Meter { get; init; } -> string!`: The meter, as `MeterAttribute` names it.
 - `Operation { get; init; } -> string!`: The operation it was reported under: its handler's, or a process's (its input's type) for a step's.
 - `Quantity { get; init; } -> decimal`: How much.
 - `Scope { get; init; } -> string?`: The scope it was recorded in: a tenant's key, `""` for an unscoped operation's, null for a platform operation's.
 - `Subject { get; init; } -> string!`: Who that operation or process ran for (`Principal.Subject`).
+- `SubjectKind { get; init; } -> string!`: What kind of principal that was, as `ProductEvent.SubjectKind` names it: `user`, `system`, ...
 - `Unit { get; init; } -> string!`: Its unit, as the meter declared it when it was recorded.
-- `UsageRecord(System.Guid Id, System.DateTimeOffset At, string? Scope, string! Meter, string! Unit, decimal Quantity, string! Operation, string! Subject) -> void`
+- `UsageRecord(System.Guid Id, System.DateTimeOffset At, string? Scope, string? Holder, string! Meter, string! Unit, decimal Quantity, string! Operation, string! Entry, string! Subject, string! SubjectKind) -> void`
 
-**`Levee.UsageTotal`**: A meter's reports in one scope and unit, summed.
+**`Levee.UsageTotal`**: A meter's reports in one scope and unit (and holder, where summed by it), summed.
 
+- `Holder { get; init; } -> string?`: The holder, as `UsageRecord.Holder` names it, from `IUsageRecords.TotalsByHolderAsync`: null on the line of reports no holder's call made. Always null from `IUsageRecords.TotalsAsync`.
 - `Meter { get; init; } -> string!`: The meter.
 - `Quantity { get; init; } -> decimal`: Their sum, exact.
 - `Records { get; init; } -> long`: How many reports it sums.
 - `Scope { get; init; } -> string?`: The scope, as `UsageRecord.Scope` names it.
 - `Unit { get; init; } -> string!`: The unit its reports were recorded in.
-- `UsageTotal(string? Scope, string! Meter, string! Unit, decimal Quantity, long Records) -> void`
+- `UsageTotal(string? Scope, string? Holder, string! Meter, string! Unit, decimal Quantity, long Records) -> void`
 
 **`Levee.ValueObjectAttribute`**: A value object written on the wire as a primitive by a converter of its own (a typed id as a string, a zip code, a date of birth): what every schema shows for it, since no schema can read the converter. A contract type written by its own converter declares one (LEVEE104).
 
@@ -3894,6 +3899,16 @@ there to write it with.
 **`Levee.Testing.LeveeWebSession`**: A web's signed-in session, for a test of a web whose sign-in is `AddLeveeSignIn`: a session whole in the web's own cookie (its name, its key ring, its chunks), holding an access token of the test's, which the web reads as it is with no provider and no session store. Sent as the request's `Cookie` header, the web's pages run as that caller, and every platform call carries it as the bearer. Only code holding the web's services makes one; a sign-in keeps its session in the store instead.
 
 - `static CookieAsync(System.IServiceProvider! web, string! accessToken, params (string! Claim, string! Value)[]! claims) -> System.Threading.Tasks.Task<string!>!`: A `Cookie` header value signing a test's requests in to the web whose services are `web` (`WebApplicationFactory.Services`), as the identity provider would have: `claims` the identity token's (`("sub", "ada")`, `("levee_caller", "person")`, at least `sub`), `accessToken` the session's, good for an hour. It holds no refresh token, so it's the session's until the web's `Recheck` (five minutes by default), as long as a test runs.
+
+**`Levee.Testing.ObservedEventCapture`**: Every observed product event the Host built (`usage`, `provider.attempt`, an operation's, a stream's), as Levee built it, whatever the app's drains take: what a test asserts attribution on without widening the app's own drain. One per Host, shared by every test on it, so a test reads its own tenant's (`ProductEvent.Scope`).
+
+- `Events { get; } -> System.Collections.Generic.IReadOnlyList<Levee.ProductEvent!>!`: Every event captured, oldest first.
+- `OfKind(string! kind) -> System.Collections.Generic.IReadOnlyList<Levee.ProductEvent!>!`: Those of `kind` (`usage`, `provider.attempt`, `operation`, ...), oldest first.
+- `WaitForAsync(string! kind, System.Func<Levee.ProductEvent!, bool>! match, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.ProductEvent!>!`: The first event of `kind` that `match` takes, captured already or once it is: an observed event is published as its call ends, which a test's own await may not have waited for.
+
+**`Levee.Testing.ObservedEventCaptureServiceCollectionExtensions`**
+
+- `static AddLeveeObservedEvents(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.ObservedEventCapture!`: Captures every observed product event of the Host `services` composes, and returns the capture to assert; it holds nothing up and changes nothing a drain receives.
 
 **`Levee.Testing.OnceMark`**: A once marker as the recorder holds it: its effect, its key, and its state (`pending`, `landed` or `unsent`).
 

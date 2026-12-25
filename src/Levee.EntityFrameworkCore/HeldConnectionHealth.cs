@@ -71,3 +71,28 @@ internal sealed class HostStartedMark(HostStarted started, IHostApplicationLifet
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
+
+/// <summary>
+/// Readiness of the recorded meters' reports, where the composition declares one: Degraded while the last report the store was
+/// asked to record couldn't be recorded or confirmed and none has been since. Degraded, never Unhealthy: the calls go on, and an
+/// operator reads why where the warning and <c>levee.usage.unrecorded</c> say it.
+/// </summary>
+internal sealed class RecordedUsageChecks(IEnumerable<MeterDeclaration> meters) : IPostConfigureOptions<HealthCheckServiceOptions>
+{
+    public void PostConfigure(string? name, HealthCheckServiceOptions options)
+    {
+        if (meters.Any(m => m.Recorded))
+        {
+            options.Registrations.Add(new HealthCheckRegistration(LeveeHealthChecks.Unique(options.Registrations.Select(r => r.Name), "Levee: recorded usage"),
+                services => new RecordedUsageCheck(services.GetRequiredService<UsageRecording>()), HealthStatus.Unhealthy, tags: null, LeveeHealthChecks.Timeout));
+        }
+    }
+}
+
+internal sealed class RecordedUsageCheck(UsageRecording recording) : IHealthCheck
+{
+    public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default) =>
+        Task.FromResult(recording.Failing is { } failing
+            ? HealthCheckResult.Degraded($"The meter {failing.Meter}'s report couldn't be recorded at {failing.At:u} (store.unavailable), and none has been recorded since.")
+            : HealthCheckResult.Healthy());
+}

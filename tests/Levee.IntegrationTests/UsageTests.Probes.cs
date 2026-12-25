@@ -75,6 +75,13 @@ public sealed record ReportUnscopedUsage(decimal Cost) : IOperation<Unit>;
 [Operation("probe.usage_report_across", "system", Platform = true)]
 public sealed record ReportUsageAcross(decimal Cost) : IOperation<Unit>;
 
+/// <summary>A report reaching every holder's rows: recorded under no holder, and read only by a call reaching every holder's.</summary>
+[Operation("probe.usage_report_every_holder", "member", Holders = Holders.Any)]
+public sealed record ReportEveryHoldersUsage(string Tenant, decimal Quantity) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
 [Operation("probe.usage_list", "member")]
 public sealed record ListUsage(string Tenant) : IOperation<UsageRead>, IScopedOperation
 {
@@ -116,11 +123,12 @@ public enum UsageWork
 /// <summary>A process whose step or long step reports a recorded meter.</summary>
 public sealed record UsageRun(Guid Id, string Tenant, UsageWork Work, decimal Cost);
 
-public sealed record UsageRead(IReadOnlyList<UsageRow> Records, IReadOnlyList<UsageSum> Totals);
+public sealed record UsageRead(IReadOnlyList<UsageRow> Records, IReadOnlyList<UsageSum> Totals, IReadOnlyList<UsageSum> ByHolder);
 
-public sealed record UsageRow(Guid Id, string? Scope, string Meter, string Unit, decimal Quantity, string Operation, string Subject);
+public sealed record UsageRow(Guid Id, string? Scope, string? Holder, string Meter, string Unit, decimal Quantity, string Operation, string Entry, string Subject,
+    string SubjectKind);
 
-public sealed record UsageSum(string? Scope, string Meter, string Unit, decimal Quantity, long Records);
+public sealed record UsageSum(string? Scope, string? Holder, string Meter, string Unit, decimal Quantity, long Records);
 
 internal sealed class ReportProbeUsageHandler(IUsageMeter meter) : IOperationHandler<ReportProbeUsage, Unit>
 {
@@ -135,6 +143,11 @@ internal sealed class ReportUsageThenRefuseHandler(IUsageMeter meter, INotes not
         var reported = await meter.ReportAsync("probe.usage.cost", operation.Cost, ct);
         return reported.IsSuccess ? Error.Validation("probe.refused", "No.") : reported.Error;
     }
+}
+
+internal sealed class ReportEveryHoldersUsageHandler(IUsageMeter meter) : IOperationHandler<ReportEveryHoldersUsage, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(ReportEveryHoldersUsage operation, OperationContext context, CancellationToken ct) => meter.ReportAsync("probe.usage.cost", operation.Quantity, ct);
 }
 
 internal sealed class ReportUnscopedUsageHandler(IUsageMeter meter) : IOperationHandler<ReportUnscopedUsage, Unit>
@@ -155,8 +168,11 @@ internal sealed class ListUsageHandler(IUsageRecords usage) : IOperationHandler<
     {
         var records = await usage.ListAsync(DateTimeOffset.UnixEpoch, DateTimeOffset.MaxValue, ct);
         var totals = await usage.TotalsAsync(DateTimeOffset.UnixEpoch, DateTimeOffset.MaxValue, ct);
-        return new UsageRead([.. records.Select(r => new UsageRow(r.Id, r.Scope, r.Meter, r.Unit, r.Quantity, r.Operation, r.Subject))],
-            [.. totals.Select(t => new UsageSum(t.Scope, t.Meter, t.Unit, t.Quantity, t.Records))]);
+        var byHolder = await usage.TotalsByHolderAsync(DateTimeOffset.UnixEpoch, DateTimeOffset.MaxValue, ct);
+        return new UsageRead([.. records.Select(r => new UsageRow(r.Id, r.Scope, r.Holder, r.Meter, r.Unit, r.Quantity, r.Operation, r.Entry, r.Subject, r.SubjectKind))],
+            [.. totals.Select(Sum)], [.. byHolder.Select(Sum)]);
+
+        static UsageSum Sum(UsageTotal t) => new(t.Scope, t.Holder, t.Meter, t.Unit, t.Quantity, t.Records);
     }
 }
 

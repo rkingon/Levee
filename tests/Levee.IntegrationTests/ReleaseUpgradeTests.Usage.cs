@@ -32,7 +32,7 @@ public sealed partial class ReleaseUpgradeTests
             await connection.OpenAsync(Ct);
             await using var reached = new NpgsqlCommand("""
                 select has_table_privilege('app', 'public.levee_usage', 'select')::text || '|'
-                  || has_function_privilege('app', 'public.levee_usage_record(uuid, text, text, text, text, text, numeric)', 'execute')::text || '|'
+                  || has_function_privilege('app', 'public.levee_usage_record(uuid, text, text, text, text, text, text, text, numeric)', 'execute')::text || '|'
                   || exists (select 1 from pg_policies where tablename = 'levee_usage' and policyname = 'levee_holder_reads')::text
                 """, connection);
             return (string)(await reached.ExecuteScalarAsync(Ct))!;

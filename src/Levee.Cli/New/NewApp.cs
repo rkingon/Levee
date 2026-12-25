@@ -690,7 +690,10 @@ internal static partial class NewApp
                     public Task<IReadOnlyList<BilledSend>> BilledSendsAsync(string scope) => _postgres!.BilledSendsAsync(scope, TestContext.Current.CancellationToken);
 
                     /// <summary>The grant store failing on demand for a test's own tenant: GrantStore.FailNext(tenant), or using var _ = GrantStore.Fail(tenant).</summary>
-                    public GrantStoreFaults GrantStore { get; private set; } = null!;{{(shape.Jobs ? "\n\n    /// <summary>A job's run held before it runs, for one operation in a test's own tenant: using var hold = Jobs.Hold<YourOperation>(tenant).</summary>\n    public JobBarrier Jobs { get; private set; } = null!;" : "")}}
+                    public GrantStoreFaults GrantStore { get; private set; } = null!;
+
+                    /// <summary>Every observed product event, as Levee built it: await Observed.WaitForAsync("usage", e => e.Scope == tenant, ct).</summary>
+                    public ObservedEventCapture Observed { get; private set; } = null!;{{(shape.Jobs ? "\n\n    /// <summary>A job's run held before it runs, for one operation in a test's own tenant: using var hold = Jobs.Hold<YourOperation>(tenant).</summary>\n    public JobBarrier Jobs { get; private set; } = null!;" : "")}}
 
                     /// <summary>The billed vendor sends recorded in <paramref name="scope"/> as a call holding <paramref name="holder"/> reads them.</summary>
                     public Task<IReadOnlyList<BilledSend>> BilledSendsHoldingAsync(string scope, string holder) =>
@@ -737,7 +740,8 @@ internal static partial class NewApp
                             host.ConfigureLogging(logs => logs.AddProvider(new TestOutputLogs(line => TestContext.Current.TestOutputHelper?.WriteLine(line))));
                             host.ConfigureTestServices(services =>
                             {
-                                GrantStore = services.AddLeveeGrantStoreFaults();{{(shape.Jobs ? "\n                Jobs = services.AddLeveeJobBarrier();" : "")}}
+                                GrantStore = services.AddLeveeGrantStoreFaults();
+                                Observed = services.AddLeveeObservedEvents();{{(shape.Jobs ? "\n                Jobs = services.AddLeveeJobBarrier();" : "")}}
                             });
                         });
                         // A handler failing with a code its operation doesn't declare fails its test, where production only logs it.

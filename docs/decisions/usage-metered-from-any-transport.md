@@ -22,5 +22,14 @@ Levee's metering, so every app counted its tokens per tenant by hand, naming the
 it to the call that ran. Who a report is for is the dispatcher's to know, as it is for a vendor's send; what was counted is
 the adapter's.
 
+**After a trial (Chassis, 0.23's feed):** a record now says whose it is (its holder as the call held it, its entry and its
+subject's kind beside its scope, operation and subject), and `TotalsByHolderAsync` sums by holder too, so what each agent
+cost is one call; a total per day stays one `TotalsAsync` per window, a bucketed read being the app's to want. A report its
+store didn't record is logged (the meter, the operation, the entry and the error's code, never whom), counted on
+`levee.usage.unrecorded`, and, while the store fails, Degraded in readiness, so discarding `RecordAsync`'s result is
+supported: an agent that acted doesn't fail its turn over metering, and an adapter that can't log loses nothing. The
+record's columns were amended in place, `levee_usage` being unreleased. Reading back observed `usage` events in a test is
+[Levee.Testing's capture](observed-events-captured-in-a-test.md).
+
 **Instead of:** unifying `Levee.Http`'s sends onto the seam, left as they are (`provider.attempt`, a billed send's record);
 and a meter declared on the port, which is the application's need and says nothing of a vendor's units.

@@ -678,13 +678,16 @@ internal sealed record TrackedEvent(Type Type, string Name, string Properties);
 
 /// <summary>
 /// What's observed in the process and has no row to be read from (a refusal, a read, a stream, a request), handed to every
-/// drain's own buffer: a slow or failing drain fills its own and drops from it, never another's.
+/// drain's own buffer: a slow or failing drain fills its own and drops from it, never another's. And to each tap a test
+/// composed (Levee.Testing's capture), as Levee built it, whatever a drain's filter takes.
 /// </summary>
-internal sealed class ObservedEvents(IReadOnlyList<ObservedBuffer> drains, string? appVersion)
+internal sealed class ObservedEvents(IReadOnlyList<ObservedBuffer> drains, string? appVersion, IReadOnlyList<IObservedTap>? taps = null)
 {
     public string? AppVersion { get; } = appVersion;
 
     public IReadOnlyList<ObservedBuffer> Drains { get; } = drains;
+
+    public IReadOnlyList<IObservedTap> Taps { get; } = taps ?? [];
 
     public ObservedBuffer Of(string drain) => Drains.First(d => d.Drain == drain);
 
@@ -695,13 +698,31 @@ internal sealed class ObservedEvents(IReadOnlyList<ObservedBuffer> drains, strin
         {
             each.Publish(observed);
         }
+        foreach (var tap in Taps)
+        {
+            try
+            {
+                tap.Publish(observed);
+            }
+            catch (Exception)
+            {
+                // A test's tap failing loses the event for that tap alone, as a drain's filter failing does.
+            }
+        }
     }
 
     public static string NewId() => Guid.CreateVersion7().ToString();
 
-    /// <summary>The app's, where a drain takes observed events; null where none does, so nothing is built for them.</summary>
+    /// <summary>The app's, where a drain takes observed events or a test taps them; null where none does, so nothing is built for them.</summary>
     public static ObservedEvents? In(IServiceProvider services) =>
-        services.GetService(typeof(ObservedEvents)) is ObservedEvents { Drains.Count: > 0 } events ? events : null;
+        services.GetService(typeof(ObservedEvents)) is ObservedEvents events && (events.Drains.Count > 0 || events.Taps.Count > 0) ? events : null;
+}
+
+/// <summary>Where a test sees each observed event as Levee built it (Levee.Testing's <c>AddLeveeObservedEvents</c>); never the app's.</summary>
+internal interface IObservedTap
+{
+    /// <summary>Told on the call's own path: it never blocks or throws.</summary>
+    void Publish(ProductEvent observed);
 }
 
 /// <summary>
