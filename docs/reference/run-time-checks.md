@@ -1741,6 +1741,24 @@ AddLeveeSchemeSecrets reads the secret from ….…, which isn't [Secret]: a cli
 … is destructive, so a person approves each call of it, and it was sent once by a claim, which a call a person approves keeps none of. Fix: send … as a call of its own once a person approves it, Idempotent or Conflicts so a retry does it once.
 ```
 
+### Tenant roles cached
+
+```text wrap
+… asked ITenantRoles for the roles here from a [Cached] read, and a role an organization edits reaches every partition under it, so a kept answer would outlive the edit. Fix: take [Cached] off the read; it costs one lookup.
+```
+
+### Tenant roles outside
+
+```text wrap
+… asked ITenantRoles to … …: a tenant's role is defined at a partition with no parent, or at its level, a parent's. Fix: ….
+```
+
+### Tenant roles unassignable
+
+```text wrap
+… asked ITenantRoles to … a role, and LeveeOptions.Membership lets a tenant hand out no access word, so a role a tenant defines would grant nothing. Fix: declare the words a tenant's role may grant where the app composes, o.Membership(m => m.Role(...).Assignable("<YourAccess>", ...)).
+```
+
 ### Uncomposed
 
 ```text wrap

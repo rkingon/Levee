@@ -875,7 +875,8 @@ membership commits with the write that grants it. The roles are declared once, w
 words it grants, the first the top one, which no change leaves a tenant without: `o.Membership(m => m.Role("owner", "owner",
 "member").Role("member", "member"))` in the options `AddLeveeOperations` takes ([where the app composes](operations.md#you-write)).
 A role is a `MembershipRole`: one declared there is a `DeclaredRole`, by its name, and written as its name where a set is
-asked for (`GrantAsync(subject, ["owner", "billing"], ct)`), so its kind is in its type and never in how it's spelled.
+asked for (`GrantAsync(subject, ["owner", "billing"], ct)`), so its kind is in its type and never in how it's spelled; one a
+tenant defines for its own people is a `TenantRole`, by its id ([Roles a tenant defines](#roles-a-tenant-defines)).
 
 The caller is an `IMemberPrincipal`, made from the token's subject alone
 ([Sign-in](sign-in.md)). The scope is the input's, as for any caller (`IScopedOperation`): the dispatcher and the database
@@ -950,6 +951,10 @@ internal static class Roles
   partition, never leaving it without a holder of the top role (`scope.last_owner`): a grant replaces the member's whole
   set (duplicates collapsed; none is refused, since revoking is how a member holds none), so one without the top role takes
   it from them. A caller that isn't a member (the platform's own, a scope's client) changes them where the policy lets it.
+- **No more than its granter holds.** A grant names only roles whose every word the caller holds (a member's roles here
+  together, a credential's own words), or it's refused `access.beyond_issuer`, naming the word and the role; a credential
+  bound to one scope key grants no membership, which reaches every mode of the partition. The whole set is held to it, so a
+  member can't re-save the roles of someone who holds more than they do.
 - **Its own partitions, before it's in one.** `MineAsync`, from an unscoped read a member sends, lists its own
   memberships and never another's; a read that asks is never cached.
 - **The first.** A person founds a tenant of their own, its first owner as their founding write opens
@@ -963,8 +968,8 @@ internal static class Roles
   the member the guest's partition ([Sign-in](sign-in.md#guests)).
 
 **Held:** the database pins a member's transaction to their membership as its unit of work opens (`scope.member`, and
-`scope.role` where none of their roles grants the access), and row-level security reads that pin; a change never leaves a
-partition without its top role (`scope.last_owner`); `MineAsync` lists the caller's own; a call outside a handler, a
+`scope.role` where none of their roles grants the access), and row-level security reads that pin; a grant hands out no word
+its granter doesn't hold (`access.beyond_issuer`); a change never leaves a partition without its top role (`scope.last_owner`); `MineAsync` lists the caller's own; a call outside a handler, a
 change from an operation declaring no write, or `MineAsync` from a cached read, throws ([run-time
 checks](reference/run-time-checks.md#security)). **You decide:** the roles and the words each grants
 (`LeveeOptions.Membership`), the operations that change members, and what the policy grants a member by kind.
@@ -1103,7 +1108,8 @@ internal sealed class AcceptInvitationHandler : IOperationHandler<AcceptInvitati
   proved) becomes their membership: every invitation pending to any of their verified addresses is accepted together, and
   they hold the roles those name together (one no longer declared left out), claimed once so the ones granted are the ones
   accepted. None pending (never sent, expired, revoked, declined), or none naming a role still declared, is
-  `scope.uninvited`; a member already keeps their roles, the invitations accepted. Someone the tenant's parent alone made a
+  `scope.uninvited`; one naming a tenant's role that grants there no longer (its tenant left the organization that defined
+  it) is `role.unknown`, and every one stays pending until it's invited again with roles that do, or revoked; a member already keeps their roles, the invitations accepted. Someone the tenant's parent alone made a
   member is no member of the tenant's own: accepting holds them the invited roles there too, and the parent's still reach it. A forwarded email lets no one else in: the address is what's proved. An accepting write that names
   the invitation its link carried (`IAcceptsInvitation`) and finds it pending to an address the caller doesn't hold is
   `invitation.another_address`, the address masked in its message, so the page can say they're signed in as another
@@ -1417,12 +1423,113 @@ caller to their membership of the organization (`scope.member`, `scope.role`), a
 role (`scope.last_owner`). **You decide:** the roles, who may grant and invite there, the policy's grant at a parent's
 level, and the organization's invitation email (`DeliverToParents`).
 
+### Roles a tenant defines
+
+A tenant names roles of its own for its people: a name and the access words it grants, kept as data and held by its members
+beside the roles the app declares. The app says which words a tenant may hand out, where it declares its roles:
+`o.Membership(m => m.Role("owner", ...).Role("member", ...).Assignable("leads.read", "leads.assign"))`; never one of Levee's
+own (`levee.*`), and each one an operation declares, or the Host doesn't start. Its code defines presets, if it wants any, by
+calling the same write; Levee ships none.
+
+<!-- snippet: tenant-roles-contract -->
+```csharp
+// A role the tenant defines for its own people: a name and the access words it grants, of those the app lets a tenant hand out.
+// Defined at the organization over the tenant where it has one (from its level), else at the tenant.
+[Operation("roles.define", "owner", Summary = "Defines a role of the tenant's own.", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record DefineRole(string Tenant, string Name, IReadOnlyList<string> Access) : IOperation<Guid>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+// The roles that may be granted in the tenant: its own and its organization's.
+[Operation("roles.list", "member", Summary = "The roles that may be granted in the tenant.")]
+public sealed record ListRoles(string Tenant) : IOperation<IReadOnlyList<TenantRoleView>>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+// A member's whole set of roles: the app's declared ones and the tenant's own, by id.
+[Operation("roles.grant", "owner", Summary = "Sets a member's roles, the app's and the tenant's own.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent)]
+public sealed record GrantRoles(string Tenant, string Subject, IReadOnlyList<MemberRole> Declared, IReadOnlyList<Guid> Defined) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: tenant-roles-handlers -->
+```csharp
+internal sealed class DefineRoleHandler(ITenantRoles roles) : IOperationHandler<DefineRole, Guid>
+{
+    // Refused for a word the app doesn't let a tenant hand out (access.unassignable) or the caller doesn't hold
+    // (access.beyond_issuer), and from a tenant under an organization, whose roles are defined at its level (role.at_parent).
+    public async Task<Result<Guid>> HandleAsync(DefineRole operation, OperationContext context, CancellationToken ct) =>
+        (await roles.DefineAsync(operation.Name, operation.Access, ct)).Map(r => r.Id);
+}
+
+internal sealed class ListRolesHandler(ITenantRoles roles) : IOperationHandler<ListRoles, IReadOnlyList<TenantRoleView>>
+{
+    public async Task<Result<IReadOnlyList<TenantRoleView>>> HandleAsync(ListRoles operation, OperationContext context, CancellationToken ct) =>
+        Result<IReadOnlyList<TenantRoleView>>.Success([.. (await roles.ListAsync(ct))
+            .Select(r => new TenantRoleView(r.Role.Id, r.Name, [.. r.Access.Order(StringComparer.Ordinal)], r.Level == ScopeLevel.Parent))]);
+}
+
+internal sealed class GrantRolesHandler(IMemberships memberships) : IOperationHandler<GrantRoles, Unit>
+{
+    // One set, the declared and the tenant's together; a role granting a word the caller doesn't hold is refused.
+    public async Task<Result<Unit>> HandleAsync(GrantRoles operation, OperationContext context, CancellationToken ct)
+    {
+        await memberships.GrantAsync(operation.Subject, [.. Roles.Of(operation.Declared), .. operation.Defined.Select(id => new TenantRole(id))], ct);
+        return Unit.Value;
+    }
+}
+```
+<!-- end-snippet -->
+
+- **Its home is fixed where it's defined.** `ITenantRoles.DefineAsync(name, access)` answers its `TenantRole`. From a
+  tenant's write while the tenant is under no organization, it's the tenant's; from a member's write at an organization's
+  level, the organization's, reaching every tenant under it. A tenant under an organization defines none of its own
+  (`role.at_parent`): its organization's members do, at its level. It's edited (`EditAsync`, its name and its whole set of
+  words) and removed (`DeleteAsync`) from a write at its home's level alone; a name is its home's once (`role.taken`).
+- **What grants where.** A tenant grants through the roles homed at it and at the organization it's under now; an
+  organization through its own. A tenant that comes under an organization keeps its own roles granting, and new ones go to the
+  organization; one that leaves it stops granting through the organization's, at the next call, and its own still grant.
+  `ListAsync()` lists what may be granted here, each with its `Level`; a member's set lists only the roles that grant there,
+  so one held from an organization the tenant left isn't listed (a member holding only that lists none), and re-saving the set
+  that's shown drops it. Granting a role that isn't defined there is `role.unknown`. The platform names an organization to list
+  its roles (`ListAsync(organization)`) for its own grants and invitations; defining them is the organization's.
+- **Held as each call opens.** A member's unit of work reads their tenant roles' words in the same look that pins their
+  membership, and a write holds those roles from change until it commits, so an edit waits for it and holds from the next call:
+  their own, their jobs' (pinned again as they run) and a delegate's (held to its consented words and what the roles grant
+  now). A word the app takes off `Assignable` stops granting through every role at once, and nothing is refused at start for
+  what a tenant stored.
+- **No more than its giver holds.** No one defines, edits, removes or assigns a role granting a word they don't hold
+  (`access.beyond_issuer`), nor a word the app doesn't let a tenant hand out (`access.unassignable`); a credential bound to one
+  scope key changes none. What's issued next is held to the roles as they are (a key, a client, an invitation, a consent); a
+  key already issued keeps the words it was issued, being the tenant's credential rather than its issuer's, and is revoked
+  like any other.
+- **Removed only once no one holds it.** A role a member it reaches holds, or a pending invitation there names, is refused
+  removal (`role.held`); a grant racing the removal either commits first and is seen, or finds no role to grant. An
+  organization ended takes its roles with it, so one founded again under its key starts with none, and an id a tenant's member
+  still holds grants nothing anywhere.
+- **Where it's kept.** `levee_tenant_role`, the runtime role reaching it through Levee's functions alone, each holding a role to
+  its home; row-level security on and no policy, so a role granted it by mistake reads none of it. A membership's and an
+  invitation's tenant roles are a column of their own beside the declared ones (`tenant_roles uuid[]`), never a spelling.
+
+**Held:** a role grants only words the app lets a tenant hand out and its giver holds (`access.unassignable`,
+`access.beyond_issuer`); its home is fixed where it's defined, and it grants only at its home and the tenants under it now
+(`role.at_parent`, `role.unknown`); an edit holds from the next call; a role held or invited is never removed (`role.held`).
+**You decide:** the words a tenant may hand out, the operations that define and grant roles, and any presets your code
+defines.
+
 ### The platform administers an organization
 
 The platform's staff, a back-office client or the platform's own work manage an organization they're no member of by naming
 it, from a platform operation (`Platform = true`), whoever the access policy lets send it: `IMemberships.ListAsync(organization)`,
 `GrantAsync(organization, subject, roles)`, `RevokeAsync(organization, subject)`, and `IInvitations.InviteAsync(organization,
-address, roles, expiresAt)`, `RevokeAsync(organization, id)`, `ListAsync(organization)`:
+address, roles, expiresAt)`, `RevokeAsync(organization, id)`, `ListAsync(organization)`; the roles it may grant there beside the
+declared ones are the organization's own, `ITenantRoles.ListAsync(organization)`:
 
 <!-- snippet: organization-administration-contract -->
 ```csharp

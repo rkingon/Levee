@@ -631,6 +631,14 @@ there to write it with.
 
 **`Levee.ISubscription<TItem>`**: A stream of `TItem`: what changed, as it happens. Declared like an operation and authorized and scoped once, as it opens; it only reads, holds no transaction, and is projected as server-sent events.
 
+**`Levee.ITenantRoles`**: The roles a tenant defines for its own people: a name and the access words it grants, kept as data at its home, the operation's parent where its partition has one and the partition itself where it doesn't, and fixed there once defined. A role reaches its home's members and, at a parent, every partition under it; a member holds it by its id (`TenantRole`) beside the declared ones, and what it grants is read as each call opens, so an edit holds from the next. It grants only the words the app lets a tenant hand out (`MembershipRoles.Assignable`), and no caller defines, edits, deletes or assigns one granting a word it doesn't hold.
+
+- `DefineAsync(string! name, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.TenantRole!>>!`: Defines a role named `name` granting `access`, homed at the owning level: from a partition's write while the partition has no parent (`LeveeErrors.RoleAtParent` while it has one), or at a parent's level from a member's write there. Refused for a name the home has already (`LeveeErrors.RoleTaken`), a word the app doesn't let a tenant hand out (`LeveeErrors.AccessUnassignable`), and a word the caller doesn't hold (`LeveeErrors.AccessBeyondIssuer`).
+- `DeleteAsync(Levee.TenantRole! role, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<bool>>!`: Removes `role`, from a write at its home's level: false where none by that id is homed here. Refused while a member it reaches holds it or a pending invitation names it (`LeveeErrors.RoleHeld`), and where the caller doesn't hold a word it grants.
+- `EditAsync(Levee.TenantRole! role, string! name, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Renames `role` and replaces the words it grants, the whole set, from a write at its home's level; every member holding it holds what it grants now from their next call, and what's issued next (a key, an invitation) is held to it. Refused as `ITenantRoles.DefineAsync` is, for a role not homed here (`LeveeErrors.RoleUnknown`), and where the caller doesn't hold a word it grants now.
+- `ListAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.TenantRoleDefinition!>!>!`: The roles that may be assigned here, each with the words it grants (those the app still lets a tenant hand out): from an operation in a partition, those homed at the partition and at its parent; at a parent's level, from a member's operation there, the parent's.
+- `ListAsync(string! parent, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.TenantRoleDefinition!>!>!`: The roles `parent` (an organization) defined, from a platform operation (`Platform = true`): what a platform grant or invitation naming it may assign.
+
 **`Levee.IUsage`**: Where an adapter reports usage a vendor counts outside `Levee.Http` (a CLI's tokens, a socket's seconds of audio, a cost it computed): what happened, in a declared meter's unit. Whom it's for is Levee's: the operation, job, process step or long step running, as a vendor's send is metered, so an adapter never names a tenant. A report outside any of them is refused.
 
 - `RecordAsync(string! meter, decimal quantity, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Reports `quantity` of `meter`, attributed to the call running here. A recorded meter's report commits before this answers: `store.unavailable` when its record couldn't be confirmed (it may have committed), or a step's caller's refusal where it's no longer let into its scope, and nothing is observed for it. Either may be discarded: Levee logs it, counts it (`levee.usage.unrecorded`) and, while the store fails, says so in readiness. Read it where the caller mustn't go on unrecorded, and never report it again: that's another report. A meter no class declares, a negative quantity, or a report outside any operation's handler, process step or long step is a bug, thrown.
@@ -853,6 +861,7 @@ there to write it with.
 - `InvitedBy { get; init; } -> string!`
 - `Level { get; init; } -> Levee.ScopeLevel`: `ScopeLevel.Parent` for an invitation to a parent, delivered through `DeliverToParents`, its `InvitationDelivery.Partition` the parent's key.
 - `Partition { get; init; } -> string!`
+- `RoleNames { get; init; } -> System.Collections.Generic.IReadOnlyList<string!>!`: Each of `InvitationDelivery.Roles` by name, in the order it shows them: a declared one's as declared, a tenant's as it was named when invited, so an email never shows an id.
 - `Roles { get; init; } -> System.Collections.Generic.IReadOnlySet<Levee.MembershipRole!>!`
 
 **`Levee.InvitationSender`**: Who an invitation's email is sent as: the platform, named so the access policy grants it the delivery alone.
@@ -997,6 +1006,7 @@ there to write it with.
 - `const AccessBeyondIssuer = "access.beyond_issuer" -> string!`: A key would get an access word its issuer lacks (what a member's roles grant, a key's own access): nothing was issued.
 - `const AccessNotGranted = "access.not_granted" -> string!`: The caller's credential (an API key, a registered client) lacks the operation's access word: nothing was read. Asked once the access policy grants the call, so it holds whatever the policy grants; a call the policy refuses is its refusal. A credential's call asking for what only a person's own session reaches (their consents, `IConsents`) is refused it too, its write rolled back.
 - `const AccessReserved = "access.reserved" -> string!`: A key or a client would get an access word of Levee's own operations' (under `levee.`), which no credential is issued, whoever asks: nothing was issued.
+- `const AccessUnassignable = "access.unassignable" -> string!`: A role a tenant defines would grant an access word the app doesn't let a tenant hand out (`Assignable`), or none: nothing was written.
 - `const AccessUnknown = "access.unknown" -> string!`: A key would get an access word no operation declares, or none: nothing was issued.
 - `static All { get; } -> System.Collections.Generic.IReadOnlySet<string!>!`
 - `const AnswersOnce = "operation.answers_once" -> string!`: An operation that answers once, subscribed to: send it.
@@ -1053,7 +1063,11 @@ there to write it with.
 - `const ProviderUnexpectedResponse = "provider.unexpected_response" -> string!`: A vendor answered outside its contract (a status its action doesn't read, a body not its record): repeating can't help.
 - `const QuotaExceeded = "quota.exceeded" -> string!`: The operation's `QuotaAttribute` is spent this window: try again after `Error.RetryAfter`. 429 over HTTP: the caller's own rate, not the platform down.
 - `const ReceiptUnavailable = "credential.receipt_unavailable" -> string!`: No receipt here that the caller may redeem: unknown, another's, redeemed, cancelled, lapsed, or its delegate's consent withdrawn, alike. Nothing was made.
+- `const RoleAtParent = "role.at_parent" -> string!`: A role defined from a partition's write where the partition is under a parent, whose roles are defined at its level: nothing was written.
+- `const RoleHeld = "role.held" -> string!`: A role a tenant defined removed while a member it reaches holds it, or a pending invitation there names it: nothing was written.
 - `const RoleRefused = "scope.role" -> string!`: None of the member's roles grants the access (`LeveeOptions.Membership`): nothing was read.
+- `const RoleTaken = "role.taken" -> string!`: A role a tenant defines named as another role its home has already: nothing was written.
+- `const RoleUnknown = "role.unknown" -> string!`: A role a tenant defined (`TenantRole`) asked for where it isn't one: not homed at the partition or its parent, or at the parent's level not the parent's, or deleted; or an invitation accepted that names such a role, which stays pending. Nothing was written.
 - `const ScopeMissing = "scope.missing" -> string!`: An input-scoped operation's scope key is missing or blank.
 - `const ScopeUndeclared = "scope.undeclared" -> string!`: No scope declared, or several: the contract is wrong (LEVEE106).
 - `const ScopeViolation = "scope.violation" -> string!`: A write outside the unit of work's scope.
@@ -1235,7 +1249,7 @@ there to write it with.
 - `Partition { get; init; } -> string!`
 - `Roles { get; init; } -> System.Collections.Generic.IReadOnlySet<Levee.MembershipRole!>!`
 
-**`Levee.MembershipRole`**: A role a member holds in a partition, or at a parent's level: one `LeveeOptions.Membership` declares, a `DeclaredRole`, by its name. Written as its name where a role is asked for (`GrantAsync(subject, ["owner"], ct)`).
+**`Levee.MembershipRole`**: A role a member holds in a partition, or at a parent's level: one `LeveeOptions.Membership` declares, a `DeclaredRole`, by its name, written as its name where a role is asked for (`GrantAsync(subject, ["owner"], ct)`); or one a tenant defined (`ITenantRoles`), a `TenantRole`, by its id.
 
 - `virtual EqualityContract { get; } -> System.Type!`
 - `MembershipRole(Levee.MembershipRole! original) -> void`
@@ -1244,6 +1258,7 @@ there to write it with.
 
 **`Levee.MembershipRoles`**: The roles a partition's members hold, each with the access words it grants, declared once (`LeveeOptions.Membership`). The first declared is the top role: no change leaves a partition without a holder.
 
+- `Assignable(params string![]! access) -> Levee.MembershipRoles!`: Lets a role a tenant defines (`ITenantRoles`) grant each of `access`, operations' access words: a tenant's role grants none but these, and one taken off stops granting through every role at once.
 - `MembershipRoles() -> void`
 - `Role(string! role, params string![]! access) -> Levee.MembershipRoles!`: Declares `role`, granting each of `access` (operations' access words).
 
@@ -1797,6 +1812,19 @@ there to write it with.
 
 - `static Of(string! url) -> Levee.Result<Levee.TenantEndpoint!>`: `url` as a tenant's endpoint, judged by its syntax alone (no lookup): https, a host, no user info or fragment, an IP literal in no range a tenant may not reach (loopback, private, link-local, CGNAT, reserved, multicast, unspecified, unique-local, IPv6 forms of IPv4). Its host is judged again by every address it resolves to as each connection is made. Refused `LeveeErrors.ProviderEndpointRefused`, the URL never quoted.
 - `Origin { get; } -> string!`: The scheme, host and port it's sent to (`https://hooks.example.com`): what records, logs and spans name, never its path.
+
+**`Levee.TenantRole`**: A role a tenant defined (`ITenantRoles`), by its id: what it grants is the data's, read as each call opens, so an edit holds from the next.
+
+- `Id { get; } -> System.Guid`: Its id, as `ITenantRoles.DefineAsync` answered it.
+- `TenantRole(System.Guid id) -> void`
+
+**`Levee.TenantRoleDefinition`**: A role a tenant defined, its name and the access words it grants.
+
+- `Access { get; init; } -> System.Collections.Generic.IReadOnlySet<string!>!`
+- `Level { get; init; } -> Levee.ScopeLevel`: Where it's homed: the partition, or its parent (`ScopeLevel.Parent`), reaching every partition under it.
+- `Name { get; init; } -> string!`
+- `Role { get; init; } -> Levee.TenantRole!`
+- `TenantRoleDefinition(Levee.TenantRole! Role, string! Name, System.Collections.Generic.IReadOnlySet<string!>! Access) -> void`
 
 **`Levee.TenantSettingsAttribute`**: Settings the platform decides for each partition (its seats, how long it keeps its history), kept per partition, read in the operation's own transaction (`IPlans.SettingsAsync`) and set by a platform write (`IPlans.SetSettingsAsync`). A public sealed record in Contracts, every member defaulted: what a partition the platform set nothing for reads. Not a deployment's settings (`SettingsAttribute`), read from configuration, nor what a tenant decides for itself, which is its own aggregate.
 
@@ -3166,7 +3194,7 @@ there to write it with.
 - `PendingInvitations { get; init; } -> int?`: Its pending invitations; null where Levee.Invitations isn't composed.
 - `Projects { get; init; } -> int`: How many of the app's partitions are under it.
 
-**`Levee.Admin.OrganizationRole`**: A role a member holds, or an invitation grants, in an organization: one the app declares, by its name.
+**`Levee.Admin.OrganizationRole`**: A role a member holds, or an invitation grants, in an organization: one the app declares, by its name, or one the organization defined, by its id.
 
 - `virtual EqualityContract { get; } -> System.Type!`
 - `OrganizationRole() -> void`
@@ -3249,6 +3277,11 @@ there to write it with.
 - `Organization { get; init; } -> string!`
 - `RevokeMember(string! Organization, string! Subject) -> void`
 - `Subject { get; init; } -> string!`
+
+**`Levee.Admin.TenantOrganizationRole`**: A role the organization defined (Levee's `ITenantRoles`), by the id it was defined with.
+
+- `Id { get; init; } -> System.Guid`
+- `TenantOrganizationRole(System.Guid Id) -> void`
 
 **`Levee.Admin.WebhookReplayOutcome`**
 

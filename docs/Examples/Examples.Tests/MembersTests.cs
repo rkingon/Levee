@@ -52,6 +52,26 @@ public sealed class MembersTests(PipelineFixture pipeline)
         Assert.Equal([(acme, "owner"), (globex, "owner")], adas.Value.Select(Shown).OrderBy(t => t.Item1, StringComparer.Ordinal));
     }
 
+    [Fact]
+    public async Task A_tenant_defines_a_role_of_its_own_and_a_member_holding_it_does_what_it_grants()
+    {
+        var acme = $"acme-{Guid.NewGuid():N}";
+        var (ada, bo) = (new Person($"ada-{Guid.NewGuid():N}"), new Person($"bo-{Guid.NewGuid():N}"));
+        await FirstOwnerAsync(acme, ada.Subject);
+
+        var unassignable = await Dispatcher.SendAsync(new DefineRole(acme, "Co-owner", ["owner"]), ada, Ct);
+        var viewer = await Dispatcher.SendAsync(new DefineRole(acme, "Viewer", ["member"]), ada, Ct);
+        var granted = await Dispatcher.SendAsync(new GrantRoles(acme, bo.Subject, [], [viewer.Value]), ada, Ct);
+        var listed = await Dispatcher.SendAsync(new ListRoles(acme), bo, Ct);
+        var defines = await Dispatcher.SendAsync(new DefineRole(acme, "Mine", ["member"]), bo, Ct);
+
+        Assert.Equal(LeveeErrors.AccessUnassignable, unassignable.Error?.Code);
+        Assert.True(granted.IsSuccess, granted.Error?.Message);
+        var seen = Assert.Single(listed.Value);
+        Assert.Equal((viewer.Value, "Viewer", "member", false), (seen.Id, seen.Name, string.Join(",", seen.Access), seen.Organizations));
+        Assert.Equal(LeveeErrors.RoleRefused, defines.Error?.Code);
+    }
+
     /// <summary>A person signed in through Identity, the address they proved confirmed; none when <paramref name="confirmed"/> is false.</summary>
     private async Task<Person> SignedUpAsync(string email, bool confirmed = true)
     {

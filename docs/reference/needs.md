@@ -104,6 +104,7 @@ what's still missing as Levee's gap.
 - [Pages a browser shows (a marketing site, the app, an admin)](#pages-a-browser-shows-a-marketing-site-the-app-an-admin) → a Web project: `AddLeveeWeb()`, `MapLeveeWeb<App>()`, sending through `LeveeClient`
 - [Plans a tenant is on (free, pro) and what each allows](#plans-a-tenant-is-on-free-pro-and-what-each-allows) → a `[Plan(name)]` record, set by `IPlans.SetPlanAsync`
 - [Product analytics: what every caller did, without instrumenting each screen](#product-analytics-what-every-caller-did-without-instrumenting-each-screen) → `o.Events(e => e.Drain(name, EventsFrom.Beginning, sp => drain, d => ...))` and an `IEventDrain`
+- [Roles a tenant defines](#roles-a-tenant-defines) → `ITenantRoles` in the owning level's write
 - [Rows and credentials of one agent (a source, a connection) inside a project, kept from its siblings](#rows-and-credentials-of-one-agent-a-source-a-connection-inside-a-project-kept-from-its-siblings) → an `IHeldPrincipal`, each held table under `EnableScopeHolderIsolation`
 - [Rows belonging above the tenant (an organization's members, read by each of its projects)](#rows-belonging-above-the-tenant-an-organizations-members-read-by-each-of-its-projects) → `EnableScopeParents` and `EnableScopeParentIsolation`, in a migration
 - [Rows the platform decides for a partition (its plan, its limits), which the partition only reads](#rows-the-platform-decides-for-a-partition-its-plan-its-limits-which-the-partition-only-reads) → `EnableScopePartitionReadOnly`, in a migration
@@ -490,6 +491,10 @@ what's still missing as Levee's gap.
 
 - `IEventDrain`: Levee.Events referenced from the project declaring the app's context, then in AddLeveeOperations: o.Events(e => e.Drain("warehouse", EventsFrom.Beginning, sp => new MyDrain(...), d => { d.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain"); d.Filter.WithoutSubjects(SubjectKind.Operator); })), drained where the process adds Levee's jobs, and an IEventDrain: every operation an event. Staff out by that filter, never an app flag. A drain never retries an event itself: what it can never deliver it throws (a refusal, OperationFailedException, or ProductEventsRejectedException), rejected alone while the rest goes on; d.Attempts, only for a receiver deduping on event_id, caps a transient failure. ([Product events: Product analytics](../events.md#product-analytics))
 
+### Roles a tenant defines
+
+- `ITenantRoles`: o.Membership(m => m.Role(...).Assignable("&lt;word>", ...)) declares what a tenant may hand out; ITenantRoles in a partition's write (a partition with no parent) or a member's write at the organization's level (Level = ScopeLevel.Parent): DefineAsync(name, access) answers its TenantRole, EditAsync(role, name, access), DeleteAsync(role) (role.held while held or invited); ListAsync() in any operation there; assigned as IMemberships.GrantAsync(subject, ["&lt;YourRole>", new TenantRole(id)]). ([Security: Roles a tenant defines](../security.md#roles-a-tenant-defines))
+
 ### Rows and credentials of one agent (a source, a connection) inside a project, kept from its siblings
 
 - `IHeldPrincipal`: The holder's table under migrationBuilder.EnableScopeHolderIsolation(table, "&lt;YourHolderColumn>") after its scope's isolation (or HasScopeHolderIsolation on its mapping); its caller an IScopedPrincipal and IHeldPrincipal, Holder from authentication ("agent:&lt;id>"); what manages every holder's rows [Operation(..., Holders = Holders.Any)]; the platform's own work for one holder an Internal = true operation whose input is an IHeldOperation (HolderKey; null or empty names none, whoever sends it). Never a holder filter in a handler, nor the holder in the scope key. ([Postgres & RLS: A holder inside a scope](../postgres.md#a-holder-inside-a-scope))
@@ -554,7 +559,7 @@ what's still missing as Levee's gap.
 
 ### The platform administering an organization's people, its first owner included
 
-- `MembershipRoles`: A Platform = true write naming the organization: IInvitations.InviteAsync(organization, address, roles, expiresAt), IMemberships.GrantAsync(organization, subject, roles); o.Invitations(i => i.DeliverToParents(invite => new &lt;YourSendOrganizationInvitation>(invite.Id, invite.Address, invite.Partition, string.Join(", ", invite.Roles), invite.Expires, invite.InvitedBy))) delivers it, beside a partition's Deliver. A back-office client holds every word the top role grants (access.beyond_issuer). ([Security: The platform administers an organization](../security.md#the-platform-administers-an-organization))
+- `MembershipRoles`: A Platform = true write naming the organization: IInvitations.InviteAsync(organization, address, roles, expiresAt), IMemberships.GrantAsync(organization, subject, roles); o.Invitations(i => i.DeliverToParents(invite => new &lt;YourSendOrganizationInvitation>(invite.Id, invite.Address, invite.Partition, string.Join(", ", invite.RoleNames), invite.Expires, invite.InvitedBy))) delivers it, beside a partition's Deliver. A back-office client holds every word the top role grants (access.beyond_issuer). ([Security: The platform administers an organization](../security.md#the-platform-administers-an-organization))
 
 ### Third-party apps (an MCP connector) acting for a member, with their consent
 

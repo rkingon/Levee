@@ -12,6 +12,7 @@ jobs and `LeveeClient` try it again.
 | `access.not_granted` | Forbidden | 403 | no | The caller's credential (an API key, a registered client) lacks the operation's access word: nothing was read. Asked once the access policy grants the call, so it holds whatever the policy grants; a call the policy refuses is its refusal. A credential's call asking for what only a person's own session reaches (their consents, `IConsents`) is refused it too, its write rolled back. |
 | `access.reserved` | Forbidden | 403 | no | A key or a client would get an access word of Levee's own operations' (under `levee.`), which no credential is issued, whoever asks: nothing was issued. |
 | `access.staff_only` | Forbidden | 403 | no | A module of Levee's own declares the operation the platform's staff's alone, and the caller isn't staff, nor did the app open the operation to it (`o.BeyondStaff<TOperation>()`): nothing was read. |
+| `access.unassignable` | Validation | 400 | no | A role a tenant defines would grant an access word the app doesn't let a tenant hand out (`Assignable`), or none: nothing was written. |
 | `access.unknown` | Validation | 400 | no | A key would get an access word no operation declares, or none: nothing was issued. |
 | `approval.required` | Forbidden | 403 | no | The operation is destructive, and no person approved this very call (its operation, its whole input, its caller): nothing was done. The message carries the receipt a person approves it by, where the app composes an approval. |
 | `caller.unconfirmed` | Unavailable | 503 | yes | A stream's caller couldn't be rechecked (an identity lookup failed or timed out): open it again. |
@@ -53,6 +54,10 @@ jobs and `LeveeClient` try it again.
 | `provider.unavailable` | Unavailable | 503 | yes | A vendor unreachable, never had the request whole (408), failed (5xx) or too slow: try again, after `RetryAfter` when it said. Every vendor action is safe to send again, by nature or by its key. |
 | `provider.unexpected_response` | Conflict | 409 | no | A vendor answered outside its contract (a status its action doesn't read, a body not its record): repeating can't help. |
 | `quota.exceeded` | Unavailable | 429 | yes | The operation's `QuotaAttribute` is spent this window: try again after `RetryAfter`. 429 over HTTP: the caller's own rate, not the platform down. |
+| `role.at_parent` | Conflict | 409 | no | A role defined from a partition's write where the partition is under a parent, whose roles are defined at its level: nothing was written. |
+| `role.held` | Conflict | 409 | no | A role a tenant defined removed while a member it reaches holds it, or a pending invitation there names it: nothing was written. |
+| `role.taken` | Conflict | 409 | no | A role a tenant defines named as another role its home has already: nothing was written. |
+| `role.unknown` | Validation | 400 | no | A role a tenant defined (`TenantRole`) asked for where it isn't one: not homed at the partition or its parent, or at the parent's level not the parent's, or deleted; or an invitation accepted that names such a role, which stays pending. Nothing was written. |
 | `scope.caller` | Forbidden | 403 | no | A caller-scoped operation's caller carries no scope. |
 | `scope.guest` | Forbidden | 403 | no | An `IGuestPrincipal`'s work beyond its own partition and what's in no one's: nothing was read, whatever the access policy grants. |
 | `scope.holder` | Forbidden | 403 | no | A holder where none may be: a caller held to one (`IHeldPrincipal`) outside its own scope's key or reaching every holder (`Any`), an input naming one (`IHeldOperation`) sent by anyone but the platform, or named outside a partition; or a stream's caller now holding another. Nothing was read. |

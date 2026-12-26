@@ -22,6 +22,33 @@ internal sealed class MyTenantsHandler(IMemberships memberships) : IOperationHan
 }
 // end-snippet
 
+// begin-snippet: tenant-roles-handlers
+internal sealed class DefineRoleHandler(ITenantRoles roles) : IOperationHandler<DefineRole, Guid>
+{
+    // Refused for a word the app doesn't let a tenant hand out (access.unassignable) or the caller doesn't hold
+    // (access.beyond_issuer), and from a tenant under an organization, whose roles are defined at its level (role.at_parent).
+    public async Task<Result<Guid>> HandleAsync(DefineRole operation, OperationContext context, CancellationToken ct) =>
+        (await roles.DefineAsync(operation.Name, operation.Access, ct)).Map(r => r.Id);
+}
+
+internal sealed class ListRolesHandler(ITenantRoles roles) : IOperationHandler<ListRoles, IReadOnlyList<TenantRoleView>>
+{
+    public async Task<Result<IReadOnlyList<TenantRoleView>>> HandleAsync(ListRoles operation, OperationContext context, CancellationToken ct) =>
+        Result<IReadOnlyList<TenantRoleView>>.Success([.. (await roles.ListAsync(ct))
+            .Select(r => new TenantRoleView(r.Role.Id, r.Name, [.. r.Access.Order(StringComparer.Ordinal)], r.Level == ScopeLevel.Parent))]);
+}
+
+internal sealed class GrantRolesHandler(IMemberships memberships) : IOperationHandler<GrantRoles, Unit>
+{
+    // One set, the declared and the tenant's together; a role granting a word the caller doesn't hold is refused.
+    public async Task<Result<Unit>> HandleAsync(GrantRoles operation, OperationContext context, CancellationToken ct)
+    {
+        await memberships.GrantAsync(operation.Subject, [.. Roles.Of(operation.Declared), .. operation.Defined.Select(id => new TenantRole(id))], ct);
+        return Unit.Value;
+    }
+}
+// end-snippet
+
 // begin-snippet: organization-membership-handlers
 internal sealed class OrganizationMembersHandler(IMemberships memberships) : IOperationHandler<OrganizationMembers, IReadOnlyList<OrganizationMember>>
 {

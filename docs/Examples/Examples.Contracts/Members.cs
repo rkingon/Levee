@@ -26,6 +26,33 @@ public enum MemberRole
     Member,
 }
 
+// begin-snippet: tenant-roles-contract
+// A role the tenant defines for its own people: a name and the access words it grants, of those the app lets a tenant hand out.
+// Defined at the organization over the tenant where it has one (from its level), else at the tenant.
+[Operation("roles.define", "owner", Summary = "Defines a role of the tenant's own.", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record DefineRole(string Tenant, string Name, IReadOnlyList<string> Access) : IOperation<Guid>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+// The roles that may be granted in the tenant: its own and its organization's.
+[Operation("roles.list", "member", Summary = "The roles that may be granted in the tenant.")]
+public sealed record ListRoles(string Tenant) : IOperation<IReadOnlyList<TenantRoleView>>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+// A member's whole set of roles: the app's declared ones and the tenant's own, by id.
+[Operation("roles.grant", "owner", Summary = "Sets a member's roles, the app's and the tenant's own.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent)]
+public sealed record GrantRoles(string Tenant, string Subject, IReadOnlyList<MemberRole> Declared, IReadOnlyList<Guid> Defined) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+// end-snippet
+
+public sealed record TenantRoleView(Guid Id, string Name, IReadOnlyList<string> Access, bool Organizations);
+
 // begin-snippet: organization-membership-contract
 // An organization's own membership, at its level: its members name it, and the database pins their membership there as each
 // operation opens. A role granted here reaches every project under the organization; no project's roles reach the organization.

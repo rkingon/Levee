@@ -1223,6 +1223,12 @@ The drain … couldn't connect to the database as its role: … Fix: set the dra
 
 ## Security
 
+### Assignable undeclared
+
+```text wrap
+LeveeOptions.Membership lets a tenant's role grant '…' (Assignable), which no operation declares, so no role a tenant defines could do anything with it. Fix: name the access word of an operation the app declares, or take it off Assignable.
+```
+
 ### Cant stand in
 
 ```text wrap
@@ -1430,7 +1436,7 @@ The credential leads '…' (…) and '…' (…) are one, or one starts the othe
 ### Parent undelivered
 
 ```text wrap
-… invites to an organization, and LeveeOptions.Invitations declares Deliver (…) for a partition's invitations alone, so an organization's is made and never sent. Fix: declare its email apart, an operation of its own declared as … is, beside the partition's: o.Invitations(i => i.Deliver(invite => new <YourSendInvitation>(invite.Id, invite.Address, invite.Partition, string.Join(", ", invite.Roles), invite.Expires, invite.InvitedBy)).DeliverToParents(invite => new <YourSendOrganizationInvitation>(invite.Id, invite.Address, invite.Partition, string.Join(", ", invite.Roles), invite.Expires, invite.InvitedBy))).
+… invites to an organization, and LeveeOptions.Invitations declares Deliver (…) for a partition's invitations alone, so an organization's is made and never sent. Fix: declare its email apart, an operation of its own declared as … is, beside the partition's: o.Invitations(i => i.Deliver(invite => new <YourSendInvitation>(invite.Id, invite.Address, invite.Partition, string.Join(", ", invite.RoleNames), invite.Expires, invite.InvitedBy)).DeliverToParents(invite => new <YourSendOrganizationInvitation>(invite.Id, invite.Address, invite.Partition, string.Join(", ", invite.RoleNames), invite.Expires, invite.InvitedBy))).
 ```
 
 ### Provider unregistered
