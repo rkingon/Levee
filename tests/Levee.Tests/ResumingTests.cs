@@ -463,7 +463,7 @@ public sealed partial class ResumingTests : IAsyncDisposable
     [Fact]
     public async Task A_member_whose_role_changes_under_a_replay_ends_it_and_its_position_no_longer_holds()
     {
-        _store.Role = "editor";
+        _store.Roles = ["editor"];
         _caller = new Editor("ada", "acme");
         _log.Append("one");
         var http = await HostAsync(access: new Revocable(), recheck: TimeSpan.FromMilliseconds(50));
@@ -476,7 +476,7 @@ public sealed partial class ResumingTests : IAsyncDisposable
         {
             if (Items(said).Length == 2)
             {
-                _store.Role = "viewer";
+                _store.Roles = ["viewer"];
             }
             return false;
         }, after: LastId(opened));
@@ -486,6 +486,32 @@ public sealed partial class ResumingTests : IAsyncDisposable
         Assert.Equal("event: error", replayed[^2]);
         Assert.Equal(LeveeErrors.ViewChanged, Code(replayed[^1]));
         Assert.Equal("event: reset", again.First(l => l.StartsWith("event: ", StringComparison.Ordinal) && l != "event: keepalive"));
+    }
+
+    [Fact]
+    public async Task A_member_whose_roles_are_read_again_in_another_order_replays_on()
+    {
+        _store.Roles = ["editor", "viewer"];
+        _caller = new Editor("ada", "acme");
+        _log.Append("one");
+        var http = await HostAsync(access: new Revocable(), recheck: TimeSpan.FromMilliseconds(50));
+        var (opened, _) = await ReadAsync(http, Positions(1));
+        _log.Append([.. Enumerable.Range(0, 50).Select(i => $"n{i}")]);
+        _log.Slow = TimeSpan.FromMilliseconds(20);
+
+        // The same set, as a store may read it: what it was read as is the set, never its order.
+        var (replayed, _) = await ReadAsync(http, said =>
+        {
+            if (Items(said).Length == 2)
+            {
+                _store.Roles = ["viewer", "editor", "viewer"];
+            }
+            return Items(said).Length >= 50 || said.Contains("event: error");
+        }, after: LastId(opened));
+        _log.Slow = TimeSpan.Zero;
+
+        Assert.DoesNotContain("event: error", replayed);
+        Assert.Equal(50, Items(replayed).Length);
     }
 
     private sealed record Editor(string Subject, string ScopeKey) : Principal(Subject), IMemberPrincipal, IScopedPrincipal;

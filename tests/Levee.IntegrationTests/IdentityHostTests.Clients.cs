@@ -322,7 +322,7 @@ public sealed partial class IdentityHostTests
     private async Task OrgMemberAsync(Database db, string organization, string subject, string role) =>
         await OwnerScalarAsync(db, $"""
             select set_config('levee.platform', 'on', false);
-            insert into levee_parent_membership (parent, subject, role) values ('{organization}', '{subject}', '{role}')
+            insert into levee_parent_membership (parent, subject, declared_roles) values ('{organization}', '{subject}', array['{role}'])
             """);
 
     [Fact]
@@ -344,7 +344,7 @@ public sealed partial class IdentityHostTests
         await OrgMemberAsync(db, "suspended-org", ivy.Subject, "owner");
         await OrgMemberAsync(db, "acme-org", hal.Subject, "inviter");
 
-        // Registered at the organization's level by its member, within what their role there grants.
+        // Registered at the organization's level by its member, within what their roles there grant.
         var org = (await dispatcher.SendAsync(new IssueOrgProbeClient(Guid.CreateVersion7(), "acme-org", ["integration", "signed-in"]), ivy, Ct)).Value;
         Assert.Equal(LeveeErrors.AccessBeyondIssuer, (await dispatcher.SendAsync(new IssueOrgProbeClient(Guid.CreateVersion7(), "acme-org", ["integration"]), hal, Ct)).Error?.Code);
         Assert.Equal(LeveeErrors.NotAMember, (await dispatcher.SendAsync(new IssueOrgProbeClient(Guid.CreateVersion7(), "other-org", ["integration"]), ivy, Ct)).Error?.Code);

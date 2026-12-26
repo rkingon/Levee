@@ -539,7 +539,7 @@ internal static partial class NewApp
         /// <summary>
         /// The app's authorization: who may act, and in which scope. Refuses every access it doesn't know, so a new one is
         /// closed until it's written here. A member is granted by their kind: the database admits them only to a tenant they
-        /// belong to, by what their role there grants (scope.member, scope.role), so no tenant comparison is the policy's.
+        /// belong to, by what their roles there grant (scope.member, scope.role), so no tenant comparison is the policy's.
         /// No caller is 401, and a caller it doesn't grant 403 (access.unconfigured). Where a caller may act at all is Levee's,
         /// judged before this is asked: a member sending a platform operation (every tenant's rows) is scope.member, whatever
         /// this grants.
@@ -553,7 +553,7 @@ internal static partial class NewApp
                     // Anyone may call what's in no one's scope: it sees no tenant's rows. The platform's scope (every tenant's)
                     // is an operator's, and no operator is written here yet.
                     ("anyone", _) when request.Scope is { Unscoped: true, Key: null } => null,
-                    // In a tenant, the database holds a member to their membership and its role; in no one's scope, to nothing.
+                    // In a tenant, the database holds a member to their membership and its roles; in no one's scope, to nothing.
                     ("member", Member) => null,
                     // An owner's work is a tenant's or a parent's (an organization's, at its level), where the database checks their
                     // role there: never across every scope or in no one's, or a write that makes its caller a member, whose role is

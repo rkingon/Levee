@@ -78,7 +78,7 @@ public sealed partial class Dispatcher
 
     /// <summary>
     /// A member's job in a partition, judged as it's enqueued by the membership its own unit of work pinned: only in that
-    /// partition, and only where its role there grants the job's access. Its run is pinned again, as whoever the app restores.
+    /// partition, and only where a role it holds there grants the job's access. Its run is pinned again, as whoever the app restores.
     /// </summary>
     private Error? Enqueues(OperationDescriptor descriptor, Principal principal, WorkScope scope, OperationContext? enqueuing)
     {
@@ -92,7 +92,7 @@ public sealed partial class Dispatcher
         }
         return grants.Contains(descriptor.Access)
             ? null
-            : Error.Forbidden(LeveeErrors.RoleRefused, $"The caller's role here, {enqueuing.Role ?? enqueuing.ParentRole}, doesn't grant '{descriptor.Access}'.");
+            : RoleRefused(enqueuing.Held!.All, descriptor.Access);
     }
 
     /// <summary>As <see cref="AuthorizeAsync(IOperation, Principal, CancellationToken)"/>, by name and JSON, for a client.</summary>
@@ -132,7 +132,7 @@ public sealed partial class Dispatcher
     /// </summary>
     // view: told the caller's roles where it reads (its own, its parent's), as the unit of work found them; none where none opened.
     private async Task<Error?> AdmitAsync(OperationDescriptor descriptor, IOperation operation, Principal principal, WorkScope scope, Observation? observed,
-        CancellationToken ct, StrongBox<(string? Role, string? ParentRole)>? view = null)
+        CancellationToken ct, StrongBox<HeldRoles?>? view = null)
     {
         // A join is written by the write alone, so asking ahead is the policy's: its admissions run once it has joined.
         if (descriptor.Joins != Join.None)
@@ -151,19 +151,19 @@ public sealed partial class Dispatcher
         {
             var reading = scope with { ReadOnly = true };
             await using var unit = await factory.BeginAsync(reading, principal, (ITransactionWitness?)observed ?? Unwitnessed.Instance, ct);
+            var held = Held(unit);
             if (view is not null)
             {
-                view.Value = (unit.MemberRole, unit.MemberParentRole);
+                view.Value = held;
             }
-            if (RoleRefuses(descriptor, principal, reading, unit) is { } unentitled)
+            if (RoleRefuses(descriptor, principal, reading, held) is { } unentitled)
             {
                 return unentitled;
             }
             // What opened it depends on what its admissions read, holding no authority of it.
             var context = new OperationContext(principal, descriptor, reading, Now())
             {
-                Role = unit.MemberRole ?? unit.MemberParentRole,
-                ParentRole = unit.MemberParentRole,
+                Held = held,
                 AdmittedFor = observed?.PartOf,
                 HeldTo = observed?.PartOf?.HeldTo,
             };
@@ -209,11 +209,11 @@ public sealed partial class Dispatcher
     }
 
     /// <summary>
-    /// For a member in a partition or at a parent's level, whether the roles its unit of work pinned grant the operation's
-    /// access: in a partition its own and its parent's, either; the membership itself the unit of work held as it opened
+    /// For a member in a partition or at a parent's level, whether a role its unit of work pinned grants the operation's
+    /// access: in a partition its own and its parent's, any; the membership itself the unit of work held as it opened
     /// (<see cref="LeveeErrors.NotAMember"/>), so no admission of the app's asks.
     /// </summary>
-    private Error? RoleRefuses(OperationDescriptor descriptor, Principal principal, WorkScope scope, IUnitOfWork unit)
+    private Error? RoleRefuses(OperationDescriptor descriptor, Principal principal, WorkScope scope, HeldRoles? held)
     {
         // A joining write is the policy's to grant: the caller's role there is the one it joins as, or already holds. A caller
         // held to a parent reads at its level by that hold, not a membership.
@@ -226,16 +226,22 @@ public sealed partial class Dispatcher
         {
             throw new InvalidOperationException(MembershipChecks.Undeclared.Format(descriptor.Name, principal.GetType().Name));
         }
-        var role = unit.MemberRole ?? unit.MemberParentRole;
-        var refused = role is null ? Error.Forbidden(LeveeErrors.NotAMember, "The caller isn't a member here.")
-            : options.Roles.Grants(unit.MemberRole, unit.MemberParentRole, descriptor.Access) ? null
-            : Error.Forbidden(LeveeErrors.RoleRefused, $"The caller's role here, {role}, doesn't grant '{descriptor.Access}'.");
+        var refused = held is null ? Error.Forbidden(LeveeErrors.NotAMember, "The caller isn't a member here.")
+            : options.Roles.Grants(held.All, descriptor.Access) ? null
+            : RoleRefused(held.All, descriptor.Access);
         if (refused is not null)
         {
             LogDenied(log, descriptor.Name, refused.Code);
         }
         return refused;
     }
+
+    /// <summary>The roles a member's unit of work pinned, by name, as sets; null for a caller it pinned none for.</summary>
+    private HeldRoles? Held(IUnitOfWork unit) =>
+        unit.MemberRoles is null && unit.MemberParentRoles is null ? null : new(options.Roles.Set(unit.MemberRoles), options.Roles.Set(unit.MemberParentRoles));
+
+    private static Error RoleRefused(RoleSet held, string access) =>
+        Error.Forbidden(LeveeErrors.RoleRefused, $"None of the caller's roles here ({held}) grants '{access}'.");
 
     /// <summary>The call that code running here is part of, as a send from here would be (<see cref="OperationContext.PartOf"/>); null outside one.</summary>
     internal static OperationContext? Running =>

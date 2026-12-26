@@ -188,7 +188,7 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Forbidden)]
     public const string HolderElsewhere = "scope.holder";
 
-    /// <summary>The member's role doesn't grant the access (<c>LeveeOptions.Membership</c>): nothing was read.</summary>
+    /// <summary>None of the member's roles grants the access (<c>LeveeOptions.Membership</c>): nothing was read.</summary>
     [LeveeCode(ErrorKind.Forbidden)]
     public const string RoleRefused = "scope.role";
 
@@ -246,7 +246,7 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Forbidden)]
     public const string StaffConnectionQueued = "staff.connection_queued";
 
-    /// <summary>A key would get an access word its issuer lacks (a member's role, a key's own access): nothing was issued.</summary>
+    /// <summary>A key would get an access word its issuer lacks (what a member's roles grant, a key's own access): nothing was issued.</summary>
     [LeveeCode(ErrorKind.Forbidden)]
     public const string AccessBeyondIssuer = "access.beyond_issuer";
 

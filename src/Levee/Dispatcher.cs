@@ -913,7 +913,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         try
         {
             await using var unit = await factory.BeginAsync(scope, principal, observed, ct, await JoinOfAsync(descriptor, operation, principal, services.ServiceProvider, ct));
-            if (RoleRefuses(descriptor, principal, scope, unit) is { } unentitled)
+            var roles = Held(unit);
+            if (RoleRefuses(descriptor, principal, scope, roles) is { } unentitled)
             {
                 return unentitled;
             }
@@ -948,8 +949,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             var sender = observed.SentBy;
             var context = new OperationContext(principal, descriptor, scope, Now())
             {
-                Role = unit.MemberRole ?? unit.MemberParentRole,
-                ParentRole = unit.MemberParentRole,
+                Held = roles,
                 SentBy = sender,
                 ReadFrom = observed.ReadFrom,
                 Unit = unit,
@@ -1503,7 +1503,7 @@ internal sealed record OpenedSubscription(IAsyncEnumerable<StreamEvent> Items, O
     public string Input { get; init; } = "";
 
     /// <summary>The caller's roles where it reads as it opened, which a resumable stream's recheck holds it to.</summary>
-    public (string? Role, string? ParentRole) View { get; init; }
+    public HeldRoles? View { get; init; }
 
     /// <summary>Resumes past <paramref name="position"/>, the handler's own, its binding already checked: before it's read.</summary>
     public void ResumeAfter(string position) => Context.ResumeAfter = position;

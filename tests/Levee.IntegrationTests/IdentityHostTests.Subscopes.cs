@@ -24,7 +24,7 @@ public sealed partial class IdentityHostTests
     {
         await using var owner = new NpgsqlConnection(db.Owner);
         await owner.OpenAsync(Ct);
-        await using var update = new NpgsqlCommand("update levee_membership set role = $3 where partition = $1 and subject = $2", owner);
+        await using var update = new NpgsqlCommand("update levee_membership set declared_roles = array[$3] where partition = $1 and subject = $2", owner);
         update.Parameters.Add(new() { Value = partition });
         update.Parameters.Add(new() { Value = subject });
         update.Parameters.Add(new() { Value = role });

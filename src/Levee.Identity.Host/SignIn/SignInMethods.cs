@@ -463,7 +463,7 @@ public sealed record SignInAttempt(string Subject, string Client, string Method,
     public string? Session { get; init; }
 
     /// <summary>
-    /// The person's partitions and parents, each with their role, as <c>IMemberships.MineAsync</c> answers them; a guest's
+    /// The person's partitions and parents, each with their roles, as <c>IMemberships.MineAsync</c> answers them; a guest's
     /// are empty, held to its own partition.
     /// </summary>
     public IReadOnlyList<Membership> Memberships { get; init; } = [];

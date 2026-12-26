@@ -16,10 +16,10 @@ public sealed record FoundTenant(string Tenant, string Team) : IOperation<MyTena
 // begin-snippet: invitation-contract
 // An owner invites by address, never by an opaque subject they can't know; inviting one again refreshes it. A tenant sends
 // at most 50 a day, counted with the invitation's own write.
-[Operation("members.invite", "owner", Summary = "Invites an email address or phone number to the tenant, with a role.", Effects = Effects.Write,
+[Operation("members.invite", "owner", Summary = "Invites an email address or phone number to the tenant, with its roles.", Effects = Effects.Write,
     Idempotency = Idempotency.Idempotent)]
 [Quota("invitations", By = QuotaBy.Scope, Limit = 50, WindowSeconds = 86400)]
-public sealed record InviteMember(string Tenant, [property: Personal] string Address, MemberRole Role) : IOperation<TenantInvitation>, IScopedOperation
+public sealed record InviteMember(string Tenant, [property: Personal] string Address, IReadOnlyList<MemberRole> Roles) : IOperation<TenantInvitation>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
@@ -30,7 +30,7 @@ public sealed record InviteMember(string Tenant, [property: Personal] string Add
 [Operation("invitations.mine", "person", Summary = "The invitations pending for the caller's verified addresses.", Unscoped = true)]
 public sealed record MyInvitations : IOperation<IReadOnlyList<MyInvitation>>;
 
-[Operation("invitations.accept", "person", Summary = "Accepts the invitation to a tenant, joining it with its role.", Effects = Effects.Write,
+[Operation("invitations.accept", "person", Summary = "Accepts the invitation to a tenant, joining it with its roles.", Effects = Effects.Write,
     Idempotency = Idempotency.Idempotent, Joins = Join.Invited)]
 public sealed record AcceptInvitation(string Tenant, Guid? Invitation = null) : IOperation<MyTenant>, IScopedOperation, IAcceptsInvitation
 {
@@ -60,7 +60,7 @@ public sealed record RevokeInvitation(string Tenant, Guid Invitation) : IOperati
 // address it was sent to is what's proved.
 [Operation("invitations.send", "invitations", Summary = "Emails an invitation to a tenant.", Internal = true, Unscoped = true,
     Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
-public sealed record SendInvitationEmail(Guid Invitation, [property: Personal] string To, string Tenant, string Role, DateTimeOffset Expires, string InvitedBy,
+public sealed record SendInvitationEmail(Guid Invitation, [property: Personal] string To, string Tenant, string Roles, DateTimeOffset Expires, string InvitedBy,
     string SendId)
     : IOperation<Unit>;
 // end-snippet
@@ -68,13 +68,13 @@ public sealed record SendInvitationEmail(Guid Invitation, [property: Personal] s
 // An organization's invitation, declared apart so a tenant's email is never sent for one; the staff invite to an organization too.
 [Operation("invitations.send_to_organization", "invitations", Summary = "Emails an invitation to an organization.", Internal = true, Unscoped = true,
     Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
-public sealed record SendOrganizationInvitationEmail(Guid Invitation, [property: Personal] string To, string Organization, string Role, DateTimeOffset Expires,
+public sealed record SendOrganizationInvitationEmail(Guid Invitation, [property: Personal] string To, string Organization, string Roles, DateTimeOffset Expires,
     string InvitedBy, string SendId)
     : IOperation<Unit>;
 
-public sealed record TenantInvitation(Guid Id, [property: Personal] string Address, string Role, DateTimeOffset ExpiresAt, InvitationStatus Status);
+public sealed record TenantInvitation(Guid Id, [property: Personal] string Address, IReadOnlyList<string> Roles, DateTimeOffset ExpiresAt, InvitationStatus Status);
 
-public sealed record MyInvitation(Guid Id, string Tenant, string Role, DateTimeOffset ExpiresAt);
+public sealed record MyInvitation(Guid Id, string Tenant, IReadOnlyList<string> Roles, DateTimeOffset ExpiresAt);
 
 /// <summary>Where an invitation is.</summary>
 public enum InvitationStatus

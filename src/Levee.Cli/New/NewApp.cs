@@ -710,7 +710,7 @@ internal static partial class NewApp
                         await using var owner = new NpgsqlConnection(Owner);
                         await owner.OpenAsync(ct);
                         await using var transaction = await owner.BeginTransactionAsync(ct);
-                        await LeveeOwner.GrantMembershipAsync(transaction, tenant, subject, role, ct);
+                        await LeveeOwner.GrantMembershipAsync(transaction, tenant, subject, [role], ct);
                         await transaction.CommitAsync(ct);
                     }
 

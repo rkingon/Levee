@@ -3,20 +3,21 @@ using Levee;
 namespace Examples.Contracts;
 
 // begin-snippet: membership-contract
-// Changing a member's role: a write in the tenant, by a member whose role grants "owner". Someone new is invited by address.
-[Operation("members.grant", "owner", Summary = "Changes a member's role in the tenant.", Effects = Effects.Write,
+// Setting a member's roles, the whole set: a write in the tenant, by a member one of whose roles grants "owner". Someone new is
+// invited by address.
+[Operation("members.grant", "owner", Summary = "Sets a member's roles in the tenant.", Effects = Effects.Write,
     Idempotency = Idempotency.Idempotent)]
-public sealed record GrantMember(string Tenant, string Subject, MemberRole Role) : IOperation<Unit>, IScopedOperation
+public sealed record GrantMember(string Tenant, string Subject, IReadOnlyList<MemberRole> Roles) : IOperation<Unit>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
 
 // The tenants the caller belongs to, before it's in any (a switcher): no scope of its own.
-[Operation("members.mine", "member", Summary = "The tenants the caller belongs to, and its role in each.", Unscoped = true)]
+[Operation("members.mine", "member", Summary = "The tenants the caller belongs to, and its roles in each.", Unscoped = true)]
 public sealed record MyTenants : IOperation<IReadOnlyList<MyTenant>>;
 // end-snippet
 
-public sealed record MyTenant(string Tenant, string Role);
+public sealed record MyTenant(string Tenant, IReadOnlyList<string> Roles);
 
 /// <summary>A tenant member's role, as LeveeOptions.Membership declares each.</summary>
 public enum MemberRole
@@ -27,22 +28,22 @@ public enum MemberRole
 
 // begin-snippet: organization-membership-contract
 // An organization's own membership, at its level: its members name it, and the database pins their membership there as each
-// operation opens. A role granted here reaches every project under the organization; no project's role reaches the organization.
+// operation opens. A role granted here reaches every project under the organization; no project's roles reach the organization.
 [Operation("organizations.members", "member", Summary = "The organization's members.", Level = ScopeLevel.Parent)]
 public sealed record OrganizationMembers(string Organization) : IOperation<IReadOnlyList<OrganizationMember>>, IParentScopedOperation
 {
     string IParentScopedOperation.ParentKey => Organization;
 }
 
-[Operation("organizations.grant", "owner", Summary = "Changes a member's role in the organization, and so in every project under it.",
+[Operation("organizations.grant", "owner", Summary = "Sets a member's roles in the organization, and so in every project under it.",
     Level = ScopeLevel.Parent, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
-public sealed record GrantOrganizationMember(string Organization, string Subject, MemberRole Role) : IOperation<Unit>, IParentScopedOperation
+public sealed record GrantOrganizationMember(string Organization, string Subject, IReadOnlyList<MemberRole> Roles) : IOperation<Unit>, IParentScopedOperation
 {
     string IParentScopedOperation.ParentKey => Organization;
 }
 
 // The invitee's write at the organization's level, which makes them its member.
-[Operation("organizations.accept", "person", Summary = "Accepts the invitation to an organization, joining it with its role.", Level = ScopeLevel.Parent,
+[Operation("organizations.accept", "person", Summary = "Accepts the invitation to an organization, joining it with its roles.", Level = ScopeLevel.Parent,
     Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Joins = Join.Invited)]
 public sealed record AcceptOrganizationInvitation(string Organization) : IOperation<MyTenant>, IParentScopedOperation
 {
@@ -56,7 +57,7 @@ public sealed record CreateOrganization(string Organization, string Owner) : IOp
 // end-snippet
 
 // begin-snippet: organization-rename-contract
-// The organization's own row, written by its member at its level: their role there grants the access, and the database writes
+// The organization's own row, written by its member at its level: a role of theirs there grants the access, and the database writes
 // only the rows of the organization their membership pins.
 [Operation("organizations.rename", "owner", Summary = "Renames the organization.", Level = ScopeLevel.Parent, Effects = Effects.Write,
     Idempotency = Idempotency.Idempotent)]
@@ -74,7 +75,7 @@ public sealed record AdminOrganizationMembers(string Organization) : IOperation<
 
 [Operation("organizations.admin_invite", "platform-admin", Summary = "Invites someone to an organization by address, its first owner included.",
     Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
-public sealed record AdminInviteToOrganization(string Organization, [property: Personal] string Address, MemberRole Role) : IOperation<Guid>;
+public sealed record AdminInviteToOrganization(string Organization, [property: Personal] string Address, IReadOnlyList<MemberRole> Roles) : IOperation<Guid>;
 // end-snippet
 
 // begin-snippet: organization-close-contract
@@ -84,4 +85,4 @@ public sealed record AdminInviteToOrganization(string Organization, [property: P
 public sealed record CloseOrganization(string Organization) : IOperation<Unit>;
 // end-snippet
 
-public sealed record OrganizationMember(string Subject, string Role);
+public sealed record OrganizationMember(string Subject, IReadOnlyList<string> Roles);

@@ -579,7 +579,7 @@ public static class ProvisionedSchemes
         {
             throw new InvalidOperationException("The tenant's membership couldn't be granted this once.");
         }
-        await memberships.GrantAsync(subject, "inviter", ct);
+        await memberships.GrantAsync(subject, ["inviter"], ct);
         Effects.AddOrUpdate($"{partition}->{subject}", 1, (_, n) => n + 1);
     }
 }
@@ -693,7 +693,7 @@ internal sealed class FoundTenantHandler(IMemberships memberships) : IOperationH
 {
     public async Task<Result<Unit>> HandleAsync(FoundTenant operation, OperationContext context, CancellationToken ct)
     {
-        await memberships.GrantAsync(operation.Owner, "owner", ct);
+        await memberships.GrantAsync(operation.Owner, ["owner"], ct);
         return Unit.Value;
     }
 }
@@ -725,5 +725,5 @@ public sealed record ListTenantMembers(string Partition) : IOperation<IReadOnlyL
 internal sealed class ListTenantMembersHandler(IMemberships memberships) : IOperationHandler<ListTenantMembers, IReadOnlyList<TenantMember>>
 {
     public async Task<Result<IReadOnlyList<TenantMember>>> HandleAsync(ListTenantMembers operation, OperationContext context, CancellationToken ct) =>
-        Result<IReadOnlyList<TenantMember>>.Success([.. (await memberships.ListAsync(ct)).Select(m => new TenantMember(m.Subject, m.Role))]);
+        Result<IReadOnlyList<TenantMember>>.Success([.. (await memberships.ListAsync(ct)).Select(m => new TenantMember(m.Subject, RoleText.Of(m.Roles)!))]);
 }

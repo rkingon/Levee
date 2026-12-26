@@ -85,15 +85,16 @@ public static partial class LeveeSchema
                 return v_written;
               end $$;
             revoke all on function {{schema}}.levee_partition_written(text) from public;
-            -- The caller the transaction's partition's first member, as p_top: after the partition's turn, refused where it has a
-            -- member or anything was ever written in it. Answers the caller's own role when they became a member while it waited.
-            create or replace function {{schema}}.levee_membership_found(p_top text) returns table (o_role text, o_joined boolean)
+            {{DroppedWhile($"{schema}.levee_membership_found(text)", "TABLE(o_role text, o_joined boolean)")}}
+            -- The caller the transaction's partition's first member, holding p_top: after the partition's turn, refused where it
+            -- has a member or anything was ever written in it. Answers the caller's own roles when they became a member while it waited.
+            create or replace function {{schema}}.levee_membership_found(p_top text) returns table (o_roles text[], o_joined boolean)
               language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
               as $$
               declare v_partition text := {{schema}}.levee_membership_joining('found');
               declare v_subject text := current_setting('levee.subject', true);
-              declare v_role text;
+              declare v_roles text[];
               begin
                 if coalesce(p_top, '') = '' then
                   raise exception 'A partition is founded as its top role' using errcode = '22023';
@@ -102,18 +103,18 @@ public static partial class LeveeSchema
                 -- is that parent's, so it's taken.
                 perform pg_advisory_xact_lock_shared(hashtextextended('{{ScopeParentTable}}:' || v_partition, 0));
                 perform {{schema}}.levee_membership_turn(v_partition);
-                select m.role into v_role from {{schema}}.{{MembershipTable}} m where m.partition = v_partition and m.subject = v_subject for share;
-                if v_role is null then
+                select m.declared_roles into v_roles from {{schema}}.{{MembershipTable}} m where m.partition = v_partition and m.subject = v_subject for share;
+                if v_roles is null then
                   if exists (select 1 from {{schema}}.{{MembershipTable}} m where m.partition = v_partition)
                     or exists (select 1 from {{schema}}.{{ReadGenerationTable}} g where g.partition = v_partition)
                     or exists (select 1 from {{schema}}.{{ScopeParentTable}} p where p.partition = v_partition)
                     or {{schema}}.levee_partition_written(v_partition) then
                     raise exception 'The partition % is taken', v_partition using errcode = '{{TakenState}}';
                   end if;
-                  insert into {{schema}}.{{MembershipTable}} (partition, subject, role) values (v_partition, v_subject, p_top);
+                  insert into {{schema}}.{{MembershipTable}} (partition, subject, declared_roles) values (v_partition, v_subject, array[p_top]);
                 end if;
                 perform set_config('levee.member', '{{PinnedMember}}' || v_partition, true);
-                return query select coalesce(v_role, p_top), v_role is null;
+                return query select coalesce(v_roles, array[p_top]), v_roles is null;
               end $$;
             revoke all on function {{schema}}.levee_membership_joining(text) from public;
             revoke all on function {{schema}}.levee_membership_found(text) from public;

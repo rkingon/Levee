@@ -416,43 +416,32 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     }
 
     /// <summary>
-    /// Pins a member's transaction to their membership of its partition before anything reads, answering their role there and
-    /// the one their parent's membership gives, or refuses it: a write holds the membership's rows, and the partition's mapping
-    /// row, for share, so a revoke or a move waits for its commit. Where the installation inherits, the pin pins the parent too
-    /// (<c>ParentPinned</c>). An installation that can't pin one fails the operation, never runs it unheld.
+    /// Pins a member's transaction to their membership of its partition before anything reads, answering their roles there and
+    /// those their parent's membership gives, or refuses it: a write holds the membership's rows, and the partition's mapping
+    /// row, for share, so a revoke, a change of roles or a move waits for its commit, and pins the parent too. An installation
+    /// that can't pin one fails the operation, never runs it unheld.
     /// </summary>
-    private async Task<(string? Role, string? ParentRole, bool ParentPinned)> PinMemberAsync(IsolationTarget target, WorkScope scope, Principal principal,
+    private async Task<(string[]? Roles, string[]? ParentRoles)> PinMemberAsync(IsolationTarget target, WorkScope scope, Principal principal,
         bool joining, CancellationToken ct)
     {
         var installation = (target, Schema);
         if (!isolated.Members.TryGetValue(installation, out var pins))
         {
             pins = await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
-                $"select coalesce(has_function_privilege(to_regprocedure('{Schema}.levee_membership_pin()'), 'execute'), false) as \"Value\"")).SingleAsync(ct);
+                $"select coalesce(has_function_privilege(to_regprocedure('{Schema}.levee_membership_pin_inherited()'), 'execute'), false) as \"Value\"")).SingleAsync(ct);
             isolated.Members.TryAdd(installation, pins);
         }
         if (!pins)
         {
             throw new InvalidOperationException(PostgresChecks.MembershipNotInstalled.Format(scope.Key, principal.GetType().Name, Schema));
         }
-        (string? Role, string? ParentRole, bool ParentPinned) pinned;
-        if (await InheritsAsync(installation, ct))
-        {
-            var row = await db.Database.SqlQuery<PinRow>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
-                $"select o_role as \"Role\", o_parent_role as \"ParentRole\" from {Schema}.levee_membership_pin_inherited()")).SingleAsync(ct);
-            pinned = (row.Role, row.ParentRole, true);
-        }
-        else
-        {
-            pinned = (await db.Database.SqlQuery<string?>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
-                $"select {Schema}.levee_membership_pin() as \"Value\"")).SingleAsync(ct), null, false);
-        }
+        var row = await db.Database.SqlQuery<PinRow>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+            $"select o_roles as \"Roles\", o_parent_roles as \"ParentRoles\" from {Schema}.levee_membership_pin_inherited()")).SingleAsync(ct);
         // A person's joining write that finds no membership joins next, before anything reads.
-        return pinned.Role is not null || pinned.ParentRole is not null || joining ? pinned : throw new NotAMemberException();
+        return row.Roles is not null || row.ParentRoles is not null || joining ? (row.Roles, row.ParentRoles) : throw new NotAMemberException();
     }
 
-    // An installation from before 0.10.0 pins a partition's own members alone. Only a yes is kept: one upgraded while the
-    // Host runs inherits from its next transaction.
+    // Only a yes is kept: one upgraded while the Host runs holds a parent's members from its next transaction.
     private async Task<bool> InheritsAsync((IsolationTarget, string) installation, CancellationToken ct)
     {
         if (isolated.ParentMembers.ContainsKey(installation))
@@ -470,30 +459,30 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
 
     /// <summary>
     /// Pins a member's transaction at a parent's level to their membership of that parent before anything reads, answering
-    /// their role there, or refuses it: a write takes the parent's turn first, then holds the membership's row for share.
+    /// their roles there, or refuses it: a write takes the parent's turn first, then holds the membership's row for share.
     /// </summary>
-    private async Task<string?> PinParentMemberAsync(IsolationTarget target, string parent, Principal principal, bool joining, CancellationToken ct)
+    private async Task<string[]?> PinParentMemberAsync(IsolationTarget target, string parent, Principal principal, bool joining, CancellationToken ct)
     {
         if (!await InheritsAsync((target, Schema), ct))
         {
             throw new InvalidOperationException(PostgresChecks.ParentMembershipNotInstalled.Format(parent, principal.GetType().Name, Schema));
         }
-        var role = await db.Database.SqlQuery<string?>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+        var roles = await db.Database.SqlQuery<string[]?>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
             $"select {Schema}.levee_parent_membership_pin({{0}}) as \"Value\"", parent)).SingleAsync(ct);
-        return role is not null || joining ? role : throw new NotAMemberException();
+        return roles is not null || joining ? roles : throw new NotAMemberException();
     }
 
     private sealed class PinRow
     {
-        public string? Role { get; init; }
-        public string? ParentRole { get; init; }
+        public string[]? Roles { get; init; }
+        public string[]? ParentRoles { get; init; }
     }
 
     /// <summary>
     /// Joins a person to the transaction's partition before anything reads, after its turn, pinning the transaction to the
-    /// membership it makes; or, a member already, keeps their role (and an invitation to them is accepted).
+    /// membership it makes; or, a member already, keeps their roles (and the invitations to them are accepted).
     /// </summary>
-    private async Task<(string Role, Joined Joined)> JoinAsync(JoinRequest join, string? pinned, CancellationToken ct, string? parent = null)
+    private async Task<(string[] Roles, Joined Joined)> JoinAsync(JoinRequest join, string[]? pinned, CancellationToken ct, string? parent = null)
     {
         if (join.Kind == Join.Found && pinned is not null)
         {
@@ -502,18 +491,18 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         if (join.Kind == Join.Found && parent is null)
         {
             var founded = await db.Database.SqlQuery<JoinRow>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
-                $"select o_role as \"Role\", o_joined as \"Joined\" from {Schema}.levee_membership_found({{0}})", join.Top)).SingleAsync(ct);
-            return (founded.Role, founded.Joined ? Joined.Joined : Joined.AlreadyMember);
+                $"select o_roles as \"Roles\", o_joined as \"Joined\" from {Schema}.levee_membership_found({{0}})", join.Top)).SingleAsync(ct);
+            return (founded.Roles, founded.Joined ? Joined.Joined : Joined.AlreadyMember);
         }
-        var (role, joined) = invited is not null ? await invited.AcceptAsync(db, join, parent, ct)
+        var (roles, joined) = invited is not null ? await invited.AcceptAsync(db, join, parent, ct)
             : throw new InvalidOperationException(UncomposedInvitations.Uncomposed.Format(AmbientOperation.Current?.Descriptor.Name ?? "An operation",
                 "joins its caller by an invitation (Joins = Join.Invited)"));
-        return (role, joined ? Joined.Joined : Joined.AlreadyMember);
+        return (roles, joined ? Joined.Joined : Joined.AlreadyMember);
     }
 
     private sealed class JoinRow
     {
-        public string Role { get; init; } = "";
+        public string[] Roles { get; init; } = [];
         public bool Joined { get; init; }
     }
 
@@ -1005,6 +994,12 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 {
                     problems.Add(PostgresChecks.ReadOnceNotInstalled.Format(Schema, Schema == "public" ? "" : $"\"{Schema}\""));
                 }
+                // Every member's call reads a set of roles from 0.25.0: one role a member is a schema its upgrade didn't reach.
+                else if (await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                        $"select {LeveeSchema.SingleRoled(Schema)} as \"Value\"")).SingleAsync(ct))
+                {
+                    problems.Add(PostgresChecks.RoleSetsNotInstalled.Format(Schema, Schema == "public" ? "" : $"\"{Schema}\""));
+                }
                 foreach (var module in modules ?? [])
                 {
                     problems.AddRange(await module.AtStartAsync(db, ct));
@@ -1227,23 +1222,24 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             await IsolatedAsync(target, ct);
             // Before the parent's pin, which reads levee_scope(): a member's transaction has none until its membership pins it, or
             // a person's joining write joins them.
-            string? role = null, parentRole = null;
+            string[]? roles = null, parentRoles = null;
             var parentPinned = false;
             var joined = Joined.None;
             if (principal is IMemberPrincipal && scope.Key is not null)
             {
-                (role, parentRole, parentPinned) = await PinMemberAsync(target, scope, principal, joining: join is not null, ct);
+                (roles, parentRoles) = await PinMemberAsync(target, scope, principal, joining: join is not null, ct);
+                parentPinned = true;
                 if (join is not null && !scope.ReadOnly)
                 {
-                    (role, joined) = await JoinAsync(join, role, ct);
+                    (roles, joined) = await JoinAsync(join, roles, ct);
                 }
             }
             else if (memberAtParent)
             {
-                role = await PinParentMemberAsync(target, scope.Parent!, principal, joining: join is not null, ct);
+                roles = await PinParentMemberAsync(target, scope.Parent!, principal, joining: join is not null, ct);
                 if (join is not null && !scope.ReadOnly)
                 {
-                    (role, joined) = await JoinAsync(join, role, ct, scope.Parent);
+                    (roles, joined) = await JoinAsync(join, roles, ct, scope.Parent);
                 }
             }
             // Platform and unscoped work reads no parent's rows as its own: nothing to pin.
@@ -1260,7 +1256,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 await PinParentAsync(target, ct);
             }
             ambient.Current = (db.Database.GetDbConnection(), tx.GetDbTransaction());
-            var work = new PostgresUnitOfWork(db, tx, scope, ambient, witness, target, logs) { MemberRole = role, MemberParentRole = parentRole, Joined = joined,
+            var work = new PostgresUnitOfWork(db, tx, scope, ambient, witness, target, logs) { MemberRoles = roles, MemberParentRoles = parentRoles, Joined = joined,
                 JoinsAtParent = memberAtParent && join is not null };
             var tables = await SealedTablesAsync(target, ct);
             var (platform, withheld) = await PlatformAsync(work, tables, witness, target, snapshot && pinned, ct);

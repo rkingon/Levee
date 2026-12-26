@@ -9,7 +9,7 @@ internal sealed class GrantMemberHandler(IMemberships memberships) : IOperationH
     // In the grant's own transaction: the membership commits with it, or not at all.
     public async Task<Result<Unit>> HandleAsync(GrantMember operation, OperationContext context, CancellationToken ct)
     {
-        await memberships.GrantAsync(operation.Subject, operation.Role == MemberRole.Owner ? "owner" : "member", ct);
+        await memberships.GrantAsync(operation.Subject, Roles.Of(operation.Roles), ct);
         return Unit.Value;
     }
 }
@@ -18,7 +18,7 @@ internal sealed class MyTenantsHandler(IMemberships memberships) : IOperationHan
 {
     // Only the caller's own: Levee reads their subject's memberships, never another's.
     public async Task<Result<IReadOnlyList<MyTenant>>> HandleAsync(MyTenants operation, OperationContext context, CancellationToken ct) =>
-        Result<IReadOnlyList<MyTenant>>.Success([.. (await memberships.MineAsync(ct)).Select(m => new MyTenant(m.Partition, m.Role))]);
+        Result<IReadOnlyList<MyTenant>>.Success([.. (await memberships.MineAsync(ct)).Select(m => new MyTenant(m.Partition, Roles.Named(m.Roles)))]);
 }
 // end-snippet
 
@@ -27,7 +27,7 @@ internal sealed class OrganizationMembersHandler(IMemberships memberships) : IOp
 {
     // At the organization's level, its members: a project's are listed from the project.
     public async Task<Result<IReadOnlyList<OrganizationMember>>> HandleAsync(OrganizationMembers operation, OperationContext context, CancellationToken ct) =>
-        Result<IReadOnlyList<OrganizationMember>>.Success([.. (await memberships.ListAsync(ct)).Select(m => new OrganizationMember(m.Subject, m.Role))]);
+        Result<IReadOnlyList<OrganizationMember>>.Success([.. (await memberships.ListAsync(ct)).Select(m => new OrganizationMember(m.Subject, Roles.Named(m.Roles)))]);
 }
 
 internal sealed class GrantOrganizationMemberHandler(IMemberships memberships) : IOperationHandler<GrantOrganizationMember, Unit>
@@ -35,7 +35,7 @@ internal sealed class GrantOrganizationMemberHandler(IMemberships memberships) :
     // The same call as a tenant's: at the organization's level, it's the organization's membership.
     public async Task<Result<Unit>> HandleAsync(GrantOrganizationMember operation, OperationContext context, CancellationToken ct)
     {
-        await memberships.GrantAsync(operation.Subject, operation.Role == MemberRole.Owner ? "owner" : "member", ct);
+        await memberships.GrantAsync(operation.Subject, Roles.Of(operation.Roles), ct);
         return Unit.Value;
     }
 }
@@ -43,7 +43,7 @@ internal sealed class GrantOrganizationMemberHandler(IMemberships memberships) :
 internal sealed class AcceptOrganizationInvitationHandler : IOperationHandler<AcceptOrganizationInvitation, MyTenant>
 {
     public Task<Result<MyTenant>> HandleAsync(AcceptOrganizationInvitation operation, OperationContext context, CancellationToken ct) =>
-        Task.FromResult<Result<MyTenant>>(new MyTenant(operation.Organization, context.Role!));
+        Task.FromResult<Result<MyTenant>>(new MyTenant(operation.Organization, Roles.Named(context.Roles)));
 }
 
 internal sealed class CreateOrganizationHandler(IMemberships memberships) : IOperationHandler<CreateOrganization, Unit>
@@ -62,15 +62,25 @@ internal sealed class AdminOrganizationMembersHandler(IMemberships memberships) 
 {
     // The same call a member makes at the organization's level, naming it.
     public async Task<Result<IReadOnlyList<OrganizationMember>>> HandleAsync(AdminOrganizationMembers operation, OperationContext context, CancellationToken ct) =>
-        Result<IReadOnlyList<OrganizationMember>>.Success([.. (await memberships.ListAsync(operation.Organization, ct)).Select(m => new OrganizationMember(m.Subject, m.Role))]);
+        Result<IReadOnlyList<OrganizationMember>>.Success([.. (await memberships.ListAsync(operation.Organization, ct)).Select(m => new OrganizationMember(m.Subject, Roles.Named(m.Roles)))]);
 }
 
 internal sealed class AdminInviteToOrganizationHandler(IInvitations invitations) : IOperationHandler<AdminInviteToOrganization, Guid>
 {
     // An organization with no member yet is invited its owner by address: accepting it at the organization's level makes them one.
     public async Task<Result<Guid>> HandleAsync(AdminInviteToOrganization operation, OperationContext context, CancellationToken ct) =>
-        (await invitations.InviteAsync(operation.Organization, operation.Address, operation.Role == MemberRole.Owner ? "owner" : "member",
-            context.Now.AddDays(14), ct)).Map(i => i.Id);
+        (await invitations.InviteAsync(operation.Organization, operation.Address, Roles.Of(operation.Roles), context.Now.AddDays(14), ct)).Map(i => i.Id);
+}
+// end-snippet
+
+// begin-snippet: membership-roles
+/// <summary>The app's roles as its contracts name them, and as LeveeOptions.Membership declares them.</summary>
+internal static class Roles
+{
+    public static IReadOnlyCollection<MembershipRole> Of(IEnumerable<MemberRole> roles) =>
+        [.. roles.Select(r => r == MemberRole.Owner ? "owner" : "member")];
+
+    public static IReadOnlyList<string> Named(IEnumerable<MembershipRole> roles) => [.. roles.Select(r => r.ToString())];
 }
 // end-snippet
 

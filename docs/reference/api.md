@@ -240,6 +240,11 @@ there to write it with.
 - `static Scope(string! scopeKey) -> Levee.CredentialTarget!`: The scope key `scopeKey`, whole: a key there for no holder, or a client there.
 - `ScopeKey { get; } -> string?`: The scope key, whole, the credential is bound to; null for a parent's.
 
+**`Levee.DeclaredRole`**: A role `LeveeOptions.Membership` declares, by the name it's declared with.
+
+- `DeclaredRole(string! name) -> void`
+- `Name { get; } -> string!`: Its name, as declared.
+
 **`Levee.Dispatcher`**: Every operation, from every client and job, goes through here: find its contract, authorize the principal, open a unit of work scoped and read-only as the contract says, admit, run its one handler, audit, commit. Each call gets its own DI scope, shared by the unit of work and the handler. A subscription is authorized and scoped the same way as it opens. In-process callers (the host, jobs) reach internal operations; clients reach them only through the `FromClient` methods, which refuse them.
 
 - `Catalog { get; } -> Levee.OperationCatalog!`
@@ -392,7 +397,7 @@ there to write it with.
 **`Levee.IApiKeys`**: The API keys issued in the operation's scope: Levee's one table, each key bound to the full scope key it was issued in (mode and all), limited to the access words it was issued, its secret kept as a SHA-256 hash and answered once. Issued and revoked in the scope's own write, so they're held to the access policy like any write; resolved by the scheme the Host reads them with (`o.ApiKeys()` in `AddLeveeHost`) into the app's `[SignedIn(Caller.Client)]` principal.
 
 - `IssueAsync(Levee.CredentialTarget! target, System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.DateTimeOffset? expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.IssuedApiKey!>>!`: Issues a key at `target`, a scope key whole or a holder in one, as `IApiKeys.IssueAsync` limits one: from a platform write (`Platform = true`), the platform's own back office answered the key. A parent is no key's target (`LeveeErrors.InvalidInput`); a caller bound to a scope key is refused `LeveeErrors.AccessBeyondIssuer`.
-- `IssueAsync(System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.DateTimeOffset? expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.IssuedApiKey!>>!`: Issues a key in the operation's scope, limited to `access` (operations' access words), its id `id`, so a repeat of the write conflicts rather than issuing a second key. From a scope's write. Refused with `LeveeErrors.AccessUnknown` for a word no operation declares and `LeveeErrors.AccessBeyondIssuer` for one its caller doesn't hold (a member, by its role here; a key or a client, by its own access). A caller Levee knows no limit of (the platform's own, an operator) issues what the policy let it issue.
+- `IssueAsync(System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.DateTimeOffset? expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.IssuedApiKey!>>!`: Issues a key in the operation's scope, limited to `access` (operations' access words), its id `id`, so a repeat of the write conflicts rather than issuing a second key. From a scope's write. Refused with `LeveeErrors.AccessUnknown` for a word no operation declares and `LeveeErrors.AccessBeyondIssuer` for one its caller doesn't hold (a member, by what its roles here grant; a key or a client, by its own access). A caller Levee knows no limit of (the platform's own, an operator) issues what the policy let it issue.
 - `IssueForAsync(System.Guid id, string! holder, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.DateTimeOffset? expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.IssuedApiKey!>>!`: Issues a key for `holder` (a source, an agent: `agent:42`, opaque to Levee), whose caller is then that holder in the operation's scope (`IHeldPrincipal`), as `IApiKeys.IssueAsync` issues and limits one otherwise. Only an operation reaching every holder (`Holders.Any`) or a call holding `holder` itself issues one, any other refused with `LeveeErrors.HolderElsewhere`.
 - `ListAsync(Levee.CredentialTarget! target, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.ApiKey!>!>!`: The keys at `target`, exactly (a scope key's own, or one holder's there), never their secret: from a platform operation, never a [Cached] one.
 - `ListAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.ApiKey!>!>!`: The scope's keys within the call's reach, as revoking holds it, never their secret or its hash. From an operation in the scope, never a [Cached] one.
@@ -489,11 +494,11 @@ there to write it with.
 - `EventId(Levee.InboundEnvelope! envelope) -> string?`: The vendor's id for the event, read from what its signature covers (a signed header, a member of the raw body), never the bound record: a delivery whose payload doesn't bind still has one. Null when there's none, which keeps the delivery unprocessed, unless the source identifies deliveries by their body (`InboundOptions.IdentifyByBody`).
 - `Verify(Levee.InboundEnvelope! envelope, Levee.InboundMaterial! material, System.DateTimeOffset now) -> bool`: Whether the vendor signed `envelope` with the connection's `material`: a secret's signature compared in constant time, every key tried, its timestamp's skew bounded where the vendor signs one (`InboundSignatures`). Where accounts share material, also whether the account the envelope names is the connection's.
 
-**`Levee.IInvitations`**: Invitations to the operation's partition, by address: Levee's one table, each naming an address (an email, a phone number) and the role it grants, until it's accepted, declined, revoked or expires. Accepting is the invitee's own write, declared `Joins = Join.Invited`, by a person one of whose verified addresses it names (`IVerifiedAddresses`); who holds an address is never looked up as it's invited, so inviting one no one holds reads the same.
+**`Levee.IInvitations`**: Invitations to the operation's partition, by address: Levee's one table, each naming an address (an email, a phone number) and the roles it grants, until it's accepted, declined, revoked or expires. Accepting is the invitee's own write, declared `Joins = Join.Invited`, by a person one of whose verified addresses it names (`IVerifiedAddresses`); who holds an address is never looked up as it's invited, so inviting one no one holds reads the same.
 
 - `DeclineAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Declines the invitation `id` to one of the calling person's verified addresses: from an unscoped write a member sends. False when none of theirs is pending by that id.
-- `InviteAsync(string! address, string! role, System.DateTimeOffset expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Invitation!>>!`: Invites `address` to the operation's partition as `role` until `expiresAt`: from a partition's write, or to the parent from a member's write at its level. An address already invited and not yet answered is invited again, the same invitation refreshed. Refused with `LeveeErrors.InvalidInput` for an address that's no email or phone number, and `LeveeErrors.AccessBeyondIssuer` for a role granting what its caller doesn't hold (a member, by its role here; a credential, by its access; one bound to a scope key, at all). With a delivery declared, its operation is enqueued with it, as the platform (`InvitationSender.Subject`), its inviter named in its input.
-- `InviteAsync(string! parent, string! address, string! role, System.DateTimeOffset expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Invitation!>>!`: Invites `address` to `parent` as `role` until `expiresAt`: from a platform write, never one sent from inside another operation, refused as `IInvitations.InviteAsync` refuses. A parent with no member yet is invited its first owner this way, by address, as the top role: accepting it (`Joins = Join.Invited` at the parent's level) makes them its owner. Delivered through `DeliverToParents`, its inviter the platform's caller.
+- `InviteAsync(string! address, System.Collections.Generic.IReadOnlyCollection<Levee.MembershipRole!>! roles, System.DateTimeOffset expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Invitation!>>!`: Invites `address` to the operation's partition holding `roles` (duplicates collapsed, at least one) until `expiresAt`: from a partition's write, or to the parent from a member's write at its level. An address already invited and not yet answered is invited again, the same invitation refreshed with these roles. Refused with `LeveeErrors.InvalidInput` for an address that's no email or phone number, and `LeveeErrors.AccessBeyondIssuer` for a role granting what its caller doesn't hold (a member, by what its roles here grant together; a credential, by its access; one bound to a scope key, at all). With a delivery declared, its operation is enqueued with it, as the platform (`InvitationSender.Subject`), its inviter named in its input.
+- `InviteAsync(string! parent, string! address, System.Collections.Generic.IReadOnlyCollection<Levee.MembershipRole!>! roles, System.DateTimeOffset expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Invitation!>>!`: Invites `address` to `parent` holding `roles` until `expiresAt`: from a platform write, never one sent from inside another operation, refused as `IInvitations.InviteAsync` refuses. A parent with no member yet is invited its first owner this way, by address, holding the top role: accepting it (`Joins = Join.Invited` at the parent's level) makes them its owner. Delivered through `DeliverToParents`, its inviter the platform's caller.
 - `ListAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.Invitation!>!>!`: The partition's invitations, each with its state, from an operation in the partition, never a [Cached] one; at a parent's level the parent's, from a member's operation there.
 - `ListAsync(string! parent, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.Invitation!>!>!`: `parent`'s invitations, each with its state: from a platform operation (`Platform = true`), read or write, whoever the access policy lets send it (staff, the platform's client, the system).
 - `MineAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.PendingInvitation!>!>!`: The invitations pending for the calling person's verified addresses, across every partition and parent, each with its `PendingInvitation.Level`: from an unscoped read a member (`IMemberPrincipal`) sends, never a [Cached] one.
@@ -510,17 +515,17 @@ there to write it with.
 - `EnqueueAsync(Levee.IOperation! operation, Levee.JobOptions? options, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Enqueued>>!`
 - `StartAsync<TInput>(TInput input, Levee.JobOptions? options, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Enqueued>!`
 
-**`Levee.IMemberPrincipal`**: A person signed in through the identity provider, whose scopes are their memberships: who belongs where is the scope's (`IMemberships`), never a claim the token carries. A partition's operation runs only for a member of that partition whose role grants its access (`LeveeOptions.Membership`), which the database holds as the unit of work opens; the scope is the input's (`IScopedOperation`), as for any caller.
+**`Levee.IMemberPrincipal`**: A person signed in through the identity provider, whose scopes are their memberships: who belongs where is the scope's (`IMemberships`), never a claim the token carries. A partition's operation runs only for a member of that partition one of whose roles grants its access (`LeveeOptions.Membership`), which the database holds as the unit of work opens; the scope is the input's (`IScopedOperation`), as for any caller.
 
-**`Levee.IMemberships`**: Who belongs to the operation's partition, or at a parent's level to its parent, with which role: Levee's tables, read by the dispatcher and by row-level security, so a partition's operation admits only its members, its parent's included, with no admission of the app's. Changed in the operation's own transaction, so a membership commits or rolls back with the write that grants it.
+**`Levee.IMemberships`**: Who belongs to the operation's partition, or at a parent's level to its parent, with which roles: Levee's tables, read by the dispatcher and by row-level security, so a partition's operation admits only its members, its parent's included, with no admission of the app's. Changed in the operation's own transaction, so a membership commits or rolls back with the write that grants it.
 
 - `EndParentAsync(string! parent, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Ends `parent`, an organization wound down: every member removed, the top role's last holder included, every client registered at it revoked and (Levee.Invitations installed) every pending invitation to it revoked, at once, from a platform write (`Platform = true`), never one sent from inside another operation. The app retires its own rows of it in the same write, so both commit or neither does. Refused with `LeveeErrors.ParentHeld`, changing nothing, while a partition under it would be left with no holder of the top role (its only ones the parent's), or a credential receipt for a client at it is still open. It ends what's there once: a later founding, owner's grant, invitation or client makes the parent again.
 - `FoundParentAsync(string! parent, string! subject, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: Makes `subject` the first member of `parent` (an organization), as the top role: from the platform's write that makes the parent's row (`Platform = true`), so its first owner commits with it. A parent with a member already fails the operation with `LeveeErrors.Taken`; a caller whose credential doesn't hold every word the top role grants, or is bound to a scope key, fails it with `LeveeErrors.AccessBeyondIssuer`, as a grant of that role does.
-- `GrantAsync(string! parent, string! subject, string! role, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Makes `subject` a member of `parent` with `role`, or changes their role: from a platform write, never one sent from inside another operation. Leaving the parent with no holder of the top role, its last one revoked included, fails the operation with `LeveeErrors.LastOwner`; a parent with none may be granted its top role. Refused with `LeveeErrors.AccessBeyondIssuer` for a role granting what the caller's credential doesn't hold.
-- `GrantAsync(string! subject, string! role, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: Makes `subject` a member of the operation's partition with `role`, or changes their role: from a partition's write, or at a parent's level from a member's write there, of the parent. Leaving no holder of the top role fails the operation with `LeveeErrors.LastOwner`: in a partition, none of its own and none through its parent.
-- `ListAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.PartitionMember!>!>!`: The partition's own members, each with their role, from any operation in a partition (its parent's members aren't listed: they're the parent's); at a parent's level, the parent's, from a member's operation there.
-- `ListAsync(string! parent, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.PartitionMember!>!>!`: `parent`'s members, each with their role: from a platform operation (`Platform = true`), read or write, whoever the access policy lets send it (staff, the platform's client, the system).
-- `MineAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.Membership!>!>!`: The calling member's own partitions and parents, each with their role and its `Membership.Level`: from an unscoped read a member (`IMemberPrincipal`) sends, before it's in any partition (a workspace switcher). Never another subject's; a partition reached through a parent is the parent's, listed once.
+- `GrantAsync(string! parent, string! subject, System.Collections.Generic.IReadOnlyCollection<Levee.MembershipRole!>! roles, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Makes `subject` a member of `parent` holding `roles`, or replaces the roles they hold with them, the whole set, as `IMemberships.GrantAsync` does: from a platform write, never one sent from inside another operation. Leaving the parent with no holder of the top role, its last one's taken away included, fails the operation with `LeveeErrors.LastOwner`; a parent with none may be granted its top role. Refused with `LeveeErrors.AccessBeyondIssuer` for a role granting what the caller's credential doesn't hold.
+- `GrantAsync(string! subject, System.Collections.Generic.IReadOnlyCollection<Levee.MembershipRole!>! roles, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: Makes `subject` a member of the operation's partition holding `roles`, or replaces the roles they hold with them, the whole set (duplicates collapsed; none refused: revoking is how a member holds none): from a partition's write, or at a parent's level from a member's write there, of the parent. Leaving no holder of the top role fails the operation with `LeveeErrors.LastOwner`: in a partition, none of its own and none through its parent.
+- `ListAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.PartitionMember!>!>!`: The partition's own members, each with their roles, from any operation in a partition (its parent's members aren't listed: they're the parent's); at a parent's level, the parent's, from a member's operation there.
+- `ListAsync(string! parent, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.PartitionMember!>!>!`: `parent`'s members, each with their roles: from a platform operation (`Platform = true`), read or write, whoever the access policy lets send it (staff, the platform's client, the system).
+- `MineAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.Membership!>!>!`: The calling member's own partitions and parents, each with their roles and its `Membership.Level`: from an unscoped read a member (`IMemberPrincipal`) sends, before it's in any partition (a workspace switcher). Never another subject's; a partition reached through a parent is the parent's, listed once.
 - `ParentsAsync(string? after, int limit, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.ParentsPage!>!`: The membership directory: every parent with a member, a partition under it, or (Levee.Invitations composed) a pending, unexpired invitation, in the order of their keys past `after` (none: from the first), at most `limit` (1 to `ParentsPage.Most`) of them: from a platform operation (`Platform = true`), never kept. Levee's own alone: a parent with only a registered client, or an organization only the app's tables hold, isn't one, and what the app keeps of an organization (its name, its plan) is the app's to read beside it.
 - `RevokeAsync(string! parent, string! subject, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Removes `subject` from `parent`: from a platform write, never one sent from inside another operation. False when they weren't a member; removing the last holder of the top role fails the operation with `LeveeErrors.LastOwner`.
 - `RevokeAsync(string! subject, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Removes `subject` from the operation's partition, or at a parent's level from the parent: from a write there. False when they weren't a member; removing the last holder of the top role fails the operation with `LeveeErrors.LastOwner`.
@@ -543,7 +548,7 @@ there to write it with.
 - `Next { get; } -> TCursor`: The cursor past the page's last root, which the next page reads from.
 - `Queued { get; } -> int`: How many jobs the page enqueued: a duplicate `Unique` skipped isn't one.
 
-**`Levee.IParentScopedOperation`**: An operation at a parent's level (`Level = ScopeLevel.Parent`) that names its parent (an organization): sent by a member of that parent (`IMemberPrincipal`), whose membership there the database pins as its unit of work opens, or by a caller held to that parent (`IParentScopedPrincipal`), a read only. A member's write at a parent's level writes its own rows (`EnableScopeParentWrites`) and its memberships and invitations (`IMemberships`, `IInvitations`), held to their role there, and nothing kept under a scope's key (LEVEE124).
+**`Levee.IParentScopedOperation`**: An operation at a parent's level (`Level = ScopeLevel.Parent`) that names its parent (an organization): sent by a member of that parent (`IMemberPrincipal`), whose membership there the database pins as its unit of work opens, or by a caller held to that parent (`IParentScopedPrincipal`), a read only. A member's write at a parent's level writes its own rows (`EnableScopeParentWrites`) and its memberships and invitations (`IMemberships`, `IInvitations`), held to their roles there, and nothing kept under a scope's key (LEVEE124).
 
 - `ParentKey { get; } -> string!`: The parent, as the database's parent column reads as text (an organization's id). Never null or blank.
 
@@ -827,28 +832,28 @@ there to write it with.
 - `Refused = 3 -> Levee.InboundState`: Its hook refused it, or its connection no longer binds as it did.
 - `Rejected = 4 -> Levee.InboundState`: Its payload didn't read as its source's record, or named no event.
 
-**`Levee.Invitation`**: An invitation of the partition, as its members see it.
+**`Levee.Invitation`**: An invitation of the partition, as its members see it, and the roles accepting it grants.
 
 - `Address { get; init; } -> string!`
 - `EndedAt { get; init; } -> System.DateTimeOffset?`
 - `ExpiresAt { get; init; } -> System.DateTimeOffset`
 - `Id { get; init; } -> System.Guid`
-- `Invitation(System.Guid Id, string! Address, string! Role, string! InvitedBy, System.DateTimeOffset InvitedAt, System.DateTimeOffset ExpiresAt, Levee.InvitationState State, System.DateTimeOffset? EndedAt) -> void`
+- `Invitation(System.Guid Id, string! Address, System.Collections.Generic.IReadOnlySet<Levee.MembershipRole!>! Roles, string! InvitedBy, System.DateTimeOffset InvitedAt, System.DateTimeOffset ExpiresAt, Levee.InvitationState State, System.DateTimeOffset? EndedAt) -> void`
 - `InvitedAt { get; init; } -> System.DateTimeOffset`
 - `InvitedBy { get; init; } -> string!`
-- `Role { get; init; } -> string!`
+- `Roles { get; init; } -> System.Collections.Generic.IReadOnlySet<Levee.MembershipRole!>!`
 - `State { get; init; } -> Levee.InvitationState`
 
-**`Levee.InvitationDelivery`**: An invitation to deliver, as the app's declared operation is made from it: to `InvitationDelivery.Address`, to join `InvitationDelivery.Partition` as `InvitationDelivery.Role`, until `InvitationDelivery.Expires`, invited by `InvitationDelivery.InvitedBy` (their subject). `InvitationDelivery.Id` is the invitation's, the same for each refresh of it. It's sent as the platform (`InvitationSender.Subject`), so it goes whatever becomes of its inviter.
+**`Levee.InvitationDelivery`**: An invitation to deliver, as the app's declared operation is made from it: to `InvitationDelivery.Address`, to join `InvitationDelivery.Partition` holding `InvitationDelivery.Roles`, until `InvitationDelivery.Expires`, invited by `InvitationDelivery.InvitedBy` (their subject). `InvitationDelivery.Id` is the invitation's, the same for each refresh of it. It's sent as the platform (`InvitationSender.Subject`), so it goes whatever becomes of its inviter.
 
 - `Address { get; init; } -> string!`
 - `Expires { get; init; } -> System.DateTimeOffset`
 - `Id { get; init; } -> System.Guid`
-- `InvitationDelivery(System.Guid Id, string! Address, string! Partition, string! Role, System.DateTimeOffset Expires, string! InvitedBy) -> void`
+- `InvitationDelivery(System.Guid Id, string! Address, string! Partition, System.Collections.Generic.IReadOnlySet<Levee.MembershipRole!>! Roles, System.DateTimeOffset Expires, string! InvitedBy) -> void`
 - `InvitedBy { get; init; } -> string!`
 - `Level { get; init; } -> Levee.ScopeLevel`: `ScopeLevel.Parent` for an invitation to a parent, delivered through `DeliverToParents`, its `InvitationDelivery.Partition` the parent's key.
 - `Partition { get; init; } -> string!`
-- `Role { get; init; } -> string!`
+- `Roles { get; init; } -> System.Collections.Generic.IReadOnlySet<Levee.MembershipRole!>!`
 
 **`Levee.InvitationSender`**: Who an invitation's email is sent as: the platform, named so the access policy grants it the delivery alone.
 
@@ -923,8 +928,8 @@ there to write it with.
 **`Levee.Join`**: How a person joins the partition of a write they aren't yet a member of (`OperationAttribute.Joins`).
 
 - `Found = 1 -> Levee.Join`: The caller becomes the partition's first member, as the top role: refused `LeveeErrors.Taken` where the partition has a member, or any write was audited in it.
-- `Invited = 2 -> Levee.Join`: The caller accepts an invitation to the partition sent to one of their verified addresses (`IInvitations`), becoming a member with its role: refused `LeveeErrors.Uninvited` where no pending invitation names them.
-- `None = 0 -> Levee.Join`: No join: a member of the partition runs it, as their role there grants.
+- `Invited = 2 -> Levee.Join`: The caller accepts an invitation to the partition sent to one of their verified addresses (`IInvitations`), becoming a member with its roles: refused `LeveeErrors.Uninvited` where no pending invitation names them.
+- `None = 0 -> Levee.Join`: No join: a member of the partition runs it, as their roles there grant.
 
 **`Levee.JsonLinesEventDrain`**: The reference drain: each batch a file of its own in `directory`, named by its `EventBatch.Id`, one event per line, its members snake_cased (`event_id`). A retried batch overwrites its file, whole, as an object store's drain overwrites its object: for development and tests, or a shipper that collects the directory.
 
@@ -989,7 +994,7 @@ there to write it with.
 
 **`Levee.LeveeErrors`**: The codes Levee fails with itself. Any operation may fail with these, besides those it declares.
 
-- `const AccessBeyondIssuer = "access.beyond_issuer" -> string!`: A key would get an access word its issuer lacks (a member's role, a key's own access): nothing was issued.
+- `const AccessBeyondIssuer = "access.beyond_issuer" -> string!`: A key would get an access word its issuer lacks (what a member's roles grant, a key's own access): nothing was issued.
 - `const AccessNotGranted = "access.not_granted" -> string!`: The caller's credential (an API key, a registered client) lacks the operation's access word: nothing was read. Asked once the access policy grants the call, so it holds whatever the policy grants; a call the policy refuses is its refusal. A credential's call asking for what only a person's own session reaches (their consents, `IConsents`) is refused it too, its write rolled back.
 - `const AccessReserved = "access.reserved" -> string!`: A key or a client would get an access word of Levee's own operations' (under `levee.`), which no credential is issued, whoever asks: nothing was issued.
 - `const AccessUnknown = "access.unknown" -> string!`: A key would get an access word no operation declares, or none: nothing was issued.
@@ -1048,7 +1053,7 @@ there to write it with.
 - `const ProviderUnexpectedResponse = "provider.unexpected_response" -> string!`: A vendor answered outside its contract (a status its action doesn't read, a body not its record): repeating can't help.
 - `const QuotaExceeded = "quota.exceeded" -> string!`: The operation's `QuotaAttribute` is spent this window: try again after `Error.RetryAfter`. 429 over HTTP: the caller's own rate, not the platform down.
 - `const ReceiptUnavailable = "credential.receipt_unavailable" -> string!`: No receipt here that the caller may redeem: unknown, another's, redeemed, cancelled, lapsed, or its delegate's consent withdrawn, alike. Nothing was made.
-- `const RoleRefused = "scope.role" -> string!`: The member's role doesn't grant the access (`LeveeOptions.Membership`): nothing was read.
+- `const RoleRefused = "scope.role" -> string!`: None of the member's roles grants the access (`LeveeOptions.Membership`): nothing was read.
 - `const ScopeMissing = "scope.missing" -> string!`: An input-scoped operation's scope key is missing or blank.
 - `const ScopeUndeclared = "scope.undeclared" -> string!`: No scope declared, or several: the contract is wrong (LEVEE106).
 - `const ScopeViolation = "scope.violation" -> string!`: A write outside the unit of work's scope.
@@ -1139,7 +1144,7 @@ there to write it with.
 - `CredentialOpeningTimeout { get; set; } -> System.TimeSpan`: How long the `ICredentialOpenings`, together, have to be told of an opening. Nothing that opened it waits: past it, they're cancelled, logged, and left running.
 - `IdempotencyKeyLifetime { get; set; } -> System.TimeSpan`: How long a write's idempotency key holds, counted from just before its commit (what runs at COMMIT, a deferred constraint, runs inside it): a retry within it gets the first result back; one after it runs as a new request. A process's step's key isn't held to it: it's kept while the process's job's row is in Oxbow's table, in any state.
 - `LeveeOptions() -> void`
-- `Membership(System.Action<Levee.MembershipRoles!>! roles) -> Levee.LeveeOptions!`: Declares, once, the roles a partition's members (`IMemberPrincipal`) hold and the access words each grants: a member runs a partition's operation only where their role grants its access. The first role is the top one, which no change leaves a partition without.
+- `Membership(System.Action<Levee.MembershipRoles!>! roles) -> Levee.LeveeOptions!`: Declares, once, the roles a partition's members (`IMemberPrincipal`) hold and the access words each grants: a member runs a partition's operation only where one of their roles grants its access. The first role is the top one, which no change leaves a partition without.
 - `OutcomeTimeout { get; set; } -> System.TimeSpan`: How long the `IOperationOutcome` recorders, together, have to record how an operation ended: built, recording and disposed. The caller waits for them, after the commit too, so past it they're cancelled, logged, and left running, unawaited.
 - `Paths { get; } -> Levee.LeveePaths!`: Where the Host maps what Levee serves over HTTP: its operations and its health.
 - `RefuseUndeclaredErrors { get; set; } -> bool`: A handler failing with a code its operation doesn't declare is a bug, answered `internal`, rather than only logged. For tests, where every path an assertion takes is checked against the contract; production keeps the code.
@@ -1223,12 +1228,19 @@ there to write it with.
 - `Principal { get; } -> Levee.Principal!`
 - `Scope { get; } -> Levee.WorkScope!`
 
-**`Levee.Membership`**: A partition the caller is a member of, and their role there; or at `ScopeLevel.Parent` a parent, `Partition` its key.
+**`Levee.Membership`**: A partition the caller is a member of, and the roles they hold there; or at `ScopeLevel.Parent` a parent, `Partition` its key.
 
 - `Level { get; init; } -> Levee.ScopeLevel`: Whether it's a partition's membership or a parent's, which reaches every partition under it.
-- `Membership(string! Partition, string! Role) -> void`
+- `Membership(string! Partition, System.Collections.Generic.IReadOnlySet<Levee.MembershipRole!>! Roles) -> void`
 - `Partition { get; init; } -> string!`
-- `Role { get; init; } -> string!`
+- `Roles { get; init; } -> System.Collections.Generic.IReadOnlySet<Levee.MembershipRole!>!`
+
+**`Levee.MembershipRole`**: A role a member holds in a partition, or at a parent's level: one `LeveeOptions.Membership` declares, a `DeclaredRole`, by its name. Written as its name where a role is asked for (`GrantAsync(subject, ["owner"], ct)`).
+
+- `virtual EqualityContract { get; } -> System.Type!`
+- `MembershipRole(Levee.MembershipRole! original) -> void`
+- `virtual PrintMembers(System.Text.StringBuilder! builder) -> bool`
+- `static implicit operator Levee.MembershipRole!(string! declared) -> Levee.MembershipRole!`
 
 **`Levee.MembershipRoles`**: The roles a partition's members hold, each with the access words it grants, declared once (`LeveeOptions.Membership`). The first declared is the top role: no change leaves a partition without a holder.
 
@@ -1305,10 +1317,9 @@ there to write it with.
 - `NewId() -> System.Guid`: A UUIDv7 at the operation's time, later than every one this operation made before it: ids minted in one operation share its one time, so a 42-bit counter in the version's sequence bits (RFC 9562's method 1, extended into the random bits) keeps them in creation order, and every one carries the operation's own time.
 - `Now { get; } -> System.DateTimeOffset`: The operation's one time, at the store's precision (microseconds), so what's written reads back equal.
 - `OperationContext(Levee.Principal! principal, Levee.OperationDescriptor! descriptor, Levee.WorkScope! scope, System.DateTimeOffset now) -> void`
-- `ParentRole { get; } -> string?`: In a partition, the member's role at its parent, which reaches it too: what it may do here is what either role grants. Null where it holds none there, at a parent's own level, and for every other caller.
 - `Principal { get; } -> Levee.Principal!`
 - `PrincipalAs<TPrincipal>() -> TPrincipal!`
-- `Role { get; } -> string?`: The caller's role here, when it's a member (`IMemberPrincipal`), as the unit of work found it opening: in a partition its own role there, else the one its parent's membership gives (`OperationContext.ParentRole`); at a parent's level its role at the parent. Null for every other caller and scope.
+- `Roles { get; } -> System.Collections.Generic.IReadOnlySet<Levee.MembershipRole!>!`: The roles the caller holds here, when it's a member (`IMemberPrincipal`), as the unit of work found them opening: in a partition its own there and those its parent's membership gives, together, any of them granting what it may do; at a parent's level its roles at the parent. Empty for every other caller and scope.
 - `Scope { get; } -> Levee.WorkScope!`
 - `Track<TEvent>(TEvent! productEvent) -> void`
 
@@ -1395,10 +1406,10 @@ there to write it with.
 - `Partition { get; init; } -> string!`: The partition holding it: this one when `Acquired`.
 - `PartitionClaim(bool Acquired, string! Partition) -> void`
 
-**`Levee.PartitionMember`**: A member of a partition, or of a parent.
+**`Levee.PartitionMember`**: A member of a partition, or of a parent, and the roles they hold there.
 
-- `PartitionMember(string! Subject, string! Role) -> void`
-- `Role { get; init; } -> string!`
+- `PartitionMember(string! Subject, System.Collections.Generic.IReadOnlySet<Levee.MembershipRole!>! Roles) -> void`
+- `Roles { get; init; } -> System.Collections.Generic.IReadOnlySet<Levee.MembershipRole!>!`
 - `Subject { get; init; } -> string!`
 
 **`Levee.PendingConsent`**: A consent exchanged and waiting for the app's decision (`AuthorizationCode<TClient>.FinishPendingAsync`): its tokens are kept beside the consent that stands, which goes on being sent until the app confirms this one in its own write (`ConfirmAsync`), and nothing is sent under this one but its reads of who consented, each once (`ProviderCredential.Pending`). Rejected (`RejectAsync`), superseded by a newer consent, disconnected, or left past its attempt's lifetime, it's forgotten. Good in the operation that finished it alone.
@@ -1422,8 +1433,8 @@ there to write it with.
 - `Id { get; init; } -> System.Guid`
 - `Level { get; init; } -> Levee.ScopeLevel`: Whether it's to a partition or to a parent, which is accepted at the parent's level.
 - `Partition { get; init; } -> string!`
-- `PendingInvitation(System.Guid Id, string! Partition, string! Role, System.DateTimeOffset ExpiresAt) -> void`
-- `Role { get; init; } -> string!`
+- `PendingInvitation(System.Guid Id, string! Partition, System.Collections.Generic.IReadOnlySet<Levee.MembershipRole!>! Roles, System.DateTimeOffset ExpiresAt) -> void`
+- `Roles { get; init; } -> System.Collections.Generic.IReadOnlySet<Levee.MembershipRole!>!`
 
 **`Levee.PersonalAttribute`**: Personal data (a name, an address, an email): the handler and the result see it, but the audit and `IOperationOutcome` keep `[personal]` in its place, since an append-only record can never forget it. Property-only, like `SecretAttribute`: `[property: Personal]` on a positional record.
 
@@ -2044,10 +2055,10 @@ there to write it with.
 - `static AdoptClientAsync(System.Data.Common.DbTransaction! transaction, string! scopeKey, System.Guid id, string! clientId, byte[]! secretSha256, System.Collections.Generic.IReadOnlyCollection<string!>! access, string! schema, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: As `LeveeOwner.AdoptClientAsync`, where Levee's objects are in `schema`.
 - `static BackfillClaimAsync(System.Data.Common.DbTransaction! transaction, Levee.ClaimKind kind, string! key, string! partition, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Claims `key` for `partition` under the parent the partition is mapped to, in the owner's transaction held across scopes (`LeveeOwner.AcrossScopesAsync`): a Tool's backfill of what was written before claims were (a conversation's route, an event already written), so that routing that reads them finds them. A claim made already, live or by an earlier run, is kept, never moved; a partition with no parent claims nothing. The partition's mapping row is held for share, so a move waits for the backfill's commit.
 - `static BackfillClaimAsync(System.Data.Common.DbTransaction! transaction, Levee.ClaimKind kind, string! key, string! partition, string! schema, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: As `LeveeOwner.BackfillClaimAsync`, where Levee's objects are in `schema`.
-- `static GrantMembershipAsync(System.Data.Common.DbTransaction! transaction, string! partition, string! subject, string! role, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Makes `subject` a member of `partition` as `role`, in the owner's own transaction: a Tool's bootstrap of a partition's first member (its owner, the top role), before anyone is there to grant it through an operation. A membership there already is kept as it is, so a rerun never demotes anyone. Its partition's kept reads are dropped as it commits. A Tool's alone (LEVEE018).
-- `static GrantMembershipAsync(System.Data.Common.DbTransaction! transaction, string! partition, string! subject, string! role, string! schema, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: As `LeveeOwner.GrantMembershipAsync`, where Levee's objects are in `schema`.
-- `static GrantParentMembershipAsync(System.Data.Common.DbTransaction! transaction, string! parent, string! subject, string! role, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Makes `subject` a member of `parent` (an organization) as `role`, in the owner's own transaction: a Tool's import of an existing installation's members into Levee's, as `LeveeOwner.GrantMembershipAsync` is a partition's. A membership there already is kept as it is, so a rerun never demotes anyone; the parent's key is the one its column spells. The memberships it leaves at commit must include a holder of the top role, which nothing here checks (the Tool knows no roles): import the owner too, and a subject already a member keeps their role. Every kept read is dropped as it commits, since the role reaches every partition under the parent. A Tool's alone (LEVEE018).
-- `static GrantParentMembershipAsync(System.Data.Common.DbTransaction! transaction, string! parent, string! subject, string! role, string! schema, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: As `LeveeOwner.GrantParentMembershipAsync`, where Levee's objects are in `schema`.
+- `static GrantMembershipAsync(System.Data.Common.DbTransaction! transaction, string! partition, string! subject, System.Collections.Generic.IReadOnlyCollection<Levee.MembershipRole!>! roles, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Makes `subject` a member of `partition` holding `roles`, in the owner's own transaction: a Tool's bootstrap of a partition's first member (its owner, the top role), before anyone is there to grant it through an operation. A membership there already is kept as it is, so a rerun never demotes anyone. Its partition's kept reads are dropped as it commits. Nothing here checks the roles are declared (the Tool knows none). A Tool's alone (LEVEE018).
+- `static GrantMembershipAsync(System.Data.Common.DbTransaction! transaction, string! partition, string! subject, System.Collections.Generic.IReadOnlyCollection<Levee.MembershipRole!>! roles, string! schema, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: As `LeveeOwner.GrantMembershipAsync`, where Levee's objects are in `schema`.
+- `static GrantParentMembershipAsync(System.Data.Common.DbTransaction! transaction, string! parent, string! subject, System.Collections.Generic.IReadOnlyCollection<Levee.MembershipRole!>! roles, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Makes `subject` a member of `parent` (an organization) holding `roles`, in the owner's own transaction: a Tool's import of an existing installation's members into Levee's, as `LeveeOwner.GrantMembershipAsync` is a partition's. A membership there already is kept as it is, so a rerun never demotes anyone; the parent's key is the one its column spells. The memberships it leaves at commit must include a holder of the top role, which nothing here checks (the Tool knows no roles): import the owner too, and a subject already a member keeps their roles. Every kept read is dropped as it commits, since the roles reach every partition under the parent. A Tool's alone (LEVEE018).
+- `static GrantParentMembershipAsync(System.Data.Common.DbTransaction! transaction, string! parent, string! subject, System.Collections.Generic.IReadOnlyCollection<Levee.MembershipRole!>! roles, string! schema, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: As `LeveeOwner.GrantParentMembershipAsync`, where Levee's objects are in `schema`.
 - `static Run() -> System.IDisposable!`: Lets the context run commands outside an operation until disposed.
 
 **`Levee.EntityFrameworkCore.LeveePostgresServiceCollectionExtensions`**
@@ -2650,7 +2661,7 @@ there to write it with.
 - `Guest { get; } -> bool`: A guest's attempt, admitted only as `SignInAs.Guest`.
 - `Invitations { get; init; } -> System.Collections.Generic.IReadOnlyList<Levee.PendingInvitation!>!`: The invitations pending to the person's verified addresses, partitions' and parents', as `IInvitations.MineAsync` answers them: one before any membership is how an app admitting only members lets an invitee in to accept it.
 - `Login { get; init; } -> Levee.Identity.ExternalSignIn?`
-- `Memberships { get; init; } -> System.Collections.Generic.IReadOnlyList<Levee.Membership!>!`: The person's partitions and parents, each with their role, as `IMemberships.MineAsync` answers them; a guest's are empty, held to its own partition.
+- `Memberships { get; init; } -> System.Collections.Generic.IReadOnlyList<Levee.Membership!>!`: The person's partitions and parents, each with their roles, as `IMemberships.MineAsync` answers them; a guest's are empty, held to its own partition.
 - `Method { get; init; } -> string!`
 - `Session { get; init; } -> string?`: The provider's sign-in the tokens it issues carry as `sid`; null for a third-party client's, whose delegate's tokens carry none.
 - `SignInAttempt(string! Subject, string! Client, string! Method, Levee.Identity.ExternalSignIn? Login) -> void`
@@ -2966,6 +2977,11 @@ there to write it with.
 - `PublicId { get; init; } -> string!`: A key's prefix, or a client's client_id.
 - `Secret { get; init; } -> string!`: The key, or the client's secret: shown once, kept nowhere.
 
+**`Levee.Admin.DeclaredOrganizationRole`**: A role the app declares (its `LeveeOptions.Membership`), by the name it's declared with.
+
+- `DeclaredOrganizationRole(string! Name) -> void`
+- `Name { get; init; } -> string!`
+
 **`Levee.Admin.EventReplayOutcome`**
 
 - `Asked = 2 -> Levee.Admin.EventReplayOutcome`
@@ -2978,11 +2994,11 @@ there to write it with.
 - `Organization { get; init; } -> string!`
 - `Owner { get; init; } -> string!`
 
-**`Levee.Admin.GrantMember`**: Makes `Subject` a member of the organization with `Role`, or changes their role: refused where it leaves the organization no owner (`scope.last_owner`), and for a role granting a word the caller's connection doesn't hold.
+**`Levee.Admin.GrantMember`**: Makes `Subject` a member of the organization holding `Roles`, or replaces the roles they hold with them, the whole set: refused where it names none (revoke them instead), where it leaves the organization no owner (`scope.last_owner`), and for a role granting a word the caller's connection doesn't hold.
 
-- `GrantMember(string! Organization, string! Subject, string! Role) -> void`
+- `GrantMember(string! Organization, string! Subject, System.Collections.Generic.IReadOnlyList<Levee.Admin.OrganizationRole!>! Roles) -> void`
 - `Organization { get; init; } -> string!`
-- `Role { get; init; } -> string!`
+- `Roles { get; init; } -> System.Collections.Generic.IReadOnlyList<Levee.Admin.OrganizationRole!>!`
 - `Subject { get; init; } -> string!`
 
 **`Levee.Admin.InboundReplayOutcome`**
@@ -3005,19 +3021,19 @@ there to write it with.
 - `EndedAt { get; init; } -> System.DateTimeOffset?`
 - `ExpiresAt { get; init; } -> System.DateTimeOffset`
 - `Id { get; init; } -> System.Guid`
-- `InvitationListed(System.Guid Id, string! Address, string! Role, string! InvitedBy, System.DateTimeOffset InvitedAt, System.DateTimeOffset ExpiresAt, string! State, System.DateTimeOffset? EndedAt) -> void`
+- `InvitationListed(System.Guid Id, string! Address, System.Collections.Generic.IReadOnlyList<Levee.Admin.OrganizationRole!>! Roles, string! InvitedBy, System.DateTimeOffset InvitedAt, System.DateTimeOffset ExpiresAt, string! State, System.DateTimeOffset? EndedAt) -> void`
 - `InvitedAt { get; init; } -> System.DateTimeOffset`
 - `InvitedBy { get; init; } -> string!`
-- `Role { get; init; } -> string!`
+- `Roles { get; init; } -> System.Collections.Generic.IReadOnlyList<Levee.Admin.OrganizationRole!>!`
 - `State { get; init; } -> string!`: pending, accepted, declined, revoked or expired.
 
-**`Levee.Admin.InviteMember`**: Invites `Address` to the organization with `Role`, for `Days` days (1 to 30): its pending invitation to the address refreshed where there is one. An organization with no member is invited its first owner so. Refused for a role granting a word the caller's connection doesn't hold.
+**`Levee.Admin.InviteMember`**: Invites `Address` to the organization holding `Roles`, for `Days` days (1 to 30): its pending invitation to the address refreshed where there is one. An organization with no member is invited its first owner so. Refused where it names no role, and for a role granting a word the caller's connection doesn't hold.
 
 - `Address { get; init; } -> string!`
 - `Days { get; init; } -> int`
-- `InviteMember(string! Organization, string! Address, string! Role, int Days = 7) -> void`
+- `InviteMember(string! Organization, string! Address, System.Collections.Generic.IReadOnlyList<Levee.Admin.OrganizationRole!>! Roles, int Days = 7) -> void`
 - `Organization { get; init; } -> string!`
-- `Role { get; init; } -> string!`
+- `Roles { get; init; } -> System.Collections.Generic.IReadOnlyList<Levee.Admin.OrganizationRole!>!`
 
 **`Levee.Admin.IssueClient`**: Asks for an OAuth client at `ScopeKey` or the organization `Organization`, as `IssueKey` asks for a key.
 
@@ -3137,8 +3153,8 @@ there to write it with.
 
 **`Levee.Admin.MemberListed`**
 
-- `MemberListed(string! Subject, string! Role) -> void`
-- `Role { get; init; } -> string!`
+- `MemberListed(string! Subject, System.Collections.Generic.IReadOnlyList<Levee.Admin.OrganizationRole!>! Roles) -> void`
+- `Roles { get; init; } -> System.Collections.Generic.IReadOnlyList<Levee.Admin.OrganizationRole!>!`
 - `Subject { get; init; } -> string!`
 
 **`Levee.Admin.OrganizationListed`**
@@ -3149,6 +3165,13 @@ there to write it with.
 - `Owners { get; init; } -> System.Collections.Generic.IReadOnlyList<string!>!`: Some of its owners (the top role), at most 10.
 - `PendingInvitations { get; init; } -> int?`: Its pending invitations; null where Levee.Invitations isn't composed.
 - `Projects { get; init; } -> int`: How many of the app's partitions are under it.
+
+**`Levee.Admin.OrganizationRole`**: A role a member holds, or an invitation grants, in an organization: one the app declares, by its name.
+
+- `virtual EqualityContract { get; } -> System.Type!`
+- `OrganizationRole() -> void`
+- `OrganizationRole(Levee.Admin.OrganizationRole! original) -> void`
+- `virtual PrintMembers(System.Text.StringBuilder! builder) -> bool`
 
 **`Levee.Admin.OrganizationsPage`**
 
@@ -3767,7 +3790,7 @@ there to write it with.
 **`Levee.Testing.AccessRequests`**: What the dispatcher asks an app's `IAccessPolicy`, for the policy's own tests: the policy is the app's, so no rule of Levee's can know what it grants, and its tests are what fail when a grant widens.
 
 - `static For(string! access, Levee.Principal! principal, Levee.WorkScope! scope) -> Levee.AccessRequest!`: A request for an operation declaring `access`, sent by `principal` in `scope`: a tenant's (`new WorkScope("acme", ReadOnly: true)`), every tenant's (`new WorkScope(null, ReadOnly: true)`), no one's (`new WorkScope(null, ReadOnly: true) { Unscoped = true }`) or, for a caller held to a parent, its parent's level (`new WorkScope(null, ReadOnly: true) { Parent = "org-1" }`). A read-only scope is a read's, any other a write's.
-- `static For(string! access, Levee.Principal! principal, Levee.WorkScope! scope, Levee.Join joins) -> Levee.AccessRequest!`: As `AccessRequests.For`, for a write that makes its caller a member as it opens (`joins`): its caller's role there is the one it joins as, so no role of theirs is checked.
+- `static For(string! access, Levee.Principal! principal, Levee.WorkScope! scope, Levee.Join joins) -> Levee.AccessRequest!`: As `AccessRequests.For`, for a write that makes its caller a member as it opens (`joins`): its caller's roles there are the ones it joins with, so none of theirs is checked.
 
 **`Levee.Testing.AdapterOperation`**: An operation's handler, as a test of an adapter alone runs one: what an adapter's keyed or state-changing vendor actions are sent from in production (an `Effects.External` operation's handler), so its test sends them over a `VendorWire` as production does, its key held as there and on each `VendorSend`. Levee.Testing is a test's alone (LEVEE002), so nothing that ships runs code this way.
 

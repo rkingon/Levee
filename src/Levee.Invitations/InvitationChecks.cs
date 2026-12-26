@@ -23,7 +23,7 @@ internal static class InvitationChecks
 
     public static readonly StartupCheck DeliveryUnmarked = new(Area,
         "{0}, named by LeveeOptions.Invitations' {2}, {1}. "
-        + "Fix: carry the address in one member marked personal, public sealed record {0}([property: Personal] string To, string Partition, string Role, DateTimeOffset Expires), made from invite.Address.");
+        + "Fix: carry the address in one member marked personal, public sealed record {0}([property: Personal] string To, string Partition, string Roles, DateTimeOffset Expires), made from invite.Address.");
 
     public static readonly StartupCheck DeliveryWithoutJobs = new(Area,
         "{0} declares {1} to deliver each invitation, and no jobs are registered to enqueue it with the invitation. "
@@ -32,8 +32,8 @@ internal static class InvitationChecks
     public static readonly StartupCheck ParentUndelivered = new(Area,
         "{0} invites to an organization, and LeveeOptions.Invitations declares Deliver ({1}) for a partition's invitations alone, so an "
         + "organization's is made and never sent. Fix: declare its email apart, an operation of its own declared as {1} is, beside the partition's: "
-        + "o.Invitations(i => i.Deliver(invite => new <YourSendInvitation>(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))"
-        + ".DeliverToParents(invite => new <YourSendOrganizationInvitation>(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))).");
+        + "o.Invitations(i => i.Deliver(invite => new <YourSendInvitation>(invite.Id, invite.Address, invite.Partition, string.Join(\", \", invite.Roles), invite.Expires, invite.InvitedBy))"
+        + ".DeliverToParents(invite => new <YourSendOrganizationInvitation>(invite.Id, invite.Address, invite.Partition, string.Join(\", \", invite.Roles), invite.Expires, invite.InvitedBy))).");
 
     public static readonly RunTimeCheck InvitationOutsideHandler = new(Area,
         "IInvitations was asked to {0} outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. "
@@ -51,8 +51,8 @@ internal static class InvitationChecks
         + "Fix: take [Cached] off the read.");
 
     public static readonly RunTimeCheck InvitedRoleUndeclared = new(Area,
-        "{0} invited as the role '{1}', which LeveeOptions.Membership doesn't declare, so accepting it would grant nothing. "
-        + "Fix: invite as one of the declared roles ({2}).");
+        "{0} invited holding the role '{1}', which LeveeOptions.Membership doesn't declare, so accepting it would grant nothing of it. "
+        + "Fix: invite holding declared roles alone ({2}).");
 
     public static readonly RunTimeCheck InvitedUntilPast = new(Area,
         "{0} invited until {1}, which isn't after the operation's time, so no one could accept it. "

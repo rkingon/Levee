@@ -46,13 +46,14 @@ public sealed partial class ReleaseUpgradeTests
     }
 
     /// <summary>
-    /// An installation as 0.18.0's CLI printed it, given only what this release's Tool runs on every deploy (no migration
-    /// of Levee's), and one this release makes: this release's Host starts on each.
+    /// An installation as 0.18.0's CLI printed it, and one this release makes: this release's Host starts on each, 0.18.0's
+    /// once the owner's upgrade has run, which what the Tool runs on every deploy (no migration of Levee's) refuses without,
+    /// since 0.25.0 reads a set of roles a member.
     /// </summary>
     [Theory]
     [InlineData("0.18.0")]
     [InlineData("fresh")]
-    public async Task This_releases_Host_starts_on_an_installation_0_18_0_made_and_on_one_it_makes(string made)
+    public async Task This_releases_Host_starts_on_an_installation_it_makes_and_on_one_0_18_0_made_once_upgraded(string made)
     {
         var printed = Path.Combine(AppContext.BaseDirectory, "Upgrades", made);
         var owner = made == "fresh"
@@ -60,6 +61,12 @@ public sealed partial class ReleaseUpgradeTests
             : await InstalledAsync("guard_made",
                 await File.ReadAllTextAsync(Path.Combine(printed, "schema.sql"), Ct),
                 await File.ReadAllTextAsync(Path.Combine(printed, "grants.sql"), Ct));
+        if (made != "fresh")
+        {
+            var tool = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants));
+            Assert.Equal(PostgresChecks.RoleSetsNotInstalled.Format("public", ""), tool.MessageText);
+            await OwnerAsync(owner, LeveeSchema.Upgrade());
+        }
         await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
 
         var app = AppOf(owner);

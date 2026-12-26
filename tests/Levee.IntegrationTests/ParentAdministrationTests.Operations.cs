@@ -77,7 +77,7 @@ public sealed partial class ParentAdministrationTests
         Assert.True(founded.IsSuccess, founded.Error?.Message);
         Assert.Equal("gus:owner", await OrgMembersAsync(db, Globex));
         Assert.Equal("gus", await OwnerScalarAsync(db, $"select owner from org_rows where organization_id = '{Globex}'"));
-        Assert.Equal([new MemberListed("ada", "owner"), new MemberListed("bo", "reader")], members.Value);
+        Assert.Equal(["ada:owner", "bo:reader"], members.Value.Select(m => $"{m.Subject}:{string.Join(",", m.Roles.Cast<DeclaredOrganizationRole>().Select(r => r.Name))}"));
         Assert.Equal(LeveeErrors.InvalidInput, tooMany.Error?.Code);
         Assert.Equal(LeveeErrors.StaffOnly, notStaff.Error?.Code);
         Assert.False(member.IsSuccess);
@@ -110,13 +110,13 @@ public sealed partial class ParentAdministrationTests
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         var sam = new StaffMember("sam", "s1");
 
-        var unapproved = await dispatcher.SendAsync(new Levee.Admin.GrantMember(Acme, "cy", "reader"), sam, Ct);
+        var unapproved = await dispatcher.SendAsync(new Levee.Admin.GrantMember(Acme, "cy", [new DeclaredOrganizationRole("reader")]), sam, Ct);
         Assert.True(unapproved.Error?.Code == LeveeErrors.ApprovalRequired, unapproved.Error?.Message);
         ApprovedCalls.Approved[ApprovedCalls.Asked.Single(a => a.Key.Contains("\"cy\"", StringComparison.Ordinal) && a.Key.Contains("reader", StringComparison.Ordinal)).Value] = true;
-        var changed = await dispatcher.SendAsync(new Levee.Admin.GrantMember(Acme, "cy", "owner"), sam, Ct);
-        var approved = await dispatcher.SendAsync(new Levee.Admin.GrantMember(Acme, "cy", "reader"), sam, Ct);
-        var again = await dispatcher.SendAsync(new Levee.Admin.GrantMember(Acme, "cy", "reader"), sam, Ct);
-        var undeclared = await dispatcher.SendAsync(new Levee.Admin.GrantMember(Acme, "cy", "admin"), sam, Ct);
+        var changed = await dispatcher.SendAsync(new Levee.Admin.GrantMember(Acme, "cy", [new DeclaredOrganizationRole("owner")]), sam, Ct);
+        var approved = await dispatcher.SendAsync(new Levee.Admin.GrantMember(Acme, "cy", [new DeclaredOrganizationRole("reader")]), sam, Ct);
+        var again = await dispatcher.SendAsync(new Levee.Admin.GrantMember(Acme, "cy", [new DeclaredOrganizationRole("reader")]), sam, Ct);
+        var undeclared = await dispatcher.SendAsync(new Levee.Admin.GrantMember(Acme, "cy", [new DeclaredOrganizationRole("admin")]), sam, Ct);
         var revoke = await dispatcher.SendAsync(new Levee.Admin.RevokeMember(Acme, "ada"), sam, Ct);
 
         Assert.Equal(LeveeErrors.ApprovalRequired, unapproved.Error?.Code);
@@ -136,9 +136,10 @@ public sealed partial class ParentAdministrationTests
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         var sam = new StaffMember("sam", "s1");
 
-        var invited = await dispatcher.SendAsync(new Levee.Admin.InviteMember(Globex, "Gia@Example.test", "owner"), sam, Ct);
-        var tooLong = await dispatcher.SendAsync(new Levee.Admin.InviteMember(Globex, "gia@example.test", "owner", Days: 31), sam, Ct);
-        var noRole = await dispatcher.SendAsync(new Levee.Admin.InviteMember(Globex, "gia@example.test", "admin"), sam, Ct);
+        var invited = await dispatcher.SendAsync(new Levee.Admin.InviteMember(Globex, "Gia@Example.test", [new DeclaredOrganizationRole("owner")]), sam, Ct);
+        var tooLong = await dispatcher.SendAsync(new Levee.Admin.InviteMember(Globex, "gia@example.test", [new DeclaredOrganizationRole("owner")], Days: 31), sam, Ct);
+        var noRole = await dispatcher.SendAsync(new Levee.Admin.InviteMember(Globex, "gia@example.test", [new DeclaredOrganizationRole("admin")]), sam, Ct);
+        var none = await dispatcher.SendAsync(new Levee.Admin.InviteMember(Globex, "gia@example.test", []), sam, Ct);
         var listed = await dispatcher.SendAsync(new Levee.Admin.ListInvitations(Globex), sam, Ct);
         var directory = await dispatcher.SendAsync(new Levee.Admin.ListOrganizations(), sam, Ct);
         var revoke = await dispatcher.SendAsync(new Levee.Admin.RevokeInvitation(Globex, invited.Value), sam, Ct);
@@ -146,7 +147,8 @@ public sealed partial class ParentAdministrationTests
         Assert.True(invited.IsSuccess, invited.Error?.Message);
         Assert.Equal(LeveeErrors.InvalidInput, tooLong.Error?.Code);
         Assert.Equal(LeveeErrors.InvalidInput, noRole.Error?.Code);
-        Assert.Equal([(invited.Value, "Gia@Example.test", "owner", "sam", "pending")], listed.Value.Select(i => (i.Id, i.Address, i.Role, i.InvitedBy, i.State)));
+        Assert.Equal(LeveeErrors.InvalidInput, none.Error?.Code);
+        Assert.Equal([(invited.Value, "Gia@Example.test", "owner", "sam", "pending")], listed.Value.Select(i => (i.Id, i.Address, string.Join(",", i.Roles.Cast<DeclaredOrganizationRole>().Select(r => r.Name)), i.InvitedBy, i.State)));
         Assert.Contains("globex:0::0:1", directory.Value.Organizations.Select(Shown));
         Assert.True(revoke.Error?.Code == LeveeErrors.ApprovalRequired, revoke.Error?.Message);
     }

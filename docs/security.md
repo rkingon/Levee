@@ -868,30 +868,33 @@ Levee holds it from there ([Handed to one partition](inbound.md#handed-to-one-pa
 
 ## A subject in many scopes
 
-A person belongs to several tenants, with a role in each, and who belongs where is the scope's, never the token's.
-Membership (subject, partition, role) is Levee's table, read by the dispatcher and by row-level security both, so a tenant's
-operation admits only its members, by what their role grants, with no admission of the app's, and a membership commits
-with the write that grants it. The roles are declared once, where the app composes, each with the access words it grants,
-the first the top one, which no change leaves a tenant without: `o.Membership(m => m.Role("owner", "owner",
+A person belongs to several tenants, holding a set of roles in each, and who belongs where is the scope's, never the
+token's. Membership (subject, partition, roles) is Levee's table, read by the dispatcher and by row-level security both, so a
+tenant's operation admits only its members, by what any of their roles grants, with no admission of the app's, and a
+membership commits with the write that grants it. The roles are declared once, where the app composes, each with the access
+words it grants, the first the top one, which no change leaves a tenant without: `o.Membership(m => m.Role("owner", "owner",
 "member").Role("member", "member"))` in the options `AddLeveeOperations` takes ([where the app composes](operations.md#you-write)).
+A role is a `MembershipRole`: one declared there is a `DeclaredRole`, by its name, and written as its name where a set is
+asked for (`GrantAsync(subject, ["owner", "billing"], ct)`), so its kind is in its type and never in how it's spelled.
 
 The caller is an `IMemberPrincipal`, made from the token's subject alone
 ([Sign-in](sign-in.md)). The scope is the input's, as for any caller (`IScopedOperation`): the dispatcher and the database
-decide whether the caller belongs there. Changing a member's role is a write of the tenant's, and someone new is
+decide whether the caller belongs there. Setting a member's roles is a write of the tenant's, and someone new is
 [invited by address](#an-invitation-by-address):
 
 <!-- snippet: membership-contract -->
 ```csharp
-// Changing a member's role: a write in the tenant, by a member whose role grants "owner". Someone new is invited by address.
-[Operation("members.grant", "owner", Summary = "Changes a member's role in the tenant.", Effects = Effects.Write,
+// Setting a member's roles, the whole set: a write in the tenant, by a member one of whose roles grants "owner". Someone new is
+// invited by address.
+[Operation("members.grant", "owner", Summary = "Sets a member's roles in the tenant.", Effects = Effects.Write,
     Idempotency = Idempotency.Idempotent)]
-public sealed record GrantMember(string Tenant, string Subject, MemberRole Role) : IOperation<Unit>, IScopedOperation
+public sealed record GrantMember(string Tenant, string Subject, IReadOnlyList<MemberRole> Roles) : IOperation<Unit>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
 
 // The tenants the caller belongs to, before it's in any (a switcher): no scope of its own.
-[Operation("members.mine", "member", Summary = "The tenants the caller belongs to, and its role in each.", Unscoped = true)]
+[Operation("members.mine", "member", Summary = "The tenants the caller belongs to, and its roles in each.", Unscoped = true)]
 public sealed record MyTenants : IOperation<IReadOnlyList<MyTenant>>;
 ```
 <!-- end-snippet -->
@@ -903,7 +906,7 @@ internal sealed class GrantMemberHandler(IMemberships memberships) : IOperationH
     // In the grant's own transaction: the membership commits with it, or not at all.
     public async Task<Result<Unit>> HandleAsync(GrantMember operation, OperationContext context, CancellationToken ct)
     {
-        await memberships.GrantAsync(operation.Subject, operation.Role == MemberRole.Owner ? "owner" : "member", ct);
+        await memberships.GrantAsync(operation.Subject, Roles.Of(operation.Roles), ct);
         return Unit.Value;
     }
 }
@@ -912,24 +915,41 @@ internal sealed class MyTenantsHandler(IMemberships memberships) : IOperationHan
 {
     // Only the caller's own: Levee reads their subject's memberships, never another's.
     public async Task<Result<IReadOnlyList<MyTenant>>> HandleAsync(MyTenants operation, OperationContext context, CancellationToken ct) =>
-        Result<IReadOnlyList<MyTenant>>.Success([.. (await memberships.MineAsync(ct)).Select(m => new MyTenant(m.Partition, m.Role))]);
+        Result<IReadOnlyList<MyTenant>>.Success([.. (await memberships.MineAsync(ct)).Select(m => new MyTenant(m.Partition, Roles.Named(m.Roles)))]);
+}
+```
+<!-- end-snippet -->
+
+The app's contracts name its roles as it likes (an enum of its own here); the handler hands Levee the declared ones by name:
+
+<!-- snippet: membership-roles -->
+```csharp
+/// <summary>The app's roles as its contracts name them, and as LeveeOptions.Membership declares them.</summary>
+internal static class Roles
+{
+    public static IReadOnlyCollection<MembershipRole> Of(IEnumerable<MemberRole> roles) =>
+        [.. roles.Select(r => r == MemberRole.Owner ? "owner" : "member")];
+
+    public static IReadOnlyList<string> Named(IEnumerable<MembershipRole> roles) => [.. roles.Select(r => r.ToString())];
 }
 ```
 <!-- end-snippet -->
 
 - **Held as the unit of work opens.** A member's transaction is pinned to their membership of its partition before
-  anything reads: none there is `scope.member`, and a role that doesn't grant the operation's access is `scope.role`. A
-  write holds the membership's row for share until it commits, so a removal waits for it; a read runs at repeatable read,
-  so it sees one snapshot, none of what a removal and the writes after it commit since. The policy may grant a member by
+  anything reads: none there is `scope.member`, and roles none of which grants the operation's access are `scope.role`;
+  the handler reads them as `context.Roles`. A write holds the membership's row for share until it commits, so a removal,
+  or a change of their roles, waits for it; a read runs at repeatable read, so it sees one snapshot, none of what a removal
+  and the writes after it commit since. The policy may grant a member by
   its kind alone ([LEVEE113](rules.md#levee113-an-access-policy-decides-by-scope)), since the database holds it. A member
   is never across every scope: an operation of the platform's is `scope.member`.
 - **The database's own.** Row-level security reads the pin: a member's transaction the dispatcher didn't pin reads no
   partition's rows, a parent's or every scope's, whatever its settings say. The runtime role reaches the table through
   Levee's functions alone.
-- **A partition's.** A member of `acme` is one in `acme:live` and `acme:test`. A partition's operation lists its members
-  (`ListAsync`); its writes change them (`GrantAsync`, `RevokeAsync`), one change at a time per partition, never leaving it
-  without a holder of the top role (`scope.last_owner`). A caller that isn't a member (the platform's own, a scope's
-  client) changes them where the policy lets it.
+- **A partition's.** A member of `acme` is one in `acme:live` and `acme:test`. A partition's operation lists its members,
+  each with their roles (`ListAsync`); its writes change them (`GrantAsync`, `RevokeAsync`), one change at a time per
+  partition, never leaving it without a holder of the top role (`scope.last_owner`): a grant replaces the member's whole
+  set (duplicates collapsed; none is refused, since revoking is how a member holds none), so one without the top role takes
+  it from them. A caller that isn't a member (the platform's own, a scope's client) changes them where the policy lets it.
 - **Its own partitions, before it's in one.** `MineAsync`, from an unscoped read a member sends, lists its own
   memberships and never another's; a read that asks is never cached.
 - **The first.** A person founds a tenant of their own, its first owner as their founding write opens
@@ -943,7 +963,7 @@ internal sealed class MyTenantsHandler(IMemberships memberships) : IOperationHan
   the member the guest's partition ([Sign-in](sign-in.md#guests)).
 
 **Held:** the database pins a member's transaction to their membership as its unit of work opens (`scope.member`, and
-`scope.role` where the role doesn't grant the access), and row-level security reads that pin; a change never leaves a
+`scope.role` where none of their roles grants the access), and row-level security reads that pin; a change never leaves a
 partition without its top role (`scope.last_owner`); `MineAsync` lists the caller's own; a call outside a handler, a
 change from an operation declaring no write, or `MineAsync` from a cached read, throws ([run-time
 checks](reference/run-time-checks.md#security)). **You decide:** the roles and the words each grants
@@ -976,14 +996,14 @@ internal sealed class FoundTenantHandler(ITeams teams) : IOperationHandler<Found
     public Task<Result<MyTenant>> HandleAsync(FoundTenant operation, OperationContext context, CancellationToken ct)
     {
         teams.Add(Team.Form(new TeamId(context.NewId()), operation.Tenant, operation.Team));
-        return Task.FromResult<Result<MyTenant>>(new MyTenant(operation.Tenant, context.Role!));
+        return Task.FromResult<Result<MyTenant>>(new MyTenant(operation.Tenant, Roles.Named(context.Roles)));
     }
 }
 ```
 <!-- end-snippet -->
 
 - **Joined as it opens.** Before anything reads, after the partition's turn, the unit of work makes the caller the
-  partition's top role and pins the transaction to it, so the handler runs as its owner, `context.Role` the top role, and
+  partition's top role and pins the transaction to it, so the handler runs as its owner, `context.Roles` the top role, and
   what it writes is in the new partition, by them, or the database refuses it (`scope.violation`). Rolled back, nothing of
   it stays, the membership included.
 - **A key that collides is taken.** A partition with a member, or in which any write was ever audited (a guest's, the
@@ -997,7 +1017,7 @@ internal sealed class FoundTenantHandler(ITeams teams) : IOperationHandler<Found
   write with no audit scope whose rows are all gone left nothing to find.
 - **A person's alone.** Only an `IMemberPrincipal` joins: a guest verifies first, and a credential or the platform is
   `scope.member`. The access policy decides who may found, as for any operation; the role check doesn't apply, since the
-  role is the one it joins as.
+  role is the one it joins as. A member already, founding again under the same key, keeps their roles.
 
 **Held:** a partition is joined in its own write
 ([LEVEE129](rules.md#levee129-a-partition-is-joined-in-its-own-write)), as its unit of work opens; a key already taken is
@@ -1007,7 +1027,7 @@ a slug), who may found by the policy, and what the founding write writes.
 ### An invitation by address
 
 An owner invites someone by their email address or phone number, never by a subject they can't know, and the person who
-verified that address accepts it, becoming a member with its role in the tenant's write. Invitations are a module of Levee's
+verified that address accepts it, becoming a member with its roles in the tenant's write. Invitations are a module of Levee's
 own: the app composes them by referencing the `Levee.Invitations` package from the Adapter project that declares its
 context, and its Tool installs them with `LeveeSchema.Modules(LeveeComposition.Modules)`
 ([A module of Levee's own](modules.md#a-module-of-levees-own)):
@@ -1016,10 +1036,10 @@ context, and its Tool installs them with `LeveeSchema.Modules(LeveeComposition.M
 ```csharp
 // An owner invites by address, never by an opaque subject they can't know; inviting one again refreshes it. A tenant sends
 // at most 50 a day, counted with the invitation's own write.
-[Operation("members.invite", "owner", Summary = "Invites an email address or phone number to the tenant, with a role.", Effects = Effects.Write,
+[Operation("members.invite", "owner", Summary = "Invites an email address or phone number to the tenant, with its roles.", Effects = Effects.Write,
     Idempotency = Idempotency.Idempotent)]
 [Quota("invitations", By = QuotaBy.Scope, Limit = 50, WindowSeconds = 86400)]
-public sealed record InviteMember(string Tenant, [property: Personal] string Address, MemberRole Role) : IOperation<TenantInvitation>, IScopedOperation
+public sealed record InviteMember(string Tenant, [property: Personal] string Address, IReadOnlyList<MemberRole> Roles) : IOperation<TenantInvitation>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
@@ -1030,7 +1050,7 @@ public sealed record InviteMember(string Tenant, [property: Personal] string Add
 [Operation("invitations.mine", "person", Summary = "The invitations pending for the caller's verified addresses.", Unscoped = true)]
 public sealed record MyInvitations : IOperation<IReadOnlyList<MyInvitation>>;
 
-[Operation("invitations.accept", "person", Summary = "Accepts the invitation to a tenant, joining it with its role.", Effects = Effects.Write,
+[Operation("invitations.accept", "person", Summary = "Accepts the invitation to a tenant, joining it with its roles.", Effects = Effects.Write,
     Idempotency = Idempotency.Idempotent, Joins = Join.Invited)]
 public sealed record AcceptInvitation(string Tenant, Guid? Invitation = null) : IOperation<MyTenant>, IScopedOperation, IAcceptsInvitation
 {
@@ -1050,7 +1070,7 @@ internal sealed class InviteMemberHandler(IInvitations invitations) : IOperation
     // Answered alike whether or not anyone holds the address: Levee never looks.
     public async Task<Result<TenantInvitation>> HandleAsync(InviteMember operation, OperationContext context, CancellationToken ct)
     {
-        var invited = await invitations.InviteAsync(operation.Address, operation.Role == MemberRole.Owner ? "owner" : "member", context.Now.AddDays(7), ct);
+        var invited = await invitations.InviteAsync(operation.Address, Roles.Of(operation.Roles), context.Now.AddDays(7), ct);
         return invited.IsSuccess ? Invitations.View(invited.Value) : invited.Error;
     }
 }
@@ -1058,31 +1078,33 @@ internal sealed class InviteMemberHandler(IInvitations invitations) : IOperation
 internal sealed class MyInvitationsHandler(IInvitations invitations) : IOperationHandler<MyInvitations, IReadOnlyList<MyInvitation>>
 {
     public async Task<Result<IReadOnlyList<MyInvitation>>> HandleAsync(MyInvitations operation, OperationContext context, CancellationToken ct) =>
-        Result<IReadOnlyList<MyInvitation>>.Success([.. (await invitations.MineAsync(ct)).Select(i => new MyInvitation(i.Id, i.Partition, i.Role, i.ExpiresAt))]);
+        Result<IReadOnlyList<MyInvitation>>.Success([.. (await invitations.MineAsync(ct)).Select(i => new MyInvitation(i.Id, i.Partition, Roles.Named(i.Roles), i.ExpiresAt))]);
 }
 
 internal sealed class AcceptInvitationHandler : IOperationHandler<AcceptInvitation, MyTenant>
 {
     // A member by the time it runs: the invitation was accepted as its unit of work opened.
     public Task<Result<MyTenant>> HandleAsync(AcceptInvitation operation, OperationContext context, CancellationToken ct) =>
-        Task.FromResult<Result<MyTenant>>(new MyTenant(operation.Tenant, context.Role!));
+        Task.FromResult<Result<MyTenant>>(new MyTenant(operation.Tenant, Roles.Named(context.Roles)));
 }
 ```
 <!-- end-snippet -->
 
-- **Invited in the tenant's write.** `IInvitations.InviteAsync(address, role, expiresAt)`, from the handler of a partition's
+- **Invited in the tenant's write.** `IInvitations.InviteAsync(address, roles, expiresAt)`, from the handler of a partition's
   write: the address as given and its canonical form (an email trimmed and upper-cased, a phone number its `+` and digits),
-  `[property: Personal]` on the contract. Inviting an address again while it's pending refreshes the same invitation. An
-  invitation can't grant more than its inviter holds: a role granting an access word a member's own role here doesn't is
-  `access.beyond_issuer`, and so is any invitation by a credential bound to a scope key (an API key, a registered client),
+  `[property: Personal]` on the contract, and the set of roles accepting it grants. Inviting an address again while it's
+  pending refreshes the same invitation, with the roles it's invited with now. An invitation can't grant more than its
+  inviter holds: a role granting an access word none of a member's own roles here grants is `access.beyond_issuer`, and so is any invitation by a credential bound to a scope key (an API key, a registered client),
   since a membership reaches every mode of the partition and the credential only its own key. Levee never looks up who holds the address, so inviting one no one holds answers
   the same.
 - **Accepted by its address's owner.** Accepting is the invitee's own write in the tenant, `Joins = Join.Invited`: as it
   opens, after the partition's turn, the pending invitation to one of the caller's verified addresses ([below](#verified-addresses):
   Levee.Identity's confirmed email and phone, and an email a provider the app trusts vouches for, never one given and not
-  proved) becomes their membership, the highest role
-  first. None pending (never sent, expired, revoked, declined) is `scope.uninvited`; a member already keeps their role, the
-  invitation accepted. A forwarded email lets no one else in: the address is what's proved. An accepting write that names
+  proved) becomes their membership: every invitation pending to any of their verified addresses is accepted together, and
+  they hold the roles those name together (one no longer declared left out), claimed once so the ones granted are the ones
+  accepted. None pending (never sent, expired, revoked, declined), or none naming a role still declared, is
+  `scope.uninvited`; a member already keeps their roles, the invitations accepted. Someone the tenant's parent alone made a
+  member is no member of the tenant's own: accepting holds them the invited roles there too, and the parent's still reach it. A forwarded email lets no one else in: the address is what's proved. An accepting write that names
   the invitation its link carried (`IAcceptsInvitation`) and finds it pending to an address the caller doesn't hold is
   `invitation.another_address`, the address masked in its message, so the page can say they're signed in as another
   account; only who holds the id learns it ([Invite-only](sign-in.md#invite-only)).
@@ -1110,7 +1132,7 @@ internal sealed class AcceptInvitationHandler : IOperationHandler<AcceptInvitati
 // address it was sent to is what's proved.
 [Operation("invitations.send", "invitations", Summary = "Emails an invitation to a tenant.", Internal = true, Unscoped = true,
     Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
-public sealed record SendInvitationEmail(Guid Invitation, [property: Personal] string To, string Tenant, string Role, DateTimeOffset Expires, string InvitedBy,
+public sealed record SendInvitationEmail(Guid Invitation, [property: Personal] string To, string Tenant, string Roles, DateTimeOffset Expires, string InvitedBy,
     string SendId)
     : IOperation<Unit>;
 ```
@@ -1122,7 +1144,7 @@ internal sealed class SendInvitationEmailHandler(IMailer mailer) : IOperationHan
 {
     public Task<Result<Unit>> HandleAsync(SendInvitationEmail operation, OperationContext context, CancellationToken ct) =>
         mailer.SendAsync(new Mail(operation.Tenant, $"You're invited to {operation.Tenant}",
-                $"Join as {operation.Role} before {operation.Expires:d}: {Link(operation.Invitation, operation.To)}", operation.To),
+                $"Join as {operation.Roles} before {operation.Expires:d}: {Link(operation.Invitation, operation.To)}", operation.To),
             operation.SendId, ct);
 
     // Who it's for, as the provider's hint, and the invitation, which the page's accept names: signed in as another account, it says so.
@@ -1140,7 +1162,7 @@ accepts it ([Sign-in](sign-in.md#an-invitations-first-sign-in)).
 the caller's verified addresses (`scope.uninvited` otherwise), as the accepting write opens; its email is a job enqueued
 with the invitation, so it's sent only if it commits, and an email operation whose address isn't `[Personal]` refuses the
 start ([startup checks](reference/startup-checks.md#delivery-unmarked)); an accepting write composed without Levee.Invitations
-fails the build ([LEVEE235](rules.md#levee235-what-a-module-of-levees-own-provides-is-composed-with-it)). **You decide:** the role and expiry each
+fails the build ([LEVEE235](rules.md#levee235-what-a-module-of-levees-own-provides-is-composed-with-it)). **You decide:** the roles and expiry each
 invitation carries, the email operation and its send id, and the policy's arm for its sender.
 
 ### Verified addresses
@@ -1281,22 +1303,22 @@ level, by its own members. An operation names its organization (`IParentScopedOp
 <!-- snippet: organization-membership-contract -->
 ```csharp
 // An organization's own membership, at its level: its members name it, and the database pins their membership there as each
-// operation opens. A role granted here reaches every project under the organization; no project's role reaches the organization.
+// operation opens. A role granted here reaches every project under the organization; no project's roles reach the organization.
 [Operation("organizations.members", "member", Summary = "The organization's members.", Level = ScopeLevel.Parent)]
 public sealed record OrganizationMembers(string Organization) : IOperation<IReadOnlyList<OrganizationMember>>, IParentScopedOperation
 {
     string IParentScopedOperation.ParentKey => Organization;
 }
 
-[Operation("organizations.grant", "owner", Summary = "Changes a member's role in the organization, and so in every project under it.",
+[Operation("organizations.grant", "owner", Summary = "Sets a member's roles in the organization, and so in every project under it.",
     Level = ScopeLevel.Parent, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
-public sealed record GrantOrganizationMember(string Organization, string Subject, MemberRole Role) : IOperation<Unit>, IParentScopedOperation
+public sealed record GrantOrganizationMember(string Organization, string Subject, IReadOnlyList<MemberRole> Roles) : IOperation<Unit>, IParentScopedOperation
 {
     string IParentScopedOperation.ParentKey => Organization;
 }
 
 // The invitee's write at the organization's level, which makes them its member.
-[Operation("organizations.accept", "person", Summary = "Accepts the invitation to an organization, joining it with its role.", Level = ScopeLevel.Parent,
+[Operation("organizations.accept", "person", Summary = "Accepts the invitation to an organization, joining it with its roles.", Level = ScopeLevel.Parent,
     Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Joins = Join.Invited)]
 public sealed record AcceptOrganizationInvitation(string Organization) : IOperation<MyTenant>, IParentScopedOperation
 {
@@ -1316,7 +1338,7 @@ internal sealed class OrganizationMembersHandler(IMemberships memberships) : IOp
 {
     // At the organization's level, its members: a project's are listed from the project.
     public async Task<Result<IReadOnlyList<OrganizationMember>>> HandleAsync(OrganizationMembers operation, OperationContext context, CancellationToken ct) =>
-        Result<IReadOnlyList<OrganizationMember>>.Success([.. (await memberships.ListAsync(ct)).Select(m => new OrganizationMember(m.Subject, m.Role))]);
+        Result<IReadOnlyList<OrganizationMember>>.Success([.. (await memberships.ListAsync(ct)).Select(m => new OrganizationMember(m.Subject, Roles.Named(m.Roles)))]);
 }
 
 internal sealed class GrantOrganizationMemberHandler(IMemberships memberships) : IOperationHandler<GrantOrganizationMember, Unit>
@@ -1324,7 +1346,7 @@ internal sealed class GrantOrganizationMemberHandler(IMemberships memberships) :
     // The same call as a tenant's: at the organization's level, it's the organization's membership.
     public async Task<Result<Unit>> HandleAsync(GrantOrganizationMember operation, OperationContext context, CancellationToken ct)
     {
-        await memberships.GrantAsync(operation.Subject, operation.Role == MemberRole.Owner ? "owner" : "member", ct);
+        await memberships.GrantAsync(operation.Subject, Roles.Of(operation.Roles), ct);
         return Unit.Value;
     }
 }
@@ -1332,7 +1354,7 @@ internal sealed class GrantOrganizationMemberHandler(IMemberships memberships) :
 internal sealed class AcceptOrganizationInvitationHandler : IOperationHandler<AcceptOrganizationInvitation, MyTenant>
 {
     public Task<Result<MyTenant>> HandleAsync(AcceptOrganizationInvitation operation, OperationContext context, CancellationToken ct) =>
-        Task.FromResult<Result<MyTenant>>(new MyTenant(operation.Organization, context.Role!));
+        Task.FromResult<Result<MyTenant>>(new MyTenant(operation.Organization, Roles.Named(context.Roles)));
 }
 
 internal sealed class CreateOrganizationHandler(IMemberships memberships) : IOperationHandler<CreateOrganization, Unit>
@@ -1348,8 +1370,8 @@ internal sealed class CreateOrganizationHandler(IMemberships memberships) : IOpe
 <!-- end-snippet -->
 
 - **Held to the organization's own membership.** As the unit of work opens, the database pins the caller to their
-  membership of the organization the input names, or refuses it (`scope.member`); their role there must grant the access
-  (`scope.role`). A project's role never reaches the organization: owning one project is no authority over its siblings
+  membership of the organization the input names, or refuses it (`scope.member`); a role of theirs there must grant the
+  access (`scope.role`). A project's roles never reach the organization: owning one project is no authority over its siblings
   or over who belongs to the organization. A read sees the organization's own rows and no project's; a credential bound to
   a scope, a guest and the platform are refused, and a caller held to the organization (`IParentScopedPrincipal`) reads at
   its level by that hold and changes nothing there.
@@ -1357,14 +1379,15 @@ internal sealed class CreateOrganizationHandler(IMemberships memberships) : IOpe
   scope's `Key` null and its `Parent` the organization: a grant written for a tenant alone (`request.Scope.Key is not
   null`) refuses every member's work there. The scaffold's grants an owner's work where either is set,
   `(request.Scope.Key ?? request.Scope.Parent) is not null`, never across every scope, and the database holds them to
-  their role there.
+  their roles there.
 - **Its memberships, and its own rows.** `IMemberships` and `IInvitations`, at the organization's level, are the
   organization's: `GrantAsync`, `RevokeAsync`, `ListAsync`, `InviteAsync`, one change at a time per organization, none
   leaving it without a holder of the top role (`scope.last_owner`). A member's write there writes the organization's own rows
   too ([below](#an-organizations-own-rows)); it signals, sends, enqueues and starts nothing (refused as a bug, with the fix),
   and its audit is no one's scope, naming the organization in its own column, from the pin.
-- **Reaching every project.** In a project, a member is held to what their own role there and their organization's grant
-  together; `context.Role` is their own role there, else the organization's, and `context.ParentRole` the organization's.
+- **Reaching every project.** In a project, a member is held to what their own roles there and their organization's grant
+  together; `context.Roles` is both sets together (the pin keeps them apart, so an invitation tells a project's own member
+  from one the organization alone makes).
   A project's `ListAsync` lists its own members; a project whose owners are all the organization's needs none of its own.
   A write holds the project's mapping row and the organization's membership row for share, so a move or a revoke waits for
   its commit, and a read sees one snapshot of both. A project under an organization is the organization's: founding it is
@@ -1398,8 +1421,8 @@ level, and the organization's invitation email (`DeliverToParents`).
 
 The platform's staff, a back-office client or the platform's own work manage an organization they're no member of by naming
 it, from a platform operation (`Platform = true`), whoever the access policy lets send it: `IMemberships.ListAsync(organization)`,
-`GrantAsync(organization, subject, role)`, `RevokeAsync(organization, subject)`, and `IInvitations.InviteAsync(organization,
-address, role, expiresAt)`, `RevokeAsync(organization, id)`, `ListAsync(organization)`:
+`GrantAsync(organization, subject, roles)`, `RevokeAsync(organization, subject)`, and `IInvitations.InviteAsync(organization,
+address, roles, expiresAt)`, `RevokeAsync(organization, id)`, `ListAsync(organization)`:
 
 <!-- snippet: organization-administration-contract -->
 ```csharp
@@ -1410,7 +1433,7 @@ public sealed record AdminOrganizationMembers(string Organization) : IOperation<
 
 [Operation("organizations.admin_invite", "platform-admin", Summary = "Invites someone to an organization by address, its first owner included.",
     Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
-public sealed record AdminInviteToOrganization(string Organization, [property: Personal] string Address, MemberRole Role) : IOperation<Guid>;
+public sealed record AdminInviteToOrganization(string Organization, [property: Personal] string Address, IReadOnlyList<MemberRole> Roles) : IOperation<Guid>;
 ```
 <!-- end-snippet -->
 
@@ -1420,15 +1443,14 @@ internal sealed class AdminOrganizationMembersHandler(IMemberships memberships) 
 {
     // The same call a member makes at the organization's level, naming it.
     public async Task<Result<IReadOnlyList<OrganizationMember>>> HandleAsync(AdminOrganizationMembers operation, OperationContext context, CancellationToken ct) =>
-        Result<IReadOnlyList<OrganizationMember>>.Success([.. (await memberships.ListAsync(operation.Organization, ct)).Select(m => new OrganizationMember(m.Subject, m.Role))]);
+        Result<IReadOnlyList<OrganizationMember>>.Success([.. (await memberships.ListAsync(operation.Organization, ct)).Select(m => new OrganizationMember(m.Subject, Roles.Named(m.Roles)))]);
 }
 
 internal sealed class AdminInviteToOrganizationHandler(IInvitations invitations) : IOperationHandler<AdminInviteToOrganization, Guid>
 {
     // An organization with no member yet is invited its owner by address: accepting it at the organization's level makes them one.
     public async Task<Result<Guid>> HandleAsync(AdminInviteToOrganization operation, OperationContext context, CancellationToken ct) =>
-        (await invitations.InviteAsync(operation.Organization, operation.Address, operation.Role == MemberRole.Owner ? "owner" : "member",
-            context.Now.AddDays(14), ct)).Map(i => i.Id);
+        (await invitations.InviteAsync(operation.Organization, operation.Address, Roles.Of(operation.Roles), context.Now.AddDays(14), ct)).Map(i => i.Id);
 }
 ```
 <!-- end-snippet -->
@@ -1438,8 +1460,8 @@ internal sealed class AdminInviteToOrganizationHandler(IInvitations invitations)
   organization with none may be granted its owner), the same invitation refreshed by address and delivered through `DeliverToParents`, its
   inviter the platform's caller.
 - **A client grants no more than it holds.** A caller limited to access words (the back office's client, an
-  `IAccessLimitedPrincipal`) grants and invites only a role whose every word it holds, or it's refused
-  `access.beyond_issuer` ("The caller doesn't hold 'owner', so it can't invite as owner, which does."), as a member's
+  `IAccessLimitedPrincipal`) grants and invites only roles whose every word it holds, or it's refused
+  `access.beyond_issuer` ("The caller doesn't hold 'owner', so it can't invite as owner, which grants it."), as a member's
   invitation is. Its words are those it was registered for, not what the policy grants it: a back office that makes an
   organization's first owner is registered for every word the top role grants beside its own
   ([Sign-in](sign-in.md#you-write) shows it), and the policy still lets it send only its own operations. Staff and the
@@ -1464,7 +1486,7 @@ internal sealed class AdminInviteToOrganizationHandler(IInvitations invitations)
 **Held:** naming an organization from anything but a platform operation's handler, or changing one from an operation
 declaring no write, is
 refused as it runs ([run-time checks](reference/run-time-checks.md#security)); a caller limited to access words grants
-and invites only a role whose every word it holds (`access.beyond_issuer`); no change takes the last owner
+and invites only roles whose every word it holds (`access.beyond_issuer`); no change takes the last owner
 (`scope.last_owner`). **You decide:** who the policy lets send the platform's operation, the words a back office's
 client is registered for, and the email `DeliverToParents` delivers.
 
@@ -1556,7 +1578,7 @@ The write names its organization at its level, its access a word the member's ro
 
 <!-- snippet: organization-rename-contract -->
 ```csharp
-// The organization's own row, written by its member at its level: their role there grants the access, and the database writes
+// The organization's own row, written by its member at its level: a role of theirs there grants the access, and the database writes
 // only the rows of the organization their membership pins.
 [Operation("organizations.rename", "owner", Summary = "Renames the organization.", Level = ScopeLevel.Parent, Effects = Effects.Write,
     Idempotency = Idempotency.Idempotent)]

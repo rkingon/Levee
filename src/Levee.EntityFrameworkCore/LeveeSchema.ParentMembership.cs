@@ -2,14 +2,14 @@ namespace Levee.EntityFrameworkCore;
 
 public static partial class LeveeSchema
 {
-    /// <summary>Who belongs to each parent (an organization), with which role, reaching every partition under it.</summary>
+    /// <summary>Who belongs to each parent (an organization), with which roles, reaching every partition under it.</summary>
     internal const string ParentMembershipTable = "levee_parent_membership";
 
     /// <summary>
-    /// Membership at a parent's level (0.10.0): a parent's members, each reaching every partition under it with their role
-    /// there (its invitations are Levee.Invitations'). A member's operation at the parent's level, naming it, is pinned to their membership of it
+    /// Membership at a parent's level (0.10.0): a parent's members, each reaching every partition under it with their roles
+    /// there (a set since 0.25.0; its invitations are Levee.Invitations'). A member's operation at the parent's level, naming it, is pinned to their membership of it
     /// (<c>levee.parent_member</c>), a write after the parent's turn, so its changes take turns and a revoke waits for it; a
-    /// partition's member transaction is pinned to the union of its direct role and the one its parent's membership gives
+    /// partition's member transaction is pinned to its own roles and those its parent's membership gives, kept apart
     /// (<c>levee_membership_pin_inherited</c>), the mapping row and the parent's membership row held for share in a write, so
     /// a move and a revoke wait for its commit. Every parent key is compared as the declared parent column spells it.
     /// </summary>
@@ -17,10 +17,12 @@ public static partial class LeveeSchema
             create table if not exists {{schema}}.{{ParentMembershipTable}} (
               parent text not null check (parent <> ''),
               subject text not null check (subject <> ''),
-              role text not null check (role <> ''),
+              declared_roles text[] not null,
               granted_at timestamptz not null default now(),
-              primary key (parent, subject)
+              primary key (parent, subject),
+              constraint {{ParentMembershipTable}}_roles check ({{RolesHeld}})
             );
+            {{RolesFromRole($"{schema}.{ParentMembershipTable}", $"{ParentMembershipTable}_roles")}}
             create index if not exists {{ParentMembershipTable}}_subject on {{schema}}.{{ParentMembershipTable}} (subject);
             revoke all on table {{schema}}.{{ParentMembershipTable}} from public;
             -- p_key as a column of p_type spells it, so two spellings of one value ('01' and 1) are one key: only for a type
@@ -78,32 +80,42 @@ public static partial class LeveeSchema
             -- Whether p_partition has a holder of p_top, its own or through its parent's membership.
             create or replace function {{schema}}.levee_membership_top_held(p_partition text, p_top text) returns boolean language sql stable
               set search_path = {{schema}}, pg_temp
-              as $$ select exists (select 1 from {{schema}}.{{MembershipTable}} m where m.partition = p_partition and m.role = p_top)
+              as $$ select exists (select 1 from {{schema}}.{{MembershipTable}} m where m.partition = p_partition and p_top = any (m.declared_roles))
                 or exists (select 1 from {{schema}}.{{ScopeParentTable}} p join {{schema}}.{{ParentMembershipTable}} g on g.parent = p.parent
-                           where p.partition = p_partition and g.role = p_top) $$;
-            -- A member's role in the transaction's partition, its own and the one its parent's membership gives, pinning the
-            -- transaction to the partition where either is found, and its parent (none included), in
-            -- one look at the mapping: a write holds its own row, the mapping's and the parent's membership row for share, so a
-            -- revoke or a move waits for its commit. levee.member_inherited says the role is the parent's alone.
-            create or replace function {{schema}}.levee_membership_pin_inherited() returns table (o_role text, o_parent_role text)
+                           where p.partition = p_partition and p_top = any (g.declared_roles)) $$;
+            -- 0.25.0's shapes, a set of roles where one was: each dropped while it's still the one before, so the next makes it anew.
+            {{DroppedWhile($"{schema}.levee_membership_pin_inherited()", "TABLE(o_role text, o_parent_role text)")}}
+            {{DroppedWhile($"{schema}.levee_parent_membership_pin(text)", "text")}}
+            {{DroppedWhile($"{schema}.levee_parent_members_of(text)", "TABLE(subject text, role text)")}}
+            {{DroppedWhile($"{schema}.levee_parent_membership_list()", "TABLE(subject text, role text)")}}
+            {{DroppedWhile($"{schema}.levee_parent_membership_mine()", "TABLE(parent text, role text)")}}
+            {{DroppedWhile($"{schema}.levee_parent_membership_admin_list(text)", "TABLE(subject text, role text)")}}
+            drop function if exists {{schema}}.levee_parent_membership_set(text, text, text, text);
+            drop function if exists {{schema}}.levee_parent_membership_grant(text, text, text);
+            drop function if exists {{schema}}.levee_parent_membership_admin_grant(text, text, text, text);
+            -- A member's roles in the transaction's partition, their own and those their parent's membership gives, kept apart,
+            -- pinning the transaction to the partition where either is found, and its parent (none included), in one look at the
+            -- mapping: a write holds its own row, the mapping's and the parent's membership row for share, so a revoke, a change of
+            -- roles or a move waits for its commit. levee.member_inherited says the roles are the parent's alone.
+            create or replace function {{schema}}.levee_membership_pin_inherited() returns table (o_roles text[], o_parent_roles text[])
               language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
               as $$
               declare v_partition text := split_part(coalesce(current_setting('levee.scope', true), ''), '{{WorkScope.PartitionSeparator}}', 1);
               declare v_subject text := coalesce(current_setting('levee.subject', true), '');
               declare v_write boolean := current_setting('transaction_read_only') <> 'on';
-              declare v_role text;
+              declare v_roles text[];
               declare v_parent text;
-              declare v_parent_role text;
+              declare v_parent_roles text[];
               begin
                 if coalesce(current_setting('levee.membered', true), '') <> 'on' or {{schema}}.levee_platform() or v_partition = '' or v_subject = '' then
-                  return query select null::text, null::text;
+                  return query select null::text[], null::text[];
                   return;
                 end if;
                 if v_write then
-                  select m.role into v_role from {{schema}}.{{MembershipTable}} m where m.partition = v_partition and m.subject = v_subject for share;
+                  select m.declared_roles into v_roles from {{schema}}.{{MembershipTable}} m where m.partition = v_partition and m.subject = v_subject for share;
                 else
-                  select m.role into v_role from {{schema}}.{{MembershipTable}} m where m.partition = v_partition and m.subject = v_subject;
+                  select m.declared_roles into v_roles from {{schema}}.{{MembershipTable}} m where m.partition = v_partition and m.subject = v_subject;
                 end if;
                 -- A founding takes the mapping's lock before it reads the mapping, as levee_membership_found does again.
                 if coalesce(current_setting('levee.joining', true), '') = 'found' then
@@ -116,26 +128,26 @@ public static partial class LeveeSchema
                 end if;
                 if v_parent is not null then
                   if v_write then
-                    select g.role into v_parent_role from {{schema}}.{{ParentMembershipTable}} g where g.parent = v_parent and g.subject = v_subject for share;
+                    select g.declared_roles into v_parent_roles from {{schema}}.{{ParentMembershipTable}} g where g.parent = v_parent and g.subject = v_subject for share;
                   else
-                    select g.role into v_parent_role from {{schema}}.{{ParentMembershipTable}} g where g.parent = v_parent and g.subject = v_subject;
+                    select g.declared_roles into v_parent_roles from {{schema}}.{{ParentMembershipTable}} g where g.parent = v_parent and g.subject = v_subject;
                   end if;
                 end if;
                 perform set_config('levee.parent', '{{PinnedParent}}' || coalesce(v_parent, ''), true);
-                if v_role is not null or v_parent_role is not null then
+                if v_roles is not null or v_parent_roles is not null then
                   perform set_config('levee.member', '{{PinnedMember}}' || v_partition, true);
-                  perform set_config('levee.member_inherited', case when v_role is null then 'on' else '' end, true);
+                  perform set_config('levee.member_inherited', case when v_roles is null then 'on' else '' end, true);
                 end if;
-                return query select v_role, v_parent_role;
+                return query select v_roles, v_parent_roles;
               end $$;
-            -- A member's role at p_parent's level, pinning the transaction to that parent: a write after the parent's turn, its row
+            -- A member's roles at p_parent's level, pinning the transaction to that parent: a write after the parent's turn, its row
             -- held for share; null, pinning nothing, where they hold none or the transaction isn't a member's at no partition.
-            create or replace function {{schema}}.levee_parent_membership_pin(p_parent text) returns text language plpgsql volatile security definer
+            create or replace function {{schema}}.levee_parent_membership_pin(p_parent text) returns text[] language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
               as $$
               declare v_subject text := coalesce(current_setting('levee.subject', true), '');
               declare v_parent text;
-              declare v_role text;
+              declare v_roles text[];
               begin
                 if coalesce(current_setting('levee.membered', true), '') <> 'on' or {{schema}}.levee_platform()
                   or coalesce(current_setting('levee.scope', true), '') <> '' or v_subject = '' then
@@ -143,16 +155,16 @@ public static partial class LeveeSchema
                 end if;
                 v_parent := {{schema}}.levee_parent_key(p_parent);
                 if current_setting('transaction_read_only') = 'on' then
-                  select g.role into v_role from {{schema}}.{{ParentMembershipTable}} g where g.parent = v_parent and g.subject = v_subject;
+                  select g.declared_roles into v_roles from {{schema}}.{{ParentMembershipTable}} g where g.parent = v_parent and g.subject = v_subject;
                 else
                   perform {{schema}}.levee_parent_membership_turn(v_parent);
-                  select g.role into v_role from {{schema}}.{{ParentMembershipTable}} g where g.parent = v_parent and g.subject = v_subject for share;
+                  select g.declared_roles into v_roles from {{schema}}.{{ParentMembershipTable}} g where g.parent = v_parent and g.subject = v_subject for share;
                 end if;
-                if v_role is not null then
+                if v_roles is not null then
                   perform set_config('levee.parent', '{{PinnedParent}}' || v_parent, true);
                   perform set_config('levee.parent_member', '{{PinnedParent}}' || v_parent, true);
                 end if;
-                return v_role;
+                return v_roles;
               end $$;
             -- The parent a member's transaction at its level is pinned to: refused for any other.
             create or replace function {{schema}}.levee_parent_membership_parent(p_write boolean) returns text language plpgsql stable security definer
@@ -173,21 +185,22 @@ public static partial class LeveeSchema
             -- A parent's members and its memberships changed, by the parent's spelled key:
             -- what a member's call at its level and the platform's naming the parent both do, so they hold one rule. Neither
             -- checks who calls nor takes the parent's turn, so they're granted to no one.
-            create or replace function {{schema}}.levee_parent_members_of(p_parent text) returns table (subject text, role text) language sql stable
+            create or replace function {{schema}}.levee_parent_members_of(p_parent text) returns table (subject text, declared_roles text[]) language sql stable
               set search_path = {{schema}}, pg_temp
-              as $$ select g.subject, g.role from {{schema}}.{{ParentMembershipTable}} g where g.parent = p_parent order by g.subject $$;
-            -- p_subject a member of p_parent as p_role, leaving it a holder of p_top.
-            create or replace function {{schema}}.levee_parent_membership_set(p_parent text, p_subject text, p_role text, p_top text) returns void language plpgsql volatile
+              as $$ select g.subject, g.declared_roles from {{schema}}.{{ParentMembershipTable}} g where g.parent = p_parent order by g.subject $$;
+            -- p_subject a member of p_parent holding p_roles, the whole set in place of any they held, leaving it a holder of p_top.
+            create or replace function {{schema}}.levee_parent_membership_set(p_parent text, p_subject text, p_roles text[], p_top text) returns void language plpgsql volatile
               set search_path = {{schema}}, pg_temp
               as $$
+              declare v_roles text[] := {{schema}}.levee_roles(p_roles);
               begin
-                if coalesce(p_subject, '') = '' or coalesce(p_role, '') = '' or coalesce(p_top, '') = '' then
-                  raise exception 'A membership names a subject and a role' using errcode = '22023';
+                if coalesce(p_subject, '') = '' or coalesce(p_top, '') = '' then
+                  raise exception 'A membership names a subject and its roles' using errcode = '22023';
                 end if;
-                insert into {{schema}}.{{ParentMembershipTable}} as g (parent, subject, role) values (p_parent, p_subject, p_role)
-                  on conflict (parent, subject) do update set role = excluded.role,
-                    granted_at = case when g.role = excluded.role then g.granted_at else now() end;
-                if not exists (select 1 from {{schema}}.{{ParentMembershipTable}} g where g.parent = p_parent and g.role = p_top) then
+                insert into {{schema}}.{{ParentMembershipTable}} as g (parent, subject, declared_roles) values (p_parent, p_subject, v_roles)
+                  on conflict (parent, subject) do update set declared_roles = excluded.declared_roles,
+                    granted_at = case when g.declared_roles = excluded.declared_roles then g.granted_at else now() end;
+                if not exists (select 1 from {{schema}}.{{ParentMembershipTable}} g where g.parent = p_parent and p_top = any (g.declared_roles)) then
                   raise exception 'The parent would have no %', p_top using errcode = '{{LastOwnerState}}';
                 end if;
               end $$;
@@ -195,29 +208,29 @@ public static partial class LeveeSchema
             create or replace function {{schema}}.levee_parent_membership_unset(p_parent text, p_subject text, p_top text) returns boolean language plpgsql volatile
               set search_path = {{schema}}, pg_temp
               as $$
-              declare v_was text;
+              declare v_was text[];
               begin
                 if coalesce(p_subject, '') = '' or coalesce(p_top, '') = '' then
                   raise exception 'A membership names a subject' using errcode = '22023';
                 end if;
-                delete from {{schema}}.{{ParentMembershipTable}} g where g.parent = p_parent and g.subject = p_subject returning g.role into v_was;
-                if v_was = p_top and not exists (select 1 from {{schema}}.{{ParentMembershipTable}} g where g.parent = p_parent and g.role = p_top) then
+                delete from {{schema}}.{{ParentMembershipTable}} g where g.parent = p_parent and g.subject = p_subject returning g.declared_roles into v_was;
+                if p_top = any (v_was) and not exists (select 1 from {{schema}}.{{ParentMembershipTable}} g where g.parent = p_parent and p_top = any (g.declared_roles)) then
                   raise exception 'The parent would have no %', p_top using errcode = '{{LastOwnerState}}';
                 end if;
                 return v_was is not null;
               end $$;
-            create or replace function {{schema}}.levee_parent_membership_list() returns table (subject text, role text) language plpgsql stable security definer
+            create or replace function {{schema}}.levee_parent_membership_list() returns table (subject text, declared_roles text[]) language plpgsql stable security definer
               set search_path = {{schema}}, pg_temp
               as $$
               begin
                 return query select * from {{schema}}.levee_parent_members_of({{schema}}.levee_parent_membership_parent(false));
               end $$;
-            -- p_subject a member of the pinned parent as p_role, leaving it a holder of p_top. Its turn was taken as the write was pinned.
-            create or replace function {{schema}}.levee_parent_membership_grant(p_subject text, p_role text, p_top text) returns void language plpgsql volatile security definer
+            -- p_subject a member of the pinned parent holding p_roles, leaving it a holder of p_top. Its turn was taken as the write was pinned.
+            create or replace function {{schema}}.levee_parent_membership_grant(p_subject text, p_roles text[], p_top text) returns void language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
               as $$
               begin
-                perform {{schema}}.levee_parent_membership_set({{schema}}.levee_parent_membership_parent(true), p_subject, p_role, p_top);
+                perform {{schema}}.levee_parent_membership_set({{schema}}.levee_parent_membership_parent(true), p_subject, p_roles, p_top);
               end $$;
             -- p_subject no longer a member of the pinned parent, its turn taken as it was pinned: false when it wasn't one.
             create or replace function {{schema}}.levee_parent_membership_revoke(p_subject text, p_top text) returns boolean language plpgsql volatile security definer
@@ -227,15 +240,15 @@ public static partial class LeveeSchema
                 return {{schema}}.levee_parent_membership_unset({{schema}}.levee_parent_membership_parent(true), p_subject, p_top);
               end $$;
             -- The calling member's own parents: only in a member's transaction at no partition and no parent.
-            create or replace function {{schema}}.levee_parent_membership_mine() returns table (parent text, role text) language sql stable security definer
+            create or replace function {{schema}}.levee_parent_membership_mine() returns table (parent text, declared_roles text[]) language sql stable security definer
               set search_path = {{schema}}, pg_temp
-              as $$ select g.parent, g.role from {{schema}}.{{ParentMembershipTable}} g
+              as $$ select g.parent, g.declared_roles from {{schema}}.{{ParentMembershipTable}} g
                     where coalesce(current_setting('levee.membered', true), '') = 'on'
                       and coalesce(current_setting('levee.scope', true), '') = '' and not {{schema}}.levee_platform()
                       and coalesce(current_setting('levee.parent_member', true), '') = ''
                       and g.subject = coalesce(current_setting('levee.subject', true), '')
                     order by g.parent $$;
-            -- p_subject the first member of p_parent, as p_top: from a platform write (the one that makes the parent's row), after
+            -- p_subject the first member of p_parent, holding p_top: from a platform write (the one that makes the parent's row), after
             -- the parent's turn, refused where it has a member.
             create or replace function {{schema}}.levee_parent_membership_found(p_parent text, p_subject text, p_top text) returns text language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
@@ -256,7 +269,7 @@ public static partial class LeveeSchema
                 if exists (select 1 from {{schema}}.{{ParentMembershipTable}} g where g.parent = v_parent) then
                   raise exception 'The parent % has its members', v_parent using errcode = '{{TakenState}}';
                 end if;
-                insert into {{schema}}.{{ParentMembershipTable}} (parent, subject, role) values (v_parent, p_subject, p_top);
+                insert into {{schema}}.{{ParentMembershipTable}} (parent, subject, declared_roles) values (v_parent, p_subject, array[p_top]);
                 return v_parent;
               end $$;
             -- p_parent as its column spells it, named by the platform's transaction (0.12.0): refused in any other, and a change
@@ -278,17 +291,17 @@ public static partial class LeveeSchema
                 end if;
                 return v_parent;
               end $$;
-            create or replace function {{schema}}.levee_parent_membership_admin_list(p_parent text) returns table (subject text, role text) language plpgsql volatile security definer
+            create or replace function {{schema}}.levee_parent_membership_admin_list(p_parent text) returns table (subject text, declared_roles text[]) language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
               as $$
               begin
                 return query select * from {{schema}}.levee_parent_members_of({{schema}}.levee_parent_admin(p_parent, false));
               end $$;
-            create or replace function {{schema}}.levee_parent_membership_admin_grant(p_parent text, p_subject text, p_role text, p_top text) returns void language plpgsql volatile security definer
+            create or replace function {{schema}}.levee_parent_membership_admin_grant(p_parent text, p_subject text, p_roles text[], p_top text) returns void language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
               as $$
               begin
-                perform {{schema}}.levee_parent_membership_set({{schema}}.levee_parent_admin(p_parent, true), p_subject, p_role, p_top);
+                perform {{schema}}.levee_parent_membership_set({{schema}}.levee_parent_admin(p_parent, true), p_subject, p_roles, p_top);
               end $$;
             create or replace function {{schema}}.levee_parent_membership_admin_revoke(p_parent text, p_subject text, p_top text) returns boolean language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
@@ -335,8 +348,8 @@ public static partial class LeveeSchema
                 end if;
                 -- A block of its own, so a refusal takes back everything it changed and leaves the write's transaction usable.
                 begin
-                  with ended as (delete from {{schema}}.{{ParentMembershipTable}} g where g.parent = v_parent returning g.role)
-                    select count(*) filter (where e.role = p_top) into v_owners from ended e;
+                  with ended as (delete from {{schema}}.{{ParentMembershipTable}} g where g.parent = v_parent returning g.declared_roles)
+                    select count(*) filter (where p_top = any (e.declared_roles)) into v_owners from ended e;
                   lock table {{schema}}.{{ScopeParentTable}}, {{schema}}.{{MembershipTable}} in share mode;
                   if to_regprocedure('{{schema}}.levee_parent_clients_end(text)') is not null then
                     perform {{schema}}.levee_parent_clients_end(v_parent);
@@ -349,7 +362,7 @@ public static partial class LeveeSchema
                     select string_agg(t.partition, ', ' order by t.partition) into v_unowned from (
                       select p.partition from {{schema}}.{{ScopeParentTable}} p
                         where p.parent = v_parent
-                          and not exists (select 1 from {{schema}}.{{MembershipTable}} m where m.partition = p.partition and m.role = p_top)
+                          and not exists (select 1 from {{schema}}.{{MembershipTable}} m where m.partition = p.partition and p_top = any (m.declared_roles))
                         order by p.partition limit {{EndedUnowned}}) t;
                     if v_unowned is not null then
                       raise exception 'partitions' using errcode = '{{ParentHeldState}}', detail = v_unowned;
@@ -390,7 +403,7 @@ public static partial class LeveeSchema
                 end if;
                 return query select k.parent,
                     (select count(*)::integer from {{schema}}.{{ParentMembershipTable}} g where g.parent = k.parent),
-                    array(select g.subject from {{schema}}.{{ParentMembershipTable}} g where g.parent = k.parent and g.role = p_top order by g.subject limit {{DirectoryOwners}}),
+                    array(select g.subject from {{schema}}.{{ParentMembershipTable}} g where g.parent = k.parent and p_top = any (g.declared_roles) order by g.subject limit {{DirectoryOwners}}),
                     (select count(*)::integer from {{schema}}.{{ScopeParentTable}} m where m.parent = k.parent)
                   from unnest(p_parents) k(parent);
               end $$;
@@ -401,7 +414,7 @@ public static partial class LeveeSchema
             {{string.Join("\n", ParentMembershipFunctions(schema).Select(f => $"revoke all on function {f} from public;"))}}
             revoke all on function {{schema}}.levee_parent_membership_parent(boolean) from public;
             revoke all on function {{schema}}.levee_parent_members_of(text) from public;
-            revoke all on function {{schema}}.levee_parent_membership_set(text, text, text, text) from public;
+            revoke all on function {{schema}}.levee_parent_membership_set(text, text, text[], text) from public;
             revoke all on function {{schema}}.levee_parent_membership_unset(text, text, text) from public;
             revoke all on function {{schema}}.levee_parent_admin(text, boolean) from public;
             {{string.Join("\n", ParentAdminFunctions(schema).Concat(ParentDirectoryFunctions(schema)).Concat(ParentEndFunctions(schema)).Select(f => $"revoke all on function {f} from public;"))}}
@@ -417,14 +430,14 @@ public static partial class LeveeSchema
     internal static string[] ParentMembershipFunctions(string schema) =>
     [
         $"{schema}.levee_membership_pin_inherited()", $"{schema}.levee_parent_membership_pin(text)", $"{schema}.levee_parent_membership_list()",
-        $"{schema}.levee_parent_membership_grant(text, text, text)", $"{schema}.levee_parent_membership_revoke(text, text)",
+        $"{schema}.levee_parent_membership_grant(text, text[], text)", $"{schema}.levee_parent_membership_revoke(text, text)",
         $"{schema}.levee_parent_membership_mine()", $"{schema}.levee_parent_membership_found(text, text, text)",
     ];
 
     /// <summary>The functions the runtime role reaches a parent's memberships through, named by the platform (0.12.0).</summary>
     internal static string[] ParentAdminFunctions(string schema) =>
     [
-        $"{schema}.levee_parent_membership_admin_list(text)", $"{schema}.levee_parent_membership_admin_grant(text, text, text, text)",
+        $"{schema}.levee_parent_membership_admin_list(text)", $"{schema}.levee_parent_membership_admin_grant(text, text, text[], text)",
         $"{schema}.levee_parent_membership_admin_revoke(text, text, text)",
     ];
 

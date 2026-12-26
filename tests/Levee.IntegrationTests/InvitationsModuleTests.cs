@@ -69,7 +69,7 @@ public sealed class InvitationsModuleTests
     {
         var levee = new LeveeOptions().Invitations(i => i
             .Deliver(invite => new DeliveredOp(invite.Address, invite.Partition))
-            .DeliverToParents(invite => new SendOrgInvitation(invite.Id, invite.Address, invite.Partition, invite.Role, invite.InvitedBy)));
+            .DeliverToParents(invite => new SendOrgInvitation(invite.Id, invite.Address, invite.Partition, RoleText.Of(invite.Roles)!, invite.InvitedBy)));
         var services = new ServiceCollection();
 
         new InvitationsModule().Register(services, null, levee);

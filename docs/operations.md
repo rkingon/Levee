@@ -53,9 +53,9 @@ registration takes what the generator wrote:
 services.AddLeveeOperations(configuration, o => o // generated: the catalog, the dispatcher, every handler and adapter, ports bound
     .Membership(m => m.Role("owner", "owner", "member").Role("member", "member")) // who belongs to a tenant, and what each role grants
     .Invitations(i => i
-        .Deliver(invite => new SendInvitationEmail(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy, // an invitation's email,
+        .Deliver(invite => new SendInvitationEmail(invite.Id, invite.Address, invite.Partition, string.Join(", ", invite.Roles), invite.Expires, invite.InvitedBy, // an invitation's email,
             SendId: $"invitation:{invite.Id}:{invite.Expires.ToUnixTimeMilliseconds()}")) // one send per invitation and expiry (Levee.Invitations)
-        .DeliverToParents(invite => new SendOrganizationInvitationEmail(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, // an organization's,
+        .DeliverToParents(invite => new SendOrganizationInvitationEmail(invite.Id, invite.Address, invite.Partition, string.Join(", ", invite.Roles), invite.Expires, // an organization's,
             invite.InvitedBy, SendId: $"organization-invitation:{invite.Id}:{invite.Expires.ToUnixTimeMilliseconds()}"))) // the staff's invite too
     .Webhooks(w => w.Deliver(due => new DeliverEvent(due.Delivery, due.Scope))) // each tenant's events sent to its endpoints (Levee.Webhooks)
     .Staff() // the platform's staff, granted by address or domain (IStaff)
@@ -306,10 +306,10 @@ that may never run (LEVEE117).
 ```csharp
 // An owner invites by address, never by an opaque subject they can't know; inviting one again refreshes it. A tenant sends
 // at most 50 a day, counted with the invitation's own write.
-[Operation("members.invite", "owner", Summary = "Invites an email address or phone number to the tenant, with a role.", Effects = Effects.Write,
+[Operation("members.invite", "owner", Summary = "Invites an email address or phone number to the tenant, with its roles.", Effects = Effects.Write,
     Idempotency = Idempotency.Idempotent)]
 [Quota("invitations", By = QuotaBy.Scope, Limit = 50, WindowSeconds = 86400)]
-public sealed record InviteMember(string Tenant, [property: Personal] string Address, MemberRole Role) : IOperation<TenantInvitation>, IScopedOperation
+public sealed record InviteMember(string Tenant, [property: Personal] string Address, IReadOnlyList<MemberRole> Roles) : IOperation<TenantInvitation>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
@@ -320,7 +320,7 @@ public sealed record InviteMember(string Tenant, [property: Personal] string Add
 [Operation("invitations.mine", "person", Summary = "The invitations pending for the caller's verified addresses.", Unscoped = true)]
 public sealed record MyInvitations : IOperation<IReadOnlyList<MyInvitation>>;
 
-[Operation("invitations.accept", "person", Summary = "Accepts the invitation to a tenant, joining it with its role.", Effects = Effects.Write,
+[Operation("invitations.accept", "person", Summary = "Accepts the invitation to a tenant, joining it with its roles.", Effects = Effects.Write,
     Idempotency = Idempotency.Idempotent, Joins = Join.Invited)]
 public sealed record AcceptInvitation(string Tenant, Guid? Invitation = null) : IOperation<MyTenant>, IScopedOperation, IAcceptsInvitation
 {

@@ -1163,7 +1163,7 @@ internal static class Descriptors
         "The app composes Levee.Invitations, whose staff's levee.invitations.invite invites to an organization, and declares Deliver ({0}) for a "
         + "partition's invitations alone: an organization's invitation would be made and never sent, so the Host refuses to start. "
         + "Fix: declare its email apart, an operation of its own declared as {0} is, beside the partition's: .DeliverToParents(invite => "
-        + "new <YourSendOrganizationInvitation>(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))");
+        + "new <YourSendOrganizationInvitation>(invite.Id, invite.Address, invite.Partition, string.Join(\", \", invite.Roles), invite.Expires, invite.InvitedBy))");
 
     public static readonly DiagnosticDescriptor HolderFromInput = Rule(
         "LEVEE215", "A holder named by the input is the platform's own operation's",

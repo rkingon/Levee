@@ -56,7 +56,7 @@ public sealed partial class Dispatcher
         }
         var subject = principal.Subject;
         var scoped = Confine(ScopeOf(descriptor, subscription.Value, principal), descriptor, principal);
-        var view = new System.Runtime.CompilerServices.StrongBox<(string? Role, string? ParentRole)>();
+        var view = new System.Runtime.CompilerServices.StrongBox<HeldRoles?>();
         var opened = await OpenAsync(descriptor, subscription.Value, principal, scoped, observed, ct, view);
         if (!opened.IsSuccess)
         {
@@ -86,7 +86,7 @@ public sealed partial class Dispatcher
         {
             opened.Descriptor.Name, opened.Subject, StaffDelegation.ClientOf(caller),
             CredentialLimits.Of(caller)?.Order(StringComparer.Ordinal).ToArray(), opened.Held?.Scope, opened.Held?.Holder,
-            opened.Scope.Key, opened.Scope.Parent, opened.Scope.Platform, opened.View.Role, opened.View.ParentRole, opened.Input,
+            opened.Scope.Key, opened.Scope.Parent, opened.Scope.Platform, opened.View?.Bound, opened.Input,
         });
         return Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(facts)));
     }
@@ -152,13 +152,13 @@ public sealed partial class Dispatcher
         observed.Scoped(opened.Scope);
         try
         {
-            var view = new System.Runtime.CompilerServices.StrongBox<(string? Role, string? ParentRole)>();
+            var view = new System.Runtime.CompilerServices.StrongBox<HeldRoles?>();
             var refused = await AuthorizeAsync(opened.Descriptor, opened.Subscription, now, opened.Scope, observed, ct)
                 ?? await AdmitAsync(opened.Descriptor, opened.Subscription, now, opened.Scope, observed, ct, view);
-            // What a resumable stream sent was read as the role it opened with, and a position it hands out is bound to it: a
-            // caller who now reads as another opens it again, and is told to discard what it holds.
-            return refused ?? (opened.Resumes && view.Value != opened.View
-                ? Error.Unavailable(LeveeErrors.ViewChanged, "The stream's caller now reads it as another role: open it again.")
+            // What a resumable stream sent was read as the roles it opened with, and a position it hands out is bound to them: a
+            // caller who now holds other roles there opens it again, and is told to discard what it holds.
+            return refused ?? (opened.Resumes && !Equals(view.Value, opened.View)
+                ? Error.Unavailable(LeveeErrors.ViewChanged, "The stream's caller now holds other roles where it reads: open it again.")
                 : null);
         }
         catch (Exception e) when (!(e is OperationCanceledException && ct.IsCancellationRequested))
@@ -324,7 +324,7 @@ public sealed partial class Dispatcher
         OpenAsync(descriptor, subscription, principal, Confine(ScopeOf(descriptor, subscription, principal), descriptor, principal), observed, ct);
 
     private async Task<Result<IAsyncEnumerable<object?>>> OpenAsync(OperationDescriptor descriptor, IOperation subscription, Principal principal,
-        Result<WorkScope> scoped, Observation observed, CancellationToken ct, System.Runtime.CompilerServices.StrongBox<(string? Role, string? ParentRole)>? view = null)
+        Result<WorkScope> scoped, Observation observed, CancellationToken ct, System.Runtime.CompilerServices.StrongBox<HeldRoles?>? view = null)
     {
         observed.Input = SafeRedact(subscription);
         if (scoped.IsSuccess)

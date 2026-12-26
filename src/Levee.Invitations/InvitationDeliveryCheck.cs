@@ -52,11 +52,13 @@ internal sealed class InvitationDeliveryCheck(InvitationOptions invitations, Ope
         return Task.FromResult<IReadOnlyList<string>>(problems);
     }
 
+    private static readonly IReadOnlySet<MembershipRole> Sample = new HashSet<MembershipRole> { "role" };
+
     /// <summary>Why the operation made for an invitation doesn't carry its address to the handler, or keeps it in the audit; null when it holds.</summary>
     internal static string? Unmarked(InvitationDeliverer delivery, ScopeLevel level = ScopeLevel.Partition)
     {
         const string first = "first@example.test", second = "second@example.test";
-        var made = delivery.Make(new InvitationDelivery(Guid.Empty, first, "partition", "role", DateTimeOffset.UnixEpoch, "inviter") { Level = level });
+        var made = delivery.Make(new InvitationDelivery(Guid.Empty, first, "partition", Sample, DateTimeOffset.UnixEpoch, "inviter") { Level = level });
         if (made.GetType() != delivery.Operation)
         {
             return $"is made as {made.GetType().Name}, not the declared {delivery.Operation.Name}";
@@ -65,7 +67,7 @@ internal sealed class InvitationDeliveryCheck(InvitationOptions invitations, Ope
         {
             return "is made without the invitation's address, so it would be sent to no one";
         }
-        var other = delivery.Make(new InvitationDelivery(Guid.Empty, second, "partition", "role", DateTimeOffset.UnixEpoch, "inviter") { Level = level });
+        var other = delivery.Make(new InvitationDelivery(Guid.Empty, second, "partition", Sample, DateTimeOffset.UnixEpoch, "inviter") { Level = level });
         var redacted = LeveeJson.Redact(made, delivery.Operation);
         return redacted.Contains(first, StringComparison.Ordinal) || redacted != LeveeJson.Redact(other, delivery.Operation)
             ? "keeps the address in a member the audit records whole"

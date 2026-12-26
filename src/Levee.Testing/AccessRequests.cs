@@ -17,7 +17,7 @@ public static class AccessRequests
 
     /// <summary>
     /// As <see cref="For(string, Principal, WorkScope)"/>, for a write that makes its caller a member as it opens
-    /// (<paramref name="joins"/>): its caller's role there is the one it joins as, so no role of theirs is checked.
+    /// (<paramref name="joins"/>): its caller's roles there are the ones it joins with, so none of theirs is checked.
     /// </summary>
     public static AccessRequest For(string access, Principal principal, WorkScope scope, Join joins)
     {

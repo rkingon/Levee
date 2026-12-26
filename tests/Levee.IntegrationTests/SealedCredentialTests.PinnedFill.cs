@@ -36,7 +36,7 @@ public sealed partial class SealedCredentialTests
         await connection.OpenAsync(Ct);
         await using var transaction = await connection.BeginTransactionAsync(Ct);
         await LeveeOwner.AcrossScopesAsync(transaction, Ct);
-        await LeveeOwner.GrantMembershipAsync(transaction, tenant, PinnedFill.Subject, "reader", Ct);
+        await LeveeOwner.GrantMembershipAsync(transaction, tenant, PinnedFill.Subject, ["reader"], Ct);
         await transaction.CommitAsync(Ct);
         return new(app, owner);
     }

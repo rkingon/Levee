@@ -33,7 +33,7 @@ public sealed record PlatformOrgMembers(string Organization) : IOperation<IReadO
 internal sealed class PlatformOrgMembersHandler(IMemberships memberships) : IOperationHandler<PlatformOrgMembers, IReadOnlyList<string>>
 {
     public async Task<Result<IReadOnlyList<string>>> HandleAsync(PlatformOrgMembers operation, OperationContext context, CancellationToken ct) =>
-        Result<IReadOnlyList<string>>.Success([.. (await memberships.ListAsync(operation.Organization, ct)).Select(m => $"{m.Subject}:{m.Role}")]);
+        Result<IReadOnlyList<string>>.Success([.. (await memberships.ListAsync(operation.Organization, ct)).Select(m => $"{m.Subject}:{RoleText.Of(m.Roles)}")]);
 }
 
 [Operation("org_admin.grant", "org.platform", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
@@ -42,7 +42,7 @@ public sealed record PlatformGrant(string Organization, string Subject, string R
 internal sealed class PlatformGrantHandler(IMemberships memberships) : IOperationHandler<PlatformGrant, Unit>
 {
     public Task<Result<Unit>> HandleAsync(PlatformGrant operation, OperationContext context, CancellationToken ct) =>
-        memberships.GrantAsync(operation.Organization, operation.Subject, operation.Role, ct);
+        memberships.GrantAsync(operation.Organization, operation.Subject, RoleText.Parse(operation.Role), ct);
 }
 
 [Operation("org_admin.found", "org.platform", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
@@ -73,7 +73,7 @@ internal sealed class PlatformInviteHandler(IInvitations invitations) : IOperati
 {
     public async Task<Result<Guid>> HandleAsync(PlatformInvite operation, OperationContext context, CancellationToken ct)
     {
-        var invited = await invitations.InviteAsync(operation.Organization, operation.Address, operation.Role, context.Now.AddDays(7), ct);
+        var invited = await invitations.InviteAsync(operation.Organization, operation.Address, RoleText.Parse(operation.Role), context.Now.AddDays(7), ct);
         return invited.IsSuccess ? invited.Value.Id : invited.Error;
     }
 }
@@ -93,7 +93,7 @@ public sealed record PlatformOrgInvitations(string Organization) : IOperation<IR
 internal sealed class PlatformOrgInvitationsHandler(IInvitations invitations) : IOperationHandler<PlatformOrgInvitations, IReadOnlyList<string>>
 {
     public async Task<Result<IReadOnlyList<string>>> HandleAsync(PlatformOrgInvitations operation, OperationContext context, CancellationToken ct) =>
-        Result<IReadOnlyList<string>>.Success([.. (await invitations.ListAsync(operation.Organization, ct)).Select(i => $"{i.Address}:{i.Role}:{i.State}:{i.InvitedBy}")]);
+        Result<IReadOnlyList<string>>.Success([.. (await invitations.ListAsync(operation.Organization, ct)).Select(i => $"{i.Address}:{RoleText.Of(i.Roles)}:{i.State}:{i.InvitedBy}")]);
 }
 
 /// <summary>A platform read that tries to change a parent's membership: refused, since a read commits nothing.</summary>
@@ -103,7 +103,7 @@ public sealed record PlatformGrantInRead(string Organization, string Subject, st
 internal sealed class PlatformGrantInReadHandler(IMemberships memberships) : IOperationHandler<PlatformGrantInRead, Unit>
 {
     public Task<Result<Unit>> HandleAsync(PlatformGrantInRead operation, OperationContext context, CancellationToken ct) =>
-        memberships.GrantAsync(operation.Organization, operation.Subject, operation.Role, ct);
+        memberships.GrantAsync(operation.Organization, operation.Subject, RoleText.Parse(operation.Role), ct);
 }
 
 /// <summary>The platform's operations declaring only a vendor's effect that invite to, or found, a parent: writable, and declaring no write.</summary>
@@ -113,7 +113,7 @@ public sealed record PlatformInviteOutside(string Organization, [property: Perso
 internal sealed class PlatformInviteOutsideHandler(IInvitations invitations) : IOperationHandler<PlatformInviteOutside, string>
 {
     public Task<Result<string>> HandleAsync(PlatformInviteOutside operation, OperationContext context, CancellationToken ct) =>
-        Misuse.RefusalAsync(() => invitations.InviteAsync(operation.Organization, operation.Address, "owner", context.Now.AddDays(7), ct));
+        Misuse.RefusalAsync(() => invitations.InviteAsync(operation.Organization, operation.Address, ["owner"], context.Now.AddDays(7), ct));
 }
 
 [Operation("org_admin.found_outside", "org.platform", Platform = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
@@ -135,7 +135,7 @@ public sealed record MemberNamesParent(string Organization, string Other) : IOpe
 internal sealed class MemberNamesParentHandler(IMemberships memberships) : IOperationHandler<MemberNamesParent, Unit>
 {
     public Task<Result<Unit>> HandleAsync(MemberNamesParent operation, OperationContext context, CancellationToken ct) =>
-        memberships.GrantAsync(operation.Other, context.Principal.Subject, "owner", ct);
+        memberships.GrantAsync(operation.Other, context.Principal.Subject, ["owner"], ct);
 }
 
 /// <summary>
@@ -149,7 +149,7 @@ internal sealed class PlatformNestedHandler(IInvitations invitations, Dispatcher
 {
     public async Task<Result<Unit>> HandleAsync(PlatformNested operation, OperationContext context, CancellationToken ct)
     {
-        var invited = await invitations.InviteAsync(operation.Organization, "first@example.test", "owner", context.Now.AddDays(7), ct);
+        var invited = await invitations.InviteAsync(operation.Organization, "first@example.test", ["owner"], context.Now.AddDays(7), ct);
         if (!invited.IsSuccess)
         {
             return invited.Error;
@@ -168,7 +168,7 @@ internal sealed class PlatformGrantThenWriteHandler(IMemberships memberships, Di
 {
     public async Task<Result<Unit>> HandleAsync(PlatformGrantThenWrite operation, OperationContext context, CancellationToken ct)
     {
-        var granted = await memberships.GrantAsync(operation.Organization, operation.Owner, "owner", ct);
+        var granted = await memberships.GrantAsync(operation.Organization, operation.Owner, ["owner"], ct);
         return granted.IsSuccess ? await dispatcher.SendAsync(new AddProjectNote(operation.Project), new Person(operation.Owner), ct) : granted.Error;
     }
 }
