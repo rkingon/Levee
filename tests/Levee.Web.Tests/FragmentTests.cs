@@ -196,7 +196,7 @@ public sealed class FragmentTests
         var escaped = await RenderAsync<HxLink>(new() { ["Href"] = "/customers/Acme%20Co" });
         var swap = await Assert.ThrowsAsync<InvalidOperationException>(() => RenderAsync<HxLink>(new() { ["Href"] = "/orders", ["hx-swap"] = "outerHTML" }));
 
-        Assert.Equal("""<a class="tab" href="/orders?tab=billing#top" hx-boost="true" hx-swap="innerHTML show:none" hx-sync="body:replace">Billing</a>""", html);
+        Assert.Equal("""<a class="tab" href="/orders?tab=billing#top" hx-boost="true" hx-swap="innerHTML show:none" data-levee-keeps-place="">Billing</a>""", html);
         Assert.Contains("href=\"/app/orders?tab=billing\"", mounted, StringComparison.Ordinal);
         Assert.Contains("href=\"/customers/Acme%20Co\"", escaped, StringComparison.Ordinal);
         Assert.Contains("<HxLink> is given hx-swap, which it writes itself", swap.Message, StringComparison.Ordinal);

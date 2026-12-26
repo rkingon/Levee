@@ -27,7 +27,86 @@ export function configureHtmx(): void {
   sendAntiforgery();
   followLive();
   followSignInPage();
+  keepPlace();
   refreshRegions();
+}
+
+/** A link that keeps the reader's place (`<HxLink>`). */
+const keepsPlace = '[data-levee-keeps-place]';
+
+/**
+ * The window held where the reader was through a navigation that keeps their place: the page it brings may be shorter until
+ * its regions have fetched (a placeholder where the content was), and a browser clamps the scroll to a shorter page and
+ * never gives it back. So the document keeps the height it had until every request the new page sends has ended, then
+ * takes its own.
+ */
+function keepPlace(): void {
+  let held = false;
+  let settled = false;
+  let sent = 0;
+  let longest: ReturnType<typeof setTimeout> | undefined;
+  const root = document.documentElement;
+  const release = (): void => {
+    if (!held || !settled || sent > 0) return;
+    held = false;
+    clearTimeout(longest);
+    root.style.minHeight = '';
+  };
+  // The element that asked: a swap's and a settle's own element is the body they went into.
+  const asker = (event: Event): unknown => {
+    const { elt, requestConfig } = (event as CustomEvent<{ elt?: unknown; requestConfig?: { elt?: unknown } }>).detail ?? {};
+    return requestConfig?.elt ?? elt;
+  };
+  const placed = (event: Event): boolean => {
+    const asked = asker(event);
+    return asked instanceof Element && asked.matches(keepsPlace);
+  };
+  // One page at a time, the last clicked shown: an earlier link's answer arriving after is never swapped in, and nothing is
+  // aborted, which htmx would log as a failure.
+  let latest: unknown;
+  document.addEventListener('htmx:beforeRequest', (event) => {
+    if (placed(event)) latest = asker(event);
+  });
+  document.addEventListener('htmx:beforeSwap', (event) => {
+    if (!placed(event)) return;
+    if (asker(event) !== latest) {
+      (event as CustomEvent<{ shouldSwap: boolean }>).detail.shouldSwap = false;
+      return;
+    }
+    root.style.minHeight = `${root.scrollHeight}px`;
+    [held, settled, sent] = [true, false, 0];
+    clearTimeout(longest);
+    // However the new page's requests go, it's held no longer than this.
+    longest = setTimeout(() => {
+      [settled, sent] = [true, 0];
+      release();
+    }, 10_000);
+  });
+  // The page's own regions ask once it's swapped in, a view transition's update after the navigation's request has ended.
+  document.addEventListener('htmx:beforeRequest', (event) => {
+    if (held && !placed(event)) sent++;
+  });
+  const answered = (): void => {
+    sent = Math.max(0, sent - 1);
+    setTimeout(release, 0);
+  };
+  // A region's answer is in once it has settled, a view transition's update after its request has ended; one that swaps
+  // nothing (a 204, a failure the page shows elsewhere) is in as its request ends.
+  document.addEventListener('htmx:afterRequest', (event) => {
+    if (!held || placed(event)) return;
+    const status = (event as CustomEvent<{ xhr?: XMLHttpRequest }>).detail.xhr?.status ?? 0;
+    if (status === 204 || status === 0 || (status >= 400 && status !== 422)) answered();
+  });
+  document.addEventListener('htmx:afterSettle', (event) => {
+    if (!held) return;
+    if (!placed(event)) {
+      answered();
+      return;
+    }
+    settled = true;
+    // Its regions' load triggers fire as it's processed: released after them, or now where it sends nothing.
+    setTimeout(release, 0);
+  });
 }
 
 const regions = '[data-levee-region]';

@@ -8,7 +8,9 @@ from: the maintainer
 
 Built: `<HxLink Href="/orders?tab=billing">` in Levee.Web, a link to a page of the web's sent as a boosted navigation that
 swaps the page's body in with the window left where it was (`hx-swap="innerHTML show:none"`), so changing a tab renders
-the page on the server again without scrolling to the top. `Href` is a page of the web's, from its root, the mount added;
+the page on the server again without scrolling to the top. The runtime holds the document's height until the new page's
+regions have fetched, so one shorter meanwhile never clamps the window, and shows the last tab clicked whichever answers
+first, aborting nothing. `Href` is a page of the web's, from its root, the mount added;
 anything else refuses to render. A link writing `hx-swap` by hand is told to let `<HxLink>` write it (LEVEE035)
 ([Moving between pages](../web.md#moving-between-pages)).
 

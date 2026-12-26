@@ -1048,8 +1048,10 @@ writing `hx-swap` by hand is refused, [LEVEE035](rules.md#levee035-htmx-is-wired
 `Href` is the page's path from the web's root, as its route is, the mount added; one that isn't a page of the web's (a
 query alone, a relative path, another origin, a dot segment) refuses to render, since a boosted request is only the web
 asking itself. What the page brings is swapped in as a load renders it: its regions fetch, its stream opens, and the
-old page's stream closes. A later click replaces the navigation in flight, so the page shown is the address pushed. Only the navigation is held
-to the window: a link to a fragment (`#billing`) still goes there. Without script
+old page's stream closes. The document keeps the height it had until those regions are in, so a page shorter until it
+has fetched never clamps the window to its top. Of two tabs clicked in turn, the page shown is the last clicked, its
+address pushed, whichever answers first. Only the navigation is held to the window: a link to a fragment (`#billing`)
+still goes there. Without script
 it's a plain link, back and forward load the page as they always do, and it isn't prefetched, being boosted.
 
 A Content-Security-Policy that limits inline scripts allows the rules with `'inline-speculation-rules'` in its

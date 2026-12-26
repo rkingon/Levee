@@ -373,8 +373,9 @@ public sealed class HxLink : ComponentBase
         builder.AddAttribute(3, "hx-boost", "true");
         // Boosted, htmx swaps the body and scrolls to its top; show:none keeps the window where the reader left it.
         builder.AddAttribute(4, "hx-swap", "innerHTML show:none");
-        // One page at a time: a later click replaces the navigation in flight, so the page shown is the address pushed.
-        builder.AddAttribute(5, "hx-sync", "body:replace");
+        // The runtime shows the last one clicked, and holds the window's height until the page's regions have fetched, so a
+        // shorter page never clamps it.
+        builder.AddAttribute(5, "data-levee-keeps-place", "");
         builder.AddContent(6, ChildContent);
         builder.CloseElement();
     }

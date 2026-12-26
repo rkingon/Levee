@@ -1,13 +1,14 @@
 @page "/tabs"
-@* A tab is the same page with another query: changed, the page is rendered again and the window stays where it was. *@
+@* A tab is the same page with another query: changed, the page is rendered again and the window stays where it was, though
+   what's above the tabs is a region that fetches its content again, shorter until it has. *@
 <main class="mx-auto max-w-2xl p-4">
-    <div style="height: 1500px">Above the tabs.</div>
+    <HxRegion Get="@Tall.For()"><p>Loading</p></HxRegion>
     <nav>
         <HxLink Href="/tabs?tab=summary" id="tab-summary" aria-current="@(Tab is "billing" ? null : "page")">Summary</HxLink>
         <HxLink Href="/tabs?tab=billing" id="tab-billing" aria-current="@(Tab is "billing" ? "page" : null)">Billing</HxLink>
     </nav>
     <p id="tab">@(Tab is "billing" ? "Billing" : "Summary")</p>
-    <div style="height: 1500px">Below the tabs.</div>
+    <div style="height: 300px">Below the tabs.</div>
 </main>
 
 @code {

@@ -2,20 +2,21 @@
 
 ## 0.24.2 (2026-12-26)
 
-The dev sign-in page offers the app's accounts, and a tab keeps the reader's place. Under `dotnet levee dev`, the dev provider's page offers each account holding a login of the scheme, as the provider last signed it in (email, name, claims), beside the people the Host declares and those used lately, in one dropdown, so a restart forgets no one the database holds. `<HxLink Href="/orders?tab=billing">` in Levee.Web is a link to a page of the web's that renders it on the server again without scrolling to the top, and LEVEE035 tells a link writing `hx-swap` by hand to use it. Nothing to migrate.
+The dev sign-in page offers the app's accounts, and a tab keeps the reader's place. Under `dotnet levee dev`, the dev provider's page offers each account holding a login of the scheme, as the dev provider last answered for it (email, name, claims), beside the people the Host declares and those used lately, in one dropdown, so a restart forgets no one the database holds. `<HxLink Href="/orders?tab=billing">` in Levee.Web is a link to a page of the web's that renders it on the server again without scrolling to the top, and LEVEE035 tells a link writing `hx-swap` by hand to use it. Nothing to migrate.
 
 ### Levee.Identity.Host
 - **The dev sign-in page offers the app's accounts, in one list:** under `dotnet levee dev`, the dev provider's page offers
-  each account holding a login of the scheme, as the provider last signed it in (email, name, claims), beside the people
+  each account holding a login of the scheme, as the dev provider last answered for it (email, name, claims), beside the people
   the Host declares and those used lately, in one dropdown with one "Sign in", so a restart forgets no one the database
   holds. Who the provider answered as is kept with the login in Identity's own token table (`levee.dev:`); a login from
-  before is offered by its subject alone. `dotnet levee dev signin --as` naming an account's subject or email signs in as it
-  last signed in ([sign in](docs/dev.md#sign-in), [the decision](docs/decisions/the-dev-sign-in-page-offers-the-apps-accounts.md)).
+  before is offered by its subject alone. `dotnet levee dev signin --as` naming an account's subject or email signs in as that
+  account ([sign in](docs/dev.md#sign-in), [the decision](docs/decisions/the-dev-sign-in-page-offers-the-apps-accounts.md)).
 
 ### Levee.Web
 - **`<HxLink Href="/orders?tab=billing">`:** a link to a page of the web's that keeps the reader's place: a boosted
   navigation whose page the server renders whole, swapped in with the window left where it was, never scrolled to the
-  top; without script, a plain link. `Href` is the page's path from the web's root, the mount added; anything else refuses
+  top, though the page is shorter until its regions fetch; the last tab clicked is the one shown; without script, a plain
+  link. `Href` is the page's path from the web's root, the mount added; anything else refuses
   to render ([Moving between pages](docs/web.md#moving-between-pages), [the decision](docs/decisions/a-link-that-keeps-the-readers-place.md)).
 
 ### Levee.Analyzers

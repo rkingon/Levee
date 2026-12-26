@@ -989,7 +989,7 @@ describe("a link that keeps the reader's place", () => {
     };
     try {
       history.replaceState(null, '', '/app/orders?tab=summary');
-      render('<nav><a id="billing" href="/app/orders?tab=billing" hx-boost="true" hx-swap="innerHTML show:none" hx-sync="body:replace">Billing</a></nav><p>Summary</p>');
+      render('<nav><a id="billing" href="/app/orders?tab=billing" hx-boost="true" hx-swap="innerHTML show:none" data-levee-keeps-place>Billing</a></nav><p>Summary</p>');
       htmx.process(document.body);
       document.getElementById('billing').click();
       const sent = HeldXhr.sent.at(-1);
@@ -1002,19 +1002,25 @@ describe("a link that keeps the reader's place", () => {
       assert.equal(document.getElementById('tab')?.textContent, 'Billing');
       assert.deepEqual(scrolled, []);
 
-      // Two tabs clicked in turn, answered the other way round: the page shown is the last one clicked, the address pushed.
-      const link = (id, tab) => `<a id="${id}" href="/app/orders?tab=${tab}" hx-boost="true" hx-swap="innerHTML show:none" hx-sync="body:replace">${tab}</a>`;
-      render(`<nav>${link('to-first', 'first')}${link('to-second', 'second')}</nav>`);
-      htmx.process(document.body);
-      document.getElementById('to-first').click();
-      const first = HeldXhr.sent.at(-1);
-      document.getElementById('to-second').click();
-      const second = HeldXhr.sent.at(-1);
-      second.answer(200, page('Second', '<p id="tab">second</p>'));
-      first.answer(200, page('First', '<p id="tab">first</p>'));
-      assert.notEqual(first, second);
-      assert.equal(document.getElementById('tab')?.textContent, 'second');
-      assert.equal(location.search, '?tab=second');
+      // Two tabs clicked in turn, both sent and neither aborted: answered in order or the other way round, the page shown
+      // last is the one clicked last, its address pushed.
+      const link = (id, tab) => `<a id="${id}" href="/app/orders?tab=${tab}" hx-boost="true" hx-swap="innerHTML show:none" data-levee-keeps-place>${tab}</a>`;
+      for (const inOrder of [true, false]) {
+        history.replaceState(null, '', '/app/orders?tab=summary');
+        render(`<nav>${link('to-first', 'first')}${link('to-second', 'second')}</nav>`);
+        htmx.process(document.body);
+        document.getElementById('to-first').click();
+        const first = HeldXhr.sent.at(-1);
+        document.getElementById('to-second').click();
+        const second = HeldXhr.sent.at(-1);
+        assert.notEqual(first, second);
+        for (const [sent, tab] of inOrder ? [[first, 'first'], [second, 'second']] : [[second, 'second'], [first, 'first']]) {
+          sent.answer(200, page(tab, `<p id="tab">${tab}</p>`));
+        }
+        assert.equal(document.getElementById('tab')?.textContent, 'second', inOrder ? 'in order' : 'reversed');
+        assert.equal(location.search, '?tab=second');
+        assert.equal(first.aborted, undefined);
+      }
 
       // The same navigation boosted as htmx's default swaps it: to the top, which is what the link's swap leaves out.
       render('<a id="plain" href="/app/orders?tab=summary" hx-boost="true">Summary</a>');
