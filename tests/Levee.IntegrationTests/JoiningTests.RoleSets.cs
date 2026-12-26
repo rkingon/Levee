@@ -173,6 +173,40 @@ public sealed partial class JoiningTests
         Assert.Equal([$"{Acme}:inviter"], (await dispatcher.SendAsync(new MyInvitations(), dee, Ct)).Value.Select(i => $"{i.Workspace}:{i.Role}"));
     }
 
+    /// <summary>An invitation that lapses while its acceptance waits for the partition's turn grants nothing and stays as it was.</summary>
+    [Fact]
+    public async Task An_invitation_that_expires_while_its_acceptance_waits_for_the_turn_grants_nothing()
+    {
+        var db = await DatabaseAsync();
+        var eve = Unique("eve");
+        var canonical = Addresses.Canonical($"{eve}@example.test")!;
+        await OwnerAsync(db.Owner, $"""
+            insert into levee_invitation (id, partition, address, canonical, declared_roles, invited_by, expires_at) values
+              (gen_random_uuid(), '{Acme}', '{eve}@example.test', '{canonical}', array['reader'], 'ada', clock_timestamp() + interval '2 seconds');
+            """);
+        await using var holding = new NpgsqlConnection(db.App);
+        await using var accepting = new NpgsqlConnection(db.App);
+        await holding.OpenAsync(Ct);
+        await accepting.OpenAsync(Ct);
+        await using var hold = await holding.BeginTransactionAsync(Ct);
+        await RunAsync(holding, hold, $"select set_config('levee.scope', '{Acme}', true), set_config('levee.platform', 'off', true)");
+        await RunAsync(holding, hold, "select true from levee_membership_grant('zed', array['reader'], 'owner')");
+        await using var accept = await accepting.BeginTransactionAsync(Ct);
+        await RunAsync(accepting, accept, $"""
+            select set_config('levee.membered', 'on', true), set_config('levee.subject', '{eve}', true),
+              set_config('levee.scope', '{Acme}', true), set_config('levee.joining', 'invited', true)
+            """);
+        var accepted = RunAsync(accepting, accept, $"select o_roles from levee_invitation_accept(array['{canonical}'], array['owner', 'writer', 'inviter', 'reader'], 'owner')");
+        await Task.Delay(3000, Ct);
+        Assert.False(accepted.IsCompleted);
+        await hold.RollbackAsync(Ct);
+
+        var refused = await Assert.ThrowsAsync<PostgresException>(() => accepted);
+        Assert.Equal("LV003", refused.SqlState);
+        await accept.RollbackAsync(Ct);
+        Assert.Equal("pending", await OwnerScalarAsync(db, $"select state from levee_invitation where canonical = '{canonical}'"));
+    }
+
     private static async Task<object?> RunAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string sql)
     {
         await using var command = new NpgsqlCommand(sql, connection, transaction);

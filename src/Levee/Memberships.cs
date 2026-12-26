@@ -259,7 +259,7 @@ internal sealed class RoleSet : IReadOnlySet<MembershipRole>, IEquatable<RoleSet
     {
         _held = [.. roles];
         _position = position;
-        _shown = [.. _held.OrderBy(position).ThenBy(r => r.ToString(), StringComparer.Ordinal)];
+        _shown = [.. _held.OrderBy(r => position(r).Item1).ThenBy(r => position(r).Item2, StringComparer.Ordinal).ThenBy(r => r.ToString(), StringComparer.Ordinal)];
     }
 
     public static RoleSet Empty { get; } = new([], _ => (0, ""));

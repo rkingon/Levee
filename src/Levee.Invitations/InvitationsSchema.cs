@@ -107,7 +107,7 @@ internal sealed class InvitationsSchema : ModuleSchema
               -- Pinned by their own row: roles their parent's membership alone gives hold no row of the partition's.
               declare v_pinned boolean := coalesce(current_setting('levee.member', true), '') = '{{LeveeSchema.PinnedMember}}' || v_partition
                 and coalesce(current_setting('levee.member_inherited', true), '') <> 'on';
-              declare v_at timestamptz := clock_timestamp();
+              declare v_at timestamptz;
               declare v_roles text[];
               declare v_claimed uuid[];
               begin
@@ -120,10 +120,12 @@ internal sealed class InvitationsSchema : ModuleSchema
                   perform {{schema}}.levee_membership_turn(v_partition);
                 end if;
                 select m.declared_roles into v_roles from {{schema}}.{{LeveeSchema.MembershipTable}} m where m.partition = v_partition and m.subject = v_subject for share;
+                -- Expiry read by the clock once the turn and each row's lock are had: one that lapsed while this waited stays pending.
                 select coalesce(array_agg(c.id), '{}') into v_claimed from (
                   select i.id from {{schema}}.{{Table}} i
-                    where i.partition = v_partition and i.canonical = any (coalesce(p_addresses, '{}')) and i.state = 'pending' and i.expires_at > v_at
+                    where i.partition = v_partition and i.canonical = any (coalesce(p_addresses, '{}')) and i.state = 'pending' and i.expires_at > clock_timestamp()
                     for update) c;
+                v_at := clock_timestamp();
                 if v_roles is null then
                   v_roles := array(select distinct r from {{schema}}.{{Table}} i cross join lateral unnest(i.declared_roles) r
                     where i.id = any (v_claimed) and r = any (p_declared) order by r);
@@ -443,7 +445,7 @@ internal sealed class InvitationsSchema : ModuleSchema
               set search_path = {{schema}}, pg_temp
               as $$
               declare v_subject text := coalesce(current_setting('levee.subject', true), '');
-              declare v_at timestamptz := clock_timestamp();
+              declare v_at timestamptz;
               declare v_parent text;
               declare v_roles text[];
               declare v_claimed uuid[];
@@ -461,10 +463,12 @@ internal sealed class InvitationsSchema : ModuleSchema
                 v_parent := {{schema}}.levee_parent_key(p_parent);
                 perform {{schema}}.levee_parent_membership_turn(v_parent);
                 select g.declared_roles into v_roles from {{schema}}.{{LeveeSchema.ParentMembershipTable}} g where g.parent = v_parent and g.subject = v_subject for share;
+                -- Expiry read by the clock once the turn and each row's lock are had: one that lapsed while this waited stays pending.
                 select coalesce(array_agg(c.id), '{}') into v_claimed from (
                   select i.id from {{schema}}.{{ParentTable}} i
-                    where i.parent = v_parent and i.canonical = any (coalesce(p_addresses, '{}')) and i.state = 'pending' and i.expires_at > v_at
+                    where i.parent = v_parent and i.canonical = any (coalesce(p_addresses, '{}')) and i.state = 'pending' and i.expires_at > clock_timestamp()
                     for update) c;
+                v_at := clock_timestamp();
                 if v_roles is null then
                   v_roles := array(select distinct r from {{schema}}.{{ParentTable}} i cross join lateral unnest(i.declared_roles) r
                     where i.id = any (v_claimed) and r = any (p_declared) order by r);

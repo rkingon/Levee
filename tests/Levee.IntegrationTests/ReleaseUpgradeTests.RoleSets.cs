@@ -57,8 +57,15 @@ public sealed partial class ReleaseUpgradeTests
         await OwnerAsync(owner, PostgresFixture.Modules);
         await OwnerAsync(owner, LeveeSchema.Upgrade());
         await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
-        // A deploy with no migration of Levee's: the modules and the grants run again, and keep what's granted.
-        await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
+        // A rerun of the upgrade and the modules, with no grants after, keeps each function as it is, and what it's granted.
+        const string Kept = """
+            select string_agg(p.oid::regprocedure::text || ':' || p.oid || ':' || has_function_privilege('app', p.oid, 'execute'), ',' order by p.oid::regprocedure::text)
+              from pg_proc p where p.pronamespace = 'public'::regnamespace and (p.proname like 'levee_%membership%' or p.proname like 'levee_%invitation%')
+            """;
+        var granted = await OwnerScalarAsync(owner, Kept);
+        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.Modules);
+        Assert.Equal(granted, await OwnerScalarAsync(owner, Kept));
 
         Assert.Equal($"ada:owner,bo:{Spelled}", await AppStepsAsync(app, InAcme,
             "select string_agg(subject || ':' || array_to_string(declared_roles, ','), ',' order by subject) from levee_membership_list()"));
