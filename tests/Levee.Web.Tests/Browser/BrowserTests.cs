@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Levee.Web;
 using Microsoft.Playwright;
 using WebSample.Contracts;
@@ -356,6 +357,41 @@ public sealed class BrowserTests(BuiltSample built, Browsers browsers)
 
         await Expect(page.Locator("#notes button", new() { HasText = "Unpin" })).ToBeVisibleAsync();
         await page.WaitForTimeoutAsync(500);
+        Assert.Empty(sample.Thrown);
+        Assert.Empty(sample.Logged);
+    }
+
+    [Theory, MemberData(nameof(Browsers.Engines), MemberType = typeof(Browsers))]
+    public async Task A_tab_changed_by_its_link_renders_the_page_again_where_the_reader_was(string engine)
+    {
+        await using var sample = await OpenAsync(engine);
+        var page = sample.Page;
+        await page.GotoAsync("/tabs");
+        await Expect(page.Locator("#tall")).ToBeVisibleAsync();
+        await page.Locator("#tab-billing").ScrollIntoViewIfNeededAsync();
+        var before = await page.EvaluateAsync<double>("() => window.scrollY");
+
+        var rendered = page.WaitForResponseAsync(r => r.Request.Method == "GET" && new Uri(r.Url).PathAndQuery == "/tabs?tab=billing");
+        await page.Locator("#tab-billing").ClickAsync();
+        await rendered;
+
+        await Expect(page.Locator("#tab")).ToHaveTextAsync("Billing");
+        // What's above the tabs is fetched again, the page shorter until it is: the window is held where it was meanwhile.
+        await Expect(page.Locator("#tall")).ToBeAttachedAsync();
+        await Expect(page.Locator("#tab-billing")).ToHaveAttributeAsync("aria-current", "page");
+        await Expect(page).ToHaveURLAsync(new Regex("/tabs\\?tab=billing$"));
+        await page.WaitForTimeoutAsync(300);
+        Assert.True(before > 1000, $"The tabs weren't scrolled to: {before}.");
+        Assert.Equal(before, await page.EvaluateAsync<double>("() => window.scrollY"));
+        // Held only until the page's regions are in: the document takes its own height again.
+        Assert.Equal("", await page.EvaluateAsync<string>("() => document.documentElement.style.minHeight"));
+
+        // Both tabs clicked at once: the last clicked is the page shown and the address, and nothing is logged as failed.
+        await page.Locator("#tab-summary").ClickAsync();
+        await page.Locator("#tab-billing").ClickAsync();
+        await Expect(page).ToHaveURLAsync(new Regex("/tabs\\?tab=billing$"));
+        await Expect(page.Locator("#tab")).ToHaveTextAsync("Billing");
+        await page.WaitForTimeoutAsync(300);
         Assert.Empty(sample.Thrown);
         Assert.Empty(sample.Logged);
     }

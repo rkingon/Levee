@@ -262,8 +262,9 @@ Under `dotnet levee dev`, a Host that signs people in (`o.Identity(...)` in its 
 dev provider in for every external scheme: those added at start (`.AddGoogle()`, `.AddMicrosoftAccount()`,
 `.AddOpenIdConnect(...)`, any OAuth 2.0 handler) and every one the app supplies (a tenant's single sign-on). "Sign in with
 Google" goes to a page of the Host's own, `/dev/sign-in` unless the Identity options' `Paths.DevSignIn` moves it (mapped
-under dev alone, and refused as it maps where a route of the provider's answers one segment beneath it, as the page does), where you type who signs in (an email, a subject, a name,
-claims such as `hd=acme.com`) or pick one you used lately, and comes back through Google's own handler and its real
+under dev alone, and refused as it maps where a route of the provider's answers one segment beneath it, as the page does), where you choose who signs in
+from one list (the people the Host declares, the app's accounts, those used lately) or type someone (an email, a subject,
+a name, claims such as `hd=acme.com`), and comes back through Google's own handler and its real
 callback, so everything after runs as it would: provisioning, `EmailVouchedBy`, `RoutesAddresses`, a tenant's routing and
 its issuer's binding, a guest's merge, the app's `Decides` and admission. Nothing is registered with the real
 provider: a scheme added at start needs no client id or secret (unless the app's own `IOptionsFactory<>`, which checks a
@@ -305,10 +306,22 @@ invitation too, and every one after signs into it.
 
 A sign-in hinted who's expected (`login_hint`, an invitation's link) fills the page's email with it.
 
+The list offers the app's accounts too: each that holds a login of the scheme, the latest kept first (twenty at most),
+as the dev provider last answered for that subject (email, name and claims), so a restart of the Host or of
+`dotnet levee dev` forgets no one the database holds. The provider keeps who it answered as with the login as it's added
+or signs in, in Identity's own token table (`AspNetUserTokens`, its provider `levee.dev:` and a hash of the login's
+subject), and drops it as the login is removed, by any Host, or signs in through the real provider
+(`Identity:Dev:Real`); with two browsers at the page at once for one subject, the answer kept is the provider's last for it. A login from before 0.24.2, or one whose record no
+longer fits the page, is offered by its subject alone, and its next sign-in through the page keeps it. Where the token
+table can't be read, the list offers the rest. A person the Host declares is offered as declared, never again as an account, and an account
+isn't offered again among those used lately. While a login is being added to an account, the list offers no account: each
+of those logins is already another account's.
+
 `dotnet levee dev signin` arms the collector with who the next sign-in is, then opens the web's sign-in: choose the
 scheme there and you're signed in as that identity without the dev page. An email signs in with the email lower-cased as
 its subject; anything else is a subject alone; either naming a declared person (their email in any case, their subject
-as written) signs in as that person, their name and claims too. It's good once, for two minutes, held to the web's client (`--client`, or
+as written) signs in as that person, their name and claims too, and then one naming an account's subject or email (the
+latest signed in, where two share one) as that account last signed in. It's good once, for two minutes, held to the web's client (`--client`, or
 the `Identity:ClientId` dev read from how it started the web: its environment, launch profile, user secrets and settings
 files; where dev read none, `--client` is required and nothing is armed without it) and to `--scheme` or `--tenant` where given; adding a login to an account
 never takes it. A browser signed in already goes straight back as whoever it is: sign out first. `--no-browser` prints the

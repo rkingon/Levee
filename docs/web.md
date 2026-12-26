@@ -272,6 +272,7 @@ Levee.Web's components wire htmx to a fragment and to the page's stream, and own
 | `<HxFeed Html="@ReplyEvents.Written">` | `sse-swap`, `hx-swap="beforeend"` | an element each piece of HTML the stream makes as it goes is added to the end of (a reply as it's written) |
 | `<HxForm Post="@SaveNote.For(Tenant)">` | `hx-post`, `hx-target="this"`, `hx-swap="outerHTML"` | a form answered in its own place, a 422 as a success; `On="sorted"` sends it on an element's event instead of its submit |
 | `<HxButton Post="@Archive.For(note.Id)" Confirm="...">` | `hx-post`, `hx-target` its region, `hx-swap="morph:innerHTML"` | a button that sends one thing and morphs the region it's in with what that region is after it |
+| `<HxLink Href="/orders?tab=billing">` | `href` under the mount, `hx-boost="true"`, `hx-swap="innerHTML show:none"` | a link to a page of the web's that keeps the reader's place: a tab ([Moving between pages](#moving-between-pages)) |
 
 Each is given what isn't htmx's (`class`, `id`); given `hx-get`, `hx-target`, `hx-swap` or `sse-swap` itself, it refuses
 to render, and the build refuses the attribute first
@@ -1039,6 +1040,19 @@ Two things the browser does for a web that asks, on by default, with nothing for
   it's followed (a sign-out) says so, nor one htmx sends with another verb (`hx-post`, `hx-delete`) or boosts, whose
   fetch a prefetched navigation can't serve. `LeveeWebOptions.Prefetch` turns it off, or makes it `Conservative` (as
   it's pressed) or `Eager`.
+
+A tab that keeps the reader's place is a link to the same page with another query, `<HxLink Href="/orders?tab=billing">`:
+a boosted navigation, so the server renders the page whole, as it renders it for a load, and htmx swaps its body in, the
+address pushed and its title taken, with the window left where the reader was rather than scrolled to the top (a link
+writing `hx-swap` by hand is refused, [LEVEE035](rules.md#levee035-htmx-is-wired-by-leveewebs-components-to-typed-fragments)).
+`Href` is the page's path from the web's root, as its route is, the mount added; one that isn't a page of the web's (a
+query alone, a relative path, another origin, a dot segment) refuses to render, since a boosted request is only the web
+asking itself. What the page brings is swapped in as a load renders it: its regions fetch, its stream opens, and the
+old page's stream closes. The document keeps the height it had until those regions are in, so a page shorter until it
+has fetched never clamps the window to its top. Of two tabs clicked in turn, the page shown is the last clicked, its
+address pushed, whichever answers first. Only the navigation is held to the window: a link to a fragment (`#billing`)
+still goes there. Without script
+it's a plain link, back and forward load the page as they always do, and it isn't prefetched, being boosted.
 
 A Content-Security-Policy that limits inline scripts allows the rules with `'inline-speculation-rules'` in its
 `script-src`.

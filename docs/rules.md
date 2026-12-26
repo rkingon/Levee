@@ -1381,6 +1381,8 @@ and write the rest, so the target, the trigger and the swap are always the ones 
 - `<HxForm Post="@SaveNote.For(Tenant)">` posts to a `Method = FragmentMethod.Post` fragment and is replaced by its
   answer, a refusal (422) as a success; focus goes to the first field the new form marks `aria-invalid="true"`.
 - `<HxButton Post="@ArchiveNote.For(Tenant, note.Id)">` sends one thing and morphs the region it's in with the answer.
+- `<HxLink Href="/orders?tab=billing">` goes to a page of the web's as a boosted navigation that keeps the reader's place
+  (a tab), the window never scrolled to the top: a link that writes `hx-swap` by hand is told to let it.
 - `<HxLive Stream="...">` opens the page's one stream (`sse-connect`), which the regions inside follow, and
   `<HxFeed Html="@event">` adds what it streams as it's made (`sse-swap`, `beforeend`).
 
