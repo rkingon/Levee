@@ -248,11 +248,11 @@ public sealed partial class ReleaseUpgradeTests(OwnPostgresFixture postgres) : I
         // A parent's invitations, named by the platform, are Levee.Invitations': installed, and granted, as the Tool does both.
         await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
         await AppStepsAsync(app, Platform,
-            "select o_id::text from levee_parent_invitation_admin_invite('globex', gen_random_uuid(), 'gia@example.test', 'gia@example.test', array['owner'], now() + interval '1 day')");
+            "select o_id::text from levee_parent_invitation_admin_invite('globex', gen_random_uuid(), 'gia@example.test', 'gia@example.test', array['owner'], array[]::uuid[], now() + interval '1 day')");
         Assert.Equal("owner", await AppStepsAsync(app,
             "select set_config('levee.membered', 'on', true), set_config('levee.subject', 'gia', true), set_config('levee.joining', 'invited', true)",
             "select array_to_string(o_roles, ',') from levee_parent_invitation_accept('globex', array['gia@example.test'], array['owner', 'reader'], 'owner')"));
-        await AppStepsAsync(app, Ada, "select levee_parent_membership_grant('cy', array['reader'], 'owner')");
+        await AppStepsAsync(app, Ada, "select levee_parent_membership_grant('cy', array['reader'], array[]::uuid[], 'owner')");
         Assert.Equal("ada:owner,bo:reader,cy:reader", await AppStepsAsync(app, Platform,
             "select string_agg(subject || ':' || array_to_string(declared_roles, ','), ',' order by subject) from levee_parent_membership_admin_list('acme')"));
         Assert.Equal("gia:owner", await AppStepsAsync(app, Platform,

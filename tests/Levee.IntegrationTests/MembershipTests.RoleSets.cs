@@ -95,7 +95,7 @@ public sealed partial class MembershipTests
             await changer.OpenAsync(Ct);
             await using var changing = await changer.BeginTransactionAsync(Ct);
             await ScalarAsync(changer, changing, $"select set_config('levee.scope', '{Acme}', true), set_config('levee.platform', 'off', true)");
-            var replace = ScalarAsync(changer, changing, "select public.levee_membership_grant('dee', array['reader'], 'owner')");
+            var replace = ScalarAsync(changer, changing, "select public.levee_membership_grant('dee', array['reader'], array[]::uuid[], 'owner')");
             await Task.Delay(200, Ct);
             Assert.False(replace.IsCompleted);
             await writingTx.CommitAsync(Ct);

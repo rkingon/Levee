@@ -60,7 +60,7 @@ public sealed partial class ReleaseUpgradeTests
         // A rerun of the upgrade and the modules, with no grants after, keeps each function as it is, and what it's granted.
         const string Kept = """
             select string_agg(p.oid::regprocedure::text || ':' || p.oid || ':' || has_function_privilege('app', p.oid, 'execute'), ',' order by p.oid::regprocedure::text)
-              from pg_proc p where p.pronamespace = 'public'::regnamespace and (p.proname like 'levee_%membership%' or p.proname like 'levee_%invitation%')
+              from pg_proc p where p.pronamespace = 'public'::regnamespace and (p.proname like 'levee_%membership%' or p.proname like 'levee_%invitation%' or p.proname like 'levee_tenant_role%')
             """;
         var granted = await OwnerScalarAsync(owner, Kept);
         await OwnerAsync(owner, LeveeSchema.Upgrade());
@@ -74,6 +74,17 @@ public sealed partial class ReleaseUpgradeTests
         Assert.Equal(Spelled, await AppStepsAsync(app,
             "select set_config('levee.scope', 'acme', true), set_config('levee.membered', 'on', true), set_config('levee.subject', 'bo', true)",
             "select array_to_string(o_roles, ',') from levee_membership_pin_inherited()"));
+        // Every row kept holds no tenant's role, and the upgraded schema defines, grants and pins one.
+        Assert.Equal(0L, await OwnerScalarAsync(owner, """
+            select (select count(*) from levee_membership where tenant_roles <> '{}') + (select count(*) from levee_parent_membership where tenant_roles <> '{}')
+              + (select count(*) from levee_invitation where tenant_roles <> '{}') + (select count(*) from levee_parent_invitation where tenant_roles <> '{}')
+            """));
+        var role = Guid.CreateVersion7();
+        Assert.Equal("", await AppStepsAsync(app, InAcme, $"select coalesce(levee_tenant_role_define('{role}', 'Dispatcher', array['leads.read']), '')"));
+        await AppStepsAsync(app, InAcme, $"select levee_membership_grant('bo', array['{Spelled}'], array['{role}']::uuid[], 'owner')");
+        Assert.Equal($"{role}:leads.read", await AppStepsAsync(app,
+            "select set_config('levee.scope', 'acme', true), set_config('levee.membered', 'on', true), set_config('levee.subject', 'bo', true)",
+            "select array_to_string(o_tenant_roles, ',') || ':' || array_to_string(o_tenant_access, ',') from levee_membership_pin_inherited()"));
         Assert.Equal(Spelled, await AppStepsAsync(app, Joining("gia", "acme"),
             "select array_to_string(o_roles, ',') from levee_invitation_accept(array['gia@example.test'], array['owner', 'reader', '" + Spelled + "'], 'owner')"));
         Assert.Equal("owner", await AppStepsAsync(app, Joining("ivy"),
@@ -84,10 +95,10 @@ public sealed partial class ReleaseUpgradeTests
             select to_regprocedure('levee_membership_grant(text, text, text)') is null and to_regprocedure('levee_membership_pin()') is null
               and to_regprocedure('levee_parent_membership_admin_grant(text, text, text, text)') is null
               and to_regprocedure('levee_invitation_invite(uuid, text, text, text, timestamptz)') is null
-              and has_function_privilege('app', 'levee_membership_grant(text, text[], text)', 'execute')
-              and has_function_privilege('app', 'levee_parent_membership_admin_grant(text, text, text[], text)', 'execute')
-              and has_function_privilege('app', 'levee_invitation_invite(uuid, text, text, text[], timestamptz)', 'execute')
-              and not has_function_privilege('app', 'levee_roles(text[])', 'execute')
+              and has_function_privilege('app', 'levee_membership_grant(text, text[], uuid[], text)', 'execute')
+              and has_function_privilege('app', 'levee_parent_membership_admin_grant(text, text, text[], uuid[], text)', 'execute')
+              and has_function_privilege('app', 'levee_invitation_invite(uuid, text, text, text[], uuid[], timestamptz)', 'execute')
+              and not has_function_privilege('app', 'levee_roles(text[], uuid[])', 'execute')
             """));
     }
 

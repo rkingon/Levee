@@ -84,7 +84,7 @@ public sealed partial class ParentMembershipTests
             await using (org)
             {
                 await ScalarAsync(org, orgTx, $"select public.levee_parent_membership_pin('{Acme}')");
-                var replace = ScalarAsync(org, orgTx, "select public.levee_parent_membership_grant('bo', array['reader'], 'owner')");
+                var replace = ScalarAsync(org, orgTx, "select public.levee_parent_membership_grant('bo', array['reader'], array[]::uuid[], 'owner')");
                 await Task.Delay(200, Ct);
                 Assert.False(replace.IsCompleted);
                 await projectTx.CommitAsync(Ct);

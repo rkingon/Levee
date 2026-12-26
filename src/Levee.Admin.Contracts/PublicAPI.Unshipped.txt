@@ -56,3 +56,16 @@ static Levee.Admin.OrganizationRole.operator ==(Levee.Admin.OrganizationRole? le
 virtual Levee.Admin.OrganizationRole.EqualityContract.get -> System.Type!
 virtual Levee.Admin.OrganizationRole.Equals(Levee.Admin.OrganizationRole? other) -> bool
 virtual Levee.Admin.OrganizationRole.PrintMembers(System.Text.StringBuilder! builder) -> bool
+Levee.Admin.TenantOrganizationRole
+Levee.Admin.TenantOrganizationRole.Deconstruct(out System.Guid Id) -> void
+Levee.Admin.TenantOrganizationRole.Equals(Levee.Admin.TenantOrganizationRole? other) -> bool
+Levee.Admin.TenantOrganizationRole.Id.get -> System.Guid
+Levee.Admin.TenantOrganizationRole.Id.init -> void
+Levee.Admin.TenantOrganizationRole.TenantOrganizationRole(System.Guid Id) -> void
+override Levee.Admin.TenantOrganizationRole.<Clone>$() -> Levee.Admin.TenantOrganizationRole!
+override Levee.Admin.TenantOrganizationRole.Equals(object? obj) -> bool
+override Levee.Admin.TenantOrganizationRole.GetHashCode() -> int
+override Levee.Admin.TenantOrganizationRole.ToString() -> string!
+override sealed Levee.Admin.TenantOrganizationRole.Equals(Levee.Admin.OrganizationRole? other) -> bool
+static Levee.Admin.TenantOrganizationRole.operator !=(Levee.Admin.TenantOrganizationRole? left, Levee.Admin.TenantOrganizationRole? right) -> bool
+static Levee.Admin.TenantOrganizationRole.operator ==(Levee.Admin.TenantOrganizationRole? left, Levee.Admin.TenantOrganizationRole? right) -> bool

@@ -230,9 +230,17 @@ public static class LeveeOwner
         return await grant.ExecuteScalarAsync(ct) is not null;
     }
 
-    /// <summary>A Tool's set of roles as a row keeps it: each once, in ordinal order.</summary>
-    private static string[] Names(IReadOnlyCollection<MembershipRole> roles) =>
-        [.. MembershipRoles.Copied(roles, nameof(roles)).Select(r => r.Name).Order(StringComparer.Ordinal)];
+    /// <summary>
+    /// A Tool's set of roles as a row keeps it: each once, in ordinal order. Declared ones alone: a tenant's role is defined and
+    /// granted by its own people's operations, after the first owner this bootstraps.
+    /// </summary>
+    private static string[] Names(IReadOnlyCollection<MembershipRole> roles)
+    {
+        var copied = MembershipRoles.Copied(roles, nameof(roles));
+        return Array.Find(copied, r => r is not DeclaredRole) is { } tenant
+            ? throw new ArgumentException($"A Tool grants declared roles alone, and {tenant} is a tenant's: grant it from an operation of the tenant's, once its first owner is there.", nameof(roles))
+            : [.. copied.Cast<DeclaredRole>().Select(r => r.Name).Order(StringComparer.Ordinal)];
+    }
 
     /// <summary>
     /// Adopts a client an app already has (from the provider it moves from) as a registered client of <paramref name="scopeKey"/>,

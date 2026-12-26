@@ -190,7 +190,7 @@ public sealed partial class JoiningTests
         await accepting.OpenAsync(Ct);
         await using var hold = await holding.BeginTransactionAsync(Ct);
         await RunAsync(holding, hold, $"select set_config('levee.scope', '{Acme}', true), set_config('levee.platform', 'off', true)");
-        await RunAsync(holding, hold, "select true from levee_membership_grant('zed', array['reader'], 'owner')");
+        await RunAsync(holding, hold, "select true from levee_membership_grant('zed', array['reader'], array[]::uuid[], 'owner')");
         await using var accept = await accepting.BeginTransactionAsync(Ct);
         await RunAsync(accepting, accept, $"""
             select set_config('levee.membered', 'on', true), set_config('levee.subject', '{eve}', true),

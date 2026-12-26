@@ -201,6 +201,32 @@ public static class LeveeErrors
     public const string LastOwner = "scope.last_owner";
 
     /// <summary>
+    /// A role a tenant defined (<c>TenantRole</c>) asked for where it isn't one: not homed at the partition or its parent, or at
+    /// the parent's level not the parent's, or deleted; or an invitation accepted that names such a role, which stays pending.
+    /// Nothing was written.
+    /// </summary>
+    [LeveeCode(ErrorKind.Validation)]
+    public const string RoleUnknown = "role.unknown";
+
+    /// <summary>A role a tenant defines named as another role its home has already: nothing was written.</summary>
+    [LeveeCode(ErrorKind.Conflict)]
+    public const string RoleTaken = "role.taken";
+
+    /// <summary>
+    /// A role a tenant defined removed while a member it reaches holds it, or a pending invitation there names it: nothing was
+    /// written.
+    /// </summary>
+    [LeveeCode(ErrorKind.Conflict)]
+    public const string RoleHeld = "role.held";
+
+    /// <summary>
+    /// A role defined from a partition's write where the partition is under a parent, whose roles are defined at its level: nothing
+    /// was written.
+    /// </summary>
+    [LeveeCode(ErrorKind.Conflict)]
+    public const string RoleAtParent = "role.at_parent";
+
+    /// <summary>
     /// A founding write (<c>Joins = Join.Found</c>) for a partition with a member or an audited write: nothing was read or
     /// written.
     /// </summary>
@@ -253,6 +279,13 @@ public static class LeveeErrors
     /// <summary>A key would get an access word no operation declares, or none: nothing was issued.</summary>
     [LeveeCode(ErrorKind.Validation)]
     public const string AccessUnknown = "access.unknown";
+
+    /// <summary>
+    /// A role a tenant defines would grant an access word the app doesn't let a tenant hand out (<c>Assignable</c>), or none:
+    /// nothing was written.
+    /// </summary>
+    [LeveeCode(ErrorKind.Validation)]
+    public const string AccessUnassignable = "access.unassignable";
 
     /// <summary>
     /// A key or a client would get an access word of Levee's own operations' (under <c>levee.</c>), which no credential is issued,
@@ -650,7 +683,7 @@ public static class LeveeErrors
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed, ViewChanged,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
         ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderConsentRequired, ProviderConsentSuperseded, ProviderConsentDiscontinued, ProviderConsentUnknown, ProviderEndpointRefused, ProviderDestinationRefused, ProviderRequestTooLarge, WebhookEventUnknown, JobDeadlinePassed, EffectInFlight, EffectMayHaveActed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundHandedElsewhere, InboundAttemptsSpent,
-        QuotaExceeded, FlagOff, StaffOnly, ApprovalRequired,
+        QuotaExceeded, FlagOff, StaffOnly, ApprovalRequired, RoleUnknown, RoleTaken, RoleHeld, RoleAtParent, AccessUnassignable,
     };
 }
 

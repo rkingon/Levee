@@ -101,6 +101,35 @@ public sealed partial class IdentityHostTests
         Assert.StartsWith("samplek_", within.Body.GetProperty("key").GetString(), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A key is the tenant's credential, issued what its issuer held then: an edit of the role that granted it changes what's
+    /// issued next, never what was issued.
+    /// </summary>
+    [Fact]
+    public async Task A_key_keeps_the_words_it_was_issued_when_its_issuers_tenant_role_is_edited_and_the_next_is_held_to_the_edit()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, roles: m => m
+            .Role("owner", "member.read", "keys", "integration", "anywhere", "signed-in", "anyone")
+            .Role("inviter", "member.read", "member.admin")
+            .Assignable("keys", "integration"));
+        using var http = Client(app);
+        var (role, kai) = (Guid.CreateVersion7(), new Person($"kai-{Guid.CreateVersion7():N}"));
+        await OwnerScalarAsync(db, $"""
+            insert into levee_tenant_role (id, partition, name, access) values ('{role}', 'acme', 'Integrator', array['integration', 'keys']);
+            insert into levee_membership (partition, subject, declared_roles, tenant_roles) values ('acme', '{kai.Subject}', array[]::text[], array['{role}']::uuid[]);
+            """);
+
+        var issued = await IssueAsync(app, kai, "acme:live", "integration");
+        await OwnerScalarAsync(db, $"update levee_tenant_role set access = array['keys'] where id = '{role}'");
+        var used = await SendAsync(http, "identity.tenant_read", new { scope = "acme:live" }, issued.Value.Key);
+        var next = await IssueAsync(app, kai, "acme:live", "integration");
+
+        Assert.True(issued.IsSuccess, issued.Error?.Message);
+        Assert.Equal(HttpStatusCode.OK, used.Status);
+        Assert.Equal(LeveeErrors.AccessBeyondIssuer, next.Error?.Code);
+    }
+
     [Fact]
     public async Task A_key_that_doesnt_hold_is_refused_alike_and_its_use_is_recorded_once_an_hour()
     {

@@ -61,6 +61,7 @@ public static class LeveePostgresServiceCollectionExtensions
         services.AddScoped<IUsageRecords, PostgresUsageRecords<TContext>>();
         services.AddScoped<IPartitionClaims, PostgresPartitionClaims<TContext>>();
         services.AddScoped<IMemberships, PostgresMemberships<TContext>>();
+        services.AddScoped<ITenantRoles, PostgresTenantRoles<TContext>>();
         services.AddScoped<IMemberPartitions, PostgresMemberPartitions<TContext>>();
         // Levee.Invitations' and Levee.Webhooks' where the app composes them, whichever is registered first; refused with the reference where it doesn't.
         services.TryAddScoped<IInvitations, UncomposedInvitations>();

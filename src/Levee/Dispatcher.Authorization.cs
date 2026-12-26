@@ -80,13 +80,13 @@ public sealed partial class Dispatcher
     /// A member's job in a partition, judged as it's enqueued by the membership its own unit of work pinned: only in that
     /// partition, and only where a role it holds there grants the job's access. Its run is pinned again, as whoever the app restores.
     /// </summary>
-    private Error? Enqueues(OperationDescriptor descriptor, Principal principal, WorkScope scope, OperationContext? enqueuing)
+    private static Error? Enqueues(OperationDescriptor descriptor, Principal principal, WorkScope scope, OperationContext? enqueuing)
     {
         if (principal is not IMemberPrincipal || scope.Key is null)
         {
             return null;
         }
-        if (enqueuing?.MemberGrants(options.Roles) is not { } grants || enqueuing.Principal != principal || enqueuing.Scope.Partition != scope.Partition)
+        if (enqueuing?.MemberGrants is not { } grants || enqueuing.Principal != principal || enqueuing.Scope.Partition != scope.Partition)
         {
             return Error.Forbidden(LeveeErrors.NotAMember, $"{descriptor.Name} is enqueued by a member into a partition its own operation's membership doesn't hold.");
         }
@@ -227,7 +227,7 @@ public sealed partial class Dispatcher
             throw new InvalidOperationException(MembershipChecks.Undeclared.Format(descriptor.Name, principal.GetType().Name));
         }
         var refused = held is null ? Error.Forbidden(LeveeErrors.NotAMember, "The caller isn't a member here.")
-            : options.Roles.Grants(held.All, descriptor.Access) ? null
+            : held.Access.Contains(descriptor.Access) ? null
             : RoleRefused(held.All, descriptor.Access);
         if (refused is not null)
         {
@@ -236,9 +236,8 @@ public sealed partial class Dispatcher
         return refused;
     }
 
-    /// <summary>The roles a member's unit of work pinned, by name, as sets; null for a caller it pinned none for.</summary>
-    private HeldRoles? Held(IUnitOfWork unit) =>
-        unit.MemberRoles is null && unit.MemberParentRoles is null ? null : new(options.Roles.Set(unit.MemberRoles), options.Roles.Set(unit.MemberParentRoles));
+    /// <summary>The roles a member's unit of work pinned, as sets, and what they grant; null for a caller it pinned none for.</summary>
+    private HeldRoles? Held(IUnitOfWork unit) => unit.Pinned is { Member: true } pinned ? options.Roles.Held(pinned) : null;
 
     private static Error RoleRefused(RoleSet held, string access) =>
         Error.Forbidden(LeveeErrors.RoleRefused, $"None of the caller's roles here ({held}) grants '{access}'.");

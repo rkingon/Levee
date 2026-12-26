@@ -117,6 +117,7 @@ public static class LeveeServiceCollectionExtensions
         services.TryAddSingleton<UsageRecording>();
         services.TryAddSingleton<IUsage, Usage>();
         StartChecks.Add(services, new MetersAtStart());
+        StartChecks.Add(services, new AssignableAtStart());
         Gated(services, catalog.All);
         // Levee.Identity's Host side's where the process activates it (AddLeveeIdentity), whichever is registered first.
         services.TryAddScoped<IConsents, UnservedConsents>();

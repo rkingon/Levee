@@ -38,7 +38,7 @@ public sealed class MembershipRoleTests
 
         Assert.Equal(["owner", "reader"], requested.Select(r => r.ToString()));
         Assert.Equal(["owner", "reader"], requested.DeclaredNames);
-        Assert.Equal(new HashSet<string> { "read", "write", "admin" }, Declared().GrantsOf(requested));
+        Assert.Equal(new HashSet<string> { "read", "write", "admin" }, Declared().Held(new PinnedRoles(requested.DeclaredNames, [], null, [], [])).Access);
     }
 
     [Fact]
@@ -71,13 +71,54 @@ public sealed class MembershipRoleTests
     public void What_a_member_holds_is_their_own_and_their_parents_together_kept_apart_and_bound_by_their_names_in_one_order()
     {
         var roles = Declared();
-        var held = new HeldRoles(roles.Set(["reader"]), roles.Set(["writer", "reader"]));
+        var held = roles.Held(new PinnedRoles(["reader"], [], ["writer", "reader"], [], []));
 
         Assert.Equal(["writer", "reader"], held.All.Select(r => r.ToString()));
-        Assert.Equal(new HeldRoles(roles.Set(["reader"]), roles.Set(["reader", "writer"])), held);
-        Assert.NotEqual(new HeldRoles(roles.Set(["reader", "writer"]), roles.Set(["reader"])), held);
-        Assert.Equal([["reader"], ["reader", "writer"]], held.Bound);
-        Assert.True(roles.Grants(held.All, "write"));
-        Assert.False(roles.Grants(held.All, "admin"));
+        Assert.Equal(roles.Held(new PinnedRoles(["reader"], [], ["reader", "writer"], [], [])), held);
+        Assert.NotEqual(roles.Held(new PinnedRoles(["reader", "writer"], [], ["reader"], [], [])), held);
+        Assert.Equal([["reader"], [], ["reader", "writer"], [], ["read", "write"]], held.Bound);
+        Assert.Contains("write", held.Access);
+        Assert.DoesNotContain("admin", held.Access);
+    }
+
+    [Fact]
+    public void A_tenant_role_is_its_id_beside_the_declared_ones_shown_after_them_and_never_the_empty_id()
+    {
+        var roles = Declared();
+        var id = Guid.Parse("0194d0a2-0000-7000-8000-000000000001");
+
+        var requested = roles.Requested([new TenantRole(id), "reader", new TenantRole(id)], "roles");
+
+        Assert.Equal(["reader", id.ToString()], requested.Select(r => r.ToString()));
+        Assert.Equal([id], requested.TenantIds);
+        Assert.Equal(["reader"], requested.DeclaredNames);
+        Assert.Equal(new TenantRole(id), roles.Set([], [id]).Single());
+        Assert.NotEqual<MembershipRole>(new DeclaredRole(id.ToString()), new TenantRole(id));
+        Assert.Throws<ArgumentException>(() => new TenantRole(Guid.Empty));
+    }
+
+    [Fact]
+    public void A_tenant_roles_words_grant_while_the_app_lets_a_tenant_hand_them_out_and_another_word_under_the_same_id_is_another_view()
+    {
+        var roles = Declared().Assignable("leads.assign", "leads.read");
+        var id = Guid.Parse("0194d0a2-0000-7000-8000-000000000002");
+
+        var held = roles.Held(new PinnedRoles([], [id], null, [], ["leads.assign", "leads.export"]));
+        var edited = roles.Held(new PinnedRoles([], [id], null, [], ["leads.read"]));
+
+        Assert.Equal(new HashSet<string> { "leads.assign" }, held.Access);
+        Assert.NotEqual(held, edited);
+        Assert.Equal(held, roles.Held(new PinnedRoles([], [id], null, [], ["leads.export", "leads.assign"])));
+        Assert.Equal([[], [id.ToString()], [], [], ["leads.assign"]], held.Bound);
+    }
+
+    [Fact]
+    public void Assignable_names_words_none_blank_and_none_of_Levees_own()
+    {
+        Assert.Throws<ArgumentException>(() => Declared().Assignable());
+        Assert.Throws<ArgumentException>(() => Declared().Assignable("leads.read", " "));
+        Assert.StartsWith("'levee.directory.read' is the access of Levee's own administration",
+            Assert.Throws<ArgumentException>(() => Declared().Assignable("levee.directory.read")).Message, StringComparison.Ordinal);
+        Assert.Equal(new HashSet<string> { "a", "b" }, Declared().Assignable("a").Assignable("b", "a").AssignableAccess);
     }
 }

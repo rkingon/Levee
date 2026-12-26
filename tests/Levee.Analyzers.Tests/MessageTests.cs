@@ -1372,7 +1372,7 @@ public sealed class MessageTests
 
         Assert.Contains("an operation of its own declared as {0} is, beside the partition's: .DeliverToParents(invite => new <YourSendOrganizationInvitation>(", fix,
             StringComparison.Ordinal);
-        Assert.Contains("invite.Partition, string.Join(\", \", invite.Roles), invite.Expires", fix, StringComparison.Ordinal);
+        Assert.Contains("invite.Partition, string.Join(\", \", invite.RoleNames), invite.Expires", fix, StringComparison.Ordinal);
     }
 
     [Fact]

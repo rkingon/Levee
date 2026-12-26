@@ -123,6 +123,12 @@ public sealed record InvitationDelivery(Guid Id, string Address, string Partitio
     /// <see cref="Partition"/> the parent's key.
     /// </summary>
     public ScopeLevel Level { get; init; }
+
+    /// <summary>
+    /// Each of <see cref="Roles"/> by name, in the order it shows them: a declared one's as declared, a tenant's as it was named
+    /// when invited, so an email never shows an id.
+    /// </summary>
+    public IReadOnlyList<string> RoleNames { get; init; } = [];
 }
 
 /// <summary>Who an invitation's email is sent as: the platform, named so the access policy grants it the delivery alone.</summary>

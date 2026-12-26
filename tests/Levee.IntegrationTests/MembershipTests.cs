@@ -272,8 +272,8 @@ public sealed partial class MembershipTests(PostgresFixture postgres) : IClassFi
             return transaction;
         }
         var replacing = await InAcmeAsync(first);
-        await ScalarAsync(first, replacing, "select public.levee_membership_grant('b1', array['owner'], 'owner')");
-        await ScalarAsync(first, replacing, "select public.levee_membership_grant('c1', array['owner'], 'owner')");
+        await ScalarAsync(first, replacing, "select public.levee_membership_grant('b1', array['owner'], array[]::uuid[], 'owner')");
+        await ScalarAsync(first, replacing, "select public.levee_membership_grant('c1', array['owner'], array[]::uuid[], 'owner')");
         await ScalarAsync(first, replacing, "select public.levee_membership_revoke('ada', 'owner')");
         var removingB = await InAcmeAsync(second);
         var removingC = await InAcmeAsync(third);

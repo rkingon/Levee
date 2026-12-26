@@ -628,7 +628,7 @@ start until the database holds it at its package's version, naming the fix. In o
      `DeliverToParents` alone, never a partition's `Deliver`. A composition declaring `Deliver` alone fails the build
      (LEVEE212) where the build sees its whole `o.Invitations(i => ...)`, and doesn't start where it doesn't: declare
      the organization's email beside it, `.DeliverToParents(invite => new <YourSendOrganizationInvitation>(invite.Id,
-     invite.Address, invite.Partition, string.Join(", ", invite.Roles), invite.Expires, invite.InvitedBy))`, an operation of its own declared
+     invite.Address, invite.Partition, string.Join(", ", invite.RoleNames), invite.Expires, invite.InvitedBy))`, an operation of its own declared
      as the partition's is.
    - **An operation or access word beginning `levee.` is Levee's** (LEVEE261): an app's operation named `levee.…` or
      `levee_…`, or declared with a word `levee.…`, fails the build. Rename it for the app's own area, minding its old
