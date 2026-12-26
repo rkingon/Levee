@@ -41,48 +41,46 @@ const keepsPlace = '[data-levee-keeps-place]';
  * takes its own.
  */
 function keepPlace(): void {
+  const root = document.documentElement;
   let held = false;
   let settled = false;
   let sent = 0;
   let at = 0;
+  let latest: unknown;
   let longest: ReturnType<typeof setTimeout> | undefined;
-  const root = document.documentElement;
-  const height = (): number => Math.max(root.scrollHeight, root.offsetHeight, document.body?.scrollHeight ?? 0);
-  // Clamped anyway (a browser that measured the page before the height held): back where the reader was, where the page
-  // now reaches it.
-  const restore = (): void => {
-    if (window.scrollY < at && at <= height() - window.innerHeight) window.scrollTo(window.scrollX, at);
-  };
-  const release = (): void => {
-    if (!held || !settled || sent > 0) return;
-    held = false;
-    clearTimeout(longest);
-    root.style.minHeight = '';
-    restore();
-  };
   // The element that asked: a swap's and a settle's own element is the body they went into.
   const asker = (event: Event): unknown => {
-    const { elt, requestConfig } = (event as CustomEvent<{ elt?: unknown; requestConfig?: { elt?: unknown } }>).detail ?? {};
-    return requestConfig?.elt ?? elt;
+    const detail = (event as CustomEvent<{ elt?: unknown; requestConfig?: { elt?: unknown } }>).detail;
+    return detail?.requestConfig?.elt ?? detail?.elt;
   };
   const placed = (event: Event): boolean => {
     const asked = asker(event);
     return asked instanceof Element && asked.matches(keepsPlace);
   };
+  // Released once the page and its regions are in; where a browser clamped the window anyway, it's put back.
+  const release = (): void => {
+    if (!held || !settled || sent > 0) return;
+    held = false;
+    clearTimeout(longest);
+    root.style.minHeight = '';
+    if (scrollY < at && at <= root.scrollHeight - innerHeight) scrollTo(scrollX, at);
+  };
+  const later = (): unknown => setTimeout(release, 0);
   // One page at a time, the last clicked shown: an earlier link's answer arriving after is never swapped in, and nothing is
   // aborted, which htmx would log as a failure.
-  let latest: unknown;
   document.addEventListener('htmx:beforeRequest', (event) => {
     if (placed(event)) latest = asker(event);
+    else if (held) sent++;
   });
   document.addEventListener('htmx:beforeSwap', (event) => {
     if (!placed(event)) return;
+    const detail = (event as CustomEvent<{ shouldSwap: boolean }>).detail;
     if (asker(event) !== latest) {
-      (event as CustomEvent<{ shouldSwap: boolean }>).detail.shouldSwap = false;
+      detail.shouldSwap = false;
       return;
     }
-    at = window.scrollY;
-    root.style.minHeight = `${height()}px`;
+    at = scrollY;
+    root.style.minHeight = `${root.scrollHeight}px`;
     [held, settled, sent] = [true, false, 0];
     clearTimeout(longest);
     // However the new page's requests go, it's held no longer than this.
@@ -91,30 +89,20 @@ function keepPlace(): void {
       release();
     }, 10_000);
   });
-  // The page's own regions ask once it's swapped in, a view transition's update after the navigation's request has ended.
-  document.addEventListener('htmx:beforeRequest', (event) => {
-    if (held && !placed(event)) sent++;
-  });
-  const answered = (): void => {
-    sent = Math.max(0, sent - 1);
-    setTimeout(release, 0);
-  };
   // A region's answer is in once it has settled, a view transition's update after its request has ended; one that swaps
   // nothing (a 204, a failure the page shows elsewhere) is in as its request ends.
   document.addEventListener('htmx:afterRequest', (event) => {
-    if (!held || placed(event)) return;
     const status = (event as CustomEvent<{ xhr?: XMLHttpRequest }>).detail.xhr?.status ?? 0;
-    if (status === 204 || status === 0 || (status >= 400 && status !== 422)) answered();
+    if (held && !placed(event) && (status === 204 || !status || (status > 399 && status !== 422))) {
+      sent--;
+      later();
+    }
   });
   document.addEventListener('htmx:afterSettle', (event) => {
     if (!held) return;
-    if (!placed(event)) {
-      answered();
-      return;
-    }
-    settled = true;
-    // Its regions' load triggers fire as it's processed: released after them, or now where it sends nothing.
-    setTimeout(release, 0);
+    if (placed(event)) settled = true;
+    else sent--;
+    later();
   });
 }
 
