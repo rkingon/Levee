@@ -44,13 +44,21 @@ function keepPlace(): void {
   let held = false;
   let settled = false;
   let sent = 0;
+  let at = 0;
   let longest: ReturnType<typeof setTimeout> | undefined;
   const root = document.documentElement;
+  const height = (): number => Math.max(root.scrollHeight, root.offsetHeight, document.body?.scrollHeight ?? 0);
+  // Clamped anyway (a browser that measured the page before the height held): back where the reader was, where the page
+  // now reaches it.
+  const restore = (): void => {
+    if (window.scrollY < at && at <= height() - window.innerHeight) window.scrollTo(window.scrollX, at);
+  };
   const release = (): void => {
     if (!held || !settled || sent > 0) return;
     held = false;
     clearTimeout(longest);
     root.style.minHeight = '';
+    restore();
   };
   // The element that asked: a swap's and a settle's own element is the body they went into.
   const asker = (event: Event): unknown => {
@@ -73,7 +81,8 @@ function keepPlace(): void {
       (event as CustomEvent<{ shouldSwap: boolean }>).detail.shouldSwap = false;
       return;
     }
-    root.style.minHeight = `${root.scrollHeight}px`;
+    at = window.scrollY;
+    root.style.minHeight = `${height()}px`;
     [held, settled, sent] = [true, false, 0];
     clearTimeout(longest);
     // However the new page's requests go, it's held no longer than this.
