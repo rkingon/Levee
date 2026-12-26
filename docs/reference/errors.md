@@ -8,7 +8,7 @@ jobs and `LeveeClient` try it again.
 
 | Code | Kind | HTTP | Transient | What it means |
 |---|---|---|---|---|
-| `access.beyond_issuer` | Forbidden | 403 | no | A key would get an access word its issuer lacks (a member's role, a key's own access): nothing was issued. |
+| `access.beyond_issuer` | Forbidden | 403 | no | A key would get an access word its issuer lacks (what a member's roles grant, a key's own access): nothing was issued. |
 | `access.not_granted` | Forbidden | 403 | no | The caller's credential (an API key, a registered client) lacks the operation's access word: nothing was read. Asked once the access policy grants the call, so it holds whatever the policy grants; a call the policy refuses is its refusal. A credential's call asking for what only a person's own session reaches (their consents, `IConsents`) is refused it too, its write rolled back. |
 | `access.reserved` | Forbidden | 403 | no | A key or a client would get an access word of Levee's own operations' (under `levee.`), which no credential is issued, whoever asks: nothing was issued. |
 | `access.staff_only` | Forbidden | 403 | no | A module of Levee's own declares the operation the platform's staff's alone, and the caller isn't staff, nor did the app open the operation to it (`o.BeyondStaff<TOperation>()`): nothing was read. |
@@ -61,7 +61,7 @@ jobs and `LeveeClient` try it again.
 | `scope.missing` | Validation | 400 | no | An input-scoped operation's scope key is missing or blank. |
 | `scope.parent` | Forbidden | 403 | no | An `IParentScopedPrincipal`'s work for a partition not under its parent as the unit of work opened, or where no parent holds it: nothing was read. Or a call counted by its parent's quota (`Parent`) where it runs under none: nothing was counted, and its handler didn't run. |
 | `scope.parent_held` | Conflict | 409 | no | A parent's ending (`IMemberships.EndParentAsync`) refused while something Levee can't end with it still holds it: a partition under it whose only holder of the top role is the parent's, or a credential receipt still open for a client at it. Nothing was changed. |
-| `scope.role` | Forbidden | 403 | no | The member's role doesn't grant the access (`LeveeOptions.Membership`): nothing was read. |
+| `scope.role` | Forbidden | 403 | no | None of the member's roles grants the access (`LeveeOptions.Membership`): nothing was read. |
 | `scope.taken` | Conflict | 409 | no | A founding write (`Joins = Join.Found`) for a partition with a member or an audited write: nothing was read or written. |
 | `scope.undeclared` | Forbidden | 403 | no | No scope declared, or several: the contract is wrong (LEVEE106). |
 | `scope.uninvited` | Forbidden | 403 | no | An acceptance (`Joins = Join.Invited`) no pending invitation to the person's verified addresses matches (none, expired, revoked, declined, accepted): nothing was read. |

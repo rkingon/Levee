@@ -1194,7 +1194,7 @@ This LeveePostgresOptions installs the app's modules (Modules) where Levee.Event
 ## LEVEE212: A composition that delivers a partition's invitations delivers an organization's
 
 ```text wrap
-The app composes Levee.Invitations, whose staff's levee.invitations.invite invites to an organization, and declares Deliver (…) for a partition's invitations alone: an organization's invitation would be made and never sent, so the Host refuses to start. Fix: declare its email apart, an operation of its own declared as … is, beside the partition's: .DeliverToParents(invite => new <YourSendOrganizationInvitation>(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))
+The app composes Levee.Invitations, whose staff's levee.invitations.invite invites to an organization, and declares Deliver (…) for a partition's invitations alone: an organization's invitation would be made and never sent, so the Host refuses to start. Fix: declare its email apart, an operation of its own declared as … is, beside the partition's: .DeliverToParents(invite => new <YourSendOrganizationInvitation>(invite.Id, invite.Address, invite.Partition, string.Join(", ", invite.Roles), invite.Expires, invite.InvitedBy))
 ```
 
 ## LEVEE215: A holder named by the input is the platform's own operation's

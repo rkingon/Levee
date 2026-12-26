@@ -81,11 +81,11 @@ public sealed partial class IdentityHostTests
             await owner.OpenAsync(Ct);
             await using (var transaction = await owner.BeginTransactionAsync(Ct))
             {
-                await LeveeOwner.GrantParentMembershipAsync(transaction, organization, ivy, "owner", Ct);
+                await LeveeOwner.GrantParentMembershipAsync(transaction, organization, ivy, ["owner"], Ct);
                 await transaction.CommitAsync(Ct);
             }
             await using var invite = new NpgsqlCommand(
-                "insert into levee_parent_invitation (id, parent, address, canonical, role, invited_by, expires_at) values ($1, $2, $3, $4, 'reader', 'inviter', now() + interval '7 days')", owner);
+                "insert into levee_parent_invitation (id, parent, address, canonical, declared_roles, invited_by, expires_at) values ($1, $2, $3, $4, array['reader'], 'inviter', now() + interval '7 days')", owner);
             invite.Parameters.AddWithValue(Guid.CreateVersion7());
             invite.Parameters.AddWithValue(invitedTo);
             invite.Parameters.AddWithValue("ivy.snapshot@example.test");

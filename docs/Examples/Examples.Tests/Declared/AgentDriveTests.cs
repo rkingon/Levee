@@ -23,7 +23,7 @@ public sealed class AgentDriveTests(PipelineFixture pipeline)
         await using var connection = new NpgsqlConnection(pipeline.Owner);
         await connection.OpenAsync(Ct);
         await using var transaction = await connection.BeginTransactionAsync(Ct);
-        await LeveeOwner.GrantMembershipAsync(transaction, tenant, owner.Subject, "owner", Ct);
+        await LeveeOwner.GrantMembershipAsync(transaction, tenant, owner.Subject, ["owner"], Ct);
         await transaction.CommitAsync(Ct);
         return (tenant, owner);
     }

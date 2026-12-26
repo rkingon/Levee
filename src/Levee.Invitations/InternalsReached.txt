@@ -10,8 +10,8 @@ Levee.AmbientOperation.Current
 Levee.CodeBearingOperation
 Levee.CodeBearingOperation.CodeBearingOperation(System.Type)
 Levee.CredentialLimits
+Levee.CredentialLimits.Beyond(Levee.OperationContext, Levee.OperationCatalog, Levee.LeveeOptions, System.Collections.Generic.IEnumerable<Levee.MembershipRole>)
 Levee.CredentialLimits.BoundTo(Levee.Principal)
-Levee.CredentialLimits.HeldBy(Levee.OperationContext, Levee.OperationCatalog, Levee.LeveeOptions)
 Levee.CurrentOperation
 Levee.CurrentOperation.Context
 Levee.IPlatformJobs
@@ -32,8 +32,10 @@ Levee.LeveeOptions.ModuleSends
 Levee.LeveeOptions.ParentWriteJobs
 Levee.LeveeOptions.Roles
 Levee.MembershipRoles.Declares(string)
-Levee.MembershipRoles.GrantsOf(string)
 Levee.MembershipRoles.Names
+Levee.MembershipRoles.Requested(System.Collections.Generic.IReadOnlyCollection<Levee.MembershipRole>, string)
+Levee.MembershipRoles.Set(System.Collections.Generic.IEnumerable<string>)
+Levee.MembershipRoles.Undeclared(Levee.RoleSet)
 Levee.ModuleSend
 Levee.ModuleSend.ModuleSend(string, System.Type)
 Levee.OperationContext.DeclaresWrite
@@ -44,6 +46,8 @@ Levee.ParentWriteJob
 Levee.ParentWriteJob.ParentWriteJob(Levee.SystemPrincipal, System.Type)
 Levee.Queued
 Levee.Queued.Refusal(string, Levee.Idempotency, bool)
+Levee.RoleSet
+Levee.RoleSet.DeclaredNames
 Levee.RunTimeCheck
 Levee.RunTimeCheck.Format(params object[])
 Levee.RunTimeCheck.RunTimeCheck(string, string)
@@ -61,12 +65,15 @@ Levee.EntityFrameworkCore.IModuleCheck
 Levee.EntityFrameworkCore.IModuleCheck.AtStartAsync(Microsoft.EntityFrameworkCore.DbContext, System.Threading.CancellationToken)
 Levee.EntityFrameworkCore.ISchemaModule
 Levee.EntityFrameworkCore.ISchemaModule.Schema
+Levee.EntityFrameworkCore.LeveeSchema.DroppedWhile(string, string)
 Levee.EntityFrameworkCore.LeveeSchema.InvitationDirectoryFunctions(string)
 Levee.EntityFrameworkCore.LeveeSchema.LastOwnerState
 Levee.EntityFrameworkCore.LeveeSchema.MembershipTable
 Levee.EntityFrameworkCore.LeveeSchema.ParentMembershipTable
 Levee.EntityFrameworkCore.LeveeSchema.PinnedMember
 Levee.EntityFrameworkCore.LeveeSchema.PinnedParent
+Levee.EntityFrameworkCore.LeveeSchema.RolesFromRole(string, string)
+Levee.EntityFrameworkCore.LeveeSchema.RolesHeld
 Levee.EntityFrameworkCore.LeveeSchemaOfModel.LeveeSchemaName(Microsoft.EntityFrameworkCore.DbContext)
 Levee.EntityFrameworkCore.ModuleFunction
 Levee.EntityFrameworkCore.ModuleFunction.ModuleFunction(Levee.EntityFrameworkCore.ModuleRole, string)

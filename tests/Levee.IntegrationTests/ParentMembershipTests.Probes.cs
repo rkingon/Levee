@@ -61,7 +61,7 @@ public sealed record ReadProjectNotes(string Project) : IOperation<OrgSeen>, ISc
 internal sealed class ReadProjectNotesHandler(IOrgNotes notes) : IOperationHandler<ReadProjectNotes, OrgSeen>
 {
     public async Task<Result<OrgSeen>> HandleAsync(ReadProjectNotes operation, OperationContext context, CancellationToken ct) =>
-        new OrgSeen(await notes.ProjectCountAsync(ct), context.Role, context.ParentRole);
+        new OrgSeen(await notes.ProjectCountAsync(ct), RoleText.Of(context.Held?.Direct) ?? RoleText.Of(context.Held?.Inherited), RoleText.Of(context.Held?.Inherited));
 }
 
 [Operation("org_probe.project_note_add", "project.write", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
@@ -88,7 +88,7 @@ public sealed record ReadProjectBilling(string Project) : IOperation<OrgSeen>, I
 internal sealed class ReadProjectBillingHandler(IOrgNotes notes) : IOperationHandler<ReadProjectBilling, OrgSeen>
 {
     public async Task<Result<OrgSeen>> HandleAsync(ReadProjectBilling operation, OperationContext context, CancellationToken ct) =>
-        new OrgSeen(await notes.ProjectCountAsync(ct), context.Role, context.ParentRole);
+        new OrgSeen(await notes.ProjectCountAsync(ct), RoleText.Of(context.Held?.Direct) ?? RoleText.Of(context.Held?.Inherited), RoleText.Of(context.Held?.Inherited));
 }
 
 [Operation("org_probe.found_project", "project.found", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Joins = Join.Found)]
@@ -102,6 +102,46 @@ internal sealed class FoundProjectHandler : IOperationHandler<FoundProject, Unit
     public Task<Result<Unit>> HandleAsync(FoundProject operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
 }
 
+/// <summary>The caller's roles in a project, as the handler reads them: its own there and its organization's, together.</summary>
+[Operation("org_probe.project_roles", "project.billing")]
+public sealed record ProjectRoles(string Project) : IOperation<string>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Project;
+}
+
+internal sealed class ProjectRolesHandler : IOperationHandler<ProjectRoles, string>
+{
+    public Task<Result<string>> HandleAsync(ProjectRoles operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<string>>(RoleText.Of(context.Roles) ?? "");
+}
+
+[Operation("org_probe.project_invite", "project.write", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record InviteToProject(string Project, [property: Personal] string Address, string Role) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Project;
+}
+
+internal sealed class InviteToProjectHandler(IInvitations invitations) : IOperationHandler<InviteToProject, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(InviteToProject operation, OperationContext context, CancellationToken ct)
+    {
+        var invited = await invitations.InviteAsync(operation.Address, RoleText.Parse(operation.Role), context.Now.AddDays(7), ct);
+        return invited.IsSuccess ? Unit.Value : invited.Error;
+    }
+}
+
+[Operation("org_probe.project_join", "project.join", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Joins = Join.Invited)]
+public sealed record JoinProject(string Project) : IOperation<OrgSeen>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Project;
+}
+
+internal sealed class JoinProjectHandler(IOrgNotes notes) : IOperationHandler<JoinProject, OrgSeen>
+{
+    public async Task<Result<OrgSeen>> HandleAsync(JoinProject operation, OperationContext context, CancellationToken ct) =>
+        new OrgSeen(await notes.ProjectCountAsync(ct), RoleText.Of(context.Held?.Direct), RoleText.Of(context.Held?.Inherited));
+}
+
 [Operation("org_probe.org_notes", "org.read", Level = ScopeLevel.Parent)]
 public sealed record ReadOrgNotes(string Organization) : IOperation<OrgSeen>, IParentScopedOperation
 {
@@ -111,7 +151,7 @@ public sealed record ReadOrgNotes(string Organization) : IOperation<OrgSeen>, IP
 internal sealed class ReadOrgNotesHandler(IOrgNotes notes) : IOperationHandler<ReadOrgNotes, OrgSeen>
 {
     public async Task<Result<OrgSeen>> HandleAsync(ReadOrgNotes operation, OperationContext context, CancellationToken ct) =>
-        new OrgSeen(await notes.OrgCountAsync(ct) + await notes.ProjectCountAsync(ct) * 1000, context.Role, context.ParentRole);
+        new OrgSeen(await notes.OrgCountAsync(ct) + await notes.ProjectCountAsync(ct) * 1000, RoleText.Of(context.Held?.Direct) ?? RoleText.Of(context.Held?.Inherited), RoleText.Of(context.Held?.Inherited));
 }
 
 [Operation("org_probe.org_members", "org.read", Level = ScopeLevel.Parent)]
@@ -123,8 +163,8 @@ public sealed record ListOrgMembers(string Organization) : IOperation<IReadOnlyL
 internal sealed class ListOrgMembersHandler(IMemberships memberships, IInvitations invitations) : IOperationHandler<ListOrgMembers, IReadOnlyList<string>>
 {
     public async Task<Result<IReadOnlyList<string>>> HandleAsync(ListOrgMembers operation, OperationContext context, CancellationToken ct) =>
-        Result<IReadOnlyList<string>>.Success([.. (await memberships.ListAsync(ct)).Select(m => $"{m.Subject}:{m.Role}"),
-            .. (await invitations.ListAsync(ct)).Select(i => $"invited:{i.Role}:{i.State}")]);
+        Result<IReadOnlyList<string>>.Success([.. (await memberships.ListAsync(ct)).Select(m => $"{m.Subject}:{RoleText.Of(m.Roles)}"),
+            .. (await invitations.ListAsync(ct)).Select(i => $"invited:{RoleText.Of(i.Roles)}:{i.State}")]);
 }
 
 [Operation("org_probe.org_grant", "org.admin", Level = ScopeLevel.Parent, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
@@ -137,7 +177,7 @@ internal sealed class GrantOrgMemberHandler(IMemberships memberships) : IOperati
 {
     public async Task<Result<Unit>> HandleAsync(GrantOrgMember operation, OperationContext context, CancellationToken ct)
     {
-        await memberships.GrantAsync(operation.Subject, operation.Role, ct);
+        await memberships.GrantAsync(operation.Subject, RoleText.Parse(operation.Role), ct);
         return Unit.Value;
     }
 }
@@ -164,7 +204,7 @@ internal sealed class InviteToOrgHandler(IInvitations invitations) : IOperationH
 {
     public async Task<Result<Unit>> HandleAsync(InviteToOrg operation, OperationContext context, CancellationToken ct)
     {
-        var invited = await invitations.InviteAsync(operation.Address, operation.Role, context.Now.AddDays(7), ct);
+        var invited = await invitations.InviteAsync(operation.Address, RoleText.Parse(operation.Role), context.Now.AddDays(7), ct);
         return invited.IsSuccess ? Unit.Value : invited.Error;
     }
 }
@@ -181,9 +221,9 @@ internal sealed class JoinOrgHandler(IMemberships memberships, IOrgNotes notes) 
     {
         if (operation.Promote)
         {
-            await memberships.GrantAsync(context.Principal.Subject, "owner", ct);
+            await memberships.GrantAsync(context.Principal.Subject, ["owner"], ct);
         }
-        return new OrgSeen(await notes.OrgCountAsync(ct), context.Role, context.ParentRole);
+        return new OrgSeen(await notes.OrgCountAsync(ct), RoleText.Of(context.Held?.Direct) ?? RoleText.Of(context.Held?.Inherited), RoleText.Of(context.Held?.Inherited));
     }
 }
 
@@ -221,8 +261,8 @@ public sealed record MyPlaces : IOperation<IReadOnlyList<string>>;
 internal sealed class MyPlacesHandler(IMemberships memberships, IInvitations invitations) : IOperationHandler<MyPlaces, IReadOnlyList<string>>
 {
     public async Task<Result<IReadOnlyList<string>>> HandleAsync(MyPlaces operation, OperationContext context, CancellationToken ct) =>
-        Result<IReadOnlyList<string>>.Success([.. (await memberships.MineAsync(ct)).Select(m => $"{m.Level}:{m.Partition}:{m.Role}"),
-            .. (await invitations.MineAsync(ct)).Select(i => $"invited {i.Level}:{i.Partition}:{i.Role}")]);
+        Result<IReadOnlyList<string>>.Success([.. (await memberships.MineAsync(ct)).Select(m => $"{m.Level}:{m.Partition}:{RoleText.Of(m.Roles)}"),
+            .. (await invitations.MineAsync(ct)).Select(i => $"invited {i.Level}:{i.Partition}:{RoleText.Of(i.Roles)}")]);
 }
 
 /// <summary>A client registered in a project, bounded by what its issuer holds there, an organization's role included.</summary>

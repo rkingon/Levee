@@ -271,7 +271,7 @@ public sealed class ProcessEndTests(PostgresFixture postgres) : IClassFixture<Po
         {
             await owner.OpenAsync(Ct);
             await using var tx = await owner.BeginTransactionAsync(Ct);
-            await LeveeOwner.GrantMembershipAsync(tx, tenant, ada.Subject, "writer", Ct);
+            await LeveeOwner.GrantMembershipAsync(tx, tenant, ada.Subject, ["writer"], Ct);
             await tx.CommitAsync(Ct);
         }
         var id = Guid.CreateVersion7();

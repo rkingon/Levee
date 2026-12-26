@@ -30,20 +30,17 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     public WorkScope Scope { get; } = scope;
 
     /// <summary>
-    /// The caller's role here, when it's a member (<see cref="IMemberPrincipal"/>), as the unit of work found it opening: in a
-    /// partition its own role there, else the one its parent's membership gives (<see cref="ParentRole"/>); at a parent's level
-    /// its role at the parent. Null for every other caller and scope.
+    /// The roles the caller holds here, when it's a member (<see cref="IMemberPrincipal"/>), as the unit of work found them
+    /// opening: in a partition its own there and those its parent's membership gives, together, any of them granting what it may do;
+    /// at a parent's level its roles at the parent. Empty for every other caller and scope.
     /// </summary>
-    public string? Role { get; internal init; }
+    public IReadOnlySet<MembershipRole> Roles => Held?.All ?? RoleSet.Empty;
 
-    /// <summary>
-    /// In a partition, the member's role at its parent, which reaches it too: what it may do here is what either role grants.
-    /// Null where it holds none there, at a parent's own level, and for every other caller.
-    /// </summary>
-    public string? ParentRole { get; internal init; }
+    /// <summary>The member's roles here as pinned, its own and its parent's apart; null for a caller that isn't a member here.</summary>
+    internal HeldRoles? Held { get; init; }
 
     /// <summary>The access words the member's roles here grant, together; null for a caller that isn't a member here.</summary>
-    internal IReadOnlySet<string>? MemberGrants(MembershipRoles roles) => Role is null && ParentRole is null ? null : roles.GrantsOf(Role, ParentRole);
+    internal IReadOnlySet<string>? MemberGrants(MembershipRoles roles) => Held is null ? null : roles.GrantsOf(Held.All);
 
     /// <summary>
     /// Whether its operation declares <see cref="Effects.Write"/>: what a port's change of the app's data is held to. A writable
@@ -565,7 +562,7 @@ internal enum Joined
     Doc = "docs/security.md#A tenant founded by a person")]
 public enum Join
 {
-    /// <summary>No join: a member of the partition runs it, as their role there grants.</summary>
+    /// <summary>No join: a member of the partition runs it, as their roles there grant.</summary>
     None,
 
     /// <summary>
@@ -576,7 +573,7 @@ public enum Join
 
     /// <summary>
     /// The caller accepts an invitation to the partition sent to one of their verified addresses (<see cref="IInvitations"/>),
-    /// becoming a member with its role: refused <see cref="LeveeErrors.Uninvited"/> where no pending invitation names them.
+    /// becoming a member with its roles: refused <see cref="LeveeErrors.Uninvited"/> where no pending invitation names them.
     /// </summary>
     Invited,
 }
@@ -859,16 +856,16 @@ internal interface IUnitOfWork : IAsyncDisposable
     WorkScope Scope { get; }
 
     /// <summary>
-    /// A member's role in the partition, as the unit of work pinned it opening (<see cref="IMemberPrincipal"/>); null for
-    /// every other caller and scope.
+    /// A member's own roles in the partition, or at a parent's level the parent's, by name, as the unit of work pinned them
+    /// opening (<see cref="IMemberPrincipal"/>); null where they hold none there, and for every other caller and scope.
     /// </summary>
-    string? MemberRole => null;
+    string[]? MemberRoles => null;
 
     /// <summary>
-    /// A member's role at the partition's parent, as the unit of work pinned it opening, which reaches the partition too; null
-    /// where none, and at a parent's own level.
+    /// A member's roles at the partition's parent, as the unit of work pinned them opening, which reach the partition too;
+    /// null where none, and at a parent's own level.
     /// </summary>
-    string? MemberParentRole => null;
+    string[]? MemberParentRoles => null;
 
     /// <summary>How a person's joining write found them as it opened: joined now, or a member already.</summary>
     Joined Joined => Joined.None;

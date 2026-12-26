@@ -1516,7 +1516,7 @@ IInvitations was asked to … outside an operation's handler (an access policy, 
 ### Invited role undeclared
 
 ```text wrap
-… invited as the role '…', which LeveeOptions.Membership doesn't declare, so accepting it would grant nothing. Fix: invite as one of the declared roles (…).
+… invited holding the role '…', which LeveeOptions.Membership doesn't declare, so accepting it would grant nothing of it. Fix: invite holding declared roles alone (…).
 ```
 
 ### Invited until past

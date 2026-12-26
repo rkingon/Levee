@@ -50,7 +50,7 @@ internal static class CredentialLimits
     }
 
     /// <summary>
-    /// What a caller holds, which what it grants (a key, an invitation) can't exceed: a member's role here, a credential's own
+    /// What a caller holds, which what it grants (a key, an invitation) can't exceed: what a member's roles here grant together, a credential's own
     /// access, both where both are known; null where Levee knows no limit, and the policy's grant of the write is the authority.
     /// </summary>
     public static IReadOnlySet<string>? HeldBy(OperationContext context, OperationCatalog catalog, LeveeOptions options)
@@ -58,11 +58,32 @@ internal static class CredentialLimits
         var held = Of(context.Principal);
         if (context.Principal is IMemberPrincipal)
         {
-            var role = catalog.All.Select(o => o.Access).Distinct(StringComparer.Ordinal)
-                .Where(a => options.Roles.Grants(context.Role, context.ParentRole, a)).ToHashSet(StringComparer.Ordinal);
-            held = Intersect(held, role);
+            var roles = context.Held?.All ?? RoleSet.Empty;
+            var granted = catalog.All.Select(o => o.Access).Distinct(StringComparer.Ordinal)
+                .Where(a => options.Roles.Grants(roles, a)).ToHashSet(StringComparer.Ordinal);
+            held = Intersect(held, granted);
         }
         return held;
+    }
+
+    /// <summary>
+    /// The first word a role of <paramref name="roles"/> grants that the caller doesn't hold, and that role: what a membership
+    /// or an invitation holding them would hand out beyond it. Null where it holds every one, or Levee knows no limit.
+    /// </summary>
+    public static (string Word, MembershipRole Role)? Beyond(OperationContext context, OperationCatalog catalog, LeveeOptions options, IEnumerable<MembershipRole> roles)
+    {
+        if (HeldBy(context, catalog, options) is not { } held)
+        {
+            return null;
+        }
+        foreach (var role in roles)
+        {
+            if (options.Roles.GrantsOf([role]).Order(StringComparer.Ordinal).FirstOrDefault(w => !held.Contains(w)) is { } word)
+            {
+                return (word, role);
+            }
+        }
+        return null;
     }
 
     /// <summary>

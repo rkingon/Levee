@@ -25,7 +25,7 @@ public sealed class MembersTests(PipelineFixture pipeline)
         await using var owner = new NpgsqlConnection(pipeline.Owner);
         await owner.OpenAsync(Ct);
         await using var transaction = await owner.BeginTransactionAsync(Ct);
-        await LeveeOwner.GrantMembershipAsync(transaction, tenant, subject, "owner", Ct);
+        await LeveeOwner.GrantMembershipAsync(transaction, tenant, subject, ["owner"], Ct);
         await transaction.CommitAsync(Ct);
     }
 
@@ -38,9 +38,9 @@ public sealed class MembersTests(PipelineFixture pipeline)
         await FirstOwnerAsync(globex, ada.Subject);
 
         var before = await Dispatcher.SendAsync(new MyTenants(), bo, Ct);
-        var invited = await Dispatcher.SendAsync(new GrantMember(acme, bo.Subject, MemberRole.Member), ada, Ct);
-        var byMember = await Dispatcher.SendAsync(new GrantMember(acme, $"cy-{Guid.NewGuid():N}", MemberRole.Owner), bo, Ct);
-        var elsewhere = await Dispatcher.SendAsync(new GrantMember(globex, bo.Subject, MemberRole.Owner), bo, Ct);
+        var invited = await Dispatcher.SendAsync(new GrantMember(acme, bo.Subject, [MemberRole.Member]), ada, Ct);
+        var byMember = await Dispatcher.SendAsync(new GrantMember(acme, $"cy-{Guid.NewGuid():N}", [MemberRole.Owner]), bo, Ct);
+        var elsewhere = await Dispatcher.SendAsync(new GrantMember(globex, bo.Subject, [MemberRole.Owner]), bo, Ct);
         var after = await Dispatcher.SendAsync(new MyTenants(), bo, Ct);
         var adas = await Dispatcher.SendAsync(new MyTenants(), ada, Ct);
 
@@ -48,8 +48,8 @@ public sealed class MembersTests(PipelineFixture pipeline)
         Assert.True(invited.IsSuccess, invited.Error?.Message);
         Assert.Equal((ErrorKind.Forbidden, LeveeErrors.RoleRefused), (byMember.Error!.Kind, byMember.Error.Code));
         Assert.Equal((ErrorKind.Forbidden, LeveeErrors.NotAMember), (elsewhere.Error!.Kind, elsewhere.Error.Code));
-        Assert.Equal([new MyTenant(acme, "member")], after.Value);
-        Assert.Equal([new MyTenant(acme, "owner"), new MyTenant(globex, "owner")], adas.Value.OrderBy(t => t.Tenant, StringComparer.Ordinal));
+        Assert.Equal([(acme, "member")], after.Value.Select(Shown));
+        Assert.Equal([(acme, "owner"), (globex, "owner")], adas.Value.Select(Shown).OrderBy(t => t.Item1, StringComparer.Ordinal));
     }
 
     /// <summary>A person signed in through Identity, the address they proved confirmed; none when <paramref name="confirmed"/> is false.</summary>
@@ -63,6 +63,8 @@ public sealed class MembersTests(PipelineFixture pipeline)
         return new Person(user.Id);
     }
 
+    private static (string Tenant, string Roles) Shown(MyTenant tenant) => (tenant.Tenant, string.Join(",", tenant.Roles));
+
     /// <summary>
     /// Invites <paramref name="address"/>, its email answered by the vendor and delivered before it returns: a delivery left to
     /// retry would take an answer another test queued.
@@ -70,7 +72,7 @@ public sealed class MembersTests(PipelineFixture pipeline)
     private async Task<Result<TenantInvitation>> InvitedAsync(string tenant, string address, MemberRole role, Person by)
     {
         pipeline.Mail.Answers(HttpStatusCode.Accepted);
-        var invited = await Dispatcher.SendAsync(new InviteMember(tenant, address, role), by, Ct);
+        var invited = await Dispatcher.SendAsync(new InviteMember(tenant, address, [role]), by, Ct);
         Assert.True(invited.IsSuccess, invited.Error?.Message);
         var deadline = DateTime.UtcNow.AddSeconds(30);
         while (!pipeline.Mail.Sent.Any(s => s.SendId?.StartsWith($"invitation:{invited.Value.Id}:", StringComparison.Ordinal) == true))
@@ -89,7 +91,7 @@ public sealed class MembersTests(PipelineFixture pipeline)
     private async Task<string> OrganizationInvitedAsync(string organization, string address, Principal by)
     {
         pipeline.Mail.Answers(HttpStatusCode.Accepted);
-        var invited = await Dispatcher.SendAsync(new AdminInviteToOrganization(organization, address, MemberRole.Owner), by, Ct);
+        var invited = await Dispatcher.SendAsync(new AdminInviteToOrganization(organization, address, [MemberRole.Owner]), by, Ct);
         Assert.True(invited.IsSuccess, invited.Error?.Message);
         // Delivered by the job its invitation enqueued, through the organization's own delivery.
         var deadline = DateTime.UtcNow.AddSeconds(30);
@@ -110,9 +112,9 @@ public sealed class MembersTests(PipelineFixture pipeline)
         var again = await Dispatcher.SendAsync(new FoundTenant(tenant, "Mine now"), bo, Ct);
         var adas = await Dispatcher.SendAsync(new MyTenants(), ada, Ct);
 
-        Assert.Equal(new MyTenant(tenant, "owner"), founded.Value);
+        Assert.Equal((tenant, "owner"), Shown(founded.Value));
         Outcomes.Failed(again, ErrorKind.Conflict, LeveeErrors.Taken);
-        Assert.Contains(new MyTenant(tenant, "owner"), adas.Value);
+        Assert.Contains((tenant, "owner"), adas.Value.Select(Shown));
     }
 
     [Fact]
@@ -135,10 +137,10 @@ public sealed class MembersTests(PipelineFixture pipeline)
         var listed = await Dispatcher.SendAsync(new ListInvitations(tenant), ada, Ct);
 
         Assert.Equal(InvitationStatus.Pending, invited.Value.Status);
-        Assert.Equal([new MyInvitation(invited.Value.Id, tenant, "member", invited.Value.ExpiresAt)], mine.Value);
+        Assert.Equal([(invited.Value.Id, tenant, "member", invited.Value.ExpiresAt)], mine.Value.Select(i => (i.Id, i.Tenant, string.Join(",", i.Roles), i.ExpiresAt)));
         Outcomes.Failed(byClaimant, ErrorKind.Forbidden, LeveeErrors.Uninvited);
         Outcomes.Failed(byLink, ErrorKind.Forbidden, LeveeErrors.InvitationAnotherAddress);
-        Assert.Equal(new MyTenant(tenant, "member"), accepted.Value);
+        Assert.Equal((tenant, "member"), Shown(accepted.Value));
         Assert.Equal([InvitationStatus.Accepted], listed.Value.Select(i => i.Status));
     }
 
@@ -246,18 +248,18 @@ public sealed class MembersTests(PipelineFixture pipeline)
 
         var created = await Dispatcher.SendAsync(new CreateOrganization(organization, ada.Subject), new SystemPrincipal("signup"), Ct);
         var again = await Dispatcher.SendAsync(new CreateOrganization(organization, cy.Subject), new SystemPrincipal("signup"), Ct);
-        var granted = await Dispatcher.SendAsync(new GrantOrganizationMember(organization, bo.Subject, MemberRole.Member), ada, Ct);
+        var granted = await Dispatcher.SendAsync(new GrantOrganizationMember(organization, bo.Subject, [MemberRole.Member]), ada, Ct);
         var members = await Dispatcher.SendAsync(new OrganizationMembers(organization), bo, Ct);
-        var byMember = await Dispatcher.SendAsync(new GrantOrganizationMember(organization, cy.Subject, MemberRole.Owner), bo, Ct);
+        var byMember = await Dispatcher.SendAsync(new GrantOrganizationMember(organization, cy.Subject, [MemberRole.Owner]), bo, Ct);
         // In the project, bo's role is the organization's: it reaches it, and doesn't grant an owner's write there.
-        var inProject = await Dispatcher.SendAsync(new GrantMember(project, cy.Subject, MemberRole.Owner), bo, Ct);
+        var inProject = await Dispatcher.SendAsync(new GrantMember(project, cy.Subject, [MemberRole.Owner]), bo, Ct);
         var stranger = await Dispatcher.SendAsync(new OrganizationMembers(organization), cy, Ct);
         var uninvited = await Dispatcher.SendAsync(new AcceptOrganizationInvitation(organization), cy, Ct);
 
         Assert.True(created.IsSuccess, created.Error?.Message);
         Outcomes.Failed(again, ErrorKind.Conflict, LeveeErrors.Taken);
         Assert.True(granted.IsSuccess, granted.Error?.Message);
-        Assert.Equal([new OrganizationMember(ada.Subject, "owner"), new OrganizationMember(bo.Subject, "member")], members.Value.OrderBy(m => m.Role, StringComparer.Ordinal).Reverse());
+        Assert.Equal([(ada.Subject, "owner"), (bo.Subject, "member")], members.Value.Select(m => (m.Subject, string.Join(",", m.Roles))).OrderBy(m => m.Item2, StringComparer.Ordinal).Reverse());
         Outcomes.Failed(byMember, ErrorKind.Forbidden, LeveeErrors.RoleRefused);
         Outcomes.Failed(inProject, ErrorKind.Forbidden, LeveeErrors.RoleRefused);
         Outcomes.Failed(stranger, ErrorKind.Forbidden, LeveeErrors.NotAMember);
@@ -276,7 +278,7 @@ public sealed class MembersTests(PipelineFixture pipeline)
             """, Ct);
         await Dispatcher.SendAsync(new CreateOrganization(acme, ada.Subject), new SystemPrincipal("signup"), Ct);
         await Dispatcher.SendAsync(new CreateOrganization(globex, $"dee-{Guid.NewGuid():N}"), new SystemPrincipal("signup"), Ct);
-        await Dispatcher.SendAsync(new GrantOrganizationMember(acme, bo.Subject, MemberRole.Member), ada, Ct);
+        await Dispatcher.SendAsync(new GrantOrganizationMember(acme, bo.Subject, [MemberRole.Member]), ada, Ct);
 
         var renamed = await Dispatcher.SendAsync(new RenameOrganization(acme, "Acme Inc"), ada, Ct);
         var byMember = await Dispatcher.SendAsync(new RenameOrganization(acme, "Bo's"), bo, Ct);
@@ -335,8 +337,8 @@ public sealed class MembersTests(PipelineFixture pipeline)
         // A member's reach is their own organizations: the platform's read is never theirs.
         var byMember = await Dispatcher.SendAsync(new AdminOrganizationMembers(organization), gia, Ct);
 
-        Assert.Equal(new MyTenant(organization, "owner"), accepted.Value);
-        Assert.Equal([new OrganizationMember(gia.Subject, "owner")], members.Value);
+        Assert.Equal((organization, "owner"), Shown(accepted.Value));
+        Assert.Equal([(gia.Subject, "owner")], members.Value.Select(m => (m.Subject, string.Join(",", m.Roles))));
         Assert.False(byMember.IsSuccess);
     }
 
@@ -353,7 +355,7 @@ public sealed class MembersTests(PipelineFixture pipeline)
             insert into operators ("Id", "Subject", "AddedAt") values (gen_random_uuid(), '{registered.Subject}', now());
             """, Ct);
 
-        var refused = await Dispatcher.SendAsync(new AdminInviteToOrganization(organization, email, MemberRole.Owner), platformAdminAlone, Ct);
+        var refused = await Dispatcher.SendAsync(new AdminInviteToOrganization(organization, email, [MemberRole.Owner]), platformAdminAlone, Ct);
         await OrganizationInvitedAsync(organization, email, registered);
 
         Outcomes.Failed(refused, ErrorKind.Forbidden, LeveeErrors.AccessBeyondIssuer);
@@ -366,7 +368,7 @@ public sealed class MembersTests(PipelineFixture pipeline)
         var ada = new Person($"ada-{Guid.NewGuid():N}");
         await FirstOwnerAsync(tenant, ada.Subject);
 
-        var demoted = await Dispatcher.SendAsync(new GrantMember(tenant, ada.Subject, MemberRole.Member), ada, Ct);
+        var demoted = await Dispatcher.SendAsync(new GrantMember(tenant, ada.Subject, [MemberRole.Member]), ada, Ct);
 
         Assert.Equal((ErrorKind.Conflict, LeveeErrors.LastOwner), (demoted.Error!.Kind, demoted.Error.Code));
     }

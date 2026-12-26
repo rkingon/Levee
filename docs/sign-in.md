@@ -180,7 +180,7 @@ internal sealed class KeepGuestWorkHandler(IMemberships memberships) : IOperatio
     // What the guest made stays in its partition, which becomes the member's: its owner, in the same write.
     public async Task<Result<Unit>> HandleAsync(KeepGuestWork operation, OperationContext context, CancellationToken ct)
     {
-        await memberships.GrantAsync(operation.Member, "owner", ct);
+        await memberships.GrantAsync(operation.Member, ["owner"], ct);
         return Unit.Value;
     }
 }
@@ -512,7 +512,7 @@ if (args is ["persona", { } address, { } workspace])
 {
     var persona = await LeveeIdentitySetup.PersonAsync(owner, address, ct);
     await using var seed = await connection.BeginTransactionAsync(ct);
-    await LeveeOwner.GrantMembershipAsync(seed, workspace, persona, "member", ct);
+    await LeveeOwner.GrantMembershipAsync(seed, workspace, persona, ["member"], ct);
     await seed.CommitAsync(ct);
 }
 ```
@@ -1163,7 +1163,7 @@ internal sealed class ProvisionSignOnMemberHandler(IMemberships memberships) : I
     // Never sent again once it's granted, so a member the organization removes later stays removed.
     public async Task<Result<Unit>> HandleAsync(ProvisionSignOnMember operation, OperationContext context, CancellationToken ct)
     {
-        await memberships.GrantAsync(operation.Subject, "member", ct);
+        await memberships.GrantAsync(operation.Subject, ["member"], ct);
         return Unit.Value;
     }
 }
@@ -2412,7 +2412,7 @@ requests names; the client's own words are its registration's.
 ### An organization's own server
 
 An organization's server is one client for every project under the organization, registered by its member in a write at
-its level (`Level = ScopeLevel.Parent`), within what their role there grants, and listed and revoked there; the access
+its level (`Level = ScopeLevel.Parent`), within what their roles there grant, and listed and revoked there; the access
 policy grants that write at the organization's level, where the scope's `Parent` is set and its `Key` null
 ([Security](security.md#membership-at-a-parents-level)):
 

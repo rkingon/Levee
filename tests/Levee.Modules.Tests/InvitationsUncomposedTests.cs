@@ -74,8 +74,8 @@ public sealed class InvitationsUncomposedTests
         {
             await connection.OpenAsync(Ct);
             await using var transaction = await connection.BeginTransactionAsync(Ct);
-            await LeveeOwner.GrantMembershipAsync(transaction, workspace, "ada", "owner", Ct);
-            await LeveeOwner.GrantParentMembershipAsync(transaction, organization, "ada", "owner", Ct);
+            await LeveeOwner.GrantMembershipAsync(transaction, workspace, "ada", ["owner"], Ct);
+            await LeveeOwner.GrantParentMembershipAsync(transaction, organization, "ada", ["owner"], Ct);
             await transaction.CommitAsync(Ct);
         }
         var commands = new Commands();

@@ -328,6 +328,14 @@ internal static class PostgresChecks
         + "migrations add LeveeUpgrade) whose Up is migrationBuilder.UpgradeLeveeSchema({1}), then run the Tool as every deploy does. A "
         + "migration already applied isn't run again, so the call goes in a new one, not in an applied one left empty.");
 
+    /// <summary>{0} is Levee's schema; {1} that schema as UpgradeLeveeSchema takes it, none for public.</summary>
+    public static readonly StartupCheck RoleSetsNotInstalled = new(Area,
+        "{0}'s Levee schema holds one role a member, as before 0.25.0, whose memberships and invitations hold a set of roles each, so "
+        + "this release reads none of them: the Tool's deploy stops here and the Host doesn't start. Fix: as the schema's owner, add a new "
+        + "migration (dotnet ef migrations add LeveeRoleSets) whose Up is migrationBuilder.UpgradeLeveeSchema({1}); with every Host and "
+        + "worker of the release before stopped, run the Tool as every deploy does (the migrations, the modules, the grants), then start "
+        + "this release's. A Host of the release before doesn't run on the upgraded schema.");
+
     public static readonly RunTimeCheck OutsideAnOperation = new(Area,
         "The app's DbContext ran a command outside an operation's unit of work ({0}), so it's not authorized, scoped or audited. "
         + "Fix: send an operation through the Dispatcher; a Tool's owner work runs inside LeveeOwner.Run().");

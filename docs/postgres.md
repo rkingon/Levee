@@ -288,7 +288,7 @@ the `identity` schema and nothing of the app's ([Sign-in](sign-in.md#you-write))
 ### A tenant the platform seeds
 
 A tenant the platform seeds gets its first member from the Tool too, in the owner's own transaction:
-`LeveeOwner.GrantMembershipAsync(transaction, partition, subject, "owner", ct)`, which keeps a membership already there,
+`LeveeOwner.GrantMembershipAsync(transaction, partition, subject, ["owner"], ct)`, which keeps a membership already there,
 so a rerun never demotes anyone. As a verb of the Tool's, `dotnet levee dev tool -- first-member acme ada` in development,
 into a tenant with no member yet:
 
@@ -301,7 +301,7 @@ into a tenant with no member yet:
 if (args is ["first-member", var tenant, var member])
 {
     await using var seed = await connection.BeginTransactionAsync(ct);
-    if (await LeveeOwner.GrantMembershipAsync(seed, tenant, member, "owner", ct))
+    if (await LeveeOwner.GrantMembershipAsync(seed, tenant, member, ["owner"], ct))
     {
         await using var held = new NpgsqlCommand("""
             select (select count(*) from public.levee_membership where partition = $1) > 1
@@ -319,7 +319,7 @@ if (args is ["first-member", var tenant, var member])
 
 A person founds a tenant of their own with a founding write
 ([Security](security.md#a-tenant-founded-by-a-person)). An app adopting Levee imports each organization's members the same
-way, `LeveeOwner.GrantParentMembershipAsync(transaction, organization, subject, role, ct)`, its owner among them: a member
+way, `LeveeOwner.GrantParentMembershipAsync(transaction, organization, subject, roles, ct)`, its owner among them: a member
 already there keeps their role, and every kept read is dropped as it commits.
 
 **Held:** `LeveeOwner` anywhere but a Tool fails the build
@@ -652,7 +652,7 @@ public static async Task RunAsync(NpgsqlDataSource owner, string app, string job
     if (args is ["first-member", var tenant, var member])
     {
         await using var seed = await connection.BeginTransactionAsync(ct);
-        if (await LeveeOwner.GrantMembershipAsync(seed, tenant, member, "owner", ct))
+        if (await LeveeOwner.GrantMembershipAsync(seed, tenant, member, ["owner"], ct))
         {
             await using var held = new NpgsqlCommand("""
                 select (select count(*) from public.levee_membership where partition = $1) > 1
@@ -673,7 +673,7 @@ public static async Task RunAsync(NpgsqlDataSource owner, string app, string job
     {
         var persona = await LeveeIdentitySetup.PersonAsync(owner, address, ct);
         await using var seed = await connection.BeginTransactionAsync(ct);
-        await LeveeOwner.GrantMembershipAsync(seed, workspace, persona, "member", ct);
+        await LeveeOwner.GrantMembershipAsync(seed, workspace, persona, ["member"], ct);
         await seed.CommitAsync(ct);
     }
 

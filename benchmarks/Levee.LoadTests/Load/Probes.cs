@@ -94,7 +94,7 @@ internal sealed class KeepLoadGuestWorkHandler(IMemberships memberships) : IOper
 {
     public async Task<Result<Unit>> HandleAsync(KeepLoadGuestWork operation, OperationContext context, CancellationToken ct)
     {
-        await memberships.GrantAsync(operation.Member, "owner", ct);
+        await memberships.GrantAsync(operation.Member, ["owner"], ct);
         return Unit.Value;
     }
 }

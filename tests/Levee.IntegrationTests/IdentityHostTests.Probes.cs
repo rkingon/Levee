@@ -263,7 +263,7 @@ internal sealed class KeepGuestWorkHandler(IMemberships memberships) : IOperatio
         {
             return Error.Forbidden("probe.work_refused", "The app keeps none of this guest's work.");
         }
-        await memberships.GrantAsync(operation.Member, "owner", ct);
+        await memberships.GrantAsync(operation.Member, ["owner"], ct);
         Outbox.Promotions.AddOrUpdate($"{operation.Partition}->{operation.Member}", 1, (_, n) => n + 1);
         return Unit.Value;
     }
@@ -407,7 +407,7 @@ public sealed record NamePartition(string Partition) : IOperation<string>, IScop
 internal sealed class JoinInvitedHandler : IOperationHandler<JoinInvited, string>
 {
     public Task<Result<string>> HandleAsync(JoinInvited operation, OperationContext context, CancellationToken ct) =>
-        Task.FromResult<Result<string>>(context.Role ?? "");
+        Task.FromResult<Result<string>>(RoleText.Of(context.Roles) ?? "");
 }
 
 /// <summary>

@@ -47,7 +47,7 @@ public sealed partial class ParentAdministrationTests(PostgresFixture postgres) 
             await OwnerAsync(owner, $"""
                 select set_config('levee.platform', 'on', true);
                 insert into projects values ('{Rocket}', '{Acme}');
-                insert into levee_parent_membership (parent, subject, role) values ('{Acme}', 'ada', 'owner'), ('{Acme}', 'bo', 'reader');
+                insert into levee_parent_membership (parent, subject, declared_roles) values ('{Acme}', 'ada', array['owner']), ('{Acme}', 'bo', array['reader']);
                 """);
         }
         return new(owner, app);
@@ -72,7 +72,7 @@ public sealed partial class ParentAdministrationTests(PostgresFixture postgres) 
     }
 
     private static async Task<string> OrgMembersAsync(Database db, string parent) =>
-        (string)(await OwnerScalarAsync(db, $"select coalesce(string_agg(subject || ':' || role, ',' order by subject), '') from levee_parent_membership where parent = '{parent}'"))!;
+        (string)(await OwnerScalarAsync(db, $"select coalesce(string_agg(subject || ':' || array_to_string(declared_roles, ','), ',' order by subject), '') from levee_parent_membership where parent = '{parent}'"))!;
 
     private static Logs Logged { get; } = new();
 
@@ -296,12 +296,12 @@ public sealed partial class ParentAdministrationTests(PostgresFixture postgres) 
     public async Task The_platforms_change_and_a_members_take_the_organizations_turn_so_one_owner_is_left()
     {
         var db = await DatabaseAsync();
-        await OwnerAsync(db.Owner, $"insert into levee_parent_membership (parent, subject, role) values ('{Acme}', 'zed', 'owner')");
+        await OwnerAsync(db.Owner, $"insert into levee_parent_membership (parent, subject, declared_roles) values ('{Acme}', 'zed', array['owner'])");
         await using var platform = new NpgsqlConnection(db.App);
         await platform.OpenAsync(Ct);
         await using var demoting = await platform.BeginTransactionAsync(Ct);
         await AppAsync(platform, demoting, "select set_config('levee.platform', 'on', true), set_config('levee.subject', 'sam', true)");
-        await AppAsync(platform, demoting, $"select levee_parent_membership_admin_grant('{Acme}', 'ada', 'reader', 'owner')");
+        await AppAsync(platform, demoting, $"select levee_parent_membership_admin_grant('{Acme}', 'ada', array['reader'], 'owner')");
 
         await using var member = new NpgsqlConnection(db.App);
         await member.OpenAsync(Ct);
@@ -355,10 +355,10 @@ public sealed partial class ParentAdministrationTests(PostgresFixture postgres) 
         const string Member = "select set_config('levee.membered', 'on', true), set_config('levee.subject', 'ada', true)";
 
         Assert.Equal("42501", await RefusedAsync(Member, $"select * from levee_parent_membership_admin_list('{Acme}')"));
-        Assert.Equal("42501", await RefusedAsync("select set_config('levee.scope', 'rocket', true)", $"select levee_parent_membership_admin_grant('{Acme}', 'ada', 'reader', 'owner')"));
+        Assert.Equal("42501", await RefusedAsync("select set_config('levee.scope', 'rocket', true)", $"select levee_parent_membership_admin_grant('{Acme}', 'ada', array['reader'], 'owner')"));
         Assert.Equal("25006", await RefusedAsync(Platform, $"select levee_parent_membership_admin_revoke('{Acme}', 'bo', 'owner')", readOnly: true));
         Assert.Equal("42501", await RefusedAsync(Platform, $"select * from levee_parent_members_of('{Acme}')"));
-        Assert.Equal("42501", await RefusedAsync(Platform, $"select levee_parent_membership_set('{Acme}', 'cy', 'owner', 'owner')"));
+        Assert.Equal("42501", await RefusedAsync(Platform, $"select levee_parent_membership_set('{Acme}', 'cy', array['owner'], 'owner')"));
         Assert.Null(await RefusedAsync(Platform, $"select * from levee_parent_invitation_admin_list('{Acme}')", readOnly: true));
     }
 
@@ -373,20 +373,20 @@ public sealed partial class ParentAdministrationTests(PostgresFixture postgres) 
         bool owner, reader, rerun;
         await using (var tx = await connection.BeginTransactionAsync(Ct))
         {
-            reader = await LeveeOwner.GrantParentMembershipAsync(tx, "07", "bo", "reader", Ct);
-            owner = await LeveeOwner.GrantParentMembershipAsync(tx, "7", "ada", "owner", Ct);
+            reader = await LeveeOwner.GrantParentMembershipAsync(tx, "07", "bo", ["reader"], Ct);
+            owner = await LeveeOwner.GrantParentMembershipAsync(tx, "7", "ada", ["owner"], Ct);
             await tx.CommitAsync(Ct);
         }
         var moved = await SharedAsync();
         await using (var tx = await connection.BeginTransactionAsync(Ct))
         {
-            rerun = await LeveeOwner.GrantParentMembershipAsync(tx, "7", "ada", "reader", Ct);
+            rerun = await LeveeOwner.GrantParentMembershipAsync(tx, "7", "ada", ["reader"], Ct);
             await tx.CommitAsync(Ct);
         }
         var unmoved = await SharedAsync();
         await using (var tx = await connection.BeginTransactionAsync(Ct))
         {
-            await LeveeOwner.GrantParentMembershipAsync(tx, "8", "cy", "owner", Ct);
+            await LeveeOwner.GrantParentMembershipAsync(tx, "8", "cy", ["owner"], Ct);
             await tx.RollbackAsync(Ct);
         }
 
@@ -474,9 +474,9 @@ public sealed partial class ParentAdministrationTests(PostgresFixture postgres) 
         await OwnerAsync(db.Owner, $"""
             select set_config('levee.platform', 'on', true);
             insert into projects values ('zephyr', 'umbrella');
-            insert into levee_parent_invitation (id, parent, address, canonical, role, invited_by, expires_at)
-              values (gen_random_uuid(), '{Initech}', 'x@example.test', 'x@example.test', 'owner', 'sam', now() - interval '1 minute'),
-                     (gen_random_uuid(), 'hooli', 'y@example.test', 'y@example.test', 'owner', 'sam', now() + interval '1 day');
+            insert into levee_parent_invitation (id, parent, address, canonical, declared_roles, invited_by, expires_at)
+              values (gen_random_uuid(), '{Initech}', 'x@example.test', 'x@example.test', array['owner'], 'sam', now() - interval '1 minute'),
+                     (gen_random_uuid(), 'hooli', 'y@example.test', 'y@example.test', array['owner'], 'sam', now() + interval '1 day');
             update levee_parent_invitation set state = 'revoked', ended_at = now() where parent = 'hooli';
             """);
 

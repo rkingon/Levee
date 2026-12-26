@@ -17,7 +17,7 @@ public sealed class InvitationOptions : LeveeModuleOptions
     internal InvitationDeliverer? ParentDelivery { get; private set; }
 
     /// <summary>
-    /// Delivers each invitation to a partition (<see cref="IInvitations.InviteAsync(string, string, DateTimeOffset, CancellationToken)"/>)
+    /// Delivers each invitation to a partition (<see cref="IInvitations.InviteAsync(string, IReadOnlyCollection{MembershipRole}, DateTimeOffset, CancellationToken)"/>)
     /// through the app's own operation, so Levee picks no vendor: <paramref name="send"/> makes it from the invitation (an
     /// internal, unscoped operation, its address a <c>[property: Personal]</c>), and Levee enqueues it as a job with the
     /// invitation, as the platform (<see cref="InvitationSender.Subject"/>), so it's sent only if the invitation commits.

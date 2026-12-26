@@ -32,7 +32,7 @@ internal sealed class KeepGuestWorkHandler(IMemberships memberships) : IOperatio
     // What the guest made stays in its partition, which becomes the member's: its owner, in the same write.
     public async Task<Result<Unit>> HandleAsync(KeepGuestWork operation, OperationContext context, CancellationToken ct)
     {
-        await memberships.GrantAsync(operation.Member, "owner", ct);
+        await memberships.GrantAsync(operation.Member, ["owner"], ct);
         return Unit.Value;
     }
 }
@@ -218,7 +218,7 @@ internal sealed class ProvisionSignOnMemberHandler(IMemberships memberships) : I
     // Never sent again once it's granted, so a member the organization removes later stays removed.
     public async Task<Result<Unit>> HandleAsync(ProvisionSignOnMember operation, OperationContext context, CancellationToken ct)
     {
-        await memberships.GrantAsync(operation.Subject, "member", ct);
+        await memberships.GrantAsync(operation.Subject, ["member"], ct);
         return Unit.Value;
     }
 }

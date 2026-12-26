@@ -1,1 +1,58 @@
 #nullable enable
+Levee.Admin.DeclaredOrganizationRole
+Levee.Admin.DeclaredOrganizationRole.DeclaredOrganizationRole(string! Name) -> void
+Levee.Admin.DeclaredOrganizationRole.Deconstruct(out string! Name) -> void
+Levee.Admin.DeclaredOrganizationRole.Equals(Levee.Admin.DeclaredOrganizationRole? other) -> bool
+Levee.Admin.DeclaredOrganizationRole.Name.get -> string!
+Levee.Admin.DeclaredOrganizationRole.Name.init -> void
+Levee.Admin.GrantMember.Deconstruct(out string! Organization, out string! Subject, out System.Collections.Generic.IReadOnlyList<Levee.Admin.OrganizationRole!>! Roles) -> void
+*REMOVED*Levee.Admin.GrantMember.Deconstruct(out string! Organization, out string! Subject, out string! Role) -> void
+Levee.Admin.GrantMember.GrantMember(string! Organization, string! Subject, System.Collections.Generic.IReadOnlyList<Levee.Admin.OrganizationRole!>! Roles) -> void
+*REMOVED*Levee.Admin.GrantMember.GrantMember(string! Organization, string! Subject, string! Role) -> void
+*REMOVED*Levee.Admin.GrantMember.Role.get -> string!
+*REMOVED*Levee.Admin.GrantMember.Role.init -> void
+Levee.Admin.GrantMember.Roles.get -> System.Collections.Generic.IReadOnlyList<Levee.Admin.OrganizationRole!>!
+Levee.Admin.GrantMember.Roles.init -> void
+Levee.Admin.InvitationListed.Deconstruct(out System.Guid Id, out string! Address, out System.Collections.Generic.IReadOnlyList<Levee.Admin.OrganizationRole!>! Roles, out string! InvitedBy, out System.DateTimeOffset InvitedAt, out System.DateTimeOffset ExpiresAt, out string! State, out System.DateTimeOffset? EndedAt) -> void
+*REMOVED*Levee.Admin.InvitationListed.Deconstruct(out System.Guid Id, out string! Address, out string! Role, out string! InvitedBy, out System.DateTimeOffset InvitedAt, out System.DateTimeOffset ExpiresAt, out string! State, out System.DateTimeOffset? EndedAt) -> void
+Levee.Admin.InvitationListed.InvitationListed(System.Guid Id, string! Address, System.Collections.Generic.IReadOnlyList<Levee.Admin.OrganizationRole!>! Roles, string! InvitedBy, System.DateTimeOffset InvitedAt, System.DateTimeOffset ExpiresAt, string! State, System.DateTimeOffset? EndedAt) -> void
+*REMOVED*Levee.Admin.InvitationListed.InvitationListed(System.Guid Id, string! Address, string! Role, string! InvitedBy, System.DateTimeOffset InvitedAt, System.DateTimeOffset ExpiresAt, string! State, System.DateTimeOffset? EndedAt) -> void
+*REMOVED*Levee.Admin.InvitationListed.Role.get -> string!
+*REMOVED*Levee.Admin.InvitationListed.Role.init -> void
+Levee.Admin.InvitationListed.Roles.get -> System.Collections.Generic.IReadOnlyList<Levee.Admin.OrganizationRole!>!
+Levee.Admin.InvitationListed.Roles.init -> void
+Levee.Admin.InviteMember.Deconstruct(out string! Organization, out string! Address, out System.Collections.Generic.IReadOnlyList<Levee.Admin.OrganizationRole!>! Roles, out int Days) -> void
+*REMOVED*Levee.Admin.InviteMember.Deconstruct(out string! Organization, out string! Address, out string! Role, out int Days) -> void
+Levee.Admin.InviteMember.InviteMember(string! Organization, string! Address, System.Collections.Generic.IReadOnlyList<Levee.Admin.OrganizationRole!>! Roles, int Days = 7) -> void
+*REMOVED*Levee.Admin.InviteMember.InviteMember(string! Organization, string! Address, string! Role, int Days = 7) -> void
+*REMOVED*Levee.Admin.InviteMember.Role.get -> string!
+*REMOVED*Levee.Admin.InviteMember.Role.init -> void
+Levee.Admin.InviteMember.Roles.get -> System.Collections.Generic.IReadOnlyList<Levee.Admin.OrganizationRole!>!
+Levee.Admin.InviteMember.Roles.init -> void
+Levee.Admin.MemberListed.Deconstruct(out string! Subject, out System.Collections.Generic.IReadOnlyList<Levee.Admin.OrganizationRole!>! Roles) -> void
+*REMOVED*Levee.Admin.MemberListed.Deconstruct(out string! Subject, out string! Role) -> void
+Levee.Admin.MemberListed.MemberListed(string! Subject, System.Collections.Generic.IReadOnlyList<Levee.Admin.OrganizationRole!>! Roles) -> void
+*REMOVED*Levee.Admin.MemberListed.MemberListed(string! Subject, string! Role) -> void
+*REMOVED*Levee.Admin.MemberListed.Role.get -> string!
+*REMOVED*Levee.Admin.MemberListed.Role.init -> void
+Levee.Admin.MemberListed.Roles.get -> System.Collections.Generic.IReadOnlyList<Levee.Admin.OrganizationRole!>!
+Levee.Admin.MemberListed.Roles.init -> void
+Levee.Admin.OrganizationRole
+Levee.Admin.OrganizationRole.OrganizationRole() -> void
+Levee.Admin.OrganizationRole.OrganizationRole(Levee.Admin.OrganizationRole! original) -> void
+abstract Levee.Admin.OrganizationRole.<Clone>$() -> Levee.Admin.OrganizationRole!
+override Levee.Admin.DeclaredOrganizationRole.<Clone>$() -> Levee.Admin.DeclaredOrganizationRole!
+override Levee.Admin.DeclaredOrganizationRole.Equals(object? obj) -> bool
+override Levee.Admin.DeclaredOrganizationRole.GetHashCode() -> int
+override Levee.Admin.DeclaredOrganizationRole.ToString() -> string!
+override Levee.Admin.OrganizationRole.Equals(object? obj) -> bool
+override Levee.Admin.OrganizationRole.GetHashCode() -> int
+override Levee.Admin.OrganizationRole.ToString() -> string!
+override sealed Levee.Admin.DeclaredOrganizationRole.Equals(Levee.Admin.OrganizationRole? other) -> bool
+static Levee.Admin.DeclaredOrganizationRole.operator !=(Levee.Admin.DeclaredOrganizationRole? left, Levee.Admin.DeclaredOrganizationRole? right) -> bool
+static Levee.Admin.DeclaredOrganizationRole.operator ==(Levee.Admin.DeclaredOrganizationRole? left, Levee.Admin.DeclaredOrganizationRole? right) -> bool
+static Levee.Admin.OrganizationRole.operator !=(Levee.Admin.OrganizationRole? left, Levee.Admin.OrganizationRole? right) -> bool
+static Levee.Admin.OrganizationRole.operator ==(Levee.Admin.OrganizationRole? left, Levee.Admin.OrganizationRole? right) -> bool
+virtual Levee.Admin.OrganizationRole.EqualityContract.get -> System.Type!
+virtual Levee.Admin.OrganizationRole.Equals(Levee.Admin.OrganizationRole? other) -> bool
+virtual Levee.Admin.OrganizationRole.PrintMembers(System.Text.StringBuilder! builder) -> bool
