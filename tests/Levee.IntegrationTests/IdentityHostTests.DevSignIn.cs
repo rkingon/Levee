@@ -197,16 +197,76 @@ public sealed partial class IdentityHostTests
         using var challengedAgain = await PostAsync(again, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
         var pickerAgain = Picker(challengedAgain);
         var offered = await ShownAsync(again, pickerAgain);
-        using var picked = await PickAsync(again, pickerAgain, offered, fields: [("pick", "0")]);
+        using var picked = await PickAsync(again, pickerAgain, offered, fields: [("choice", "account:0")]);
         using var signedIn = await CalledBackFromPickerAsync(again, picked, "https://localhost/signin-google");
 
         Assert.Null(collector.Armed);
         Assert.NotNull(await LoginHolderAsync(app, "Google", "grace@example.com"));
-        Assert.Contains("grace@example.com", offered, StringComparison.Ordinal);
+        // Their account holds the login now, so they're offered as an account, never again among those lately.
+        Assert.Contains("<optgroup label=\"Accounts\"><option value=\"account:0\">grace (grace@example.com)</option>", offered, StringComparison.Ordinal);
+        Assert.DoesNotContain("Lately", offered, StringComparison.Ordinal);
         Assert.Equal("/", signedIn.Headers.Location?.ToString());
         // Who signed in is the collector's and the page's to show, never the Host's log.
         Assert.Equal(2, logs.Entries.Count(e => e.Message == "Signed in with Google, through Levee's dev provider."));
         Assert.DoesNotContain(logs.Entries, e => e.Message.StartsWith("Signed in with", StringComparison.Ordinal) && e.Message.Contains("grace", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task The_apps_accounts_are_offered_after_a_restart_as_the_dev_provider_last_signed_them_in_and_one_with_no_record_by_its_subject()
+    {
+        var db = await DatabaseAsync();
+        await using (var before = await DevHostAsync(db, Google(new ArmedCollector())))
+        {
+            using var http = Client(before);
+            using var challenged = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
+            var picker = Picker(challenged);
+            using var typed = await PickAsync(http, picker, await ShownAsync(http, picker), fields: [("email", "Ada@Acme.com"), ("name", "Ada Lovelace"), ("claims", "hd=acme.com")]);
+            using var asked = await CalledBackFromPickerAsync(http, typed, "https://localhost/signin-google");
+            using var made = await PostAsync(http, "Identity/Account/ExternalLogin", "New", ("Nonce", Nonce(await asked.Content.ReadAsStringAsync(Ct))));
+            using var scope = before.Services.CreateScope();
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
+            var legacy = new IdentityUser();
+            legacy.UserName = legacy.Id;
+            Assert.True((await users.CreateAsync(legacy)).Succeeded);
+            Assert.True((await users.AddLoginAsync(legacy, new UserLoginInfo("Google", "00u-legacy", "Google"))).Succeeded);
+            // A record one of whose claims has no value replays none of it.
+            var broken = new IdentityUser();
+            broken.UserName = broken.Id;
+            Assert.True((await users.CreateAsync(broken)).Succeeded);
+            Assert.True((await users.AddLoginAsync(broken, new UserLoginInfo("Google", "00u-broken", "Google"))).Succeeded);
+            var record = """{"Email":"bo@acme.com","Name":"Bo","Claims":[["hd",null]],"At":"2026-12-01T00:00:00Z"}""";
+            await scope.ServiceProvider.GetRequiredService<LeveeUsersDb>().Database.ExecuteSqlInterpolatedAsync($"""
+                insert into identity."AspNetUserTokens" ("UserId", "LoginProvider", "Name", "Value")
+                values ({broken.Id}, {DevAccounts.Kept} || encode(sha256(convert_to('00u-broken', 'UTF8')), 'hex'), 'Google', {record})
+                """, Ct);
+        }
+        ClaimsPrincipal? said = null;
+        var collector = new ArmedCollector();
+        await using var app = await DevHostAsync(db, Google(collector, p => said = p));
+        var ada = await LoginHolderAsync(app, "Google", "ada@acme.com");
+
+        using var browser = Client(app);
+        using var challengedAgain = await PostAsync(browser, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
+        var pickerAgain = Picker(challengedAgain);
+        var offered = await ShownAsync(browser, pickerAgain);
+        using var chosen = await PickAsync(browser, pickerAgain, offered, fields: [("choice", "account:0")]);
+        using var signedIn = await CalledBackFromPickerAsync(browser, chosen, "https://localhost/signin-google");
+        var chosenSaid = said;
+        collector.Armed = new DevSignInArm("ADA@acme.com", "Google", null, null);
+        using var armedBrowser = Client(app);
+        using var armedChallenge = await PostAsync(armedBrowser, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
+        using var answered = await armedBrowser.GetAsync(Picker(armedChallenge).TrimStart('/'), Ct);
+        using var armedIn = await CalledBackFromPickerAsync(armedBrowser, answered, "https://localhost/signin-google");
+
+        Assert.NotNull(ada);
+        Assert.Contains("<option value=\"account:0\">Ada Lovelace (Ada@Acme.com, hd=acme.com)</option>", offered, StringComparison.Ordinal);
+        Assert.Contains("<option value=\"account:1\">00u-broken</option>", offered, StringComparison.Ordinal);
+        Assert.Contains("<option value=\"account:2\">00u-legacy</option>", offered, StringComparison.Ordinal);
+        Assert.Equal("/", signedIn.Headers.Location?.ToString());
+        Assert.Equal(("ada@acme.com", "acme.com"), (chosenSaid!.FindFirstValue(ClaimTypes.NameIdentifier), chosenSaid!.FindFirstValue("hd")));
+        Assert.Equal("/", armedIn.Headers.Location?.ToString());
+        Assert.Equal("acme.com", said!.FindFirstValue("hd"));
+        Assert.Equal(ada, await LoginHolderAsync(app, "Google", "ada@acme.com"));
     }
 
     /// <summary>The people a Host's appsettings.Development.json declares, as configuration reads them.</summary>

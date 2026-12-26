@@ -4188,6 +4188,13 @@ there to write it with.
 - `On { get; set; } -> string?`: The event that sends it, when it isn't its submit: one an element inside fires (`htmx.trigger(form, 'sorted')` on a drop).
 - `Post { get; set; } -> Levee.Web.FragmentUrl`: The fragment it posts to, marked `[Fragment(..., Method = FragmentMethod.Post)]`: `Post="@SaveNote.For(Tenant)"`.
 
+**`Levee.Web.HxLink`**: A link to a page of the web's that keeps the reader's place: a tab (`/orders?tab=billing`) whose page the server renders whole, swapped in as a boosted navigation (its address pushed, its title taken) with the window left where it was, never scrolled to the top. Without script it's a plain link; back and forward load the page as they always do.
+
+- `AdditionalAttributes { get; set; } -> System.Collections.Generic.IReadOnlyDictionary<string!, object!>?`: The link's other attributes (`class`, `aria-current`); never htmx's, which are the link's.
+- `ChildContent { get; set; } -> Microsoft.AspNetCore.Components.RenderFragment?`
+- `Href { get; set; } -> string!`: The page's path and query in the web, written from its root as its route is (`/orders?tab=billing`); the mount is added.
+- `HxLink() -> void`
+
 **`Levee.Web.HxLive`**: A live page's one stream: the element whose `sse-connect` opens `HxLive.Stream`, the endpoint answering `LeveeClient.Live(...)`, which every `HxRegion` and `HxFeed` inside it follows. Its URL carries what each pushed region's first paint loaded, so the stream sends it again as it opens only if it changed since.
 
 - `AdditionalAttributes { get; set; } -> System.Collections.Generic.IReadOnlyDictionary<string!, object!>?`: The element's other attributes (`class`, `id`); never htmx's, which are the stream's.

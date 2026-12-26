@@ -35,11 +35,12 @@ internal static class Htmx
     /// Each htmx attribute written by hand in <paramref name="markup"/> (Razor, comments blanked), with the element it's on and
     /// the request that element sends, which says what a target, a trigger or a swap beside it is for.
     /// </summary>
-    public static IEnumerable<(string Element, Attribute Attribute, Attribute? Request)> ByHand(string markup, ISet<string> prefixes)
+    public static IEnumerable<(string Element, Attribute Attribute, Attribute? Request, string? Href)> ByHand(string markup, ISet<string> prefixes)
     {
         foreach (var element in Elements(markup))
         {
             var request = element.Attributes.FirstOrDefault(a => IsRequest(a.Name));
+            var href = element.Attributes.FirstOrDefault(a => string.Equals(a.Name, "href", StringComparison.OrdinalIgnoreCase))?.Value?.Trim();
             foreach (var attribute in element.Attributes.Where(a => IsOwned(a.Name)))
             {
                 var name = Unprefixed(attribute.Name);
@@ -52,7 +53,7 @@ internal static class Htmx
                 };
                 if (!own)
                 {
-                    yield return (element.Name, attribute, request);
+                    yield return (element.Name, attribute, request, href);
                 }
             }
         }

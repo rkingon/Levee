@@ -61,7 +61,7 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.WebInteractive, Descriptors.WebStreamRendering, Descriptors.WebViews, Descriptors.WebScopedCss, Descriptors.WebTagWithoutElement, Descriptors.WebElementUnused,
-            Descriptors.HtmxByHand, Descriptors.HtmxGetByHand, Descriptors.HtmxFormByHand, Descriptors.HtmxButtonByHand, Descriptors.HtmxPostByHand,
+            Descriptors.HtmxByHand, Descriptors.HtmxGetByHand, Descriptors.HtmxFormByHand, Descriptors.HtmxButtonByHand, Descriptors.HtmxLinkByHand, Descriptors.HtmxPostByHand,
             Descriptors.HtmxStreamByHand, Descriptors.HtmxSwapByHand, Descriptors.HtmxOnComponent, Descriptors.ImageByHand, Descriptors.ImageUnnamed,
             Descriptors.RegionRenderedWithContent);
 
@@ -177,10 +177,10 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebInteractive, At(path, text, script), $"{name}'s {script.Value}", "Blazor's script, which opens a circuit"));
         }
-        foreach (var (element, attribute, request) in Htmx.ByHand(source, web.Prefixes))
+        foreach (var (element, attribute, request, href) in Htmx.ByHand(source, web.Prefixes))
         {
             var (rule, args) = Wired(context.Compilation, $"{name}'s <{element}>", source.Substring(attribute.Start, attribute.End - attribute.Start),
-                attribute.Name, attribute.Value, element, request);
+                attribute.Name, attribute.Value, element, request, href);
             context.ReportDiagnostic(Diagnostic.Create(rule, At(path, text, attribute.Start, attribute.End - attribute.Start), args));
         }
         foreach (Match quoted in Htmx.Quoted.Matches(source))
@@ -282,11 +282,24 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
         return opened > closed;
     }
 
+    /// <summary>
+    /// Whether a link's <c>href</c> is a page of the web's as <c>&lt;HxLink&gt;</c> takes one: from the root, no tab or newline,
+    /// backslash or dot segment, spelled or escaped. A Razor expression in it is taken as the page it renders.
+    /// </summary>
+    private static bool PageOfTheWeb(string href)
+    {
+        var end = href.IndexOfAny(['?', '#']);
+        var path = end < 0 ? href : href.Substring(0, end);
+        return path.StartsWith("/", StringComparison.Ordinal) && !path.StartsWith("//", StringComparison.Ordinal) && path.IndexOf('\\') < 0
+            && !href.Any(char.IsControl)
+            && !path.Split('/').Any(s => Uri.UnescapeDataString(Uri.UnescapeDataString(s)) is var d && (d.Trim() is "." or ".." || d.IndexOfAny(['/', '\\']) >= 0));
+    }
+
     /// <summary>LEVEE035's fragment, its route and its URL's values, where what was written by hand names none.</summary>
     private static readonly object[] NoFragment = ["<YourFragment>", "/<your-route>", "<YourRouteValues>"];
 
     /// <summary>Levee.Web's components, which write their own htmx.</summary>
-    private static readonly ImmutableHashSet<string> Components = ImmutableHashSet.Create("HxRegion", "HxForm", "HxButton", "HxLive", "HxFeed");
+    private static readonly ImmutableHashSet<string> Components = ImmutableHashSet.Create("HxRegion", "HxForm", "HxButton", "HxLink", "HxLive", "HxFeed");
 
     /// <summary>
     /// LEVEE035's message for an htmx attribute written by hand (<paramref name="name"/>, its <paramref name="value"/>), on
@@ -295,7 +308,7 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
     /// element; where no fragment is found, the one the request written asks for.
     /// </summary>
     private static (DiagnosticDescriptor Rule, object[] Args) Wired(Compilation compilation, string where, string written, string name, string? value,
-        string? element, Htmx.Attribute? request)
+        string? element, Htmx.Attribute? request, string? href = null)
     {
         var component = element?.Substring(element.LastIndexOf('.') + 1);
         if (component is not null && Components.Contains(component))
@@ -314,7 +327,9 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
         var sends = request is not null ? Htmx.Unprefixed(request.Name) : Htmx.IsRequest(name) ? Htmx.Unprefixed(name) : null;
         if (sends is null)
         {
-            return (Descriptors.HtmxByHand, [where, written]);
+            // A link to a page of the web's that sends nothing of its own is a navigation: its swap is a tab's that keeps the reader's place.
+            var page = href is not null && PageOfTheWeb(href);
+            return (page && string.Equals(element, "a", StringComparison.OrdinalIgnoreCase) ? Descriptors.HtmxLinkByHand : Descriptors.HtmxByHand, [where, written]);
         }
         var (fragment, post) = Reached(compilation, request?.Value);
         var rule = !(post ?? sends != "hx-get") ? Descriptors.HtmxGetByHand

@@ -11,7 +11,8 @@ using Microsoft.IdentityModel.Tokens;
 namespace Levee.Identity;
 
 /// <summary>
-/// The dev provider's page, where a challenge it stands in for lands: who signs in (typed, or one picked lately), or, armed
+/// The dev provider's page, where a challenge it stands in for lands: who signs in (one chosen from the people the app declares,
+/// its accounts and those picked lately, or typed), or, armed
 /// by <c>dotnet levee dev signin</c>, no page at all. Mapped beside Identity's own pages, and only where the dev provider is
 /// composed, so a Host deployed as it always is has no such route.
 /// </summary>
@@ -26,7 +27,8 @@ internal static class DevSignInPages
         endpoints.MapPost(path + "/{handle}", PickedAsync).AllowAnonymous().ExcludeFromDescription().DisableAntiforgery();
     }
 
-    private static async Task<IResult> ShowAsync(HttpContext http, string handle, DevSignIn provider, DevSignInCollector collector, ExternalSchemes schemes)
+    private static async Task<IResult> ShowAsync(HttpContext http, string handle, DevSignIn provider, DevSignInCollector collector, ExternalSchemes schemes,
+        DevAccounts accounts)
     {
         if (!DevSignIn.LocalHost(http.Request.Host))
         {
@@ -38,13 +40,18 @@ internal static class DevSignInPages
             return Page(http, StatusCodes.Status400BadRequest, "Not signed in", Said(why!.Value));
         }
         var (people, _) = provider.People();
-        // A login being added to an account is the person's to name, never a command's.
-        if (!pending.Link && await collector.TakeAsync(new DevSignInTake(pending.Scheme, SchemeName.PartitionOf(pending.Scheme), pending.WebClient), http.RequestAborted) is { } armed
-            && provider.Answer(handle, pending, DevPeople.Named(people, armed.As) ?? DevIdentity.Of(armed.As)) is { } back)
+        // A login being added to an account is the person's to name, never a command's; nor is it one another account holds.
+        var held = !pending.Link && await schemes.FindAsync(pending.Scheme, http.RequestAborted) is { } offered
+            ? await accounts.ListAsync(offered, http.RequestAborted) : [];
+        // Accounts unread, an arm is left for the next sign-in: what it names may be an account's, which can't be told now.
+        if (!pending.Link && held is not null && await collector.TakeAsync(new DevSignInTake(pending.Scheme, SchemeName.PartitionOf(pending.Scheme), pending.WebClient), http.RequestAborted) is { } armed
+            && provider.Answer(handle, pending, DevPeople.Named(people, armed.As) ?? DevPeople.Named(held, armed.As) ?? DevIdentity.Of(armed.As)) is { } back)
         {
             return Results.Redirect(back);
         }
-        return await FormAsync(http, provider, provider.Offering(handle, pending, people), schemes, null, null);
+        // A person declared is offered as declared, never again as an account.
+        IReadOnlyList<DevIdentity> offeredAccounts = [.. (held ?? []).Where(a => !people.Any(p => p.Subject == a.Subject)).Take(DevAccounts.Offered)];
+        return await FormAsync(http, provider, provider.Offering(handle, pending, people, offeredAccounts), schemes, null, null);
     }
 
     private static async Task<IResult> PickedAsync(HttpContext http, string handle, DevSignIn provider, ExternalSchemes schemes)
@@ -69,7 +76,8 @@ internal static class DevSignInPages
         {
             return Page(http, StatusCodes.Status403Forbidden, "Not signed in", Said(DevSignIn.Refused.Origin));
         }
-        var (who, problem) = form["person"].ToString() is { Length: > 0 } person ? Offered(person, pending.People)
+        var (who, problem) = form["choice"].ToString() is { Length: > 0 } choice ? Chosen(choice, pending)
+            : form["person"].ToString() is { Length: > 0 } person ? Offered(person, pending.People)
             : form["pick"].ToString() is { Length: > 0 } pick ? Offered(pick, pending.Recent)
             : Typed(form["email"], form["subject"], form["name"], form["claims"]);
         if (who is null)
@@ -83,6 +91,15 @@ internal static class DevSignInPages
         http.Response.Cookies.Delete(DevSignIn.BindingCookie(handle), new CookieOptions { Path = PickerOf(http) + "/" + handle });
         return Results.Redirect(back);
     }
+
+    /// <summary>The dropdown's choice: <c>person:</c>, <c>account:</c> or <c>pick:</c> and its place among those offered.</summary>
+    private static (DevIdentity? Who, string? Problem) Chosen(string choice, DevPending pending) => choice.Split(':', 2) switch
+    {
+        ["person", var at] => Offered(at, pending.People),
+        ["account", var at] => Offered(at, pending.Accounts),
+        ["pick", var at] => Offered(at, pending.Recent),
+        _ => (null, "That identity isn't among those offered: type one."),
+    };
 
     private static (DevIdentity? Who, string? Problem) Offered(string chosen, IReadOnlyList<DevIdentity> offered) =>
         int.TryParse(chosen, NumberStyles.None, CultureInfo.InvariantCulture, out var at) && at < offered.Count
@@ -152,6 +169,14 @@ internal static class DevSignInPages
     internal static string FormToken(DevPending pending) =>
         Base64UrlEncoder.Encode(HMACSHA256.HashData(Encoding.UTF8.GetBytes(pending.Binding), "Levee dev sign-in form"u8));
 
+    /// <summary>A choice as the dropdown shows it: their name, then who they are and what else the provider says of them.</summary>
+    private static string Described(DevIdentity who)
+    {
+        var claims = string.Join(", ", who.Claims.Select(c => $"{c.Key}={c.Value}"));
+        var said = claims.Length == 0 ? who.Shown : $"{who.Shown}, {claims}";
+        return who.Name is { } name && name != who.Shown ? $"{name} ({said})" : said;
+    }
+
     private static string? Trimmed(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static async Task<IResult> FormAsync(HttpContext http, DevSignIn provider, DevPending pending, ExternalSchemes schemes, string? problem, IFormCollection? given)
@@ -183,34 +208,21 @@ internal static class DevSignInPages
         }
         var token = $"<input type=hidden name={FormField} value=\"{FormToken(pending)}\">";
         // The choices a form of their own, so Enter in a typed field submits what's typed, never the first choice.
-        if (pending.People.Count > 0 || pending.Recent.Count > 0)
+        (string Label, string Field, IReadOnlyList<DevIdentity> Who)[] groups =
+            [("People", "person", pending.People), ("Accounts", "account", pending.Accounts), ("Lately", "pick", pending.Recent)];
+        if (groups.Any(g => g.Who.Count > 0))
         {
-            body.Append(CultureInfo.InvariantCulture, $"<form method=post>{token}");
-        }
-        if (pending.People.Count > 0)
-        {
-            body.Append("<p>People:</p><p>");
-            for (var i = 0; i < pending.People.Count; i++)
+            body.Append(CultureInfo.InvariantCulture, $"<form method=post>{token}<label>Who signs in <select name=choice>");
+            foreach (var (label, field, who) in groups.Where(g => g.Who.Count > 0))
             {
-                var person = pending.People[i];
-                var claims = string.Join(", ", person.Claims.Select(c => $"{c.Key}={c.Value}"));
-                body.Append(CultureInfo.InvariantCulture,
-                    $"<button name=person value={i}>{e.Encode(person.Name ?? person.Shown)} <span class=quiet>{e.Encode(claims.Length == 0 ? person.Shown : $"{person.Shown}, {claims}")}</span></button> ");
+                body.Append(CultureInfo.InvariantCulture, $"<optgroup label=\"{e.Encode(label)}\">");
+                for (var i = 0; i < who.Count; i++)
+                {
+                    body.Append(CultureInfo.InvariantCulture, $"<option value=\"{field}:{i}\">{e.Encode(Described(who[i]))}</option>");
+                }
+                body.Append("</optgroup>");
             }
-            body.Append("</p>");
-        }
-        if (pending.Recent.Count > 0)
-        {
-            body.Append("<p>Lately:</p><p>");
-            for (var i = 0; i < pending.Recent.Count; i++)
-            {
-                body.Append(CultureInfo.InvariantCulture, $"<button name=pick value={i}>{e.Encode(pending.Recent[i].Shown)}</button> ");
-            }
-            body.Append("</p>");
-        }
-        if (pending.People.Count > 0 || pending.Recent.Count > 0)
-        {
-            body.Append("</form><p>Or someone else:</p>");
+            body.Append("</select></label><p><button type=submit>Sign in</button></p></form><p>Or someone else:</p>");
         }
         if (provider.People().Problems is { Count: > 0 } unfit)
         {
@@ -264,7 +276,7 @@ internal static class DevSignInPages
         var html = $$"""
             <!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1">
             <title>{{e.Encode(title)}} (dev)</title>
-            <style nonce="{{nonce}}">body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem;color:#1b1b1f}label{display:block;margin:.75rem 0}input,textarea{display:block;width:100%;box-sizing:border-box;font:inherit;padding:.4rem}button{font:inherit;padding:.4rem .9rem;margin:.2rem 0}.quiet{color:#5c5c66}.problem{color:#a3141a}code{font-size:.9em}</style>
+            <style nonce="{{nonce}}">body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem;color:#1b1b1f}label{display:block;margin:.75rem 0}input,textarea,select{display:block;width:100%;box-sizing:border-box;font:inherit;padding:.4rem}button{font:inherit;padding:.4rem .9rem;margin:.2rem 0}.quiet{color:#5c5c66}.problem{color:#a3141a}code{font-size:.9em}</style>
             <main>{{(raw ? body : $"<h1>{e.Encode(title)}</h1><p>{e.Encode(body)}</p>")}}</main>
             """;
         return Results.Content(html, "text/html; charset=utf-8", Encoding.UTF8, status);

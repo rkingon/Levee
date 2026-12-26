@@ -343,6 +343,66 @@ public sealed class HxButton : ComponentBase
     }
 }
 
+/// <summary>
+/// A link to a page of the web's that keeps the reader's place: a tab (<c>/orders?tab=billing</c>) whose page the server renders
+/// whole, swapped in as a boosted navigation (its address pushed, its title taken) with the window left where it was, never
+/// scrolled to the top. Without script it's a plain link; back and forward load the page as they always do.
+/// </summary>
+public sealed class HxLink : ComponentBase
+{
+    [CascadingParameter] private HttpContext? Http { get; set; }
+
+    [Inject] private IServiceProvider Services { get; set; } = null!;
+
+    /// <summary>The page's path and query in the web, written from its root as its route is (<c>/orders?tab=billing</c>); the mount is added.</summary>
+    [Parameter, EditorRequired] public string Href { get; set; } = "";
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>The link's other attributes (<c>class</c>, <c>aria-current</c>); never htmx's, which are the link's.</summary>
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    protected override void BuildRenderTree(RenderTreeBuilder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        var href = Hx.Mounted(Http, Services, Page(Href));
+        builder.OpenElement(0, "a");
+        builder.AddMultipleAttributes(1, Hx.Passed(AdditionalAttributes, nameof(HxLink), extends: false)
+            .Where(a => !string.Equals(a.Key, "hx-boost", StringComparison.OrdinalIgnoreCase)));
+        builder.AddAttribute(2, "href", href);
+        builder.AddAttribute(3, "hx-boost", "true");
+        // Boosted, htmx swaps the body and scrolls to its top; show:none keeps the window where the reader left it.
+        builder.AddAttribute(4, "hx-swap", "innerHTML show:none");
+        // One page at a time: a later click replaces the navigation in flight, so the page shown is the address pushed.
+        builder.AddAttribute(5, "hx-sync", "body:replace");
+        builder.AddContent(6, ChildContent);
+        builder.CloseElement();
+    }
+
+    /// <summary>
+    /// A page of the web's own, from its root, as the browser reads it: a boosted navigation is only ever the web asking itself.
+    /// A tab or a newline the browser drops, a backslash it reads as a slash, and a dot segment, spelled or escaped, are none.
+    /// </summary>
+    private static string Page(string href)
+    {
+        var end = href.IndexOfAny(['?', '#']);
+        var path = end < 0 ? href : href[..end];
+        if (!ReturnAddress.IsLocal(href) || path.Contains('\\', StringComparison.Ordinal) || path.Split('/').Any(DotSegment))
+        {
+            throw new InvalidOperationException($"<HxLink>'s Href is {(href.Length == 0 ? "unset" : href)}, which isn't a page of the web's: "
+                + "Fix: write the page's path from the web's root, as its route is, Href=\"/orders?tab=billing\"; the web's mount is added.");
+        }
+        return href;
+    }
+
+    /// <summary>A segment the browser reads as a dot segment or a separator once it's decoded (twice) and trimmed, as it trims one.</summary>
+    private static bool DotSegment(string segment)
+    {
+        var decoded = Uri.UnescapeDataString(Uri.UnescapeDataString(segment));
+        return decoded.Trim() is "." or ".." || decoded.IndexOfAny(['/', '\\']) >= 0;
+    }
+}
+
 /// <summary>What the components share: the URL they take, checked, and attributes passed through that leave htmx's alone.</summary>
 internal static class Hx
 {

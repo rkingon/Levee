@@ -458,6 +458,10 @@ ui/src/elements/….ts declares its tag in HTMLElementTagNameMap by hand, which 
 ```
 
 ```text wrap
+… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let <HxLink> write it, in place of the <a>: <HxLink Href="/<your-page>?<your-query>"> goes to a page of the web's as a boosted navigation that keeps the reader's place (a tab), the window never scrolled to the top, and without script it's a plain link; yours to write: hx-target="this" or hx-target="closest x-tag" (this web's element)
+```
+
+```text wrap
 … writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let <HxButton> write it, in place of the <button>, posting to … (marked [Fragment("…", Method = FragmentMethod.Post)]): <HxButton Post="@….For(…)"> sends one thing and morphs the <HxRegion> it's in with the answer (Confirm="<your-question>" asks first); yours to write: hx-target="this" or hx-target="closest x-tag" (this web's element)
 ```
 

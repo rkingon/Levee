@@ -146,11 +146,19 @@ class HeldXhr {
   send() {
     HeldXhr.sent.push(this);
   }
-  abort() {}
+  // As the browser aborts one: it says so, ends, and never loads after.
+  abort() {
+    if (this.aborted || this.readyState === 4) return;
+    this.aborted = true;
+    this.readyState = 4;
+    this.onabort?.();
+    for (const [name, listener] of this.#listeners) if (name === 'abort' || name === 'loadend') listener({ lengthComputable: false, loaded: 0, total: 0 });
+  }
   addEventListener(name, listener) {
     this.#listeners.push([name, listener]);
   }
   answer(status, body, headers = {}) {
+    if (this.aborted) return;
     this.status = status;
     this.response = body;
     this.responseURL = new URL(this.url, document.baseURI).href;
@@ -963,5 +971,60 @@ describe('a rotated antiforgery token', () => {
       'its path spelled otherwise': 't2',
       'a visible input of that name': 'typed',
     });
+  });
+});
+
+describe("a link that keeps the reader's place", () => {
+  it('swaps in the page it names, its address pushed and its title taken, and never scrolls the window; a boosted link with no swap of its own does', () => {
+    configureHtmx();
+    const page = (title, body) => `<!DOCTYPE html><html><head><title>${title}</title></head><body>${body}</body></html>`;
+    const XMLHttpRequest = globalThis.XMLHttpRequest;
+    globalThis.XMLHttpRequest = HeldXhr;
+    HeldXhr.sent = [];
+    const scrolled = [];
+    const [scrollTo, scrollIntoView] = [window.scrollTo, Element.prototype.scrollIntoView];
+    window.scrollTo = (...at) => scrolled.push(['window', ...at]);
+    Element.prototype.scrollIntoView = function (...at) {
+      scrolled.push([this.id, ...at]);
+    };
+    try {
+      history.replaceState(null, '', '/app/orders?tab=summary');
+      render('<nav><a id="billing" href="/app/orders?tab=billing" hx-boost="true" hx-swap="innerHTML show:none" hx-sync="body:replace">Billing</a></nav><p>Summary</p>');
+      htmx.process(document.body);
+      document.getElementById('billing').click();
+      const sent = HeldXhr.sent.at(-1);
+      sent.answer(200, page('Billing', '<nav><a id="summary" href="/app/orders?tab=summary">Summary</a></nav><p id="tab">Billing</p>'));
+
+      assert.equal(sent.method, 'GET');
+      assert.equal(new URL(sent.url, document.baseURI).pathname + new URL(sent.url, document.baseURI).search, '/app/orders?tab=billing');
+      assert.equal(location.pathname + location.search, '/app/orders?tab=billing');
+      assert.equal(document.title, 'Billing');
+      assert.equal(document.getElementById('tab')?.textContent, 'Billing');
+      assert.deepEqual(scrolled, []);
+
+      // Two tabs clicked in turn, answered the other way round: the page shown is the last one clicked, the address pushed.
+      const link = (id, tab) => `<a id="${id}" href="/app/orders?tab=${tab}" hx-boost="true" hx-swap="innerHTML show:none" hx-sync="body:replace">${tab}</a>`;
+      render(`<nav>${link('to-first', 'first')}${link('to-second', 'second')}</nav>`);
+      htmx.process(document.body);
+      document.getElementById('to-first').click();
+      const first = HeldXhr.sent.at(-1);
+      document.getElementById('to-second').click();
+      const second = HeldXhr.sent.at(-1);
+      second.answer(200, page('Second', '<p id="tab">second</p>'));
+      first.answer(200, page('First', '<p id="tab">first</p>'));
+      assert.notEqual(first, second);
+      assert.equal(document.getElementById('tab')?.textContent, 'second');
+      assert.equal(location.search, '?tab=second');
+
+      // The same navigation boosted as htmx's default swaps it: to the top, which is what the link's swap leaves out.
+      render('<a id="plain" href="/app/orders?tab=summary" hx-boost="true">Summary</a>');
+      htmx.process(document.body);
+      document.getElementById('plain').click();
+      HeldXhr.sent.at(-1).answer(200, page('Summary', '<p>Summary</p>'));
+      assert.notDeepEqual(scrolled, []);
+    } finally {
+      globalThis.XMLHttpRequest = XMLHttpRequest;
+      [window.scrollTo, Element.prototype.scrollIntoView] = [scrollTo, scrollIntoView];
+    }
   });
 });

@@ -75,6 +75,9 @@ public sealed class FragmentRulesTests
     [InlineData("<button hx-delete='/notes/1'></button>", "Fix: let <HxButton> write it, in place of the <button>")]
     [InlineData("<a hx-post=\"/notes\"></a>", "Fix: let Levee.Web's components write it, posting to <YourFragment>")]
     [InlineData("<div hx-target=\"#notes\"></div>", "Fix: let Levee.Web's component for what the element does write it")]
+    [InlineData("<a href=\"/orders?tab=billing\" hx-boost=\"true\" hx-swap=\"innerHTML show:none\">Billing</a>", "Fix: let <HxLink> write it, in place of the <a>: <HxLink Href=\"/<your-page>?<your-query>\">")]
+    [InlineData("<a href=\"https://example.com/\" hx-target=\"#notes\">Elsewhere</a>", "Fix: let Levee.Web's component for what the element does write it")]
+    [InlineData("<a href=\"/orders/../billing\" hx-swap=\"innerHTML\">Billing</a>", "Fix: let Levee.Web's component for what the element does write it")]
     [InlineData("<div hx-ext=\"sse\" sse-connect=\"/live\"></div>", "Fix: let <HxLive> open the page's one stream around what follows it: <HxLive Stream=\"/live\">")]
     [InlineData("<ol sse-swap=\"item\"></ol>", "public static readonly SseEvent <YourEvent> = new(\"item\")")]
     [InlineData("<HxRegion Get=\"@List.For()\" hx-swap=\"outerHTML\" />", "Fix: remove hx-swap=\"outerHTML\"; besides its URL, <HxRegion> takes")]
@@ -84,6 +87,16 @@ public sealed class FragmentRulesTests
 
         Assert.NotEmpty(Messages(output));
         Assert.All(Messages(output), m => Assert.Contains(fix, m, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("<a href=\"/orders\" hx-boost=\"true\">Orders</a>")]
+    [InlineData("<HxLink Href=\"/orders?tab=billing\" class=\"tab\">Billing</HxLink>")]
+    public async Task A_link_htmx_boosts_as_it_does_and_the_component_that_keeps_its_place_build_clean(string markup)
+    {
+        var output = await Web(Files(("Components/Pages/Home.razor", "@page \"/\"\n" + markup)));
+
+        Assert.Empty(Messages(output));
     }
 
     // --- a rendered region (LEVEE179) ---

@@ -84,7 +84,8 @@ internal enum SignedIn
 /// </summary>
 internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, GuestStore guests, TimeProvider time,
     SignInMethods methods, Registrations registrations, LeveeUsersDb db, ExternalSchemes schemes, LoginEvidence evidence, AddressRoutes routes,
-    Provisionings provisionings, HeldConnections held, SessionEnds ends, IUserConfirmation<IdentityUser> confirmation, InviteOnlyAdmission invited)
+    Provisionings provisionings, HeldConnections held, SessionEnds ends, IUserConfirmation<IdentityUser> confirmation, InviteOnlyAdmission invited,
+    DevAccounts? dev = null)
 {
     /// <summary>When the cookie's sign-in was proved, kept in its ticket, so a renewed ticket keeps it.</summary>
     public const string AuthTime = "levee.auth_time";
@@ -449,6 +450,11 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         {
             return Outdated(removed) ? Removal.Outdated : Removal.Kept;
         }
+        if (way is Way.External taken)
+        {
+            // What the dev provider kept for the login ends with it, whichever Host removes it.
+            await DevAccounts.ForgetAsync(db, user.Id, taken.Provider, taken.Key, ct);
+        }
         await transaction.CommitAsync(ct);
         await KeepSignInAsync(http, user, stamp, ct);
         return Removal.Removed;
@@ -566,6 +572,10 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
             await provisionings.HoldAsync(user.Id, scheme, login.ProviderKey, said, address, ct);
         }
         await transaction.CommitAsync(ct);
+        if (dev is not null)
+        {
+            await dev.KeepAsync(user.Id, scheme.Name, login.ProviderKey, ct);
+        }
         return true;
     }
 

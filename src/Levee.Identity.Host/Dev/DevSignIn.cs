@@ -59,6 +59,7 @@ internal static class DevSignInComposition
         services.AddSingleton(provider => new DevSignIn(real, configuration, provider.GetRequiredService<IOptions<AuthenticationOptions>>(),
             provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<ILogger<DevSignIn>>()));
         services.TryAddSingleton(_ => new DevSignInCollector(new Uri(collector!), token));
+        services.AddScoped<DevAccounts>();
         // The options pipeline's own last step before validation, whichever factory honours it; one that doesn't, the start check refuses.
         services.AddTransient(typeof(IPostConfigureOptions<>), typeof(DevStandIn<>));
         // A challenge's properties are seen here whatever events the scheme's handler is given: the app's service, decorated where it answers.
@@ -108,6 +109,12 @@ internal sealed record DevPending(string Scheme, string Client, string RedirectU
 
     /// <summary>The people the app declares, as the page offered them: a choice names one by its place here.</summary>
     public IReadOnlyList<DevIdentity> People { get; init; } = [];
+
+    /// <summary>The app's accounts holding a login of the scheme, as the page offered them (<see cref="DevAccounts"/>).</summary>
+    public IReadOnlyList<DevIdentity> Accounts { get; init; } = [];
+
+    /// <summary>Whether the page has offered its choices, which a choice's place then names.</summary>
+    public bool Offered { get; init; }
 
     /// <summary>Who the challenge said is expected (<c>login_hint</c>), the page's email filled with it: only ever a prefill.</summary>
     public string? Hint { get; init; }
@@ -168,6 +175,7 @@ internal sealed partial class DevSignIn : IDisposable
     private readonly ConcurrentDictionary<string, DevCode> _codes = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, DevToken> _tokens = new(StringComparer.Ordinal);
     private readonly Lock _recentGate = new();
+    private readonly ConcurrentDictionary<(string Scheme, string Subject), DevIdentity> _answered = new();
     private readonly List<DevIdentity> _recent = [];
 
     public DevSignIn(IReadOnlySet<string> real, IConfiguration configuration, IOptions<AuthenticationOptions> authentication, TimeProvider time, ILogger<DevSignIn> log)
@@ -501,13 +509,23 @@ internal sealed partial class DevSignIn : IDisposable
             ? (pending, null) : (null, Refused.Unbound);
     }
 
-    public DevPending Offering(string handle, DevPending pending, IReadOnlyList<DevIdentity> people)
+    /// <summary>
+    /// The choices the page offers for <paramref name="handle"/>'s challenge, taken once: a choice names one by its place, so the
+    /// page shown again offers what it offered first.
+    /// </summary>
+    public DevPending Offering(string handle, DevPending pending, IReadOnlyList<DevIdentity> people, IReadOnlyList<DevIdentity> accounts)
     {
         lock (_recentGate)
         {
-            var offered = pending with { People = people, Recent = [.. _recent.Where(r => !people.Any(r.Same))] };
-            _pending.TryUpdate(handle, offered, pending);
-            return offered;
+            if (pending.Offered)
+            {
+                return pending;
+            }
+            var offered = pending with
+            {
+                Offered = true, People = people, Accounts = accounts, Recent = [.. _recent.Where(r => !people.Any(r.Same) && !accounts.Any(r.Same))],
+            };
+            return _pending.TryUpdate(handle, offered, pending) ? offered : _pending.GetValueOrDefault(handle) ?? offered;
         }
     }
 
@@ -523,6 +541,12 @@ internal sealed partial class DevSignIn : IDisposable
         Keep(_codes, code, new DevCode(pending.Scheme, pending.Client, pending.RedirectUri, pending.Challenge, pending.Method, pending.Nonce, who, now + CodeLifetime),
             c => c.Expires, now);
         Remember(who);
+        // Bounded as the page's other state is: one evicted keeps what was kept for its login, never erases it.
+        if (_answered.Count >= Most)
+        {
+            _answered.Clear();
+        }
+        _answered[(pending.Scheme, who.Subject)] = who;
         LogSignedIn(_log, pending.Scheme);
         var back = new Dictionary<string, string?> { ["code"] = code };
         if (pending.State is not null)
@@ -531,6 +555,9 @@ internal sealed partial class DevSignIn : IDisposable
         }
         return QueryHelpers.AddQueryString(pending.RedirectUri, back);
     }
+
+    /// <summary>Who this provider last answered as <paramref name="subject"/> for <paramref name="scheme"/>, since it started.</summary>
+    public DevIdentity? Answered(string scheme, string subject) => _answered.GetValueOrDefault((scheme, subject));
 
     private void Remember(DevIdentity who)
     {

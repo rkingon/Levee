@@ -14,7 +14,7 @@ namespace Levee.Identity.Pages.Account;
 /// provider does. An address the provider names is never matched to an account: only a code confirms one.
 /// </summary>
 internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Accounts accounts, SignInDecisions decisions,
-    LoginEvidence answers, ExternalSchemes schemes, Provisionings provisionings, SignInMethods methods, InviteOnlyAdmission invited, ILogger<ExternalLoginModel> log, DevSignIn? dev = null) : PageModel, IStatedPage
+    LoginEvidence answers, ExternalSchemes schemes, Provisionings provisionings, SignInMethods methods, InviteOnlyAdmission invited, ILogger<ExternalLoginModel> log, DevSignIn? dev = null, DevAccounts? devAccounts = null) : PageModel, IStatedPage
 {
     public string? Error { get; private set; }
 
@@ -159,7 +159,13 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             // Attached before its scheme was provisioned, or by an attachment that saw it unprovisioned: provisioned from this sign-in.
             await provisionings.HoldAsync(holder.Id, scheme, login.ProviderKey, evidence, address, ct);
         }
-        return Done(await accounts.SignInAsync(HttpContext, holder, "external", ct, existing: true, login: Decided(evidence), provisions: login));
+        var signedIn = await accounts.SignInAsync(HttpContext, holder, "external", ct, existing: true, login: Decided(evidence), provisions: login);
+        if (signedIn == SignedIn.Yes && devAccounts is not null)
+        {
+            // Who the dev provider answered as, kept again for a login attached before: its page offers them as they last signed in.
+            await devAccounts.KeepAsync(holder.Id, scheme.Name, login.ProviderKey, ct);
+        }
+        return Done(signedIn);
     }
 
     /// <summary>The evidence a sign-in's cookie carries: only where the app decides.</summary>

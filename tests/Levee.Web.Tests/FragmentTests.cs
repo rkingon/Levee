@@ -186,6 +186,45 @@ public sealed class FragmentTests
         Assert.Equal("""<button type="button" hx-post="/acme/notes" hx-target="closest [data-levee-region]" hx-swap="morph:innerHTML" hx-ext="morph" hx-confirm="Sure?"></button>""", html);
     }
 
+    [Fact]
+    public async Task A_link_boosts_its_page_under_the_mount_and_leaves_the_window_where_it_was()
+    {
+        RenderFragment text = builder => builder.AddContent(0, "Billing");
+
+        var html = await RenderAsync<HxLink>(new() { ["Href"] = "/orders?tab=billing#top", ["class"] = "tab", ["ChildContent"] = text });
+        var mounted = await RenderAsync<HxLink>(new() { ["Href"] = "/orders?tab=billing" }, "/app");
+        var escaped = await RenderAsync<HxLink>(new() { ["Href"] = "/customers/Acme%20Co" });
+        var swap = await Assert.ThrowsAsync<InvalidOperationException>(() => RenderAsync<HxLink>(new() { ["Href"] = "/orders", ["hx-swap"] = "outerHTML" }));
+
+        Assert.Equal("""<a class="tab" href="/orders?tab=billing#top" hx-boost="true" hx-swap="innerHTML show:none" hx-sync="body:replace">Billing</a>""", html);
+        Assert.Contains("href=\"/app/orders?tab=billing\"", mounted, StringComparison.Ordinal);
+        Assert.Contains("href=\"/customers/Acme%20Co\"", escaped, StringComparison.Ordinal);
+        Assert.Contains("<HxLink> is given hx-swap, which it writes itself", swap.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("?tab=billing")]
+    [InlineData("orders")]
+    [InlineData("//evil.example/orders")]
+    [InlineData("/\\evil.example")]
+    [InlineData("https://evil.example/")]
+    [InlineData("/app/../other")]
+    [InlineData("/%2e%2e/other")]
+    [InlineData("/%252e%252e/other")]
+    [InlineData("/\t/evil.example")]
+    [InlineData("/orders\n")]
+    [InlineData("/app/.. /other")]
+    [InlineData("/app/%2e%2e%20/other")]
+    [InlineData("/app/a%2f..%2fother")]
+    [InlineData("/app/a%5c..")]
+    public async Task A_link_refuses_anything_but_a_page_of_the_webs_from_its_root(string href)
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => RenderAsync<HxLink>(new() { ["Href"] = href }));
+
+        Assert.Contains("which isn't a page of the web's: Fix: write the page's path from the web's root", refused.Message, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("hx-swap")]
     [InlineData("hx-target")]

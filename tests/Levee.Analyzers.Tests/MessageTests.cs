@@ -473,6 +473,7 @@ public sealed class MessageTests
         Assert.Contains("<HxForm Post=\"@{2}.For({4})\"> posts its fields", Fix("LEVEE035", "let <HxForm> write it"), StringComparison.Ordinal);
         Assert.DoesNotContain("<HxRegion Get", Fix("LEVEE035", "let <HxForm> write it"), StringComparison.Ordinal);
         Assert.Contains("<HxButton Post=\"@{2}.For({4})\"> sends one thing", Fix("LEVEE035", "let <HxButton> write it"), StringComparison.Ordinal);
+        Assert.Contains("<HxLink Href=\"/<your-page>?<your-query>\"> goes to a page of the web's as a boosted navigation that keeps the reader's place", Fix("LEVEE035", "let <HxLink> write it"), StringComparison.Ordinal);
         var either = Fix("LEVEE035", "let Levee.Web's components write it, posting to");
         Assert.Contains("<HxForm Post=\"@{2}.For({4})\"> for a form's fields", either, StringComparison.Ordinal);
         Assert.Contains("<HxButton Post=\"@{2}.For({4})\"> for one thing", either, StringComparison.Ordinal);

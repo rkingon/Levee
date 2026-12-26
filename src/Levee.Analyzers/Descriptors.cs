@@ -554,6 +554,10 @@ internal static class Descriptors
         "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
         HtmxWired + "let <HxForm> write it, in place of the <form>, posting to {2} (marked [Fragment(\"{3}\", Method = FragmentMethod.Post)]): <HxForm Post=\"@{2}.For({4})\"> posts its fields, answered in place, a refusal (422) as the form again, each error by its field" + HtmxOwn);
 
+    public static readonly DiagnosticDescriptor HtmxLinkByHand = Rule(
+        "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
+        HtmxWired + "let <HxLink> write it, in place of the <a>: <HxLink Href=\"/<your-page>?<your-query>\"> goes to a page of the web's as a boosted navigation that keeps the reader's place (a tab), the window never scrolled to the top, and without script it's a plain link" + HtmxOwn);
+
     public static readonly DiagnosticDescriptor HtmxButtonByHand = Rule(
         "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
         HtmxWired + "let <HxButton> write it, in place of the <button>, posting to {2} (marked [Fragment(\"{3}\", Method = FragmentMethod.Post)]): <HxButton Post=\"@{2}.For({4})\"> sends one thing and morphs the <HxRegion> it's in with the answer (Confirm=\"<your-question>\" asks first)" + HtmxOwn);
