@@ -249,7 +249,7 @@ what's still missing as Levee's gap.
 
 ### A page hiding the buttons its person can't use here
 
-- `OperationContext`: A read of the app's own at the place (an IScopedOperation) answering context.Access: the access words the caller may use there, its roles' together held to its credential, null where nothing limits it; the page asks it as it renders. GET /ops?scope=&lt;scope key> (?parent=&lt;parent> at an organization's level) lists a member only what their roles there grant. Both only tell: every call is still the policy's. ([Security: What a caller may do here](../security.md#what-a-caller-may-do-here))
+- `OperationContext`: A read of the app's own at the place (an IScopedOperation) answering context.Access: the access words the caller may use there, its roles' together held to its credential, null where nothing limits it; the page asks it as it renders. GET /ops?scope=&lt;scope key> (?parent=&lt;parent> at an organization's level) hides from a member what a membership there decides and none of their roles grants. Both only tell: every call is still the policy's. ([Security: What a caller may do here](../security.md#what-a-caller-may-do-here))
 
 ### A page reached by a link carrying its own token (a share link, an emailed receipt)
 
