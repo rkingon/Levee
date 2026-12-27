@@ -234,7 +234,7 @@ internal static partial class DevVerbs
         var armed = JsonDocument.Parse(await client.PostAsync(DevShapes.SignInArm,
             new DevSignInArm(who, args.Option("scheme"), args.Option("tenant"), args.Option("client")) { Challenge = code }, ct)).RootElement;
         var until = armed.GetProperty("expires").GetDateTimeOffset().ToLocalTime().ToString("T", CultureInfo.CurrentCulture);
-        await output.WriteLineAsync($"The sign-in whose page shows {challenge} signs in as {who} once Continue is tapped there, until {until}, once.");
+        await output.WriteLineAsync($"The sign-in whose page shows {challenge} signs in as {who}, its page going on by itself, until {until}, once.");
         return 0;
     }
 

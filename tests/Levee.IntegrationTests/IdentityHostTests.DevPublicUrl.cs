@@ -52,11 +52,41 @@ public sealed partial class IdentityHostTests
         Assert.Equal(HttpStatusCode.OK, waiting.StatusCode);
         Assert.Null(FormTokenOf(shown));
         Assert.Contains($"dotnet levee dev signin --challenge {code[..4]}-{code[4..]} --as &lt;your-email&gt;", shown, StringComparison.Ordinal);
-        Assert.Contains($"<a href=\"{picker}\">Continue</a>", shown, StringComparison.Ordinal);
+        Assert.Contains($"<meta http-equiv=refresh content={DevSignInPages.Refresh}>", shown, StringComparison.Ordinal);
+        Assert.Contains($"<a href=\"{picker}\">continue</a>", shown, StringComparison.Ordinal);
         Assert.Equal(code, collector.Asked[0].Challenge);
         Assert.Equal(HttpStatusCode.Redirect, continued.StatusCode);
         Assert.Equal(callback, continued.Headers.Location!.GetLeftPart(UriPartial.Path));
         Assert.NotNull(System.Web.HttpUtility.ParseQueryString(continued.Headers.Location.Query)["code"]);
+    }
+
+    [Fact]
+    public async Task An_approved_sign_in_whose_browser_was_held_from_the_app_shows_its_own_browser_the_way_back_and_no_other()
+    {
+        var db = await DatabaseAsync();
+        await NativeAsync(db, guests: false);
+        var collector = new ArmedCollector();
+        await using var app = await PublicHostAsync(db, collector);
+        using var http = At(app, "ada-dev.trycloudflare.com");
+        using var other = At(app, "ada-dev.trycloudflare.com");
+        var authorize = "/connect/authorize?" + NativeAuthorization().Url;
+
+        using var challenged = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", authorize));
+        var picker = Picker(challenged);
+        var shown = await ShownAsync(http, picker);
+        var code = ShownCode().Match(shown) is { Success: true } m ? m.Groups[1].Value + m.Groups[2].Value : throw new InvalidOperationException(shown);
+        collector.Armed = new DevSignInArm("ada@example.com", null, null, null) { Challenge = code };
+        using var continued = await http.GetAsync(picker.TrimStart('/'), Ct);
+        // The browser held the redirect on to the app, so its page refreshed once more.
+        using var again = await http.GetAsync(picker.TrimStart('/'), Ct);
+        var returning = await again.Content.ReadAsStringAsync(Ct);
+        using var elsewhere = await other.GetAsync(picker.TrimStart('/'), Ct);
+
+        Assert.Equal(HttpStatusCode.Redirect, continued.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+        Assert.DoesNotContain("http-equiv=refresh", returning, StringComparison.Ordinal);
+        Assert.Contains($"<a href=\"{authorize}\">return to it</a>", WebUtility.HtmlDecode(returning), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.BadRequest, elsewhere.StatusCode);
     }
 
     [Fact]

@@ -2609,7 +2609,9 @@ dotnet levee dev --public-url https://<name>.trycloudflare.com/
 
   The Host's issuer is the tunnel's URL this run, every web's authority with it. The dev provider then signs in only whom
   this machine approves, at localhost too, since a tunnel could reach it as localhost: its page shows a code, and
-  `dotnet levee dev signin --challenge <code> --as <email>` approves that one sign-in; tap Continue on the page. The tunnel
+  `dotnet levee dev signin --challenge <code> --as <email>` approves that one sign-in, and the page goes on by itself. A phone's browser may hold
+  the last step, into the app, until it's tapped (Android's does, for a step no tap started): the page then says so and links
+  the way back, which a tap lets through. The tunnel
   must keep the Host header it was reached at (cloudflared's and ngrok's default). A Host whose sign-in fetches third
   parties' documents from this machine refuses to start with a public URL, since anyone reaching the tunnel could start
   that fetch: take it only without one,

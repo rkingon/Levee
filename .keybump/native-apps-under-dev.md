@@ -8,7 +8,7 @@ bump: minor
   does to a web's callback, so a native app's sign-in through the page ends back in the app.
 - **A phone signs in under `dotnet levee dev`:** a Host served at a tunnel's public URL (`--public-url`) has its dev
   provider answer there too, and every sign-in, at localhost as well, only by this machine's approval of the code its page
-  shows (`dotnet levee dev signin --challenge`). The Host refuses to start where its issuer isn't that URL, or where it
+  shows (`dotnet levee dev signin --challenge`), the page going on by itself once it's approved. The Host refuses to start where its issuer isn't that URL, or where it
   fetches third parties' documents from this machine.
 
 ## Levee.Http
