@@ -3435,8 +3435,8 @@ there to write it with.
 
 **`Levee.Http.AuthorizationCodeClient`**: The app's client at a vendor's OAuth 2.0 token endpoint, for the authorization-code grant (RFC 6749 §4.1), made from the app's settings record, its secret marked `[property: Secret]` there: where the token endpoint is (https), who the client is, and the redirect URI its authorization requests name, which the code's exchange names again. It never prints its secret.
 
-- `AuthorizationCodeClient(System.Uri! authorizeEndpoint, System.Uri! tokenEndpoint, string! clientId, string! clientSecret, System.Uri! redirectUri) -> void`: The client, and the vendor's authorization endpoint its consents begin at (`AuthorizationCode.BeginAsync`): absolute https, its own query kept as written.
-- `AuthorizationCodeClient(System.Uri! tokenEndpoint, string! clientId, string! clientSecret, System.Uri! redirectUri) -> void`
+- `AuthorizationCodeClient(System.Uri! authorizeEndpoint, System.Uri! tokenEndpoint, string? clientId, string? clientSecret, System.Uri! redirectUri) -> void`: The client, and the vendor's authorization endpoint its consents begin at (`AuthorizationCode.BeginAsync`): absolute https, its own query kept as written.
+- `AuthorizationCodeClient(System.Uri! tokenEndpoint, string? clientId, string? clientSecret, System.Uri! redirectUri) -> void`
 - `AuthorizeEndpoint { get; } -> System.Uri?`: The vendor's authorization endpoint, where Levee sends the user to consent: `https://auth.acme.example/oauth/authorize`. Null for a client whose authorization requests aren't Levee's.
 - `ClientId { get; } -> string!`: The app's client id at the vendor.
 - `RedirectUri { get; } -> System.Uri!`: Where the vendor sends the user back with a code, as the authorization request named it: absolute, and named again in the code's exchange exactly as written here, since a vendor compares it byte for byte.

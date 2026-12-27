@@ -25,7 +25,7 @@ internal static class ThirdPartyComposition
         services.AddSingleton<ThirdPartyResources>();
         services.TryAddSingleton<IEndpointResolver, DnsEndpointResolver>();
         services.TryAddSingleton<EndpointGuard>();
-        services.AddSingleton(provider => new ClientMetadataWire(() => GuardedTransport.Make(provider.GetRequiredService<EndpointGuard>(), options.ThirdParty!.Localhost)));
+        services.AddSingleton(provider => new ClientMetadataWire(() => GuardedTransport.Make(provider.GetRequiredService<EndpointGuard>(), ThirdParty.FetchesLocalhost(options, provider))));
         services.AddScoped<ThirdPartyStore>();
         services.AddScoped<ClientMetadataDocuments>();
         services.AddScoped<Delegates>();
@@ -208,7 +208,7 @@ internal sealed class ThirdPartyAtStart(LeveeIdentityOptions options, IServicePr
         {
             throw new InvalidOperationException(ThirdPartyChecks.IssuerUnset.Format());
         }
-        if (options.ThirdParty is { Localhost: true })
+        if (ThirdParty.FetchesLocalhost(options, services))
         {
             var environment = services.GetService<IHostEnvironment>()?.EnvironmentName ?? "unknown";
             // Listening anywhere but loopback, the provider isn't this machine's alone, whatever its issuer says.

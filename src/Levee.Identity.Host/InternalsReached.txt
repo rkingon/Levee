@@ -92,11 +92,15 @@ Levee.DevJson.Wire
 Levee.DevShapes
 Levee.DevShapes.CollectorVariable
 Levee.DevShapes.Loopback(string)
+Levee.DevShapes.PublicUrlVariable
 Levee.DevShapes.SignInTake
 Levee.DevShapes.TokenVariable
 Levee.DevSignInArm
 Levee.DevSignInArm.As
+Levee.DevSignInArm.Challenge
+Levee.DevSignInArm.CodeLength
 Levee.DevSignInTake
+Levee.DevSignInTake.Challenge
 Levee.DevSignInTake.DevSignInTake(string, string, string)
 Levee.DevSinks
 Levee.DevSinks.Register(Microsoft.Extensions.DependencyInjection.IServiceCollection, System.Func<string, string>, System.Func<System.IServiceProvider, string>)

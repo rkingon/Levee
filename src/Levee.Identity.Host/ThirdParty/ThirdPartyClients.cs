@@ -155,6 +155,13 @@ internal static class ThirdParty
 
     public const string Registered = "registered";
 
+    /// <summary>
+    /// Whether a client's document is fetched from this machine (<c>ThirdPartyClients(localhost: true)</c>): never while
+    /// <c>dotnet levee dev</c> serves the Host at a public URL, where anyone reaching the tunnel could start the fetch.
+    /// </summary>
+    public static bool FetchesLocalhost(LeveeIdentityOptions options, IServiceProvider services) =>
+        options.ThirdParty is { Localhost: true } && services.GetService<DevPublicUrl>() is null;
+
     /// <summary>An authorization's properties: the partition and the resource a consent is for.</summary>
     public const string ScopeProperty = "levee_scope";
 

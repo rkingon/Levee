@@ -321,6 +321,13 @@ code's exchange names it again, `state`, and PKCE's `S256` challenge), and refus
 names one of them. Two providers Levee begins consents for have callbacks of their own: a redirect URI path they share
 is refused at start.
 
+A developer without the vendor's client registration still starts the Host in Development: where the client id or secret is
+missing from the settings, the start logs why, and every consent begun or finished, and every grant refreshed, is refused
+with that message, nothing spent or sent; its addresses are still held as above. Anywhere else the start is refused. The
+settings record declares those two `string?` (`string? ClientId, [property: Secret] string? ClientSecret`), so they're no
+setting it requires, and the factory passes them as they are
+([the decision](decisions/a-consent-providers-client-missing-in-development.md)).
+
 
 The port takes the grant as it is; the adapter begins, finishes and disconnects through `AuthorizationCode<TClient>`, and
 its actions send the grant:

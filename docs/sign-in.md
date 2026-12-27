@@ -2580,6 +2580,45 @@ internal sealed class DeviceAttestation(IDeviceVerifier verifier) : IGuestAttest
 A guest started through the provider (`levee_guest`) is a web's alone: a public client starts its guest by the grant, where
 its attestation is asked.
 
+### A native app in development
+
+Under `dotnet levee dev`, the app signs in as it does deployed: through the system browser, to the Host's authorization
+endpoint, and back to its registered redirect. The dev provider's page leads there as it leads to a web's callback
+([sign in](dev.md#sign-in)); `dotnet levee dev signin <web> --as <email> --client <the-app's-client-id>` arms the next
+sign-in and skips the page.
+
+Where the app reaches the Host from:
+
+- **The iOS simulator** shares the Mac's network, so it reaches the Host at `localhost`, as its issuer names it. It trusts
+  the development certificate once added as a root:
+  `dotnet dev-certs https --export-path dev.crt --format PEM`, then `xcrun simctl keychain booted add-root-cert dev.crt`.
+- **An Android emulator** is another machine: `10.0.2.2` is no name the dev provider answers, nor the issuer.
+  `adb reverse tcp:<port> tcp:<port>` reaches the Host at `localhost` from the emulator. Android won't take the
+  development certificate as a user CA (it's a leaf, not an authority), so make a development CA and a `localhost` leaf it
+  signs, serve the leaf from the Host through its user secrets (`Kestrel:Certificates:Default:Path` and `:Password`, no
+  tracked file), and install the CA on the emulator. A Custom Tab's browser (the user's default, Chrome usually) trusts a
+  user CA; the app's own token exchange trusts one only where a `debug-overrides` entry of its
+  `network_security_config` says so, in debug builds alone. Check both: discovery in the tab, the token exchange in the app.
+- **A device** reaches the Host through a tunnel, which serves it at a public https URL with a certificate the device
+  already trusts:
+
+```sh
+cloudflared tunnel --url https://localhost:5443 --no-tls-verify   # prints https://<name>.trycloudflare.com
+dotnet levee dev --public-url https://<name>.trycloudflare.com/
+```
+
+  The Host's issuer is the tunnel's URL this run, every web's authority with it. The dev provider then signs in only whom
+  this machine approves, at localhost too, since a tunnel could reach it as localhost: its page shows a code, and
+  `dotnet levee dev signin --challenge <code> --as <email>` approves that one sign-in (dev prints the code too, among the Host's lines), and the page goes on by itself. A phone's browser may hold
+  the last step, into the app, until it's tapped (Android's does, for a step no tap started): the page then says so and links
+  the way back, which a tap lets through. The tunnel
+  must keep the Host header it was reached at (cloudflared's and ngrok's default). While it's served, the Host fetches no
+  third party's document from this machine, `ThirdPartyClients(localhost: true)` or not, since anyone reaching the tunnel
+  could start that fetch; the start says so.
+
+The app's own build points at the issuer it reaches, the simulator's `localhost`, the emulator's reversed port or the
+tunnel's URL, and registers nothing new: its redirect is the one the Tool registered.
+
 ## Third-party clients
 
 An app that serves MCP lets Claude's and ChatGPT's connectors, and any MCP client, act for a member, as the [MCP

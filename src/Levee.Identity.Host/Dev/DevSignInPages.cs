@@ -30,9 +30,14 @@ internal static class DevSignInPages
     private static async Task<IResult> ShowAsync(HttpContext http, string handle, DevSignIn provider, DevSignInCollector collector, ExternalSchemes schemes,
         DevAccounts accounts)
     {
-        if (!DevSignIn.LocalHost(http.Request.Host))
+        if (!provider.Reaches(http.Request.Host))
         {
             return Page(http, StatusCodes.Status400BadRequest, "Not signed in", Said(DevSignIn.Refused.Host));
+        }
+        // Answered already: the browser that refreshed onto it was held from leaving, as a phone's is from an app without a tap.
+        if (provider.Served is not null && provider.Approval(http, handle) is { } approved)
+        {
+            return Returning(http, approved);
         }
         var (pending, why) = provider.Find(http, handle);
         if (pending is null)
@@ -40,6 +45,10 @@ internal static class DevSignInPages
             return Page(http, StatusCodes.Status400BadRequest, "Not signed in", Said(why!.Value));
         }
         var (people, _) = provider.People();
+        if (provider.Served is not null)
+        {
+            return await ApprovingAsync(http, handle, pending, people, provider, collector, schemes, accounts);
+        }
         // A login being added to an account is the person's to name, never a command's; nor is it one another account holds.
         var held = !pending.Link && await schemes.FindAsync(pending.Scheme, http.RequestAborted) is { } offered
             ? await accounts.ListAsync(offered, http.RequestAborted) : [];
@@ -57,9 +66,14 @@ internal static class DevSignInPages
     private static async Task<IResult> PickedAsync(HttpContext http, string handle, DevSignIn provider, ExternalSchemes schemes)
     {
         var request = http.Request;
-        if (!DevSignIn.LocalHost(request.Host))
+        if (!provider.Reaches(request.Host))
         {
             return Page(http, StatusCodes.Status400BadRequest, "Not signed in", Said(DevSignIn.Refused.Host));
+        }
+        // The page shows no form while a public URL is served, so a post is no page's of this run.
+        if (provider.Served is not null)
+        {
+            return Page(http, StatusCodes.Status403Forbidden, "Not signed in", Approved);
         }
         // The page sends no referrer, so a browser posts its form as Origin: null; the form's token is what proves the page.
         if (request.Headers.Origin.ToString() is { Length: > 0 } origin && origin != "null" && origin != request.Scheme + Uri.SchemeDelimiter + request.Host)
@@ -90,6 +104,67 @@ internal static class DevSignInPages
         }
         http.Response.Cookies.Delete(DevSignIn.BindingCookie(handle), new CookieOptions { Path = PickerOf(http) + "/" + handle });
         return Results.Redirect(back);
+    }
+
+    private const string Approved = "While dotnet levee dev serves the Host at a public URL (--public-url), the dev provider signs in only whom this machine approves, "
+        + "and takes no form. Start again from the app, and approve the sign-in its page names: dotnet levee dev signin --challenge <code> --as <your-email>.";
+
+    /// <summary>
+    /// A challenge answered by approval alone, while a public URL is served: as the one <c>dotnet levee dev signin --challenge</c>
+    /// armed for this page's code, once the person taps Continue (a tap of their own, which a phone's browser asks of a redirect
+    /// to the app); else the code and how to approve it, and no form.
+    /// </summary>
+    private static async Task<IResult> ApprovingAsync(HttpContext http, string handle, DevPending pending, IReadOnlyList<DevIdentity> people, DevSignIn provider,
+        DevSignInCollector collector, ExternalSchemes schemes, DevAccounts accounts)
+    {
+        var offered = await schemes.FindAsync(pending.Scheme, http.RequestAborted);
+        var shown = offered?.DisplayName ?? pending.Scheme;
+        if (pending.Link)
+        {
+            return Page(http, StatusCodes.Status400BadRequest, "Not signed in",
+                "A login added to an account is the person's to name, and while dotnet levee dev serves the Host at a public URL (--public-url) the dev provider "
+                + "names no one but whom this machine approves. Fix: add it while dotnet levee dev runs without --public-url.");
+        }
+        var code = DevSignIn.Code(pending);
+        var held = offered is null ? [] : await accounts.ListAsync(offered, http.RequestAborted);
+        // Accounts unread, the approval is left for the next tap: what it names may be an account's, which can't be told now.
+        if (held is not null && await collector.TakeAsync(new DevSignInTake(pending.Scheme, SchemeName.PartitionOf(pending.Scheme), pending.WebClient) { Challenge = code },
+                http.RequestAborted) is { } armed
+            // A collector that didn't read the code may hand an arm held to none: taken, and never answered.
+            && armed.Challenge == code
+            && provider.Answer(handle, pending, DevPeople.Named(people, armed.As) ?? DevPeople.Named(held, armed.As) ?? DevIdentity.Of(armed.As)) is { } back)
+        {
+            // Its cookie kept, as the approval is: what the page shows if the browser holds the redirect on to the app.
+            provider.Approved(handle, pending);
+            return Results.Redirect(back);
+        }
+        var e = HtmlEncoder.Default;
+        var spoken = code[..4] + "-" + code[4..];
+        var body = new StringBuilder();
+        body.Append(CultureInfo.InvariantCulture, $"<h1>Sign in with {e.Encode(shown)}</h1>");
+        body.Append(CultureInfo.InvariantCulture,
+            $"<p>Levee's dev provider stands in for {e.Encode(shown)} under <code>dotnet levee dev</code>, and while it serves the Host at a public URL ");
+        body.Append("(<code>--public-url</code>) it signs in only whom the machine running it approves, so no one reaching that URL chooses who they are.</p>");
+        body.Append(CultureInfo.InvariantCulture, $"<p>This sign-in's code is <strong>{spoken}</strong>. On that machine:</p>");
+        body.Append(CultureInfo.InvariantCulture, $"<p><code>dotnet levee dev signin --challenge {spoken} --as &lt;your-email&gt;</code></p>");
+        body.Append(CultureInfo.InvariantCulture,
+            $"<p class=quiet>This page goes on by itself once it's approved. If it doesn't, <a href=\"{e.Encode(PickerOf(http) + "/" + handle)}\">continue</a>.</p>");
+        return Page(http, StatusCodes.Status200OK, $"Sign in with {shown}", body.ToString(), raw: true, refresh: Refresh);
+    }
+
+    /// <summary>How often the page asks again whether it's approved, in seconds: by a refresh, the page running no script.</summary>
+    internal const int Refresh = 2;
+
+    /// <summary>
+    /// A sign-in answered by approval, shown again: its browser was held from going on to the app, which a phone's lets through
+    /// on a tap of the person's own, and the sign-in is done, so a tap of its link goes there.
+    /// </summary>
+    private static IResult Returning(HttpContext http, DevApproved approved)
+    {
+        var back = approved.Return ?? (http.Features.Get<Microsoft.AspNetCore.Authentication.IAuthenticationFeature>()?.OriginalPathBase ?? http.Request.PathBase) + "/";
+        var body = "<h1>Signed in</h1><p>This sign-in was approved, and the browser was sent on. If the app didn't open (a phone's browser holds that until "
+            + $"it's tapped), <a href=\"{HtmlEncoder.Default.Encode(back)}\">return to it</a>.</p>";
+        return Page(http, StatusCodes.Status200OK, "Signed in", body, raw: true);
     }
 
     /// <summary>The dropdown's choice: <c>person:</c>, <c>account:</c> or <c>pick:</c> and its place among those offered.</summary>
@@ -237,7 +312,7 @@ internal static class DevSignInPages
             $"<label>Claims, one type=value a line <textarea name=claims rows=4 placeholder=\"hd=acme.com&#10;email_verified=false\">{Given("claims")}</textarea></label>");
         body.Append("<p><button type=submit>Sign in</button></p></form>");
         return Page(http, problem is null ? StatusCodes.Status200OK : StatusCodes.Status400BadRequest, $"Sign in with {shown}", body.ToString(), raw: true,
-            sendsTo: pending.WebOrigin);
+            sendsTo: pending.SendsTo);
     }
 
     internal static string Said(DevSignIn.Refused why) => why switch
@@ -245,7 +320,8 @@ internal static class DevSignInPages
         DevSignIn.Refused.Expired => "This sign-in has expired, or was answered already. Start again from the app.",
         DevSignIn.Refused.Unbound => "This sign-in began in another browser, or its cookie is gone. Start again from the app, in this browser.",
         DevSignIn.Refused.Origin => "This form was sent from another page than its own. Start again from the app.",
-        DevSignIn.Refused.Host => "The dev provider answers only at localhost, a name under it, or a loopback address. Fix: open the app at http://localhost:<your-port>.",
+        DevSignIn.Refused.Host => "The dev provider answers only at localhost, a name under it, a loopback address, or the public URL dotnet levee dev serves the Host at. "
+            + "Fix: open the app at http://localhost:<your-port>; from a phone, serve the Host at a tunnel's URL, dotnet levee dev --public-url https://<your-tunnel>/.",
         DevSignIn.Refused.Client => "The challenge named another client than its scheme's, so it isn't answered. Fix: leave the client id to the scheme's options; an event that changes it can't be stood in for.",
         DevSignIn.Refused.Callback => "The challenge named another callback than its scheme's on this origin, so it isn't answered. Fix: leave redirect_uri to the handler; an event that changes it can't be stood in for.",
         DevSignIn.Refused.Flow => "The challenge asked for another flow than the code, sent back by a GET, so it isn't answered. Fix: leave the response type and mode to Levee under dotnet levee dev.",
@@ -260,10 +336,11 @@ internal static class DevSignInPages
 
     /// <summary>A page of the provider's: nothing cached, sent on, framed or run; styled only by its own sheet.</summary>
     /// <param name="sendsTo">
-    /// The web's origin its form's redirects end at: a browser holds every redirect after a form's post to the page's
-    /// <c>form-action</c>, and the web runs on another port.
+    /// Where its form's redirects end (a web's origin, a native app's scheme): a browser holds every redirect after a form's
+    /// post to the page's <c>form-action</c>, and neither is the Host.
     /// </param>
-    private static IResult Page(HttpContext http, int status, string title, string body, bool raw = false, string? sendsTo = null)
+    /// <param name="refresh">Seconds until the page loads itself again, where it waits on something outside it.</param>
+    private static IResult Page(HttpContext http, int status, string title, string body, bool raw = false, string? sendsTo = null, int? refresh = null)
     {
         var nonce = Base64UrlEncoder.Encode(RandomNumberGenerator.GetBytes(16));
         var headers = http.Response.Headers;
@@ -275,7 +352,7 @@ internal static class DevSignInPages
         var e = HtmlEncoder.Default;
         var html = $$"""
             <!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1">
-            <title>{{e.Encode(title)}} (dev)</title>
+            <title>{{e.Encode(title)}} (dev)</title>{{(refresh is { } seconds ? $"<meta http-equiv=refresh content={seconds}>" : "")}}
             <style nonce="{{nonce}}">body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem;color:#1b1b1f}label{display:block;margin:.75rem 0}input,textarea,select{display:block;width:100%;box-sizing:border-box;font:inherit;padding:.4rem}button{font:inherit;padding:.4rem .9rem;margin:.2rem 0}.quiet{color:#5c5c66}.problem{color:#a3141a}code{font-size:.9em}</style>
             <main>{{(raw ? body : $"<h1>{e.Encode(title)}</h1><p>{e.Encode(body)}</p>")}}</main>
             """;

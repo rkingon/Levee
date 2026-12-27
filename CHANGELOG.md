@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.26.0 (2026-12-27)
+
+Native apps under `dotnet levee dev`. The dev sign-in page leads a native app's sign-in back to its registered redirect. `dotnet levee dev --public-url https://<tunnel>/` serves the Host that signs in at a tunnel's URL for a phone; every sign-in waits on this machine's approval of the code its page shows (`dotnet levee dev signin --challenge`), and the page goes on by itself once it's approved. `--port Name=https:NNNN` gives a Host its https, its issuer following, so two checkouts run side by side. An `AddLeveeAuthorizationCode` provider whose client is missing starts in Development and refuses only consents. Nothing to migrate.
+
+### Levee.Cli
+- **`--port Name=https:NNNN`:** dev gives a project its https port, and a Host's issuer pinned on this machine follows the
+  port dev serves its scheme at, each web's authority with it, so two checkouts run side by side with no tracked file
+  changed.
+- **`dotnet levee dev --public-url https://<tunnel>/`** serves the Host that signs in at a tunnel's URL for a phone, its
+  issuer and every web's authority this run; **`dotnet levee dev signin --challenge <code> --as <who>`** approves the one
+  sign-in whose page shows that code, with no web running.
+
+### Levee.Http
+- **A consent provider whose client is missing starts in Development:** an `AddLeveeAuthorizationCode` provider whose
+  client id or secret is unset logs why as the Host starts and refuses every consent with it, its addresses still held;
+  anywhere else the start is refused as before. `AuthorizationCodeClient` takes the id and secret as `string?`.
+
+### Levee.Identity.Host
+- **The dev sign-in page reaches a native app's redirect:** under `dotnet levee dev`, the dev provider's page lets its form
+  lead to a `NativeClientAsync` client's registered redirect (its private-use scheme, or its claimed link's origin), as it
+  does to a web's callback, so a native app's sign-in through the page ends back in the app.
+- **A phone signs in under `dotnet levee dev`:** a Host served at a tunnel's public URL (`--public-url`) has its dev
+  provider answer there too, and every sign-in, at localhost as well, only by this machine's approval of the code its page
+  shows (`dotnet levee dev signin --challenge`), the page going on by itself once it's approved, and the Host's lines
+  saying each waiting sign-in's code. The Host refuses to start where its issuer isn't that URL, and fetches no third
+  party's document from this machine while it's served.
+
+### Docs
+- **A native app in development:** the simulator, an emulator and a device, each with how it reaches and trusts the Host.
+
 ## 0.25.0 (2026-12-26)
 
 Roles a tenant defines. A member holds a set of roles in a place, and may do what any of them grants, a parent's set reaching each partition under it beside their own (`MembershipRole`, `IMemberships.GrantAsync(subject, roles, ct)`, `context.Roles`). Beside the roles the app declares, a tenant names its own as data: a name and the access words it grants, of those the app lets a tenant hand out (`o.Membership(m => m...Assignable(...))`), defined, edited and removed through `ITenantRoles` at its home and held by members by id (`TenantRole`); what it grants is read as each call opens, and no one defines, assigns, invites or issues beyond what their own roles grant (`access.beyond_issuer`). A page asks what its person may do here (`context.Access`), and `GET /ops?scope=` and a delegate's `tools/list` hide what the caller's roles there don't grant. The upgrade is a deploy of its own: a migration of the app's calling `UpgradeLeveeSchema()`, every 0.24 Host and worker stopped before the 0.25 Tool runs ([From 0.24 to 0.25](docs/deploying.md#from-024-to-025)).
@@ -110,26 +140,3 @@ Roles a tenant defines. A member holds a set of roles in a place, and may do wha
 - **[From 0.24 to 0.25](docs/deploying.md#from-024-to-025):** the upgrade, as a deploy of its own.
 - **The roadmap's read design moves to 0.26:** a read that records a write of its own and a read that waits for the write
   in flight stay open, proposed for 0.26.
-
-## 0.24.2 (2026-12-26)
-
-The dev sign-in page offers the app's accounts, and a tab keeps the reader's place. Under `dotnet levee dev`, the dev provider's page offers each account holding a login of the scheme, as the dev provider last answered for it (email, name, claims), beside the people the Host declares and those used lately, in one dropdown, so a restart forgets no one the database holds. `<HxLink Href="/orders?tab=billing">` in Levee.Web is a link to a page of the web's that renders it on the server again without scrolling to the top, and LEVEE035 tells a link writing `hx-swap` by hand to use it. Nothing to migrate.
-
-### Levee.Identity.Host
-- **The dev sign-in page offers the app's accounts, in one list:** under `dotnet levee dev`, the dev provider's page offers
-  each account holding a login of the scheme, as the dev provider last answered for it (email, name, claims), beside the people
-  the Host declares and those used lately, in one dropdown with one "Sign in", so a restart forgets no one the database
-  holds. Who the provider answered as is kept with the login in Identity's own token table (`levee.dev:`); a login from
-  before is offered by its subject alone. `dotnet levee dev signin --as` naming an account's subject or email signs in as that
-  account ([sign in](docs/dev.md#sign-in), [the decision](docs/decisions/the-dev-sign-in-page-offers-the-apps-accounts.md)).
-
-### Levee.Web
-- **`<HxLink Href="/orders?tab=billing">`:** a link to a page of the web's that keeps the reader's place: a boosted
-  navigation whose page the server renders whole, swapped in with the window left where it was, never scrolled to the
-  top, though the page is shorter until its regions fetch; the last tab clicked is the one shown; without script, a plain
-  link. `Href` is the page's path from the web's root, the mount added; anything else refuses
-  to render ([Moving between pages](docs/web.md#moving-between-pages), [the decision](docs/decisions/a-link-that-keeps-the-readers-place.md)).
-
-### Levee.Analyzers
-- **LEVEE035 tells a link that writes `hx-swap` by hand to let `<HxLink>` write it**, and takes `<HxLink>` as a component
-  that writes its own htmx.

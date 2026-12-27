@@ -270,15 +270,26 @@ its issuer's binding, a guest's merge, the app's `Decides` and admission. Nothin
 provider: a scheme added at start needs no client id or secret (unless the app's own `IOptionsFactory<>`, which checks a
 scheme's options before the dev provider's word, keeps them set), one the app supplies still names its client id in its
 own record, no redirect URI is registered anywhere, and the port is whatever dev chose: the provider is the Host's own
-process, and its handlers reach it through no network. The page's form may lead only to the Host itself and, where the
-sign-in is a web's (`WebClientAsync`'s confidential client, never a third party's), to that web's callback on this
-machine, as its client is registered with it: a browser holds every redirect after a form's post to the page's
-`form-action`, and the web runs on another port.
+process, and its handlers reach it through no network. The page's form may lead only to the Host itself and to where the
+sign-in returns, as its client registered it: a web's callback on this machine (`WebClientAsync`'s confidential client), or
+a native app's own address (`NativeClientAsync`'s: its private-use scheme, `com.example.app:`, or its claimed link's
+origin), never a third party's. A browser holds every redirect after a form's post to the page's `form-action`, and
+neither is the Host ([the decision](decisions/the-dev-sign-in-page-reaches-a-native-apps-redirect.md)).
+
+A phone reaches the Host through a tunnel: `dotnet levee dev --public-url https://<your-tunnel>/` serves the one Host that
+signs in there too (`--public-url Api=https://...` where several do), its issuer and every web's authority this run. While
+it's served, the dev provider signs in only whom this machine approves, at localhost too: its page shows a code, no form,
+and `dotnet levee dev signin --challenge <code> --as <email>` approves that one sign-in; the page, asking again every few seconds,
+then goes on by itself as the one named, and the Host's own lines say the code too. The Host refuses to start where an
+issuer of its own (`o.Issuer`, a launch profile's) isn't the public URL, and fetches no third party's document from this
+machine while it's served, `ThirdPartyClients(localhost: true)` or not ([A native app in
+development](sign-in.md#a-native-app-in-development), [the decision](decisions/a-phone-signing-in-under-dev.md)).
 
 ```sh
 dotnet levee dev signin site --as ada@example.com              # the next sign-in, any scheme
 dotnet levee dev signin site --as 00u-kim --scheme acme-sso     # with that scheme alone
 dotnet levee dev signin site --as kim@acme.com --tenant acme    # with any scheme of acme's
+dotnet levee dev signin --challenge K7QM-2XPA --as ada@example.com   # the page showing that code (--public-url)
 ```
 
 The people a team signs in as are declared once, in the Host's `appsettings.Development.json`, and the page offers each
@@ -422,6 +433,21 @@ name it. `dotnet levee dev --named-origins` reaches each web at its own name ins
 two webs' cookies, or two apps', never pile onto one `localhost`; its https URL stays on `localhost`, the one host the
 development certificate names. A web's host forwards no cookie to its Vite, which reads none, so a large sign-in
 cookie never makes Vite refuse a module.
+
+## Two checkouts side by side
+
+A second checkout's dev runs beside the first's with no tracked file changed: each Host and web is moved with `--port`,
+`https:` for its https, one of each at most, in place of its launch profile's URLs.
+
+```sh
+dotnet levee dev --port Api=5444 --port Api=https:5445 --port Site=5102
+```
+
+A Host that signs in and pins its `Identity:Issuer` on this machine (`https://localhost:5443/`, which a Host taking third
+parties needs as https) is served as that issuer on the port dev gives its scheme (`Identity__Issuer`, said as it's moved),
+and each web's `Identity:Authority` is that issuer; dev says what to pass where it serves the issuer's scheme on no port.
+An issuer set in code (`o.Issuer`) or a launch profile's wins over dev's: set it where dev can move it, the Host's settings
+([the decision](decisions/a-hosts-https-under-dev-and-its-issuer.md)).
 
 ## Known limits
 

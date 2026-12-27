@@ -182,6 +182,10 @@ internal static partial class DevVerbs
         var who = args.Option("as") is { Length: > 0 } given ? given.Trim()
             : throw new CliException("dotnet levee dev signin needs who signs in. Fix: dotnet levee dev signin <your-web> --as <your-email-or-subject>.");
         using var client = DevClient.Open(directory);
+        if (args.Option("challenge") is { } challenge)
+        {
+            return await ApproveAsync(client, args, challenge, who, output, ct);
+        }
         var web = Web(JsonDocument.Parse(await client.GetAsync("/run", ct)).RootElement, args.Positionals(1) switch
         {
             [] => null,
@@ -208,6 +212,29 @@ internal static partial class DevVerbs
         {
             (open ?? Open)(url, output);
         }
+        return 0;
+    }
+
+    /// <summary>
+    /// Approves the one sign-in whose dev provider's page shows <paramref name="challenge"/>: no web is needed, and nothing is
+    /// opened, since that page is already open where the person signs in (a phone, through <c>dotnet levee dev --public-url</c>).
+    /// </summary>
+    private static async Task<int> ApproveAsync(DevClient client, Args args, string challenge, string who, TextWriter output, CancellationToken ct)
+    {
+        var code = DevSignInArm.Code(challenge);
+        if (!DevSignInArm.IsCode(code))
+        {
+            throw new CliException($"--challenge {challenge} isn't a code the dev provider's page shows. Fix: the code as the page shows it, "
+                + $"dotnet levee dev signin --challenge ABCD-EFGH --as {who}.");
+        }
+        if (args.Positionals(1).Count > 0)
+        {
+            throw new CliException($"dotnet levee dev signin --challenge approves a page already open, and takes no web. Fix: dotnet levee dev signin --challenge {challenge} --as {who}.");
+        }
+        var armed = JsonDocument.Parse(await client.PostAsync(DevShapes.SignInArm,
+            new DevSignInArm(who, args.Option("scheme"), args.Option("tenant"), args.Option("client")) { Challenge = code }, ct)).RootElement;
+        var until = armed.GetProperty("expires").GetDateTimeOffset().ToLocalTime().ToString("T", CultureInfo.CurrentCulture);
+        await output.WriteLineAsync($"The sign-in whose page shows {challenge} signs in as {who}, its page going on by itself, until {until}, once.");
         return 0;
     }
 

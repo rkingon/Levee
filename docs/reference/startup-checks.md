@@ -1343,6 +1343,12 @@ Sign-in is invite-only (o.SignIn.InviteOnly()) and the app doesn't compose Levee
 Sign-in is invite-only (o.SignIn.InviteOnly()) and o.SignIn.… registers an account by a name no code proves, so no invitation could ever be matched to it. Fix: declare a code to prove the address with where the Host composes sign-in, o.SignIn.EmailCodes(code => new <YourSendCode>(code.Address, code.Code)); or take InviteOnly() out.
 ```
 
+### Issuer elsewhere
+
+```text wrap
+dotnet levee dev serves the Host at … (--public-url), and its issuer is …: the tokens a phone is handed there would name another issuer than the one it reached. Fix: leave the issuer to dev while --public-url runs: drop o.Issuer where the Host composes sign-in for Development, or Identity__Issuer from its launch profile.
+```
+
 ### Issuer unset
 
 ```text wrap
@@ -1503,6 +1509,12 @@ The Host …, and the app declares no lead for those credentials (…), so none 
 
 ```text wrap
 The resource … offers '…', and no [assembly: AccessWord] describes it, so a member asked to let a client do it would be shown the word and nothing a person reads. Fix: describe it once, in the project whose own operations declare it, [assembly: AccessWord("…", "<YourLine>")], a line saying what they let an app do (LEVEE154).
+```
+
+### Unfit
+
+```text wrap
+dotnet levee dev handed the Host the public URL … (LEVEE_DEV_PUBLIC_URL), which isn't an https URL with no user, query or fragment. Fix: dotnet levee dev --public-url https://<your-tunnel>/, the https address the tunnel serves the Host at.
 ```
 
 ### Unknown word

@@ -43,7 +43,7 @@ internal static class Child
     /// </summary>
     public static ProcessStartInfo Unhanded(ProcessStartInfo start)
     {
-        foreach (var variable in (string[])[DevShapes.CollectorVariable, DevShapes.TokenVariable, DevProviders.Variable, DevProviders.RecordingsVariable])
+        foreach (var variable in (string[])[DevShapes.CollectorVariable, DevShapes.TokenVariable, DevShapes.PublicUrlVariable, DevProviders.Variable, DevProviders.RecordingsVariable])
         {
             start.Environment.Remove(variable);
         }
