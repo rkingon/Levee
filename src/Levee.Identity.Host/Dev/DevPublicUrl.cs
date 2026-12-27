@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Levee.Identity;
 
@@ -27,10 +28,10 @@ internal sealed record DevPublicUrl(Uri? Url, string Given)
 }
 
 /// <summary>
-/// The public URL as the Host starts: one dev could hand, the Host's issuer, and no loopback fetch of a third party's document
-/// through it. Checked whether or not the Host declares external logins, since the issuer is every client's to trust.
+/// The public URL as the Host starts: one dev could hand, and the Host's issuer. Checked whether or not the Host declares
+/// external logins, since the issuer is every client's to trust.
 /// </summary>
-internal sealed class DevPublicAtStart : ILeveeStartCheck
+internal sealed partial class DevPublicAtStart : ILeveeStartCheck
 {
     public static readonly DevPublicAtStart Instance = new();
 
@@ -42,11 +43,6 @@ internal sealed class DevPublicAtStart : ILeveeStartCheck
         "dotnet levee dev serves the Host at {0} (--public-url), and its issuer is {1}: the tokens a phone is handed there would name another issuer than the one "
         + "it reached. Fix: leave the issuer to dev while --public-url runs: drop o.Issuer where the Host composes sign-in for Development, or Identity__Issuer "
         + "from its launch profile.");
-
-    public static readonly StartupCheck LocalhostFetched = new("Security",
-        "dotnet levee dev serves the Host at {0} (--public-url), and its sign-in fetches third-party clients' metadata documents from this machine "
-        + "(ThirdPartyClients(localhost: true)): a fetch anyone reaching the tunnel could start. Fix: take it only where no public URL is served, "
-        + "o.ThirdPartyClients(localhost: builder.Environment.IsDevelopment() && builder.Configuration[\"" + DevShapes.PublicUrlVariable + "\"] is null).");
 
     public Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct)
     {
@@ -63,8 +59,12 @@ internal sealed class DevPublicAtStart : ILeveeStartCheck
         }
         if (options.ThirdParty is { Localhost: true })
         {
-            problems.Add(DevPublicAtStart.LocalhostFetched.Format(served.Url.AbsoluteUri));
+            LogNotFetched(services.GetRequiredService<ILoggerFactory>().CreateLogger("Levee.Identity"), served.Url.AbsoluteUri);
         }
         return Task.FromResult<IReadOnlyList<string>>(problems);
     }
+
+    [LoggerMessage(LogLevel.Information, "dotnet levee dev serves the Host at {Url} (--public-url), so third-party clients' documents aren't fetched from this machine "
+        + "(ThirdPartyClients(localhost: true)) while it does: anyone reaching the tunnel could start that fetch.")]
+    private static partial void LogNotFetched(ILogger logger, string url);
 }

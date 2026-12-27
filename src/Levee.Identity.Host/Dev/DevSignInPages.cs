@@ -34,6 +34,11 @@ internal static class DevSignInPages
         {
             return Page(http, StatusCodes.Status400BadRequest, "Not signed in", Said(DevSignIn.Refused.Host));
         }
+        // Answered already: the browser that refreshed onto it was held from leaving, as a phone's is from an app without a tap.
+        if (provider.Served is not null && provider.Approval(http, handle) is { } approved)
+        {
+            return Returning(http, approved);
+        }
         var (pending, why) = provider.Find(http, handle);
         if (pending is null)
         {
@@ -129,7 +134,8 @@ internal static class DevSignInPages
             && armed.Challenge == code
             && provider.Answer(handle, pending, DevPeople.Named(people, armed.As) ?? DevPeople.Named(held, armed.As) ?? DevIdentity.Of(armed.As)) is { } back)
         {
-            http.Response.Cookies.Delete(DevSignIn.BindingCookie(handle), new CookieOptions { Path = PickerOf(http) + "/" + handle });
+            // Its cookie kept, as the approval is: what the page shows if the browser holds the redirect on to the app.
+            provider.Approved(handle, pending);
             return Results.Redirect(back);
         }
         var e = HtmlEncoder.Default;
@@ -141,8 +147,24 @@ internal static class DevSignInPages
         body.Append("(<code>--public-url</code>) it signs in only whom the machine running it approves, so no one reaching that URL chooses who they are.</p>");
         body.Append(CultureInfo.InvariantCulture, $"<p>This sign-in's code is <strong>{spoken}</strong>. On that machine:</p>");
         body.Append(CultureInfo.InvariantCulture, $"<p><code>dotnet levee dev signin --challenge {spoken} --as &lt;your-email&gt;</code></p>");
-        body.Append(CultureInfo.InvariantCulture, $"<p><a href=\"{e.Encode(PickerOf(http) + "/" + handle)}\">Continue</a> once it's approved.</p>");
-        return Page(http, StatusCodes.Status200OK, $"Sign in with {shown}", body.ToString(), raw: true);
+        body.Append(CultureInfo.InvariantCulture,
+            $"<p class=quiet>This page goes on by itself once it's approved. If it doesn't, <a href=\"{e.Encode(PickerOf(http) + "/" + handle)}\">continue</a>.</p>");
+        return Page(http, StatusCodes.Status200OK, $"Sign in with {shown}", body.ToString(), raw: true, refresh: Refresh);
+    }
+
+    /// <summary>How often the page asks again whether it's approved, in seconds: by a refresh, the page running no script.</summary>
+    internal const int Refresh = 2;
+
+    /// <summary>
+    /// A sign-in answered by approval, shown again: its browser was held from going on to the app, which a phone's lets through
+    /// on a tap of the person's own, and the sign-in is done, so a tap of its link goes there.
+    /// </summary>
+    private static IResult Returning(HttpContext http, DevApproved approved)
+    {
+        var back = approved.Return ?? (http.Features.Get<Microsoft.AspNetCore.Authentication.IAuthenticationFeature>()?.OriginalPathBase ?? http.Request.PathBase) + "/";
+        var body = "<h1>Signed in</h1><p>This sign-in was approved, and the browser was sent on. If the app didn't open (a phone's browser holds that until "
+            + $"it's tapped), <a href=\"{HtmlEncoder.Default.Encode(back)}\">return to it</a>.</p>";
+        return Page(http, StatusCodes.Status200OK, "Signed in", body, raw: true);
     }
 
     /// <summary>The dropdown's choice: <c>person:</c>, <c>account:</c> or <c>pick:</c> and its place among those offered.</summary>
@@ -317,7 +339,8 @@ internal static class DevSignInPages
     /// Where its form's redirects end (a web's origin, a native app's scheme): a browser holds every redirect after a form's
     /// post to the page's <c>form-action</c>, and neither is the Host.
     /// </param>
-    private static IResult Page(HttpContext http, int status, string title, string body, bool raw = false, string? sendsTo = null)
+    /// <param name="refresh">Seconds until the page loads itself again, where it waits on something outside it.</param>
+    private static IResult Page(HttpContext http, int status, string title, string body, bool raw = false, string? sendsTo = null, int? refresh = null)
     {
         var nonce = Base64UrlEncoder.Encode(RandomNumberGenerator.GetBytes(16));
         var headers = http.Response.Headers;
@@ -329,7 +352,7 @@ internal static class DevSignInPages
         var e = HtmlEncoder.Default;
         var html = $$"""
             <!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1">
-            <title>{{e.Encode(title)}} (dev)</title>
+            <title>{{e.Encode(title)}} (dev)</title>{{(refresh is { } seconds ? $"<meta http-equiv=refresh content={seconds}>" : "")}}
             <style nonce="{{nonce}}">body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem;color:#1b1b1f}label{display:block;margin:.75rem 0}input,textarea,select{display:block;width:100%;box-sizing:border-box;font:inherit;padding:.4rem}button{font:inherit;padding:.4rem .9rem;margin:.2rem 0}.quiet{color:#5c5c66}.problem{color:#a3141a}code{font-size:.9em}</style>
             <main>{{(raw ? body : $"<h1>{e.Encode(title)}</h1><p>{e.Encode(body)}</p>")}}</main>
             """;

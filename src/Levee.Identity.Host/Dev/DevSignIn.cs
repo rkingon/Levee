@@ -112,7 +112,8 @@ internal sealed record DevIdentity(string Subject, string? Email, string? Name, 
 /// Where that authorize request sends the browser on, as a policy's source the page's form must be allowed to reach: a web's
 /// callback origin, a native app's scheme or its link's origin.
 /// </param>
-internal sealed record DevChallenge(string Scheme, bool Link, string? WebClient, string? SendsTo);
+/// <param name="Return">The page's own <c>returnUrl</c>, a path of the Host's: where the sign-in goes once it's answered.</param>
+internal sealed record DevChallenge(string Scheme, bool Link, string? WebClient, string? SendsTo, string? Return = null);
 
 /// <summary>A challenge the browser was sent to the picker with: what the handler asked for, as it asked it.</summary>
 internal sealed record DevPending(string Scheme, string Client, string RedirectUri, string? State, string? Nonce, string? Challenge, string? Method,
@@ -132,7 +133,13 @@ internal sealed record DevPending(string Scheme, string Client, string RedirectU
 
     /// <summary>Who the challenge said is expected (<c>login_hint</c>), the page's email filled with it: only ever a prefill.</summary>
     public string? Hint { get; init; }
+
+    /// <summary>Where the sign-in goes once it's answered (<see cref="DevChallenge.Return"/>).</summary>
+    public string? Return { get; init; }
 }
+
+/// <summary>A challenge answered by approval, kept for the browser that holds its binding: the way back to where it was going.</summary>
+internal sealed record DevApproved(string Binding, string? Return, DateTimeOffset Expires);
 
 internal sealed record DevCode(string Scheme, string Client, string RedirectUri, string? Challenge, string? Method, string? Nonce, DevIdentity Identity,
     DateTimeOffset Expires);
@@ -186,6 +193,7 @@ internal sealed partial class DevSignIn : IDisposable
     private readonly ECDsaSecurityKey _signing;
     private readonly ConcurrentDictionary<string, DevExpected> _expected = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, DevPending> _pending = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, DevApproved> _approved = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, DevCode> _codes = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, DevToken> _tokens = new(StringComparer.Ordinal);
     private readonly Lock _recentGate = new();
@@ -442,8 +450,15 @@ internal sealed partial class DevSignIn : IDisposable
             One(query, "code_challenge"), One(query, "code_challenge_method"), Random(), mark.Link, mark.WebClient, mark.SendsTo, now + PendingLifetime)
         {
             Hint = One(query, "login_hint") is { Length: > 0 and <= Longest } hint ? hint : null,
+            Return = mark.Return,
         };
         Keep(_pending, handle, pending, p => p.Expires, now);
+        // Said where dev prints the Host's lines, so the code needn't be read off a phone.
+        if (Served is not null && !pending.Link)
+        {
+            var code = Code(pending);
+            LogAwaiting(_log, pending.Scheme, code[..4] + "-" + code[4..]);
+        }
         response.Cookies.Append(BindingCookie(handle), pending.Binding, new CookieOptions
         {
             HttpOnly = true,
@@ -527,6 +542,21 @@ internal sealed partial class DevSignIn : IDisposable
     }
 
     internal static string BindingCookie(string handle) => ".Levee.DevSignIn." + handle;
+
+    /// <summary>
+    /// Keeps <paramref name="handle"/>'s challenge as answered by approval, for as long as it was pending: a phone's browser may
+    /// hold the redirect to the app, which only a tap of the person's own lets through, so its page shows the way back.
+    /// </summary>
+    public void Approved(string handle, DevPending pending)
+    {
+        var now = _time.GetUtcNow();
+        Keep(_approved, handle, new DevApproved(pending.Binding, pending.Return, now + PendingLifetime), a => a.Expires, now);
+    }
+
+    /// <summary>The approval <paramref name="handle"/>'s challenge was answered by, to the browser holding its cookie alone.</summary>
+    public DevApproved? Approval(HttpContext http, string handle) =>
+        _approved.TryGetValue(handle, out var approved) && approved.Expires > _time.GetUtcNow() && http.Request.Cookies[BindingCookie(handle)] is { } cookie
+        && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(cookie), Encoding.UTF8.GetBytes(approved.Binding)) ? approved : null;
 
     /// <summary>The challenge <paramref name="handle"/> names, while it's live and the browser holds its cookie.</summary>
     public (DevPending? Pending, Refused? Why) Find(HttpContext http, string handle)
@@ -837,6 +867,9 @@ internal sealed partial class DevSignIn : IDisposable
 
     public void Dispose() => _key.Dispose();
 
+    [LoggerMessage(LogLevel.Information, "A sign-in with {Scheme} waits on this machine's approval: dotnet levee dev signin --challenge {Code} --as <your-email>")]
+    private static partial void LogAwaiting(ILogger logger, string scheme, string code);
+
     [LoggerMessage(LogLevel.Information, "Signed in with {Scheme}, through Levee's dev provider.")]
     private static partial void LogSignedIn(ILogger logger, string scheme);
 
@@ -976,7 +1009,7 @@ internal sealed class DevChallenges(IAuthenticationService inner, DevSignIn prov
             // The authorize request exactly where it's mounted, so no page whose path ends as it does stands in for it.
             var mounted = (context.Features.Get<IAuthenticationFeature>()?.OriginalPathBase ?? context.Request.PathBase).Add(identity.Paths.Authorize);
             var sendsTo = await RegisteredDestinationAsync(context, Authorize(properties?.RedirectUri, path => SignInPages.Is(path, mounted)));
-            context.Items[typeof(DevChallenge)] = new DevChallenge(scheme, properties?.Items.ContainsKey(LinkItem) == true, client, sendsTo);
+            context.Items[typeof(DevChallenge)] = new DevChallenge(scheme, properties?.Items.ContainsKey(LinkItem) == true, client, sendsTo, ReturnOf(properties?.RedirectUri));
         }
         await inner.ChallengeAsync(context, scheme, properties);
     }
@@ -987,6 +1020,13 @@ internal sealed class DevChallenges(IAuthenticationService inner, DevSignIn prov
         inner.SignInAsync(context, scheme, principal, properties);
 
     public Task SignOutAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) => inner.SignOutAsync(context, scheme, properties);
+
+    /// <summary>The page a challenge returns to's own <c>returnUrl</c>, where it's a path of the Host's; null for any other.</summary>
+    internal static string? ReturnOf(string? redirect) =>
+        redirect?.IndexOf('?', StringComparison.Ordinal) is >= 0 and var mark
+        && QueryHelpers.ParseQuery(redirect[mark..]).TryGetValue("returnUrl", out var back) && back.Count == 1 && back[0] is { Length: > 0 } local
+        && local.StartsWith('/') && !local.StartsWith("//", StringComparison.Ordinal) && !local.StartsWith("/\\", StringComparison.Ordinal)
+            ? local : null;
 
     /// <summary>The client of the authorize request a challenge returns to, through the page it returns to's <c>returnUrl</c>.</summary>
     internal static string? WebClient(string? redirect, string authorize) =>

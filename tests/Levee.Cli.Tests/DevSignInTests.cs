@@ -183,7 +183,7 @@ public sealed class DevSignInTests : IAsyncLifetime
             TextWriter.Null, Ct, (_, _) => { }));
 
         Assert.Empty(opened);
-        Assert.Contains("The sign-in whose page shows abcd-efgh signs in as ada@example.com once Continue is tapped there", said.ToString(), StringComparison.Ordinal);
+        Assert.Contains("The sign-in whose page shows abcd-efgh signs in as ada@example.com, its page going on by itself", said.ToString(), StringComparison.Ordinal);
         Assert.Equal("ada@example.com", await ApprovedAsync("google", "ABCDEFGH", client: null));
         Assert.Contains("isn't a code the dev provider's page shows", unfit.Message, StringComparison.Ordinal);
     }

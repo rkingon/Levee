@@ -1,6 +1,9 @@
 using System.Net;
 using System.Text.RegularExpressions;
 using Levee.Identity;
+using Levee.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Levee.IntegrationTests;
 
@@ -13,8 +16,8 @@ public sealed partial class IdentityHostTests
     private const string Tunnel = "https://ada-dev.trycloudflare.com/";
 
     private Task<Microsoft.AspNetCore.Builder.WebApplication> PublicHostAsync(Database db, ArmedCollector collector, string? issuer = Tunnel,
-        Action<LeveeIdentityOptions>? identity = null) =>
-        DevHostAsync(db, Google(collector), identity: o =>
+        Action<LeveeIdentityOptions>? identity = null, Action<Microsoft.Extensions.DependencyInjection.IServiceCollection>? also = null) =>
+        DevHostAsync(db, Google(collector, also: also), identity: o =>
         {
             o.Variables = name => name == DevShapes.PublicUrlVariable ? Tunnel : Handed(name);
             o.Issuer = issuer is null ? null : new Uri(issuer);
@@ -52,11 +55,41 @@ public sealed partial class IdentityHostTests
         Assert.Equal(HttpStatusCode.OK, waiting.StatusCode);
         Assert.Null(FormTokenOf(shown));
         Assert.Contains($"dotnet levee dev signin --challenge {code[..4]}-{code[4..]} --as &lt;your-email&gt;", shown, StringComparison.Ordinal);
-        Assert.Contains($"<a href=\"{picker}\">Continue</a>", shown, StringComparison.Ordinal);
+        Assert.Contains($"<meta http-equiv=refresh content={DevSignInPages.Refresh}>", shown, StringComparison.Ordinal);
+        Assert.Contains($"<a href=\"{picker}\">continue</a>", shown, StringComparison.Ordinal);
         Assert.Equal(code, collector.Asked[0].Challenge);
         Assert.Equal(HttpStatusCode.Redirect, continued.StatusCode);
         Assert.Equal(callback, continued.Headers.Location!.GetLeftPart(UriPartial.Path));
         Assert.NotNull(System.Web.HttpUtility.ParseQueryString(continued.Headers.Location.Query)["code"]);
+    }
+
+    [Fact]
+    public async Task An_approved_sign_in_whose_browser_was_held_from_the_app_shows_its_own_browser_the_way_back_and_no_other()
+    {
+        var db = await DatabaseAsync();
+        await NativeAsync(db, guests: false);
+        var collector = new ArmedCollector();
+        await using var app = await PublicHostAsync(db, collector);
+        using var http = At(app, "ada-dev.trycloudflare.com");
+        using var other = At(app, "ada-dev.trycloudflare.com");
+        var authorize = "/connect/authorize?" + NativeAuthorization().Url;
+
+        using var challenged = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", authorize));
+        var picker = Picker(challenged);
+        var shown = await ShownAsync(http, picker);
+        var code = ShownCode().Match(shown) is { Success: true } m ? m.Groups[1].Value + m.Groups[2].Value : throw new InvalidOperationException(shown);
+        collector.Armed = new DevSignInArm("ada@example.com", null, null, null) { Challenge = code };
+        using var continued = await http.GetAsync(picker.TrimStart('/'), Ct);
+        // The browser held the redirect on to the app, so its page refreshed once more.
+        using var again = await http.GetAsync(picker.TrimStart('/'), Ct);
+        var returning = await again.Content.ReadAsStringAsync(Ct);
+        using var elsewhere = await other.GetAsync(picker.TrimStart('/'), Ct);
+
+        Assert.Equal(HttpStatusCode.Redirect, continued.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+        Assert.DoesNotContain("http-equiv=refresh", returning, StringComparison.Ordinal);
+        Assert.Contains($"<a href=\"{authorize}\">return to it</a>", WebUtility.HtmlDecode(returning), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.BadRequest, elsewhere.StatusCode);
     }
 
     [Fact]
@@ -137,13 +170,31 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task While_a_public_url_is_served_third_parties_documents_fetched_from_this_machine_refuse_the_start()
+    public async Task While_a_public_url_is_served_third_parties_documents_arent_fetched_from_this_machine_and_the_start_says_so()
     {
         var db = await DatabaseAsync();
+        var logged = new System.Collections.Concurrent.ConcurrentQueue<string>();
 
-        var refused = await Assert.ThrowsAnyAsync<Exception>(() => PublicHostAsync(db, new ArmedCollector(), identity: o => o.ThirdPartyClients(localhost: true)));
+        await using var app = await PublicHostAsync(db, new ArmedCollector(), identity: o => o.ThirdPartyClients(localhost: true),
+            also: s => s.AddLogging(l => l.AddProvider(new TestOutputLogs(logged.Enqueue))));
 
-        Assert.Contains("(ThirdPartyClients(localhost: true)): a fetch anyone reaching the tunnel could start", refused.Message, StringComparison.Ordinal);
+        Assert.False(ThirdParty.FetchesLocalhost(app.Services.GetRequiredService<LeveeIdentityOptions>(), app.Services));
+        Assert.Contains(logged, l => l.Contains("so third-party clients' documents aren't fetched from this machine", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_sign_in_waiting_on_approval_says_its_code_where_dev_prints_the_Hosts_lines()
+    {
+        var db = await DatabaseAsync();
+        var logged = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        await using var app = await PublicHostAsync(db, new ArmedCollector(), also: s => s.AddLogging(l => l.AddProvider(new TestOutputLogs(logged.Enqueue))));
+        using var http = At(app, "ada-dev.trycloudflare.com");
+
+        using var challenged = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
+        var shown = await ShownAsync(http, Picker(challenged));
+        var code = ShownCode().Match(shown) is { Success: true } m ? $"{m.Groups[1].Value}-{m.Groups[2].Value}" : throw new InvalidOperationException(shown);
+
+        Assert.Single(logged, l => l.Contains($"dotnet levee dev signin --challenge {code} --as <your-email>", StringComparison.Ordinal));
     }
 
     [Fact]

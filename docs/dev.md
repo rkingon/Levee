@@ -279,9 +279,10 @@ neither is the Host ([the decision](decisions/the-dev-sign-in-page-reaches-a-nat
 A phone reaches the Host through a tunnel: `dotnet levee dev --public-url https://<your-tunnel>/` serves the one Host that
 signs in there too (`--public-url Api=https://...` where several do), its issuer and every web's authority this run. While
 it's served, the dev provider signs in only whom this machine approves, at localhost too: its page shows a code, no form,
-and `dotnet levee dev signin --challenge <code> --as <email>` approves that one sign-in; Continue on the page then signs in
-as the one named. The Host refuses to start where an issuer of its own (`o.Issuer`, a launch profile's) isn't the public
-URL, or where it fetches third parties' documents from this machine ([A native app in
+and `dotnet levee dev signin --challenge <code> --as <email>` approves that one sign-in; the page, asking again every few seconds,
+then goes on by itself as the one named, and the Host's own lines say the code too. The Host refuses to start where an
+issuer of its own (`o.Issuer`, a launch profile's) isn't the public URL, and fetches no third party's document from this
+machine while it's served, `ThirdPartyClients(localhost: true)` or not ([A native app in
 development](sign-in.md#a-native-app-in-development), [the decision](decisions/a-phone-signing-in-under-dev.md)).
 
 ```sh
