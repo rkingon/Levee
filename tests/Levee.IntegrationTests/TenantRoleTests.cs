@@ -227,6 +227,26 @@ public sealed partial class TenantRoleTests(PostgresFixture postgres) : IClassFi
         Assert.Equal(LeveeErrors.RoleUnknown, grantsGone.Error?.Code);
     }
 
+    /// <summary>A core whose Invitations module isn't installed (or is left at an earlier version) removes and refuses alike.</summary>
+    [Fact]
+    public async Task A_role_is_removed_where_no_invitations_are_installed_and_still_refused_while_held()
+    {
+        var db = await DatabaseAsync();
+        await OwnerAsync(db.Owner, "drop function levee_tenant_role_invited(uuid, text, text)");
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var sol = new Person("sol");
+        var held = (await dispatcher.SendAsync(new DefineRole(Solo, "Held", ["leads.read"]), sol, Ct)).Value;
+        var free = (await dispatcher.SendAsync(new DefineRole(Solo, "Free", ["leads.read"]), sol, Ct)).Value;
+        await dispatcher.SendAsync(new GrantRoles(Solo, "dan", [held.ToString()]), sol, Ct);
+
+        var refused = await dispatcher.SendAsync(new DeleteRole(Solo, held), sol, Ct);
+        var removed = await dispatcher.SendAsync(new DeleteRole(Solo, free), sol, Ct);
+
+        Assert.Equal(LeveeErrors.RoleHeld, refused.Error?.Code);
+        Assert.True(removed.Value, removed.Error?.Message);
+    }
+
     [Fact]
     public async Task A_partition_under_a_parent_defines_none_and_its_organizations_roles_reach_every_partition_under_it()
     {

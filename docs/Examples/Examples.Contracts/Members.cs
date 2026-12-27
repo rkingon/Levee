@@ -35,7 +35,6 @@ public sealed record DefineRole(string Tenant, string Name, IReadOnlyList<string
     string IScopedOperation.ScopeKey => Tenant;
 }
 
-// The roles that may be granted in the tenant: its own and its organization's.
 [Operation("roles.list", "member", Summary = "The roles that may be granted in the tenant.")]
 public sealed record ListRoles(string Tenant) : IOperation<IReadOnlyList<TenantRoleView>>, IScopedOperation
 {

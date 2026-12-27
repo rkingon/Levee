@@ -149,10 +149,14 @@ public static partial class LeveeSchema
                 if exists (select 1 from {{schema}}.{{MembershipTable}} m where m.partition = v_partition and p_id = any (m.tenant_roles))
                   or exists (select 1 from {{schema}}.{{ParentMembershipTable}} g where g.parent = v_parent and p_id = any (g.tenant_roles))
                   or exists (select 1 from {{schema}}.{{ScopeParentTable}} s join {{schema}}.{{MembershipTable}} m on m.partition = s.partition
-                             where s.parent = v_parent and p_id = any (m.tenant_roles))
-                  or (to_regprocedure('{{schema}}.levee_tenant_role_invited(uuid, text, text)') is not null
-                      and {{schema}}.levee_tenant_role_invited(p_id, v_parent, v_partition)) then
+                             where s.parent = v_parent and p_id = any (m.tenant_roles)) then
                   return 'held';
+                end if;
+                -- A branch of its own: a call naming a function that isn't there fails as it's planned, whatever guards it in one expression.
+                if to_regprocedure('{{schema}}.levee_tenant_role_invited(uuid, text, text)') is not null then
+                  if {{schema}}.levee_tenant_role_invited(p_id, v_parent, v_partition) then
+                    return 'held';
+                  end if;
                 end if;
                 delete from {{schema}}.{{TenantRoleTable}} r where r.id = p_id;
                 perform {{schema}}.levee_tenant_role_changed(v_parent);

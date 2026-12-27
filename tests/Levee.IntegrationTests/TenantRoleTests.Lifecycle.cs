@@ -195,4 +195,34 @@ public sealed partial class TenantRoleTests
         // Two invitations to two of her addresses: what they name together.
         Assert.Equal($"reader,{reading}", fayJoins.Value);
     }
+
+    /// <summary>
+    /// Accepting claims every invitation pending to the person's addresses: one naming a role that grants there no longer refuses
+    /// them all, each left pending, the already-direct member's included.
+    /// </summary>
+    [Fact]
+    public async Task One_stale_invitation_among_several_refuses_the_acceptance_and_leaves_each_pending_for_a_direct_member_too()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (sol, ada, fay) = (new Person("sol"), new Person("ada"), new Person(Unique("fay")));
+        ProbeAddresses.Confirmed[fay.Subject] = [$"{fay.Subject}@example.test", $"{fay.Subject}@work.test"];
+        await PlaceAsync(db, Solo, Acme);
+        var regional = (await dispatcher.SendAsync(new DefineOrgRole(Acme, "Regional", ["leads.read"]), ada, Ct)).Value;
+        await dispatcher.SendAsync(new InviteRoles(Solo, $"{fay.Subject}@example.test", ["reader"]), sol, Ct);
+        await dispatcher.SendAsync(new InviteRoles(Solo, $"{fay.Subject}@work.test", [regional.ToString()]), ada, Ct);
+        await PlaceAsync(db, Solo, null);
+
+        var refused = await dispatcher.SendAsync(new AcceptRoles(Solo), fay, Ct);
+        var pending = await dispatcher.SendAsync(new PlaceInvitations(Solo), sol, Ct);
+        await dispatcher.SendAsync(new GrantRoles(Solo, fay.Subject, ["reader"]), sol, Ct);
+        var member = await dispatcher.SendAsync(new AcceptRoles(Solo), fay, Ct);
+        var still = await dispatcher.SendAsync(new PlaceInvitations(Solo), sol, Ct);
+
+        Assert.Equal(LeveeErrors.RoleUnknown, refused.Error?.Code);
+        Assert.Equal(2, pending.Value.Count(i => i.EndsWith(":Pending", StringComparison.Ordinal)));
+        Assert.Equal(LeveeErrors.RoleUnknown, member.Error?.Code);
+        Assert.Equal(2, still.Value.Count(i => i.EndsWith(":Pending", StringComparison.Ordinal)));
+    }
 }
