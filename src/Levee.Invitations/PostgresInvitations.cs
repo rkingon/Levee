@@ -73,14 +73,17 @@ internal sealed class PostgresInvitations(DbContext db, CurrentOperation current
         {
             return Error.Validation(LeveeErrors.InvalidInput, "The address is neither an email address nor a phone number (+ and 8 to 15 digits).");
         }
-        // A membership reaches every mode of its partition, which a credential bound to one scope key, even the bare partition's, doesn't.
-        if (CredentialLimits.BoundTo(context.Principal).Any())
+        // Resolving a named parent's role takes the parent's turn, held whatever it answers.
+        context.HoldsParentTurn |= named is not null && roles.TenantIds.Length > 0;
+        var resolved = await TenantRoleResolution.ResolveAsync(db, options, roles, named, ct);
+        if (!resolved.IsSuccess)
         {
-            return Error.Forbidden(LeveeErrors.AccessBeyondIssuer, "The caller's credential is bound to one scope key, and a membership reaches every mode of the partition.");
+            return resolved.Error;
         }
-        if (CredentialLimits.Beyond(context, catalog, options, roles) is { } beyond)
+        // A membership reaches every mode of its partition, which a credential bound to one scope key, even the bare partition's, doesn't.
+        if (CredentialLimits.Assigning(context, catalog, options, resolved.Value, "a membership reaches every mode of the partition", "invite as") is { } refused)
         {
-            return Error.Forbidden(LeveeErrors.AccessBeyondIssuer, $"The caller doesn't hold '{beyond.Word}', so it can't invite as {beyond.Role}, which grants it.");
+            return refused;
         }
         var parent = context.Scope.Parent;
         Guid? pending;
@@ -112,6 +115,7 @@ internal sealed class PostgresInvitations(DbContext db, CurrentOperation current
                 delivery.Make(new InvitationDelivery(id, trimmed, parent ?? context.Scope.Partition!, roles, expiresAt, context.Principal.Subject)
                 {
                     Level = parent is null ? ScopeLevel.Partition : ScopeLevel.Parent,
+                    RoleNames = [.. roles.Select(r => resolved.Value.First(v => v.Role.Equals(r)).Name)],
                 }), null, ct);
             if (!enqueued.IsSuccess)
             {
@@ -120,11 +124,11 @@ internal sealed class PostgresInvitations(DbContext db, CurrentOperation current
         }
         var row = await (named is not null
             ? db.Database.SqlQuery<InvitedRow>(FormattableStringFactory.Create(
-                $"select o_id as \"Id\", o_invited_at as \"InvitedAt\" from {Schema}.levee_parent_invitation_admin_invite({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}})",
-                named, id, trimmed, canonical, roles.DeclaredNames, expiresAt.ToUniversalTime()))
+                $"select o_id as \"Id\", o_invited_at as \"InvitedAt\" from {Schema}.levee_parent_invitation_admin_invite({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}})",
+                named, id, trimmed, canonical, roles.DeclaredNames, roles.TenantIds, expiresAt.ToUniversalTime()))
             : db.Database.SqlQuery<InvitedRow>(FormattableStringFactory.Create(
-                $"select o_id as \"Id\", o_invited_at as \"InvitedAt\" from {Schema}.{(parent is null ? "levee_invitation_invite" : "levee_parent_invitation_invite")}({{0}}, {{1}}, {{2}}, {{3}}, {{4}})",
-                id, trimmed, canonical, roles.DeclaredNames, expiresAt.ToUniversalTime()))).SingleAsync(ct);
+                $"select o_id as \"Id\", o_invited_at as \"InvitedAt\" from {Schema}.{(parent is null ? "levee_invitation_invite" : "levee_parent_invitation_invite")}({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}})",
+                id, trimmed, canonical, roles.DeclaredNames, roles.TenantIds, expiresAt.ToUniversalTime()))).SingleAsync(ct);
         return new Invitation(row.Id, trimmed, roles, context.Principal.Subject, row.InvitedAt, expiresAt, InvitationState.Pending, null);
     }
 
@@ -148,11 +152,11 @@ internal sealed class PostgresInvitations(DbContext db, CurrentOperation current
             $"select {ListedColumns} from {Schema}.{(context.Scope.Parent is null ? "levee_invitation_list" : "levee_parent_invitation_list")}()")).ToListAsync(ct));
     }
 
-    private const string ListedColumns = "id as \"Id\", address as \"Address\", declared_roles as \"Roles\", invited_by as \"InvitedBy\", invited_at as \"InvitedAt\", "
+    private const string ListedColumns = "id as \"Id\", address as \"Address\", declared_roles as \"Roles\", tenant_roles as \"Tenant\", invited_by as \"InvitedBy\", invited_at as \"InvitedAt\", "
         + "expires_at as \"ExpiresAt\", state as \"State\", ended_at as \"EndedAt\"";
 
     private List<Invitation> Listed(List<ListedRow> rows) =>
-        [.. rows.Select(r => new Invitation(r.Id, r.Address, options.Roles.Set(r.Roles), r.InvitedBy, r.InvitedAt, r.ExpiresAt, StateOf(r.State), r.EndedAt))];
+        [.. rows.Select(r => new Invitation(r.Id, r.Address, options.Roles.Set(r.Roles, r.Tenant), r.InvitedBy, r.InvitedAt, r.ExpiresAt, StateOf(r.State), r.EndedAt))];
 
     public async Task<IReadOnlyList<PendingInvitation>> MineAsync(CancellationToken ct)
     {
@@ -164,15 +168,15 @@ internal sealed class PostgresInvitations(DbContext db, CurrentOperation current
         context.ReadsBeyondEveryPartition();
         var addresses = await VerifiedAddresses.OfAsync(services, context.Principal, context.Descriptor.Name, ct);
         var rows = await db.Database.SqlQuery<PendingRow>(FormattableStringFactory.Create(
-            $"select id as \"Id\", partition as \"Partition\", declared_roles as \"Roles\", expires_at as \"ExpiresAt\" from {Schema}.levee_invitation_mine({{0}})",
+            $"select id as \"Id\", partition as \"Partition\", declared_roles as \"Roles\", tenant_roles as \"Tenant\", expires_at as \"ExpiresAt\" from {Schema}.levee_invitation_mine({{0}})",
             (object)addresses)).ToListAsync(ct);
         var parents = await ParentMembership.InstalledAsync(db, Schema, ct)
             ? await db.Database.SqlQuery<PendingRow>(FormattableStringFactory.Create(
-                $"select id as \"Id\", parent as \"Partition\", declared_roles as \"Roles\", expires_at as \"ExpiresAt\" from {Schema}.levee_parent_invitation_mine({{0}})",
+                $"select id as \"Id\", parent as \"Partition\", declared_roles as \"Roles\", tenant_roles as \"Tenant\", expires_at as \"ExpiresAt\" from {Schema}.levee_parent_invitation_mine({{0}})",
                 (object)addresses)).ToListAsync(ct)
             : [];
-        return [.. rows.Select(r => new PendingInvitation(r.Id, r.Partition, options.Roles.Set(r.Roles), r.ExpiresAt)),
-            .. parents.Select(r => new PendingInvitation(r.Id, r.Partition, options.Roles.Set(r.Roles), r.ExpiresAt) { Level = ScopeLevel.Parent })];
+        return [.. rows.Select(r => new PendingInvitation(r.Id, r.Partition, options.Roles.Set(r.Roles, r.Tenant), r.ExpiresAt)),
+            .. parents.Select(r => new PendingInvitation(r.Id, r.Partition, options.Roles.Set(r.Roles, r.Tenant), r.ExpiresAt) { Level = ScopeLevel.Parent })];
     }
 
     public async Task<bool> DeclineAsync(Guid id, CancellationToken ct)
@@ -245,6 +249,7 @@ internal sealed class PostgresInvitations(DbContext db, CurrentOperation current
         public Guid Id { get; init; }
         public string Address { get; init; } = "";
         public string[] Roles { get; init; } = [];
+        public Guid[] Tenant { get; init; } = [];
         public string InvitedBy { get; init; } = "";
         public DateTimeOffset InvitedAt { get; init; }
         public DateTimeOffset ExpiresAt { get; init; }
@@ -257,6 +262,7 @@ internal sealed class PostgresInvitations(DbContext db, CurrentOperation current
         public Guid Id { get; init; }
         public string Partition { get; init; } = "";
         public string[] Roles { get; init; } = [];
+        public Guid[] Tenant { get; init; } = [];
         public DateTimeOffset ExpiresAt { get; init; }
     }
 }

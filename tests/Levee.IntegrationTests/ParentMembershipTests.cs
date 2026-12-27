@@ -332,7 +332,7 @@ public sealed partial class ParentMembershipTests(PostgresFixture postgres) : IC
         var (pinned, pinnedTx) = await AsMemberAsync(db.App, "ada", "", readOnly: true);
         await using (pinned)
         {
-            Assert.Equal(new[] { "owner" }, await ScalarAsync(pinned, pinnedTx, $"select public.levee_parent_membership_pin('{Acme}')"));
+            Assert.Equal(new[] { "owner" }, await ScalarAsync(pinned, pinnedTx, $"select o_roles from public.levee_parent_membership_pin('{Acme}')"));
             Assert.Equal(2L, await ScalarAsync(pinned, pinnedTx, "select count(*) from org_notes"));
             Assert.Equal(0L, await ScalarAsync(pinned, pinnedTx, "select count(*) from project_notes"));
         }
@@ -342,7 +342,7 @@ public sealed partial class ParentMembershipTests(PostgresFixture postgres) : IC
         {
             Assert.Equal(true, await ScalarAsync(levelOnly, levelTx, $"select public.levee_scope_parent_pin_level('{Acme}')"));
             Assert.Equal(0L, await ScalarAsync(levelOnly, levelTx, "select count(*) from org_notes"));
-            Assert.Equal(DBNull.Value, await ScalarAsync(levelOnly, levelTx, $"select public.levee_parent_membership_pin('{Acme}')"));
+            Assert.Equal(DBNull.Value, await ScalarAsync(levelOnly, levelTx, $"select o_roles from public.levee_parent_membership_pin('{Acme}')"));
             Assert.Equal(0L, await ScalarAsync(levelOnly, levelTx, "select count(*) from org_notes"));
         }
         // A member pinned to a project reads its organization's rows as the project's, and changes none of its members.
@@ -351,7 +351,7 @@ public sealed partial class ParentMembershipTests(PostgresFixture postgres) : IC
         {
             await ScalarAsync(inProject, projectTx, "select count(*) from public.levee_membership_pin_inherited()");
             Assert.Equal(2L, await ScalarAsync(inProject, projectTx, "select count(*) from org_notes"));
-            var refused = await Assert.ThrowsAsync<PostgresException>(() => ScalarAsync(inProject, projectTx, "select public.levee_parent_membership_grant('cy', array['owner'], 'owner')"));
+            var refused = await Assert.ThrowsAsync<PostgresException>(() => ScalarAsync(inProject, projectTx, "select public.levee_parent_membership_grant('cy', array['owner'], array[]::uuid[], 'owner')"));
             Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
         }
     }
@@ -367,7 +367,7 @@ public sealed partial class ParentMembershipTests(PostgresFixture postgres) : IC
             var (org, orgTx) = await AsMemberAsync(db.App, "ada", "", readOnly: false);
             await using (org)
             {
-                Assert.Equal(new[] { "owner" }, await ScalarAsync(org, orgTx, $"select public.levee_parent_membership_pin('{Acme}')"));
+                Assert.Equal(new[] { "owner" }, await ScalarAsync(org, orgTx, $"select o_roles from public.levee_parent_membership_pin('{Acme}')"));
                 var revoke = ScalarAsync(org, orgTx, "select public.levee_parent_membership_revoke('bo', 'owner')");
                 await Task.Delay(200, Ct);
                 Assert.False(revoke.IsCompleted);

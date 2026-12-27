@@ -125,7 +125,8 @@ An upgrade is a release like any other, its Tool first. Each step, in order:
 ### From 0.24 to 0.25
 
 0.25 holds a set of roles a member and an invitation where 0.24 held one: Levee's schema keeps the declared ones by name in
-`declared_roles`, each 0.24 row's role its one element, and Levee.Invitations' schema is at version 6. The membership and
+`declared_roles`, each 0.24 row's role its one element, the roles tenants define in `levee_tenant_role` and by id in
+`tenant_roles` (none, on every row upgraded), and Levee.Invitations' schema is at version 6. The membership and
 invitation calls answer sets, so **no 0.24 process runs on the upgraded schema** (a member's every call fails, never more
 than it held) and a 0.25 Host doesn't start on one the upgrade didn't reach: this upgrade is a deploy of its own, with no
 Host of either release serving members while it runs. In order:
@@ -133,8 +134,10 @@ Host of either release serving members while it runs. In order:
 1. **The tool and the packages, to 0.25.0**, as for any release ([Upgrading](#upgrading)).
 2. **What the build asks of the app:** every role it grants, invites or reads is a set
    (`GrantAsync(subject, ["<YourRole>"], ct)`, `InviteAsync(address, ["<YourRole>"], expiresAt, ct)`, `member.Roles`,
-   `context.Roles`, `invite.Roles`), and a call naming Levee's administration's operations sends `Roles` as a list of
-   `{"$type": "declared", "name": "<YourRole>"}`.
+   `context.Roles`, `invite.Roles`, an email naming them by `invite.RoleNames`), and a call naming Levee's administration's
+   operations sends `Roles` as a list of `{"$type": "declared", "name": "<YourRole>"}` (and reads `{"$type": "tenant"}` too).
+   A grant names only roles whose every word its granter holds, so a member who granted a greater role than their own is
+   refused it now ([A subject in many scopes](security.md#a-subject-in-many-scopes)).
 3. **The release's migration:** a new migration of the app's (`dotnet ef migrations add LeveeRoleSets`) whose `Up` is
    `migrationBuilder.UpgradeLeveeSchema()` (`UpgradeLeveeSchema("<schema>")` where Levee is in a schema of the app's).
 4. **Drain, then stop every 0.24 process:** each Host and each worker, and the jobs in flight. An app that changes its
@@ -628,7 +631,7 @@ start until the database holds it at its package's version, naming the fix. In o
      `DeliverToParents` alone, never a partition's `Deliver`. A composition declaring `Deliver` alone fails the build
      (LEVEE212) where the build sees its whole `o.Invitations(i => ...)`, and doesn't start where it doesn't: declare
      the organization's email beside it, `.DeliverToParents(invite => new <YourSendOrganizationInvitation>(invite.Id,
-     invite.Address, invite.Partition, string.Join(", ", invite.Roles), invite.Expires, invite.InvitedBy))`, an operation of its own declared
+     invite.Address, invite.Partition, string.Join(", ", invite.RoleNames), invite.Expires, invite.InvitedBy))`, an operation of its own declared
      as the partition's is.
    - **An operation or access word beginning `levee.` is Levee's** (LEVEE261): an app's operation named `levee.…` or
      `levee_…`, or declared with a word `levee.…`, fails the build. Rename it for the app's own area, minding its old

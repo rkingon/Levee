@@ -175,7 +175,7 @@ public static partial class LeveeSchema
               end if;
               -- An installation from before 0.8.0 holds no memberships until the owner upgrades it (and one from before 0.25.0 is
               -- refused above, or at the start before 0.15.0).
-              if to_regprocedure('{schema}.levee_membership_grant(text, text[], text)') is not null then
+              if to_regprocedure('{schema}.levee_membership_grant(text, text[], uuid[], text)') is not null then
                 execute 'grant execute on function {string.Join(", ", MembershipFunctions(schema))} to {role}';
               end if;
               -- An installation from before 0.8.0 founds no partition until the owner upgrades it; an invitation's acceptance is
@@ -185,8 +185,12 @@ public static partial class LeveeSchema
               end if;
               -- An installation from before 0.10.0 holds no membership at a parent until the owner upgrades it (and one from before
               -- 0.25.0 is refused above, or at the start before 0.15.0).
-              if to_regprocedure('{schema}.levee_parent_membership_grant(text, text[], text)') is not null then
+              if to_regprocedure('{schema}.levee_parent_membership_grant(text, text[], uuid[], text)') is not null then
                 execute 'grant execute on function {string.Join(", ", ParentMembershipFunctions(schema))} to {role}';
+              end if;
+              -- An installation from before 0.25.0 holds no tenant's roles (and is refused above).
+              if to_regprocedure('{TenantRoleFunctions(schema)[0]}') is not null then
+                execute 'grant execute on function {string.Join(", ", TenantRoleFunctions(schema))} to {role}';
               end if;
               -- An installation from before 0.12.0 lets the platform administer no parent's membership until the owner upgrades it.
               if to_regprocedure('{ParentAdminFunctions(schema)[1]}') is not null then

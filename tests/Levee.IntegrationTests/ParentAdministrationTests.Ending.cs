@@ -306,7 +306,7 @@ public sealed partial class ParentAdministrationTests
             await OwnerAsync(db.Owner, $"insert into levee_parent_membership (parent, subject, declared_roles) values ('{Acme}', 'pat', array['reader'])");
         }
         const string AsPat = $"select set_config('levee.membered', 'on', true), set_config('levee.subject', 'pat', true), set_config('levee.scope', '{Rocket}', true)";
-        var revoke = replaced ? "select true from levee_membership_grant('pat', array['reader'], 'owner')" : "select levee_membership_revoke('pat', 'owner')";
+        var revoke = replaced ? "select true from levee_membership_grant('pat', array['reader'], array[]::uuid[], 'owner')" : "select levee_membership_revoke('pat', 'owner')";
 
         if (endFirst)
         {
@@ -421,7 +421,7 @@ public sealed partial class ParentAdministrationTests
         }
 
         await using var granting = await BeginAsync(db, AsPlatform);
-        await granting.RunAsync($"select levee_parent_membership_admin_grant('{Acme}', 'dee', array['owner'], 'owner')");
+        await granting.RunAsync($"select levee_parent_membership_admin_grant('{Acme}', 'dee', array['owner'], array[]::uuid[], 'owner')");
         await using var after = await BeginAsync(db, AsPlatform);
         var ended = Task.Run(() => after.RunAsync(Ending), Ct);
         await WaitingAsync(db, after.Pid, "The ending");

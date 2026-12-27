@@ -65,7 +65,7 @@ public sealed partial class ResumingTests : IAsyncDisposable
             .AddLeveeOperations(builder.Configuration, o =>
             {
                 o.SubscriptionRecheck = recheck ?? TimeSpan.FromMinutes(5);
-                o.Membership(m => m.Role("editor", "member").Role("viewer", "member"));
+                o.Membership(m => m.Role("editor", "member").Role("viewer", "member").Assignable("member", "notes.export"));
             });
         if (keys is not null)
         {
@@ -512,6 +512,43 @@ public sealed partial class ResumingTests : IAsyncDisposable
 
         Assert.DoesNotContain("event: error", replayed);
         Assert.Equal(50, Items(replayed).Length);
+    }
+
+    [Fact]
+    public async Task A_member_whose_tenant_role_grants_otherwise_under_the_same_id_ends_a_replay_and_one_granting_the_same_replays_on()
+    {
+        var role = Guid.CreateVersion7();
+        _store.Pinned = new PinnedRoles(["viewer"], [role], null, [], ["member", "notes.export"]);
+        _caller = new Editor("ada", "acme");
+        _log.Append("one");
+        var http = await HostAsync(access: new Revocable(), recheck: TimeSpan.FromMilliseconds(50));
+        var (opened, _) = await ReadAsync(http, Positions(1));
+        _log.Append([.. Enumerable.Range(0, 50).Select(i => $"n{i}")]);
+        _log.Slow = TimeSpan.FromMilliseconds(20);
+
+        // Read again granting the same words: the same view.
+        var (same, _) = await ReadAsync(http, said =>
+        {
+            if (Items(said).Length == 2)
+            {
+                _store.Pinned = new PinnedRoles(["viewer"], [role], null, [], ["notes.export", "member"]);
+            }
+            return Items(said).Length >= 50 || said.Contains("event: error");
+        }, after: LastId(opened));
+        // The role edited under its id: what it was read as no longer holds, though the viewer's word still admits it.
+        var (edited, _) = await ReadAsync(http, said =>
+        {
+            if (Items(said).Length == 2)
+            {
+                _store.Pinned = new PinnedRoles(["viewer"], [role], null, [], ["member"]);
+            }
+            return false;
+        }, after: LastId(opened));
+        _log.Slow = TimeSpan.Zero;
+
+        Assert.DoesNotContain("event: error", same);
+        Assert.Equal("event: error", edited[^2]);
+        Assert.Equal(LeveeErrors.ViewChanged, Code(edited[^1]));
     }
 
     private sealed record Editor(string Subject, string ScopeKey) : Principal(Subject), IMemberPrincipal, IScopedPrincipal;

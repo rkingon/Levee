@@ -105,6 +105,10 @@ public sealed partial class RuleTests
     [InlineData("""Db.ExecuteSqlRaw("select * from levee_parent_directory(array['acme'], 'owner')");""", "LEVEE004")]
     [InlineData("""Db.ExecuteSqlRaw("select levee_credential_receipt_cancel(gen_random_uuid())");""", "LEVEE004")]
     [InlineData("""Db.ExecuteSqlRaw("select 1 from levee_api_key_admin_issue('acme', null, gen_random_uuid(), 'acmek_', 'abc', sha256('s'), array['admin'], null)");""", "LEVEE004")]
+    // A tenant's role is ITenantRoles' alone: the app's SQL would define or widen one past its caller's words.
+    [InlineData("""Db.ExecuteSqlRaw("select levee_tenant_role_define(gen_random_uuid(), 'Dispatcher', array['leads.assign'])");""", "LEVEE004")]
+    [InlineData("""Db.ExecuteSqlRaw("select public.levee_tenant_role_" + "edit(gen_random_uuid(), 'Dispatcher', array['leads.export'])");""", "LEVEE004")]
+    [InlineData("""throw new InvalidOperationException("levee_tenant_role_define() refused the role");""", null)]
     [InlineData("""throw new InvalidOperationException("levee_parent_membership_admin_grant() refused the grant");""", null)]
     [InlineData("""Db.ExecuteSqlRaw("select current_setting('levee.parent_member', true)");""", null)]
     // A once marker is IExternalEffects' and Levee.Http's alone: the app's SQL would land, take over or settle one no read or operator spoke for.

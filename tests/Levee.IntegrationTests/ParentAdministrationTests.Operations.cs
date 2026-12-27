@@ -152,4 +152,34 @@ public sealed partial class ParentAdministrationTests
         Assert.Contains("globex:0::0:1", directory.Value.Organizations.Select(Shown));
         Assert.True(revoke.Error?.Code == LeveeErrors.ApprovalRequired, revoke.Error?.Message);
     }
+
+    [Fact]
+    public async Task Staff_name_an_organizations_own_role_by_its_id_on_the_wire_both_ways()
+    {
+        var db = await DatabaseAsync();
+        var role = Guid.CreateVersion7();
+        await OwnerAsync(db.Owner, $"insert into levee_tenant_role (id, parent, name, access) values ('{role}', '{Acme}', 'Viewer', array['project.read'])");
+        using var host = Admin(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var sam = new StaffMember("sam", "s1");
+        var grant = new Levee.Admin.GrantMember(Acme, "kit", [new TenantOrganizationRole(role), new DeclaredOrganizationRole("reader")]);
+
+        var unapproved = await dispatcher.SendAsync(grant, sam, Ct);
+        ApprovedCalls.Approved[ApprovedCalls.Asked.Single(a => a.Key.Contains("\"kit\"", StringComparison.Ordinal) && a.Key.Contains(role.ToString(), StringComparison.Ordinal)).Value] = true;
+        var approved = await dispatcher.SendAsync(grant, sam, Ct);
+        var members = await dispatcher.SendAsync(new Levee.Admin.ListMembers(Acme), sam, Ct);
+        var invited = await dispatcher.SendAsync(new Levee.Admin.InviteMember(Acme, "gia@example.test", [new TenantOrganizationRole(role)]), sam, Ct);
+        var emptyId = await dispatcher.SendAsync(new Levee.Admin.InviteMember(Acme, "gia@example.test", [new TenantOrganizationRole(Guid.Empty)]), sam, Ct);
+        var unknown = await dispatcher.SendAsync(new Levee.Admin.InviteMember(Acme, "gia@example.test", [new TenantOrganizationRole(Guid.CreateVersion7())]), sam, Ct);
+        var listed = await dispatcher.SendAsync(new Levee.Admin.ListInvitations(Acme), sam, Ct);
+
+        Assert.Equal(LeveeErrors.ApprovalRequired, unapproved.Error?.Code);
+        Assert.True(approved.IsSuccess, approved.Error?.Message);
+        Assert.Equal<OrganizationRole>([new DeclaredOrganizationRole("reader"), new TenantOrganizationRole(role)], members.Value.Single(m => m.Subject == "kit").Roles);
+        Assert.True(invited.IsSuccess, invited.Error?.Message);
+        Assert.Equal(LeveeErrors.InvalidInput, emptyId.Error?.Code);
+        Assert.Equal(LeveeErrors.RoleUnknown, unknown.Error?.Code);
+        Assert.Equal<OrganizationRole>([new TenantOrganizationRole(role)], listed.Value.Single(i => i.Id == invited.Value).Roles);
+        Assert.Equal($$"""{"$type":"tenant","id":"{{role}}"}""", System.Text.Json.JsonSerializer.Serialize<OrganizationRole>(new TenantOrganizationRole(role), LeveeJson.Options));
+    }
 }

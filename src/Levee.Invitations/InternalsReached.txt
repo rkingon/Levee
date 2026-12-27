@@ -10,8 +10,7 @@ Levee.AmbientOperation.Current
 Levee.CodeBearingOperation
 Levee.CodeBearingOperation.CodeBearingOperation(System.Type)
 Levee.CredentialLimits
-Levee.CredentialLimits.Beyond(Levee.OperationContext, Levee.OperationCatalog, Levee.LeveeOptions, System.Collections.Generic.IEnumerable<Levee.MembershipRole>)
-Levee.CredentialLimits.BoundTo(Levee.Principal)
+Levee.CredentialLimits.Assigning(Levee.OperationContext, Levee.OperationCatalog, Levee.LeveeOptions, System.Collections.Generic.IEnumerable<Levee.ResolvedRole>, string, string)
 Levee.CurrentOperation
 Levee.CurrentOperation.Context
 Levee.IPlatformJobs
@@ -34,7 +33,7 @@ Levee.LeveeOptions.Roles
 Levee.MembershipRoles.Declares(string)
 Levee.MembershipRoles.Names
 Levee.MembershipRoles.Requested(System.Collections.Generic.IReadOnlyCollection<Levee.MembershipRole>, string)
-Levee.MembershipRoles.Set(System.Collections.Generic.IEnumerable<string>)
+Levee.MembershipRoles.Set(System.Collections.Generic.IEnumerable<string>, System.Collections.Generic.IEnumerable<System.Guid>)
 Levee.MembershipRoles.Undeclared(Levee.RoleSet)
 Levee.ModuleSend
 Levee.ModuleSend.ModuleSend(string, System.Type)
@@ -46,8 +45,11 @@ Levee.ParentWriteJob
 Levee.ParentWriteJob.ParentWriteJob(Levee.SystemPrincipal, System.Type)
 Levee.Queued
 Levee.Queued.Refusal(string, Levee.Idempotency, bool)
+Levee.ResolvedRole.Name
+Levee.ResolvedRole.Role
 Levee.RoleSet
 Levee.RoleSet.DeclaredNames
+Levee.RoleSet.TenantIds
 Levee.RunTimeCheck
 Levee.RunTimeCheck.Format(params object[])
 Levee.RunTimeCheck.RunTimeCheck(string, string)
@@ -72,8 +74,11 @@ Levee.EntityFrameworkCore.LeveeSchema.MembershipTable
 Levee.EntityFrameworkCore.LeveeSchema.ParentMembershipTable
 Levee.EntityFrameworkCore.LeveeSchema.PinnedMember
 Levee.EntityFrameworkCore.LeveeSchema.PinnedParent
+Levee.EntityFrameworkCore.LeveeSchema.RoleUnknownState
 Levee.EntityFrameworkCore.LeveeSchema.RolesFromRole(string, string)
 Levee.EntityFrameworkCore.LeveeSchema.RolesHeld
+Levee.EntityFrameworkCore.LeveeSchema.ScopeParentTable
+Levee.EntityFrameworkCore.LeveeSchema.TenantRolesColumn(string)
 Levee.EntityFrameworkCore.LeveeSchemaOfModel.LeveeSchemaName(Microsoft.EntityFrameworkCore.DbContext)
 Levee.EntityFrameworkCore.ModuleFunction
 Levee.EntityFrameworkCore.ModuleFunction.ModuleFunction(Levee.EntityFrameworkCore.ModuleRole, string)
@@ -90,3 +95,5 @@ Levee.EntityFrameworkCore.ParentAdministration
 Levee.EntityFrameworkCore.ParentAdministration.OpenAsync(Microsoft.EntityFrameworkCore.DbContext, Levee.OperationContext, string, string, string, bool, System.Threading.CancellationToken, (System.Collections.Generic.IReadOnlyList<string> Functions, System.Func<string, string> Refused)?)
 Levee.EntityFrameworkCore.ParentMembership
 Levee.EntityFrameworkCore.ParentMembership.InstalledAsync(Microsoft.EntityFrameworkCore.DbContext, string, System.Threading.CancellationToken)
+Levee.EntityFrameworkCore.TenantRoleResolution
+Levee.EntityFrameworkCore.TenantRoleResolution.ResolveAsync(Microsoft.EntityFrameworkCore.DbContext, Levee.LeveeOptions, Levee.RoleSet, string, System.Threading.CancellationToken)

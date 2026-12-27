@@ -51,11 +51,12 @@ registration takes what the generator wrote:
 <!-- snippet: composition -->
 ```csharp
 services.AddLeveeOperations(configuration, o => o // generated: the catalog, the dispatcher, every handler and adapter, ports bound
-    .Membership(m => m.Role("owner", "owner", "member").Role("member", "member")) // who belongs to a tenant, and what each role grants
+    .Membership(m => m.Role("owner", "owner", "member").Role("member", "member") // who belongs to a tenant, and what each role grants
+        .Assignable("member")) // what a role a tenant defines may grant
     .Invitations(i => i
-        .Deliver(invite => new SendInvitationEmail(invite.Id, invite.Address, invite.Partition, string.Join(", ", invite.Roles), invite.Expires, invite.InvitedBy, // an invitation's email,
+        .Deliver(invite => new SendInvitationEmail(invite.Id, invite.Address, invite.Partition, string.Join(", ", invite.RoleNames), invite.Expires, invite.InvitedBy, // an invitation's email,
             SendId: $"invitation:{invite.Id}:{invite.Expires.ToUnixTimeMilliseconds()}")) // one send per invitation and expiry (Levee.Invitations)
-        .DeliverToParents(invite => new SendOrganizationInvitationEmail(invite.Id, invite.Address, invite.Partition, string.Join(", ", invite.Roles), invite.Expires, // an organization's,
+        .DeliverToParents(invite => new SendOrganizationInvitationEmail(invite.Id, invite.Address, invite.Partition, string.Join(", ", invite.RoleNames), invite.Expires, // an organization's,
             invite.InvitedBy, SendId: $"organization-invitation:{invite.Id}:{invite.Expires.ToUnixTimeMilliseconds()}"))) // the staff's invite too
     .Webhooks(w => w.Deliver(due => new DeliverEvent(due.Delivery, due.Scope))) // each tenant's events sent to its endpoints (Levee.Webhooks)
     .Staff() // the platform's staff, granted by address or domain (IStaff)

@@ -73,3 +73,46 @@ static Levee.MembershipRole.operator ==(Levee.MembershipRole? left, Levee.Member
 virtual Levee.MembershipRole.EqualityContract.get -> System.Type!
 virtual Levee.MembershipRole.Equals(Levee.MembershipRole? other) -> bool
 virtual Levee.MembershipRole.PrintMembers(System.Text.StringBuilder! builder) -> bool
+Levee.ITenantRoles
+Levee.ITenantRoles.DefineAsync(string! name, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.TenantRole!>>!
+Levee.ITenantRoles.DeleteAsync(Levee.TenantRole! role, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<bool>>!
+Levee.ITenantRoles.EditAsync(Levee.TenantRole! role, string! name, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!
+Levee.ITenantRoles.ListAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.TenantRoleDefinition!>!>!
+Levee.ITenantRoles.ListAsync(string! parent, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.TenantRoleDefinition!>!>!
+Levee.MembershipRoles.Assignable(params string![]! access) -> Levee.MembershipRoles!
+Levee.TenantRole
+Levee.TenantRole.Equals(Levee.TenantRole? other) -> bool
+Levee.TenantRole.Id.get -> System.Guid
+Levee.TenantRole.TenantRole(System.Guid id) -> void
+Levee.TenantRoleDefinition
+Levee.TenantRoleDefinition.<Clone>$() -> Levee.TenantRoleDefinition!
+Levee.TenantRoleDefinition.Access.get -> System.Collections.Generic.IReadOnlySet<string!>!
+Levee.TenantRoleDefinition.Access.init -> void
+Levee.TenantRoleDefinition.Deconstruct(out Levee.TenantRole! Role, out string! Name, out System.Collections.Generic.IReadOnlySet<string!>! Access) -> void
+Levee.TenantRoleDefinition.Equals(Levee.TenantRoleDefinition? other) -> bool
+Levee.TenantRoleDefinition.Level.get -> Levee.ScopeLevel
+Levee.TenantRoleDefinition.Level.init -> void
+Levee.TenantRoleDefinition.Name.get -> string!
+Levee.TenantRoleDefinition.Name.init -> void
+Levee.TenantRoleDefinition.Role.get -> Levee.TenantRole!
+Levee.TenantRoleDefinition.Role.init -> void
+Levee.TenantRoleDefinition.TenantRoleDefinition(Levee.TenantRole! Role, string! Name, System.Collections.Generic.IReadOnlySet<string!>! Access) -> void
+const Levee.LeveeErrors.AccessUnassignable = "access.unassignable" -> string!
+const Levee.LeveeErrors.RoleAtParent = "role.at_parent" -> string!
+const Levee.LeveeErrors.RoleHeld = "role.held" -> string!
+const Levee.LeveeErrors.RoleTaken = "role.taken" -> string!
+const Levee.LeveeErrors.RoleUnknown = "role.unknown" -> string!
+override Levee.TenantRole.<Clone>$() -> Levee.TenantRole!
+override Levee.TenantRole.Equals(object? obj) -> bool
+override Levee.TenantRole.GetHashCode() -> int
+override Levee.TenantRole.ToString() -> string!
+override Levee.TenantRoleDefinition.Equals(object? obj) -> bool
+override Levee.TenantRoleDefinition.GetHashCode() -> int
+override Levee.TenantRoleDefinition.ToString() -> string!
+override sealed Levee.TenantRole.Equals(Levee.MembershipRole? other) -> bool
+static Levee.TenantRole.operator !=(Levee.TenantRole? left, Levee.TenantRole? right) -> bool
+static Levee.TenantRole.operator ==(Levee.TenantRole? left, Levee.TenantRole? right) -> bool
+static Levee.TenantRoleDefinition.operator !=(Levee.TenantRoleDefinition? left, Levee.TenantRoleDefinition? right) -> bool
+static Levee.TenantRoleDefinition.operator ==(Levee.TenantRoleDefinition? left, Levee.TenantRoleDefinition? right) -> bool
+Levee.InvitationDelivery.RoleNames.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Levee.InvitationDelivery.RoleNames.init -> void

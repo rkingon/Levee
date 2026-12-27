@@ -301,7 +301,7 @@ public sealed partial class ParentAdministrationTests(PostgresFixture postgres) 
         await platform.OpenAsync(Ct);
         await using var demoting = await platform.BeginTransactionAsync(Ct);
         await AppAsync(platform, demoting, "select set_config('levee.platform', 'on', true), set_config('levee.subject', 'sam', true)");
-        await AppAsync(platform, demoting, $"select levee_parent_membership_admin_grant('{Acme}', 'ada', array['reader'], 'owner')");
+        await AppAsync(platform, demoting, $"select levee_parent_membership_admin_grant('{Acme}', 'ada', array['reader'], array[]::uuid[], 'owner')");
 
         await using var member = new NpgsqlConnection(db.App);
         await member.OpenAsync(Ct);
@@ -355,10 +355,10 @@ public sealed partial class ParentAdministrationTests(PostgresFixture postgres) 
         const string Member = "select set_config('levee.membered', 'on', true), set_config('levee.subject', 'ada', true)";
 
         Assert.Equal("42501", await RefusedAsync(Member, $"select * from levee_parent_membership_admin_list('{Acme}')"));
-        Assert.Equal("42501", await RefusedAsync("select set_config('levee.scope', 'rocket', true)", $"select levee_parent_membership_admin_grant('{Acme}', 'ada', array['reader'], 'owner')"));
+        Assert.Equal("42501", await RefusedAsync("select set_config('levee.scope', 'rocket', true)", $"select levee_parent_membership_admin_grant('{Acme}', 'ada', array['reader'], array[]::uuid[], 'owner')"));
         Assert.Equal("25006", await RefusedAsync(Platform, $"select levee_parent_membership_admin_revoke('{Acme}', 'bo', 'owner')", readOnly: true));
         Assert.Equal("42501", await RefusedAsync(Platform, $"select * from levee_parent_members_of('{Acme}')"));
-        Assert.Equal("42501", await RefusedAsync(Platform, $"select levee_parent_membership_set('{Acme}', 'cy', array['owner'], 'owner')"));
+        Assert.Equal("42501", await RefusedAsync(Platform, $"select levee_parent_membership_set('{Acme}', 'cy', array['owner'], array[]::uuid[], 'owner')"));
         Assert.Null(await RefusedAsync(Platform, $"select * from levee_parent_invitation_admin_list('{Acme}')", readOnly: true));
     }
 

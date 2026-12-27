@@ -14,7 +14,8 @@ internal sealed class InvitationsSchema : ModuleSchema
     /// The schema's version: 2 reads what's pending to a person through one function of a fixed shape; 3 lists the parents with a
     /// pending invitation to the platform's directory; 4 ends a parent's pending invitations as it's ended; 5 tells an accepting
     /// write that names its invitation the address it's for, where that's another account's; 6 holds a set of roles an
-    /// invitation, and an acceptance grants every pending invitation's to the person's addresses together.
+    /// invitation, a tenant's by id beside the declared ones, and an acceptance grants every pending invitation's to the person's
+    /// addresses together.
     /// </summary>
     public const int Version = 6;
 
@@ -46,9 +47,9 @@ internal sealed class InvitationsSchema : ModuleSchema
     internal static string[] Runtime(string schema) =>
     [
         $"{schema}.levee_invitation_accept(text[], text[], text)", $"{schema}.levee_invitation_addressed(uuid, text[])", $"{schema}.levee_invitation_slot(text)",
-        $"{schema}.levee_invitation_invite(uuid, text, text, text[], timestamptz)", $"{schema}.levee_invitation_revoke(uuid)",
+        $"{schema}.levee_invitation_invite(uuid, text, text, text[], uuid[], timestamptz)", $"{schema}.levee_invitation_revoke(uuid)",
         $"{schema}.levee_invitation_list()", $"{schema}.levee_invitation_mine(text[])", $"{schema}.levee_invitation_decline(uuid, text[])",
-        $"{schema}.levee_parent_invitation_slot(text)", $"{schema}.levee_parent_invitation_invite(uuid, text, text, text[], timestamptz)",
+        $"{schema}.levee_parent_invitation_slot(text)", $"{schema}.levee_parent_invitation_invite(uuid, text, text, text[], uuid[], timestamptz)",
         $"{schema}.levee_parent_invitation_revoke(uuid)", $"{schema}.levee_parent_invitation_list()",
         $"{schema}.levee_parent_invitation_accept(text, text[], text[], text)", $"{schema}.levee_parent_invitation_mine(text[])",
         $"{schema}.levee_parent_invitation_decline(uuid, text[])",
@@ -63,7 +64,7 @@ internal sealed class InvitationsSchema : ModuleSchema
     /// <summary>The functions the runtime role reaches a parent's invitations through, named by the platform (0.12.0).</summary>
     internal static string[] NamedParent(string schema) =>
     [
-        $"{schema}.levee_parent_invitation_admin_slot(text, text)", $"{schema}.levee_parent_invitation_admin_invite(text, uuid, text, text, text[], timestamptz)",
+        $"{schema}.levee_parent_invitation_admin_slot(text, text)", $"{schema}.levee_parent_invitation_admin_invite(text, uuid, text, text, text[], uuid[], timestamptz)",
         $"{schema}.levee_parent_invitation_admin_revoke(text, uuid)", $"{schema}.levee_parent_invitation_admin_list(text)",
     ];
 
@@ -75,6 +76,7 @@ internal sealed class InvitationsSchema : ModuleSchema
               address text not null check (address <> ''),
               canonical text not null check (canonical <> ''),
               declared_roles text[] not null,
+              tenant_roles uuid[] not null default '{}',
               invited_by text not null check (invited_by <> ''),
               invited_at timestamptz not null default now(),
               expires_at timestamptz not null,
@@ -83,6 +85,7 @@ internal sealed class InvitationsSchema : ModuleSchema
               ended_by text,
               constraint {{Table}}_roles check ({{LeveeSchema.RolesHeld}})
             );
+            {{LeveeSchema.TenantRolesColumn($"{schema}.{Table}")}}
             {{LeveeSchema.RolesFromRole($"{schema}.{Table}", $"{Table}_roles")}}
             -- Version 6's shapes, a set of roles where one was: each dropped while it's still the one before.
             {{LeveeSchema.DroppedWhile($"{schema}.levee_invitation_accept(text[], text[], text)", "TABLE(o_role text, o_joined boolean)")}}
@@ -94,10 +97,11 @@ internal sealed class InvitationsSchema : ModuleSchema
             create index if not exists {{Table}}_ended on {{schema}}.{{Table}} ((coalesce(ended_at, expires_at)));
             revoke all on table {{schema}}.{{Table}} from public;
             -- The caller a member of the transaction's partition by every pending invitation to one of p_addresses (canonical), after
-            -- the partition's turn: the declared roles (of p_declared) they name together, refused where none does, and where it
-            -- would leave the partition with no p_top. The invitations are claimed once, so the ones granted are the ones
-            -- accepted: one committed after the claim stays pending. A member already (pinned, or made one while it waited) keeps
-            -- their roles, and the invitations to them are accepted.
+            -- the partition's turn: the declared roles (of p_declared) and the tenant's roles they name together, refused where none
+            -- does, where one names a tenant's role that grants here no longer (its partition left that parent), and where it would
+            -- leave the partition with no p_top. The invitations are claimed once, so the ones granted are the ones accepted: one
+            -- committed after the claim stays pending, and a refusal leaves each pending. A member already (pinned, or made one
+            -- while it waited) keeps their roles, and the invitations to them are accepted.
             create or replace function {{schema}}.levee_invitation_accept(p_addresses text[], p_declared text[], p_top text)
               returns table (o_roles text[], o_joined boolean) language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
@@ -109,6 +113,7 @@ internal sealed class InvitationsSchema : ModuleSchema
                 and coalesce(current_setting('levee.member_inherited', true), '') <> 'on';
               declare v_at timestamptz;
               declare v_roles text[];
+              declare v_tenant uuid[];
               declare v_claimed uuid[];
               begin
                 if coalesce(p_top, '') = '' or p_declared is null then
@@ -126,13 +131,17 @@ internal sealed class InvitationsSchema : ModuleSchema
                     where i.partition = v_partition and i.canonical = any (coalesce(p_addresses, '{}')) and i.state = 'pending' and i.expires_at > clock_timestamp()
                     for update) c;
                 v_at := clock_timestamp();
+                v_tenant := array(select distinct t from {{schema}}.{{Table}} i cross join lateral unnest(i.tenant_roles) t where i.id = any (v_claimed) order by t);
+                if not {{schema}}.levee_tenant_roles_hold(v_partition, null, v_tenant) then
+                  raise exception 'An invitation to the partition % names a role that grants there no longer', v_partition using errcode = '{{LeveeSchema.RoleUnknownState}}';
+                end if;
                 if v_roles is null then
                   v_roles := array(select distinct r from {{schema}}.{{Table}} i cross join lateral unnest(i.declared_roles) r
                     where i.id = any (v_claimed) and r = any (p_declared) order by r);
-                  if cardinality(v_roles) = 0 then
+                  if cardinality(v_roles) + cardinality(v_tenant) = 0 then
                     raise exception 'No invitation to the partition % names the caller', v_partition using errcode = '{{UninvitedState}}';
                   end if;
-                  insert into {{schema}}.{{LeveeSchema.MembershipTable}} (partition, subject, declared_roles) values (v_partition, v_subject, v_roles);
+                  insert into {{schema}}.{{LeveeSchema.MembershipTable}} (partition, subject, declared_roles, tenant_roles) values (v_partition, v_subject, v_roles, v_tenant);
                   if not {{schema}}.levee_membership_top_held(v_partition, p_top) then
                     raise exception 'The partition would have no %', p_top using errcode = '{{LeveeSchema.LastOwnerState}}';
                   end if;
@@ -182,28 +191,33 @@ internal sealed class InvitationsSchema : ModuleSchema
                   for update;
                 return v_id;
               end $$;
-            -- p_address invited to the transaction's partition holding p_roles, the pending invitation to it refreshed if there's one,
-            -- by the transaction's subject; and a few invitations long ended, anyone's, removed.
-            create or replace function {{schema}}.levee_invitation_invite(p_id uuid, p_address text, p_canonical text, p_roles text[], p_expires timestamptz)
+            -- p_address invited to the transaction's partition holding p_roles and p_tenant (each a role granting there, held from
+            -- change until this commits), the pending invitation to it refreshed if there's one, by the transaction's subject; and
+            -- a few invitations long ended, anyone's, removed.
+            create or replace function {{schema}}.levee_invitation_invite(p_id uuid, p_address text, p_canonical text, p_roles text[], p_tenant uuid[], p_expires timestamptz)
               returns table (o_id uuid, o_invited_at timestamptz) language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
               as $$
               declare v_partition text := {{schema}}.levee_invitation_partition(true);
               declare v_subject text := coalesce(current_setting('levee.subject', true), '');
-              declare v_roles text[] := {{schema}}.levee_roles(p_roles);
+              declare v_roles text[] := {{schema}}.levee_roles(p_roles, p_tenant);
+              declare v_tenant uuid[] := {{schema}}.levee_tenant_ids(p_tenant);
               begin
                 if v_subject = '' or coalesce(p_canonical, '') = '' or p_expires is null then
                   raise exception 'An invitation names its caller, an address, its roles and its expiry' using errcode = '22023';
+                end if;
+                if not {{schema}}.levee_tenant_roles_hold(v_partition, null, v_tenant) then
+                  raise exception 'A role invited to % isn''t one defined there or at its parent', v_partition using errcode = '{{LeveeSchema.RoleUnknownState}}';
                 end if;
                 delete from {{schema}}.{{Table}} i where i.ctid = any (array(
                   select o.ctid from {{schema}}.{{Table}} o
                   where coalesce(o.ended_at, o.expires_at) < now() - interval '{{Kept}}' limit 100 for update skip locked));
                 return query
                   with invited as (
-                    insert into {{schema}}.{{Table}} as i (id, partition, address, canonical, declared_roles, invited_by, expires_at)
-                      values (p_id, v_partition, p_address, p_canonical, v_roles, v_subject, p_expires)
+                    insert into {{schema}}.{{Table}} as i (id, partition, address, canonical, declared_roles, tenant_roles, invited_by, expires_at)
+                      values (p_id, v_partition, p_address, p_canonical, v_roles, v_tenant, v_subject, p_expires)
                       on conflict (partition, canonical) where state = 'pending' do update
-                        set address = excluded.address, declared_roles = excluded.declared_roles, invited_by = excluded.invited_by, invited_at = now(),
+                        set address = excluded.address, declared_roles = excluded.declared_roles, tenant_roles = excluded.tenant_roles, invited_by = excluded.invited_by, invited_at = now(),
                           expires_at = excluded.expires_at
                       returning i.id, i.invited_at)
                   select invited.id, invited.invited_at from invited;
@@ -220,13 +234,13 @@ internal sealed class InvitationsSchema : ModuleSchema
               end $$;
             -- The transaction's partition's invitations, one past its expiry as expired.
             create or replace function {{schema}}.levee_invitation_list()
-              returns table (id uuid, address text, declared_roles text[], invited_by text, invited_at timestamptz, expires_at timestamptz, state text, ended_at timestamptz)
+              returns table (id uuid, address text, declared_roles text[], tenant_roles uuid[], invited_by text, invited_at timestamptz, expires_at timestamptz, state text, ended_at timestamptz)
               language plpgsql stable security definer
               set search_path = {{schema}}, pg_temp
               as $$
               declare v_partition text := {{schema}}.levee_invitation_partition(false);
               begin
-                return query select i.id, i.address, i.declared_roles, i.invited_by, i.invited_at, i.expires_at,
+                return query select i.id, i.address, i.declared_roles, i.tenant_roles, i.invited_by, i.invited_at, i.expires_at,
                     case when i.state = 'pending' and i.expires_at <= now() then 'expired' else i.state end, i.ended_at
                   from {{schema}}.{{Table}} i where i.partition = v_partition
                   order by i.invited_at desc, i.id;
@@ -247,12 +261,12 @@ internal sealed class InvitationsSchema : ModuleSchema
               end $$;
             -- The pending invitations to p_addresses (the calling person's verified ones, canonical), across every partition.
             create or replace function {{schema}}.levee_invitation_mine(p_addresses text[])
-              returns table (id uuid, partition text, declared_roles text[], expires_at timestamptz) language plpgsql stable security definer
+              returns table (id uuid, partition text, declared_roles text[], tenant_roles uuid[], expires_at timestamptz) language plpgsql stable security definer
               set search_path = {{schema}}, pg_temp
               as $$
               begin
                 perform {{schema}}.levee_invitation_own(false);
-                return query select i.id, i.partition, i.declared_roles, i.expires_at from {{schema}}.{{Table}} i
+                return query select i.id, i.partition, i.declared_roles, i.tenant_roles, i.expires_at from {{schema}}.{{Table}} i
                   where i.canonical = any (coalesce(p_addresses, '{}')) and i.state = 'pending' and i.expires_at > now()
                   order by i.invited_at desc, i.id;
               end $$;
@@ -290,7 +304,7 @@ internal sealed class InvitationsSchema : ModuleSchema
             revoke all on function {{schema}}.levee_invitation_addressed(uuid, text[]) from public;
             revoke all on function {{schema}}.levee_invitation_partition(boolean) from public;
             revoke all on function {{schema}}.levee_invitation_slot(text) from public;
-            revoke all on function {{schema}}.levee_invitation_invite(uuid, text, text, text[], timestamptz) from public;
+            revoke all on function {{schema}}.levee_invitation_invite(uuid, text, text, text[], uuid[], timestamptz) from public;
             revoke all on function {{schema}}.levee_invitation_revoke(uuid) from public;
             revoke all on function {{schema}}.levee_invitation_list() from public;
             revoke all on function {{schema}}.levee_invitation_own(boolean) from public;
@@ -310,6 +324,7 @@ internal sealed class InvitationsSchema : ModuleSchema
               address text not null check (address <> ''),
               canonical text not null check (canonical <> ''),
               declared_roles text[] not null,
+              tenant_roles uuid[] not null default '{}',
               invited_by text not null check (invited_by <> ''),
               invited_at timestamptz not null default now(),
               expires_at timestamptz not null,
@@ -318,6 +333,7 @@ internal sealed class InvitationsSchema : ModuleSchema
               ended_by text,
               constraint {{ParentTable}}_roles check ({{LeveeSchema.RolesHeld}})
             );
+            {{LeveeSchema.TenantRolesColumn($"{schema}.{ParentTable}")}}
             {{LeveeSchema.RolesFromRole($"{schema}.{ParentTable}", $"{ParentTable}_roles")}}
             -- Version 6's shapes, a set of roles where one was: each dropped while it's still the one before.
             {{LeveeSchema.DroppedWhile($"{schema}.levee_parent_invitation_accept(text, text[], text[], text)", "TABLE(o_role text, o_joined boolean)")}}
@@ -343,22 +359,26 @@ internal sealed class InvitationsSchema : ModuleSchema
                   for update;
                 return v_id;
               end $$;
-            create or replace function {{schema}}.levee_parent_invitation_put(p_parent text, p_id uuid, p_address text, p_canonical text, p_roles text[], p_expires timestamptz)
+            create or replace function {{schema}}.levee_parent_invitation_put(p_parent text, p_id uuid, p_address text, p_canonical text, p_roles text[], p_tenant uuid[], p_expires timestamptz)
               returns table (o_id uuid, o_invited_at timestamptz) language plpgsql volatile
               set search_path = {{schema}}, pg_temp
               as $$
               declare v_subject text := coalesce(current_setting('levee.subject', true), '');
-              declare v_roles text[] := {{schema}}.levee_roles(p_roles);
+              declare v_roles text[] := {{schema}}.levee_roles(p_roles, p_tenant);
+              declare v_tenant uuid[] := {{schema}}.levee_tenant_ids(p_tenant);
               begin
                 if v_subject = '' or coalesce(p_canonical, '') = '' or p_expires is null then
                   raise exception 'An invitation names its caller, an address, its roles and its expiry' using errcode = '22023';
                 end if;
+                if not {{schema}}.levee_tenant_roles_hold(null, p_parent, v_tenant) then
+                  raise exception 'A role invited to % isn''t one it defined', p_parent using errcode = '{{LeveeSchema.RoleUnknownState}}';
+                end if;
                 return query
                   with invited as (
-                    insert into {{schema}}.{{ParentTable}} as i (id, parent, address, canonical, declared_roles, invited_by, expires_at)
-                      values (p_id, p_parent, p_address, p_canonical, v_roles, v_subject, p_expires)
+                    insert into {{schema}}.{{ParentTable}} as i (id, parent, address, canonical, declared_roles, tenant_roles, invited_by, expires_at)
+                      values (p_id, p_parent, p_address, p_canonical, v_roles, v_tenant, v_subject, p_expires)
                       on conflict (parent, canonical) where state = 'pending' do update
-                        set address = excluded.address, declared_roles = excluded.declared_roles, invited_by = excluded.invited_by, invited_at = now(),
+                        set address = excluded.address, declared_roles = excluded.declared_roles, tenant_roles = excluded.tenant_roles, invited_by = excluded.invited_by, invited_at = now(),
                           expires_at = excluded.expires_at
                       returning i.id, i.invited_at)
                   select invited.id, invited.invited_at from invited;
@@ -372,10 +392,10 @@ internal sealed class InvitationsSchema : ModuleSchema
                 return found;
               end $$;
             create or replace function {{schema}}.levee_parent_invitations_of(p_parent text)
-              returns table (id uuid, address text, declared_roles text[], invited_by text, invited_at timestamptz, expires_at timestamptz, state text, ended_at timestamptz)
+              returns table (id uuid, address text, declared_roles text[], tenant_roles uuid[], invited_by text, invited_at timestamptz, expires_at timestamptz, state text, ended_at timestamptz)
               language sql stable
               set search_path = {{schema}}, pg_temp
-              as $$ select i.id, i.address, i.declared_roles, i.invited_by, i.invited_at, i.expires_at,
+              as $$ select i.id, i.address, i.declared_roles, i.tenant_roles, i.invited_by, i.invited_at, i.expires_at,
                     case when i.state = 'pending' and i.expires_at <= now() then 'expired' else i.state end, i.ended_at
                   from {{schema}}.{{ParentTable}} i where i.parent = p_parent
                   order by i.invited_at desc, i.id $$;
@@ -386,12 +406,12 @@ internal sealed class InvitationsSchema : ModuleSchema
               begin
                 return {{schema}}.levee_parent_invitation_pending({{schema}}.levee_parent_membership_parent(true), p_canonical);
               end $$;
-            create or replace function {{schema}}.levee_parent_invitation_invite(p_id uuid, p_address text, p_canonical text, p_roles text[], p_expires timestamptz)
+            create or replace function {{schema}}.levee_parent_invitation_invite(p_id uuid, p_address text, p_canonical text, p_roles text[], p_tenant uuid[], p_expires timestamptz)
               returns table (o_id uuid, o_invited_at timestamptz) language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
               as $$
               begin
-                return query select * from {{schema}}.levee_parent_invitation_put({{schema}}.levee_parent_membership_parent(true), p_id, p_address, p_canonical, p_roles, p_expires);
+                return query select * from {{schema}}.levee_parent_invitation_put({{schema}}.levee_parent_membership_parent(true), p_id, p_address, p_canonical, p_roles, p_tenant, p_expires);
               end $$;
             create or replace function {{schema}}.levee_parent_invitation_revoke(p_id uuid) returns boolean language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
@@ -400,7 +420,7 @@ internal sealed class InvitationsSchema : ModuleSchema
                 return {{schema}}.levee_parent_invitation_end({{schema}}.levee_parent_membership_parent(true), p_id);
               end $$;
             create or replace function {{schema}}.levee_parent_invitation_list()
-              returns table (id uuid, address text, declared_roles text[], invited_by text, invited_at timestamptz, expires_at timestamptz, state text, ended_at timestamptz)
+              returns table (id uuid, address text, declared_roles text[], tenant_roles uuid[], invited_by text, invited_at timestamptz, expires_at timestamptz, state text, ended_at timestamptz)
               language plpgsql stable security definer
               set search_path = {{schema}}, pg_temp
               as $$
@@ -416,12 +436,12 @@ internal sealed class InvitationsSchema : ModuleSchema
               begin
                 return query select v_parent, {{schema}}.levee_parent_invitation_pending(v_parent, p_canonical);
               end $$;
-            create or replace function {{schema}}.levee_parent_invitation_admin_invite(p_parent text, p_id uuid, p_address text, p_canonical text, p_roles text[], p_expires timestamptz)
+            create or replace function {{schema}}.levee_parent_invitation_admin_invite(p_parent text, p_id uuid, p_address text, p_canonical text, p_roles text[], p_tenant uuid[], p_expires timestamptz)
               returns table (o_id uuid, o_invited_at timestamptz) language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
               as $$
               begin
-                return query select * from {{schema}}.levee_parent_invitation_put({{schema}}.levee_parent_admin(p_parent, true), p_id, p_address, p_canonical, p_roles, p_expires);
+                return query select * from {{schema}}.levee_parent_invitation_put({{schema}}.levee_parent_admin(p_parent, true), p_id, p_address, p_canonical, p_roles, p_tenant, p_expires);
               end $$;
             create or replace function {{schema}}.levee_parent_invitation_admin_revoke(p_parent text, p_id uuid) returns boolean language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
@@ -430,7 +450,7 @@ internal sealed class InvitationsSchema : ModuleSchema
                 return {{schema}}.levee_parent_invitation_end({{schema}}.levee_parent_admin(p_parent, true), p_id);
               end $$;
             create or replace function {{schema}}.levee_parent_invitation_admin_list(p_parent text)
-              returns table (id uuid, address text, declared_roles text[], invited_by text, invited_at timestamptz, expires_at timestamptz, state text, ended_at timestamptz)
+              returns table (id uuid, address text, declared_roles text[], tenant_roles uuid[], invited_by text, invited_at timestamptz, expires_at timestamptz, state text, ended_at timestamptz)
               language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
               as $$
@@ -448,6 +468,7 @@ internal sealed class InvitationsSchema : ModuleSchema
               declare v_at timestamptz;
               declare v_parent text;
               declare v_roles text[];
+              declare v_tenant uuid[];
               declare v_claimed uuid[];
               begin
                 if coalesce(current_setting('levee.membered', true), '') <> 'on' or coalesce(current_setting('levee.joining', true), '') <> 'invited'
@@ -469,13 +490,17 @@ internal sealed class InvitationsSchema : ModuleSchema
                     where i.parent = v_parent and i.canonical = any (coalesce(p_addresses, '{}')) and i.state = 'pending' and i.expires_at > clock_timestamp()
                     for update) c;
                 v_at := clock_timestamp();
+                v_tenant := array(select distinct t from {{schema}}.{{ParentTable}} i cross join lateral unnest(i.tenant_roles) t where i.id = any (v_claimed) order by t);
+                if not {{schema}}.levee_tenant_roles_hold(null, v_parent, v_tenant) then
+                  raise exception 'An invitation to the parent % names a role it defines no longer', v_parent using errcode = '{{LeveeSchema.RoleUnknownState}}';
+                end if;
                 if v_roles is null then
                   v_roles := array(select distinct r from {{schema}}.{{ParentTable}} i cross join lateral unnest(i.declared_roles) r
                     where i.id = any (v_claimed) and r = any (p_declared) order by r);
-                  if cardinality(v_roles) = 0 then
+                  if cardinality(v_roles) + cardinality(v_tenant) = 0 then
                     raise exception 'No invitation to the parent % names the caller', v_parent using errcode = '{{UninvitedState}}';
                   end if;
-                  insert into {{schema}}.{{LeveeSchema.ParentMembershipTable}} (parent, subject, declared_roles) values (v_parent, v_subject, v_roles);
+                  insert into {{schema}}.{{LeveeSchema.ParentMembershipTable}} (parent, subject, declared_roles, tenant_roles) values (v_parent, v_subject, v_roles, v_tenant);
                   if not exists (select 1 from {{schema}}.{{LeveeSchema.ParentMembershipTable}} g where g.parent = v_parent and p_top = any (g.declared_roles)) then
                     raise exception 'The parent would have no %', p_top using errcode = '{{LeveeSchema.LastOwnerState}}';
                   end if;
@@ -490,12 +515,12 @@ internal sealed class InvitationsSchema : ModuleSchema
               end $$;
             -- The pending invitations to p_addresses (the calling person's verified ones, canonical), at every parent.
             create or replace function {{schema}}.levee_parent_invitation_mine(p_addresses text[])
-              returns table (id uuid, parent text, declared_roles text[], expires_at timestamptz) language plpgsql stable security definer
+              returns table (id uuid, parent text, declared_roles text[], tenant_roles uuid[], expires_at timestamptz) language plpgsql stable security definer
               set search_path = {{schema}}, pg_temp
               as $$
               begin
                 perform {{schema}}.levee_invitation_own(false);
-                return query select i.id, i.parent, i.declared_roles, i.expires_at from {{schema}}.{{ParentTable}} i
+                return query select i.id, i.parent, i.declared_roles, i.tenant_roles, i.expires_at from {{schema}}.{{ParentTable}} i
                   where i.canonical = any (coalesce(p_addresses, '{}')) and i.state = 'pending' and i.expires_at > now()
                   order by i.invited_at desc, i.id;
               end $$;
@@ -509,18 +534,18 @@ internal sealed class InvitationsSchema : ModuleSchema
                 return found;
               end $$;
             revoke all on function {{schema}}.levee_parent_invitation_pending(text, text) from public;
-            revoke all on function {{schema}}.levee_parent_invitation_put(text, uuid, text, text, text[], timestamptz) from public;
+            revoke all on function {{schema}}.levee_parent_invitation_put(text, uuid, text, text, text[], uuid[], timestamptz) from public;
             revoke all on function {{schema}}.levee_parent_invitation_end(text, uuid) from public;
             revoke all on function {{schema}}.levee_parent_invitations_of(text) from public;
             revoke all on function {{schema}}.levee_parent_invitation_slot(text) from public;
-            revoke all on function {{schema}}.levee_parent_invitation_invite(uuid, text, text, text[], timestamptz) from public;
+            revoke all on function {{schema}}.levee_parent_invitation_invite(uuid, text, text, text[], uuid[], timestamptz) from public;
             revoke all on function {{schema}}.levee_parent_invitation_revoke(uuid) from public;
             revoke all on function {{schema}}.levee_parent_invitation_list() from public;
             revoke all on function {{schema}}.levee_parent_invitation_accept(text, text[], text[], text) from public;
             revoke all on function {{schema}}.levee_parent_invitation_mine(text[]) from public;
             revoke all on function {{schema}}.levee_parent_invitation_decline(uuid, text[]) from public;
             revoke all on function {{schema}}.levee_parent_invitation_admin_slot(text, text) from public;
-            revoke all on function {{schema}}.levee_parent_invitation_admin_invite(text, uuid, text, text, text[], timestamptz) from public;
+            revoke all on function {{schema}}.levee_parent_invitation_admin_invite(text, uuid, text, text, text[], uuid[], timestamptz) from public;
             revoke all on function {{schema}}.levee_parent_invitation_admin_revoke(text, uuid) from public;
             revoke all on function {{schema}}.levee_parent_invitation_admin_list(text) from public;
             -- The parents a pending, unexpired invitation names, past p_after in key order, p_limit of them; and each named parent's
@@ -549,6 +574,14 @@ internal sealed class InvitationsSchema : ModuleSchema
                     where i.parent = k.parent and i.state = 'pending' and i.expires_at > now())
                   from unnest(p_parents) k(parent);
               end $$;
+            -- Whether a pending, unexpired invitation where a tenant's role reaches names p_id: at p_partition, its home, or at
+            -- p_parent and every partition under it now. Core's levee_tenant_role_delete alone calls it, so granted to no one.
+            create or replace function {{schema}}.levee_tenant_role_invited(p_id uuid, p_parent text, p_partition text) returns boolean language sql stable
+              set search_path = {{schema}}, pg_temp
+              as $$ select exists (select 1 from {{schema}}.{{Table}} i where i.state = 'pending' and i.expires_at > now() and p_id = any (i.tenant_roles)
+                      and (i.partition = p_partition or i.partition in (select s.partition from {{schema}}.{{LeveeSchema.ScopeParentTable}} s where s.parent = p_parent)))
+                    or exists (select 1 from {{schema}}.{{ParentTable}} i where i.state = 'pending' and i.expires_at > now() and p_id = any (i.tenant_roles) and i.parent = p_parent) $$;
+            revoke all on function {{schema}}.levee_tenant_role_invited(uuid, text, text) from public;
             -- A parent's pending invitations ended as it's ended (version 4), by core's levee_parent_end alone, so granted to no one.
             -- One already expired stays as it's listed, expired.
             create or replace function {{schema}}.levee_parent_invitations_end(p_parent text) returns void language sql volatile
@@ -568,13 +601,13 @@ internal sealed class InvitationsSchema : ModuleSchema
     private static string Standing(string schema) => $$"""
             {{LeveeSchema.DroppedWhile($"{schema}.levee_invitation_standing(text[])", "TABLE(parent boolean, id uuid, scope text, role text, expires_at timestamp with time zone)")}}
             create or replace function {{schema}}.levee_invitation_standing(p_addresses text[])
-              returns table (parent boolean, id uuid, scope text, declared_roles text[], expires_at timestamptz) language plpgsql stable
+              returns table (parent boolean, id uuid, scope text, declared_roles text[], tenant_roles uuid[], expires_at timestamptz) language plpgsql stable
               set search_path = {{schema}}, pg_temp
               as $$
               begin
-                return query select false, m.id, m.partition, m.declared_roles, m.expires_at from {{schema}}.levee_invitation_mine(p_addresses) m;
+                return query select false, m.id, m.partition, m.declared_roles, m.tenant_roles, m.expires_at from {{schema}}.levee_invitation_mine(p_addresses) m;
                 if coalesce(has_function_privilege(to_regprocedure('{{schema}}.levee_parent_membership_mine()'), 'execute'), false) then
-                  return query select true, m.id, m.parent, m.declared_roles, m.expires_at from {{schema}}.levee_parent_invitation_mine(p_addresses) m;
+                  return query select true, m.id, m.parent, m.declared_roles, m.tenant_roles, m.expires_at from {{schema}}.levee_parent_invitation_mine(p_addresses) m;
                 end if;
               end $$;
             revoke all on function {{schema}}.levee_invitation_standing(text[]) from public;

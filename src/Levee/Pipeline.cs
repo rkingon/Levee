@@ -40,7 +40,7 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     internal HeldRoles? Held { get; init; }
 
     /// <summary>The access words the member's roles here grant, together; null for a caller that isn't a member here.</summary>
-    internal IReadOnlySet<string>? MemberGrants(MembershipRoles roles) => Held is null ? null : roles.GrantsOf(Held.All);
+    internal IReadOnlySet<string>? MemberGrants => Held?.Access;
 
     /// <summary>
     /// Whether its operation declares <see cref="Effects.Write"/>: what a port's change of the app's data is held to. A writable
@@ -856,16 +856,11 @@ internal interface IUnitOfWork : IAsyncDisposable
     WorkScope Scope { get; }
 
     /// <summary>
-    /// A member's own roles in the partition, or at a parent's level the parent's, by name, as the unit of work pinned them
-    /// opening (<see cref="IMemberPrincipal"/>); null where they hold none there, and for every other caller and scope.
+    /// A member's roles as the unit of work pinned them opening (<see cref="IMemberPrincipal"/>): their own in the partition, or
+    /// at a parent's level the parent's, and in a partition their parent's, which reach it too, with what the tenant roles among
+    /// them grant; null for every other caller and scope.
     /// </summary>
-    string[]? MemberRoles => null;
-
-    /// <summary>
-    /// A member's roles at the partition's parent, as the unit of work pinned them opening, which reach the partition too;
-    /// null where none, and at a parent's own level.
-    /// </summary>
-    string[]? MemberParentRoles => null;
+    PinnedRoles? Pinned => null;
 
     /// <summary>How a person's joining write found them as it opened: joined now, or a member already.</summary>
     Joined Joined => Joined.None;

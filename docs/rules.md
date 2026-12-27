@@ -4531,15 +4531,15 @@ Wrong: a partition's invitations delivered, an organization's left unsent.
 
 ```csharp
 services.AddLeveeOperations(configuration, o => o.Invitations(i => i
-    .Deliver(invite => new SendInvitationEmail(invite.Id, invite.Address, invite.Partition, string.Join(", ", invite.Roles), invite.Expires, invite.InvitedBy))));
+    .Deliver(invite => new SendInvitationEmail(invite.Id, invite.Address, invite.Partition, string.Join(", ", invite.RoleNames), invite.Expires, invite.InvitedBy))));
 ```
 
 Right: each declared, an operation of its own.
 
 ```csharp
 services.AddLeveeOperations(configuration, o => o.Invitations(i => i
-    .Deliver(invite => new SendInvitationEmail(invite.Id, invite.Address, invite.Partition, string.Join(", ", invite.Roles), invite.Expires, invite.InvitedBy))
-    .DeliverToParents(invite => new SendOrganizationInvitationEmail(invite.Id, invite.Address, invite.Partition, string.Join(", ", invite.Roles), invite.Expires,
+    .Deliver(invite => new SendInvitationEmail(invite.Id, invite.Address, invite.Partition, string.Join(", ", invite.RoleNames), invite.Expires, invite.InvitedBy))
+    .DeliverToParents(invite => new SendOrganizationInvitationEmail(invite.Id, invite.Address, invite.Partition, string.Join(", ", invite.RoleNames), invite.Expires,
         invite.InvitedBy))));
 ```
 

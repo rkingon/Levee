@@ -50,18 +50,17 @@ internal static class CredentialLimits
     }
 
     /// <summary>
-    /// What a caller holds, which what it grants (a key, an invitation) can't exceed: what a member's roles here grant together, a credential's own
-    /// access, both where both are known; null where Levee knows no limit, and the policy's grant of the write is the authority.
+    /// What a caller holds, which what it grants (a key, an invitation, a role) can't exceed: what a member's roles here grant
+    /// together, a credential's own access, both where both are known; null where Levee knows no limit, and the policy's grant
+    /// of the write is the authority.
     /// </summary>
     public static IReadOnlySet<string>? HeldBy(OperationContext context, OperationCatalog catalog, LeveeOptions options)
     {
         var held = Of(context.Principal);
         if (context.Principal is IMemberPrincipal)
         {
-            var roles = context.Held?.All ?? RoleSet.Empty;
-            var granted = catalog.All.Select(o => o.Access).Distinct(StringComparer.Ordinal)
-                .Where(a => options.Roles.Grants(roles, a)).ToHashSet(StringComparer.Ordinal);
-            held = Intersect(held, granted);
+            var roles = context.Held?.Access ?? FrozenSet<string>.Empty;
+            held = Intersect(held, catalog.All.Select(o => o.Access).Where(roles.Contains).ToFrozenSet(StringComparer.Ordinal));
         }
         return held;
     }
@@ -70,7 +69,7 @@ internal static class CredentialLimits
     /// The first word a role of <paramref name="roles"/> grants that the caller doesn't hold, and that role: what a membership
     /// or an invitation holding them would hand out beyond it. Null where it holds every one, or Levee knows no limit.
     /// </summary>
-    public static (string Word, MembershipRole Role)? Beyond(OperationContext context, OperationCatalog catalog, LeveeOptions options, IEnumerable<MembershipRole> roles)
+    private static (string Word, ResolvedRole Role)? Beyond(OperationContext context, OperationCatalog catalog, LeveeOptions options, IEnumerable<ResolvedRole> roles)
     {
         if (HeldBy(context, catalog, options) is not { } held)
         {
@@ -78,13 +77,25 @@ internal static class CredentialLimits
         }
         foreach (var role in roles)
         {
-            if (options.Roles.GrantsOf([role]).Order(StringComparer.Ordinal).FirstOrDefault(w => !held.Contains(w)) is { } word)
+            if (role.Access.Order(StringComparer.Ordinal).FirstOrDefault(w => !held.Contains(w)) is { } word)
             {
                 return (word, role);
             }
         }
         return null;
     }
+
+    /// <summary>
+    /// Why the caller may not hand out <paramref name="roles"/> (<paramref name="verb"/> them, a membership or an invitation that
+    /// <paramref name="reaches"/>): a credential bound to one scope key, which no membership's reach fits, or a word it doesn't
+    /// hold. Null where it may.
+    /// </summary>
+    public static Error? Assigning(OperationContext context, OperationCatalog catalog, LeveeOptions options, IEnumerable<ResolvedRole> roles, string reaches, string verb) =>
+        BoundTo(context.Principal).Any()
+            ? Error.Forbidden(LeveeErrors.AccessBeyondIssuer, $"The caller's credential is bound to one scope key, and {reaches}.")
+            : Beyond(context, catalog, options, roles) is { } beyond
+                ? Error.Forbidden(LeveeErrors.AccessBeyondIssuer, $"The caller doesn't hold '{beyond.Word}', so it can't {verb} {beyond.Role.Name}, which grants it.")
+                : null;
 
     /// <summary>
     /// The access words a credential (a key, a client, <paramref name="what"/>) is issued, distinct and in one order: refused when
@@ -165,3 +176,9 @@ internal static class CredentialLimits
             : null;
     }
 }
+
+/// <summary>
+/// A role an assignment names, its name, and what it grants as it's assigned: a declared one's words, a tenant one's as its
+/// row holds them now, those still assignable.
+/// </summary>
+internal sealed record ResolvedRole(MembershipRole Role, string Name, IReadOnlySet<string> Access);

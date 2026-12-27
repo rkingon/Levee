@@ -27,7 +27,7 @@ public sealed partial class Dispatcher
         }
         await using (unit)
         {
-            return Held(unit) is { } held ? options.Roles.GrantsOf(held.All) : null;
+            return Held(unit)?.Access;
         }
     }
 
