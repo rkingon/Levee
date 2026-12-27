@@ -162,10 +162,10 @@ public sealed partial class ParentAdministrationTests
         using var host = Admin(db);
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         var sam = new StaffMember("sam", "s1");
-        var grant = new Levee.Admin.GrantMember(Acme, "cy", [new TenantOrganizationRole(role), new DeclaredOrganizationRole("reader")]);
+        var grant = new Levee.Admin.GrantMember(Acme, "kit", [new TenantOrganizationRole(role), new DeclaredOrganizationRole("reader")]);
 
         var unapproved = await dispatcher.SendAsync(grant, sam, Ct);
-        ApprovedCalls.Approved[ApprovedCalls.Asked.Single(a => a.Key.Contains("\"cy\"", StringComparison.Ordinal) && a.Key.Contains(role.ToString(), StringComparison.Ordinal)).Value] = true;
+        ApprovedCalls.Approved[ApprovedCalls.Asked.Single(a => a.Key.Contains("\"kit\"", StringComparison.Ordinal) && a.Key.Contains(role.ToString(), StringComparison.Ordinal)).Value] = true;
         var approved = await dispatcher.SendAsync(grant, sam, Ct);
         var members = await dispatcher.SendAsync(new Levee.Admin.ListMembers(Acme), sam, Ct);
         var invited = await dispatcher.SendAsync(new Levee.Admin.InviteMember(Acme, "gia@example.test", [new TenantOrganizationRole(role)]), sam, Ct);
@@ -175,7 +175,7 @@ public sealed partial class ParentAdministrationTests
 
         Assert.Equal(LeveeErrors.ApprovalRequired, unapproved.Error?.Code);
         Assert.True(approved.IsSuccess, approved.Error?.Message);
-        Assert.Equal<OrganizationRole>([new DeclaredOrganizationRole("reader"), new TenantOrganizationRole(role)], members.Value.Single(m => m.Subject == "cy").Roles);
+        Assert.Equal<OrganizationRole>([new DeclaredOrganizationRole("reader"), new TenantOrganizationRole(role)], members.Value.Single(m => m.Subject == "kit").Roles);
         Assert.True(invited.IsSuccess, invited.Error?.Message);
         Assert.Equal(LeveeErrors.InvalidInput, emptyId.Error?.Code);
         Assert.Equal(LeveeErrors.RoleUnknown, unknown.Error?.Code);
