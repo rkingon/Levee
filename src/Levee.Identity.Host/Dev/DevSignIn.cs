@@ -453,6 +453,12 @@ internal sealed partial class DevSignIn : IDisposable
             Return = mark.Return,
         };
         Keep(_pending, handle, pending, p => p.Expires, now);
+        // Said where dev prints the Host's lines, so the code needn't be read off a phone.
+        if (Served is not null && !pending.Link)
+        {
+            var code = Code(pending);
+            LogAwaiting(_log, pending.Scheme, code[..4] + "-" + code[4..]);
+        }
         response.Cookies.Append(BindingCookie(handle), pending.Binding, new CookieOptions
         {
             HttpOnly = true,
@@ -860,6 +866,9 @@ internal sealed partial class DevSignIn : IDisposable
     private static string Random() => Base64UrlEncoder.Encode(RandomNumberGenerator.GetBytes(32));
 
     public void Dispose() => _key.Dispose();
+
+    [LoggerMessage(LogLevel.Information, "A sign-in with {Scheme} waits on this machine's approval: dotnet levee dev signin --challenge {Code} --as <your-email>")]
+    private static partial void LogAwaiting(ILogger logger, string scheme, string code);
 
     [LoggerMessage(LogLevel.Information, "Signed in with {Scheme}, through Levee's dev provider.")]
     private static partial void LogSignedIn(ILogger logger, string scheme);

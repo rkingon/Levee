@@ -12,8 +12,9 @@ tunnel's public URL too: dev sets it as the Host's issuer and every web's author
 and every sign-in, at localhost too, only by approval: its page shows a code and no form, `dotnet levee dev signin --challenge
 <code> --as <who>` approves that one sign-in (no web needed, nothing opened), and the page, loading itself again every two
 seconds (no script), goes on as the one approved. Where the browser holds the last step into the app until it's tapped, the
-page loads once more and links the way back, the sign-in already done, to that browser alone. The Host refuses to start where its issuer isn't the public URL, its mount included, or where it fetches third
-parties' documents from this machine (`ThirdPartyClients(localhost: true)`) ([A native app in development](../sign-in.md#a-native-app-in-development)).
+page loads once more and links the way back, the sign-in already done, to that browser alone. The Host's own lines say each waiting sign-in's code, so it's read where dev runs. The Host refuses to start where its
+issuer isn't the public URL exactly, and fetches no third party's document from this machine while it's served, whatever
+`ThirdPartyClients(localhost: ...)` says, the start saying so ([A native app in development](../sign-in.md#a-native-app-in-development)).
 
 **Why:** a native app on a real device reaches a dev Host through a tunnel, and the dev provider answered only at this
 machine's names, so "Continue with Google" ended on its refusal, arming included; and a tunnel issuer meant changing
@@ -29,3 +30,5 @@ Not taken:
   through the tunnel; an approval names one page's code.
 - **Fetching third parties' documents from this machine through the tunnel:** the fetch reaches the developer's machine,
   and anyone reaching the tunnel could start it.
+- **Refusing the start where the app takes documents from this machine:** the app would write a test of dev's variable to
+  run with a tunnel; the fetch is turned off for the run instead, which is all the refusal would have had the app do.

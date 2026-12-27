@@ -1361,12 +1361,6 @@ The Host's sign-in takes third-party clients and its issuer isn't an https addre
 IdempotencyKeyLifetime is …, and … sends the app's operation under a key that sign-in's sweep sends again, every ten minutes, while the dispatcher still answers it as its first: under …, a send that failed could pass that before a sweep comes, and never be sent. Fix: keep the lifetime at … or more (24 hours by default), builder.Services.AddLeveeOperations(builder.Configuration, o => o.IdempotencyKeyLifetime = TimeSpan.FromHours(24)).
 ```
 
-### Localhost fetched
-
-```text wrap
-dotnet levee dev serves the Host at … (--public-url), and its sign-in fetches third-party clients' metadata documents from this machine (ThirdPartyClients(localhost: true)): a fetch anyone reaching the tunnel could start. Fix: take it only where no public URL is served, o.ThirdPartyClients(localhost: builder.Environment.IsDevelopment() && builder.Configuration["LEVEE_DEV_PUBLIC_URL"] is null).
-```
-
 ### Localhost outside development
 
 ```text wrap
