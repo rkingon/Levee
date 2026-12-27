@@ -1051,7 +1051,7 @@ public sealed class DevDatabaseTests : IDisposable
     {
         var host = new Dev.Runnable("Host", "/app/src/Acme.Host/Acme.Host.csproj", Web: false);
         var site = new Dev.Runnable("Site", "/app/src/Acme.Site/Acme.Site.csproj", Web: true);
-        var ports = DevPorts.Assign([host, site], new Dictionary<string, int>(), _ => null, new Dictionary<string, int>(), _ => true, _ => null);
+        var ports = DevPorts.Assign([host, site], new Dictionary<string, IReadOnlyList<DevPorts.Launched>>(), _ => null, new Dictionary<string, int>(), _ => true, _ => null);
         var each = new Dictionary<string, IReadOnlyDictionary<string, string>> { [host.Project] = DevDatabase.Variables(["app", "jobs"], Defaults, Names, 5433) };
 
         var commands = Dev.Commands([host, site], ports, "/app", _ => null, each);
@@ -1070,7 +1070,7 @@ public sealed class DevDatabaseTests : IDisposable
         DevPorts.Remember(_dir, Names.Container, 5433);
         var host = new Dev.Runnable("Host", Path.Combine(_dir, "Acme.Host.csproj"), Web: false);
 
-        var ports = DevPorts.Assign([host], new Dictionary<string, int>(), _ => null, DevPorts.Remembered(_dir), _ => true, _ => null);
+        var ports = DevPorts.Assign([host], new Dictionary<string, IReadOnlyList<DevPorts.Launched>>(), _ => null, DevPorts.Remembered(_dir), _ => true, _ => null);
 
         Assert.Equal(5433, DevPorts.Remembered(_dir)[Names.Container]);
         Assert.NotEqual(5433, ports[0].Port);

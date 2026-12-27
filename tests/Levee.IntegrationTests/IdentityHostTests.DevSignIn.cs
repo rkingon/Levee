@@ -36,7 +36,7 @@ public sealed partial class IdentityHostTests
     };
 
     /// <summary>The collector, as a Host's dev provider asks it: what it's armed with, taken once; and each ask it was sent.</summary>
-    private sealed class ArmedCollector() : DevSignInCollector(new Uri(Collector), "run-token")
+    private class ArmedCollector() : DevSignInCollector(new Uri(Collector), "run-token")
     {
         public DevSignInArm? Armed { get; set; }
 
@@ -584,13 +584,20 @@ public sealed partial class IdentityHostTests
     [InlineData("", "http://localhost:5001/signin-oidc", "form-action 'self';")]
     [InlineData("registered", "http://localhost:6103/signin-oidc", "form-action 'self';")]
     [InlineData("registered", "http://localhost:6104/signin-oidc", "form-action 'self';")]
-    public async Task The_page_whose_sign_in_returns_to_a_web_lets_its_form_reach_that_webs_registered_callback_on_this_machine(string client, string callback, string formAction)
+    [InlineData("registered", "https://third.example/signed-in", "form-action 'self';")]
+    [InlineData("app", AppRedirect, "form-action 'self' com.example.app:;")]
+    [InlineData("app", "com.example.app:/elsewhere", "form-action 'self';")]
+    [InlineData("linked-app", "https://notes.example.com/signed-in", "form-action 'self' https://notes.example.com;")]
+    public async Task The_page_lets_its_form_reach_a_webs_registered_callback_on_this_machine_or_a_native_apps_registered_redirect(string client, string callback,
+        string formAction)
     {
         var db = await DatabaseAsync();
         await using (var source = NpgsqlDataSource.Create(db.Owner))
         {
             await LeveeIdentitySetup.WebClientAsync(source, "local-web", "local-web-secret", new Uri("http://localhost:5001/signin-oidc"),
                 new Uri("http://localhost:5001/signout-callback-oidc"), Ct);
+            await LeveeIdentitySetup.NativeClientAsync(source, "app", "The app", new Uri(AppRedirect), guests: false, Ct);
+            await LeveeIdentitySetup.NativeClientAsync(source, "linked-app", "The linked app", new Uri("https://notes.example.com/signed-in"), guests: false, Ct);
         }
         await using var app = await DevHostAsync(db, Google(new ArmedCollector()));
         // A third party that registered itself with a callback on this machine, as written: no web, so no origin the form reaches.
@@ -602,6 +609,7 @@ public sealed partial class IdentityHostTests
                 ConsentType = OpenIddict.Abstractions.OpenIddictConstants.ConsentTypes.Explicit,
             };
             registered.RedirectUris.Add(new Uri("http://localhost:6103/signin-oidc"));
+            registered.RedirectUris.Add(new Uri("https://third.example/signed-in"));
             registered.Permissions.UnionWith([OpenIddict.Abstractions.OpenIddictConstants.Permissions.Endpoints.Authorization,
                 OpenIddict.Abstractions.OpenIddictConstants.Permissions.ResponseTypes.Code]);
             registered.Properties[ThirdParty.Property] = JsonSerializer.SerializeToElement(ThirdParty.Registered);
@@ -670,6 +678,49 @@ public sealed partial class IdentityHostTests
         Assert.All(hops, hop => Assert.True(hop.GetLeftPart(UriPartial.Authority) == "https://localhost" || formAction.Contains(hop.GetLeftPart(UriPartial.Authority)),
             $"{hop} is outside form-action {string.Join(' ', formAction)}"));
         Assert.Equal(["'self'", "http://localhost:5001"], formAction);
+    }
+
+    [Fact]
+    public async Task A_native_apps_sign_in_from_the_page_leads_only_where_its_form_may_reach_on_to_the_apps_redirect()
+    {
+        var db = await DatabaseAsync();
+        await NativeAsync(db, guests: false);
+        await using var app = await DevHostAsync(db, Google(new ArmedCollector()));
+        using (var first = Client(app))
+        {
+            using var challenged = await PostAsync(first, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
+            var picker = Picker(challenged);
+            using var picked = await PickAsync(first, picker, await ShownAsync(first, picker), fields: [("email", "ada@example.com")]);
+            using var asked = await CalledBackFromPickerAsync(first, picked, "https://localhost/signin-google");
+            using var made = await PostAsync(first, "Identity/Account/ExternalLogin", "New", ("Nonce", Nonce(await asked.Content.ReadAsStringAsync(Ct))));
+        }
+        using var http = Client(app);
+        var verifier = Base64UrlEncoder.Encode(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        var authorize = $"/connect/authorize?client_id=app&response_type=code&scope=openid%20offline_access&redirect_uri={Uri.EscapeDataString(AppRedirect)}&state=s"
+            + $"&code_challenge={Base64UrlEncoder.Encode(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(verifier)))}&code_challenge_method=S256";
+
+        using var challengedAgain = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", authorize));
+        var again = Picker(challengedAgain);
+        using var page = await http.GetAsync(again.TrimStart('/'), Ct);
+        var formAction = Regex.Match(page.Headers.GetValues("Content-Security-Policy").Single(), "form-action ([^;]+)").Groups[1].Value.Split(' ');
+        using var sent = await PickAsync(http, again, await page.Content.ReadAsStringAsync(Ct), fields: [("email", "ada@example.com")]);
+        var hops = new List<Uri>();
+        for (var at = sent; at.StatusCode == HttpStatusCode.Redirect && hops.Count < 8;)
+        {
+            var next = new Uri(new Uri("https://localhost/"), at.Headers.Location!);
+            hops.Add(next);
+            if (next.Authority != "localhost")
+            {
+                break;
+            }
+            at = await http.GetAsync(next.PathAndQuery.TrimStart('/'), Ct);
+        }
+
+        Assert.Equal(AppRedirect, hops[^1].GetLeftPart(UriPartial.Path));
+        Assert.NotNull(System.Web.HttpUtility.ParseQueryString(hops[^1].Query)["code"]);
+        Assert.All(hops, hop => Assert.True(hop.GetLeftPart(UriPartial.Authority) == "https://localhost" || formAction.Contains(hop.Scheme + ":"),
+            $"{hop} is outside form-action {string.Join(' ', formAction)}"));
+        Assert.Equal(["'self'", "com.example.app:"], formAction);
     }
 
     [Fact]
@@ -779,6 +830,29 @@ public sealed class DevSignInJudgments
         Assert.Equal("http://localhost:5001", DevChallenges.WebOrigin(
             "/auth/external/authorize?handler=Callback&returnUrl=" + Uri.EscapeDataString("/auth/authorize?client_id=web&redirect_uri=" + Uri.EscapeDataString("http://localhost:5001/signin-oidc")),
             new PathString("/auth/authorize")));
+
+    [Theory]
+    [InlineData("https://ada-dev.trycloudflare.com/auth/", "https://ada-dev.trycloudflare.com/auth/", true)]
+    [InlineData("https://ada-dev.trycloudflare.com/auth/", "https://ada-dev.trycloudflare.com/auth", false)]
+    [InlineData("https://ada-dev.trycloudflare.com/auth", "https://ada-dev.trycloudflare.com/auth/", false)]
+    [InlineData("https://ada-dev.trycloudflare.com/auth/", "https://ada-dev.trycloudflare.com/auth//", false)]
+    [InlineData("https://ada-dev.trycloudflare.com", "https://ada-dev.trycloudflare.com/", true)]
+    public void A_public_urls_issuer_is_it_exactly_as_discovery_publishes_it(string served, string issuer, bool issues) =>
+        Assert.Equal(issues, DevPublicUrl.Of(served)!.Issues(new Uri(issuer)));
+
+    [Theory]
+    [InlineData("com.example.app:/signed-in", "com.example.app:")]
+    [InlineData("com.example.app://signed-in", "com.example.app:")]
+    [InlineData("https://notes.example.com/signed-in", "https://notes.example.com")]
+    [InlineData("https://ada:secret@notes.example.com:8443/signed-in", "https://notes.example.com:8443")]
+    [InlineData("https://localhost:5001/signed-in", null)]
+    [InlineData("https://127.0.0.1/signed-in", null)]
+    [InlineData("https://[2001:db8::1]/signed-in", null)]
+    [InlineData("http://notes.example.com/signed-in", null)]
+    [InlineData("notes:/signed-in", null)]
+    [InlineData("javascript:alert(1)", null)]
+    public void A_native_apps_redirect_is_its_private_use_scheme_or_its_links_origin(string redirect, string? source) =>
+        Assert.Equal(source, DevChallenges.NativeSource(new Uri(redirect)));
 
     [Fact]
     public void A_form_names_an_email_or_a_subject_its_own_claims_never_the_providers()

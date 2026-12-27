@@ -6,6 +6,8 @@ from: a consumer
 
 # The dev sign-in page's form reaches the web's callback
 
+Partly superseded by [The dev sign-in page's form reaches a native app's redirect](the-dev-sign-in-page-reaches-a-native-apps-redirect.md): a web's callback is still reached as below, and a native app's redirect now too.
+
 Built: the dev provider's page lets its form lead to the Host and, where the sign-in is a web's, to that web's callback on
 this machine (`form-action 'self' http://localhost:5001`), the origin taken from the authorize request the challenge
 returns to and kept only where its client is a web, the confidential client `WebClientAsync` registers, with that exact

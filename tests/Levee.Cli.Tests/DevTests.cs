@@ -90,7 +90,7 @@ public sealed class DevTests : IDisposable
 
     private static IReadOnlyList<DevPorts.Assigned> Assign(IReadOnlyList<Dev.Runnable> chosen, IReadOnlyDictionary<string, int>? flags = null,
         IReadOnlyDictionary<string, int>? settings = null, IReadOnlyDictionary<string, int>? remembered = null, params int[] taken) =>
-        DevPorts.Assign(chosen, flags ?? new Dictionary<string, int>(), project => settings?.GetValueOrDefault(project) is { } port and > 0 ? [new DevPorts.Launched("http", port)] : null,
+        DevPorts.Assign(chosen, (flags ?? new Dictionary<string, int>()).ToDictionary(f => f.Key, f => (IReadOnlyList<DevPorts.Launched>)[new DevPorts.Launched("http", f.Value)]), project => settings?.GetValueOrDefault(project) is { } port and > 0 ? [new DevPorts.Launched("http", port)] : null,
             remembered ?? new Dictionary<string, int>(), port => !taken.Contains(port), port => port == 5000 ? "ControlCenter (pid 619)" : null);
 
     [Fact]
@@ -139,7 +139,7 @@ public sealed class DevTests : IDisposable
     public void The_flag_names_a_project_by_either_name_and_refuses_what_isnt_one()
     {
         var flags = DevPorts.Flags(["Site=5101", "acme.host=5200"], [Host, Site]);
-        Assert.Equal((5101, 5200, 2), (flags[Site.Project], flags[Host.Project], flags.Count));
+        Assert.Equal((5101, 5200, 2), (flags[Site.Project][0].Port, flags[Host.Project][0].Port, flags.Count));
         Assert.Contains("Fix: --port Site=5101", Assert.Throws<CliException>(() => DevPorts.Flags(["Site:5101"], [Host, Site])).Message, StringComparison.Ordinal);
         Assert.Contains("isn't one of the app's Hosts or webs (Host, Site)", Assert.Throws<CliException>(() => DevPorts.Flags(["Admin=5101"], [Host, Site])).Message, StringComparison.Ordinal);
     }
@@ -359,7 +359,7 @@ public sealed class DevTests : IDisposable
     {
         IReadOnlyList<DevPorts.Launched>? Https(string project) => project == Site.Project ? [new DevPorts.Launched("https", 7101)] : null;
         // dev Host Site --port Site=7101: the flag's http over the profile's https.
-        var ports = DevPorts.Assign([Host, Site], new Dictionary<string, int> { [Site.Project] = 7101 }, Https, new Dictionary<string, int>(), _ => true, _ => null);
+        var ports = DevPorts.Assign([Host, Site], new Dictionary<string, IReadOnlyList<DevPorts.Launched>> { [Site.Project] = [new DevPorts.Launched("http", 7101)] }, Https, new Dictionary<string, int>(), _ => true, _ => null);
         DevPorts.Remember(_dir, ports);
 
         var run = Dev.Urls([Host, Site], ports, DevPorts.Remembered(_dir), DevPorts.RememberedUrls(_dir), Https);
@@ -374,7 +374,7 @@ public sealed class DevTests : IDisposable
     {
         IReadOnlyList<DevPorts.Launched>? Pinned(string project) => project == Host.Project ? [new DevPorts.Launched("http", 5180), new DevPorts.Launched("https", 5443)]
             : project == Site.Project ? [new DevPorts.Launched("https", 5443)] : null;
-        var ports = DevPorts.Assign([Host], new Dictionary<string, int>(), Pinned, new Dictionary<string, int>(), _ => true, _ => null);
+        var ports = DevPorts.Assign([Host], new Dictionary<string, IReadOnlyList<DevPorts.Launched>>(), Pinned, new Dictionary<string, int>(), _ => true, _ => null);
         DevPorts.Remember(_dir, ports);
 
         var hostOnly = new Dictionary<string, string> { ["Levee__Hosts__Host"] = "http://localhost:5180" };
@@ -387,7 +387,7 @@ public sealed class DevTests : IDisposable
     public void A_web_whose_launch_profile_is_https_is_given_as_https_run_or_not()
     {
         IReadOnlyList<DevPorts.Launched>? Https(string project) => project == Site.Project ? [new DevPorts.Launched("https", 7101)] : null;
-        var ports = DevPorts.Assign([Host, Site], new Dictionary<string, int>(), Https, new Dictionary<string, int>(), _ => true, _ => null);
+        var ports = DevPorts.Assign([Host, Site], new Dictionary<string, IReadOnlyList<DevPorts.Launched>>(), Https, new Dictionary<string, int>(), _ => true, _ => null);
         DevPorts.Remember(_dir, ports);
 
         var run = Dev.Urls([Host, Site], ports, DevPorts.Remembered(_dir), DevPorts.RememberedUrls(_dir), Https);
@@ -559,7 +559,7 @@ public sealed class DevTests : IDisposable
     [Fact]
     public void A_hosts_https_launch_url_is_where_it_listens_and_a_port_dev_chose_is_said()
     {
-        var https = DevPorts.Assign([Host, Site], new Dictionary<string, int>(),
+        var https = DevPorts.Assign([Host, Site], new Dictionary<string, IReadOnlyList<DevPorts.Launched>>(),
             project => project == Host.Project ? [new DevPorts.Launched("http", 5180), new DevPorts.Launched("https", 5443)] : null,
             new Dictionary<string, int>(), port => port != 5100, _ => null);
 
@@ -570,17 +570,17 @@ public sealed class DevTests : IDisposable
         Assert.Equal(5101, https[1].Port);
         Assert.Equal(["Site: dev chose http://localhost:5101, free now, and keeps it for next time (.levee/dev-ports.json). "
             + "Its launchSettings.json's applicationUrl pins one instead, https as given (https://localhost:<your-port>)."], DevPorts.Chose(https));
-        var taken = Assert.Throws<CliException>(() => DevPorts.Assign([Host], new Dictionary<string, int>(),
+        var taken = Assert.Throws<CliException>(() => DevPorts.Assign([Host], new Dictionary<string, IReadOnlyList<DevPorts.Launched>>(),
             _ => [new DevPorts.Launched("https", 5443)], new Dictionary<string, int>(), port => port != 5443, _ => null));
         Assert.Contains("Host is to listen on port 5443 (its launchSettings.json's applicationUrl), which is taken", taken.Message, StringComparison.Ordinal);
-        var shared = Assert.Throws<CliException>(() => DevPorts.Assign([Host, Site], new Dictionary<string, int>(),
+        var shared = Assert.Throws<CliException>(() => DevPorts.Assign([Host, Site], new Dictionary<string, IReadOnlyList<DevPorts.Launched>>(),
             project => project == Host.Project ? [new DevPorts.Launched("http", 5180), new DevPorts.Launched("https", 5443)] : [new DevPorts.Launched("http", 5443)],
             new Dictionary<string, int>(), _ => true, _ => null));
         Assert.Contains("Site is to listen on port 5443 (its launchSettings.json's applicationUrl), which is taken by Host, which dev runs too", shared.Message, StringComparison.Ordinal);
         Assert.Equal([5180, 5443, 5101], DevPorts.Reserved(https));
 
         // A port 0 beside a pinned one leaves the pinned one where it is, and dev picks the other, saying so.
-        var mixed = DevPorts.Assign([Host], new Dictionary<string, int>(), _ => [new DevPorts.Launched("http", 5180), new DevPorts.Launched("https", 0)],
+        var mixed = DevPorts.Assign([Host], new Dictionary<string, IReadOnlyList<DevPorts.Launched>>(), _ => [new DevPorts.Launched("http", 5180), new DevPorts.Launched("https", 0)],
             new Dictionary<string, int>(), port => port != 5100, _ => null);
         Assert.Equal(["http://localhost:5180", "https://localhost:5101"], mixed[0].Urls);
         Assert.Equal([5180, 5101], DevPorts.Reserved(mixed));

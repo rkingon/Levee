@@ -133,6 +133,61 @@ public sealed class DevSignInTests : IAsyncLifetime
         Assert.Contains("\"client\": \"<the web's Identity:ClientId>\"", message, StringComparison.Ordinal);
     }
 
+    private async Task<string?> ApprovedAsync(string scheme, string? challenge, string? client = "app")
+    {
+        using var taken = await PostAsync(DevShapes.SignInTake, new DevSignInTake(scheme, null, client) { Challenge = challenge });
+        return taken.StatusCode == HttpStatusCode.OK ? JsonNode.Parse(await taken.Content.ReadAsStringAsync(Ct))!["as"]!.GetValue<string>() : null;
+    }
+
+    [Fact]
+    public async Task An_approval_is_taken_only_by_the_sign_in_whose_code_it_names_and_an_arm_by_none_that_names_one()
+    {
+        using (await PostAsync(DevShapes.SignInArm, new DevSignInArm("ada@example.com", null, null, null) { Challenge = "abcd-efgh" }))
+        {
+            Assert.Null(await TakenAsync("google", client: "app"));
+            Assert.Null(await ApprovedAsync("google", "ABCDEFGX"));
+            Assert.Equal("ada@example.com", await ApprovedAsync("google", "ABCDEFGH"));
+        }
+        using (await PostAsync(DevShapes.SignInArm, new DevSignInArm("grace@example.com", null, null, "app")))
+        {
+            Assert.Null(await ApprovedAsync("google", "ABCDEFGH"));
+            Assert.Equal("grace@example.com", await TakenAsync("google", client: "app"));
+        }
+    }
+
+    [Theory]
+    [InlineData("----")]
+    [InlineData("abc")]
+    [InlineData("ABCDEFG1")]
+    public async Task An_arm_whose_challenge_isnt_a_pages_code_is_refused_and_keeps_the_one_before(string challenge)
+    {
+        using (await PostAsync(DevShapes.SignInArm, new DevSignInArm("ada@example.com", null, null, null) { Challenge = "ABCD-EFGH" }))
+        using (var refused = await PostAsync(DevShapes.SignInArm, new DevSignInArm("mallory@example.com", null, null, null) { Challenge = challenge }))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        }
+
+        Assert.Equal("ada@example.com", await ApprovedAsync("google", "ABCDEFGH"));
+    }
+
+    [Fact]
+    public async Task The_cli_approves_a_page_by_its_code_with_no_web_running_and_opens_nothing()
+    {
+        File.WriteAllText(Path.Combine(_root, "App.slnx"), "<Solution />");
+        DevDiscovery.Publish(_root, new DevCollectorFile(_collector.Url.ToString(), _collector.BrowserOrigin, _collector.Token, DevProcess.Current));
+        var said = new StringWriter();
+        var opened = new List<string>();
+
+        await DevVerbs.SignInAsync(Args.Parse(["signin", "--challenge", "abcd-efgh", "--as", "ada@example.com"]), _root, said, Ct, (url, _) => opened.Add(url));
+        var unfit = await Assert.ThrowsAsync<CliException>(() => DevVerbs.SignInAsync(Args.Parse(["signin", "--challenge", "abc1", "--as", "ada@example.com"]), _root,
+            TextWriter.Null, Ct, (_, _) => { }));
+
+        Assert.Empty(opened);
+        Assert.Contains("The sign-in whose page shows abcd-efgh signs in as ada@example.com once Continue is tapped there", said.ToString(), StringComparison.Ordinal);
+        Assert.Equal("ada@example.com", await ApprovedAsync("google", "ABCDEFGH", client: null));
+        Assert.Contains("isn't a code the dev provider's page shows", unfit.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task An_arm_held_to_no_client_is_refused_and_the_cli_arms_none_it_cant_hold_to_one()
     {

@@ -14,11 +14,29 @@ namespace Levee.Http;
 /// </summary>
 public sealed class AuthorizationCodeClient
 {
-    public AuthorizationCodeClient(Uri tokenEndpoint, string clientId, string clientSecret, Uri redirectUri)
+    public AuthorizationCodeClient(Uri tokenEndpoint, string? clientId, string? clientSecret, Uri redirectUri)
+        : this(null, tokenEndpoint, clientId, clientSecret, redirectUri, authorizes: false)
     {
+    }
+
+    /// <summary>
+    /// The client, and the vendor's authorization endpoint its consents begin at (<see cref="AuthorizationCode{TClient}.BeginAsync"/>):
+    /// absolute https, its own query kept as written.
+    /// </summary>
+    public AuthorizationCodeClient(Uri authorizeEndpoint, Uri tokenEndpoint, string? clientId, string? clientSecret, Uri redirectUri)
+        : this(authorizeEndpoint, tokenEndpoint, clientId, clientSecret, redirectUri, authorizes: true)
+    {
+    }
+
+    // The addresses are checked before the credentials, so a client whose credentials alone are missing still says where it
+    // would send them (Missing), which Development checks as it starts without them.
+    private AuthorizationCodeClient(Uri? authorizeEndpoint, Uri tokenEndpoint, string? clientId, string? clientSecret, Uri redirectUri, bool authorizes)
+    {
+        if (authorizes)
+        {
+            ArgumentNullException.ThrowIfNull(authorizeEndpoint);
+        }
         ArgumentNullException.ThrowIfNull(tokenEndpoint);
-        ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
-        ArgumentException.ThrowIfNullOrWhiteSpace(clientSecret);
         ArgumentNullException.ThrowIfNull(redirectUri);
         // The code's exchange names it as the authorization request did, absolute; a client that can't is refused before a code is spent on it.
         if (!redirectUri.IsAbsoluteUri)
@@ -26,22 +44,30 @@ public sealed class AuthorizationCodeClient
             throw new ArgumentException($"The redirect URI {redirectUri} isn't absolute, and a code's exchange names it as the authorization request did. "
                 + "Fix: set it to the absolute URI your authorization requests send, https://<your-app>/<your-callback>.", nameof(redirectUri));
         }
+        foreach (var (value, name) in new[] { (clientId, nameof(clientId)), (clientSecret, nameof(clientSecret)) })
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                ArgumentException missing = value is null ? new ArgumentNullException(name) : new ArgumentException("The value cannot be an empty string or composed entirely of whitespace.", name);
+                missing.Data[MissingKey] = new Missing(authorizeEndpoint, tokenEndpoint, redirectUri);
+                throw missing;
+            }
+        }
+        AuthorizeEndpoint = authorizeEndpoint;
         TokenEndpoint = tokenEndpoint;
-        ClientId = clientId;
-        Secret = clientSecret;
+        ClientId = clientId!;
+        Secret = clientSecret!;
         RedirectUri = redirectUri;
     }
 
-    /// <summary>
-    /// The client, and the vendor's authorization endpoint its consents begin at (<see cref="AuthorizationCode{TClient}.BeginAsync"/>):
-    /// absolute https, its own query kept as written.
-    /// </summary>
-    public AuthorizationCodeClient(Uri authorizeEndpoint, Uri tokenEndpoint, string clientId, string clientSecret, Uri redirectUri)
-        : this(tokenEndpoint, clientId, clientSecret, redirectUri)
-    {
-        ArgumentNullException.ThrowIfNull(authorizeEndpoint);
-        AuthorizeEndpoint = authorizeEndpoint;
-    }
+    /// <summary>A client whose addresses held and whose credentials are missing: where it would send them.</summary>
+    internal sealed record Missing(Uri? AuthorizeEndpoint, Uri TokenEndpoint, Uri RedirectUri);
+
+    // An instance no code outside Levee holds, so only this constructor's refusal carries it.
+    private static readonly object MissingKey = new();
+
+    /// <summary>What a refusal of this constructor's says of a client whose credentials alone are missing; null for any other exception.</summary>
+    internal static Missing? MissingOf(Exception e) => e.Data[MissingKey] as Missing;
 
     /// <summary>
     /// The vendor's authorization endpoint, where Levee sends the user to consent: <c>https://auth.acme.example/oauth/authorize</c>.
@@ -312,7 +338,18 @@ internal sealed class ProviderGrants
         _options = options;
         _services = services;
         _client = () => client(services);
-        var made = _client();
+        AuthorizationCodeClient.Missing made;
+        try
+        {
+            var whole = _client();
+            made = new(whole.AuthorizeEndpoint, whole.TokenEndpoint, whole.RedirectUri);
+        }
+        // A developer without the vendor's registration starts in Development all the same: its addresses still checked, every consent refused.
+        catch (ArgumentException e) when (AuthorizationCodeClient.MissingOf(e) is { } missing && ProviderDev.IsDevelopment(services))
+        {
+            made = missing;
+            Missing = AuthorizationCodeChecks.Unmade.Format(provider.Name, $"its {e.ParamName} is empty");
+        }
         if (made.TokenEndpoint is not { IsAbsoluteUri: true } address || address.Scheme != Uri.UriSchemeHttps)
         {
             throw new ClientCredentialsRefused(AuthorizationCodeChecks.EndpointCleartext.Format(provider.Name, ClientCredentials.Shown(made.TokenEndpoint)));
@@ -347,6 +384,7 @@ internal sealed class ProviderGrants
         _options = owner._options;
         _services = services;
         _client = owner._client;
+        Missing = owner.Missing;
         _origin = owner._origin;
         _time = owner._time;
         _log = owner._log;
@@ -360,6 +398,12 @@ internal sealed class ProviderGrants
     public ProviderGrants For(ProviderRegistration sender, IServiceProvider services) => new(this, sender, services);
 
     public string Provider => _provider.Name;
+
+    /// <summary>
+    /// Why no consent is begun or exchanged and no grant refreshed, in Development alone: the client's credentials are missing
+    /// from its settings. Null where the client was made.
+    /// </summary>
+    public string? Missing { get; }
 
     /// <summary>
     /// The path of the redirect URI its client named as the Host started, where Levee begins its consents: where their callback is
@@ -400,6 +444,10 @@ internal sealed class ProviderGrants
     /// </summary>
     private AuthorizationCodeClient Client()
     {
+        if (Missing is not null)
+        {
+            throw new InvalidOperationException(Missing);
+        }
         var client = _client();
         if (client.TokenEndpoint is not { IsAbsoluteUri: true } address || address.Scheme != Uri.UriSchemeHttps || !ProviderSnapshot.OnOrigin(address, _origin))
         {
@@ -1455,7 +1503,7 @@ internal static class AuthorizationCodeChecks
 }
 
 /// <summary>Each provider's authorization-code client as a Host starts: read from the app's settings, its token endpoint held to https.</summary>
-internal sealed class AuthorizationCodeAtStart : ILeveeStartCheck
+internal sealed partial class AuthorizationCodeAtStart : ILeveeStartCheck
 {
     public static readonly AuthorizationCodeAtStart Instance = new();
 
@@ -1469,6 +1517,10 @@ internal sealed class AuthorizationCodeAtStart : ILeveeStartCheck
             try
             {
                 var grants = services.GetRequiredKeyedService<ProviderGrants>(registered.ClientName);
+                if (grants.Missing is { } missing)
+                {
+                    LogMissing(services.GetRequiredService<ILoggerFactory>().CreateLogger("Levee.Http"), missing);
+                }
                 if (grants.Callback is { } callback && !callbacks.TryAdd(callback, grants.Provider))
                 {
                     problems.Add(AuthorizationCodeChecks.CallbackShared.Format(callbacks[callback], grants.Provider, callback));
@@ -1489,6 +1541,9 @@ internal sealed class AuthorizationCodeAtStart : ILeveeStartCheck
         }
         return Task.FromResult<IReadOnlyList<string>>(problems);
     }
+
+    [LoggerMessage(LogLevel.Warning, "{Missing} In Development the Host starts without it, and every consent is refused with this until it's set.")]
+    private static partial void LogMissing(ILogger logger, string missing);
 }
 
 /// <summary>That a provider authenticates by its users' grants: what refuses a second registration, and a client of another kind.</summary>

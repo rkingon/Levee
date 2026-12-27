@@ -43,7 +43,7 @@ public sealed class DevHandoffTests : IDisposable
         var host = new Dev.Runnable("Host", Project("Host"), Web: false);
         var site = new Dev.Runnable("Site", Project("Site"), Web: true);
         var worker = new Dev.Runnable("Worker", Project("Worker"), Web: false, Listens: false);
-        var ports = Dev.Origins(DevPorts.Assign([host, site, worker], new Dictionary<string, int>(), _ => null, new Dictionary<string, int>(), _ => true, _ => null), named);
+        var ports = Dev.Origins(DevPorts.Assign([host, site, worker], new Dictionary<string, IReadOnlyList<DevPorts.Launched>>(), _ => null, new Dictionary<string, int>(), _ => true, _ => null), named);
         var urls = Dev.Urls([host, site, worker], ports, new Dictionary<string, int>(), new Dictionary<string, IReadOnlyList<DevPorts.Launched>>(), _ => null);
         return Dev.Commands([host, site, worker], ports, _dir, inherited ?? (_ => null), urls: urls, collector: Collector);
     }
@@ -174,7 +174,7 @@ public sealed class DevHandoffTests : IDisposable
     public void A_web_whose_name_is_no_dns_label_is_refused_with_named_origins()
     {
         var web = new Dev.Runnable("Site_Admin", Project("Site_Admin"), Web: true);
-        var ports = DevPorts.Assign([web], new Dictionary<string, int>(), _ => null, new Dictionary<string, int>(), _ => true, _ => null);
+        var ports = DevPorts.Assign([web], new Dictionary<string, IReadOnlyList<DevPorts.Launched>>(), _ => null, new Dictionary<string, int>(), _ => true, _ => null);
 
         Assert.Contains("isn't a DNS label", Assert.Throws<CliException>(() => Dev.Origins(ports, named: true)).Message, StringComparison.Ordinal);
         Assert.Single(Dev.Origins(ports, named: false));
@@ -184,7 +184,7 @@ public sealed class DevHandoffTests : IDisposable
     public void A_named_origin_is_remembered_so_the_tool_registers_the_same_redirect()
     {
         var site = new Dev.Runnable("Site", Project("Site"), Web: true);
-        var ports = Dev.Origins(DevPorts.Assign([site], new Dictionary<string, int>(), _ => null, new Dictionary<string, int>(), _ => true, _ => null), named: true);
+        var ports = Dev.Origins(DevPorts.Assign([site], new Dictionary<string, IReadOnlyList<DevPorts.Launched>>(), _ => null, new Dictionary<string, int>(), _ => true, _ => null), named: true);
 
         DevPorts.Remember(_dir, ports, [site]);
 

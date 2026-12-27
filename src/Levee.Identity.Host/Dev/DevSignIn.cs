@@ -51,13 +51,24 @@ internal static class DevSignInComposition
         // Handed outside Development, or half handed, the Host refuses to start, whether or not it has a unit of work of its own.
         DevSinks.Register(services, variable, provider => provider.GetService<IHostEnvironment>()?.EnvironmentName);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, StartChecksHost>());
-        if (!environment.IsDevelopment() || !methods.ExternalDeclared || string.IsNullOrEmpty(token) || !DevShapes.Loopback(collector))
+        if (!environment.IsDevelopment() || string.IsNullOrEmpty(token) || !DevShapes.Loopback(collector))
+        {
+            return;
+        }
+        // Before the external logins are asked for: a Host signing in by password alone is still served at the public URL, its issuer held there.
+        var served = DevPublicUrl.Of(variable(DevShapes.PublicUrlVariable));
+        if (served is not null)
+        {
+            services.AddSingleton(served);
+            StartChecks.Add(services, DevPublicAtStart.Instance);
+        }
+        if (!methods.ExternalDeclared)
         {
             return;
         }
         HashSet<string> real = [.. configuration.GetSection(RealSetting).GetChildren().Select(c => c.Value).OfType<string>().Where(v => v.Length > 0)];
         services.AddSingleton(provider => new DevSignIn(real, configuration, provider.GetRequiredService<IOptions<AuthenticationOptions>>(),
-            provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<ILogger<DevSignIn>>()));
+            provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<ILogger<DevSignIn>>()) { Served = served });
         services.TryAddSingleton(_ => new DevSignInCollector(new Uri(collector!), token));
         services.AddScoped<DevAccounts>();
         // The options pipeline's own last step before validation, whichever factory honours it; one that doesn't, the start check refuses.
@@ -97,12 +108,15 @@ internal sealed record DevIdentity(string Subject, string? Email, string? Name, 
 /// <summary>A challenge Levee's authentication service saw for a stood-in scheme, which the rewrite of its redirect requires.</summary>
 /// <param name="Link">Adding a login to the account signed in (SignInManager's <c>XsrfId</c>), which never takes an armed identity.</param>
 /// <param name="WebClient">The web's client whose sign-in this is, from the authorize request the challenge returns to.</param>
-/// <param name="WebOrigin">Where that authorize request sends the browser on, which the page's form must be allowed to reach.</param>
-internal sealed record DevChallenge(string Scheme, bool Link, string? WebClient, string? WebOrigin);
+/// <param name="SendsTo">
+/// Where that authorize request sends the browser on, as a policy's source the page's form must be allowed to reach: a web's
+/// callback origin, a native app's scheme or its link's origin.
+/// </param>
+internal sealed record DevChallenge(string Scheme, bool Link, string? WebClient, string? SendsTo);
 
 /// <summary>A challenge the browser was sent to the picker with: what the handler asked for, as it asked it.</summary>
 internal sealed record DevPending(string Scheme, string Client, string RedirectUri, string? State, string? Nonce, string? Challenge, string? Method,
-    string Binding, bool Link, string? WebClient, string? WebOrigin, DateTimeOffset Expires)
+    string Binding, bool Link, string? WebClient, string? SendsTo, DateTimeOffset Expires)
 {
     /// <summary>The recent identities the page offered, as it offered them: a pick names one by its place here.</summary>
     public IReadOnlyList<DevIdentity> Recent { get; init; } = [];
@@ -425,7 +439,7 @@ internal sealed partial class DevSignIn : IDisposable
         var now = _time.GetUtcNow();
         var handle = Random();
         var pending = new DevPending(mark.Scheme, query["client_id"]!, query["redirect_uri"]!, One(query, "state"), One(query, "nonce"),
-            One(query, "code_challenge"), One(query, "code_challenge_method"), Random(), mark.Link, mark.WebClient, mark.WebOrigin, now + PendingLifetime)
+            One(query, "code_challenge"), One(query, "code_challenge_method"), Random(), mark.Link, mark.WebClient, mark.SendsTo, now + PendingLifetime)
         {
             Hint = One(query, "login_hint") is { Length: > 0 and <= Longest } hint ? hint : null,
         };
@@ -462,7 +476,7 @@ internal sealed partial class DevSignIn : IDisposable
         {
             return Refused.Unmarked;
         }
-        if (!LocalHost(http.Request.Host))
+        if (!Reaches(http.Request.Host))
         {
             return Refused.Host;
         }
@@ -494,6 +508,23 @@ internal sealed partial class DevSignIn : IDisposable
         host.Host is { Length: > 0 } name
         && (string.Equals(name, "localhost", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase)
             || IPAddress.TryParse(name.Trim('[', ']'), out var address) && IPAddress.IsLoopback(address));
+
+    /// <summary>The public URL dev serves the Host at, where it names one: every sign-in is then answered by approval alone.</summary>
+    public DevPublicUrl? Served { get; init; }
+
+    /// <summary>Whether a request at <paramref name="host"/> is answered: this machine's name, or the public URL's own.</summary>
+    public bool Reaches(HostString host) => LocalHost(host) || Served?.Answers(host) == true;
+
+    /// <summary>
+    /// The code the page shows for a challenge it answers by approval, which <c>dotnet levee dev signin --challenge</c> names:
+    /// derived from its binding, so only the browser holding the challenge's cookie is shown it.
+    /// </summary>
+    internal static string Code(DevPending pending)
+    {
+        const string Letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+        var hash = HMACSHA256.HashData(Encoding.UTF8.GetBytes(pending.Binding), "Levee dev sign-in challenge"u8);
+        return string.Concat(hash.Take(DevSignInArm.CodeLength).Select(b => Letters[b % Letters.Length]));
+    }
 
     internal static string BindingCookie(string handle) => ".Levee.DevSignIn." + handle;
 
@@ -944,8 +975,8 @@ internal sealed class DevChallenges(IAuthenticationService inner, DevSignIn prov
             var client = WebClient(properties?.RedirectUri, identity.Paths.Authorize);
             // The authorize request exactly where it's mounted, so no page whose path ends as it does stands in for it.
             var mounted = (context.Features.Get<IAuthenticationFeature>()?.OriginalPathBase ?? context.Request.PathBase).Add(identity.Paths.Authorize);
-            var origin = await RegisteredWebOriginAsync(context, Authorize(properties?.RedirectUri, path => SignInPages.Is(path, mounted)));
-            context.Items[typeof(DevChallenge)] = new DevChallenge(scheme, properties?.Items.ContainsKey(LinkItem) == true, client, origin);
+            var sendsTo = await RegisteredDestinationAsync(context, Authorize(properties?.RedirectUri, path => SignInPages.Is(path, mounted)));
+            context.Items[typeof(DevChallenge)] = new DevChallenge(scheme, properties?.Items.ContainsKey(LinkItem) == true, client, sendsTo);
         }
         await inner.ChallengeAsync(context, scheme, properties);
     }
@@ -968,23 +999,39 @@ internal sealed class DevChallenges(IAuthenticationService inner, DevSignIn prov
     internal static string? WebOrigin(string? redirect, PathString authorize) => WebOrigin(Authorize(redirect, path => SignInPages.Is(path, authorize)));
 
     /// <summary>
-    /// The authorize request's callback origin where its client is a web, a confidential client as <see cref="WebClients"/>
-    /// holds one, registered with that callback as written. A third party is a public client, and its loopback callback is
-    /// answered on any port, so neither leads the page's form anywhere but the Host.
+    /// Where the authorize request's redirect leaves the Host, as a policy's source, where its client registered that redirect
+    /// as written: a web's callback on this machine (the confidential client <c>WebClientAsync</c> registers), or a native
+    /// app's own address (<c>NativeClientAsync</c>'s public client: its private-use scheme, or its claimed link's origin). A
+    /// third party's client, its loopback callback answered on any port and its https one its own to name, leads the page's
+    /// form nowhere but the Host.
     /// </summary>
-    private static async Task<string?> RegisteredWebOriginAsync(HttpContext context, Dictionary<string, Microsoft.Extensions.Primitives.StringValues>? authorize)
+    private static async Task<string?> RegisteredDestinationAsync(HttpContext context, Dictionary<string, Microsoft.Extensions.Primitives.StringValues>? authorize)
     {
-        if (WebOrigin(authorize) is not { } origin || One(authorize, "client_id") is not { Length: > 0 } web
+        var ct = context.RequestAborted;
+        if (One(authorize, "redirect_uri") is not { } back || !Uri.TryCreate(back, UriKind.Absolute, out var redirect)
+            || One(authorize, "client_id") is not { Length: > 0 } id
             || context.RequestServices.GetService<IOpenIddictApplicationManager>() is not { } applications
-            || await applications.FindByClientIdAsync(web, context.RequestAborted) is not { } application)
+            || await applications.FindByClientIdAsync(id, ct) is not { } application
+            || !(await applications.GetRedirectUrisAsync(application, ct)).Contains(back, StringComparer.Ordinal))
         {
             return null;
         }
-        return await applications.HasClientTypeAsync(application, OpenIddictConstants.ClientTypes.Confidential, context.RequestAborted)
-            && (await applications.GetRedirectUrisAsync(application, context.RequestAborted)).Contains(One(authorize, "redirect_uri")!, StringComparer.Ordinal)
-                ? origin
-                : null;
+        if (await applications.HasClientTypeAsync(application, OpenIddictConstants.ClientTypes.Confidential, ct))
+        {
+            return WebOrigin(authorize);
+        }
+        return ThirdParty.Kind(await applications.GetPropertiesAsync(application, ct)) is null ? NativeSource(redirect) : null;
     }
+
+    /// <summary>
+    /// A native app's redirect as a policy's source: its private-use scheme (<c>com.example.app:</c>), or a claimed https
+    /// link's origin. Null for anything else, a loopback or IPv6 address among them.
+    /// </summary>
+    internal static string? NativeSource(Uri redirect) =>
+        redirect.Scheme == Uri.UriSchemeHttps
+            ? redirect.HostNameType is UriHostNameType.Dns or UriHostNameType.IPv4 && !DevSignIn.LocalHost(HostString.FromUriComponent(redirect))
+                ? redirect.Scheme + Uri.SchemeDelimiter + redirect.Authority : null
+            : redirect.Scheme != Uri.UriSchemeHttp && redirect.Scheme.Contains('.', StringComparison.Ordinal) ? redirect.Scheme + ":" : null;
 
     private static string? WebOrigin(Dictionary<string, Microsoft.Extensions.Primitives.StringValues>? authorize) =>
         One(authorize, "redirect_uri") is { } back && Uri.TryCreate(back, UriKind.Absolute, out var uri)
