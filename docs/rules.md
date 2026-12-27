@@ -1643,15 +1643,16 @@ process) is `o.VerifiedElsewhere = "<why>"`, said every time the Host starts.
 ## LEVEE041: A shared cached read reads nothing of its caller
 
 `[Cached(Shared = true)]` keeps one result for every caller in the read's scope, where the result is the same whoever
-asks (a tenant's totals, a price list). A handler that reads who's asking (`context.Principal`, `context.Roles`) answers something of
+asks (a tenant's totals, a price list). A handler that reads who's asking (`context.Principal`, `context.Roles`, `context.Access`) answers something of
 theirs (their own notes, what they may see), and the first caller's result would then be every caller's, past the access
-policy that let each of them call. So the build refuses `context.Principal`, `context.Roles` or `context.PrincipalAs<T>()` read in the
+policy that let each of them call. So the build refuses `context.Principal`, `context.Roles`, `context.Access` or `context.PrincipalAs<T>()` read in the
 method that handles a shared cached read, its lambdas and local functions included, or in a helper of a class that
 handles nothing else. A class that also handles a per-caller read may read the caller in that read's method.
 
 Fix it by keeping each caller's result their own (take `Shared = true` off: the key holds the caller), or by answering
 the same whoever asks. What the handler hands its context to (a helper, a port) is out of the build's sight: a helper
-that reads the caller makes the read per caller, so it isn't shared.
+that reads the caller makes the read per caller, so it isn't shared. `context.Access` read there is held as it runs: the
+read isn't kept, nor any read it's part of.
 
 Wrong: a shared read that counts the caller's own notes.
 

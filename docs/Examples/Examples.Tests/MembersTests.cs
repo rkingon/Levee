@@ -64,12 +64,17 @@ public sealed class MembersTests(PipelineFixture pipeline)
         var granted = await Dispatcher.SendAsync(new GrantRoles(acme, bo.Subject, [], [viewer.Value]), ada, Ct);
         var listed = await Dispatcher.SendAsync(new ListRoles(acme), bo, Ct);
         var defines = await Dispatcher.SendAsync(new DefineRole(acme, "Mine", ["member"]), bo, Ct);
+        var bosAccess = await Dispatcher.SendAsync(new MyAccess(acme), bo, Ct);
+        var adasAccess = await Dispatcher.SendAsync(new MyAccess(acme), ada, Ct);
 
         Assert.Equal(LeveeErrors.AccessUnassignable, unassignable.Error?.Code);
         Assert.True(granted.IsSuccess, granted.Error?.Message);
         var seen = Assert.Single(listed.Value);
         Assert.Equal((viewer.Value, "Viewer", "member", false), (seen.Id, seen.Name, string.Join(",", seen.Access), seen.Organizations));
         Assert.Equal(LeveeErrors.RoleRefused, defines.Error?.Code);
+        // What each may do in the tenant, for a page hiding the rest.
+        Assert.Equal(["member"], bosAccess.Value);
+        Assert.Equal(["member", "owner"], adasAccess.Value);
     }
 
     /// <summary>A person signed in through Identity, the address they proved confirmed; none when <paramref name="confirmed"/> is false.</summary>

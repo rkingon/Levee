@@ -54,15 +54,22 @@ internal static class CredentialLimits
     /// together, a credential's own access, both where both are known; null where Levee knows no limit, and the policy's grant
     /// of the write is the authority.
     /// </summary>
-    public static IReadOnlySet<string>? HeldBy(OperationContext context, OperationCatalog catalog, LeveeOptions options)
+    public static IReadOnlySet<string>? HeldBy(OperationContext context, OperationCatalog catalog, LeveeOptions options) =>
+        Here(context.Principal, context.Held, catalog.Words);
+
+    /// <summary>
+    /// The words <paramref name="principal"/> may use here (<see cref="OperationContext.Access"/>, and the ceiling of what it
+    /// grants): a member's roles' words, held to <paramref name="declared"/> where it's known, and its credential's limit.
+    /// </summary>
+    public static IReadOnlySet<string>? Here(Principal principal, HeldRoles? held, IReadOnlySet<string>? declared)
     {
-        var held = Of(context.Principal);
-        if (context.Principal is IMemberPrincipal)
+        var limit = Of(principal);
+        if (principal is not IMemberPrincipal)
         {
-            var roles = context.Held?.Access ?? FrozenSet<string>.Empty;
-            held = Intersect(held, catalog.All.Select(o => o.Access).Where(roles.Contains).ToFrozenSet(StringComparer.Ordinal));
+            return limit;
         }
-        return held;
+        var roles = held?.Access ?? FrozenSet<string>.Empty;
+        return Intersect(limit, declared is null ? roles : roles.Where(declared.Contains).ToFrozenSet(StringComparer.Ordinal));
     }
 
     /// <summary>

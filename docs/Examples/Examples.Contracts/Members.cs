@@ -52,6 +52,16 @@ public sealed record GrantRoles(string Tenant, string Subject, IReadOnlyList<Mem
 
 public sealed record TenantRoleView(Guid Id, string Name, IReadOnlyList<string> Access, bool Organizations);
 
+// begin-snippet: my-access-contract
+// What the caller may do in the tenant, for a page hiding the buttons it can't use: the access words it may use there, none
+// where nothing limits it. "member" is the word the app grants to ask; every call is still the policy's.
+[Operation("access.mine", "member", Summary = "What the caller may do in the tenant.")]
+public sealed record MyAccess(string Tenant) : IOperation<IReadOnlyList<string>?>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+// end-snippet
+
 // begin-snippet: organization-membership-contract
 // An organization's own membership, at its level: its members name it, and the database pins their membership there as each
 // operation opens. A role granted here reaches every project under the organization; no project's roles reach the organization.

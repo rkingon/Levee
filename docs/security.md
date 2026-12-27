@@ -470,6 +470,25 @@ public ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor opera
 ```
 <!-- end-snippet -->
 
+A listing at a place hides, too, what the caller's roles there don't grant. The place is the caller's own where its
+credential binds it to one (a delegate's partition, the one its member consented to), or the one a member's request names on
+the app's own path: `GET /ops?scope=<scope key>` for a partition, `?parent=<parent>` for a parent's level, one of them, once.
+Naming none, a person is listed what the policy lists, as before; MCP's `tools/list` names none, so it lists at the caller's
+own place.
+
+- **What the roles there decide.** An operation is hidden at a place where a membership decides it and none of the
+  member's roles there grants its word: a partition's operation whose input names the partition, or that runs in the
+  caller's own scope where that's the place; a parent's level's whose input names the parent. A joining write, an
+  operation of every scope's or the platform's, and one of the other level stay listed by the policy, as before.
+- **A member's alone.** Only a member names a place, since the database holds that it's theirs: one that isn't a member
+  there is answered `scope.member`, never the catalog. Any other caller naming one is refused `scope.violation`, as is a
+  caller its credential binds to a place naming another (a delegate, a key, a caller held to a parent).
+- **One unit of work there.** The pin and the admissions that answer listing read in the same read-only unit of work at the
+  place, so a flag off in that partition hides its operations there too ([Plans](plans.md)).
+- **Its roles as they are.** A role edited, or a word taken off what a tenant may hand out, shows at the next listing. A
+  delegate, or any caller bound to a partition, is listed by its member's roles there now, and one no longer a member there
+  is answered `scope.member` rather than its consented tools.
+
 It hides; it never grants. Every call is still `AuthorizeAsync`'s and its admissions': an operation listed and refused
 in the scope the call names answers their refusal, and one hidden and called anyway is judged exactly as it would be
 listed (run, if they allow it), never answered as an unknown operation. The catalog is published beside the Host and the tool names follow a fixed rule, so answering a hidden
@@ -496,8 +515,8 @@ one as unknown would protect nothing, and would make the listing a second policy
   holding one lists by caller, and a policy answering nothing of listing still hides it from everyone else.
 
 **Held:** every call, listed or hidden, is still `AuthorizeAsync`'s and its admissions'; a listing is the caller's own
-(`cacheScope: private`, `Cache-Control: private`), and a lookup, policy or admission that throws fails it rather than
-listing everything. No rule holds `ListsAsync` to `AuthorizeAsync` ([What holds it](#what-holds-it)).
+(`cacheScope: private`, `Cache-Control: private`, its refusals too), and a lookup, policy or admission that throws fails it
+rather than listing everything; at a place, only a member is listed there, by its roles there. No rule holds `ListsAsync` to `AuthorizeAsync` ([What holds it](#what-holds-it)).
 **You decide:** what each caller is shown, by the same access words, and the policy's tests that hold the two together
 (`AccessRequests.For(...).Operation`).
 
@@ -545,9 +564,10 @@ internal sealed class OperatorAdmission(IOperatorAccounts operators) : IAdmissio
 
 - **Once per listing.** Every admission that answers is asked once, with the whole list, all of them in one read-only
   unit of work of their own: a long catalog is one transaction and one question each, never one per operation.
-- **At the caller's own scope.** A listing has no input to name a scope, so its admissions read at the caller's own: an
-  `IScopedPrincipal`'s key, an `IParentScopedPrincipal`'s parent, otherwise none (only what every scope shares, as the
-  operators table is). Never every scope's. A caller the store refuses its own scope (a member no longer one there) is
+- **At the caller's own scope.** A listing has no input to name a scope, so its admissions read at the place a member's
+  request names ([above](#what-a-caller-is-shown)), else the caller's own: an `IScopedPrincipal`'s key, an
+  `IParentScopedPrincipal`'s parent, otherwise none (only what every scope shares, as the operators table is). Never every
+  scope's. A caller the store refuses its own scope (a member no longer one there) is
   answered that refusal, never the catalog.
 - **A read.** A write there fails at the database (`effects.undeclared`), and what an admission sends is held to a
   read's (LEVEE117). A listing is no operation, so what reads only within one (`IBilledSends`) fails it.
@@ -936,6 +956,47 @@ internal static class Roles
 ```
 <!-- end-snippet -->
 
+A page hides what its person can't do by asking what they may do here: `context.Access`, the access words the caller may use
+in the operation's scope, as its unit of work found them opening. For a member, what their roles here grant together (the
+declared ones' words and their tenant roles' still assignable, of those some operation declares), held to what their
+credential was issued (a delegate's consent, the words a job's enqueuer's credential carried); for any other caller, its
+credential's words; null where nothing limits the caller, and the policy alone decides. It's the same ceiling a grant, an
+invitation or a key is held to (`access.beyond_issuer`), so a page's buttons and what its person may hand out agree. The app
+answers it from a read of its own in the place:
+
+<!-- snippet: my-access-contract -->
+```csharp
+// What the caller may do in the tenant, for a page hiding the buttons it can't use: the access words it may use there, none
+// where nothing limits it. "member" is the word the app grants to ask; every call is still the policy's.
+[Operation("access.mine", "member", Summary = "What the caller may do in the tenant.")]
+public sealed record MyAccess(string Tenant) : IOperation<IReadOnlyList<string>?>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: my-access-handler -->
+```csharp
+internal sealed class MyAccessHandler : IOperationHandler<MyAccess, IReadOnlyList<string>?>
+{
+    // As this call's unit of work found the caller's roles: what their next call here is held to.
+    public Task<Result<IReadOnlyList<string>?>> HandleAsync(MyAccess operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult(Result<IReadOnlyList<string>?>.Success(context.Access?.Order(StringComparer.Ordinal).ToList()));
+}
+```
+<!-- end-snippet -->
+
+- **It only tells.** Every call is still the policy's and its admissions': `context.Access` is what the membership and the
+  credential allow, never a grant.
+- **Each caller's own.** A read that reads it isn't kept, nor any read it's part of (a shared read that sends it, a result
+  that reads it as it's written), so no cached answer hands one caller's words to the next; a shared read's handler that
+  reads it is refused at build ([LEVEE041](rules.md#levee041-a-shared-cached-read-reads-nothing-of-its-caller)). An admission
+  reads it freely, deciding its own call.
+- **As of the call.** A role edited, a word taken off what a tenant may hand out, holds from the next call; a page asks again
+  as it renders.
+
+
 - **Held as the unit of work opens.** A member's transaction is pinned to their membership of its partition before
   anything reads: none there is `scope.member`, and roles none of which grants the operation's access are `scope.role`;
   the handler reads them as `context.Roles`. A write holds the membership's row for share until it commits, so a removal,
@@ -968,7 +1029,8 @@ internal static class Roles
   the member the guest's partition ([Sign-in](sign-in.md#guests)).
 
 **Held:** the database pins a member's transaction to their membership as its unit of work opens (`scope.member`, and
-`scope.role` where none of their roles grants the access), and row-level security reads that pin; a grant hands out no word
+`scope.role` where none of their roles grants the access), and row-level security reads that pin; `context.Access` is what
+that pin and the credential allow, and no kept read holds it; a grant hands out no word
 its granter doesn't hold (`access.beyond_issuer`); a change never leaves a partition without its top role (`scope.last_owner`); `MineAsync` lists the caller's own; a call outside a handler, a
 change from an operation declaring no write, or `MineAsync` from a cached read, throws ([run-time
 checks](reference/run-time-checks.md#security)). **You decide:** the roles and the words each grants

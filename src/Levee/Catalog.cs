@@ -855,6 +855,11 @@ public sealed class OperationCatalog
     /// <summary>Each described access word's line, by the word: what the consent page and OpenAPI show.</summary>
     internal FrozenDictionary<string, string> AccessWords { get; }
 
+    /// <summary>Every access word some operation declares.</summary>
+    internal FrozenSet<string> Words => _words ??= All.Select(o => o.Access).ToFrozenSet(StringComparer.Ordinal);
+
+    private FrozenSet<string>? _words;
+
     public OperationDescriptor? Find(string name) => _byName.GetValueOrDefault(name);
 
     public OperationDescriptor? Find(Type inputType) => _byType.GetValueOrDefault(inputType);

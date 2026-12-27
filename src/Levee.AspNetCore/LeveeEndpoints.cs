@@ -63,18 +63,23 @@ public static class LeveeEndpointRouteBuilderExtensions
         Task<(Principal? Caller, Error? Failure)> Identify(HttpContext http) => IdentifyAsync(http, principal);
         group.MapGet("", async (HttpContext http, Dispatcher dispatcher, LeveeOptions options) =>
         {
+            // What the policy lists is this caller's, and so is why it's refused: a shared cache mustn't answer either to another.
+            CallersOwn(http);
             var identified = await Identify(http);
             if (identified.Caller is not { } caller)
             {
                 return Fail(identified.Failure!, http, options);
             }
-            var listed = await dispatcher.ListedAsync(caller, dispatcher.Catalog.All.Where(d => !d.Internal), http.RequestAborted);
+            var place = Place(http.Request.Query);
+            if (!place.IsSuccess)
+            {
+                return Fail(place.Error, http, options);
+            }
+            var listed = await dispatcher.ListedAsync(caller, dispatcher.Catalog.All.Where(d => !d.Internal), http.RequestAborted, place.Value);
             if (!listed.IsSuccess)
             {
                 return Fail(listed.Error, http, options);
             }
-            // What the policy lists is this caller's: a shared cache mustn't answer it to another.
-            CallersOwn(http);
             return Results.Json(listed.Value.Select(d => View(d, dispatcher.Catalog.Refusals, LeveeJson.Options)), LeveeJson.Options);
         }).WithMetadata(route);
         group.MapPost("{name}", async (string name, HttpContext http, Dispatcher dispatcher, LeveeOptions options) =>
@@ -358,6 +363,24 @@ public static class LeveeEndpointRouteBuilderExtensions
     /// <summary>The request's <c>Idempotency-Key</c>: sent twice is a key, as an empty one is, which the dispatcher refuses rather than guessing which was meant.</summary>
     internal static string? IdempotencyKey(HttpContext http) =>
         http.Request.Headers["Idempotency-Key"] is { Count: > 0 } sent ? (sent.Count == 1 ? sent[0] ?? "" : "") : null;
+
+    /// <summary>
+    /// Where a listing's request names it is: <c>?scope=</c> a partition's scope key, <c>?parent=</c> a parent's level, or neither;
+    /// each at most once, never blank, never both.
+    /// </summary>
+    private static Result<ListingPlace?> Place(IQueryCollection query)
+    {
+        var (scope, parent) = (query["scope"], query["parent"]);
+        if (scope.Count == 0 && parent.Count == 0)
+        {
+            return Result<ListingPlace?>.Success(null);
+        }
+        if (scope.Count + parent.Count > 1 || string.IsNullOrWhiteSpace(scope.Count == 1 ? scope[0] : parent[0]))
+        {
+            return Error.Validation(LeveeErrors.InvalidInput, "A listing names one place: ?scope= a partition's scope key, or ?parent= a parent, once and never blank.");
+        }
+        return scope.Count == 1 ? ListingPlace.InScope(scope[0]!) : ListingPlace.AtParent(parent[0]!);
+    }
 
     /// <summary>An answer that is this caller's: a shared cache mustn't give it to another. What the host already forbids (no-store) stands.</summary>
     internal static void CallersOwn(HttpContext http)

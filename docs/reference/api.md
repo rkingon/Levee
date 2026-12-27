@@ -1236,7 +1236,7 @@ there to write it with.
 - `const ActivitySourceName = "Levee" -> string!`: The name of `Dispatcher.Source`: a span for every operation sent, subscription opened and stream rechecked.
 - `const MeterName = "Levee" -> string!`: The name of Levee's meter: `levee.operation.duration`, in seconds, by operation, how it came and how it ended; a quota's takes, a kept read's writes and billed sends, each counted by names the app declares.
 
-**`Levee.ListingContext`**: Who a listing is for, and where its admissions read (`IAdmission.ListsAsync`). A listing has no input, so its scope is the caller's own: an `IScopedPrincipal`'s key, an `IParentScopedPrincipal`'s parent, otherwise none (`WorkScope.Unscoped`, what every scope shares). It's no operation: what reads only within one (`IBilledSends`) refuses here.
+**`Levee.ListingContext`**: Who a listing is for, and where its admissions read (`IAdmission.ListsAsync`). A listing has no input, so its scope is the place its request names, which only a member names (`GET /ops?scope=`, `?parent=`), else the caller's own: an `IScopedPrincipal`'s key, an `IParentScopedPrincipal`'s parent, otherwise none (`WorkScope.Unscoped`, what every scope shares). It's no operation: what reads only within one (`IBilledSends`) refuses here.
 
 - `ListingContext(Levee.Principal! principal, Levee.WorkScope! scope) -> void`
 - `Principal { get; } -> Levee.Principal!`
@@ -1327,6 +1327,7 @@ there to write it with.
 
 **`Levee.OperationContext`**
 
+- `Access { get; } -> System.Collections.Generic.IReadOnlySet<string!>?`: The access words the caller may use here, as the unit of work found them opening, for a page hiding what it can't do: a member's (`IMemberPrincipal`) what their roles here grant together, of those some operation declares, held to what their credential was issued (a delegate's consent, a job's enqueuer's); any other caller's its credential's words. Null where nothing limits the caller: the access policy alone decides. It only tells: each call is still the policy's and the admissions'. A read that reads it isn't kept, nor any read it's part of, so no cached answer hands it to another caller.
 - `Deadline { get; } -> System.DateTimeOffset?`: The latest time a send of its job's is handed to a vendor (`JobOptions.Deadline`), carried to what its handler sends; null outside a job that set one.
 - `Descriptor { get; } -> Levee.OperationDescriptor!`
 - `NewId() -> System.Guid`: A UUIDv7 at the operation's time, later than every one this operation made before it: ids minted in one operation share its one time, so a 42-bit counter in the version's sequence bits (RFC 9562's method 1, extended into the random bits) keeps them in creation order, and every one carries the operation's own time.

@@ -43,6 +43,31 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     internal IReadOnlySet<string>? MemberGrants => Held?.Access;
 
     /// <summary>
+    /// The access words the caller may use here, as the unit of work found them opening, for a page hiding what it can't do: a
+    /// member's (<see cref="IMemberPrincipal"/>) what their roles here grant together, of those some operation declares, held to
+    /// what their credential was issued (a delegate's consent, a job's enqueuer's); any other caller's its credential's words.
+    /// Null where nothing limits the caller: the access policy alone decides. It only tells: each call is still the policy's and
+    /// the admissions'. A read that reads it isn't kept, nor any read it's part of, so no cached answer hands it to another caller.
+    /// </summary>
+    public IReadOnlySet<string>? Access
+    {
+        get
+        {
+            // An admission judging this call reads it for the call alone; read anywhere else, it may be in what a read answers.
+            if (!(AmbientOperation.Checking && ReferenceEquals(AmbientOperation.CheckedFor, this)))
+            {
+                ReadsBeyondEveryPartition();
+            }
+            return (_access ??= new(() => CredentialLimits.Here(Principal, Held, Declared))).Value;
+        }
+    }
+
+    private Lazy<IReadOnlySet<string>?>? _access;
+
+    /// <summary>The access words some operation of the catalog declares, which <see cref="Access"/> is held to; null outside the dispatcher's calls.</summary>
+    internal IReadOnlySet<string>? Declared { get; init; }
+
+    /// <summary>
     /// Whether its operation declares <see cref="Effects.Write"/>: what a port's change of the app's data is held to. A writable
     /// transaction isn't one: an External-only operation's is writable too.
     /// </summary>
@@ -210,8 +235,8 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     internal KeyedSend? Keyed { get; set; }
 
     /// <summary>
-    /// What it reads no partition's generation covers (a member's own partitions, across all of them): no read it's part of,
-    /// however many sends, admissions or streams up, keeps its result.
+    /// What it reads no partition's generation covers (a member's own partitions, across all of them), or its caller's alone
+    /// (<see cref="Access"/>): no read it's part of, however many sends, admissions or streams up, keeps its result.
     /// </summary>
     internal void ReadsBeyondEveryPartition()
     {
@@ -649,8 +674,9 @@ public interface IAdmission
 
 /// <summary>
 /// Who a listing is for, and where its admissions read (<see cref="IAdmission.ListsAsync"/>). A listing has no input, so its
-/// scope is the caller's own: an <see cref="IScopedPrincipal"/>'s key, an <see cref="IParentScopedPrincipal"/>'s parent,
-/// otherwise none (<see cref="WorkScope.Unscoped"/>, what every scope shares). It's no operation: what reads only within one
+/// scope is the place its request names, which only a member names (<c>GET /ops?scope=</c>, <c>?parent=</c>), else the caller's
+/// own: an <see cref="IScopedPrincipal"/>'s key, an <see cref="IParentScopedPrincipal"/>'s parent, otherwise none
+/// (<see cref="WorkScope.Unscoped"/>, what every scope shares). It's no operation: what reads only within one
 /// (<see cref="IBilledSends"/>) refuses here.
 /// </summary>
 public sealed class ListingContext(Principal principal, WorkScope scope)
