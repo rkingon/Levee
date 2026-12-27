@@ -49,6 +49,11 @@ internal static partial class Dev
         {
             output.WriteLine(chose);
         }
+        var issued = DevIssuers.Of(ports, args.Options("public-url"), Environment.GetEnvironmentVariable);
+        foreach (var said in issued.Said)
+        {
+            output.WriteLine(said);
+        }
         if (chosen.Any(r => r.Web) && NodeProblem(NodeVersion()) is { } problem)
         {
             throw new CliException(problem);
@@ -159,7 +164,7 @@ internal static partial class Dev
             output.WriteLine(said);
         }
         output.WriteLine($"Running {string.Join(", ", chosen.Select(r => r.Name))} under dotnet watch; Ctrl+C stops them all.");
-        return await RunAllAsync([.. Commands(chosen, ports, root, Environment.GetEnvironmentVariable, connections, reached, collecting.Handoff, providers)
+        return await RunAllAsync([.. Commands(chosen, ports, root, Environment.GetEnvironmentVariable, connections, reached, collecting.Handoff, providers, issued)
                 .Select(c => (c.Runnable.Name, c.Start, c.Runnable.Listens))],
             output, stop.Token, () => Say(output, Listening(chosen, ports)));
     }
@@ -486,9 +491,10 @@ internal static partial class Dev
     /// <param name="each">What a process is given beside its <see cref="Variables"/>, by its project: a Host's connection strings to the database dev provisioned.</param>
     /// <param name="collector">The checkout's collector, handed to each Host run in Development (<see cref="Hand"/>).</param>
     /// <param name="providers">The run's choices for its providers, handed with the checkout's recordings to each Host run in Development (<see cref="HandProviders"/>).</param>
+    /// <param name="issued">Each Host's issuer as dev serves it, and its public URL, handed with its collector (<see cref="DevIssuers"/>).</param>
     internal static IReadOnlyList<(Runnable Runnable, ProcessStartInfo Start)> Commands(IReadOnlyList<Runnable> chosen, IReadOnlyList<DevPorts.Assigned> ports,
         string root, Func<string, string?> inherited, IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? each = null,
-        IReadOnlyDictionary<string, string>? urls = null, Handoff? collector = null, DevProviders? providers = null)
+        IReadOnlyDictionary<string, string>? urls = null, Handoff? collector = null, DevProviders? providers = null, DevIssuers.Issued? issued = null)
     {
         var hosts = ports.Where(p => !p.Runnable.Web).ToList();
         return
@@ -499,10 +505,10 @@ internal static partial class Dev
                 if (r.Web && hosts.Count == 1)
                 {
                     set[PlatformVariable] = hosts[0].Url;
-                    // The provider's issuer is the URL it's reached at, so the web's authority is the Host's as dev serves it.
+                    // Its issuer where dev knows it, else the URL it's reached at, which a provider with no issuer of its own names.
                     if (hosts[0].Runnable.SignsIn)
                     {
-                        set[AuthorityVariable] = hosts[0].Url;
+                        set[AuthorityVariable] = issued?.Issuers.GetValueOrDefault(hosts[0].Runnable.Project) ?? hosts[0].Url;
                     }
                 }
                 if (!r.Web)
@@ -510,6 +516,10 @@ internal static partial class Dev
                     foreach (var (name, url) in urls ?? new Dictionary<string, string>())
                     {
                         set[name] = url;
+                    }
+                    if (issued?.Set.GetValueOrDefault(r.Project) is { } issuer)
+                    {
+                        set[DevIssuers.IssuerVariable] = issuer;
                     }
                 }
                 foreach (var (name, value) in each?.GetValueOrDefault(r.Project) ?? new Dictionary<string, string>())
@@ -523,6 +533,15 @@ internal static partial class Dev
                 }
                 var start = Child.Dotnet(watch, root, set);
                 Hand(start, r, inherited, collector);
+                // Beside the collector alone: the dev provider it widens is composed only where the collector is handed.
+                if (start.Environment.ContainsKey(DevShapes.CollectorVariable) && issued?.Public.GetValueOrDefault(r.Project) is { } served)
+                {
+                    start.Environment[DevShapes.PublicUrlVariable] = served;
+                }
+                else
+                {
+                    start.Environment.Remove(DevShapes.PublicUrlVariable);
+                }
                 HandProviders(start, r, inherited, providers ?? DevProviders.None, Recordings(root));
                 return (r, start);
             }),

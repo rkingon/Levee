@@ -74,16 +74,23 @@ internal static class DevPorts
     /// <summary>Where the ports are remembered: the app's own, self-ignoring, so it's never committed.</summary>
     internal static string File(string root) => Path.Combine(root, ".levee", "dev-ports.json");
 
-    /// <summary>The <c>--port Name=NNNN</c> values, by the project they name (its short name or its whole).</summary>
-    internal static IReadOnlyDictionary<string, int> Flags(IReadOnlyList<string> values, IReadOnlyList<Dev.Runnable> all)
+    /// <summary>
+    /// The <c>--port Name=NNNN</c> values, by the project they name (its short name or its whole): http unless the port says
+    /// <c>https:</c>, a project given one of each at most, its http first.
+    /// </summary>
+    internal static IReadOnlyDictionary<string, IReadOnlyList<Launched>> Flags(IReadOnlyList<string> values, IReadOnlyList<Dev.Runnable> all)
     {
-        var flags = new Dictionary<string, int>(StringComparer.Ordinal);
+        var flags = new Dictionary<string, List<Launched>>(StringComparer.Ordinal);
         foreach (var value in values)
         {
             var parts = value.Split('=', 2, StringSplitOptions.TrimEntries);
-            if (parts.Length != 2 || !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var port) || port is < 1 or > 65535)
+            var (scheme, number) = parts.Length != 2 ? ("", "")
+                : parts[1].StartsWith("https:", StringComparison.OrdinalIgnoreCase) ? (Uri.UriSchemeHttps, parts[1]["https:".Length..])
+                : parts[1].StartsWith("http:", StringComparison.OrdinalIgnoreCase) ? (Uri.UriSchemeHttp, parts[1]["http:".Length..])
+                : (Uri.UriSchemeHttp, parts[1]);
+            if (parts.Length != 2 || !int.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out var port) || port is < 1 or > 65535)
             {
-                throw new CliException($"--port {value} isn't a project and a port. Fix: --port Site=5101, a project's name and the port it listens on.");
+                throw new CliException($"--port {value} isn't a project and a port. Fix: --port Site=5101, a project's name and the port it listens on; https:5443 for https.");
             }
             var runnable = all.FirstOrDefault(r => string.Equals(r.Name, parts[0], StringComparison.OrdinalIgnoreCase)
                     || string.Equals(Path.GetFileNameWithoutExtension(r.Project), parts[0], StringComparison.OrdinalIgnoreCase))
@@ -93,9 +100,14 @@ internal static class DevPorts
                 throw new CliException($"--port {value} names {runnable.Name}, a Host that doesn't listen (it isn't on Microsoft.NET.Sdk.Web, or its LeveeDevListens is false), "
                     + $"so dev gives it no port. Fix: drop --port {value}.");
             }
-            flags[runnable.Project] = port;
+            var given = flags.TryGetValue(runnable.Project, out var had) ? had : flags[runnable.Project] = [];
+            if (given.Any(l => l.Scheme == scheme))
+            {
+                throw new CliException($"--port gives {runnable.Name} two {scheme} ports. Fix: one of each at most, --port {runnable.Name}=NNNN --port {runnable.Name}=https:NNNN.");
+            }
+            given.Add(new Launched(scheme, port));
         }
-        return flags;
+        return flags.ToDictionary(f => f.Key, f => (IReadOnlyList<Launched>)[.. f.Value.OrderBy(l => l.Scheme == Uri.UriSchemeHttp ? 0 : 1)], StringComparer.Ordinal);
     }
 
     /// <summary>
@@ -230,7 +242,7 @@ internal static class DevPorts
     /// Each listening process's port, Hosts first, in the order above; refuses a port chosen on purpose that's taken. A Host
     /// that doesn't listen has none, and none is remembered for it.
     /// </summary>
-    internal static IReadOnlyList<Assigned> Assign(IReadOnlyList<Dev.Runnable> chosen, IReadOnlyDictionary<string, int> flags, Func<string, IReadOnlyList<Launched>?> settings,
+    internal static IReadOnlyList<Assigned> Assign(IReadOnlyList<Dev.Runnable> chosen, IReadOnlyDictionary<string, IReadOnlyList<Launched>> flags, Func<string, IReadOnlyList<Launched>?> settings,
         IReadOnlyDictionary<string, int> remembered, Func<int, bool> free, Func<int, string?> holder)
     {
         chosen = [.. chosen.Where(r => r.Listens)];
@@ -239,30 +251,31 @@ internal static class DevPorts
         List<(Dev.Runnable Runnable, IReadOnlyList<Launched> Launched, Source Source)> pinned = [];
         foreach (var runnable in chosen)
         {
-            var launched = flags.TryGetValue(runnable.Project, out var flag) ? [new Launched(Uri.UriSchemeHttp, flag)] : settings(runnable.Project);
+            var launched = flags.TryGetValue(runnable.Project, out var flagged) ? flagged : settings(runnable.Project);
             if (launched is null || launched.All(l => l.Port == 0))
             {
                 continue;
             }
             var source = flags.ContainsKey(runnable.Project) ? Source.Flag : Source.Settings;
-            foreach (var port in launched.Select(l => l.Port).Where(p => p != 0))
+            foreach (var at in launched.Where(l => l.Port != 0))
             {
-                Hold(runnable, port, source);
+                Hold(runnable, at.Port, at.Scheme, source);
             }
             pinned.Add((runnable, launched, source));
             assigned[runnable] = new Assigned(runnable, launched[0].Port, source) { Scheme = launched[0].Scheme, Also = [.. launched.Skip(1)] };
         }
 
         // A port named on purpose is the process's, or the run is refused: it never moves.
-        void Hold(Dev.Runnable runnable, int port, Source source)
+        void Hold(Dev.Runnable runnable, int port, string scheme, Source source)
         {
             if (taken.Contains(port) || !free(port))
             {
                 var who = taken.Contains(port) ? $"by {assigned.Values.FirstOrDefault(a => a.Port == port || a.Also.Any(l => l.Port == port))?.Runnable.Name ?? runnable.Name}, which dev runs too"
                     : holder(port) is { } holds ? $"by {holds}" : "by another process";
-                var how = source == Source.Flag ? $"--port {runnable.Name}={port}" : $"its launchSettings.json's applicationUrl";
+                var https = scheme == Uri.UriSchemeHttps ? "https:" : "";
+                var how = source == Source.Flag ? $"--port {runnable.Name}={https}{port}" : $"its launchSettings.json's applicationUrl";
                 throw new CliException($"{runnable.Name} is to listen on port {port} ({how}), which is taken {who}. Fix: stop what holds it, "
-                    + $"or give {runnable.Name} another: dotnet levee dev --port {runnable.Name}=NNNN, or http://127.0.0.1:0 in its launchSettings.json, which lets dev choose.");
+                    + $"or give {runnable.Name} another: dotnet levee dev --port {runnable.Name}={https}NNNN, or http://127.0.0.1:0 in its launchSettings.json, which lets dev choose.");
             }
             taken.Add(port);
         }

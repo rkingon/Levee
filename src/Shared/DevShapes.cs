@@ -20,6 +20,12 @@ internal static class DevShapes
 
     public const string TokenVariable = "LEVEE_DEV_TOKEN";
 
+    /// <summary>
+    /// The public https URL <c>dotnet levee dev --public-url</c> names for a Host (a tunnel's), handed with the collector: its
+    /// issuer, and the one origin beside this machine's its dev provider answers at, by approval alone.
+    /// </summary>
+    public const string PublicUrlVariable = "LEVEE_DEV_PUBLIC_URL";
+
     public const string TracesIngest = "/ingest/traces";
 
     public const string SendsIngest = "/ingest/sends";
@@ -274,8 +280,21 @@ internal sealed record DevSignInArm(string As, string? Scheme, string? Tenant, s
     /// <summary>The most an identity or a name in an arm may be: what a person types, never a document.</summary>
     public const int Longest = 256;
 
+    /// <summary>
+    /// The one sign-in it approves, by the code the dev provider's page shows (<see cref="Code"/>), where it's held to one: never
+    /// taken by any other, and the only kind taken while a public URL is served.
+    /// </summary>
+    public string? Challenge { get; init; }
+
+    /// <summary>A code's letters: eight of base32's, read aloud and typed without confusion.</summary>
+    public const int CodeLength = 8;
+
+    /// <summary>A code as typed, as it's compared: its letters upper-cased, its dashes and spaces dropped.</summary>
+    public static string Code(string typed) => string.Concat(typed.Where(c => c is not ('-' or ' '))).ToUpperInvariant();
+
     public bool Fits(DevSignInTake take) =>
-        (Scheme is null || string.Equals(Scheme, take.Scheme, StringComparison.Ordinal))
+        string.Equals(Challenge, take.Challenge, StringComparison.Ordinal)
+        && (Scheme is null || string.Equals(Scheme, take.Scheme, StringComparison.Ordinal))
         && (Tenant is null || string.Equals(Tenant, take.Partition, StringComparison.Ordinal))
         && (Client is null || string.Equals(Client, take.Client, StringComparison.Ordinal));
 }
@@ -283,6 +302,9 @@ internal sealed record DevSignInArm(string As, string? Scheme, string? Tenant, s
 /// <summary>A Host's ask, as its dev provider is about to show its page: the scheme, its tenant's partition and the web's client, where known.</summary>
 internal sealed record DevSignInTake(string Scheme, string? Partition, string? Client)
 {
+    /// <summary>The code of the sign-in the page shows, where it answers only by approval.</summary>
+    public string? Challenge { get; init; }
+
     [JsonRequired]
     [JsonPropertyOrder(-1)]
     public int V { get; init; } = DevShapes.Version;

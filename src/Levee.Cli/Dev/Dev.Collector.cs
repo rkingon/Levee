@@ -34,11 +34,11 @@ internal static partial class Dev
     {
         foreach (var runnable in chosen)
         {
-            var set = DevDatabase.LaunchVariables(runnable.Project).Keys.Where(k => k is DevShapes.CollectorVariable or DevShapes.TokenVariable).ToList();
+            var set = DevDatabase.LaunchVariables(runnable.Project).Keys.Where(k => k is DevShapes.CollectorVariable or DevShapes.TokenVariable or DevShapes.PublicUrlVariable).ToList();
             if (set.Count > 0)
             {
                 throw new CliException($"{runnable.Name}'s launchSettings.json sets {string.Join(" and ", set)}, which dotnet levee dev alone sets, for a Host it runs "
-                    + "in Development, with this run's collector. Fix: remove them from its environmentVariables.");
+                    + "in Development, with this run's collector (and --public-url's). Fix: remove them from its environmentVariables.");
             }
             var chose = DevDatabase.LaunchVariables(runnable.Project).Keys.Where(k => k is DevProviders.Variable or DevProviders.RecordingsVariable).ToList();
             if (chose.Count > 0)
