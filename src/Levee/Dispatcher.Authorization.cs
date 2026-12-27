@@ -164,6 +164,7 @@ public sealed partial class Dispatcher
             var context = new OperationContext(principal, descriptor, reading, Now())
             {
                 Held = held,
+                Declared = catalog.Words,
                 AdmittedFor = observed?.PartOf,
                 HeldTo = observed?.PartOf?.HeldTo,
             };
@@ -215,10 +216,7 @@ public sealed partial class Dispatcher
     /// </summary>
     private Error? RoleRefuses(OperationDescriptor descriptor, Principal principal, WorkScope scope, HeldRoles? held)
     {
-        // A joining write is the policy's to grant: the caller's role there is the one it joins as, or already holds. A caller
-        // held to a parent reads at its level by that hold, not a membership.
-        if (principal is not IMemberPrincipal || (scope.Key is null && scope.Parent is null) || descriptor.Joins != Join.None
-            || (scope.Parent is not null && principal is IParentScopedPrincipal))
+        if (!MembershipJudges(descriptor, principal, scope))
         {
             return null;
         }

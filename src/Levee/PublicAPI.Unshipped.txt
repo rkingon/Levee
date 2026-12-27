@@ -40,6 +40,7 @@ Levee.Membership.Roles.init -> void
 *REMOVED*Levee.OperationContext.ParentRole.get -> string?
 *REMOVED*Levee.OperationContext.Role.get -> string?
 Levee.OperationContext.Roles.get -> System.Collections.Generic.IReadOnlySet<Levee.MembershipRole!>!
+Levee.OperationContext.Access.get -> System.Collections.Generic.IReadOnlySet<string!>?
 Levee.PartitionMember.Deconstruct(out string! Subject, out System.Collections.Generic.IReadOnlySet<Levee.MembershipRole!>! Roles) -> void
 *REMOVED*Levee.PartitionMember.Deconstruct(out string! Subject, out string! Role) -> void
 Levee.PartitionMember.PartitionMember(string! Subject, System.Collections.Generic.IReadOnlySet<Levee.MembershipRole!>! Roles) -> void

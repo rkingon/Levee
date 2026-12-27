@@ -950,6 +950,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             var context = new OperationContext(principal, descriptor, scope, Now())
             {
                 Held = roles,
+                Declared = catalog.Words,
                 SentBy = sender,
                 ReadFrom = observed.ReadFrom,
                 Unit = unit,

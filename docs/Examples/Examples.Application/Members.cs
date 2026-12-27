@@ -49,6 +49,15 @@ internal sealed class GrantRolesHandler(IMemberships memberships) : IOperationHa
 }
 // end-snippet
 
+// begin-snippet: my-access-handler
+internal sealed class MyAccessHandler : IOperationHandler<MyAccess, IReadOnlyList<string>?>
+{
+    // As this call's unit of work found the caller's roles: what their next call here is held to.
+    public Task<Result<IReadOnlyList<string>?>> HandleAsync(MyAccess operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult(Result<IReadOnlyList<string>?>.Success(context.Access?.Order(StringComparer.Ordinal).ToList()));
+}
+// end-snippet
+
 // begin-snippet: organization-membership-handlers
 internal sealed class OrganizationMembersHandler(IMemberships memberships) : IOperationHandler<OrganizationMembers, IReadOnlyList<OrganizationMember>>
 {

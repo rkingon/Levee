@@ -11,14 +11,14 @@ internal sealed class TenantRoleDb(DbContextOptions<TenantRoleDb> options) : DbC
     protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.AddLeveeAudit();
 }
 
-/// <summary>Grants a person and a scope's key by kind, as LEVEE113 credits; the platform's operations to the staff alone.</summary>
+/// <summary>Grants a person, their delegate and a scope's key by kind, as LEVEE113 credits; the platform's operations to the staff alone.</summary>
 [Refuses("access.denied")]
 internal sealed class TenantRoleAccess : IAccessPolicy
 {
     public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) =>
         ValueTask.FromResult((request.Scope.Platform, request.Principal) switch
         {
-            (false, Person or Integration) => null,
+            (false, Person or Integration or MappedConnector) => null,
             (true, SystemPrincipal { Subject: "staff" }) => null,
             _ => Error.Forbidden("access.denied", "No."),
         });
@@ -334,4 +334,30 @@ internal sealed class CachedListRolesHandler(ITenantRoles roles) : IOperationHan
 {
     public Task<Result<string>> HandleAsync(CachedListRoles operation, OperationContext context, CancellationToken ct) =>
         Misuse.RefusalAsync(() => roles.ListAsync(ct));
+}
+
+/// <summary>What the caller may do here, in one order: what a page hides its buttons by. Null where nothing limits the caller.</summary>
+[Operation("tenant_roles.my_access", "member.read")]
+public sealed record MyAccess(string Place) : IOperation<IReadOnlyList<string>?>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Place;
+}
+
+internal sealed class MyAccessHandler : IOperationHandler<MyAccess, IReadOnlyList<string>?>
+{
+    public Task<Result<IReadOnlyList<string>?>> HandleAsync(MyAccess operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult(Result<IReadOnlyList<string>?>.Success(context.Access?.Order(StringComparer.Ordinal).ToList()));
+}
+
+/// <summary>What the caller may do at an organization's level.</summary>
+[Operation("tenant_roles.my_org_access", "member.read", Level = ScopeLevel.Parent)]
+public sealed record MyOrgAccess(string Organization) : IOperation<IReadOnlyList<string>?>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+
+internal sealed class MyOrgAccessHandler : IOperationHandler<MyOrgAccess, IReadOnlyList<string>?>
+{
+    public Task<Result<IReadOnlyList<string>?>> HandleAsync(MyOrgAccess operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult(Result<IReadOnlyList<string>?>.Success(context.Access?.Order(StringComparer.Ordinal).ToList()));
 }
