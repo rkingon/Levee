@@ -95,7 +95,7 @@ public sealed class LeveeOptions
 
     /// <summary>
     /// Declares, once, the roles a partition's members (<see cref="IMemberPrincipal"/>) hold and the access words each grants:
-    /// a member runs a partition's operation only where their role grants its access. The first role is the top one, which
+    /// a member runs a partition's operation only where one of their roles grants its access. The first role is the top one, which
     /// no change leaves a partition without.
     /// </summary>
     public LeveeOptions Membership(Action<MembershipRoles> roles)

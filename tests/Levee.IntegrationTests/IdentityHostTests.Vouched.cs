@@ -43,8 +43,8 @@ public sealed partial class IdentityHostTests
         await using var connection = new NpgsqlConnection(db.Owner);
         await connection.OpenAsync(Ct);
         await using var transaction = await connection.BeginTransactionAsync(Ct);
-        await LeveeOwner.GrantMembershipAsync(transaction, partition, $"owner-{Guid.NewGuid():N}", "owner", Ct);
-        await LeveeOwner.GrantMembershipAsync(transaction, partition, inviter, "inviter", Ct);
+        await LeveeOwner.GrantMembershipAsync(transaction, partition, $"owner-{Guid.NewGuid():N}", ["owner"], Ct);
+        await LeveeOwner.GrantMembershipAsync(transaction, partition, inviter, ["inviter"], Ct);
         await transaction.CommitAsync(Ct);
         return partition;
     }

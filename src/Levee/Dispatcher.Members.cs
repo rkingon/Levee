@@ -8,8 +8,8 @@ public sealed partial class Dispatcher
     internal sealed record Member(string Subject) : Principal(Subject), IMemberPrincipal;
 
     /// <summary>
-    /// The access words <paramref name="subject"/> holds in <paramref name="partition"/>, read as their own unit opens there: their
-    /// role's there and their organization's role's together, as the dispatcher holds them; null when they're no member of
+    /// The access words <paramref name="subject"/> holds in <paramref name="partition"/>, read as their own unit opens there: what
+    /// their roles there and their organization's grant together, as the dispatcher holds them; null when they're no member of
     /// either. A failure to read is thrown, never answered as no membership.
     /// </summary>
     internal async Task<IReadOnlySet<string>?> MemberGrantsAsync(string subject, string partition, CancellationToken ct)
@@ -27,11 +27,11 @@ public sealed partial class Dispatcher
         }
         await using (unit)
         {
-            return unit.MemberRole is null && unit.MemberParentRole is null ? null : options.Roles.GrantsOf(unit.MemberRole, unit.MemberParentRole);
+            return Held(unit)?.Access;
         }
     }
 
-    /// <summary><paramref name="subject"/>'s partitions, each with their role, read as their own unscoped unit.</summary>
+    /// <summary><paramref name="subject"/>'s partitions, each with their roles, read as their own unscoped unit.</summary>
     internal Task<IReadOnlyList<Membership>> MemberPartitionsAsync(string subject, CancellationToken ct) =>
         InUnitAsync(new WorkScope(null, ReadOnly: true) { Unscoped = true }, new Member(subject), "a member's partitions",
             (unit, token) => unit.GetRequiredService<IMemberPartitions>().MineAsync(token), ct);

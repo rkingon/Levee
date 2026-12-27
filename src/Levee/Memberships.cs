@@ -1,30 +1,34 @@
+using System.Collections.Frozen;
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Levee;
 
 /// <summary>
-/// Who belongs to the operation's partition, or at a parent's level to its parent, with which role: Levee's tables, read by
+/// Who belongs to the operation's partition, or at a parent's level to its parent, with which roles: Levee's tables, read by
 /// the dispatcher and by row-level security, so a partition's operation admits only its members, its parent's included, with
 /// no admission of the app's. Changed in the operation's own transaction, so a membership commits or rolls back with the write
 /// that grants it.
 /// </summary>
 [Brief("Who may do what",
-    Shape = "IMemberships in the partition's write: GrantAsync(subject, role), RevokeAsync(subject) (scope.last_owner), at an organization too (Level = ScopeLevel.Parent); MineAsync() in an unscoped read; a platform write names an organization: FoundParentAsync(parent, subject), GrantAsync(parent, subject, role); a platform read lists them, ParentsAsync(after, limit); a platform write ends one, EndParentAsync(parent), retiring the app's rows of it in the same write (scope.parent_held).",
+    Shape = "IMemberships in the partition's write: GrantAsync(subject, [\"<YourRole>\", ...]) (the member's whole set of roles), RevokeAsync(subject) (scope.last_owner), at an organization too (Level = ScopeLevel.Parent); MineAsync() in an unscoped read; a platform write names an organization: FoundParentAsync(parent, subject), GrantAsync(parent, subject, roles); a platform read lists them, ParentsAsync(after, limit); a platform write ends one, EndParentAsync(parent), retiring the app's rows of it in the same write (scope.parent_held).",
     Index = "`IMemberships` in the partition's write",
     Doc = "docs/security.md#A subject in many scopes")]
 public interface IMemberships
 {
     /// <summary>
-    /// The partition's own members, each with their role, from any operation in a partition (its parent's members aren't
+    /// The partition's own members, each with their roles, from any operation in a partition (its parent's members aren't
     /// listed: they're the parent's); at a parent's level, the parent's, from a member's operation there.
     /// </summary>
     Task<IReadOnlyList<PartitionMember>> ListAsync(CancellationToken ct);
 
     /// <summary>
-    /// Makes <paramref name="subject"/> a member of the operation's partition with <paramref name="role"/>, or changes their
-    /// role: from a partition's write, or at a parent's level from a member's write there, of the parent. Leaving no holder of
-    /// the top role fails the operation with <see cref="LeveeErrors.LastOwner"/>: in a partition, none of its own and none
-    /// through its parent.
+    /// Makes <paramref name="subject"/> a member of the operation's partition holding <paramref name="roles"/>, or replaces the
+    /// roles they hold with them, the whole set (duplicates collapsed; none refused: revoking is how a member holds none): from
+    /// a partition's write, or at a parent's level from a member's write there, of the parent. Leaving no holder of the top
+    /// role fails the operation with <see cref="LeveeErrors.LastOwner"/>: in a partition, none of its own and none through
+    /// its parent.
     /// </summary>
-    Task GrantAsync(string subject, string role, CancellationToken ct);
+    Task GrantAsync(string subject, IReadOnlyCollection<MembershipRole> roles, CancellationToken ct);
 
     /// <summary>
     /// Removes <paramref name="subject"/> from the operation's partition, or at a parent's level from the parent: from a write
@@ -34,7 +38,7 @@ public interface IMemberships
     Task<bool> RevokeAsync(string subject, CancellationToken ct);
 
     /// <summary>
-    /// The calling member's own partitions and parents, each with their role and its <see cref="Membership.Level"/>: from an
+    /// The calling member's own partitions and parents, each with their roles and its <see cref="Membership.Level"/>: from an
     /// unscoped read a member (<see cref="IMemberPrincipal"/>) sends, before it's in any partition (a workspace switcher).
     /// Never another subject's; a partition reached through a parent is the parent's, listed once.
     /// </summary>
@@ -50,19 +54,20 @@ public interface IMemberships
     Task FoundParentAsync(string parent, string subject, CancellationToken ct);
 
     /// <summary>
-    /// <paramref name="parent"/>'s members, each with their role: from a platform operation (<c>Platform = true</c>), read or
+    /// <paramref name="parent"/>'s members, each with their roles: from a platform operation (<c>Platform = true</c>), read or
     /// write, whoever the access policy lets send it (staff, the platform's client, the system).
     /// </summary>
     Task<IReadOnlyList<PartitionMember>> ListAsync(string parent, CancellationToken ct);
 
     /// <summary>
-    /// Makes <paramref name="subject"/> a member of <paramref name="parent"/> with <paramref name="role"/>, or changes their role:
-    /// from a platform write, never one sent from inside another operation. Leaving the parent with no holder of the top role,
-    /// its last one revoked included, fails the operation with <see cref="LeveeErrors.LastOwner"/>; a parent with none may be
-    /// granted its top role.
-    /// Refused with <see cref="LeveeErrors.AccessBeyondIssuer"/> for a role granting what the caller's credential doesn't hold.
+    /// Makes <paramref name="subject"/> a member of <paramref name="parent"/> holding <paramref name="roles"/>, or replaces the
+    /// roles they hold with them, the whole set, as <see cref="GrantAsync(string, IReadOnlyCollection{MembershipRole}, CancellationToken)"/>
+    /// does: from a platform write, never one sent from inside another operation. Leaving the parent with no holder of the top
+    /// role, its last one's taken away included, fails the operation with <see cref="LeveeErrors.LastOwner"/>; a parent with none
+    /// may be granted its top role. Refused with <see cref="LeveeErrors.AccessBeyondIssuer"/> for a role granting what the
+    /// caller's credential doesn't hold.
     /// </summary>
-    Task<Result<Unit>> GrantAsync(string parent, string subject, string role, CancellationToken ct);
+    Task<Result<Unit>> GrantAsync(string parent, string subject, IReadOnlyCollection<MembershipRole> roles, CancellationToken ct);
 
     /// <summary>
     /// Removes <paramref name="subject"/> from <paramref name="parent"/>: from a platform write, never one sent from inside another
@@ -112,13 +117,14 @@ public sealed record ParentsPage(IReadOnlyList<ParentListing> Parents, string? N
     public const int Most = 100;
 }
 
-/// <summary>A member of a partition, or of a parent.</summary>
-public sealed record PartitionMember(string Subject, string Role);
+/// <summary>A member of a partition, or of a parent, and the roles they hold there.</summary>
+public sealed record PartitionMember(string Subject, IReadOnlySet<MembershipRole> Roles);
 
 /// <summary>
-/// A partition the caller is a member of, and their role there; or at <see cref="ScopeLevel.Parent"/> a parent, <c>Partition</c> its key.
+/// A partition the caller is a member of, and the roles they hold there; or at <see cref="ScopeLevel.Parent"/> a parent,
+/// <c>Partition</c> its key.
 /// </summary>
-public sealed record Membership(string Partition, string Role)
+public sealed record Membership(string Partition, IReadOnlySet<MembershipRole> Roles)
 {
     /// <summary>Whether it's a partition's membership or a parent's, which reaches every partition under it.</summary>
     public ScopeLevel Level { get; init; }
@@ -129,12 +135,13 @@ public sealed record Membership(string Partition, string Role)
 /// (<see cref="LeveeOptions.Membership"/>). The first declared is the top role: no change leaves a partition without a holder.
 /// </summary>
 [Brief("The platform administering an organization's people, its first owner included",
-    Shape = "A Platform = true write naming the organization: IInvitations.InviteAsync(organization, address, role, expiresAt), IMemberships.GrantAsync(organization, subject, role); o.Invitations(i => i.DeliverToParents(invite => new <YourSendOrganizationInvitation>(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))) delivers it, beside a partition's Deliver. A back-office client holds every word the top role grants (access.beyond_issuer).",
+    Shape = "A Platform = true write naming the organization: IInvitations.InviteAsync(organization, address, roles, expiresAt), IMemberships.GrantAsync(organization, subject, roles); o.Invitations(i => i.DeliverToParents(invite => new <YourSendOrganizationInvitation>(invite.Id, invite.Address, invite.Partition, string.Join(\", \", invite.RoleNames), invite.Expires, invite.InvitedBy))) delivers it, beside a partition's Deliver. A back-office client holds every word the top role grants (access.beyond_issuer).",
     Index = "`IInvitations.InviteAsync(organization, ...)`, `IMemberships.GrantAsync(organization, ...)` in a platform write; `DeliverToParents`; a back office registered for the top role's words",
     Doc = "docs/security.md#The platform administers an organization")]
 public sealed class MembershipRoles
 {
     private readonly List<(string Role, HashSet<string> Grants)> _roles = [];
+    private readonly HashSet<string> _assignable = new(StringComparer.Ordinal);
 
     /// <summary>Declares <paramref name="role"/>, granting each of <paramref name="access"/> (operations' access words).</summary>
     public MembershipRoles Role(string role, params string[] access)
@@ -153,17 +160,33 @@ public sealed class MembershipRoles
         return this;
     }
 
+    /// <summary>
+    /// Lets a role a tenant defines (<see cref="ITenantRoles"/>) grant each of <paramref name="access"/>, operations' access words:
+    /// a tenant's role grants none but these, and one taken off stops granting through every role at once.
+    /// </summary>
+    public MembershipRoles Assignable(params string[] access)
+    {
+        ArgumentNullException.ThrowIfNull(access);
+        if (access.Length == 0 || access.Any(string.IsNullOrWhiteSpace))
+        {
+            throw new ArgumentException("Assignable names each access word a tenant's role may grant, none blank.", nameof(access));
+        }
+        if (access.FirstOrDefault(ReservedAccess.Is) is { } reserved)
+        {
+            throw new ArgumentException($"'{reserved}' is the access of Levee's own administration, which no tenant's role grants.", nameof(access));
+        }
+        _assignable.UnionWith(access);
+        return this;
+    }
+
+    /// <summary>The access words a tenant's role may grant (<see cref="Assignable"/>).</summary>
+    internal IReadOnlySet<string> AssignableAccess => _assignable;
+
     /// <summary>The access words <paramref name="role"/> grants.</summary>
     internal IReadOnlySet<string> GrantsOf(string role) => _roles.FirstOrDefault(r => r.Role == role).Grants ?? [];
 
-    /// <summary>What a member's own role and the one its parent's membership gives grant together: neither takes the other's place.</summary>
-    internal IReadOnlySet<string> GrantsOf(string? role, string? parentRole) =>
-        new HashSet<string>((role is null ? Enumerable.Empty<string>() : GrantsOf(role)).Concat(parentRole is null ? Enumerable.Empty<string>() : GrantsOf(parentRole)),
-            StringComparer.Ordinal);
-
-    /// <summary>Whether either of a member's roles here grants <paramref name="access"/>.</summary>
-    internal bool Grants(string? role, string? parentRole, string access) =>
-        (role is not null && Grants(role, access)) || (parentRole is not null && Grants(parentRole, access));
+    /// <summary>The words a tenant's role holding <paramref name="stored"/> grants: those still assignable.</summary>
+    internal IReadOnlySet<string> TenantGrants(IEnumerable<string> stored) => stored.Where(_assignable.Contains).ToHashSet(StringComparer.Ordinal);
 
     /// <summary>The top role, which no change leaves a partition without; null when none is declared.</summary>
     internal string? Top => _roles.Count > 0 ? _roles[0].Role : null;
@@ -172,7 +195,204 @@ public sealed class MembershipRoles
 
     internal bool Declares(string role) => _roles.Any(r => r.Role == role);
 
-    internal bool Grants(string role, string access) => _roles.Any(r => r.Role == role && r.Grants.Contains(access));
+    /// <summary>The first of <paramref name="roles"/> no declaration names, in their order; null when each is declared.</summary>
+    internal string? Undeclared(RoleSet roles) => roles.OfType<DeclaredRole>().Select(r => r.Name).FirstOrDefault(n => !Declares(n));
+
+    /// <summary>Roles as the store keeps them, declared by name and a tenant's by id, in the order <see cref="RoleSet"/> displays them.</summary>
+    internal RoleSet Set(IEnumerable<string>? names, IEnumerable<Guid>? tenant = null) =>
+        new([.. names?.Select(n => (MembershipRole)new DeclaredRole(n)) ?? [], .. tenant?.Select(id => (MembershipRole)new TenantRole(id)) ?? []], Position);
+
+    /// <summary>
+    /// The roles a member's unit of work pinned, and what they grant together: each declared one's words, and each tenant one's
+    /// stored words still assignable.
+    /// </summary>
+    internal HeldRoles Held(PinnedRoles pinned)
+    {
+        var direct = Set(pinned.Declared, pinned.Tenant);
+        var inherited = Set(pinned.ParentDeclared, pinned.ParentTenant);
+        var access = new HashSet<string>(direct.Concat(inherited).OfType<DeclaredRole>().SelectMany(r => GrantsOf(r.Name)), StringComparer.Ordinal);
+        access.UnionWith(TenantGrants(pinned.TenantAccess));
+        return new HeldRoles(direct, inherited, access.ToFrozenSet(StringComparer.Ordinal));
+    }
+
+    /// <summary>
+    /// A set a caller asked for, copied before anything checks it, so what's checked is what's written: refused as
+    /// <see cref="Copied"/> refuses.
+    /// </summary>
+    internal RoleSet Requested(IReadOnlyCollection<MembershipRole> roles, string parameter) => new(Copied(roles, parameter), Position);
+
+    /// <summary>
+    /// <paramref name="roles"/> copied, duplicates collapsed: refused when it's none, holds a null, or holds a kind of role Levee
+    /// doesn't know (a record derived outside it), which no store could keep.
+    /// </summary>
+    internal static MembershipRole[] Copied(IReadOnlyCollection<MembershipRole> roles, string parameter)
+    {
+        ArgumentNullException.ThrowIfNull(roles, parameter);
+        var copied = roles.ToArray();
+        if (Array.Exists(copied, r => r is null))
+        {
+            throw new ArgumentException("A role set holds no null.", parameter);
+        }
+        if (Array.Find(copied, r => r is not (DeclaredRole or TenantRole)) is { } unknown)
+        {
+            throw new ArgumentException($"A role set holds a {unknown.GetType().Name}, a kind of role Levee doesn't know: name a declared role (a DeclaredRole, or its name) or a tenant's (a TenantRole).", parameter);
+        }
+        return copied.Length == 0
+            ? throw new ArgumentException("A membership holds at least one role: revoke it to take every role away.", parameter)
+            : [.. copied.Distinct()];
+    }
+
+    /// <summary>
+    /// Where a role is shown: declared ones in declared order, the top first, then a tenant's by id, then any no longer declared,
+    /// by name.
+    /// </summary>
+    private (int, string) Position(MembershipRole role) => role switch
+    {
+        DeclaredRole declared when _roles.FindIndex(r => r.Role == declared.Name) is >= 0 and var at => (at, ""),
+        TenantRole => (int.MaxValue - 1, role.ToString()),
+        _ => (int.MaxValue, role.ToString()),
+    };
+}
+
+/// <summary>
+/// A role a member holds in a partition, or at a parent's level: one <see cref="LeveeOptions.Membership"/> declares, a
+/// <see cref="DeclaredRole"/>, by its name, written as its name where a role is asked for (<c>GrantAsync(subject, ["owner"], ct)</c>);
+/// or one a tenant defined (<see cref="ITenantRoles"/>), a <see cref="TenantRole"/>, by its id.
+/// </summary>
+public abstract record MembershipRole
+{
+    private protected MembershipRole()
+    {
+    }
+
+    /// <summary>The declared role named <paramref name="declared"/>.</summary>
+    public static implicit operator MembershipRole(string declared) => new DeclaredRole(declared);
+}
+
+/// <summary>A role <see cref="LeveeOptions.Membership"/> declares, by the name it's declared with.</summary>
+public sealed record DeclaredRole : MembershipRole
+{
+    public DeclaredRole(string name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        Name = name;
+    }
+
+    /// <summary>Its name, as declared.</summary>
+    public string Name { get; }
+
+    public override string ToString() => Name;
+}
+
+/// <summary>
+/// A role a tenant defined (<see cref="ITenantRoles"/>), by its id: what it grants is the data's, read as each call opens, so
+/// an edit holds from the next.
+/// </summary>
+public sealed record TenantRole : MembershipRole
+{
+    public TenantRole(Guid id)
+    {
+        if (id == Guid.Empty)
+        {
+            throw new ArgumentException("A tenant role is named by the id it was defined with, never the empty one.", nameof(id));
+        }
+        Id = id;
+    }
+
+    /// <summary>Its id, as <see cref="ITenantRoles.DefineAsync(string, IReadOnlyCollection{string}, CancellationToken)"/> answered it.</summary>
+    public Guid Id { get; }
+
+    public override string ToString() => Id.ToString();
+}
+
+/// <summary>
+/// A set of roles as Levee hands it out and acts on it: copied once, never changed, equal to another holding the same roles in
+/// any order, enumerated in the order it's shown (<see cref="MembershipRoles"/>).
+/// </summary>
+internal sealed class RoleSet : IReadOnlySet<MembershipRole>, IEquatable<RoleSet>
+{
+    private readonly MembershipRole[] _shown;
+    private readonly HashSet<MembershipRole> _held;
+    private readonly Func<MembershipRole, (int, string)> _position;
+
+    public RoleSet(IEnumerable<MembershipRole> roles, Func<MembershipRole, (int, string)> position)
+    {
+        _held = [.. roles];
+        _position = position;
+        _shown = [.. _held.OrderBy(r => position(r).Item1).ThenBy(r => position(r).Item2, StringComparer.Ordinal).ThenBy(r => r.ToString(), StringComparer.Ordinal)];
+    }
+
+    public static RoleSet Empty { get; } = new([], _ => (0, ""));
+
+    public int Count => _shown.Length;
+
+    /// <summary>The declared roles' names in ordinal order: what the store keeps, and what a binding hashes.</summary>
+    public string[] DeclaredNames => [.. _held.OfType<DeclaredRole>().Select(r => r.Name).Order(StringComparer.Ordinal)];
+
+    /// <summary>The tenant roles' ids in one order: what the store keeps, and what a binding hashes.</summary>
+    public Guid[] TenantIds => [.. _held.OfType<TenantRole>().Select(r => r.Id).Order()];
+
+    /// <summary>Both sets' roles, shown in the order this one shows its own.</summary>
+    public RoleSet Union(RoleSet other) => other.Count == 0 ? this : Count == 0 ? other : new(_held.Concat(other._held), _position);
+
+    public bool Contains(MembershipRole item) => _held.Contains(item);
+
+    public bool IsProperSubsetOf(IEnumerable<MembershipRole> other) => _held.IsProperSubsetOf(other);
+
+    public bool IsProperSupersetOf(IEnumerable<MembershipRole> other) => _held.IsProperSupersetOf(other);
+
+    public bool IsSubsetOf(IEnumerable<MembershipRole> other) => _held.IsSubsetOf(other);
+
+    public bool IsSupersetOf(IEnumerable<MembershipRole> other) => _held.IsSupersetOf(other);
+
+    public bool Overlaps(IEnumerable<MembershipRole> other) => _held.Overlaps(other);
+
+    public bool SetEquals(IEnumerable<MembershipRole> other) => _held.SetEquals(other);
+
+    public IEnumerator<MembershipRole> GetEnumerator() => ((IEnumerable<MembershipRole>)_shown).GetEnumerator();
+
+    System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+
+    public bool Equals(RoleSet? other) => other is not null && _held.SetEquals(other._held);
+
+    public override bool Equals(object? obj) => obj is RoleSet other && Equals(other);
+
+    public override int GetHashCode() => _held.Aggregate(0, (hash, role) => hash ^ role.GetHashCode());
+
+    public override string ToString() => string.Join(", ", _shown.Select(r => r.ToString()));
+}
+
+/// <summary>
+/// The roles a member's unit of work pinned: their own here, and those their parent's membership gives (none at a parent's own
+/// level), kept apart; and what they grant together, <paramref name="Access"/>, read in the same look. Equal by the sets'
+/// contents, so a tenant role whose words changed under the same id is another view.
+/// </summary>
+internal sealed record HeldRoles(RoleSet Direct, RoleSet Inherited, IReadOnlySet<string> Access)
+{
+    public RoleSet All { get; } = Direct.Union(Inherited);
+
+    /// <summary>Each set by its names and ids, and what they grant, each in one order, for a digest that's the same however they were read.</summary>
+    public string[][] Bound =>
+    [
+        Direct.DeclaredNames, [.. Direct.TenantIds.Select(id => id.ToString())],
+        Inherited.DeclaredNames, [.. Inherited.TenantIds.Select(id => id.ToString())],
+        [.. Access.Order(StringComparer.Ordinal)],
+    ];
+
+    public bool Equals(HeldRoles? other) =>
+        other is not null && Direct.Equals(other.Direct) && Inherited.Equals(other.Inherited) && Access.SetEquals(other.Access);
+
+    public override int GetHashCode() => HashCode.Combine(Direct, Inherited, Access.Count);
+}
+
+/// <summary>
+/// What the store's pin answered for a member, as it keeps it: their declared roles and tenant roles here (null declared where
+/// they hold no row), their parent's likewise, and the words the tenant roles among them store, those granting here alone.
+/// </summary>
+internal sealed record PinnedRoles(string[]? Declared, Guid[] Tenant, string[]? ParentDeclared, Guid[] ParentTenant, string[] TenantAccess)
+{
+    /// <summary>Whether the pin found a membership here at all, the member's own or their parent's.</summary>
+    public bool Member => Declared is not null || ParentDeclared is not null;
 }
 
 /// <summary>
@@ -395,7 +615,38 @@ internal static class MembershipChecks
         "{0} implements {1} without it: Levee's own is registered where the app composes its store (AddLeveePostgres). "
         + "Fix: implement {1} in {0}, or take Levee's IMemberships in place of the app's own.");
 
+    public static readonly RunTimeCheck TenantRolesUnassignable = new(Area,
+        "{0} asked ITenantRoles to {1} a role, and LeveeOptions.Membership lets a tenant hand out no access word, so a role a tenant defines would grant nothing. "
+        + "Fix: declare the words a tenant's role may grant where the app composes, o.Membership(m => m.Role(...).Assignable(\"<YourAccess>\", ...)).");
+
+    public static readonly RunTimeCheck TenantRolesOutsideHandler = new(Area,
+        "ITenantRoles was asked to {0} outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. "
+        + "Fix: change a tenant's roles in the handler of the write at their home's level, awaited before it returns.");
+
+    public static readonly RunTimeCheck TenantRolesOutside = new(Area,
+        "{0} asked ITenantRoles to {1} {2}: a tenant's role is defined at a partition with no parent, or at its level, a parent's. "
+        + "Fix: {3}.");
+
+    public static readonly RunTimeCheck TenantRolesCached = new(Area,
+        "{0} asked ITenantRoles for the roles here from a [Cached] read, and a role an organization edits reaches every partition under it, so a kept answer would outlive the edit. "
+        + "Fix: take [Cached] off the read; it costs one lookup.");
+
+    public static readonly StartupCheck AssignableUndeclared = new(Area,
+        "LeveeOptions.Membership lets a tenant's role grant '{0}' (Assignable), which no operation declares, so no role a tenant defines could do anything with it. "
+        + "Fix: name the access word of an operation the app declares, or take it off Assignable.");
+
     public static readonly RunTimeCheck FoundParentOutsidePlatform = new(Area,
         "{0} asked IMemberships to found the parent {1} as {2}, and a parent's first member is made by the platform's write, the one that makes the parent's row (Platform = true). "
         + "Fix: call FoundParentAsync from the platform operation that creates the parent; later members are granted and invited by its members, at its level.");
+}
+
+/// <summary>Each word a tenant's role may grant (<see cref="MembershipRoles.Assignable"/>) an operation's, as a Host starts.</summary>
+internal sealed class AssignableAtStart : ILeveeStartCheck
+{
+    public Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct)
+    {
+        var declared = services.GetRequiredService<OperationCatalog>().All.Select(o => o.Access).ToHashSet(StringComparer.Ordinal);
+        return Task.FromResult<IReadOnlyList<string>>([.. services.GetRequiredService<LeveeOptions>().Roles.AssignableAccess
+            .Where(w => !declared.Contains(w)).Order(StringComparer.Ordinal).Select(w => MembershipChecks.AssignableUndeclared.Format(w))]);
+    }
 }

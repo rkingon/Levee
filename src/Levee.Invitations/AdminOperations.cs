@@ -11,7 +11,7 @@ internal sealed class ListInvitationsHandler(IInvitations invitations) : IOperat
 {
     public async Task<Result<IReadOnlyList<InvitationListed>>> HandleAsync(ListInvitations operation, OperationContext context, CancellationToken ct) =>
         Result<IReadOnlyList<InvitationListed>>.Success([.. (await invitations.ListAsync(operation.Organization, ct)).Select(i =>
-            new InvitationListed(i.Id, i.Address, i.Role, i.InvitedBy, i.InvitedAt, i.ExpiresAt, i.State.ToString().ToLowerInvariant(), i.EndedAt))]);
+            new InvitationListed(i.Id, i.Address, [.. i.Roles.Select(OrganizationRoles.Listed)], i.InvitedBy, i.InvitedAt, i.ExpiresAt, i.State.ToString().ToLowerInvariant(), i.EndedAt))]);
 }
 
 internal sealed class InviteMemberHandler(IInvitations invitations, LeveeOptions options) : IOperationHandler<InviteMember, Guid>
@@ -25,11 +25,12 @@ internal sealed class InviteMemberHandler(IInvitations invitations, LeveeOptions
         {
             return Error.Validation(LeveeErrors.InvalidInput, $"An invitation waits 1 to {LongestDays} days.");
         }
-        if (!options.Roles.Declares(operation.Role))
+        var requested = OrganizationRoles.Requested(operation.Roles, options);
+        if (!requested.IsSuccess)
         {
-            return Error.Validation(LeveeErrors.InvalidInput, $"'{operation.Role}' is no role: one of {string.Join(", ", options.Roles.Names)}.");
+            return requested.Error;
         }
-        var invited = await invitations.InviteAsync(operation.Organization, operation.Address, operation.Role, context.Now.AddDays(operation.Days), ct);
+        var invited = await invitations.InviteAsync(operation.Organization, operation.Address, requested.Value, context.Now.AddDays(operation.Days), ct);
         return invited.IsSuccess ? invited.Value.Id : invited.Error;
     }
 }

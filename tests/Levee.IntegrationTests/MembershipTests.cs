@@ -12,7 +12,7 @@ namespace Levee.IntegrationTests;
 /// partition's operation admits only its members whose role grants it, with no admission of the app's, and a membership
 /// commits with the write that grants it. As the runtime role, never the owner.
 /// </summary>
-public sealed class MembershipTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed partial class MembershipTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -45,7 +45,7 @@ public sealed class MembershipTests(PostgresFixture postgres) : IClassFixture<Po
         await using var connection = new NpgsqlConnection(owner);
         await connection.OpenAsync(Ct);
         await using var transaction = await connection.BeginTransactionAsync(Ct);
-        var made = await LeveeOwner.GrantMembershipAsync(transaction, partition, subject, role, Ct);
+        var made = await LeveeOwner.GrantMembershipAsync(transaction, partition, subject, [role], Ct);
         await transaction.CommitAsync(Ct);
         return made;
     }
@@ -63,7 +63,7 @@ public sealed class MembershipTests(PostgresFixture postgres) : IClassFixture<Po
         await using var connection = new NpgsqlConnection(db.Owner);
         await connection.OpenAsync(Ct);
         await using var command = new NpgsqlCommand(
-            $"select coalesce(string_agg(subject || ':' || role, ',' order by subject), '') from levee_membership where partition = '{partition}'", connection);
+            $"select coalesce(string_agg(subject || ':' || array_to_string(declared_roles, ','), ',' order by subject), '') from levee_membership where partition = '{partition}'", connection);
         return (string)(await command.ExecuteScalarAsync(Ct))!;
     }
 
@@ -75,7 +75,8 @@ public sealed class MembershipTests(PostgresFixture postgres) : IClassFixture<Po
         builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(m => m
             .Role("owner", "member.read", "member.write", "member.admin")
             .Role("writer", "member.read", "member.write")
-            .Role("reader", "member.read")));
+            .Role("reader", "member.read")
+            .Role("noter", "member.write")));
         builder.Services.AddDbContext<MembershipDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
         builder.Services.AddLeveePostgres<MembershipDb>();
         builder.Services.AddSingleton<IAccessPolicy, MembershipAccess>();
@@ -206,7 +207,7 @@ public sealed class MembershipTests(PostgresFixture postgres) : IClassFixture<Po
         }
         if (pin)
         {
-            await using var pinned = new NpgsqlCommand("select public.levee_membership_pin()", connection, transaction);
+            await using var pinned = new NpgsqlCommand("select count(*) from public.levee_membership_pin_inherited()", connection, transaction);
             await pinned.ExecuteScalarAsync(Ct);
         }
         return (connection, transaction);
@@ -271,8 +272,8 @@ public sealed class MembershipTests(PostgresFixture postgres) : IClassFixture<Po
             return transaction;
         }
         var replacing = await InAcmeAsync(first);
-        await ScalarAsync(first, replacing, "select public.levee_membership_grant('b1', 'owner', 'owner')");
-        await ScalarAsync(first, replacing, "select public.levee_membership_grant('c1', 'owner', 'owner')");
+        await ScalarAsync(first, replacing, "select public.levee_membership_grant('b1', array['owner'], array[]::uuid[], 'owner')");
+        await ScalarAsync(first, replacing, "select public.levee_membership_grant('c1', array['owner'], array[]::uuid[], 'owner')");
         await ScalarAsync(first, replacing, "select public.levee_membership_revoke('ada', 'owner')");
         var removingB = await InAcmeAsync(second);
         var removingC = await InAcmeAsync(third);

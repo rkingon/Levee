@@ -23,6 +23,10 @@ internal interface ICallContext
     WorkScope Scope { get; }
 }
 
+[Brief("A page hiding the buttons its person can't use here",
+    Shape = "A read of the app's own at the place (an IScopedOperation) answering context.Access: the access words the caller may use there, its roles' together held to its credential, null where nothing limits it; the page asks it as it renders. GET /ops?scope=<scope key> (?parent=<parent> at an organization's level) hides from a member what a membership there decides and none of their roles grants. Both only tell: every call is still the policy's.",
+    Index = "`context.Access` in a read of the app's at the place; `GET /ops?scope=`",
+    Doc = "docs/security.md#What a caller may do here")]
 public sealed class OperationContext(Principal principal, OperationDescriptor descriptor, WorkScope scope, DateTimeOffset now) : ICallContext
 {
     public Principal Principal { get; } = principal;
@@ -30,20 +34,42 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     public WorkScope Scope { get; } = scope;
 
     /// <summary>
-    /// The caller's role here, when it's a member (<see cref="IMemberPrincipal"/>), as the unit of work found it opening: in a
-    /// partition its own role there, else the one its parent's membership gives (<see cref="ParentRole"/>); at a parent's level
-    /// its role at the parent. Null for every other caller and scope.
+    /// The roles the caller holds here, when it's a member (<see cref="IMemberPrincipal"/>), as the unit of work found them
+    /// opening: in a partition its own there and those its parent's membership gives, together, any of them granting what it may do;
+    /// at a parent's level its roles at the parent. Empty for every other caller and scope.
     /// </summary>
-    public string? Role { get; internal init; }
+    public IReadOnlySet<MembershipRole> Roles => Held?.All ?? RoleSet.Empty;
 
-    /// <summary>
-    /// In a partition, the member's role at its parent, which reaches it too: what it may do here is what either role grants.
-    /// Null where it holds none there, at a parent's own level, and for every other caller.
-    /// </summary>
-    public string? ParentRole { get; internal init; }
+    /// <summary>The member's roles here as pinned, its own and its parent's apart; null for a caller that isn't a member here.</summary>
+    internal HeldRoles? Held { get; init; }
 
     /// <summary>The access words the member's roles here grant, together; null for a caller that isn't a member here.</summary>
-    internal IReadOnlySet<string>? MemberGrants(MembershipRoles roles) => Role is null && ParentRole is null ? null : roles.GrantsOf(Role, ParentRole);
+    internal IReadOnlySet<string>? MemberGrants => Held?.Access;
+
+    /// <summary>
+    /// The access words the caller may use here, as the unit of work found them opening, for a page hiding what it can't do: a
+    /// member's (<see cref="IMemberPrincipal"/>) what their roles here grant together, of those some operation declares, held to
+    /// what their credential was issued (a delegate's consent, a job's enqueuer's); any other caller's its credential's words.
+    /// Null where nothing limits the caller: the access policy alone decides. It only tells: each call is still the policy's and
+    /// the admissions'. A read that reads it isn't kept, nor any read it's part of, so no cached answer hands it to another caller.
+    /// </summary>
+    public IReadOnlySet<string>? Access
+    {
+        get
+        {
+            // An admission judging this call reads it for the call alone; read anywhere else, it may be in what a read answers.
+            if (!(AmbientOperation.Checking && ReferenceEquals(AmbientOperation.CheckedFor, this)))
+            {
+                ReadsBeyondEveryPartition();
+            }
+            return (_access ??= new(() => CredentialLimits.Here(Principal, Held, Declared))).Value;
+        }
+    }
+
+    private Lazy<IReadOnlySet<string>?>? _access;
+
+    /// <summary>The access words some operation of the catalog declares, which <see cref="Access"/> is held to; null outside the dispatcher's calls.</summary>
+    internal IReadOnlySet<string>? Declared { get; init; }
 
     /// <summary>
     /// Whether its operation declares <see cref="Effects.Write"/>: what a port's change of the app's data is held to. A writable
@@ -213,8 +239,8 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     internal KeyedSend? Keyed { get; set; }
 
     /// <summary>
-    /// What it reads no partition's generation covers (a member's own partitions, across all of them): no read it's part of,
-    /// however many sends, admissions or streams up, keeps its result.
+    /// What it reads no partition's generation covers (a member's own partitions, across all of them), or its caller's alone
+    /// (<see cref="Access"/>): no read it's part of, however many sends, admissions or streams up, keeps its result.
     /// </summary>
     internal void ReadsBeyondEveryPartition()
     {
@@ -565,7 +591,7 @@ internal enum Joined
     Doc = "docs/security.md#A tenant founded by a person")]
 public enum Join
 {
-    /// <summary>No join: a member of the partition runs it, as their role there grants.</summary>
+    /// <summary>No join: a member of the partition runs it, as their roles there grant.</summary>
     None,
 
     /// <summary>
@@ -576,7 +602,7 @@ public enum Join
 
     /// <summary>
     /// The caller accepts an invitation to the partition sent to one of their verified addresses (<see cref="IInvitations"/>),
-    /// becoming a member with its role: refused <see cref="LeveeErrors.Uninvited"/> where no pending invitation names them.
+    /// becoming a member with its roles: refused <see cref="LeveeErrors.Uninvited"/> where no pending invitation names them.
     /// </summary>
     Invited,
 }
@@ -652,8 +678,9 @@ public interface IAdmission
 
 /// <summary>
 /// Who a listing is for, and where its admissions read (<see cref="IAdmission.ListsAsync"/>). A listing has no input, so its
-/// scope is the caller's own: an <see cref="IScopedPrincipal"/>'s key, an <see cref="IParentScopedPrincipal"/>'s parent,
-/// otherwise none (<see cref="WorkScope.Unscoped"/>, what every scope shares). It's no operation: what reads only within one
+/// scope is the place its request names, which only a member names (<c>GET /ops?scope=</c>, <c>?parent=</c>), else the caller's
+/// own: an <see cref="IScopedPrincipal"/>'s key, an <see cref="IParentScopedPrincipal"/>'s parent, otherwise none
+/// (<see cref="WorkScope.Unscoped"/>, what every scope shares). It's no operation: what reads only within one
 /// (<see cref="IBilledSends"/>) refuses here.
 /// </summary>
 public sealed class ListingContext(Principal principal, WorkScope scope)
@@ -859,16 +886,11 @@ internal interface IUnitOfWork : IAsyncDisposable
     WorkScope Scope { get; }
 
     /// <summary>
-    /// A member's role in the partition, as the unit of work pinned it opening (<see cref="IMemberPrincipal"/>); null for
-    /// every other caller and scope.
+    /// A member's roles as the unit of work pinned them opening (<see cref="IMemberPrincipal"/>): their own in the partition, or
+    /// at a parent's level the parent's, and in a partition their parent's, which reach it too, with what the tenant roles among
+    /// them grant; null for every other caller and scope.
     /// </summary>
-    string? MemberRole => null;
-
-    /// <summary>
-    /// A member's role at the partition's parent, as the unit of work pinned it opening, which reaches the partition too; null
-    /// where none, and at a parent's own level.
-    /// </summary>
-    string? MemberParentRole => null;
+    PinnedRoles? Pinned => null;
 
     /// <summary>How a person's joining write found them as it opened: joined now, or a member already.</summary>
     Joined Joined => Joined.None;

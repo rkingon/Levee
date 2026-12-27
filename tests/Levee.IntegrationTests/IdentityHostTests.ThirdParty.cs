@@ -128,7 +128,7 @@ public sealed partial class IdentityHostTests
                 }
                 map?.Invoke(app);
             },
-            roles: m => m.Role("owner", "member.read", "keys", "integration", "anywhere", "signed-in", "anyone").Role("viewer", "integration", "signed-in"),
+            roles: m => m.Role("owner", "member.read", "keys", "integration", "anywhere", "signed-in", "anyone").Role("viewer", "integration", "signed-in").Role("keyholder", "keys").Assignable("keys"),
             environment: environment, application: application, settings: settings, front: front, staff: staff, ops: ops);
 
     private HttpClient Connector(WebApplication app)
@@ -139,12 +139,12 @@ public sealed partial class IdentityHostTests
         return http;
     }
 
-    private async Task MemberAsync(Database db, string partition, string subject, string role)
+    private async Task MemberAsync(Database db, string partition, string subject, params string[] roles)
     {
         await using var owner = new NpgsqlConnection(db.Owner);
         await owner.OpenAsync(Ct);
         await using var transaction = await owner.BeginTransactionAsync(Ct);
-        await LeveeOwner.GrantMembershipAsync(transaction, partition, subject, role, Ct);
+        await LeveeOwner.GrantMembershipAsync(transaction, partition, subject, [.. roles], Ct);
         await transaction.CommitAsync(Ct);
     }
 
@@ -421,6 +421,45 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task A_member_consents_to_what_any_of_their_roles_there_grants_together()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await ThirdPartyHostAsync(db);
+        using var http = Connector(app);
+        var kim = await UserAsync(app, "kim@example.test", "Correct-horse-3");
+        await MemberAsync(db, "acme", kim, "viewer", "keyholder");
+
+        var both = Start(scope: "integration keys");
+        var answered = Returned(await AnswerAsync(http, await SignedInAsync(http, both.Authorize, "kim@example.test", "Correct-horse-3")));
+
+        Assert.NotNull(answered["code"]);
+    }
+
+    /// <summary>A delegate's consent is held to what the member's roles there grant as it's asked: a tenant's role edited since grants it no longer.</summary>
+    [Fact]
+    public async Task A_member_consents_to_what_a_tenant_role_grants_them_there_as_it_is_now()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await ThirdPartyHostAsync(db);
+        using var http = Connector(app);
+        var kim = await UserAsync(app, "kim@example.test", "Correct-horse-3");
+        await MemberAsync(db, "acme", kim, "viewer");
+        var role = Guid.CreateVersion7();
+        await OwnerAsync(db, $"""
+            insert into levee_tenant_role (id, partition, name, access) values ('{role}', 'acme', 'Keyholder', array['keys']);
+            update levee_membership set tenant_roles = array['{role}']::uuid[] where partition = 'acme' and subject = '{kim}';
+            """);
+
+        var granted = Returned(await AnswerAsync(http, await SignedInAsync(http, Start(scope: "integration keys").Authorize, "kim@example.test", "Correct-horse-3")));
+        await OwnerAsync(db, $"update levee_tenant_role set access = array['integration'] where id = '{role}'");
+        var refused = Returned(await AnswerAsync(http, await http.GetAsync(Start(scope: "integration keys").Authorize, Ct)));
+
+        Assert.NotNull(granted["code"]);
+        Assert.Equal("invalid_scope", refused["error"]);
+        Assert.Contains("access.beyond_issuer", refused["error_description"], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_metadata_document_is_held_to_its_redirect_uris_and_fetched_from_no_private_address()
     {
         var db = await DatabaseAsync();
@@ -609,7 +648,7 @@ public sealed partial class IdentityHostTests
             {LeveeSchema.Grants("app")}
             select set_config('levee.platform', 'on', true);
             insert into projects values ('rocket', 'acme-org');
-            insert into levee_parent_membership (parent, subject, role) values ('acme-org', '{subject}', 'owner');
+            insert into levee_parent_membership (parent, subject, declared_roles) values ('acme-org', '{subject}', array['owner']);
             """, owner, transaction);
         await setup.ExecuteNonQueryAsync(Ct);
         await transaction.CommitAsync(Ct);

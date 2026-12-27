@@ -7,7 +7,7 @@ namespace Levee.EntityFrameworkCore;
 /// database only inside an operation's unit of work (LEVEE018 holds this to Tools and tests).
 /// </summary>
 [Brief("A tenant the platform seeds, and its first member",
-    Shape = "A verb the app writes in its Tool (the scaffold's has none): LeveeOwner.GrantMembershipAsync(transaction, tenant, subject, \"<top role>\", ct) in the owner's own transaction, into a tenant with no member yet; dotnet levee dev tool -- first-member <tenant> <subject> in development. Every later member through an operation.",
+    Shape = "A verb the app writes in its Tool (the scaffold's has none): LeveeOwner.GrantMembershipAsync(transaction, tenant, subject, [\"<top role>\"], ct) in the owner's own transaction, into a tenant with no member yet; dotnet levee dev tool -- first-member <tenant> <subject> in development. Every later member through an operation.",
     Index = "`LeveeOwner.GrantMembershipAsync` in a verb of the Tool's",
     Doc = "docs/postgres.md#A tenant the platform seeds")]
 public static class LeveeOwner
@@ -117,23 +117,25 @@ public static class LeveeOwner
     }
 
     /// <summary>
-    /// Makes <paramref name="subject"/> a member of <paramref name="partition"/> as <paramref name="role"/>, in the owner's own
-    /// transaction: a Tool's bootstrap of a partition's first member (its owner, the top role), before anyone is there to grant
-    /// it through an operation. A membership there already is kept as it is, so a rerun never demotes anyone. Its partition's
-    /// kept reads are dropped as it commits. A Tool's alone (LEVEE018).
+    /// Makes <paramref name="subject"/> a member of <paramref name="partition"/> holding <paramref name="roles"/>, in the owner's
+    /// own transaction: a Tool's bootstrap of a partition's first member (its owner, the top role), before anyone is there to
+    /// grant it through an operation. A membership there already is kept as it is, so a rerun never demotes anyone. Its
+    /// partition's kept reads are dropped as it commits. Nothing here checks the roles are declared (the Tool knows none). A
+    /// Tool's alone (LEVEE018).
     /// </summary>
     /// <returns>Whether it made the membership.</returns>
-    public static Task<bool> GrantMembershipAsync(System.Data.Common.DbTransaction transaction, string partition, string subject, string role, CancellationToken ct) =>
-        GrantMembershipAsync(transaction, partition, subject, role, "public", ct);
+    public static Task<bool> GrantMembershipAsync(System.Data.Common.DbTransaction transaction, string partition, string subject, IReadOnlyCollection<MembershipRole> roles,
+        CancellationToken ct) =>
+        GrantMembershipAsync(transaction, partition, subject, roles, "public", ct);
 
-    /// <summary>As <see cref="GrantMembershipAsync(System.Data.Common.DbTransaction, string, string, string, CancellationToken)"/>, where Levee's objects are in <paramref name="schema"/>.</summary>
-    public static async Task<bool> GrantMembershipAsync(System.Data.Common.DbTransaction transaction, string partition, string subject, string role, string schema,
-        CancellationToken ct)
+    /// <summary>As <see cref="GrantMembershipAsync(System.Data.Common.DbTransaction, string, string, IReadOnlyCollection{MembershipRole}, CancellationToken)"/>, where Levee's objects are in <paramref name="schema"/>.</summary>
+    public static async Task<bool> GrantMembershipAsync(System.Data.Common.DbTransaction transaction, string partition, string subject, IReadOnlyCollection<MembershipRole> roles,
+        string schema, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(transaction);
         ArgumentException.ThrowIfNullOrWhiteSpace(partition);
         ArgumentException.ThrowIfNullOrWhiteSpace(subject);
-        ArgumentException.ThrowIfNullOrWhiteSpace(role);
+        var names = Names(roles);
         ArgumentNullException.ThrowIfNull(schema);
         LeveeSchema.Identifier(schema, nameof(schema));
         if (partition.Contains(WorkScope.PartitionSeparator, StringComparison.Ordinal))
@@ -156,12 +158,12 @@ public static class LeveeOwner
         grant.Transaction = transaction;
         grant.CommandText = $"""
             with made as (
-              insert into {schema}.{LeveeSchema.MembershipTable} (partition, subject, role) values ($1, $2, $3)
+              insert into {schema}.{LeveeSchema.MembershipTable} (partition, subject, declared_roles) values ($1, $2, $3)
               on conflict do nothing returning partition
             )
             select {schema}.levee_read_generation_count(made.partition)::text from made
             """;
-        foreach (var value in new object[] { partition, subject, role })
+        foreach (var value in new object[] { partition, subject, names })
         {
             var parameter = grant.CreateParameter();
             parameter.Value = value;
@@ -171,26 +173,27 @@ public static class LeveeOwner
     }
 
     /// <summary>
-    /// Makes <paramref name="subject"/> a member of <paramref name="parent"/> (an organization) as <paramref name="role"/>, in the
-    /// owner's own transaction: a Tool's import of an existing installation's members into Levee's, as
-    /// <see cref="GrantMembershipAsync(System.Data.Common.DbTransaction, string, string, string, CancellationToken)"/> is a
+    /// Makes <paramref name="subject"/> a member of <paramref name="parent"/> (an organization) holding <paramref name="roles"/>,
+    /// in the owner's own transaction: a Tool's import of an existing installation's members into Levee's, as
+    /// <see cref="GrantMembershipAsync(System.Data.Common.DbTransaction, string, string, IReadOnlyCollection{MembershipRole}, CancellationToken)"/> is a
     /// partition's. A membership there already is kept as it is, so a rerun never demotes anyone; the parent's key is the one its
     /// column spells. The memberships it leaves at commit must include a holder of the top role, which nothing here checks (the
-    /// Tool knows no roles): import the owner too, and a subject already a member keeps their role. Every kept read is dropped as
-    /// it commits, since the role reaches every partition under the parent. A Tool's alone (LEVEE018).
+    /// Tool knows no roles): import the owner too, and a subject already a member keeps their roles. Every kept read is dropped
+    /// as it commits, since the roles reach every partition under the parent. A Tool's alone (LEVEE018).
     /// </summary>
     /// <returns>Whether it made the membership.</returns>
-    public static Task<bool> GrantParentMembershipAsync(System.Data.Common.DbTransaction transaction, string parent, string subject, string role, CancellationToken ct) =>
-        GrantParentMembershipAsync(transaction, parent, subject, role, "public", ct);
+    public static Task<bool> GrantParentMembershipAsync(System.Data.Common.DbTransaction transaction, string parent, string subject, IReadOnlyCollection<MembershipRole> roles,
+        CancellationToken ct) =>
+        GrantParentMembershipAsync(transaction, parent, subject, roles, "public", ct);
 
-    /// <summary>As <see cref="GrantParentMembershipAsync(System.Data.Common.DbTransaction, string, string, string, CancellationToken)"/>, where Levee's objects are in <paramref name="schema"/>.</summary>
-    public static async Task<bool> GrantParentMembershipAsync(System.Data.Common.DbTransaction transaction, string parent, string subject, string role, string schema,
-        CancellationToken ct)
+    /// <summary>As <see cref="GrantParentMembershipAsync(System.Data.Common.DbTransaction, string, string, IReadOnlyCollection{MembershipRole}, CancellationToken)"/>, where Levee's objects are in <paramref name="schema"/>.</summary>
+    public static async Task<bool> GrantParentMembershipAsync(System.Data.Common.DbTransaction transaction, string parent, string subject, IReadOnlyCollection<MembershipRole> roles,
+        string schema, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(transaction);
         ArgumentException.ThrowIfNullOrWhiteSpace(parent);
         ArgumentException.ThrowIfNullOrWhiteSpace(subject);
-        ArgumentException.ThrowIfNullOrWhiteSpace(role);
+        var names = Names(roles);
         ArgumentNullException.ThrowIfNull(schema);
         LeveeSchema.Identifier(schema, nameof(schema));
         var connection = transaction.Connection
@@ -213,18 +216,30 @@ public static class LeveeOwner
         // A parent's role reaches every partition under it, so the generation every kept read holds moves, not one partition's.
         grant.CommandText = $"""
             with made as (
-              insert into {schema}.{LeveeSchema.ParentMembershipTable} (parent, subject, role) values ($1, $2, $3)
+              insert into {schema}.{LeveeSchema.ParentMembershipTable} (parent, subject, declared_roles) values ($1, $2, $3)
               on conflict do nothing returning parent
             )
             select {schema}.levee_read_generation_count(null)::text from made
             """;
-        foreach (var value in new object[] { spelled, subject, role })
+        foreach (var value in new object[] { spelled, subject, names })
         {
             var parameter = grant.CreateParameter();
             parameter.Value = value;
             grant.Parameters.Add(parameter);
         }
         return await grant.ExecuteScalarAsync(ct) is not null;
+    }
+
+    /// <summary>
+    /// A Tool's set of roles as a row keeps it: each once, in ordinal order. Declared ones alone: a tenant's role is defined and
+    /// granted by its own people's operations, after the first owner this bootstraps.
+    /// </summary>
+    private static string[] Names(IReadOnlyCollection<MembershipRole> roles)
+    {
+        var copied = MembershipRoles.Copied(roles, nameof(roles));
+        return Array.Find(copied, r => r is not DeclaredRole) is { } tenant
+            ? throw new ArgumentException($"A Tool grants declared roles alone, and {tenant} is a tenant's: grant it from an operation of the tenant's, once its first owner is there.", nameof(roles))
+            : [.. copied.Cast<DeclaredRole>().Select(r => r.Name).Order(StringComparer.Ordinal)];
     }
 
     /// <summary>

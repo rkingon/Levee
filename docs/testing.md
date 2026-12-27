@@ -556,7 +556,7 @@ await OwnerWork.RunAsync(source, "app", "jobs", "identity", [], null, null, ["fi
 await using (var connection = await source.OpenConnectionAsync(Ct))
 await using (var member = await connection.BeginTransactionAsync(Ct))
 {
-    await LeveeOwner.GrantMembershipAsync(member, "globex", "bo", "member", Ct);
+    await LeveeOwner.GrantMembershipAsync(member, "globex", "bo", ["member"], Ct);
     await member.CommitAsync(Ct);
 }
 // Already a member there, so the verb makes no owner of them.

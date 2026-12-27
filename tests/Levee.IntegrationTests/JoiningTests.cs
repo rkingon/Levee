@@ -13,7 +13,7 @@ namespace Levee.IntegrationTests;
 /// A person joining a partition as their write's unit of work opens: founding one no one holds, or accepting an invitation to
 /// one of their verified addresses; and the invitations themselves. As the runtime role, never the owner.
 /// </summary>
-public sealed class JoiningTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>
+public sealed partial class JoiningTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -37,7 +37,7 @@ public sealed class JoiningTests(OwnPostgresFixture postgres) : IClassFixture<Ow
         await using var connection = new NpgsqlConnection(owner);
         await connection.OpenAsync(Ct);
         await using var transaction = await connection.BeginTransactionAsync(Ct);
-        await LeveeOwner.GrantMembershipAsync(transaction, Acme, "ada", "owner", Ct);
+        await LeveeOwner.GrantMembershipAsync(transaction, Acme, "ada", ["owner"], Ct);
         await transaction.CommitAsync(Ct);
         return new(owner, app);
     }
@@ -59,7 +59,7 @@ public sealed class JoiningTests(OwnPostgresFixture postgres) : IClassFixture<Ow
     }
 
     private static async Task<string> MembersAsync(Database db, string partition) =>
-        (string)(await OwnerScalarAsync(db, $"select coalesce(string_agg(subject || ':' || role, ',' order by subject), '') from levee_membership where partition = '{partition}'"))!;
+        (string)(await OwnerScalarAsync(db, $"select coalesce(string_agg(subject || ':' || array_to_string(declared_roles, ','), ',' order by subject), '') from levee_membership where partition = '{partition}'"))!;
 
     private static async Task<long> NotesAsync(Database db, string workspace) =>
         (long)(await OwnerScalarAsync(db, $"select count(*) from member_notes where workspace = '{workspace}'"))!;
@@ -581,8 +581,8 @@ public sealed class JoiningTests(OwnPostgresFixture postgres) : IClassFixture<Ow
         var address = $"{eve}@example.test";
         Assert.True((await dispatcher.SendAsync(new InviteByAddress(Acme, address, "reader"), new Person("ada"), Ct)).IsSuccess);
         await OwnerAsync(db.Owner, $"""
-            insert into levee_parent_invitation (id, parent, address, canonical, role, invited_by, expires_at)
-              values (gen_random_uuid(), '{organization}', '{address}', '{Addresses.Canonical(address)}', 'reader', 'ada', now() + interval '7 days');
+            insert into levee_parent_invitation (id, parent, address, canonical, declared_roles, invited_by, expires_at)
+              values (gen_random_uuid(), '{organization}', '{address}', '{Addresses.Canonical(address)}', array['reader'], 'ada', now() + interval '7 days');
             drop function levee_invitation_standing(text[]);
             update levee_module set version = 1 where name = 'invitations';
             """);

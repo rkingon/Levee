@@ -27,14 +27,43 @@ public sealed partial class Dispatcher
     internal CatalogListing Listing() => new(this, OwnedScope.Of(scopes, log, "a listing"));
 
     /// <summary>
-    /// Which of <paramref name="operations"/> are listed to <paramref name="principal"/>, in their order: as
-    /// <see cref="CatalogListing.ListedAsync"/>, in a listing of its own.
+    /// Which of <paramref name="operations"/> are listed to <paramref name="principal"/>, in their order, at
+    /// <paramref name="place"/> where the request names one: as <see cref="CatalogListing.ListedAsync"/>, in a listing of its own.
     /// </summary>
     internal async Task<Result<IReadOnlyList<OperationDescriptor>>> ListedAsync(Principal principal, IEnumerable<OperationDescriptor> operations,
-        CancellationToken ct)
+        CancellationToken ct, ListingPlace? place = null)
     {
         await using var listing = Listing();
-        return await listing.ListedAsync(principal, operations, ct);
+        return await listing.ListedAsync(principal, operations, ct, place);
+    }
+
+    /// <summary>
+    /// Whether a member's roles decide <paramref name="descriptor"/> at <paramref name="scope"/>: what <see cref="RoleRefuses"/>
+    /// judges, and a listing at a place hides by.
+    /// </summary>
+    private static bool MembershipJudges(OperationDescriptor descriptor, Principal principal, WorkScope scope) =>
+        // A joining write is the policy's to grant: the caller's role there is the one it joins as, or already holds. A caller
+        // held to a parent reads at its level by that hold, not a membership.
+        principal is IMemberPrincipal && (scope.Key is not null || scope.Parent is not null) && descriptor.Joins == Join.None
+        && !(scope.Parent is not null && principal is IParentScopedPrincipal);
+
+    /// <summary>
+    /// Whether <paramref name="descriptor"/> runs at <paramref name="at"/>, a listing's place, and a member's roles there decide
+    /// it: a partition's operation whose input names the partition, or that runs in the caller's own scope where that's the
+    /// place; a parent's level's whose input names the parent. One that runs elsewhere, or that no membership decides, isn't.
+    /// </summary>
+    private static bool JudgedAt(OperationDescriptor descriptor, Principal principal, WorkScope at)
+    {
+        if (descriptor.Platform || descriptor.Unscoped)
+        {
+            return false;
+        }
+        var runsHere = descriptor.Level == ScopeLevel.Parent
+            ? at.Parent is not null && !descriptor.CallerScoped && typeof(IParentScopedOperation).IsAssignableFrom(descriptor.InputType)
+            : at.Key is not null && (descriptor.CallerScoped
+                ? (principal as IScopedPrincipal)?.ScopeKey == at.Key
+                : typeof(IScopedOperation).IsAssignableFrom(descriptor.InputType));
+        return runsHere && MembershipJudges(descriptor, principal, at);
     }
 
     private static bool Lists(IAdmission admission) =>
@@ -90,13 +119,32 @@ public sealed partial class Dispatcher
         /// admission that throws fails the listing, as it fails a call: answered internal, never as every operation.
         /// </summary>
         public async Task<Result<IReadOnlyList<OperationDescriptor>>> ListedAsync(Principal principal, IEnumerable<OperationDescriptor> operations,
-            CancellationToken ct)
+            CancellationToken ct, ListingPlace? place = null)
         {
             using var alone = AmbientOperation.Suspend();
             ArgumentNullException.ThrowIfNull(principal);
             ArgumentNullException.ThrowIfNull(operations);
+            List<OperationDescriptor> asked = [.. operations];
+            if (asked.Count == 0)
+            {
+                return asked;
+            }
+            Result<WorkScope> at;
+            try
+            {
+                // The app's own getters (its principal's keys) run here, so a throw is the listing's failure.
+                at = ListingScope(principal, place);
+            }
+            catch (Exception e)
+            {
+                return dispatcher.Unexpected(e, asked[0]);
+            }
+            if (!at.IsSuccess)
+            {
+                return at.Error;
+            }
             List<OperationDescriptor> listed = [];
-            foreach (var operation in operations)
+            foreach (var operation in asked)
             {
                 bool lists;
                 try
@@ -115,15 +163,17 @@ public sealed partial class Dispatcher
                     listed.Add(operation);
                 }
             }
-            return listed.Count == 0 ? listed : await AdmittedAsync(principal, listed, ct);
+            return listed.Count == 0 ? listed : await AdmittedAsync(principal, listed, at.Value, ct);
         }
 
         /// <summary>
-        /// What the admissions that answer listing leave of <paramref name="listed"/>. An admission has no input to judge here,
-        /// so it isn't asked <see cref="IAdmission.AdmitAsync"/> with one made up: it answers what it refuses whatever the
-        /// input, for the whole list at once, so a long catalog is one read of its, never one per operation.
+        /// What the member's roles at the listing's place and the admissions that answer listing leave of <paramref name="listed"/>,
+        /// in one read-only unit of work there. An admission has no input to judge here, so it isn't asked
+        /// <see cref="IAdmission.AdmitAsync"/> with one made up: it answers what it refuses whatever the input, for the whole list at
+        /// once, so a long catalog is one read of its, never one per operation.
         /// </summary>
-        private async Task<Result<IReadOnlyList<OperationDescriptor>>> AdmittedAsync(Principal principal, List<OperationDescriptor> listed, CancellationToken ct)
+        private async Task<Result<IReadOnlyList<OperationDescriptor>>> AdmittedAsync(Principal principal, List<OperationDescriptor> listed, WorkScope scope,
+            CancellationToken ct)
         {
             // What a failure is logged against, whatever the admissions leave.
             var first = listed[0];
@@ -132,7 +182,9 @@ public sealed partial class Dispatcher
             {
                 return dispatcher.Unexpected(unresolved, first);
             }
-            if (admissions.Count == 0)
+            // A member at a place is pinned to their membership there, which is what hides what their roles don't grant.
+            var judged = principal is IMemberPrincipal && (scope.Key is not null || scope.Parent is not null);
+            if (admissions.Count == 0 && !judged)
             {
                 return listed;
             }
@@ -140,10 +192,24 @@ public sealed partial class Dispatcher
             try
             {
                 factory = services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
-                // The app's own getters (its principal's keys) run here, so a throw is the listing's failure.
-                var scope = ListingScope(principal);
-                var context = new ListingContext(principal, scope);
                 await using var unit = await factory.BeginAsync(scope, principal, Unwitnessed.Instance, ct);
+                if (judged)
+                {
+                    if (dispatcher.Held(unit) is { } held)
+                    {
+                        listed = [.. listed.Where(o => !JudgedAt(o, principal, scope) || held.Access.Contains(o.Access))];
+                    }
+                    // At its own parent's level, a caller held to it reads by that hold, a member there or not.
+                    else if (!(scope.Parent is not null && principal is IParentScopedPrincipal))
+                    {
+                        return Error.Forbidden(LeveeErrors.NotAMember, "The caller isn't a member here.");
+                    }
+                    if (listed.Count == 0 || admissions.Count == 0)
+                    {
+                        return listed;
+                    }
+                }
+                var context = new ListingContext(principal, scope);
                 // Each is handed what the policy listed, never what another left, so none's answer hangs on their order.
                 var shown = listed.ToHashSet();
                 foreach (var admission in admissions)
@@ -168,16 +234,33 @@ public sealed partial class Dispatcher
         }
 
         /// <summary>
-        /// Where a listing's admissions read: the only scope known without an input, the caller's own. Its partition, else the
-        /// parent it's held to, else none; never every scope's, and never where the caller alone is refused (a guest elsewhere).
+        /// Where a listing is: the place the request names, which only a member names, and a caller bound to a place by its
+        /// credential names only as its own; else the caller's own, its partition, else the parent it's held to, else none.
+        /// Never every scope's, and never where the caller alone is refused (a guest elsewhere).
         /// </summary>
-        private static WorkScope ListingScope(Principal principal)
+        private static Result<WorkScope> ListingScope(Principal principal, ListingPlace? place)
         {
             var none = new WorkScope(null, ReadOnly: true) { Unscoped = true };
-            var own = principal is IScopedPrincipal { ScopeKey: { } key } && !string.IsNullOrWhiteSpace(key) ? new WorkScope(key, ReadOnly: true) { Holder = HeldBy(principal) }
-                : principal is IParentScopedPrincipal { ParentKey: { } parent } && !string.IsNullOrWhiteSpace(parent) ? new WorkScope(null, ReadOnly: true) { Parent = parent }
+            var key = principal is IScopedPrincipal { ScopeKey: { } k } && !string.IsNullOrWhiteSpace(k) ? k : null;
+            var parent = principal is IParentScopedPrincipal { ParentKey: { } p } && !string.IsNullOrWhiteSpace(p) ? p : null;
+            var own = key is not null ? new WorkScope(key, ReadOnly: true) { Holder = HeldBy(principal) }
+                : parent is not null ? new WorkScope(null, ReadOnly: true) { Parent = parent }
                 : none;
-            return CallerRefused("A listing", principal, own) is null ? own : none;
+            if (place is null)
+            {
+                return CallerRefused("A listing", principal, own) is null ? own : none;
+            }
+            if (principal is not IMemberPrincipal)
+            {
+                return Error.Forbidden(LeveeErrors.ScopeViolation, "A listing names its place for a member alone: any other caller's is its own scope's.");
+            }
+            var named = place.Scope is { } scope ? new WorkScope(scope, ReadOnly: true) { Holder = HeldBy(principal) } : new WorkScope(null, ReadOnly: true) { Parent = place.Parent };
+            // Its credential's place is the only one it acts in, so it's the only one it's listed at; one bound to none names none.
+            if (principal is IScopedPrincipal or IParentScopedPrincipal && (own.Unscoped || named.Key != own.Key || named.Parent != own.Parent))
+            {
+                return Error.Forbidden(LeveeErrors.ScopeViolation, "A listing names a place other than the one the caller's credential is bound to.");
+            }
+            return (CallerRefused("A listing", principal, named) ?? CredentialLimits.RefusesScope("A listing", principal, named)) is { } refused ? refused : named;
         }
 
         public async ValueTask DisposeAsync()
@@ -187,4 +270,21 @@ public sealed partial class Dispatcher
             await services.DisposeAsync();
         }
     }
+}
+
+/// <summary>Where a listing a request names is: a partition's scope key, or a parent's level; never both.</summary>
+internal sealed record ListingPlace
+{
+    private ListingPlace(string? scope, string? parent) => (Scope, Parent) = (scope, parent);
+
+    public string? Scope { get; }
+
+    public string? Parent { get; }
+
+    public static ListingPlace InScope(string key) => new(Checked(key), null);
+
+    public static ListingPlace AtParent(string parent) => new(null, Checked(parent));
+
+    private static string Checked(string key) =>
+        string.IsNullOrWhiteSpace(key) ? throw new ArgumentException("A listing's place names a key.", nameof(key)) : key;
 }

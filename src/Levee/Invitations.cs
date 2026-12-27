@@ -4,26 +4,27 @@ namespace Levee;
 
 /// <summary>
 /// Invitations to the operation's partition, by address: Levee's one table, each naming an address (an email, a phone number)
-/// and the role it grants, until it's accepted, declined, revoked or expires. Accepting is the invitee's own write, declared
+/// and the roles it grants, until it's accepted, declined, revoked or expires. Accepting is the invitee's own write, declared
 /// <c>Joins = Join.Invited</c>, by a person one of whose verified addresses it names (<see cref="IVerifiedAddresses"/>); who
 /// holds an address is never looked up as it's invited, so inviting one no one holds reads the same.
 /// </summary>
 [Brief("Who may do what",
-    Shape = "IInvitations in the partition's write: InviteAsync(address, role, expiresAt), RevokeAsync(id), ListAsync(); the invitee's MineAsync(), DeclineAsync(id) and accepting write (Joins = Join.Invited) against IVerifiedAddresses. Email: o.Invitations(i => i.Deliver(invite => new <YourSendInvitation>(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))), with the Levee.Invitations package referenced where the app's context is.",
+    Shape = "IInvitations in the partition's write: InviteAsync(address, [\"<YourRole>\", ...], expiresAt), RevokeAsync(id), ListAsync(); the invitee's MineAsync(), DeclineAsync(id) and accepting write (Joins = Join.Invited) against IVerifiedAddresses. Email: o.Invitations(i => i.Deliver(invite => new <YourSendInvitation>(invite.Id, invite.Address, invite.Partition, string.Join(\", \", invite.Roles), invite.Expires, invite.InvitedBy))), with the Levee.Invitations package referenced where the app's context is.",
     Index = "`IInvitations` in the partition's write, `Joins = Join.Invited` on the invitee's",
     Doc = "docs/security.md#An invitation by address")]
 [ProvidedByModule("Levee.Invitations")]
 public interface IInvitations
 {
     /// <summary>
-    /// Invites <paramref name="address"/> to the operation's partition as <paramref name="role"/> until
-    /// <paramref name="expiresAt"/>: from a partition's write, or to the parent from a member's write at its level. An address
-    /// already invited and not yet answered is invited again, the same invitation refreshed. Refused with <see cref="LeveeErrors.InvalidInput"/> for an address that's no email or
-    /// phone number, and <see cref="LeveeErrors.AccessBeyondIssuer"/> for a role granting what its caller doesn't hold (a member,
-    /// by its role here; a credential, by its access; one bound to a scope key, at all). With a delivery declared, its operation is
+    /// Invites <paramref name="address"/> to the operation's partition holding <paramref name="roles"/> (duplicates collapsed, at
+    /// least one) until <paramref name="expiresAt"/>: from a partition's write, or to the parent from a member's write at its
+    /// level. An address already invited and not yet answered is invited again, the same invitation refreshed with these roles.
+    /// Refused with <see cref="LeveeErrors.InvalidInput"/> for an address that's no email or phone number, and
+    /// <see cref="LeveeErrors.AccessBeyondIssuer"/> for a role granting what its caller doesn't hold (a member, by what its roles
+    /// here grant together; a credential, by its access; one bound to a scope key, at all). With a delivery declared, its operation is
     /// enqueued with it, as the platform (<see cref="InvitationSender.Subject"/>), its inviter named in its input.
     /// </summary>
-    Task<Result<Invitation>> InviteAsync(string address, string role, DateTimeOffset expiresAt, CancellationToken ct);
+    Task<Result<Invitation>> InviteAsync(string address, IReadOnlyCollection<MembershipRole> roles, DateTimeOffset expiresAt, CancellationToken ct);
 
     /// <summary>
     /// Revokes the partition's invitation <paramref name="id"/>, or at a parent's level the parent's: false when it has none of
@@ -50,13 +51,13 @@ public interface IInvitations
     Task<bool> DeclineAsync(Guid id, CancellationToken ct);
 
     /// <summary>
-    /// Invites <paramref name="address"/> to <paramref name="parent"/> as <paramref name="role"/> until <paramref name="expiresAt"/>:
-    /// from a platform write, never one sent from inside another operation, refused as <see cref="InviteAsync(string, string, DateTimeOffset, CancellationToken)"/>
-    /// refuses. A parent with no member yet is invited its first owner this way, by address, as the top role: accepting it
+    /// Invites <paramref name="address"/> to <paramref name="parent"/> holding <paramref name="roles"/> until <paramref name="expiresAt"/>:
+    /// from a platform write, never one sent from inside another operation, refused as <see cref="InviteAsync(string, IReadOnlyCollection{MembershipRole}, DateTimeOffset, CancellationToken)"/>
+    /// refuses. A parent with no member yet is invited its first owner this way, by address, holding the top role: accepting it
     /// (<c>Joins = Join.Invited</c> at the parent's level) makes them its owner. Delivered through <c>DeliverToParents</c>, its
     /// inviter the platform's caller.
     /// </summary>
-    Task<Result<Invitation>> InviteAsync(string parent, string address, string role, DateTimeOffset expiresAt, CancellationToken ct);
+    Task<Result<Invitation>> InviteAsync(string parent, string address, IReadOnlyCollection<MembershipRole> roles, DateTimeOffset expiresAt, CancellationToken ct);
 
     /// <summary>
     /// Revokes <paramref name="parent"/>'s invitation <paramref name="id"/>: false when it has none of that id still pending. From
@@ -88,12 +89,12 @@ public interface IAcceptsInvitation
     Guid? Invitation { get; }
 }
 
-/// <summary>An invitation of the partition, as its members see it.</summary>
-public sealed record Invitation(Guid Id, [property: Personal] string Address, string Role, string InvitedBy, DateTimeOffset InvitedAt, DateTimeOffset ExpiresAt,
+/// <summary>An invitation of the partition, as its members see it, and the roles accepting it grants.</summary>
+public sealed record Invitation(Guid Id, [property: Personal] string Address, IReadOnlySet<MembershipRole> Roles, string InvitedBy, DateTimeOffset InvitedAt, DateTimeOffset ExpiresAt,
     InvitationState State, DateTimeOffset? EndedAt);
 
 /// <summary>An invitation pending for the caller, as the invitee sees it: <c>Partition</c> the parent's key at <see cref="ScopeLevel.Parent"/>.</summary>
-public sealed record PendingInvitation(Guid Id, string Partition, string Role, DateTimeOffset ExpiresAt)
+public sealed record PendingInvitation(Guid Id, string Partition, IReadOnlySet<MembershipRole> Roles, DateTimeOffset ExpiresAt)
 {
     /// <summary>Whether it's to a partition or to a parent, which is accepted at the parent's level.</summary>
     public ScopeLevel Level { get; init; }
@@ -111,17 +112,23 @@ public enum InvitationState
 
 /// <summary>
 /// An invitation to deliver, as the app's declared operation is made from it: to <see cref="Address"/>, to join
-/// <see cref="Partition"/> as <see cref="Role"/>, until <see cref="Expires"/>, invited by <see cref="InvitedBy"/> (their subject).
+/// <see cref="Partition"/> holding <see cref="Roles"/>, until <see cref="Expires"/>, invited by <see cref="InvitedBy"/> (their subject).
 /// <see cref="Id"/> is the invitation's, the same for each refresh of it. It's sent as the platform
 /// (<see cref="InvitationSender.Subject"/>), so it goes whatever becomes of its inviter.
 /// </summary>
-public sealed record InvitationDelivery(Guid Id, string Address, string Partition, string Role, DateTimeOffset Expires, string InvitedBy)
+public sealed record InvitationDelivery(Guid Id, string Address, string Partition, IReadOnlySet<MembershipRole> Roles, DateTimeOffset Expires, string InvitedBy)
 {
     /// <summary>
     /// <see cref="ScopeLevel.Parent"/> for an invitation to a parent, delivered through <c>DeliverToParents</c>, its
     /// <see cref="Partition"/> the parent's key.
     /// </summary>
     public ScopeLevel Level { get; init; }
+
+    /// <summary>
+    /// Each of <see cref="Roles"/> by name, in the order it shows them: a declared one's as declared, a tenant's as it was named
+    /// when invited, so an email never shows an id.
+    /// </summary>
+    public IReadOnlyList<string> RoleNames { get; init; } = [];
 }
 
 /// <summary>Who an invitation's email is sent as: the platform, named so the access policy grants it the delivery alone.</summary>
@@ -219,7 +226,7 @@ internal sealed class UncomposedInvitations(CurrentOperation current) : IInvitat
 
     private InvalidOperationException Refused(string what) => new(UncomposedInvitations.Uncomposed.Format(Who, $"asked IInvitations to {what}"));
 
-    public Task<Result<Invitation>> InviteAsync(string address, string role, DateTimeOffset expiresAt, CancellationToken ct) => throw Refused("invite");
+    public Task<Result<Invitation>> InviteAsync(string address, IReadOnlyCollection<MembershipRole> roles, DateTimeOffset expiresAt, CancellationToken ct) => throw Refused("invite");
 
     public Task<bool> RevokeAsync(Guid id, CancellationToken ct) => throw Refused("revoke an invitation");
 
@@ -229,7 +236,7 @@ internal sealed class UncomposedInvitations(CurrentOperation current) : IInvitat
 
     public Task<bool> DeclineAsync(Guid id, CancellationToken ct) => throw Refused("decline an invitation");
 
-    public Task<Result<Invitation>> InviteAsync(string parent, string address, string role, DateTimeOffset expiresAt, CancellationToken ct) => throw Refused("invite");
+    public Task<Result<Invitation>> InviteAsync(string parent, string address, IReadOnlyCollection<MembershipRole> roles, DateTimeOffset expiresAt, CancellationToken ct) => throw Refused("invite");
 
     public Task<bool> RevokeAsync(string parent, Guid id, CancellationToken ct) => throw Refused("revoke an invitation");
 

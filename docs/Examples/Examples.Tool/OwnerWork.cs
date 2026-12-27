@@ -140,7 +140,7 @@ public static class OwnerWork
         if (args is ["first-member", var tenant, var member])
         {
             await using var seed = await connection.BeginTransactionAsync(ct);
-            if (await LeveeOwner.GrantMembershipAsync(seed, tenant, member, "owner", ct))
+            if (await LeveeOwner.GrantMembershipAsync(seed, tenant, member, ["owner"], ct))
             {
                 await using var held = new NpgsqlCommand("""
                     select (select count(*) from public.levee_membership where partition = $1) > 1
@@ -163,7 +163,7 @@ public static class OwnerWork
         {
             var persona = await LeveeIdentitySetup.PersonAsync(owner, address, ct);
             await using var seed = await connection.BeginTransactionAsync(ct);
-            await LeveeOwner.GrantMembershipAsync(seed, workspace, persona, "member", ct);
+            await LeveeOwner.GrantMembershipAsync(seed, workspace, persona, ["member"], ct);
             await seed.CommitAsync(ct);
         }
         // end-snippet

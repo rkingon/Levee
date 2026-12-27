@@ -146,7 +146,7 @@ public sealed partial class ScaffoldDevTests : IDisposable
             {
                 await owner.OpenAsync(Ct);
                 await using var transaction = await owner.BeginTransactionAsync(Ct);
-                Assert.True(await global::Levee.EntityFrameworkCore.LeveeOwner.GrantMembershipAsync(transaction, "acme", "ada", "owner", Ct));
+                Assert.True(await global::Levee.EntityFrameworkCore.LeveeOwner.GrantMembershipAsync(transaction, "acme", "ada", ["owner"], Ct));
                 await transaction.CommitAsync(Ct);
             }
 

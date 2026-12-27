@@ -219,7 +219,7 @@ public sealed class ToolTests
             await using (var connection = await source.OpenConnectionAsync(Ct))
             await using (var member = await connection.BeginTransactionAsync(Ct))
             {
-                await LeveeOwner.GrantMembershipAsync(member, "globex", "bo", "member", Ct);
+                await LeveeOwner.GrantMembershipAsync(member, "globex", "bo", ["member"], Ct);
                 await member.CommitAsync(Ct);
             }
             // Already a member there, so the verb makes no owner of them.
@@ -239,7 +239,7 @@ public sealed class ToolTests
 
         await using var check = new NpgsqlConnection(owner);
         await check.OpenAsync(Ct);
-        await using var state = new NpgsqlCommand("select string_agg(partition || ':' || subject || ':' || role, ',' order by partition) from levee_membership", check);
+        await using var state = new NpgsqlCommand("select string_agg(partition || ':' || subject || ':' || array_to_string(declared_roles, ','), ',' order by partition) from levee_membership", check);
         Assert.Equal("acme:ada:owner,globex:bo:member", await state.ExecuteScalarAsync(Ct));
     }
 

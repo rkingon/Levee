@@ -17,22 +17,29 @@ internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperatio
     public async Task<IReadOnlyList<PartitionMember>> ListAsync(CancellationToken ct)
     {
         var context = InPartition("list members", write: false);
-        return await db.Database.SqlQuery<PartitionMember>(FormattableStringFactory.Create(
-            $"select subject as \"Subject\", role as \"Role\" from {Schema}.{(AtParent(context) ? "levee_parent_membership_list" : "levee_membership_list")}()")).ToListAsync(ct);
+        return Members(await db.Database.SqlQuery<MemberRow>(FormattableStringFactory.Create(
+            $"select subject as \"Subject\", declared_roles as \"Roles\", tenant_roles as \"Tenant\" from {Schema}.{(AtParent(context) ? "levee_parent_membership_list" : "levee_membership_list")}()")).ToListAsync(ct));
     }
 
-    public async Task GrantAsync(string subject, string role, CancellationToken ct)
+    public async Task GrantAsync(string subject, IReadOnlyCollection<MembershipRole> roles, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(subject);
-        ArgumentException.ThrowIfNullOrWhiteSpace(role);
-        var context = InPartition($"grant {role}", write: true);
-        if (!options.Roles.Declares(role))
+        var requested = options.Roles.Requested(roles, nameof(roles));
+        var context = InPartition($"grant {requested}", write: true);
+        Declared(context, requested);
+        var resolved = await TenantRoleResolution.ResolveAsync(db, options, requested, parent: null, ct);
+        if (!resolved.IsSuccess)
         {
-            throw new InvalidOperationException(MembershipChecks.UndeclaredRole.Format(context.Descriptor.Name, role, string.Join(", ", options.Roles.Names)));
+            throw new OperationRefusedException(resolved.Error);
+        }
+        if (CredentialLimits.Assigning(context, catalog, options, resolved.Value,
+                AtParent(context) ? "a parent's membership reaches every partition under it" : "a membership reaches every mode of the partition", "make a member") is { } refused)
+        {
+            throw new OperationRefusedException(refused);
         }
         await db.Database.SqlQuery<int>(FormattableStringFactory.Create(
-            $"select 1 as \"Value\" from {Schema}.{(AtParent(context) ? "levee_parent_membership_grant" : "levee_membership_grant")}({{0}}, {{1}}, {{2}})",
-            subject, role, Top(context))).SingleAsync(ct);
+            $"select 1 as \"Value\" from {Schema}.{(AtParent(context) ? "levee_parent_membership_grant" : "levee_membership_grant")}({{0}}, {{1}}, {{2}}, {{3}})",
+            subject, requested.DeclaredNames, requested.TenantIds, Top(context))).SingleAsync(ct);
     }
 
     public async Task<bool> RevokeAsync(string subject, CancellationToken ct)
@@ -62,12 +69,13 @@ internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperatio
         }
         context.ReadsBeyondEveryPartition();
         var partitions = await db.Database.SqlQuery<MineRow>(FormattableStringFactory.Create(
-            $"select partition as \"Key\", role as \"Role\" from {Schema}.levee_membership_mine()")).ToListAsync(ct);
+            $"select partition as \"Key\", declared_roles as \"Roles\", tenant_roles as \"Tenant\" from {Schema}.levee_membership_mine()")).ToListAsync(ct);
         var parents = await ParentMembership.InstalledAsync(db, Schema, ct)
             ? await db.Database.SqlQuery<MineRow>(FormattableStringFactory.Create(
-                $"select parent as \"Key\", role as \"Role\" from {Schema}.levee_parent_membership_mine()")).ToListAsync(ct)
+                $"select parent as \"Key\", declared_roles as \"Roles\", tenant_roles as \"Tenant\" from {Schema}.levee_parent_membership_mine()")).ToListAsync(ct)
             : [];
-        return [.. partitions.Select(p => new Membership(p.Key, p.Role)), .. parents.Select(p => new Membership(p.Key, p.Role) { Level = ScopeLevel.Parent })];
+        return [.. partitions.Select(p => new Membership(p.Key, options.Roles.Set(p.Roles, p.Tenant))),
+            .. parents.Select(p => new Membership(p.Key, options.Roles.Set(p.Roles, p.Tenant)) { Level = ScopeLevel.Parent })];
     }
 
     public async Task FoundParentAsync(string parent, string subject, CancellationToken ct)
@@ -81,7 +89,7 @@ internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperatio
         }
         var top = Top(context);
         // Founding makes its subject the top role, as a grant of it would, so it holds to the same ceiling.
-        if (ParentAdministration.Beyond(context, catalog, options, top) is { } refused)
+        if (ParentAdministration.Beyond(context, catalog, options, [new ResolvedRole(new DeclaredRole(top), top, options.Roles.GrantsOf(top))]) is { } refused)
         {
             throw new OperationRefusedException(refused);
         }
@@ -93,28 +101,32 @@ internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperatio
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(parent);
         await ParentAdministration.OpenAsync(db, Running("list a parent's members"), nameof(IMemberships), "list the members of", parent, write: false, ct);
-        return await db.Database.SqlQuery<PartitionMember>(FormattableStringFactory.Create(
-            $"select subject as \"Subject\", role as \"Role\" from {Schema}.levee_parent_membership_admin_list({{0}})", parent)).ToListAsync(ct);
+        return Members(await db.Database.SqlQuery<MemberRow>(FormattableStringFactory.Create(
+            $"select subject as \"Subject\", declared_roles as \"Roles\", tenant_roles as \"Tenant\" from {Schema}.levee_parent_membership_admin_list({{0}})", parent)).ToListAsync(ct));
     }
 
-    public async Task<Result<Unit>> GrantAsync(string parent, string subject, string role, CancellationToken ct)
+    public async Task<Result<Unit>> GrantAsync(string parent, string subject, IReadOnlyCollection<MembershipRole> roles, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(parent);
         ArgumentException.ThrowIfNullOrWhiteSpace(subject);
-        ArgumentException.ThrowIfNullOrWhiteSpace(role);
-        var context = await ParentAdministration.OpenAsync(db, Running($"grant {role}"), nameof(IMemberships), "grant a membership of", parent, write: true, ct);
-        if (!options.Roles.Declares(role))
+        var requested = options.Roles.Requested(roles, nameof(roles));
+        var context = await ParentAdministration.OpenAsync(db, Running($"grant {requested}"), nameof(IMemberships), "grant a membership of", parent, write: true, ct);
+        Declared(context, requested);
+        var top = Top(context);
+        // Resolving a parent's role takes the parent's turn, held whatever it answers.
+        context.HoldsParentTurn |= requested.TenantIds.Length > 0;
+        var resolved = await TenantRoleResolution.ResolveAsync(db, options, requested, parent, ct);
+        if (!resolved.IsSuccess)
         {
-            throw new InvalidOperationException(MembershipChecks.UndeclaredRole.Format(context.Descriptor.Name, role, string.Join(", ", options.Roles.Names)));
+            return resolved.Error;
         }
-        if (ParentAdministration.Beyond(context, catalog, options, role) is { } refused)
+        if (ParentAdministration.Beyond(context, catalog, options, resolved.Value) is { } refused)
         {
             return refused;
         }
-        var top = Top(context);
         context.HoldsParentTurn = true;
         await db.Database.SqlQuery<int>(FormattableStringFactory.Create(
-            $"select 1 as \"Value\" from {Schema}.levee_parent_membership_admin_grant({{0}}, {{1}}, {{2}}, {{3}})", parent, subject, role, top)).SingleAsync(ct);
+            $"select 1 as \"Value\" from {Schema}.levee_parent_membership_admin_grant({{0}}, {{1}}, {{2}}, {{3}}, {{4}})", parent, subject, requested.DeclaredNames, requested.TenantIds, top)).SingleAsync(ct);
         return Unit.Value;
     }
 
@@ -199,6 +211,17 @@ internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperatio
 
     private static bool AtParent(OperationContext context) => context.Scope.Parent is not null;
 
+    private IReadOnlyList<PartitionMember> Members(List<MemberRow> rows) => [.. rows.Select(r => new PartitionMember(r.Subject, options.Roles.Set(r.Roles, r.Tenant)))];
+
+    /// <summary>Refuses a set naming a role no declaration names, which would grant nothing.</summary>
+    private void Declared(OperationContext context, RoleSet requested)
+    {
+        if (options.Roles.Undeclared(requested) is { } undeclared)
+        {
+            throw new InvalidOperationException(MembershipChecks.UndeclaredRole.Format(context.Descriptor.Name, undeclared, string.Join(", ", options.Roles.Names)));
+        }
+    }
+
     private OperationContext InPartition(string what, bool write)
     {
         var context = Running(what);
@@ -242,7 +265,15 @@ internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperatio
     private sealed class MineRow
     {
         public string Key { get; init; } = "";
-        public string Role { get; init; } = "";
+        public string[] Roles { get; init; } = [];
+        public Guid[] Tenant { get; init; } = [];
+    }
+
+    private sealed class MemberRow
+    {
+        public string Subject { get; init; } = "";
+        public string[] Roles { get; init; } = [];
+        public Guid[] Tenant { get; init; } = [];
     }
 }
 
@@ -277,13 +308,9 @@ internal static class ParentAdministration
             ?? PostgresChecks.ParentAdminNotInstalled.Format(context.Descriptor.Name, service, what, parent, schema));
     }
 
-    /// <summary>A membership as <paramref name="role"/> reaches what the caller's credential doesn't: refused as an invitation is.</summary>
-    public static Error? Beyond(OperationContext context, OperationCatalog catalog, LeveeOptions options, string role) =>
-        CredentialLimits.BoundTo(context.Principal).Any()
-            ? Error.Forbidden(LeveeErrors.AccessBeyondIssuer, "The caller's credential is bound to one scope key, and a parent's membership reaches every partition under it.")
-            : CredentialLimits.HeldBy(context, catalog, options) is { } held && options.Roles.GrantsOf(role).FirstOrDefault(w => !held.Contains(w)) is { } beyond
-                ? Error.Forbidden(LeveeErrors.AccessBeyondIssuer, $"The caller doesn't hold '{beyond}', so it can't make a member {role}, which does.")
-                : null;
+    /// <summary>A membership holding <paramref name="roles"/> reaches what the caller's credential doesn't: refused as an invitation is.</summary>
+    public static Error? Beyond(OperationContext context, OperationCatalog catalog, LeveeOptions options, IEnumerable<ResolvedRole> roles) =>
+        CredentialLimits.Assigning(context, catalog, options, roles, "a parent's membership reaches every partition under it", "make a member");
 }
 
 /// <summary>Whether the installation holds a parent's members (0.10.0): one from before answers a partition's alone.</summary>
@@ -295,13 +322,13 @@ internal static class ParentMembership
 }
 
 /// <summary>A person's own partitions, in their unscoped unit, through Levee's function: for Levee.Identity's consent page.</summary>
-internal sealed class PostgresMemberPartitions<TContext>(TContext db, ComposedModules? composed = null) : IMemberPartitions
+internal sealed class PostgresMemberPartitions<TContext>(TContext db, LeveeOptions options, ComposedModules? composed = null) : IMemberPartitions
     where TContext : DbContext
 {
     public async Task<IReadOnlyList<Membership>> MineAsync(CancellationToken ct) =>
         [.. (await db.Database.SqlQuery<Row>(FormattableStringFactory.Create(
-            $"select partition as \"Partition\", role as \"Role\" from {db.LeveeSchemaName()}.levee_membership_mine()")).ToListAsync(ct))
-            .Select(r => new Membership(r.Partition, r.Role))];
+            $"select partition as \"Partition\", declared_roles as \"Roles\", tenant_roles as \"Tenant\" from {db.LeveeSchemaName()}.levee_membership_mine()")).ToListAsync(ct))
+            .Select(r => new Membership(r.Partition, options.Roles.Set(r.Roles, r.Tenant)))];
 
     public async Task<MemberStanding> StandingAsync(IReadOnlyList<string> addresses, CancellationToken ct)
     {
@@ -311,24 +338,25 @@ internal sealed class PostgresMemberPartitions<TContext>(TContext db, ComposedMo
         // One statement, so one snapshot (each function is stable): an acceptance committing between two reads would leave
         // neither its invitation nor the membership it became. Without invitations composed, the memberships alone.
         var sql = $$"""
-            select false as "Parent", null::uuid as "Id", partition as "Partition", role as "Role", null::timestamptz as "ExpiresAt" from {{schema}}.levee_membership_mine()
+            select false as "Parent", null::uuid as "Id", partition as "Partition", declared_roles as "Roles", tenant_roles as "Tenant", null::timestamptz as "ExpiresAt" from {{schema}}.levee_membership_mine()
             """ + (parents ? $$"""
 
-            union all select true, null, parent, role, null from {{schema}}.levee_parent_membership_mine()
+            union all select true, null, parent, declared_roles, tenant_roles, null from {{schema}}.levee_parent_membership_mine()
             """ : "") + (invitations ? $$"""
 
-            union all select s.parent, s.id, s.scope, s.role, s.expires_at from {{schema}}.levee_invitation_standing({0}) s
+            union all select s.parent, s.id, s.scope, s.declared_roles, s.tenant_roles, s.expires_at from {{schema}}.levee_invitation_standing({0}) s
             """ : "");
         var rows = await db.Database.SqlQuery<Standing>(invitations ? FormattableStringFactory.Create(sql, (object)addresses.ToArray()) : FormattableStringFactory.Create(sql)).ToListAsync(ct);
         return new(
-            [.. rows.Where(r => r.Id is null).Select(r => new Membership(r.Partition, r.Role) { Level = r.Parent ? ScopeLevel.Parent : ScopeLevel.Partition })],
-            [.. rows.Where(r => r.Id is not null).Select(r => new PendingInvitation(r.Id!.Value, r.Partition, r.Role, r.ExpiresAt!.Value) { Level = r.Parent ? ScopeLevel.Parent : ScopeLevel.Partition })]);
+            [.. rows.Where(r => r.Id is null).Select(r => new Membership(r.Partition, options.Roles.Set(r.Roles, r.Tenant)) { Level = r.Parent ? ScopeLevel.Parent : ScopeLevel.Partition })],
+            [.. rows.Where(r => r.Id is not null).Select(r => new PendingInvitation(r.Id!.Value, r.Partition, options.Roles.Set(r.Roles, r.Tenant), r.ExpiresAt!.Value) { Level = r.Parent ? ScopeLevel.Parent : ScopeLevel.Partition })]);
     }
 
     private sealed class Row
     {
         public string Partition { get; init; } = "";
-        public string Role { get; init; } = "";
+        public string[] Roles { get; init; } = [];
+        public Guid[] Tenant { get; init; } = [];
     }
 
     private sealed class Standing
@@ -336,7 +364,8 @@ internal sealed class PostgresMemberPartitions<TContext>(TContext db, ComposedMo
         public bool Parent { get; init; }
         public Guid? Id { get; init; }
         public string Partition { get; init; } = "";
-        public string Role { get; init; } = "";
+        public string[] Roles { get; init; } = [];
+        public Guid[] Tenant { get; init; } = [];
         public DateTimeOffset? ExpiresAt { get; init; }
     }
 }

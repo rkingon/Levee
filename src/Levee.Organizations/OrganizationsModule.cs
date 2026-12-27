@@ -86,15 +86,17 @@ internal sealed class FoundOrganizationHandler(IMemberships memberships, IServic
 internal sealed class ListMembersHandler(IMemberships memberships) : IOperationHandler<ListMembers, IReadOnlyList<MemberListed>>
 {
     public async Task<Result<IReadOnlyList<MemberListed>>> HandleAsync(ListMembers operation, OperationContext context, CancellationToken ct) =>
-        Result<IReadOnlyList<MemberListed>>.Success([.. (await memberships.ListAsync(operation.Organization, ct)).Select(m => new MemberListed(m.Subject, m.Role))]);
+        Result<IReadOnlyList<MemberListed>>.Success([.. (await memberships.ListAsync(operation.Organization, ct))
+            .Select(m => new MemberListed(m.Subject, [.. m.Roles.Select(OrganizationRoles.Listed)]))]);
 }
 
 internal sealed class GrantMemberHandler(IMemberships memberships, LeveeOptions options) : IOperationHandler<GrantMember, Unit>
 {
-    public Task<Result<Unit>> HandleAsync(GrantMember operation, OperationContext context, CancellationToken ct) =>
-        options.Roles.Declares(operation.Role)
-            ? memberships.GrantAsync(operation.Organization, operation.Subject, operation.Role, ct)
-            : Task.FromResult<Result<Unit>>(Error.Validation(LeveeErrors.InvalidInput, $"'{operation.Role}' is no role: one of {string.Join(", ", options.Roles.Names)}."));
+    public async Task<Result<Unit>> HandleAsync(GrantMember operation, OperationContext context, CancellationToken ct)
+    {
+        var requested = OrganizationRoles.Requested(operation.Roles, options);
+        return requested.IsSuccess ? await memberships.GrantAsync(operation.Organization, operation.Subject, requested.Value, ct) : requested.Error;
+    }
 }
 
 internal sealed class RevokeMemberHandler(IMemberships memberships) : IOperationHandler<RevokeMember, bool>

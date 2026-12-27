@@ -198,11 +198,11 @@ public interface IParentScopedPrincipal
 /// <summary>
 /// A person signed in through the identity provider, whose scopes are their memberships: who belongs where is the scope's
 /// (<see cref="IMemberships"/>), never a claim the token carries. A partition's operation runs only for a member of that
-/// partition whose role grants its access (<c>LeveeOptions.Membership</c>), which the database holds as the unit of work
+/// partition one of whose roles grants its access (<c>LeveeOptions.Membership</c>), which the database holds as the unit of work
 /// opens; the scope is the input's (<see cref="IScopedOperation"/>), as for any caller.
 /// </summary>
 [Brief("Who may do what",
-    Shape = "An IMemberPrincipal (the token's sub alone), roles declared once, LeveeOptions.Membership(m => m.Role(\"owner\", \"owner\", \"member\").Role(\"member\", \"member\")): the database admits only members whose role grants the access. No IAdmission of the app's.",
+    Shape = "An IMemberPrincipal (the token's sub alone), roles declared once, LeveeOptions.Membership(m => m.Role(\"owner\", \"owner\", \"member\").Role(\"member\", \"member\")): the database admits only members one of whose roles grants the access. No IAdmission of the app's.",
     Index = "an `IMemberPrincipal`, its roles in `LeveeOptions.Membership`",
     Doc = "docs/security.md#A subject in many scopes")]
 public interface IMemberPrincipal;

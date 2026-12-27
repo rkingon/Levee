@@ -173,8 +173,9 @@ public static partial class LeveeSchema
               if to_regprocedure('{schema}.levee_job_end_reach(regclass, bigint, timestamptz)') is not null then
                 execute 'grant execute on function {string.Join(", ", JobReachFunctions(schema))} to {role}';
               end if;
-              -- An installation from before 0.8.0 holds no memberships until the owner upgrades it.
-              if to_regprocedure('{schema}.levee_membership_pin()') is not null then
+              -- An installation from before 0.8.0 holds no memberships until the owner upgrades it (and one from before 0.25.0 is
+              -- refused above, or at the start before 0.15.0).
+              if to_regprocedure('{schema}.levee_membership_grant(text, text[], uuid[], text)') is not null then
                 execute 'grant execute on function {string.Join(", ", MembershipFunctions(schema))} to {role}';
               end if;
               -- An installation from before 0.8.0 founds no partition until the owner upgrades it; an invitation's acceptance is
@@ -182,12 +183,17 @@ public static partial class LeveeSchema
               if to_regprocedure('{schema}.levee_membership_found(text)') is not null then
                 execute 'grant execute on function {string.Join(", ", FoundingFunctions(schema))} to {role}';
               end if;
-              -- An installation from before 0.10.0 holds no membership at a parent until the owner upgrades it.
-              if to_regprocedure('{schema}.levee_parent_membership_pin(text)') is not null then
+              -- An installation from before 0.10.0 holds no membership at a parent until the owner upgrades it (and one from before
+              -- 0.25.0 is refused above, or at the start before 0.15.0).
+              if to_regprocedure('{schema}.levee_parent_membership_grant(text, text[], uuid[], text)') is not null then
                 execute 'grant execute on function {string.Join(", ", ParentMembershipFunctions(schema))} to {role}';
               end if;
+              -- An installation from before 0.25.0 holds no tenant's roles (and is refused above).
+              if to_regprocedure('{TenantRoleFunctions(schema)[0]}') is not null then
+                execute 'grant execute on function {string.Join(", ", TenantRoleFunctions(schema))} to {role}';
+              end if;
               -- An installation from before 0.12.0 lets the platform administer no parent's membership until the owner upgrades it.
-              if to_regprocedure('{ParentAdminFunctions(schema)[0]}') is not null then
+              if to_regprocedure('{ParentAdminFunctions(schema)[1]}') is not null then
                 execute 'grant execute on function {string.Join(", ", ParentAdminFunctions(schema))} to {role}';
               end if;
               -- An installation from before 0.18.0 lists no parents until the owner upgrades it.
@@ -427,19 +433,31 @@ public static partial class LeveeSchema
     }
 
     /// <summary>
-    /// The Host's refusal of a schema 0.18.0's upgrade didn't reach, made by the deploy that runs these grants, before any Host
-    /// rolls. A schema from before 0.15.0 is left to its own refusal at the start, which names the upgrade too.
+    /// The Host's refusal of a schema 0.18.0's or 0.25.0's upgrade didn't reach, made by the deploy that runs these grants,
+    /// before any Host rolls. A schema from before 0.15.0 is left to its own refusal at the start, which names the upgrade too.
     /// </summary>
     private static string Unupgraded(string schema)
     {
-        var refusal = string.Format(CultureInfo.InvariantCulture, PostgresChecks.ReadOnceNotInstalled.Message, schema, schema == "public" ? "" : $"\"{schema}\"");
+        var named = schema == "public" ? "" : $"\"{schema}\"";
+        var refusal = string.Format(CultureInfo.InvariantCulture, PostgresChecks.ReadOnceNotInstalled.Message, schema, named);
+        var single = string.Format(CultureInfo.InvariantCulture, PostgresChecks.RoleSetsNotInstalled.Message, schema, named);
         // Its Fix in the message, not a hint: a Tool that lets the exception go is read by its first line.
         return $"""
               if to_regprocedure('{schema}.levee_keys_exact()') is not null and to_regprocedure('{schema}.levee_policies_read_once()') is null then
                 raise exception using message = '{refusal.Replace("'", "''", StringComparison.Ordinal)}';
               end if;
+              if to_regprocedure('{schema}.levee_keys_exact()') is not null and {SingleRoled(schema)} then
+                raise exception using message = '{single.Replace("'", "''", StringComparison.Ordinal)}';
+              end if;
             """;
     }
+
+    /// <summary>
+    /// Whether <paramref name="schema"/>'s memberships still hold one role each, as before 0.25.0's upgrade: read from the
+    /// catalog, which any role reads, so the Host's start asks it as the runtime role and the Tool's grants as the owner.
+    /// </summary>
+    internal static string SingleRoled(string schema) =>
+        $"exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = to_regclass('{schema}.{MembershipTable}') and a.attname = 'role' and not a.attisdropped)";
 
     private static string EventsUninstalled(string schema, string role) => $"""
         raise exception '{role}''s grants would leave out the drains'' cursors and rejections in {schema}: Levee''s events module keeps them from 0.17.0, and it isn''t installed there'

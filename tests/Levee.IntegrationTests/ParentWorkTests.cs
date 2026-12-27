@@ -531,7 +531,7 @@ public sealed class ParentWorkTests(PostgresFixture postgres) : IClassFixture<Po
         await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
         var after = await StartAsync();
 
-        Assert.Contains("probe.parent_sees, probe.parent_tries, probe.text_route, sign_in.admit_org_client run at the caller's parent's level (Level = ScopeLevel.Parent), and public's Levee schema can't hold",
+        Assert.Contains("probe.parent_sees, probe.parent_tries, probe.text_route, sign_in.admit_org_client, tenant_roles.my_org_access, tenant_roles.org_define, tenant_roles.org_delete, tenant_roles.org_edit, tenant_roles.org_grant, tenant_roles.org_list run at the caller's parent's level (Level = ScopeLevel.Parent), and public's Levee schema can't hold",
             before?.Message ?? "", StringComparison.Ordinal);
         Assert.Null(after);
         Assert.Equal(true, await OwnerScalarAsync(owner, "select has_function_privilege('app', 'public.levee_partition_claim(text, text)', 'execute')"));

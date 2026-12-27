@@ -93,7 +93,11 @@ listed; one with only an expired invitation, only a registered client, or only a
 keeps of an organization, its name or its plan, is the app's to show beside it.
 
 `levee.members.list`, `.grant` and `.revoke` change a member as the organization's own owner would: never leaving it without
-an owner (`scope.last_owner`), and a role named only if the app declares it.
+an owner (`scope.last_owner`), and a role named only if the app declares it or the organization defined it. A member's roles,
+listed and granted, and an invitation's, are one list of kinds: a role the app declares is `{"$type": "declared", "name":
+"<role>"}`, one the organization defined `{"$type": "tenant", "id": "<role id>"}` ([Roles a tenant
+defines](security.md#roles-a-tenant-defines); `role.unknown` for one it didn't), and `.grant` and `levee.invitations.invite`
+name at least one, a grant the member's whole set.
 
 ### An organization founded by staff
 

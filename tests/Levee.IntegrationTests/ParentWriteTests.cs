@@ -48,8 +48,8 @@ public sealed class ParentWriteTests(PostgresFixture postgres) : IClassFixture<P
             select set_config('levee.platform', 'on', true);
             insert into projects values ('{Rocket}', '{Acme}', 'rocket'), ('{Comet}', '{Acme}', 'comet'), ('{Zephyr}', '{Globex}', 'zephyr');
             insert into org_profiles values ('{AcmeProfile}', '{Acme}', 'Acme'), ('{GlobexProfile}', '{Globex}', 'Globex');
-            insert into levee_parent_membership (parent, subject, role) values ('{Acme}', 'ada', 'owner'), ('{Acme}', 'bo', 'reader'), ('{Globex}', 'dee', 'owner');
-            insert into levee_membership (partition, subject, role) values ('{Rocket}', 'cy', 'owner');
+            insert into levee_parent_membership (parent, subject, declared_roles) values ('{Acme}', 'ada', array['owner']), ('{Acme}', 'bo', array['reader']), ('{Globex}', 'dee', array['owner']);
+            insert into levee_membership (partition, subject, declared_roles) values ('{Rocket}', 'cy', array['owner']);
             """);
         return new(owner, app);
     }
@@ -123,7 +123,7 @@ public sealed class ParentWriteTests(PostgresFixture postgres) : IClassFixture<P
     {
         var db = await DatabaseAsync();
         // A partition with the organization's own key, which nothing of the organization's may alias.
-        await OwnerAsync(db.Owner, $"insert into levee_membership (partition, subject, role) values ('{Acme}', 'eve', 'owner')");
+        await OwnerAsync(db.Owner, $"insert into levee_membership (partition, subject, declared_roles) values ('{Acme}', 'eve', array['owner'])");
         using var host = Build(db);
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         var generation = (long)(await OwnerScalarAsync(db, "select coalesce(sum(writes), 0)::bigint from levee_read_generation where partition = ''"))!;
@@ -153,7 +153,7 @@ public sealed class ParentWriteTests(PostgresFixture postgres) : IClassFixture<P
     public async Task One_idempotency_key_at_two_organizations_never_answers_the_other()
     {
         var db = await DatabaseAsync();
-        await OwnerAsync(db.Owner, $"insert into levee_parent_membership (parent, subject, role) values ('{Globex}', 'ada', 'owner')");
+        await OwnerAsync(db.Owner, $"insert into levee_parent_membership (parent, subject, declared_roles) values ('{Globex}', 'ada', array['owner'])");
         using var host = Build(db);
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
 
@@ -302,7 +302,7 @@ public sealed class ParentWriteTests(PostgresFixture postgres) : IClassFixture<P
     public async Task An_invitees_acceptance_at_the_organizations_level_writes_none_of_its_rows(bool flush)
     {
         var db = await DatabaseAsync();
-        await OwnerAsync(db.Owner, $"insert into levee_parent_membership (parent, subject, role) values ('{Acme}', 'ivy', 'inviter')");
+        await OwnerAsync(db.Owner, $"insert into levee_parent_membership (parent, subject, declared_roles) values ('{Acme}', 'ivy', array['inviter'])");
         ProbeAddresses.Confirmed["fay"] = ["fay@example.test"];
         using var host = Build(db);
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();

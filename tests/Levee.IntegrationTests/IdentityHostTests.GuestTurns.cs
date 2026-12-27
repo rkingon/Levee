@@ -197,7 +197,7 @@ internal sealed class MoveGuestNotesHandler(SampleDbContext db, IMemberships mem
             return Error.Forbidden("probe.work_refused", "The app keeps none of a guest's work for this member.");
         }
         var present = await db.Database.SqlQuery<Guid>($"select id as \"Value\" from notes").ToListAsync(ct);
-        await memberships.GrantAsync(operation.Member, "owner", ct);
+        await memberships.GrantAsync(operation.Member, ["owner"], ct);
         Outbox.MovedNotes[operation.Partition] = [.. present];
         Outbox.Promotions.AddOrUpdate($"{operation.Partition}->{operation.Member}", 1, (_, n) => n + 1);
         return Unit.Value;

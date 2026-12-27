@@ -31,7 +31,7 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
         await using var connection = new NpgsqlConnection(postgres.Owner);
         await connection.OpenAsync(Ct);
         await using var transaction = await connection.BeginTransactionAsync(Ct);
-        await LeveeOwner.GrantMembershipAsync(transaction, workspace, "ada", "owner", Ct);
+        await LeveeOwner.GrantMembershipAsync(transaction, workspace, "ada", ["owner"], Ct);
         await transaction.CommitAsync(Ct);
         return (new(postgres.Owner, postgres.App, postgres.Jobs), workspace);
     }
@@ -59,17 +59,18 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
         builder.Logging.AddProvider(Logged);
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(db.App));
         builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(m => m
-                .Role("owner", "member.read", "member.write", "member.admin", "org.admin")
-                .Role("reader", "member.read"))
+                .Role("owner", "member.read", "member.write", "member.admin", "org.admin", "role.admin")
+                .Role("reader", "member.read")
+                .Assignable("member.read"))
             .Invitations(i =>
             {
                 if (partitions)
                 {
-                    i.Deliver(invite => new SendInvitation(invite.Id, invite.Address, invite.Partition, invite.Role, invite.InvitedBy));
+                    i.Deliver(invite => new SendInvitation(invite.Id, invite.Address, invite.Partition, string.Join(",", invite.RoleNames), invite.InvitedBy));
                 }
                 if (parents)
                 {
-                    i.DeliverToParents(invite => new SendOrgInvitation(invite.Id, invite.Address, invite.Partition, invite.Role, invite.InvitedBy));
+                    i.DeliverToParents(invite => new SendOrgInvitation(invite.Id, invite.Address, invite.Partition, string.Join(",", invite.RoleNames), invite.InvitedBy));
                 }
             }));
         builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
@@ -130,6 +131,29 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
         // The audit keeps neither the invitation's address nor its delivery's.
         Assert.Equal(0L, await CountAsync(db, $"select count(*) from levee_audit where input::text like '%{address}%' or coalesce(result::text, '') like '%{address}%'"));
         Assert.Equal(4L, await CountAsync(db, $"select count(*) from levee_audit where operation in ('joining.invite', 'joining.send_invitation') and (scope = '{acme}' or scope is null and input::text like '%{invited.Value.Id}%')"));
+    }
+
+    [Fact]
+    public async Task An_invitations_delivery_names_a_tenants_role_as_it_was_named_when_invited()
+    {
+        var (db, acme) = await DatabaseAsync();
+        using var host = Build(db);
+        await host.StartAsync(Ct);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var address = $"{Guid.NewGuid():N}@example.test";
+
+        var role = await dispatcher.SendAsync(new DefineRole(acme, "Lead viewer", ["member.read"]), new Person("ada"), Ct);
+        var invited = await dispatcher.SendAsync(new InviteRoles(acme, address, [role.Value.ToString(), "reader"]), new Person("ada"), Ct);
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (!SendInvitationHandler.Sent.Any(s => s.Sent.To == address))
+        {
+            Assert.True(DateTime.UtcNow < deadline, "Waited 30s for the delivery.");
+            await Task.Delay(100, Ct);
+        }
+        await host.StopAsync(Ct);
+
+        Assert.True(invited.IsSuccess, invited.Error?.Message);
+        Assert.Equal("reader,Lead viewer", SendInvitationHandler.Sent.Single(s => s.Sent.To == address).Sent.Role);
     }
 
     [Fact]
@@ -299,7 +323,7 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
         {
             await connection.OpenAsync(Ct);
             await using var transaction = await connection.BeginTransactionAsync(Ct);
-            await LeveeOwner.GrantParentMembershipAsync(transaction, organization, "ada", "owner", Ct);
+            await LeveeOwner.GrantParentMembershipAsync(transaction, organization, "ada", ["owner"], Ct);
             await transaction.CommitAsync(Ct);
         }
         using var host = Build(db);
@@ -337,9 +361,9 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
         {
             await owner.OpenAsync(Ct);
             await using var insert = new NpgsqlCommand($"""
-                insert into levee_invitation (id, partition, address, canonical, role, invited_by, expires_at, state, ended_at, ended_by) values
-                  (gen_random_uuid(), '{acme}', '{old}', '{old}', 'reader', 'ada', now() - interval '50 days', 'revoked', now() - interval '40 days', 'ada'),
-                  (gen_random_uuid(), '{acme}', '{recent}', '{recent}', 'reader', 'ada', now() + interval '1 day', 'revoked', now(), 'ada')
+                insert into levee_invitation (id, partition, address, canonical, declared_roles, invited_by, expires_at, state, ended_at, ended_by) values
+                  (gen_random_uuid(), '{acme}', '{old}', '{old}', array['reader'], 'ada', now() - interval '50 days', 'revoked', now() - interval '40 days', 'ada'),
+                  (gen_random_uuid(), '{acme}', '{recent}', '{recent}', array['reader'], 'ada', now() + interval '1 day', 'revoked', now(), 'ada')
                 """, owner);
             await insert.ExecuteNonQueryAsync(Ct);
         }

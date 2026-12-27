@@ -278,7 +278,7 @@ public sealed partial class IdentityHostTests
         {
             await owner.OpenAsync(Ct);
             await using var transaction = await owner.BeginTransactionAsync(Ct);
-            await LeveeOwner.GrantParentMembershipAsync(transaction, organization, account, "owner", Ct);
+            await LeveeOwner.GrantParentMembershipAsync(transaction, organization, account, ["owner"], Ct);
             await transaction.CommitAsync(Ct);
         }
 

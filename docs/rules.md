@@ -1643,15 +1643,16 @@ process) is `o.VerifiedElsewhere = "<why>"`, said every time the Host starts.
 ## LEVEE041: A shared cached read reads nothing of its caller
 
 `[Cached(Shared = true)]` keeps one result for every caller in the read's scope, where the result is the same whoever
-asks (a tenant's totals, a price list). A handler that reads who's asking (`context.Principal`) answers something of
+asks (a tenant's totals, a price list). A handler that reads who's asking (`context.Principal`, `context.Roles`, `context.Access`) answers something of
 theirs (their own notes, what they may see), and the first caller's result would then be every caller's, past the access
-policy that let each of them call. So the build refuses `context.Principal` or `context.PrincipalAs<T>()` read in the
+policy that let each of them call. So the build refuses `context.Principal`, `context.Roles`, `context.Access` or `context.PrincipalAs<T>()` read in the
 method that handles a shared cached read, its lambdas and local functions included, or in a helper of a class that
 handles nothing else. A class that also handles a per-caller read may read the caller in that read's method.
 
 Fix it by keeping each caller's result their own (take `Shared = true` off: the key holds the caller), or by answering
 the same whoever asks. What the handler hands its context to (a helper, a port) is out of the build's sight: a helper
-that reads the caller makes the read per caller, so it isn't shared.
+that reads the caller makes the read per caller, so it isn't shared. `context.Access` read there is held as it runs: the
+read isn't kept, nor any read it's part of.
 
 Wrong: a shared read that counts the caller's own notes.
 
@@ -1721,8 +1722,8 @@ tenant claim on the user, a role in Identity's tables, beside the scope's member
 operation to. Its store commits on its own, outside the operation's transaction, so what it changed survives the
 operation's rollback, and the audit never names it.
 
-An operation sees only its caller: `context.Principal` (or `context.PrincipalAs<T>()`), and, for a member, its role
-in the partition, `context.Role`. Adding someone to a tenant, changing their role or removing them is `IMemberships` in the
+An operation sees only its caller: `context.Principal` (or `context.PrincipalAs<T>()`), and, for a member, its roles
+in the partition, `context.Roles`. Adding someone to a tenant, changing their roles or removing them is `IMemberships` in the
 partition's write, which commits with it ([Security](security.md#a-subject-in-many-scopes)). Making a user, resetting a
 password, locking an account are Identity's own pages, which the Host serves.
 
@@ -1757,7 +1758,7 @@ internal sealed class GrantMemberHandler(IMemberships memberships) : IOperationH
     // In the grant's own transaction: the membership commits with it, or not at all.
     public async Task<Result<Unit>> HandleAsync(GrantMember operation, OperationContext context, CancellationToken ct)
     {
-        await memberships.GrantAsync(operation.Subject, operation.Role == MemberRole.Owner ? "owner" : "member", ct);
+        await memberships.GrantAsync(operation.Subject, Roles.Of(operation.Roles), ct);
         return Unit.Value;
     }
 }
@@ -1766,7 +1767,7 @@ internal sealed class MyTenantsHandler(IMemberships memberships) : IOperationHan
 {
     // Only the caller's own: Levee reads their subject's memberships, never another's.
     public async Task<Result<IReadOnlyList<MyTenant>>> HandleAsync(MyTenants operation, OperationContext context, CancellationToken ct) =>
-        Result<IReadOnlyList<MyTenant>>.Success([.. (await memberships.MineAsync(ct)).Select(m => new MyTenant(m.Partition, m.Role))]);
+        Result<IReadOnlyList<MyTenant>>.Success([.. (await memberships.MineAsync(ct)).Select(m => new MyTenant(m.Partition, Roles.Named(m.Roles)))]);
 }
 ```
 <!-- end-snippet -->
@@ -2844,7 +2845,7 @@ organization's level, then the write in the project it chose.
 
 <!-- snippet: organization-rename-contract -->
 ```csharp
-// The organization's own row, written by its member at its level: their role there grants the access, and the database writes
+// The organization's own row, written by its member at its level: a role of theirs there grants the access, and the database writes
 // only the rows of the organization their membership pins.
 [Operation("organizations.rename", "owner", Summary = "Renames the organization.", Level = ScopeLevel.Parent, Effects = Effects.Write,
     Idempotency = Idempotency.Idempotent)]
@@ -3229,22 +3230,22 @@ Right: at the organization's level, its members' alone.
 <!-- snippet: organization-membership-contract -->
 ```csharp
 // An organization's own membership, at its level: its members name it, and the database pins their membership there as each
-// operation opens. A role granted here reaches every project under the organization; no project's role reaches the organization.
+// operation opens. A role granted here reaches every project under the organization; no project's roles reach the organization.
 [Operation("organizations.members", "member", Summary = "The organization's members.", Level = ScopeLevel.Parent)]
 public sealed record OrganizationMembers(string Organization) : IOperation<IReadOnlyList<OrganizationMember>>, IParentScopedOperation
 {
     string IParentScopedOperation.ParentKey => Organization;
 }
 
-[Operation("organizations.grant", "owner", Summary = "Changes a member's role in the organization, and so in every project under it.",
+[Operation("organizations.grant", "owner", Summary = "Sets a member's roles in the organization, and so in every project under it.",
     Level = ScopeLevel.Parent, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
-public sealed record GrantOrganizationMember(string Organization, string Subject, MemberRole Role) : IOperation<Unit>, IParentScopedOperation
+public sealed record GrantOrganizationMember(string Organization, string Subject, IReadOnlyList<MemberRole> Roles) : IOperation<Unit>, IParentScopedOperation
 {
     string IParentScopedOperation.ParentKey => Organization;
 }
 
 // The invitee's write at the organization's level, which makes them its member.
-[Operation("organizations.accept", "person", Summary = "Accepts the invitation to an organization, joining it with its role.", Level = ScopeLevel.Parent,
+[Operation("organizations.accept", "person", Summary = "Accepts the invitation to an organization, joining it with its roles.", Level = ScopeLevel.Parent,
     Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Joins = Join.Invited)]
 public sealed record AcceptOrganizationInvitation(string Organization) : IOperation<MyTenant>, IParentScopedOperation
 {
@@ -4531,15 +4532,15 @@ Wrong: a partition's invitations delivered, an organization's left unsent.
 
 ```csharp
 services.AddLeveeOperations(configuration, o => o.Invitations(i => i
-    .Deliver(invite => new SendInvitationEmail(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))));
+    .Deliver(invite => new SendInvitationEmail(invite.Id, invite.Address, invite.Partition, string.Join(", ", invite.RoleNames), invite.Expires, invite.InvitedBy))));
 ```
 
 Right: each declared, an operation of its own.
 
 ```csharp
 services.AddLeveeOperations(configuration, o => o.Invitations(i => i
-    .Deliver(invite => new SendInvitationEmail(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))
-    .DeliverToParents(invite => new SendOrganizationInvitationEmail(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires,
+    .Deliver(invite => new SendInvitationEmail(invite.Id, invite.Address, invite.Partition, string.Join(", ", invite.RoleNames), invite.Expires, invite.InvitedBy))
+    .DeliverToParents(invite => new SendOrganizationInvitationEmail(invite.Id, invite.Address, invite.Partition, string.Join(", ", invite.RoleNames), invite.Expires,
         invite.InvitedBy))));
 ```
 

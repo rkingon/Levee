@@ -9,6 +9,6 @@ namespace Levee.EntityFrameworkCore;
 /// </summary>
 internal interface IInvitationAcceptance
 {
-    /// <summary>The role the caller joins <paramref name="parent"/> (or, null, the transaction's partition) as, and whether they weren't a member already.</summary>
-    Task<(string Role, bool Joined)> AcceptAsync(DbContext db, JoinRequest join, string? parent, CancellationToken ct);
+    /// <summary>Whether the caller joined <paramref name="parent"/> (or, null, the transaction's partition) by it, rather than was a member already.</summary>
+    Task<bool> AcceptAsync(DbContext db, JoinRequest join, string? parent, CancellationToken ct);
 }

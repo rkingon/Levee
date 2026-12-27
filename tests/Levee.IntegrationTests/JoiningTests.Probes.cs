@@ -25,7 +25,7 @@ internal sealed class FoundWorkspaceHandler(IMembershipNotes notes) : IOperation
     public async Task<Result<MemberSeen>> HandleAsync(FoundWorkspace operation, OperationContext context, CancellationToken ct)
     {
         await notes.AddAsync(context.NewId(), operation.Workspace, operation.Note, ct);
-        return operation.Fail ? Error.Conflict("probe.failed", "Failed after founding.") : new MemberSeen(await notes.CountAsync(ct), context.Role);
+        return operation.Fail ? Error.Conflict("probe.failed", "Failed after founding.") : new MemberSeen(await notes.CountAsync(ct), RoleText.Of(context.Roles));
     }
 }
 
@@ -69,7 +69,7 @@ public enum InviteState
 
 public sealed record WorkspaceInvitation(Guid Id, [property: Personal] string Address, string Role, string InvitedBy, DateTimeOffset ExpiresAt, InviteState State)
 {
-    public static WorkspaceInvitation Of(Invitation invitation) => new(invitation.Id, invitation.Address, invitation.Role, invitation.InvitedBy, invitation.ExpiresAt,
+    public static WorkspaceInvitation Of(Invitation invitation) => new(invitation.Id, invitation.Address, RoleText.Of(invitation.Roles)!, invitation.InvitedBy, invitation.ExpiresAt,
         (InviteState)invitation.State);
 }
 
@@ -85,7 +85,7 @@ internal sealed class InviteByAddressHandler(IInvitations invitations) : IOperat
 {
     public async Task<Result<WorkspaceInvitation>> HandleAsync(InviteByAddress operation, OperationContext context, CancellationToken ct)
     {
-        var invited = await invitations.InviteAsync(operation.Address, operation.Role, context.Now.AddDays(operation.Days), ct);
+        var invited = await invitations.InviteAsync(operation.Address, RoleText.Parse(operation.Role), context.Now.AddDays(operation.Days), ct);
         return invited.IsSuccess ? WorkspaceInvitation.Of(invited.Value) : invited.Error;
     }
 }
@@ -100,7 +100,7 @@ public sealed record InviteOutside(string Workspace, [property: Personal] string
 internal sealed class InviteOutsideHandler(IInvitations invitations) : IOperationHandler<InviteOutside, string>
 {
     public Task<Result<string>> HandleAsync(InviteOutside operation, OperationContext context, CancellationToken ct) =>
-        Misuse.RefusalAsync(() => invitations.InviteAsync(operation.Address, "reader", context.Now.AddDays(7), ct));
+        Misuse.RefusalAsync(() => invitations.InviteAsync(operation.Address, ["reader"], context.Now.AddDays(7), ct));
 }
 
 [Operation("joining.revoke_invitation", "member.admin", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
@@ -133,7 +133,7 @@ public sealed record MyInvitations : IOperation<IReadOnlyList<MyInvitation>>;
 internal sealed class MyInvitationsHandler(IInvitations invitations) : IOperationHandler<MyInvitations, IReadOnlyList<MyInvitation>>
 {
     public async Task<Result<IReadOnlyList<MyInvitation>>> HandleAsync(MyInvitations operation, OperationContext context, CancellationToken ct) =>
-        Result<IReadOnlyList<MyInvitation>>.Success([.. (await invitations.MineAsync(ct)).Select(i => new MyInvitation(i.Id, i.Partition, i.Role))]);
+        Result<IReadOnlyList<MyInvitation>>.Success([.. (await invitations.MineAsync(ct)).Select(i => new MyInvitation(i.Id, i.Partition, RoleText.Of(i.Roles)!))]);
 }
 
 [Operation("joining.decline", "member.mine", Unscoped = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
@@ -165,7 +165,7 @@ public sealed record AcceptInvitation(string Workspace) : IOperation<MemberSeen>
 internal sealed class AcceptInvitationHandler(IMembershipNotes notes) : IOperationHandler<AcceptInvitation, MemberSeen>
 {
     public async Task<Result<MemberSeen>> HandleAsync(AcceptInvitation operation, OperationContext context, CancellationToken ct) =>
-        new MemberSeen(await notes.CountAsync(ct), context.Role);
+        new MemberSeen(await notes.CountAsync(ct), RoleText.Of(context.Roles));
 }
 
 /// <summary>Accepting the invitation an email's link named: one to an address the caller doesn't hold says so.</summary>
@@ -178,7 +178,7 @@ public sealed record AcceptNamedInvitation(string Workspace, Guid? Invitation) :
 internal sealed class AcceptNamedInvitationHandler(IMembershipNotes notes) : IOperationHandler<AcceptNamedInvitation, MemberSeen>
 {
     public async Task<Result<MemberSeen>> HandleAsync(AcceptNamedInvitation operation, OperationContext context, CancellationToken ct) =>
-        new MemberSeen(await notes.CountAsync(ct), context.Role);
+        new MemberSeen(await notes.CountAsync(ct), RoleText.Of(context.Roles));
 }
 
 /// <summary>An invitation's email, the app's own: what the vendor was handed, kept here.</summary>

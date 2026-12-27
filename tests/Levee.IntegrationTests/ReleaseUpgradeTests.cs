@@ -51,6 +51,7 @@ public sealed partial class ReleaseUpgradeTests(OwnPostgresFixture postgres) : I
     [InlineData("0.23.0")]
     [InlineData("0.24.0")]
     [InlineData("0.24.1")]
+    [InlineData("0.24.2")]
     public async Task An_installation_of_the_release_before_upgraded_twice_and_granted_is_what_this_release_installs(string release)
     {
         // Composing Levee's invitations and API access, as every release before had them, so their tables and functions are on both
@@ -223,8 +224,8 @@ public sealed partial class ReleaseUpgradeTests(OwnPostgresFixture postgres) : I
     /// <summary>
     /// 0.12.0 lets the platform administer a parent's membership by naming it, through the bodies a member's calls at its level
     /// now share: what 0.11.0's member calls wrote is the platform's to read once upgraded, a first owner the platform invites
-    /// joins through 0.11.0's acceptance, 0.11.0's grant still changes what the platform lists, and 0.11.0's grants rerun take
-    /// the platform's calls back until this release's run again.
+    /// joins through 0.11.0's acceptance, 0.11.0's grant still changes what the platform lists, and 0.11.0's grants, which name
+    /// calls 0.25.0 took away, fail whole when they're run again, leaving this release's.
     /// </summary>
     [Fact]
     public async Task A_parents_membership_from_0_11_0_is_the_platforms_to_administer_once_upgraded_and_its_member_calls_still_change_it()
@@ -243,26 +244,22 @@ public sealed partial class ReleaseUpgradeTests(OwnPostgresFixture postgres) : I
 
         // The upgrade's own grants reach the platform's calls before anyone reruns the runtime role's.
         Assert.Equal("ada:owner,bo:reader", await AppStepsAsync(app, Platform,
-            "select string_agg(subject || ':' || role, ',' order by subject) from levee_parent_membership_admin_list('acme')"));
+            "select string_agg(subject || ':' || array_to_string(declared_roles, ','), ',' order by subject) from levee_parent_membership_admin_list('acme')"));
         // A parent's invitations, named by the platform, are Levee.Invitations': installed, and granted, as the Tool does both.
         await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
         await AppStepsAsync(app, Platform,
-            "select o_id::text from levee_parent_invitation_admin_invite('globex', gen_random_uuid(), 'gia@example.test', 'gia@example.test', 'owner', now() + interval '1 day')");
+            "select o_id::text from levee_parent_invitation_admin_invite('globex', gen_random_uuid(), 'gia@example.test', 'gia@example.test', array['owner'], array[]::uuid[], now() + interval '1 day')");
         Assert.Equal("owner", await AppStepsAsync(app,
             "select set_config('levee.membered', 'on', true), set_config('levee.subject', 'gia', true), set_config('levee.joining', 'invited', true)",
-            "select o_role from levee_parent_invitation_accept('globex', array['gia@example.test'], array['owner', 'reader'], 'owner')"));
-        await AppStepsAsync(app, Ada, "select levee_parent_membership_grant('cy', 'reader', 'owner')");
+            "select array_to_string(o_roles, ',') from levee_parent_invitation_accept('globex', array['gia@example.test'], array['owner', 'reader'], 'owner')"));
+        await AppStepsAsync(app, Ada, "select levee_parent_membership_grant('cy', array['reader'], array[]::uuid[], 'owner')");
         Assert.Equal("ada:owner,bo:reader,cy:reader", await AppStepsAsync(app, Platform,
-            "select string_agg(subject || ':' || role, ',' order by subject) from levee_parent_membership_admin_list('acme')"));
+            "select string_agg(subject || ':' || array_to_string(declared_roles, ','), ',' order by subject) from levee_parent_membership_admin_list('acme')"));
         Assert.Equal("gia:owner", await AppStepsAsync(app, Platform,
-            "select string_agg(subject || ':' || role, ',' order by subject) from levee_parent_membership_admin_list('globex')"));
+            "select string_agg(subject || ':' || array_to_string(declared_roles, ','), ',' order by subject) from levee_parent_membership_admin_list('globex')"));
 
-        await OwnerAsync(owner, grants);
-        Assert.Equal(false, await AppStepsAsync(app, Platform,
-            $"select has_function_privilege('{LeveeSchema.ParentAdminFunctions("public")[0]}', 'execute')"));
-        Assert.Equal(false, await AppStepsAsync(app, Platform,
-            $"select has_function_privilege('{Levee.Invitations.InvitationsSchema.NamedParent("public")[0]}', 'execute')"));
-        await OwnerAsync(owner, PostgresFixture.Grants);
+        // 0.11.0's grants name the scalar calls 0.25.0 took away: run again, they fail whole and take back nothing.
+        await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(owner, grants));
         Assert.Equal(true, await AppStepsAsync(app, Platform,
             $"select bool_and(has_function_privilege(f, 'execute')) from unnest(array['{string.Join("', '", [.. LeveeSchema.ParentAdminFunctions("public"),
                 .. Levee.Invitations.InvitationsSchema.NamedParent("public")])}']) f"));

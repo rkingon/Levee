@@ -46,10 +46,10 @@ public sealed partial class ReleaseUpgradeTests
         Assert.Equal(before, await OwnerScalarAsync(owner, Kept));
         Assert.Equal("reader", await AppStepsAsync(app,
             "select set_config('levee.membered', 'on', true), set_config('levee.subject', 'gia', true), set_config('levee.scope', 'acme', true), set_config('levee.joining', 'invited', true)",
-            "select o_role from levee_invitation_accept(array['gia@example.test'], array['owner', 'reader'], 'owner')"));
+            "select array_to_string(o_roles, ',') from levee_invitation_accept(array['gia@example.test'], array['owner', 'reader'], 'owner')"));
         Assert.Equal("reader", await AppStepsAsync(app,
             "select set_config('levee.membered', 'on', true), set_config('levee.subject', 'hal', true), set_config('levee.joining', 'invited', true)",
-            "select o_role from levee_parent_invitation_accept('globex', array['hal@example.test'], array['owner', 'reader'], 'owner')"));
+            "select array_to_string(o_roles, ',') from levee_parent_invitation_accept('globex', array['hal@example.test'], array['owner', 'reader'], 'owner')"));
         Assert.Equal("accepted,accepted,accepted,revoked,revoked,revoked", await OwnerScalarAsync(owner, Kept));
         Assert.Equal(false, await AppStepsAsync(app, "select 1", $"select has_function_privilege('public.levee_invitation_sweep()', 'execute')"));
     }

@@ -93,7 +93,7 @@ public sealed record ReadMemberNotes(string Workspace) : IOperation<MemberSeen>,
 internal sealed class ReadMemberNotesHandler(IMembershipNotes notes) : IOperationHandler<ReadMemberNotes, MemberSeen>
 {
     public async Task<Result<MemberSeen>> HandleAsync(ReadMemberNotes operation, OperationContext context, CancellationToken ct) =>
-        new MemberSeen(await notes.CountAsync(ct), context.Role);
+        new MemberSeen(await notes.CountAsync(ct), RoleText.Of(context.Roles));
 }
 
 [Operation("membership.note_add", "member.write", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
@@ -122,7 +122,7 @@ internal sealed class GrantMemberHandler(IMemberships memberships) : IOperationH
 {
     public async Task<Result<Unit>> HandleAsync(GrantMember operation, OperationContext context, CancellationToken ct)
     {
-        await memberships.GrantAsync(operation.Subject, operation.Role, ct);
+        await memberships.GrantAsync(operation.Subject, RoleText.Parse(operation.Role), ct);
         return operation.Fail ? Error.Conflict("probe.failed", "Failed after granting.") : Unit.Value;
     }
 }
@@ -137,7 +137,30 @@ public sealed record GrantMemberOutside(string Workspace, string Subject, string
 internal sealed class GrantMemberOutsideHandler(IMemberships memberships) : IOperationHandler<GrantMemberOutside, string>
 {
     public Task<Result<string>> HandleAsync(GrantMemberOutside operation, OperationContext context, CancellationToken ct) =>
-        Misuse.RefusalAsync(() => memberships.GrantAsync(operation.Subject, operation.Role, ct));
+        Misuse.RefusalAsync(() => memberships.GrantAsync(operation.Subject, RoleText.Parse(operation.Role), ct));
+}
+
+/// <summary>Sets a member's roles, the set as given, answering the refusal Levee throws for one it won't keep, or "granted".</summary>
+[Operation("membership.grant_set", "member.admin", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record GrantMemberSet(string Workspace, string Subject, IReadOnlyList<string> Roles) : IOperation<string>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Workspace;
+}
+
+internal sealed class GrantMemberSetHandler(IMemberships memberships) : IOperationHandler<GrantMemberSet, string>
+{
+    public async Task<Result<string>> HandleAsync(GrantMemberSet operation, OperationContext context, CancellationToken ct)
+    {
+        try
+        {
+            await memberships.GrantAsync(operation.Subject, [.. operation.Roles], ct);
+            return "granted";
+        }
+        catch (Exception refused) when (refused is ArgumentException or InvalidOperationException)
+        {
+            return refused.Message;
+        }
+    }
 }
 
 [Operation("membership.revoke", "member.admin", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
@@ -163,7 +186,7 @@ public sealed record ListMembers(string Workspace) : IOperation<IReadOnlyList<Wo
 internal sealed class ListMembersHandler(IMemberships memberships) : IOperationHandler<ListMembers, IReadOnlyList<WorkspaceMember>>
 {
     public async Task<Result<IReadOnlyList<WorkspaceMember>>> HandleAsync(ListMembers operation, OperationContext context, CancellationToken ct) =>
-        Result<IReadOnlyList<WorkspaceMember>>.Success([.. (await memberships.ListAsync(ct)).Select(m => new WorkspaceMember(m.Subject, m.Role))]);
+        Result<IReadOnlyList<WorkspaceMember>>.Success([.. (await memberships.ListAsync(ct)).Select(m => new WorkspaceMember(m.Subject, RoleText.Of(m.Roles)!))]);
 }
 
 public sealed record MyWorkspace(string Workspace, string Role);
@@ -175,7 +198,7 @@ public sealed record MyMemberships : IOperation<IReadOnlyList<MyWorkspace>>;
 internal sealed class MyMembershipsHandler(IMemberships memberships) : IOperationHandler<MyMemberships, IReadOnlyList<MyWorkspace>>
 {
     public async Task<Result<IReadOnlyList<MyWorkspace>>> HandleAsync(MyMemberships operation, OperationContext context, CancellationToken ct) =>
-        Result<IReadOnlyList<MyWorkspace>>.Success([.. (await memberships.MineAsync(ct)).Select(m => new MyWorkspace(m.Partition, m.Role))]);
+        Result<IReadOnlyList<MyWorkspace>>.Success([.. (await memberships.MineAsync(ct)).Select(m => new MyWorkspace(m.Partition, RoleText.Of(m.Roles)!))]);
 }
 
 /// <summary>The same, asked from inside a partition: refused, since a member's own partitions are read before it's in one.</summary>

@@ -34,7 +34,7 @@ public interface IScopedOperation
 /// member of that parent (<see cref="IMemberPrincipal"/>), whose membership there the database pins as its unit of work opens,
 /// or by a caller held to that parent (<see cref="IParentScopedPrincipal"/>), a read only. A member's write at a parent's level
 /// writes its own rows (<c>EnableScopeParentWrites</c>) and its memberships and invitations (<see cref="IMemberships"/>,
-/// <see cref="IInvitations"/>), held to their role there, and nothing kept under a scope's key (LEVEE124).
+/// <see cref="IInvitations"/>), held to their roles there, and nothing kept under a scope's key (LEVEE124).
 /// </summary>
 [Brief("Who may do what",
     Shape = "An organization's own operation: [Operation(..., Level = ScopeLevel.Parent)] on an IParentScopedOperation input (ParentKey); its members write its own rows there (tables under EnableScopeParentWrites), and grant, revoke and invite (IMemberships, IInvitations), reaching every project under it.",

@@ -21,18 +21,18 @@ public sealed partial class ParentAdministrationTests
     {
         var db = await DatabaseAsync();
         await OwnerAsync(db.Owner, $"""
-            {(projectOwned ? $"insert into levee_membership (partition, subject, role) values ('{Rocket}', 'pat', 'owner');" : "")}
-            insert into levee_parent_membership (parent, subject, role) values ('{Globex}', 'gil', 'owner');
+            {(projectOwned ? $"insert into levee_membership (partition, subject, declared_roles) values ('{Rocket}', 'pat', array['owner']);" : "")}
+            insert into levee_parent_membership (parent, subject, declared_roles) values ('{Globex}', 'gil', array['owner']);
             select set_config('levee.platform', 'on', true);
             insert into org_rows values ('{Acme}', 'ada'), ('{Globex}', 'gil');
             insert into levee_credential_lead (kind, lead, issued) values ('registered_client', '{ClientLead}', true);
             insert into levee_registered_client (id, client_id, hash, parent, access, issued_by)
               values (gen_random_uuid(), '{ClientLead}acmeacmeacmeacme', decode(repeat('00', 32), 'hex'), '{Acme}', array['org.read'], 'sam'),
                      (gen_random_uuid(), '{ClientLead}globexglobexglob', decode(repeat('00', 32), 'hex'), '{Globex}', array['org.read'], 'sam');
-            insert into levee_parent_invitation (id, parent, address, canonical, role, invited_by, expires_at)
-              values (gen_random_uuid(), '{Acme}', 'cy@example.test', 'cy@example.test', 'reader', 'sam', now() + interval '7 days'),
-                     (gen_random_uuid(), '{Globex}', 'cy@example.test', 'cy@example.test', 'reader', 'sam', now() + interval '7 days'),
-                     (gen_random_uuid(), '{Acme}', 'old@example.test', 'old@example.test', 'reader', 'sam', now() - interval '1 day');
+            insert into levee_parent_invitation (id, parent, address, canonical, declared_roles, invited_by, expires_at)
+              values (gen_random_uuid(), '{Acme}', 'cy@example.test', 'cy@example.test', array['reader'], 'sam', now() + interval '7 days'),
+                     (gen_random_uuid(), '{Globex}', 'cy@example.test', 'cy@example.test', array['reader'], 'sam', now() + interval '7 days'),
+                     (gen_random_uuid(), '{Acme}', 'old@example.test', 'old@example.test', array['reader'], 'sam', now() - interval '1 day');
             """);
         return db;
     }
@@ -123,7 +123,7 @@ public sealed partial class ParentAdministrationTests
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         // Initech has a project and a reader, no owner: ending it takes no owner from anyone.
         await OwnerAsync(db.Owner, $"""
-            insert into levee_parent_membership (parent, subject, role) values ('{Initech}', 'ivy', 'reader');
+            insert into levee_parent_membership (parent, subject, declared_roles) values ('{Initech}', 'ivy', array['reader']);
             select set_config('levee.platform', 'on', true);
             insert into projects values ('gadget', '{Initech}');
             """);
@@ -187,9 +187,9 @@ public sealed partial class ParentAdministrationTests
         if (invitations)
         {
             await OwnerAsync(owner, $"""
-                insert into levee_parent_invitation (id, parent, address, canonical, role, invited_by, expires_at)
-                  values (gen_random_uuid(), '{Acme}', 'cy@example.test', 'cy@example.test', 'reader', 'sam', now() + interval '7 days'),
-                         (gen_random_uuid(), '{Globex}', 'cy@example.test', 'cy@example.test', 'reader', 'sam', now() + interval '7 days');
+                insert into levee_parent_invitation (id, parent, address, canonical, declared_roles, invited_by, expires_at)
+                  values (gen_random_uuid(), '{Acme}', 'cy@example.test', 'cy@example.test', array['reader'], 'sam', now() + interval '7 days'),
+                         (gen_random_uuid(), '{Globex}', 'cy@example.test', 'cy@example.test', array['reader'], 'sam', now() + interval '7 days');
                 """);
         }
         if (clients)
@@ -286,24 +286,27 @@ public sealed partial class ParentAdministrationTests
     }
 
     /// <summary>
-    /// A project's last owner of its own removed against its organization's ending, each first, pat the project's owner and, or
-    /// not, a reader of the organization (whose write then holds that row): one of the two refuses, and the project keeps an
-    /// owner, its own or the organization's.
+    /// A project's last owner of its own removed, or their set replaced by one without the top role, against its organization's
+    /// ending, each first, pat the project's owner and, or not, a reader of the organization (whose write then holds that row):
+    /// one of the two refuses, and the project keeps an owner, its own or the organization's.
     /// </summary>
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    public async Task A_projects_last_owner_of_its_own_removed_against_the_organizations_ending_leaves_it_an_owner_either_way(bool endFirst, bool patInOrg)
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, true)]
+    [InlineData(false, false, true)]
+    public async Task A_projects_last_owner_of_its_own_removed_against_the_organizations_ending_leaves_it_an_owner_either_way(bool endFirst, bool patInOrg,
+        bool replaced)
     {
         var db = await HeldAsync();
         if (patInOrg)
         {
-            await OwnerAsync(db.Owner, $"insert into levee_parent_membership (parent, subject, role) values ('{Acme}', 'pat', 'reader')");
+            await OwnerAsync(db.Owner, $"insert into levee_parent_membership (parent, subject, declared_roles) values ('{Acme}', 'pat', array['reader'])");
         }
         const string AsPat = $"select set_config('levee.membered', 'on', true), set_config('levee.subject', 'pat', true), set_config('levee.scope', '{Rocket}', true)";
-        const string Revoke = "select levee_membership_revoke('pat', 'owner')";
+        var revoke = replaced ? "select true from levee_membership_grant('pat', array['reader'], array[]::uuid[], 'owner')" : "select levee_membership_revoke('pat', 'owner')";
 
         if (endFirst)
         {
@@ -313,20 +316,20 @@ public sealed partial class ParentAdministrationTests
             var revoking = Task.Run(async () =>
             {
                 await child.RunAsync("select * from levee_membership_pin_inherited()");
-                return await child.RunAsync(Revoke);
+                return await child.RunAsync(revoke);
             }, Ct);
             await WaitingAsync(db, child.Pid, "The project's revoke");
             await ending.CommitAsync();
             var refused = await Assert.ThrowsAsync<PostgresException>(() => revoking);
             Assert.Equal("LV001", refused.SqlState);
             Assert.Equal("", await OrgMembersAsync(db, Acme));
-            Assert.Equal("pat:owner", await OwnerScalarAsync(db, $"select string_agg(subject || ':' || role, ',') from levee_membership where partition = '{Rocket}'"));
+            Assert.Equal("pat:owner", await OwnerScalarAsync(db, $"select string_agg(subject || ':' || array_to_string(declared_roles, ','), ',') from levee_membership where partition = '{Rocket}'"));
         }
         else
         {
             await using var child = await BeginAsync(db, AsPat);
             await child.RunAsync("select * from levee_membership_pin_inherited()");
-            Assert.Equal(true, await child.RunAsync(Revoke));
+            Assert.Equal(true, await child.RunAsync(revoke));
             await using var ending = await BeginAsync(db, AsPlatform);
             var ended = Task.Run(() => ending.RunAsync(Ending), Ct);
             await WaitingAsync(db, ending.Pid, "The ending");
@@ -334,7 +337,8 @@ public sealed partial class ParentAdministrationTests
             Assert.Equal($"partitions:{Rocket}", await ended);
             await ending.CommitAsync();
             Assert.Equal(patInOrg ? "ada:owner,bo:reader,pat:reader" : "ada:owner,bo:reader", await OrgMembersAsync(db, Acme));
-            Assert.Equal(0L, await OwnerScalarAsync(db, $"select count(*) from levee_membership where partition = '{Rocket}'"));
+            Assert.Equal(replaced ? "pat:reader" : null, await OwnerScalarAsync(db,
+                $"select string_agg(subject || ':' || array_to_string(declared_roles, ','), ',') from levee_membership where partition = '{Rocket}'") as string);
         }
     }
 
@@ -400,7 +404,7 @@ public sealed partial class ParentAdministrationTests
             Assert.Equal("ended", await ending.RunAsync(Ending));
             await using var accepting = await BeginAsync(db, AsCy);
             var accepted = Task.Run(() => accepting.RunAsync(
-                $"select o_role from levee_parent_invitation_accept('{Acme}', array['cy@example.test'], array['owner', 'reader'], 'owner')"), Ct);
+                $"select array_to_string(o_roles, ',') from levee_parent_invitation_accept('{Acme}', array['cy@example.test'], array['owner', 'reader'], 'owner')"), Ct);
             await WaitingAsync(db, accepting.Pid, "The acceptance");
             await (commit ? ending.CommitAsync() : ending.RollbackAsync());
             if (commit)
@@ -417,7 +421,7 @@ public sealed partial class ParentAdministrationTests
         }
 
         await using var granting = await BeginAsync(db, AsPlatform);
-        await granting.RunAsync($"select levee_parent_membership_admin_grant('{Acme}', 'dee', 'owner', 'owner')");
+        await granting.RunAsync($"select levee_parent_membership_admin_grant('{Acme}', 'dee', array['owner'], array[]::uuid[], 'owner')");
         await using var after = await BeginAsync(db, AsPlatform);
         var ended = Task.Run(() => after.RunAsync(Ending), Ct);
         await WaitingAsync(db, after.Pid, "The ending");

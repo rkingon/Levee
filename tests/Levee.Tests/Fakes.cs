@@ -58,8 +58,11 @@ internal sealed class StoreRefusal(string code) : Exception(code)
 
 internal sealed class Store
 {
-    /// <summary>A member's role wherever a unit of work opens for one; none by default.</summary>
-    public string? Role { get; set; }
+    /// <summary>A member's roles wherever a unit of work opens for one, as the store hands them; none by default.</summary>
+    public string[]? Roles { get; set; }
+
+    /// <summary>What a pin answers in full, a tenant's roles and their words included, where a test sets it; else <see cref="Roles"/> alone.</summary>
+    public PinnedRoles? Pinned { get; set; }
 
     public List<WorkScope> Begun { get; } = [];
     public List<AuditEntry> Audited { get; } = [];
@@ -127,7 +130,7 @@ internal sealed class FakeUnitOfWorkFactory(Store store) : IUnitOfWorkFactory
 
 internal sealed class FakeUnitOfWork(Store store, WorkScope scope, ITransactionWitness witness) : IUnitOfWork
 {
-    public string? MemberRole => store.Role;
+    public PinnedRoles? Pinned => store.Pinned ?? (store.Roles is { } roles ? new(roles, [], null, [], []) : null);
 
     private readonly List<AuditEntry> _pending = [];
 

@@ -19,7 +19,7 @@ public interface IApiKeys
     /// Issues a key in the operation's scope, limited to <paramref name="access"/> (operations' access words), its id
     /// <paramref name="id"/>, so a repeat of the write conflicts rather than issuing a second key. From a scope's write. Refused
     /// with <see cref="LeveeErrors.AccessUnknown"/> for a word no operation declares and <see cref="LeveeErrors.AccessBeyondIssuer"/>
-    /// for one its caller doesn't hold (a member, by its role here; a key or a client, by its own access). A caller Levee knows
+    /// for one its caller doesn't hold (a member, by what its roles here grant; a key or a client, by its own access). A caller Levee knows
     /// no limit of (the platform's own, an operator) issues what the policy let it issue.
     /// </summary>
     Task<Result<IssuedApiKey>> IssueAsync(Guid id, IReadOnlyCollection<string> access, DateTimeOffset? expiresAt, CancellationToken ct);

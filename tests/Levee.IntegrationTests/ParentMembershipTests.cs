@@ -13,7 +13,7 @@ namespace Levee.IntegrationTests;
 /// own membership at its level, and no project's role reaches the organization. As the runtime role, never the owner. Each
 /// test in a database of its own, since a schema has one hierarchy.
 /// </summary>
-public sealed class ParentMembershipTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed partial class ParentMembershipTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -47,8 +47,8 @@ public sealed class ParentMembershipTests(PostgresFixture postgres) : IClassFixt
             insert into projects values ('{Rocket}', '{Acme}'), ('{Comet}', '{Acme}'), ('{Zephyr}', '{Globex}');
             insert into org_notes values (gen_random_uuid(), '{Acme}', 'one'), (gen_random_uuid(), '{Acme}', 'two'), (gen_random_uuid(), '{Globex}', 'three');
             insert into project_notes values (gen_random_uuid(), '{Rocket}', 'r'), (gen_random_uuid(), '{Comet}', 'c'), (gen_random_uuid(), '{Zephyr}', 'z');
-            insert into levee_parent_membership (parent, subject, role) values ('{Acme}', 'ada', 'owner'), ('{Acme}', 'bo', 'billing'), ('{Globex}', 'dee', 'owner');
-            insert into levee_membership (partition, subject, role) values ('{Rocket}', 'cy', 'owner'), ('{Rocket}', 'bo', 'developer');
+            insert into levee_parent_membership (parent, subject, declared_roles) values ('{Acme}', 'ada', array['owner']), ('{Acme}', 'bo', array['billing']), ('{Globex}', 'dee', array['owner']);
+            insert into levee_membership (partition, subject, declared_roles) values ('{Rocket}', 'cy', array['owner']), ('{Rocket}', 'bo', array['developer']);
             """);
         return new(owner, app);
     }
@@ -72,7 +72,7 @@ public sealed class ParentMembershipTests(PostgresFixture postgres) : IClassFixt
     }
 
     private static async Task<string> OrgMembersAsync(Database db, string parent) =>
-        (string)(await OwnerScalarAsync(db, $"select coalesce(string_agg(subject || ':' || role, ',' order by subject), '') from levee_parent_membership where parent = '{parent}'"))!;
+        (string)(await OwnerScalarAsync(db, $"select coalesce(string_agg(subject || ':' || array_to_string(declared_roles, ','), ',' order by subject), '') from levee_parent_membership where parent = '{parent}'"))!;
 
     private static IHost Build(Database db, Logs? logs = null)
     {
@@ -194,7 +194,7 @@ public sealed class ParentMembershipTests(PostgresFixture postgres) : IClassFixt
     public async Task A_member_lists_its_organizations_apart_from_a_partition_of_the_same_key()
     {
         var db = await DatabaseAsync();
-        await OwnerAsync(db.Owner, $"insert into levee_membership (partition, subject, role) values ('{Acme}', 'ada', 'reader')");
+        await OwnerAsync(db.Owner, $"insert into levee_membership (partition, subject, declared_roles) values ('{Acme}', 'ada', array['reader'])");
         using var host = Build(db);
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
 
@@ -332,7 +332,7 @@ public sealed class ParentMembershipTests(PostgresFixture postgres) : IClassFixt
         var (pinned, pinnedTx) = await AsMemberAsync(db.App, "ada", "", readOnly: true);
         await using (pinned)
         {
-            Assert.Equal("owner", await ScalarAsync(pinned, pinnedTx, $"select public.levee_parent_membership_pin('{Acme}')"));
+            Assert.Equal(new[] { "owner" }, await ScalarAsync(pinned, pinnedTx, $"select o_roles from public.levee_parent_membership_pin('{Acme}')"));
             Assert.Equal(2L, await ScalarAsync(pinned, pinnedTx, "select count(*) from org_notes"));
             Assert.Equal(0L, await ScalarAsync(pinned, pinnedTx, "select count(*) from project_notes"));
         }
@@ -342,7 +342,7 @@ public sealed class ParentMembershipTests(PostgresFixture postgres) : IClassFixt
         {
             Assert.Equal(true, await ScalarAsync(levelOnly, levelTx, $"select public.levee_scope_parent_pin_level('{Acme}')"));
             Assert.Equal(0L, await ScalarAsync(levelOnly, levelTx, "select count(*) from org_notes"));
-            Assert.Equal(DBNull.Value, await ScalarAsync(levelOnly, levelTx, $"select public.levee_parent_membership_pin('{Acme}')"));
+            Assert.Equal(DBNull.Value, await ScalarAsync(levelOnly, levelTx, $"select o_roles from public.levee_parent_membership_pin('{Acme}')"));
             Assert.Equal(0L, await ScalarAsync(levelOnly, levelTx, "select count(*) from org_notes"));
         }
         // A member pinned to a project reads its organization's rows as the project's, and changes none of its members.
@@ -351,7 +351,7 @@ public sealed class ParentMembershipTests(PostgresFixture postgres) : IClassFixt
         {
             await ScalarAsync(inProject, projectTx, "select count(*) from public.levee_membership_pin_inherited()");
             Assert.Equal(2L, await ScalarAsync(inProject, projectTx, "select count(*) from org_notes"));
-            var refused = await Assert.ThrowsAsync<PostgresException>(() => ScalarAsync(inProject, projectTx, "select public.levee_parent_membership_grant('cy', 'owner', 'owner')"));
+            var refused = await Assert.ThrowsAsync<PostgresException>(() => ScalarAsync(inProject, projectTx, "select public.levee_parent_membership_grant('cy', array['owner'], array[]::uuid[], 'owner')"));
             Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
         }
     }
@@ -367,7 +367,7 @@ public sealed class ParentMembershipTests(PostgresFixture postgres) : IClassFixt
             var (org, orgTx) = await AsMemberAsync(db.App, "ada", "", readOnly: false);
             await using (org)
             {
-                Assert.Equal("owner", await ScalarAsync(org, orgTx, $"select public.levee_parent_membership_pin('{Acme}')"));
+                Assert.Equal(new[] { "owner" }, await ScalarAsync(org, orgTx, $"select o_roles from public.levee_parent_membership_pin('{Acme}')"));
                 var revoke = ScalarAsync(org, orgTx, "select public.levee_parent_membership_revoke('bo', 'owner')");
                 await Task.Delay(200, Ct);
                 Assert.False(revoke.IsCompleted);

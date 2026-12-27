@@ -182,7 +182,7 @@ public sealed class SignInTests(PipelineFixture pipeline)
         {
             await owner.OpenAsync(Ct);
             await using var transaction = await owner.BeginTransactionAsync(Ct);
-            await LeveeOwner.GrantMembershipAsync(transaction, "acme", ada.Subject, "owner", Ct);
+            await LeveeOwner.GrantMembershipAsync(transaction, "acme", ada.Subject, ["owner"], Ct);
             await transaction.CommitAsync(Ct);
         }
         var provider = SchemeName.ProviderOf(Acme)!.Value;
@@ -376,7 +376,7 @@ public sealed class SignInTests(PipelineFixture pipeline)
 
         Assert.True(kept.IsSuccess, kept.Error?.Message);
         Assert.Equal((ErrorKind.Forbidden, "access.denied"), (byGuest.Error!.Kind, byGuest.Error.Code));
-        Assert.Equal([new MyTenant(partition, "owner")], theirs.Value);
+        Assert.Equal([(partition, "owner")], theirs.Value.Select(t => (t.Tenant, string.Join(",", t.Roles))));
     }
 
     [Fact]
@@ -393,7 +393,7 @@ public sealed class SignInTests(PipelineFixture pipeline)
         Assert.True(founded.IsSuccess, founded.Error?.Message);
         Assert.True(provisioned.IsSuccess, provisioned.Error?.Message);
         Assert.Equal((ErrorKind.Forbidden, "access.denied"), (byPerson.Error!.Kind, byPerson.Error.Code));
-        Assert.Equal([new MyTenant(organization, "member")], theirs.Value);
+        Assert.Equal([(organization, "member")], theirs.Value.Select(t => (t.Tenant, string.Join(",", t.Roles))));
     }
 
     [Fact]

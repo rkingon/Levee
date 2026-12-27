@@ -90,9 +90,7 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
     /// </summary>
     internal (string Transaction, long[] Relations)? HeldAtBegin { get; set; }
 
-    public string? MemberRole { get; init; }
-
-    public string? MemberParentRole { get; init; }
+    public PinnedRoles? Pinned { get; init; }
 
     public Joined Joined { get; init; }
 

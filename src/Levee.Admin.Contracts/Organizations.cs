@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Levee.Admin;
 
 /// <summary>
@@ -38,19 +40,31 @@ public static class AdminErrors
 }
 
 [LeveeModuleOperation("organizations")]
-[Operation("levee.members.list", "levee.directory.read", Platform = true, Summary = "An organization's members, each with their role.")]
+[Operation("levee.members.list", "levee.directory.read", Platform = true, Summary = "An organization's members, each with their roles.")]
 public sealed record ListMembers(string Organization) : IOperation<IReadOnlyList<MemberListed>>;
 
-public sealed record MemberListed(string Subject, string Role);
+public sealed record MemberListed(string Subject, IReadOnlyList<OrganizationRole> Roles);
+
+/// <summary>A role a member holds, or an invitation grants, in an organization: one the app declares, by its name, or one the organization defined, by its id.</summary>
+[JsonDerivedType(typeof(DeclaredOrganizationRole), "declared")]
+[JsonDerivedType(typeof(TenantOrganizationRole), "tenant")]
+public abstract record OrganizationRole;
+
+/// <summary>A role the app declares (its <c>LeveeOptions.Membership</c>), by the name it's declared with.</summary>
+public sealed record DeclaredOrganizationRole(string Name) : OrganizationRole;
+
+/// <summary>A role the organization defined (Levee's <c>ITenantRoles</c>), by the id it was defined with.</summary>
+public sealed record TenantOrganizationRole(Guid Id) : OrganizationRole;
 
 /// <summary>
-/// Makes <c>Subject</c> a member of the organization with <c>Role</c>, or changes their role: refused where it leaves the
-/// organization no owner (<c>scope.last_owner</c>), and for a role granting a word the caller's connection doesn't hold.
+/// Makes <c>Subject</c> a member of the organization holding <c>Roles</c>, or replaces the roles they hold with them, the whole
+/// set: refused where it names none (revoke them instead), where it leaves the organization no owner (<c>scope.last_owner</c>),
+/// and for a role granting a word the caller's connection doesn't hold.
 /// </summary>
 [LeveeModuleOperation("organizations")]
 [Operation("levee.members.grant", "levee.directory.write", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Destructive = true,
-    Summary = "Grants a member of an organization a role, or changes theirs.")]
-public sealed record GrantMember(string Organization, string Subject, string Role) : IOperation<Unit>;
+    Summary = "Grants a member of an organization their roles, or replaces theirs.")]
+public sealed record GrantMember(string Organization, string Subject, IReadOnlyList<OrganizationRole> Roles) : IOperation<Unit>;
 
 /// <summary>Removes <c>Subject</c> from the organization: false where they weren't a member; refused for its last owner.</summary>
 [LeveeModuleOperation("organizations")]

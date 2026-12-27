@@ -7,7 +7,7 @@ public sealed class MembershipsCompatibilityTests
     {
         public Task<IReadOnlyList<PartitionMember>> ListAsync(CancellationToken ct) => throw new NotImplementedException();
 
-        public Task GrantAsync(string subject, string role, CancellationToken ct) => throw new NotImplementedException();
+        public Task GrantAsync(string subject, IReadOnlyCollection<MembershipRole> roles, CancellationToken ct) => throw new NotImplementedException();
 
         public Task<bool> RevokeAsync(string subject, CancellationToken ct) => throw new NotImplementedException();
 
@@ -17,7 +17,7 @@ public sealed class MembershipsCompatibilityTests
 
         public Task<IReadOnlyList<PartitionMember>> ListAsync(string parent, CancellationToken ct) => throw new NotImplementedException();
 
-        public Task<Result<Unit>> GrantAsync(string parent, string subject, string role, CancellationToken ct) => throw new NotImplementedException();
+        public Task<Result<Unit>> GrantAsync(string parent, string subject, IReadOnlyCollection<MembershipRole> roles, CancellationToken ct) => throw new NotImplementedException();
 
         public Task<bool> RevokeAsync(string parent, string subject, CancellationToken ct) => throw new NotImplementedException();
     }

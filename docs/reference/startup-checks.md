@@ -1021,6 +1021,12 @@ The table that names each partition's parent isn't held as Levee holds it, so a 
 … retries on failure (EnableRetryOnFailure), which can't run a transaction the caller began. Fix: remove it; a transient failure answers Unavailable, which a client may repeat and a job retries.
 ```
 
+### Role sets not installed
+
+```text wrap
+…'s Levee schema holds one role a member, as before 0.25.0, whose memberships and invitations hold a set of roles each, so this release reads none of them: the Tool's deploy stops here and the Host doesn't start. Fix: as the schema's owner, add a new migration (dotnet ef migrations add LeveeRoleSets) whose Up is migrationBuilder.UpgradeLeveeSchema(…); with every Host and worker of the release before stopped, run the Tool as every deploy does (the migrations, the modules, the grants), then start this release's. A Host of the release before doesn't run on the upgraded schema.
+```
+
 ### Role unbound
 
 ```text wrap
@@ -1217,6 +1223,12 @@ The drain … couldn't connect to the database as its role: … Fix: set the dra
 
 ## Security
 
+### Assignable undeclared
+
+```text wrap
+LeveeOptions.Membership lets a tenant's role grant '…' (Assignable), which no operation declares, so no role a tenant defines could do anything with it. Fix: name the access word of an operation the app declares, or take it off Assignable.
+```
+
 ### Cant stand in
 
 ```text wrap
@@ -1268,7 +1280,7 @@ Sign-in has no … certificate (Identity:…:Path) in …, so it can't issue or 
 ### Delivery unmarked
 
 ```text wrap
-…, named by LeveeOptions.Invitations' …, …. Fix: carry the address in one member marked personal, public sealed record …([property: Personal] string To, string Partition, string Role, DateTimeOffset Expires), made from invite.Address.
+…, named by LeveeOptions.Invitations' …, …. Fix: carry the address in one member marked personal, public sealed record …([property: Personal] string To, string Partition, string Roles, DateTimeOffset Expires), made from invite.Address.
 ```
 
 ### Delivery unqueued
@@ -1424,7 +1436,7 @@ The credential leads '…' (…) and '…' (…) are one, or one starts the othe
 ### Parent undelivered
 
 ```text wrap
-… invites to an organization, and LeveeOptions.Invitations declares Deliver (…) for a partition's invitations alone, so an organization's is made and never sent. Fix: declare its email apart, an operation of its own declared as … is, beside the partition's: o.Invitations(i => i.Deliver(invite => new <YourSendInvitation>(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy)).DeliverToParents(invite => new <YourSendOrganizationInvitation>(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))).
+… invites to an organization, and LeveeOptions.Invitations declares Deliver (…) for a partition's invitations alone, so an organization's is made and never sent. Fix: declare its email apart, an operation of its own declared as … is, beside the partition's: o.Invitations(i => i.Deliver(invite => new <YourSendInvitation>(invite.Id, invite.Address, invite.Partition, string.Join(", ", invite.RoleNames), invite.Expires, invite.InvitedBy)).DeliverToParents(invite => new <YourSendOrganizationInvitation>(invite.Id, invite.Address, invite.Partition, string.Join(", ", invite.RoleNames), invite.Expires, invite.InvitedBy))).
 ```
 
 ### Provider unregistered
