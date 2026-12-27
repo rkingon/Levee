@@ -1,6 +1,6 @@
 ---
 status: built
-release: next
+release: 0.26.0
 from: a consumer
 supersedes: the-dev-sign-in-page-reaches-the-webs-callback
 ---

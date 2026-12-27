@@ -1,5 +1,1 @@
 #nullable enable
-*REMOVED*Levee.Http.AuthorizationCodeClient.AuthorizationCodeClient(System.Uri! tokenEndpoint, string! clientId, string! clientSecret, System.Uri! redirectUri) -> void
-*REMOVED*Levee.Http.AuthorizationCodeClient.AuthorizationCodeClient(System.Uri! authorizeEndpoint, System.Uri! tokenEndpoint, string! clientId, string! clientSecret, System.Uri! redirectUri) -> void
-Levee.Http.AuthorizationCodeClient.AuthorizationCodeClient(System.Uri! tokenEndpoint, string? clientId, string? clientSecret, System.Uri! redirectUri) -> void
-Levee.Http.AuthorizationCodeClient.AuthorizationCodeClient(System.Uri! authorizeEndpoint, System.Uri! tokenEndpoint, string? clientId, string? clientSecret, System.Uri! redirectUri) -> void

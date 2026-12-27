@@ -1,6 +1,6 @@
 ---
 status: open
-release: next
+release: 0.26.0
 from: a consumer
 ---
 
