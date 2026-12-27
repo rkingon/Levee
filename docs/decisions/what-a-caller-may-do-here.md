@@ -11,7 +11,7 @@ opening. A member's are what their roles there grant together (the declared role
 assignable, of those some operation declares), held to what their credential was issued (a delegate's consent, a job's
 enqueuer's); any other caller's are its credential's words; null where nothing limits the caller. The app answers it from a
 read of its own in the place (`access.mine`), and its pages hide the buttons it doesn't hold. A listing at a place hides what
-the caller's roles there don't grant: a caller its credential binds to a partition (a delegate, so MCP's `tools/list`) is
+the caller's roles there don't grant: a member its credential binds to a partition (a delegate, so MCP's `tools/list`) is
 listed at that partition, and a member names one on `GET /ops` (`?scope=<scope key>`, `?parent=<parent>`). There, an operation
 a membership decides (its input names the place, or it runs in the caller's own scope that is the place) is hidden unless a
 role grants its word; a joining write, an operation of every scope's or the platform's, and one of the other level stay

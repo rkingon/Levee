@@ -481,12 +481,13 @@ own place.
   caller's own scope where that's the place; a parent's level's whose input names the parent. A joining write, an
   operation of every scope's or the platform's, and one of the other level stay listed by the policy, as before.
 - **A member's alone.** Only a member names a place, since the database holds that it's theirs: one that isn't a member
-  there is answered `scope.member`, never the catalog. Any other caller naming one is refused `scope.violation`, as is a
+  there is answered `scope.member`, never the catalog, save one its credential holds to that parent, listed there by that
+  hold. Any other caller naming one is refused `scope.violation`, as is a
   caller its credential binds to a place naming another (a delegate, a key, a caller held to a parent).
 - **One unit of work there.** The pin and the admissions that answer listing read in the same read-only unit of work at the
   place, so a flag off in that partition hides its operations there too ([Plans](plans.md)).
 - **Its roles as they are.** A role edited, or a word taken off what a tenant may hand out, shows at the next listing. A
-  delegate, or any caller bound to a partition, is listed by its member's roles there now, and one no longer a member there
+  member its credential binds to a partition (a delegate) is listed by their roles there now, and one no longer a member there
   is answered `scope.member` rather than its consented tools.
 
 It hides; it never grants. Every call is still `AuthorizeAsync`'s and its admissions': an operation listed and refused
@@ -997,7 +998,7 @@ answers it from a read of its own in the place:
 
 <!-- snippet: my-access-contract -->
 ```csharp
-// What the caller may do in the tenant, for a page hiding the buttons it can't use: the access words it may use there, none
+// What the caller may do in the tenant, for a page hiding the buttons it can't use: the access words it may use there, null
 // where nothing limits it. "member" is the word the app grants to ask; every call is still the policy's.
 [Operation("access.mine", "member", Summary = "What the caller may do in the tenant.")]
 public sealed record MyAccess(string Tenant) : IOperation<IReadOnlyList<string>?>, IScopedOperation

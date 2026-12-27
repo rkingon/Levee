@@ -53,7 +53,7 @@ public sealed record GrantRoles(string Tenant, string Subject, IReadOnlyList<Mem
 public sealed record TenantRoleView(Guid Id, string Name, IReadOnlyList<string> Access, bool Organizations);
 
 // begin-snippet: my-access-contract
-// What the caller may do in the tenant, for a page hiding the buttons it can't use: the access words it may use there, none
+// What the caller may do in the tenant, for a page hiding the buttons it can't use: the access words it may use there, null
 // where nothing limits it. "member" is the word the app grants to ask; every call is still the policy's.
 [Operation("access.mine", "member", Summary = "What the caller may do in the tenant.")]
 public sealed record MyAccess(string Tenant) : IOperation<IReadOnlyList<string>?>, IScopedOperation
