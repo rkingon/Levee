@@ -69,7 +69,7 @@ internal static class CredentialLimits
     /// The first word a role of <paramref name="roles"/> grants that the caller doesn't hold, and that role: what a membership
     /// or an invitation holding them would hand out beyond it. Null where it holds every one, or Levee knows no limit.
     /// </summary>
-    public static (string Word, ResolvedRole Role)? Beyond(OperationContext context, OperationCatalog catalog, LeveeOptions options, IEnumerable<ResolvedRole> roles)
+    private static (string Word, ResolvedRole Role)? Beyond(OperationContext context, OperationCatalog catalog, LeveeOptions options, IEnumerable<ResolvedRole> roles)
     {
         if (HeldBy(context, catalog, options) is not { } held)
         {

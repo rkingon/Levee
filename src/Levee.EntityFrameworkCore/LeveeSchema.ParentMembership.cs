@@ -140,24 +140,25 @@ public static partial class LeveeSchema
                     select g.declared_roles, g.tenant_roles into v_parent_roles, v_parent_tenant from {{schema}}.{{ParentMembershipTable}} g where g.parent = v_parent and g.subject = v_subject;
                   end if;
                 end if;
-                if v_write then
-                  perform 1 from {{schema}}.{{TenantRoleTable}} r
-                    where (r.id = any (coalesce(v_tenant, '{}')) and (r.partition = v_partition or r.parent = v_parent))
-                      or (r.id = any (coalesce(v_parent_tenant, '{}')) and r.parent = v_parent)
-                    order by r.id for share;
+                v_tenant := coalesce(v_tenant, '{}');
+                v_parent_tenant := coalesce(v_parent_tenant, '{}');
+                if cardinality(v_tenant) + cardinality(v_parent_tenant) > 0 then
+                  if v_write then
+                    perform 1 from {{schema}}.{{TenantRoleTable}} r
+                      where (r.id = any (v_tenant) and (r.partition = v_partition or r.parent = v_parent)) or (r.id = any (v_parent_tenant) and r.parent = v_parent)
+                      order by r.id for share;
+                  end if;
+                  v_tenant := array(select r.id from {{schema}}.{{TenantRoleTable}} r
+                    where r.id = any (v_tenant) and (r.partition = v_partition or r.parent = v_parent) order by r.id);
+                  v_parent_tenant := array(select r.id from {{schema}}.{{TenantRoleTable}} r where r.id = any (v_parent_tenant) and r.parent = v_parent order by r.id);
                 end if;
-                v_tenant := array(select r.id from {{schema}}.{{TenantRoleTable}} r
-                  where r.id = any (coalesce(v_tenant, '{}')) and (r.partition = v_partition or r.parent = v_parent) order by r.id);
-                v_parent_tenant := array(select r.id from {{schema}}.{{TenantRoleTable}} r
-                  where r.id = any (coalesce(v_parent_tenant, '{}')) and r.parent = v_parent order by r.id);
                 perform set_config('levee.parent', '{{PinnedParent}}' || coalesce(v_parent, ''), true);
                 if v_roles is not null or v_parent_roles is not null then
                   perform set_config('levee.member', '{{PinnedMember}}' || v_partition, true);
                   perform set_config('levee.member_inherited', case when v_roles is null then 'on' else '' end, true);
                 end if;
-                return query select v_roles, v_parent_roles, v_tenant, v_parent_tenant,
-                  array(select distinct a from {{schema}}.{{TenantRoleTable}} r cross join lateral unnest(r.access) a
-                    where r.id = any (v_tenant || v_parent_tenant) order by a);
+                return query select v_roles, v_parent_roles, v_tenant, v_parent_tenant, case when cardinality(v_tenant) + cardinality(v_parent_tenant) = 0 then '{}'::text[]
+                  else array(select distinct a from {{schema}}.{{TenantRoleTable}} r cross join lateral unnest(r.access) a where r.id = any (v_tenant || v_parent_tenant) order by a) end;
               end $$;
             -- A member's roles at p_parent's level, pinning the transaction to that parent: a write after the parent's turn, its row
             -- held for share; null, pinning nothing, where they hold none or the transaction isn't a member's at no partition. Of

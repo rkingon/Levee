@@ -70,8 +70,9 @@ internal sealed class PostgresTenantRoles<TContext>(TContext db, CurrentOperatio
     public async Task<IReadOnlyList<TenantRoleDefinition>> ListAsync(string parent, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(parent);
-        var context = await ParentAdministration.OpenAsync(db, Running("list a parent's roles"), nameof(ITenantRoles), "list the roles of", parent, write: false, ct,
-            (LeveeSchema.TenantRoleFunctions(Schema), schema => PostgresChecks.ParentAdminNotInstalled.Format(Running("list a parent's roles").Descriptor.Name, nameof(ITenantRoles), "list the roles of", parent, schema)));
+        var running = Running("list a parent's roles");
+        var context = await ParentAdministration.OpenAsync(db, running, nameof(ITenantRoles), "list the roles of", parent, write: false, ct,
+            (LeveeSchema.TenantRoleFunctions(Schema), schema => PostgresChecks.ParentAdminNotInstalled.Format(running.Descriptor.Name, nameof(ITenantRoles), "list the roles of", parent, schema)));
         if (context.Descriptor.Cached is not null)
         {
             throw new InvalidOperationException(MembershipChecks.TenantRolesCached.Format(context.Descriptor.Name));
@@ -82,7 +83,7 @@ internal sealed class PostgresTenantRoles<TContext>(TContext db, CurrentOperatio
 
     public async Task<Result<TenantRole>> DefineAsync(string name, IReadOnlyCollection<string> access, CancellationToken ct)
     {
-        var context = Here("define", write: true);
+        var context = Here("define a role", write: true);
         var words = Words(context, "define", name, access);
         if (!words.IsSuccess)
         {
@@ -97,7 +98,7 @@ internal sealed class PostgresTenantRoles<TContext>(TContext db, CurrentOperatio
     public async Task<Result<Unit>> EditAsync(TenantRole role, string name, IReadOnlyCollection<string> access, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(role);
-        var context = Here("edit", write: true);
+        var context = Here("edit a role", write: true);
         var words = Words(context, "edit", name, access);
         if (!words.IsSuccess)
         {
@@ -115,7 +116,7 @@ internal sealed class PostgresTenantRoles<TContext>(TContext db, CurrentOperatio
     public async Task<Result<bool>> DeleteAsync(TenantRole role, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(role);
-        var context = Here("delete", write: true);
+        var context = Here("delete a role", write: true);
         if (CredentialLimits.BoundTo(context.Principal).Any())
         {
             return Bound();
@@ -217,14 +218,14 @@ internal sealed class PostgresTenantRoles<TContext>(TContext db, CurrentOperatio
         var atParent = context.Scope.Parent is not null && context.Principal is IMemberPrincipal and not IParentScopedPrincipal;
         if ((context.Scope.Key is null && !atParent) || context.Scope.Platform || (write && !context.DeclaresWrite))
         {
-            throw new InvalidOperationException(MembershipChecks.TenantRolesOutside.Format(context.Descriptor.Name, what == "list the roles" ? what : $"{what} a role",
+            throw new InvalidOperationException(MembershipChecks.TenantRolesOutside.Format(context.Descriptor.Name, what,
                 context.Scope.Key is null && !atParent ? "outside a partition or a member's operation at a parent's level" : "without declaring a write",
                 write ? "define, edit and delete a tenant's roles in a partition's write (IScopedOperation, Effects.Write), or an organization's in a member's write at its level (Level = ScopeLevel.Parent, IParentScopedOperation)"
                     : "list them from an operation in the partition, or a member's at the organization's level; the platform names the organization, ListAsync(parent)"));
         }
         if (write && context.Descriptor.Joins == Join.Invited)
         {
-            throw new InvalidOperationException(MembershipChecks.ChangedByJoin.Format(context.Descriptor.Name, $"{what} a role"));
+            throw new InvalidOperationException(MembershipChecks.ChangedByJoin.Format(context.Descriptor.Name, what));
         }
         return context;
     }
@@ -232,5 +233,5 @@ internal sealed class PostgresTenantRoles<TContext>(TContext db, CurrentOperatio
     private OperationContext Running(string what) =>
         AmbientOperation.Current is OperationContext running && ReferenceEquals(running, current.Context)
             ? running
-            : throw new InvalidOperationException(MembershipChecks.OutsideHandler.Format($"{what} a tenant's role"));
+            : throw new InvalidOperationException(MembershipChecks.TenantRolesOutsideHandler.Format(what));
 }

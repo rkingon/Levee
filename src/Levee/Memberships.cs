@@ -619,6 +619,10 @@ internal static class MembershipChecks
         "{0} asked ITenantRoles to {1} a role, and LeveeOptions.Membership lets a tenant hand out no access word, so a role a tenant defines would grant nothing. "
         + "Fix: declare the words a tenant's role may grant where the app composes, o.Membership(m => m.Role(...).Assignable(\"<YourAccess>\", ...)).");
 
+    public static readonly RunTimeCheck TenantRolesOutsideHandler = new(Area,
+        "ITenantRoles was asked to {0} outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. "
+        + "Fix: change a tenant's roles in the handler of the write at their home's level, awaited before it returns.");
+
     public static readonly RunTimeCheck TenantRolesOutside = new(Area,
         "{0} asked ITenantRoles to {1} {2}: a tenant's role is defined at a partition with no parent, or at its level, a parent's. "
         + "Fix: {3}.");

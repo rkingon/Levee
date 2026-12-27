@@ -507,23 +507,18 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         bool joined;
         if (join.Kind == Join.Found && parent is null)
         {
-            joined = (await db.Database.SqlQuery<JoinRow>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
-                $"select o_roles as \"Roles\", o_joined as \"Joined\" from {Schema}.levee_membership_found({{0}})", join.Top)).SingleAsync(ct)).Joined;
+            joined = await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                $"select o_joined as \"Value\" from {Schema}.levee_membership_found({{0}})", join.Top)).SingleAsync(ct);
         }
         else
         {
-            (_, joined) = invited is not null ? await invited.AcceptAsync(db, join, parent, ct)
+            joined = invited is not null ? await invited.AcceptAsync(db, join, parent, ct)
                 : throw new InvalidOperationException(UncomposedInvitations.Uncomposed.Format(AmbientOperation.Current?.Descriptor.Name ?? "An operation",
                     "joins its caller by an invitation (Joins = Join.Invited)"));
         }
         return (parent is null ? await PinnedAsync(ct) : await ParentPinnedAsync(parent, ct), joined ? Joined.Joined : Joined.AlreadyMember);
     }
 
-    private sealed class JoinRow
-    {
-        public string[] Roles { get; init; } = [];
-        public bool Joined { get; init; }
-    }
 
     private sealed record Unprotected(string Value, bool Oxbow);
 

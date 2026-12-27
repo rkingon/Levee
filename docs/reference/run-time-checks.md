@@ -1753,6 +1753,12 @@ AddLeveeSchemeSecrets reads the secret from ….…, which isn't [Secret]: a cli
 … asked ITenantRoles to … …: a tenant's role is defined at a partition with no parent, or at its level, a parent's. Fix: ….
 ```
 
+### Tenant roles outside handler
+
+```text wrap
+ITenantRoles was asked to … outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. Fix: change a tenant's roles in the handler of the write at their home's level, awaited before it returns.
+```
+
 ### Tenant roles unassignable
 
 ```text wrap
