@@ -139,7 +139,8 @@ Host of either release serving members while it runs. In order:
    A grant names only roles whose every word its granter holds, so a member who granted a greater role than their own is
    refused it now ([A subject in many scopes](security.md#a-subject-in-many-scopes)).
 3. **The release's migration:** a new migration of the app's (`dotnet ef migrations add LeveeRoleSets`) whose `Up` is
-   `migrationBuilder.UpgradeLeveeSchema()` (`UpgradeLeveeSchema("<schema>")` where Levee is in a schema of the app's).
+   `migrationBuilder.UpgradeLeveeSchema()` (`UpgradeLeveeSchema("<schema>")` where Levee is in a schema of the app's; add
+   `using Levee.EntityFrameworkCore;` to the file `dotnet ef` writes).
 4. **Drain, then stop every 0.24 process:** each Host and each worker, and the jobs in flight. An app that changes its
    invitation delivery operation's input to carry the set (`invite.Roles`) works the queued deliveries off under 0.24 first,
    or keeps the old field readable. Once the migration below commits, keep 0.24 stopped: a failure in the modules or the

@@ -23,6 +23,10 @@ internal interface ICallContext
     WorkScope Scope { get; }
 }
 
+[Brief("A page hiding the buttons its person can't use here",
+    Shape = "A read of the app's own at the place (an IScopedOperation) answering context.Access: the access words the caller may use there, its roles' together held to its credential, null where nothing limits it; the page asks it as it renders. GET /ops?scope=<scope key> (?parent=<parent> at an organization's level) hides from a member what a membership there decides and none of their roles grants. Both only tell: every call is still the policy's.",
+    Index = "`context.Access` in a read of the app's at the place; `GET /ops?scope=`",
+    Doc = "docs/security.md#What a caller may do here")]
 public sealed class OperationContext(Principal principal, OperationDescriptor descriptor, WorkScope scope, DateTimeOffset now) : ICallContext
 {
     public Principal Principal { get; } = principal;

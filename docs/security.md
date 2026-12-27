@@ -988,6 +988,15 @@ internal static class Roles
   dispatcher whatever the policy grants (`scope.guest`), its jobs too. Verifying makes it one: the app's operation grants
   the member the guest's partition ([Sign-in](sign-in.md#guests)).
 
+**Held:** the database pins a member's transaction to their membership as its unit of work opens (`scope.member`, and
+`scope.role` where none of their roles grants the access), and row-level security reads that pin; a grant hands out no word
+its granter doesn't hold (`access.beyond_issuer`); a change never leaves a partition without its top role (`scope.last_owner`); `MineAsync` lists the caller's own; a call outside a handler, a
+change from an operation declaring no write, or `MineAsync` from a cached read, throws ([run-time
+checks](reference/run-time-checks.md#security)). **You decide:** the roles and the words each grants
+(`LeveeOptions.Membership`), the operations that change members, and what the policy grants a member by kind.
+
+### What a caller may do here
+
 A page hides what its person can't do by asking what they may do here: `context.Access`, the access words the caller may use
 in the operation's scope, as its unit of work found them opening. For a member, what their roles here grant together (the
 declared ones' words and their tenant roles' still assignable, of those some operation declares), held to what their
@@ -1028,13 +1037,10 @@ internal sealed class MyAccessHandler : IOperationHandler<MyAccess, IReadOnlyLis
 - **As of the call.** A role edited, a word taken off what a tenant may hand out, holds from the next call; a page asks again
   as it renders.
 
-**Held:** the database pins a member's transaction to their membership as its unit of work opens (`scope.member`, and
-`scope.role` where none of their roles grants the access), and row-level security reads that pin; `context.Access` is what
-that pin and the credential allow, and no kept read holds it; a grant hands out no word
-its granter doesn't hold (`access.beyond_issuer`); a change never leaves a partition without its top role (`scope.last_owner`); `MineAsync` lists the caller's own; a call outside a handler, a
-change from an operation declaring no write, or `MineAsync` from a cached read, throws ([run-time
-checks](reference/run-time-checks.md#security)). **You decide:** the roles and the words each grants
-(`LeveeOptions.Membership`), the operations that change members, and what the policy grants a member by kind.
+**Held:** `context.Access` is what the call's membership pin and its credential allow, the ceiling a grant, an invitation or a
+key is held to (`access.beyond_issuer`); no kept read holds it, and a shared read's handler reading it is refused at build
+(LEVEE041); a listing at a place is a member's alone (`scope.violation`, `scope.member`) and only hides. **You decide:** the
+read that answers it, and what each page hides by it; every call is still the policy's.
 
 ### A tenant founded by a person
 

@@ -281,7 +281,8 @@
         "0172": "decisions/#the-scopes-policy-read-once-a-statement-not-once-a-row",
         "0180": "decisions/#built",
         "0181": "decisions/#built",
-        "0240": "decisions/#open"
+        "0240": "decisions/#open",
+        "0250": "decisions/#open"
       }
     },
     "sign-in": {

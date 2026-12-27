@@ -1,6 +1,6 @@
 ---
 status: built
-release: next
+release: 0.25.0
 from: a consumer
 ---
 
