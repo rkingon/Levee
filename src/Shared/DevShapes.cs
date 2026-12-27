@@ -292,6 +292,9 @@ internal sealed record DevSignInArm(string As, string? Scheme, string? Tenant, s
     /// <summary>A code as typed, as it's compared: its letters upper-cased, its dashes and spaces dropped.</summary>
     public static string Code(string typed) => string.Concat(typed.Where(c => c is not ('-' or ' '))).ToUpperInvariant();
 
+    /// <summary>Whether <paramref name="code"/>, as <see cref="Code"/> leaves it, is one a page shows: eight of base32's letters.</summary>
+    public static bool IsCode(string code) => code.Length == CodeLength && code.All(c => c is >= 'A' and <= 'Z' or >= '2' and <= '7');
+
     public bool Fits(DevSignInTake take) =>
         string.Equals(Challenge, take.Challenge, StringComparison.Ordinal)
         && (Scheme is null || string.Equals(Scheme, take.Scheme, StringComparison.Ordinal))

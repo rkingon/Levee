@@ -73,11 +73,12 @@ internal static class DevSignInRoutes
             {
                 return Refused("An arm is { \"v\": 1, \"as\": \"<email or subject>\", \"client\": \"<the web's Identity:ClientId>\" }, and a scheme or a tenant where it's held to one.");
             }
+            arm = arm with { Challenge = arm.Challenge is { } code ? DevSignInArm.Code(code) : null };
             if (Unfit(arm) is { } why)
             {
                 return Refused(why);
             }
-            return Results.Json(collector.SignIns.Arm(arm with { As = arm.As.Trim(), Challenge = arm.Challenge is { } code ? DevSignInArm.Code(code) : null }), DevJson.Served);
+            return Results.Json(collector.SignIns.Arm(arm with { As = arm.As.Trim() }), DevJson.Served);
         });
         routes.MapGet(DevShapes.SignInArm, () => collector.SignIns.Armed() is { } armed ? Results.Json(armed, DevJson.Served) : Results.NoContent());
         routes.MapDelete(DevShapes.SignInArm, () => collector.SignIns.Disarm() ? Results.NoContent() : Results.NotFound());
@@ -102,7 +103,8 @@ internal static class DevSignInRoutes
         // Held to no client or challenge, whichever sign-in came first would take it.
         : string.IsNullOrWhiteSpace(arm.Client) && string.IsNullOrWhiteSpace(arm.Challenge)
             ? "An arm names the web's client it's held to (\"client\", the web's Identity:ClientId), or the sign-in it approves (\"challenge\", the code its page shows)."
-        : new[] { arm.As, arm.Scheme, arm.Tenant, arm.Client, arm.Challenge }.Any(s => s?.Length > DevSignInArm.Longest) ? $"Each of an arm's names is {DevSignInArm.Longest} characters at most."
+        : arm.Challenge is { } code && !DevSignInArm.IsCode(code) ? "An arm's \"challenge\" is the code the dev provider's page shows, eight letters and digits (ABCD-EFGH)."
+        : new[] { arm.As, arm.Scheme, arm.Tenant, arm.Client }.Any(s => s?.Length > DevSignInArm.Longest) ? $"Each of an arm's names is {DevSignInArm.Longest} characters at most."
         : arm.As.Any(char.IsControl) ? "An arm's \"as\" is one line of text."
         : null;
 

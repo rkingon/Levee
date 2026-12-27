@@ -222,7 +222,7 @@ internal static partial class DevVerbs
     private static async Task<int> ApproveAsync(DevClient client, Args args, string challenge, string who, TextWriter output, CancellationToken ct)
     {
         var code = DevSignInArm.Code(challenge);
-        if (code.Length != DevSignInArm.CodeLength || !code.All(c => c is >= 'A' and <= 'Z' or >= '2' and <= '7'))
+        if (!DevSignInArm.IsCode(code))
         {
             throw new CliException($"--challenge {challenge} isn't a code the dev provider's page shows. Fix: the code as the page shows it, "
                 + $"dotnet levee dev signin --challenge ABCD-EFGH --as {who}.");

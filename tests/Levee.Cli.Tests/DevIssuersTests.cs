@@ -156,6 +156,15 @@ public sealed class DevIssuersTests : IDisposable
     }
 
     [Fact]
+    public void A_public_url_the_shell_holds_is_handed_to_no_process_dev_starts_for_itself()
+    {
+        var start = new System.Diagnostics.ProcessStartInfo("open");
+        start.Environment[DevShapes.PublicUrlVariable] = "https://ada-dev.trycloudflare.com/";
+
+        Assert.False(Child.Unhanded(start).Environment.ContainsKey(DevShapes.PublicUrlVariable));
+    }
+
+    [Fact]
     public void A_launch_profile_that_sets_the_public_url_refuses_the_run()
     {
         var host = new Dev.Runnable("Host", Project("Host", """

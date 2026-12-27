@@ -19,5 +19,5 @@ variables reached every process, so the webs failed to bind. The only way out wa
 Not taken:
 - **Moving a pinned https port when it's taken:** a port named on purpose never moves; the refusal names
   `--port Name=https:NNNN`.
-- **An issuer set in code** (`o.Issuer`): it wins over the setting, so dev can't move it; the Host refuses the start where
-  it isn't served there, as before.
+- **An issuer set in code** (`o.Issuer`): it wins over the setting, so dev can't move it, and the Host is served as that
+  issuer whatever port dev gives it.

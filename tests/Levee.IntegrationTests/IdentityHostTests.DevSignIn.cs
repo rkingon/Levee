@@ -832,6 +832,15 @@ public sealed class DevSignInJudgments
             new PathString("/auth/authorize")));
 
     [Theory]
+    [InlineData("https://ada-dev.trycloudflare.com/auth/", "https://ada-dev.trycloudflare.com/auth/", true)]
+    [InlineData("https://ada-dev.trycloudflare.com/auth/", "https://ada-dev.trycloudflare.com/auth", false)]
+    [InlineData("https://ada-dev.trycloudflare.com/auth", "https://ada-dev.trycloudflare.com/auth/", false)]
+    [InlineData("https://ada-dev.trycloudflare.com/auth/", "https://ada-dev.trycloudflare.com/auth//", false)]
+    [InlineData("https://ada-dev.trycloudflare.com", "https://ada-dev.trycloudflare.com/", true)]
+    public void A_public_urls_issuer_is_it_exactly_as_discovery_publishes_it(string served, string issuer, bool issues) =>
+        Assert.Equal(issues, DevPublicUrl.Of(served)!.Issues(new Uri(issuer)));
+
+    [Theory]
     [InlineData("com.example.app:/signed-in", "com.example.app:")]
     [InlineData("com.example.app://signed-in", "com.example.app:")]
     [InlineData("https://notes.example.com/signed-in", "https://notes.example.com")]

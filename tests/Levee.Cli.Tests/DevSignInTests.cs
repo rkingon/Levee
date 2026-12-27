@@ -155,6 +155,21 @@ public sealed class DevSignInTests : IAsyncLifetime
         }
     }
 
+    [Theory]
+    [InlineData("----")]
+    [InlineData("abc")]
+    [InlineData("ABCDEFG1")]
+    public async Task An_arm_whose_challenge_isnt_a_pages_code_is_refused_and_keeps_the_one_before(string challenge)
+    {
+        using (await PostAsync(DevShapes.SignInArm, new DevSignInArm("ada@example.com", null, null, null) { Challenge = "ABCD-EFGH" }))
+        using (var refused = await PostAsync(DevShapes.SignInArm, new DevSignInArm("mallory@example.com", null, null, null) { Challenge = challenge }))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        }
+
+        Assert.Equal("ada@example.com", await ApprovedAsync("google", "ABCDEFGH"));
+    }
+
     [Fact]
     public async Task The_cli_approves_a_page_by_its_code_with_no_web_running_and_opens_nothing()
     {

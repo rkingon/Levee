@@ -21,9 +21,9 @@ internal sealed record DevPublicUrl(Uri? Url, string Given)
     public bool Answers(HostString host) =>
         Url is { } url && string.Equals(host.Host, url.Host, StringComparison.OrdinalIgnoreCase) && (host.Port ?? 443) == url.Port;
 
-    /// <summary>Whether <paramref name="issuer"/> is the public URL, its mount included.</summary>
+    /// <summary>Whether <paramref name="issuer"/> is the public URL exactly as written: discovery publishes it so, and a client compares it byte for byte.</summary>
     public bool Issues(Uri? issuer) =>
-        Url is { } url && issuer is { IsAbsoluteUri: true } && string.Equals(issuer.AbsoluteUri.TrimEnd('/'), url.AbsoluteUri.TrimEnd('/'), StringComparison.Ordinal);
+        Url is { } url && issuer is { IsAbsoluteUri: true } && string.Equals(issuer.AbsoluteUri, url.AbsoluteUri, StringComparison.Ordinal);
 }
 
 /// <summary>

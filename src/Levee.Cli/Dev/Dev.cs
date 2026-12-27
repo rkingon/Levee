@@ -538,10 +538,6 @@ internal static partial class Dev
                 {
                     start.Environment[DevShapes.PublicUrlVariable] = served;
                 }
-                else
-                {
-                    start.Environment.Remove(DevShapes.PublicUrlVariable);
-                }
                 HandProviders(start, r, inherited, providers ?? DevProviders.None, Recordings(root));
                 return (r, start);
             }),
