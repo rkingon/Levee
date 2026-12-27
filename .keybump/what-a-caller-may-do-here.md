@@ -8,7 +8,7 @@ bump: minor
   delegate's consent, a job's enqueuer's); any other caller's: its credential's words; null where nothing limits it. It's
   the same ceiling a grant, an invitation or a key is held to, and it only tells: every call is still the policy's. A read
   that reads it isn't kept, nor any read it's part of
-  ([A subject in many scopes](docs/security.md#a-subject-in-many-scopes), [the decision](docs/decisions/what-a-caller-may-do-here.md)).
+  ([What a caller may do here](docs/security.md#what-a-caller-may-do-here), [the decision](docs/decisions/what-a-caller-may-do-here.md)).
 - **A listing at a place hides what the caller's roles there don't grant:** a member's its credential binds to a partition (a
   delegate's), and a member's that names one (`GET /ops?scope=`, `?parent=`). A joining write, an
   operation of every scope's and one of the other level stay listed by the policy. A member its credential binds to a partition (a delegate) is listed

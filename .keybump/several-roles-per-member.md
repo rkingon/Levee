@@ -10,8 +10,8 @@ bump: major
   `PartitionMember.Role`, `Membership.Role`, `Invitation.Role`, `PendingInvitation.Role` and `InvitationDelivery.Role` are
   each `Roles`, an `IReadOnlySet<MembershipRole>`; `OperationContext.Role` and `ParentRole` are gone, `OperationContext.Roles`
   the member's roles here, their own and their parent's together. A declared role is written as its name
-  (`MembershipRole` converts from a string; `role.ToString()` is its name), and an invitation's delivery maps the set
-  (`string.Join(", ", invite.Roles)`).
+  (`MembershipRole` converts from a string; `role.ToString()` is its name), and an invitation's delivery names the set by
+  `invite.RoleNames` (`string.Join(", ", invite.RoleNames)`).
 - **Levee's administration's operations carry a list of roles:** `levee.members.list`, `.grant`, `levee.invitations.list`
   and `.invite` send and answer `Roles`, each `{"$type": "declared", "name": "<YourRole>"}` (`DeclaredOrganizationRole`).
 - **The upgrade is a deploy of its own, every 0.24 Host and worker stopped first:** a new migration of the app's whose `Up`

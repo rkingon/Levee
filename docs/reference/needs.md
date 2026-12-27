@@ -47,6 +47,7 @@ what's still missing as Levee's gap.
 - [A live screen a reader resumes where it was](#a-live-screen-a-reader-resumes-where-it-was) → an `IResumableSubscriptionHandler` yielding `Resumable.At(position)` after what it read
 - [A module of the app's own whose records are tables in the app's database](#a-module-of-the-apps-own-whose-records-are-tables-in-the-apps-database) → `[ModuleModel]`, applied by `modelBuilder.MapModules()`
 - [A nightly run over thousands of rows, or every row recomputed without flooding the queue](#a-nightly-run-over-thousands-of-rows-or-every-row-recomputed-without-flooding-the-queue) → `context.EachPageAsync(...)` in a process, each page answering an `IPageQueued<TCursor>`; Oxbow's `AddPeriodicJob` starting an `IProcess<TInput>` per tenant
+- [A page hiding the buttons its person can't use here](#a-page-hiding-the-buttons-its-person-cant-use-here) → `context.Access` in a read of the app's at the place; `GET /ops?scope=`
 - [A page reached by a link carrying its own token (a share link, an emailed receipt)](#a-page-reached-by-a-link-carrying-its-own-token-a-share-link-an-emailed-receipt) → a Projection route whose delegate makes the token a principal, never a `SystemPrincipal` and the token in the input
 - [A parent's caller (an organization's webhook) handing work to one of its partitions](#a-parents-caller-an-organizations-webhook-handing-work-to-one-of-its-partitions) → an `IParentScopedPrincipal`, its routing read `Level = ScopeLevel.Parent`, `IPartitionClaims`
 - [A part of a page showing what the platform answers, which htmx fetches, posts to or refreshes](#a-part-of-a-page-showing-what-the-platform-answers-which-htmx-fetches-posts-to-or-refreshes) → `@inherits Fragment<TData>`, `LoadAsync`, the markup reading `Data`; `[Fragment("/{tenant}/notes/list")]` on a component, `<HxRegion Get="@NoteList.For(tenant)">`
@@ -245,6 +246,10 @@ what's still missing as Levee's gap.
 
 - `IPageQueued<TCursor>`: A process paging the rows: context.EachPageAsync("&lt;your-walk>", &lt;start>, after => new &lt;YourPage>(after), ct), each page an operation enqueuing a job per root past the cursor (Unique: true), answering an IPageQueued&lt;TCursor>. Never one operation reading every row, or enqueuing outside a step. ([Jobs & processes: A backfill, a page at a time](../jobs.md#a-backfill-a-page-at-a-time))
 - `IProcess<TInput>`: An Oxbow periodic job (AddPeriodicJob, in Composition) whose worker sends an internal platform operation as a SystemPrincipal, starting an IProcess&lt;TInput> per tenant, each retrying and resuming alone. Never a hosted loop, which runs on every node. ([Jobs & processes: Scheduled work](../jobs.md#scheduled-work))
+
+### A page hiding the buttons its person can't use here
+
+- `OperationContext`: A read of the app's own at the place (an IScopedOperation) answering context.Access: the access words the caller may use there, its roles' together held to its credential, null where nothing limits it; the page asks it as it renders. GET /ops?scope=&lt;scope key> (?parent=&lt;parent> at an organization's level) lists a member only what their roles there grant. Both only tell: every call is still the policy's. ([Security: What a caller may do here](../security.md#what-a-caller-may-do-here))
 
 ### A page reached by a link carrying its own token (a share link, an emailed receipt)
 
