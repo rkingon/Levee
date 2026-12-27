@@ -956,6 +956,37 @@ internal static class Roles
 ```
 <!-- end-snippet -->
 
+- **Held as the unit of work opens.** A member's transaction is pinned to their membership of its partition before
+  anything reads: none there is `scope.member`, and roles none of which grants the operation's access are `scope.role`;
+  the handler reads them as `context.Roles`. A write holds the membership's row for share until it commits, so a removal,
+  or a change of their roles, waits for it; a read runs at repeatable read, so it sees one snapshot, none of what a removal
+  and the writes after it commit since. The policy may grant a member by
+  its kind alone ([LEVEE113](rules.md#levee113-an-access-policy-decides-by-scope)), since the database holds it. A member
+  is never across every scope: an operation of the platform's is `scope.member`.
+- **The database's own.** Row-level security reads the pin: a member's transaction the dispatcher didn't pin reads no
+  partition's rows, a parent's or every scope's, whatever its settings say. The runtime role reaches the table through
+  Levee's functions alone.
+- **A partition's.** A member of `acme` is one in `acme:live` and `acme:test`. A partition's operation lists its members,
+  each with their roles (`ListAsync`); its writes change them (`GrantAsync`, `RevokeAsync`), one change at a time per
+  partition, never leaving it without a holder of the top role (`scope.last_owner`): a grant replaces the member's whole
+  set (duplicates collapsed; none is refused, since revoking is how a member holds none), so one without the top role takes
+  it from them. A caller that isn't a member (the platform's own, a scope's client) changes them where the policy lets it.
+- **No more than its granter holds.** A grant names only roles whose every word the caller holds (a member's roles here
+  together, a credential's own words), or it's refused `access.beyond_issuer`, naming the word and the role; a credential
+  bound to one scope key grants no membership, which reaches every mode of the partition. The whole set is held to it, so a
+  member can't re-save the roles of someone who holds more than they do.
+- **Its own partitions, before it's in one.** `MineAsync`, from an unscoped read a member sends, lists its own
+  memberships and never another's; a read that asks is never cached.
+- **The first.** A person founds a tenant of their own, its first owner as their founding write opens
+  ([below](#a-tenant-founded-by-a-person)); a tenant the platform seeds gets its first owner from the Tool,
+  `LeveeOwner.GrantMembershipAsync`, which keeps a membership already there. A self-serve tenant is a founding write,
+  never a platform operation sent beside it: that commits apart from the founder's own write, and takes no turn with it.
+- **Jobs.** A member's job or process runs as the member the app's `IJobPrincipals` restores (`job.Member`), held to their
+  membership as it is when it runs; restored as anything else, it's cancelled.
+- **A guest.** A visitor before it verifies is no member: an `IGuestPrincipal`, held to a partition of its own by the
+  dispatcher whatever the policy grants (`scope.guest`), its jobs too. Verifying makes it one: the app's operation grants
+  the member the guest's partition ([Sign-in](sign-in.md#guests)).
+
 A page hides what its person can't do by asking what they may do here: `context.Access`, the access words the caller may use
 in the operation's scope, as its unit of work found them opening. For a member, what their roles here grant together (the
 declared ones' words and their tenant roles' still assignable, of those some operation declares), held to what their
@@ -995,38 +1026,6 @@ internal sealed class MyAccessHandler : IOperationHandler<MyAccess, IReadOnlyLis
   reads it freely, deciding its own call.
 - **As of the call.** A role edited, a word taken off what a tenant may hand out, holds from the next call; a page asks again
   as it renders.
-
-
-- **Held as the unit of work opens.** A member's transaction is pinned to their membership of its partition before
-  anything reads: none there is `scope.member`, and roles none of which grants the operation's access are `scope.role`;
-  the handler reads them as `context.Roles`. A write holds the membership's row for share until it commits, so a removal,
-  or a change of their roles, waits for it; a read runs at repeatable read, so it sees one snapshot, none of what a removal
-  and the writes after it commit since. The policy may grant a member by
-  its kind alone ([LEVEE113](rules.md#levee113-an-access-policy-decides-by-scope)), since the database holds it. A member
-  is never across every scope: an operation of the platform's is `scope.member`.
-- **The database's own.** Row-level security reads the pin: a member's transaction the dispatcher didn't pin reads no
-  partition's rows, a parent's or every scope's, whatever its settings say. The runtime role reaches the table through
-  Levee's functions alone.
-- **A partition's.** A member of `acme` is one in `acme:live` and `acme:test`. A partition's operation lists its members,
-  each with their roles (`ListAsync`); its writes change them (`GrantAsync`, `RevokeAsync`), one change at a time per
-  partition, never leaving it without a holder of the top role (`scope.last_owner`): a grant replaces the member's whole
-  set (duplicates collapsed; none is refused, since revoking is how a member holds none), so one without the top role takes
-  it from them. A caller that isn't a member (the platform's own, a scope's client) changes them where the policy lets it.
-- **No more than its granter holds.** A grant names only roles whose every word the caller holds (a member's roles here
-  together, a credential's own words), or it's refused `access.beyond_issuer`, naming the word and the role; a credential
-  bound to one scope key grants no membership, which reaches every mode of the partition. The whole set is held to it, so a
-  member can't re-save the roles of someone who holds more than they do.
-- **Its own partitions, before it's in one.** `MineAsync`, from an unscoped read a member sends, lists its own
-  memberships and never another's; a read that asks is never cached.
-- **The first.** A person founds a tenant of their own, its first owner as their founding write opens
-  ([below](#a-tenant-founded-by-a-person)); a tenant the platform seeds gets its first owner from the Tool,
-  `LeveeOwner.GrantMembershipAsync`, which keeps a membership already there. A self-serve tenant is a founding write,
-  never a platform operation sent beside it: that commits apart from the founder's own write, and takes no turn with it.
-- **Jobs.** A member's job or process runs as the member the app's `IJobPrincipals` restores (`job.Member`), held to their
-  membership as it is when it runs; restored as anything else, it's cancelled.
-- **A guest.** A visitor before it verifies is no member: an `IGuestPrincipal`, held to a partition of its own by the
-  dispatcher whatever the policy grants (`scope.guest`), its jobs too. Verifying makes it one: the app's operation grants
-  the member the guest's partition ([Sign-in](sign-in.md#guests)).
 
 **Held:** the database pins a member's transaction to their membership as its unit of work opens (`scope.member`, and
 `scope.role` where none of their roles grants the access), and row-level security reads that pin; `context.Access` is what
