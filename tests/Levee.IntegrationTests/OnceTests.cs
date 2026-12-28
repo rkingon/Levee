@@ -133,6 +133,32 @@ public sealed class OnceTests(PostgresFixture postgres) : IClassFixture<Postgres
         Assert.Equal("post letters.send_sdk|landed|-|true", await MarkerAsync(key));
     }
 
+    /// <summary>
+    /// An action that answers nothing, its read unable to tell: done where its 2xx was taken, never where its own read made a
+    /// failure of it, nor where a 429 answered a request with no body, which the transport may have sent twice.
+    /// </summary>
+    [Theory]
+    [InlineData(false, HttpStatusCode.OK, "landed", null)]
+    [InlineData(true, HttpStatusCode.OK, "pending", LeveeErrors.EffectMayHaveActed)]
+    [InlineData(false, HttpStatusCode.TooManyRequests, "pending", LeveeErrors.EffectMayHaveActed)]
+    public async Task An_action_that_answers_nothing_is_answered_done_only_where_its_2xx_was_taken(bool failing, HttpStatusCode answered, string state, string? again)
+    {
+        using var host = Build();
+        var (tenant, ada) = NewTenant();
+        var key = NewKey();
+        _wire.Then(_ => Task.FromResult(new HttpResponseMessage(answered)));
+        _wire.Reads = _ => HttpStatusCode.Accepted;
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+
+        await dispatcher.SendAsync(new PostPing(tenant, key, failing), ada, Ct);
+        var marker = await MarkerAsync(key);
+        var rerun = await dispatcher.SendAsync(new PostPing(tenant, key, failing), ada, Ct);
+
+        Assert.Contains($"|{state}|", marker, StringComparison.Ordinal);
+        Assert.Equal(again, rerun.Error?.Code);
+        Assert.Equal(1, _wire.Posts);
+    }
+
     /// <summary>D1: the marker commits beside the operation, before anything leaves, so the operation's rollback never takes it.</summary>
     [Fact]
     public async Task A_marker_stays_when_its_operation_rolls_back_after_the_send()

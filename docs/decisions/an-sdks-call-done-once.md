@@ -11,8 +11,10 @@ request's is. The claim is taken as the SDK's request reaches the transport, so 
 an earlier send may have landed the request isn't sent, and what the read finds is the call's answer, whatever the SDK makes of
 its request never being answered. LEVEE023 and the client refuse one made without the read.
 
-With it, for every `Acts.Once` action: a 429 leaves the marker unsent, so a later run sends it, and a landed marker answers
-`Unit` where the read can't tell, for an action that answers nothing.
+With it, for every `Acts.Once` action: a 429 to a request with a body leaves the marker unsent, so a later run sends it (with
+no body it stays pending: .NET may have sent it twice over a closed connection); and a landed marker answers `Unit` where the
+read can't tell, for an action that answers nothing. There a 2xx the action's read or SDK made a failure of (S3 answers a
+copy's error under a 200) is left pending, so no run is told it was done.
 
 **Why:** Amazon SES takes no idempotency key and finds no mail by anything the app chose, and is reached by its SDK, which signs
 its requests; so each mail had to be declared as something it isn't. It was refused because an SDK has no read Levee can run

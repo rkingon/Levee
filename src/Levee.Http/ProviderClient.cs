@@ -173,7 +173,7 @@ public sealed class ProviderClient<TClient>
     /// action it's called from, under the marker <paramref name="key"/>, the send id, names: the key is the marker's alone, sent
     /// nowhere by Levee. Where the marker says an earlier send may have landed, the SDK's request isn't sent and
     /// <paramref name="landed"/> reads the vendor instead, sending nothing but reads: what it found is answered, whatever the SDK
-    /// made of its call, and only <see cref="Landing{T}.Absent"/> sends again.
+    /// made of its call, and there only <see cref="Landing{T}.Absent"/> sends again.
     /// </summary>
     [SuppressMessage("ApiDesign", "RS0026", Justification = "The action is the compiler's to fill (CallerMemberName) and refused written by hand (LEVEE023), so no call binds to it.")]
     public Task<Result<T>> SendAsync<T>(Func<CancellationToken, Task<Result<T>>> call, string key, Func<CancellationToken, Task<Result<Landing<T>>>> landed, CancellationToken ct,
@@ -224,18 +224,28 @@ public sealed class ProviderClient<TClient>
         {
             earlier = (T)(object)Unit.Value;
             return stands!;
-        });
+        }, sdk: true);
         var sdk = new SdkCall(_provider, action, key, (request, read, t) => SendAsync(once is null ? request : request.Probed(once), action, read, t), stands, ct);
         Result<T> made;
-        using (sdk.Enter())
+        var succeeded = false;
+        try
         {
+            using var _ = sdk.Enter();
             try
             {
                 made = await call(ct);
+                succeeded = made.IsSuccess;
             }
             catch (Exception e) when ((sdk.Answered is not null || sdk.LandedBefore) && !(e is OperationCanceledException && ct.IsCancellationRequested))
             {
                 return sdk.Answered is { } failed ? failed : earlier!.Value;
+            }
+        }
+        finally
+        {
+            if (once is not null)
+            {
+                await once.EndAsync(succeeded);
             }
         }
         return sdk.LandedBefore ? earlier!.Value : sdk.Answered ?? made;
@@ -332,13 +342,16 @@ public sealed class ProviderClient<TClient>
         {
             return DevProviderSteps.Ended(_provider, action, since, await RoutedAsync(request, action, read, ct));
         }
+        var succeeded = false;
         try
         {
-            return DevProviderSteps.Ended(_provider, action, since, await RoutedAsync(request, action, read, ct));
+            var result = await RoutedAsync(request, action, read, ct);
+            succeeded = result.IsSuccess;
+            return DevProviderSteps.Ended(_provider, action, since, result);
         }
         finally
         {
-            await once.EndAsync();
+            await once.EndAsync(succeeded);
         }
     }
 
@@ -949,13 +962,16 @@ public sealed class ProviderClient<TClient>
     /// <summary>
     /// What the wire says of an <see cref="Acts.Once"/> send: landed on the vendor's own 2xx, whatever a handler made of it;
     /// unsent where nothing was handed over, or the vendor refused to take it (a 401, a 403 its read said was its credential's, a
-    /// 429), which it didn't act on; pending, for a later run's read, on anything else.
+    /// 429), which it didn't act on; pending, for a later run's read, on anything else. A 429 to a request with no body proves
+    /// nothing: .NET's own handler sends one again, unseen, when a reused connection closes under it, so the vendor may have
+    /// acted on the first; one whose body it began writing it never does.
     /// </summary>
     private static OnceState Landing(ProviderCall call, bool credentialRefused) => call.WireStatus switch
     {
         _ when !call.EverReached => OnceState.Unsent,
         >= 200 and < 300 => OnceState.Landed,
-        401 or 429 => OnceState.Unsent,
+        401 => OnceState.Unsent,
+        429 when call.Request.Body is { Bytes.Length: > 0 } => OnceState.Unsent,
         403 when credentialRefused => OnceState.Unsent,
         _ => OnceState.Pending,
     };

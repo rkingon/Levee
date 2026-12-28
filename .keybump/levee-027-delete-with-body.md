@@ -1,6 +1,10 @@
 ---
-bump: minor
+bump: major
 ---
+
+## Upgrading
+- **A DELETE declared `Acts.Reads` no longer builds (LEVEE023):** declare it `Acts.Idempotently` where a repeat lands the same
+  state (a delete by id), otherwise `Acts.ByKey` or `Acts.Once`, and send it from an operation declaring `Effects.External`.
 
 ## Levee.Http
 - **`ProviderRequest.Delete` takes a body:** `Delete<TBody>(path, body)` and `Delete(path, ProviderContent)`, and the same
@@ -13,5 +17,4 @@ bump: minor
 - **LEVEE023 holds a DELETE's body:** a body given to `ProviderRequest.Delete` is a vendor's record, as one given to `Post`,
   `Put` or `Patch` is.
 - **LEVEE023 refuses a DELETE declared `Acts.Reads`:** `ProviderRequest.Delete` made in an action that says it changes nothing
-  at the vendor no longer builds. Declare it `Acts.Idempotently` where a repeat lands the same state (a delete by id),
-  otherwise `Acts.ByKey` or `Acts.Once`, and send it from an operation declaring `Effects.External`.
+  at the vendor no longer builds (see Upgrading).

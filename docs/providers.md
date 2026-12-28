@@ -563,10 +563,12 @@ of the provider's that hands one over twice is refused there.
 
 How a call ends is the wire's to say. The vendor's own 2xx lands the marker, whatever a handler of the app's, the
 action's read or the caller's cancellation made of the answer after; nothing handed over, or a 401 (or a 403 the action's read answers `reply.CredentialRefused()` to), leaves it
-unsent, and the send after a refused credential is under the same claim; so does a 429, the vendor taking nothing, so a
-later run sends it; anything else (a 5xx, a timeout, an answer
+unsent, and the send after a refused credential is under the same claim; so does a 429 to
+a request with a body, taken as the vendor refusing it unacted on, so a later run sends it (one with no body .NET may have sent twice
+over a closed connection, so its 429 is pending); anything else (a 5xx, a timeout, an answer
 broken off) leaves it pending. A run that finds it landed answers what the read finds and sends nothing; an action that
-answers `Unit` has nothing to find, so there a read's `Unknown` is answered as the landing it is. One that finds
+answers `Unit` has nothing to find, so there a read's `Unknown` is answered as the landing it is, and a 2xx
+its own read, or its SDK, made a failure of is left pending. One that finds
 it pending, held by no run, runs the read: `Landing.Of(record)` lands it and answers the record, `Landing<T>.Absent`
 sends it again once the call's `TotalTimeout` has passed since the earlier attempt was handed over (until then it may still
 reach the vendor, and the run answers `effect.in_flight`), and `Landing<T>.Unknown` answers `effect.may_have_acted`, never retried, for [the job's
@@ -1107,6 +1109,26 @@ landed, the SDK's request isn't sent, and the read, an SDK call in a read action
 nothing, answers in its place. Amazon SES takes no idempotency key, and finds no mail by anything the app chose:
 
 <!-- snippet: provider-sdk-once -->
+```csharp
+// SES holds a mail to no key: Levee's marker does. The send id rides as a tag, which SES's own events carry back.
+[Provider("aws_ses", Dev = DevUses.Sandbox)]
+internal sealed class SesApi(ProviderClient<SesApi> ses, IAmazonSimpleEmailServiceV2 sdk)
+{
+    [ProviderAction("mail.send", Acts.Once)]
+    public Task<Result<Unit>> SendAsync(string from, string to, EmailContent content, [SendId] string sendId, CancellationToken ct) =>
+        ses.SendAsync<Unit>(async t =>
+        {
+            await sdk.SendEmailAsync(new SendEmailRequest
+            {
+                FromEmailAddress = from,
+                Destination = new Destination { ToAddresses = [to] },
+                Content = content,
+                EmailTags = [new MessageTag { Name = "send_id", Value = sendId }],
+            }, t);
+            return Unit.Value;
+        }, sendId, _ => Task.FromResult<Result<Landing<Unit>>>(Landing<Unit>.Unknown), ct); // SES finds no mail by its tag.
+}
+```
 <!-- end-snippet -->
 
 Answering `Unknown`, it sends each mail once: a throttled one (429) is sent by a later run, one that landed answers done, and

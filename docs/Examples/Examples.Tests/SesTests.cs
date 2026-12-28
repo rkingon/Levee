@@ -65,6 +65,19 @@ public sealed class SesTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_mail_whose_200_the_sdk_couldnt_read_is_never_answered_done()
+    {
+        _ses.AnswersJson(HttpStatusCode.OK, "{ not json");
+
+        await Assert.ThrowsAnyAsync<Exception>(() => SendAsync("mail-1"));
+        var again = await SendAsync("mail-1");
+
+        Assert.Equal(LeveeErrors.EffectMayHaveActed, again.Error?.Code);
+        Assert.Equal("pending", _once.Marks.Single().State);
+        Assert.Single(_ses.Sent);
+    }
+
+    [Fact]
     public async Task A_throttled_mail_is_sent_by_the_next_run()
     {
         _ses.Answers(HttpStatusCode.TooManyRequests).AnswersJson(HttpStatusCode.OK, """{"MessageId":"m-1"}""");
