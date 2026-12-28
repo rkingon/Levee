@@ -98,6 +98,8 @@ internal static class OxbowSql
             begin
               if to_regclass('public.oxbow_migration') is not null then
                 execute 'select coalesce(max(version), 0) from public.oxbow_migration' into installed;
+              elsif to_regclass('public.oxbow_job') is not null then
+                raise exception using message = {Quoted(Unrecorded, "oxbow_")};
               end if;
             {string.Join("\n", steps)}
             end $levee$;
@@ -259,6 +261,10 @@ internal static class OxbowSql
         + "its create function statement and its revoke from public, both from Oxbow's version 4 script (OxbowSchema.GetMigrations(3, 4, "
         + "\"public\", \"{0}\")), then that grant.";
 
+    /// <summary><paramref name="template"/> filled with <paramref name="values"/>, as an SQL string literal.</summary>
+    private static string Quoted(string template, params string[] values) =>
+        "'" + string.Format(System.Globalization.CultureInfo.InvariantCulture, template, values).Replace("'", "''", StringComparison.Ordinal) + "'";
+
     /// <summary>
     /// Statements of a plpgsql block refusing, before Levee's calls of Oxbow's functions are made, a queue at the prefix
     /// <c>v_prefix</c> holds that is below <see cref="Version"/>, or whose functions a role that will own those calls (the one
@@ -267,8 +273,7 @@ internal static class OxbowSql
     /// </summary>
     internal static string Refusal(params string[] wrappers)
     {
-        static string Sql(string template, string unreachable = "") =>
-            "'" + string.Format(System.Globalization.CultureInfo.InvariantCulture, template, "%1$s", "%2$s", unreachable).Replace("'", "''", StringComparison.Ordinal) + "'";
+        static string Sql(string template, string unreachable = "") => Quoted(template, "%1$s", "%2$s", unreachable);
         var functions = string.Join(", ", Functions("' || v_prefix || '").Select(f => $"'{f}'"));
         var owners = "select r.rolname from pg_catalog.pg_proc p join pg_catalog.pg_roles r on r.oid = p.proowner "
             + $"where p.oid = any (array[{string.Join(", ", wrappers.Select(w => $"to_regprocedure('{w}')"))}]::oid[])";

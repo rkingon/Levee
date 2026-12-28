@@ -95,7 +95,8 @@ public sealed partial class ReleaseUpgradeTests
 
     /// <summary>
     /// A function of the same name elsewhere, owned by a role that can't call Oxbow's, is no caller of this queue's: the grants and
-    /// the start pass. Oxbow's migration table gone with its queue still there is refused by both, naming what to restore.
+    /// the start pass. Oxbow's migration table gone with its queue still there is refused by both, and by Levee's install of
+    /// Oxbow's tables, naming what to restore.
     /// </summary>
     [Fact]
     public async Task Only_this_queues_callers_are_held_and_a_queue_whose_versions_are_lost_is_refused_naming_them()
@@ -117,7 +118,8 @@ public sealed partial class ReleaseUpgradeTests
         await OwnerAsync(owner, "drop table oxbow_migration");
         var refused = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(owner, PostgresFixture.Grants));
         var unrecorded = JobsRoleChecks.OxbowUnrecorded.Format("oxbow_");
-        Assert.Equal(unrecorded, refused.MessageText);
+        var created = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(owner, OxbowSql.Create("public")));
+        Assert.Equal((unrecorded, unrecorded), (refused.MessageText, created.MessageText));
         Assert.Contains(unrecorded, await StartProblemsAsync(AppOf(owner)));
     }
 
