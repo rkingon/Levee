@@ -297,6 +297,10 @@ internal static class Descriptors
         "LEVEE023", "A vendor is called only through its typed provider client",
         "{0} isn't held to a key, and sends an idempotency key, which it has no place for. Fix: if the vendor holds the action to the key, declare it [ProviderAction(\"{1}\", Acts.ByKey)]; otherwise send no key");
 
+    public static readonly DiagnosticDescriptor DeleteReads = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} is declared to change nothing at the vendor (Acts.Reads), and sends a DELETE: Levee would let it be sent from anywhere, a read included, and repeated as harmless. Fix: where sending it again lands the same state (a delete by id), declare it [ProviderAction(\"{1}\", Acts.Idempotently)]; where the vendor holds it to an idempotency key, Acts.ByKey; where it holds it to none and a repeat removes something more, Acts.Once with its landed read; and send it from an operation declaring Effects.External");
+
     public static readonly DiagnosticDescriptor KeyPlacedTwice = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
         "{0} names its key in more than one place, {1}: a key goes where the vendor reads it, once, and a vendor that read it in one place would take the other for a request's own. Fix: keep the one the vendor's reference documents for this endpoint, [ProviderAction(\"{2}\", Acts.ByKey, KeyHeader = \"<Your-Key-Header>\")], KeyQuery = \"<your_key_parameter>\" or KeyMember = \"<your_key_member>\"; with none, the key goes in Idempotency-Key");

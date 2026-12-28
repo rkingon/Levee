@@ -969,6 +969,8 @@ So these are refused, each where it's written:
 - a key that reads no parameter of the action's marked `[SendId]`, the mark that holds its callers to pass on the send
   id they were handed ([LEVEE130](#levee130-a-send-id-is-made-where-the-send-is-decided));
 - a key sent by an action that isn't `Acts.ByKey` or `Acts.Once`;
+- a DELETE (`ProviderRequest.Delete`) made in an action declared `Acts.Reads`: it changes the vendor's state, and an action
+  that reads is sent from anywhere and repeated as harmless;
 - an `Acts.Once` action sent without the read that says whether an earlier send of its key landed
   (`SendAsync(request, landed, ct)`): a run after a lost answer would send it again blind;
 - a key named in more than one place (`KeyHeader`, `KeyQuery`, `KeyMember`): a vendor reads it in the one place its

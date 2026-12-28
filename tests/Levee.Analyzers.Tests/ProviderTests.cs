@@ -495,6 +495,29 @@ public sealed class ProviderTests
         Assert.DoesNotContain(Raw(output), m => m.Contains("as a vendor's body", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("other.SendAsync<Unit>(ProviderRequest.Delete(\"hooks/h-1\"), ct)")]
+    [InlineData("other.SendAsync<Unit>(ProviderRequest.Delete(\"hooks\", new Unhook(\"h-1\")).WithHeader(\"a\", \"b\"), ct)")]
+    [InlineData("other.SendAsync<Unit>(ProviderRequest.Delete(endpoint), ct)")]
+    [InlineData("Kept(endpoint, ct); Task<Result<Unit>> Kept(TenantEndpoint to, CancellationToken t) { var request = ProviderRequest.Delete(to); return other.SendAsync<Unit>(request, t); }")]
+    public async Task A_delete_declared_a_read_is_refused_and_one_that_acts_is_not(string send)
+    {
+        const string Refused = "Other.UnhookAsync is declared to change nothing at the vendor (Acts.Reads), and sends a DELETE";
+        Task<Probe.Output> Declared(string acts) => Compile("Adapter", $$"""
+            public sealed record Unhook(string Id);
+
+            [Provider("other", Dev = DevUses.Sandbox)]
+            public sealed class Other(ProviderClient<Other> other)
+            {
+                [ProviderAction("unhook", Acts.{{acts}})]
+                public Task<Result<Unit>> UnhookAsync(TenantEndpoint endpoint, CancellationToken ct) { return {{send}}; }
+            }
+            """);
+
+        Assert.Contains(Raw(await Declared("Reads")), m => m.Contains(Refused, StringComparison.Ordinal));
+        Assert.DoesNotContain(Raw(await Declared("Idempotently")), m => m.Contains("sends a DELETE", StringComparison.Ordinal));
+    }
+
     /// <summary>What a record gathers beyond its members goes nowhere but the adapter's mapping: no log holds a body.</summary>
     [Fact]
     public async Task A_vendors_records_and_Unit_are_its_bodies_extension_data_and_all()

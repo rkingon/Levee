@@ -3739,7 +3739,7 @@ there to write it with.
 - `Body<T>() -> T`
 - `Bytes { get; } -> System.ReadOnlyMemory<byte>`: The body's bytes as it sent them (a document's, `ProviderContent.Bytes`), or empty for none.
 - `ContentType { get; } -> string?`: The `Content-Type` its body was sent under, or null for none.
-- `Method { get; } -> System.Net.Http.HttpMethod!`
+- `Method { get; } -> System.Net.Http.HttpMethod!`: The HTTP method it was sent with: `HttpMethod.Delete` for a `ProviderRequest.Delete`.
 - `Parts { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Http.SentPart!>!`: A multipart body's parts as it sent them, in order (`ProviderContent.Related`, `FormData`); empty for any other body.
 - `Path { get; } -> string!`: The path under the provider's base address, as the action wrote it (escaped), without its query.
 - `Query(string! name) -> string?`: The query parameter's value, or null where it isn't sent; never a credential's.
@@ -4059,7 +4059,7 @@ there to write it with.
 - `Connection { get; } -> string?`: The connection of the credential chosen for the call (`WithCredential`), or null for the provider's own.
 - `Header(string! name) -> string?`: A header as it arrived, when it's what its action set (`WithHeader`, its key, its send id, Levee's own `Accept` and `Content-Type`), or a signed send's `webhook-id`, `webhook-timestamp` and `webhook-signature` (`ProviderCredential.Signed`); null when it arrived without it. One a handler of the provider's added, changed or appended to is its authentication's, compared with `VendorSend.Carries` and never read.
 - `Key { get; } -> string?`: The idempotency key the vendor read where its action sends it (a header, the query, a body's member): made of `VendorSend.SendId` and the operation's scope; null for an action that isn't keyed.
-- `Method { get; } -> System.Net.Http.HttpMethod!`
+- `Method { get; } -> System.Net.Http.HttpMethod!`: The HTTP method it was sent with: `HttpMethod.Delete` for a `ProviderRequest.Delete`.
 - `Operation { get; } -> string!`: The operation whose handler sent it (`AdapterOperation.Name` inside `AdapterOperation.Enter`), or `(none)`.
 - `Parts { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Http.SentPart!>!`: A multipart body's parts as they arrived, in order (`ProviderContent.Related`, `FormData`), each its `Content-Type`, a form's name, and its bytes; empty for any other body.
 - `Path { get; } -> string!`: The path under the provider's base address, as it arrived (escaped): `prices/941`; a credential sent in the path (`ProviderCredential.Path`) as its placeholder, `{credential}/info.json/941`, compared with `VendorSend.Carries`.

@@ -13,7 +13,7 @@ namespace Levee.Analyzers;
 /// <c>ProviderClient&lt;T&gt;</c> sends only from one of the declared actions of a <c>T</c> it names (a type parameter
 /// names none), the compiler naming the action; no two actions share a method's or an action's name; a keyed action (or one
 /// done once, sent with its read of whether it landed) sends a request that carries its key, written in the send and made of
-/// what it was handed, a send id among it, and no other action sends one; and a vendor's
+/// what it was handed, a send id among it, and no other action sends one; an action declared to read makes no DELETE; and a vendor's
 /// body is a record class of the vendor's written as an object (<see cref="VendorBodies"/>).
 /// </summary>
 /// <remarks>
@@ -35,7 +35,8 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     private const string ActionAttribute = "Levee.Http.ProviderActionAttribute";
     private const string WithKey = "WithIdempotencyKey";
 
-    // Levee.Http.Acts' ByKey and Once: the two held to a key.
+    // Levee.Http.Acts' values; ByKey and Once are the two held to a key.
+    private const int Reads = 0;
     private const int ByKey = 2;
     private const int Once = 3;
 
@@ -43,7 +44,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         ImmutableArray.Create(Descriptors.RawHttp, Descriptors.WebIo, Descriptors.UndeclaredAction, Descriptors.ActionTwice, Descriptors.VendorBody, Descriptors.VendorForm,
             Descriptors.VendorReadTransient, Descriptors.VendorEventTransient, Descriptors.KeyMissing, Descriptors.OnceUnprobed,
             Descriptors.KeyDiscarded, Descriptors.KeyUnneeded, Descriptors.KeyPlacedTwice, Descriptors.KeyFresh, Descriptors.KeyRewritten, Descriptors.KeyShared, Descriptors.KeyCulture,
-            Descriptors.KeyUnmarked, Descriptors.TransportKept, Descriptors.SdkKeyMissing, Descriptors.SdkOnce, Descriptors.SdkReadTransient,
+            Descriptors.KeyUnmarked, Descriptors.DeleteReads, Descriptors.TransportKept, Descriptors.SdkKeyMissing, Descriptors.SdkOnce, Descriptors.SdkReadTransient,
             Descriptors.RefreshByHand, Descriptors.CodeByHand);
 
     public override void Initialize(AnalysisContext context)
@@ -77,6 +78,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
                 start.RegisterCompilationEndAction(sdkCalls.Report);
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnKey(c, client)), OperationKind.Invocation);
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnKeyedSend(c, client)), OperationKind.Invocation);
+                start.RegisterOperationAction(c => Known.Unless(c, () => OnDelete(c)), OperationKind.Invocation);
                 start.RegisterSymbolAction(OnActions, SymbolKind.NamedType);
             }
         });
@@ -547,6 +549,18 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         if (acts == Once && !invocation.TargetMethod.Parameters.Any(p => p.Name == "landed"))
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.OnceUnprobed, invocation.Syntax.GetLocation(), named, sender));
+        }
+    }
+
+    /// <summary>A DELETE made in an action declared to change nothing: held where the request is made, so one kept in a local first is held too.</summary>
+    private static void OnDelete(OperationAnalysisContext context)
+    {
+        var invocation = (IInvocationOperation)context.Operation;
+        if (invocation.TargetMethod is { Name: "Delete", IsStatic: true } made && made.ContainingType.ToDisplayString() == ProviderRequest
+            && Caller(context.ContainingSymbol) is { } action && Acts(action) == Reads)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.DeleteReads, invocation.Syntax.GetLocation(),
+                $"{action.ContainingType?.Name}.{action.Name}", ActionName(action)));
         }
     }
 
