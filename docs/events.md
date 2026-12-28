@@ -414,8 +414,8 @@ No filter widens anything: every event is redacted before it's built, so no drai
 A drain runs every `Interval`, so what's downstream of it sees a commit anywhere from at once to a whole interval later.
 `d.WakeOnCommit = true` starts its run as the write commits instead: tens of milliseconds, a wake, an insert and Oxbow's
 fetch, on a quiet queue; about a tenth of a second where the drain's own wakes or other jobs keep it busy, since Oxbow
-fetches a queue at most once a `FetchCooldown` (100 ms unless set). Off unless set, and nothing else changes: no app code,
-schema or catalog.
+fetches a queue at most once a `FetchCooldown` (100 ms unless set), and longer while every worker the queue has is
+taken. Off unless set, and nothing else changes: no app code, schema or catalog.
 
 - **What wakes it:** a write whose audit record may hold an event the drain takes, decided in memory as it commits: by
   `On<T>()`, `Committed()`/`Observed()`, `Outcomes` and `WithoutSubjects`, never `Where`, which reads what the database
