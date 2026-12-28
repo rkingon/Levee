@@ -160,15 +160,27 @@ internal sealed class HeldTokens(TokenHolds holds, IServiceScopeFactory scopes, 
     /// <summary>Each recheck in a scope of its own: the request's may be gone, or busy, by the time a stream asks.</summary>
     private sealed class Rechecked(IServiceScopeFactory scopes, HeldToken token, TimeProvider time, string? consent) : IRecheckedCredential
     {
-        public async Task<bool> HoldsAsync(CancellationToken ct)
+        public async Task<CredentialHold> HoldsAsync(CancellationToken ct)
         {
-            if (token.Expires is { } at && at <= time.GetUtcNow())
-            {
-                return false;
-            }
+            // Read before what holds it is asked, which reads the clock after: a token capped at its connection's deadline is
+            // never expired here with that deadline still ahead there.
+            var expired = token.Expires is { } at && at <= time.GetUtcNow();
             await using var scope = scopes.CreateAsyncScope();
-            return await scope.ServiceProvider.GetRequiredService<TokenHolds>().RefusedAsync(token, ct) is null
-                && (consent is null || await scope.ServiceProvider.GetRequiredService<ThirdPartyStore>().ValidAsync(consent, ct));
+            var holds = scope.ServiceProvider.GetRequiredService<TokenHolds>();
+            if (await holds.RefusedAsync(token, ct) is not null)
+            {
+                // A staff delegate's is refused past its access token's duration too, though its connection stands to refresh it.
+                if (!token.Delegate || await holds.RefusedAsync(token with { Issued = null }, ct) is not null)
+                {
+                    return CredentialHold.Gone;
+                }
+                expired = true;
+            }
+            if (consent is not null && !await scope.ServiceProvider.GetRequiredService<ThirdPartyStore>().ValidAsync(consent, ct))
+            {
+                return CredentialHold.Gone;
+            }
+            return expired ? CredentialHold.Expired : CredentialHold.Holds;
         }
     }
 }

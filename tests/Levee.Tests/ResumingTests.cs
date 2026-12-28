@@ -262,16 +262,67 @@ public sealed partial class ResumingTests : IAsyncDisposable
     private static readonly IReadOnlySet<string> Words = new HashSet<string>(["member"], StringComparer.Ordinal);
 
     /// <summary>A staff connection's record as the mapping makes it: bound to its connection and to the credential its stream asks again.</summary>
-    private static StaffConnected Connected(string client)
+    private static StaffConnected Connected(string client, Holding? holding = null)
     {
         var connected = new StaffConnected("kim", client, Words);
-        StaffDelegation.Keep(connected, new StaffConsent("consent", Guid.NewGuid(), "https://app.test/ops", client), new Holding());
+        StaffDelegation.Keep(connected, new StaffConsent("consent", Guid.NewGuid(), "https://app.test/ops", client), holding ?? new Holding());
         return connected;
     }
 
     private sealed class Holding : IRecheckedCredential
     {
-        public Task<bool> HoldsAsync(CancellationToken ct) => Task.FromResult(true);
+        public volatile CredentialHold Now = CredentialHold.Holds;
+
+        public Task<CredentialHold> HoldsAsync(CancellationToken ct) => Task.FromResult(Now);
+    }
+
+    [Fact]
+    public async Task A_stream_whose_token_expired_says_open_it_again_and_goes_on_from_its_position_with_a_fresh_one()
+    {
+        var holding = new Holding();
+        _caller = Connected("https://one.example/client.json", holding);
+        _log.Append("one");
+        var http = await HostAsync(access: new Everyone(), recheck: TimeSpan.FromMilliseconds(50));
+        var (opened, _) = await ReadAsync(http, said =>
+        {
+            if (Positions(1)(said))
+            {
+                holding.Now = CredentialHold.Expired;
+            }
+            return false;
+        });
+        _log.Append("two", "three");
+        _caller = Connected("https://one.example/client.json");
+        var (again, _) = await ReadAsync(http, Positions(1), after: LastId(opened));
+
+        Assert.Equal("event: error", opened[^2]);
+        var problem = System.Text.Json.JsonDocument.Parse(opened[^1]["data: ".Length..]).RootElement;
+        Assert.Equal((LeveeErrors.CredentialExpired, true), (problem.GetProperty("code").GetString(), problem.GetProperty("transient").GetBoolean()));
+        Assert.Contains("event: resumed", again);
+        Assert.Equal(["one", "two", "three"], [.. Items(opened[..^1]), .. Items(again)]);
+    }
+
+    [Theory]
+    [InlineData(false, "unauthenticated")]
+    [InlineData(true, "access.suspended")]
+    public async Task A_stream_whose_credential_is_gone_or_whose_caller_lost_access_as_its_token_expired_ends_for_good(bool expired, string code)
+    {
+        var (holding, access) = (new Holding(), new Revocable());
+        _caller = Connected("https://one.example/client.json", holding);
+        _log.Append("one");
+        var http = await HostAsync(access: access, recheck: TimeSpan.FromMilliseconds(50));
+        var (said, _) = await ReadAsync(http, said =>
+        {
+            if (Positions(1)(said))
+            {
+                access.Revoked = expired;
+                holding.Now = expired ? CredentialHold.Expired : CredentialHold.Gone;
+            }
+            return false;
+        });
+
+        Assert.Equal("event: error", said[^2]);
+        Assert.Equal(code, Code(said[^1]));
     }
 
     private sealed record StaffConnected(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal

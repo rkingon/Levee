@@ -10,6 +10,9 @@ Levee.ApiKeyText.Scheme
 Levee.BearerScheme
 Levee.BearerScheme.Add(Microsoft.Extensions.DependencyInjection.IServiceCollection, Levee.BearerScheme)
 Levee.BearerScheme.BearerScheme(string, System.Func<System.IServiceProvider, System.Collections.Generic.IReadOnlyList<string>, bool>)
+Levee.CredentialHold
+Levee.CredentialHold.Gone
+Levee.CredentialHold.Holds
 Levee.CredentialKindUsed
 Levee.CredentialKindUsed.Add(Microsoft.Extensions.DependencyInjection.IServiceCollection, Levee.CredentialKindUsed)
 Levee.CredentialKindUsed.CredentialKindUsed(string, string, string)

@@ -1033,6 +1033,7 @@ there to write it with.
 - `const Conflict = "conflict" -> string!`: A duplicate the store refused: what a repeated `Idempotency.Conflicts` write gets.
 - `const ConstraintViolation = "store.constraint" -> string!`: A check, foreign key or trigger refused the change: repeating it can't help.
 - `const Contention = "store.contention" -> string!`: Transactions collided (a serialization failure, a deadlock, a lock waited on past its bound): try again.
+- `const CredentialExpired = "stream.credential_expired" -> string!`: The access token a stream opened with expired, and nothing it was issued under ended: open it again with a fresh one, from the last position it handed where it resumes.
 - `const DeviceDenied = "device.denied" -> string!`: The person denied the device's sign-in: it isn't signed in.
 - `const DeviceExpired = "device.expired" -> string!`: The sign-in code expired unanswered: start the sign-in again.
 - `const EffectInFlight = "effect.in_flight" -> string!`: Another run holds the effect's key: try again.

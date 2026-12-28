@@ -129,6 +129,7 @@ internal sealed class ApiKeyHandler(IOptionsMonitor<AuthenticationSchemeOptions>
 
     private sealed class RecheckedKey(ApiKeyResolver resolver, string lead, string prefix, string secret) : IRecheckedCredential
     {
-        public async Task<bool> HoldsAsync(CancellationToken ct) => await resolver.ResolveAsync(lead, prefix, secret, touch: false, ct) is not null;
+        public async Task<CredentialHold> HoldsAsync(CancellationToken ct) =>
+            await resolver.ResolveAsync(lead, prefix, secret, touch: false, ct) is not null ? CredentialHold.Holds : CredentialHold.Gone;
     }
 }

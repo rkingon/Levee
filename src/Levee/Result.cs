@@ -337,6 +337,13 @@ public static class LeveeErrors
     public const string ViewChanged = "stream.view_changed";
 
     /// <summary>
+    /// The access token a stream opened with expired, and nothing it was issued under ended: open it again with a fresh one,
+    /// from the last position it handed where it resumes.
+    /// </summary>
+    [LeveeCode(ErrorKind.Unavailable)]
+    public const string CredentialExpired = "stream.credential_expired";
+
+    /// <summary>
     /// An update or delete found no row: changed first (a concurrency token), or hidden from the scope by row-level
     /// security. Nothing was written; repeating it as is can't help.
     /// </summary>
@@ -687,7 +694,7 @@ public static class LeveeErrors
     public static IReadOnlySet<string> All { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
         Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, HolderElsewhere, RoleRefused, LastOwner, Taken, ParentHeld, Uninvited, InvitationAnotherAddress, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, AccessReserved, ReceiptUnavailable, StaffConnectionQueued, Cancelled, NotImplemented,
-        UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed, ViewChanged,
+        UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed, ViewChanged, CredentialExpired,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
         ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderConsentRequired, ProviderConsentSuperseded, ProviderConsentDiscontinued, ProviderConsentUnknown, ProviderEndpointRefused, ProviderDestinationRefused, ProviderRequestTooLarge, WebhookEventUnknown, JobDeadlinePassed, EffectInFlight, EffectMayHaveActed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundHandedElsewhere, InboundFilterBusy, InboundAttemptsSpent,
         QuotaExceeded, FlagOff, StaffOnly, ApprovalRequired, RoleUnknown, RoleTaken, RoleHeld, RoleAtParent, AccessUnassignable,

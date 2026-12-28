@@ -432,6 +432,51 @@ public sealed partial class IdentityHostTests
     }
 
     /// <summary>
+    /// A connection that refreshes outlives each of its access tokens: a stream one opened is opened again past that token's
+    /// time, or past a duration the app shortened since, and ends for good past the connection's own deadline.
+    /// </summary>
+    [Theory]
+    [InlineData(61, null, LeveeErrors.CredentialExpired)]
+    [InlineData(21, 20, LeveeErrors.CredentialExpired)]
+    [InlineData(25 * 60, null, LeveeErrors.Unauthenticated)]
+    public async Task A_staff_connections_stream_past_its_access_tokens_time_is_opened_again_until_the_connections_deadline(int minutes, int? shortened, string code)
+    {
+        var db = await DatabaseAsync();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var app = await StaffConnectorsHostAsync(db, s => s.Refreshes(TimeSpan.FromDays(1)), services: s => s.AddSingleton<TimeProvider>(clock),
+            ops: o => o.LeveeResource("Ops", "integration").LeveeStaffAccess(OpsWords));
+        using var http = Connector(app);
+        await StaffAsync(app, "kim.ops@example.test", "Correct-horse-73");
+        var token = (await StaffConnectToAsync(Ops, http, "kim.ops@example.test", "Correct-horse-73", "ops.read offline_access", "ops.read")).GetProperty("access_token").GetString()!;
+        var options = app.Services.GetRequiredService<LeveeOptions>();
+        options.SubscriptionKeepAlive = TimeSpan.FromMilliseconds(40);
+        options.SubscriptionRecheck = TimeSpan.FromMilliseconds(150);
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        using var request = new HttpRequestMessage(HttpMethod.Get, "ops/identity.ops_watch/events?input=" + Uri.EscapeDataString("{}"));
+        request.Headers.Authorization = new("Bearer", token);
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token));
+        var said = new List<string>();
+        string? line;
+        while ((line = await reader.ReadLineAsync(timeout.Token)) is not null)
+        {
+            said.Add(line);
+            if (line.StartsWith("data: 1", StringComparison.Ordinal))
+            {
+                if (shortened is { } now)
+                {
+                    Connections(app).Duration = TimeSpan.FromMinutes(now);
+                }
+                clock.Advance(TimeSpan.FromMinutes(minutes));
+            }
+        }
+
+        Assert.Contains(said, l => l.Contains($"\"code\":\"{code}\"", StringComparison.Ordinal));
+    }
+
+    /// <summary>
     /// The delegate a staff connection's token makes is what its validation took, whatever the Host's claims transformation makes
     /// of its claims, and whichever request accessor the Host registers: the mark is the authentication result's, never read
     /// through an accessor of the request.
@@ -749,7 +794,7 @@ public sealed partial class IdentityHostTests
     /// <summary>What a stream's credential the Host put in its request's place always says.</summary>
     private sealed class AlwaysHolds : IRecheckedCredential
     {
-        public Task<bool> HoldsAsync(CancellationToken ct) => Task.FromResult(true);
+        public Task<CredentialHold> HoldsAsync(CancellationToken ct) => Task.FromResult(CredentialHold.Holds);
     }
 
     /// <summary>A Host's claims transformation that turns a staff delegate's token's claims into staff's own: no words, a session of its own.</summary>

@@ -90,6 +90,11 @@ answered once, or enqueued as a job, it's refused. **You decide:** who may open 
   When one no longer holds, the stream ends. So does a recheck that finds another subject, or the same one scoped
   elsewhere (a session switched to another tenant): the stream runs as the caller who opened it, in that scope. A busy
   stream doesn't put its recheck off.
+- **An access token that expired** ends the stream to be opened again (`stream.credential_expired`, transient), where nothing
+  it was issued under ended: a live page does by itself, and a reader of its own takes a fresh token first. An API key past its
+  expiry ends it for good, since nothing refreshes one. Asked of a token Levee.Identity holds to more than its signature (a
+  sign-in's, a guest's, staff's, a registered client's, a person's delegate's); a stream any other token opened, a Tool's
+  client's or another provider's, isn't ended by its expiry.
 - **Through a web,** the credential the platform rechecks is the one the web's stream opened with; the web rechecks the
   browser's own sign-in on the same interval, and ends the stream when it's someone else or no one
   ([Live pages](web.md#live-pages)).
@@ -317,6 +322,8 @@ The status went out as the stream opened, so a failure after that is the stream'
   the last `error` event, sent after the items already queued, never dropped.
 - **A recheck refuses:** the `error` event holds the refusal (`unauthenticated`, or the access policy's or an admission's
   code). When the host's own identity lookup fails, it's `caller.unconfirmed`, transient: open the stream again.
+  When only its token expired, it's `stream.credential_expired`, transient: open it again with a fresh one, from the last
+  position it handed where it resumes ([Resuming a stream](#resuming-a-stream)).
 - **The connection breaks:** `LeveeClient` ends the enumeration with `OperationFailedException` holding
   `platform.unreachable`, transient; it reads the `error` event as the platform's own failure, and skips keepalives.
 

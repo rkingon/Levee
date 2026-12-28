@@ -909,6 +909,56 @@ public sealed class LiveTests
         Assert.DoesNotContain("levee:closed", body, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The token a stream opened with expired: what changed before is sent, and the browser opens it again, shown nothing. A
+    /// Web from before the code reads it by its kind, as any it doesn't know.
+    /// </summary>
+    [Theory]
+    [InlineData(LeveeErrors.CredentialExpired)]
+    [InlineData("stream.a_code_this_web_doesnt_know")]
+    public async Task A_stream_whose_token_expired_sends_what_it_held_and_ends_for_the_browser_to_open_again(string code)
+    {
+        var expired = $"event: error\ndata: {FakePlatform.Problem(Error.Unavailable(code, "Open it again."))}\n\n";
+
+        var (signalled, _, _) = await Stream(Following + Note("1") + expired, client => client.Live(new WatchNotes("acme"), LiveEvent.Changed(Notes)));
+        var (fed, _, _) = await Stream(Following + Note("1") + expired, Feed);
+
+        Assert.Equal((1, 1), (Count(signalled, "event: notes"), Count(fed, "event: notes")));
+        Assert.All([signalled, fed], body => Assert.DoesNotContain("levee:closed", body, StringComparison.Ordinal));
+        Assert.All([signalled, fed], body => Assert.DoesNotContain(LeveeEvents.Completed, body, StringComparison.Ordinal));
+    }
+
+    /// <summary>Access lost while the stream was closed: opened again, the page is told, not left trying a status that says nothing.</summary>
+    [Theory]
+    [InlineData(ErrorKind.Forbidden, true, 200)]
+    [InlineData(ErrorKind.Forbidden, false, 403)]
+    [InlineData(ErrorKind.Unauthenticated, true, 200)]
+    [InlineData(ErrorKind.Unavailable, true, 503)]
+    public async Task Refused_as_it_opens_again_it_closes_for_good_and_a_failure_that_may_pass_is_tried_again(ErrorKind kind, bool again, int status)
+    {
+        foreach (var reopened in new Action<HttpRequest>[] { r => r.Headers["Last-Event-ID"] = LeveeLive.NoPosition, r => r.QueryString = new QueryString($"?{LeveeLive.Reopened}=1") })
+        {
+            var platform = new FakePlatform(_ => FakePlatform.Refused(Error.Of(kind, "access.tenant", "Not your tenant.")));
+            var http = Http.Context();
+            if (again)
+            {
+                reopened(http.Request);
+            }
+
+            await platform.Client(LeveeCatalog.Catalog).Live(new WatchNotes("acme"), LiveEvent.Changed(Notes)).ExecuteAsync(http);
+
+            Assert.Equal(status, http.Response.StatusCode);
+            if (status == 200)
+            {
+                Assert.Equal("access.tenant", JsonDocument.Parse(Closed(Http.Body(http))).RootElement.GetProperty("code").GetString());
+            }
+            else
+            {
+                Assert.Equal("", Http.Body(http));
+            }
+        }
+    }
+
     private const string Completed = "event: completed\ndata: \n\n";
 
     private const string Done = "event: levee/completed\ndata: completed\n\n";

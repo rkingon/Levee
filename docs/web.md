@@ -1173,7 +1173,8 @@ does: its first paint is the list, rendered with the page, and the stream pushes
   256 KB of HTML is sent with none, and a reconnect then reads whole. Every Web replica runs 0.18 before a page resumes:
   one from before sends the whole feed again, as it always has.
 - **Ended for good** (the caller signed out or lost access, at a recheck), its last event is `levee:closed` with the
-  problem: the browser closes it rather than open it again, and `<levee-failure>` shows why. A push whose fragment is
+  problem: the browser closes it rather than open it again, and `<levee-failure>` shows why. Refused as it's opened again
+  (access lost while it was closed), it's told the same way. A push whose fragment is
   refused ends it the same way, but for `store.stale` (a write committed under its render), which is rendered again while
   the push is in hand, since an item's push has no catch-up to make it later; stale three times running, the stream ends
   to be opened again rather than for good ([the decision](decisions/a-read-on-one-snapshot.md)). The platform rechecks an open stream as it does any other
@@ -1202,7 +1203,10 @@ does: its first paint is the list, rendered with the page, and the stream pushes
   asked holds while its token does, as any request does: until that token's expiry, after which it isn't opened until
   the provider answers. A push its own `each`
   makes is held the same (a feed that also pushes is opened again with it, its opening items sent again); signals and
-  HTML go on, carrying no token. A session that ended is answered `levee:sign-in`
+  HTML go on, carrying no token, until the token expires: the platform ends the stream then, the browser opens it again and
+  its request refreshes the session, the page shown nothing
+  ([the decision](decisions/a-live-stream-outlives-its-token.md)). A feed whose opening items shouldn't be added again each
+  time (a chat) is a resumable subscription's. A session that ended is answered `levee:sign-in`
   as the stream opens or as its recheck finds it, and the browser signs in again and comes back to the page.
 - **Kept open through proxies:** an idle stream sends a keep-alive every `LeveeWebOptions.LiveKeepAlive`.
 - **A pushed list's rows have stable ids.** The morph matches what the push brings to what the page holds by `id`, then
