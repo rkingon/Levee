@@ -300,6 +300,10 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         where TInput : notnull
     {
         ArgumentNullException.ThrowIfNull(input);
+        if (AmbientOperation.Filtering is { } filtering)
+        {
+            throw filtering.Refuse(JobChecks.FromFilter.Format(filtering.Source, $"starts the process {typeof(TInput).Name}"));
+        }
         var context = Running(current, "A process is started");
         // Refused as the caller's before what it starts is looked at: the call answers it, its write rolled back, whatever its
         // handler makes of this or of any later mistake it catches. The same write starts it from the staff's own session.
@@ -463,6 +467,7 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
     public Task<Result<Enqueued>> EnqueueAsync(IOperation operation, JobOptions? options, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(operation);
+        UnfilteredEnqueue(operation);
         var context = Running(current, "A job is enqueued");
         // Refused as the caller's before what it enqueues is looked at, as a process's start is. A job of the platform's, sent as
         // its declared sender (EnqueueAsAsync), isn't the connection's to hold.
@@ -477,6 +482,7 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
     {
         // Held by whoever enqueues it, not only by whom it runs as: the platform's job from a handed delivery runs nowhere it's held.
         ArgumentNullException.ThrowIfNull(operation);
+        UnfilteredEnqueue(operation);
         var context = Running(current, "A job is enqueued");
         if (Dispatcher.HandedOff(dispatcher.Catalog.Find(operation.GetType())?.Name ?? operation.GetType().Name, context.Principal) is { } handed)
         {
@@ -495,6 +501,15 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         finally
         {
             platform.As = null;
+        }
+    }
+
+    /// <summary>Refused first, before what runs is looked for: a refusal of a filter's, caught where it's thrown, still fails it.</summary>
+    private void UnfilteredEnqueue(IOperation operation)
+    {
+        if (AmbientOperation.Filtering is { } filtering)
+        {
+            throw filtering.Refuse(JobChecks.FromFilter.Format(filtering.Source, $"enqueues {dispatcher.Catalog.Find(operation.GetType())?.Name ?? operation.GetType().Name}"));
         }
     }
 

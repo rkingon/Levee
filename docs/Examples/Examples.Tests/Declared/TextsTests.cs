@@ -59,6 +59,16 @@ public sealed class TextsTests(PipelineFixture pipeline)
     }
 
     [Fact]
+    public async Task A_member_asks_nothing_of_the_organizations_numbers_that_its_filter_reads()
+    {
+        var ada = new Member("ada", $"org-{Guid.NewGuid():N}-help");
+
+        var asked = await Dispatcher.SendAsync(new HoldsNumber("+15550100"), ada, Ct);
+
+        Assert.Equal(ErrorKind.Forbidden, asked.Error?.Kind);
+    }
+
+    [Fact]
     public async Task Only_the_system_routes_and_receives_a_text_sent_to_the_platforms_short_code()
     {
         var ada = new Member("ada", $"acme-{Guid.NewGuid():N}");

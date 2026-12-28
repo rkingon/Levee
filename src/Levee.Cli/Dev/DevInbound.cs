@@ -21,7 +21,11 @@ internal static partial class DevInbound
 
     internal sealed record Header(string Name, string Value);
 
-    internal sealed record Replayed(string Host, string Route, int Status, string? Webhook, string? Signed, string? Message);
+    internal sealed record Replayed(string Host, string Route, int Status, string? Webhook, string? Signed, string? Message)
+    {
+        /// <summary>What the inbox made of it, as the Host said (<c>accepted</c>, <c>duplicate</c>, <c>declined</c>); null from a Host that doesn't say.</summary>
+        public string? Inbox { get; init; }
+    }
 
     private const int MaxHeaders = 32;
 
@@ -150,7 +154,7 @@ internal static partial class DevInbound
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             var webhook = Value(response, DevReplay.WebhookAnswer);
             return (StatusCodes.Status200OK, null, new Replayed(host.Name, replay.Route, (int)response.StatusCode, webhook, Value(response, DevReplay.SignedAnswer),
-                webhook is null || (int)response.StatusCode >= 400 ? await MessageAsync(response, deadline.Token, ct) : null));
+                webhook is null || (int)response.StatusCode >= 400 ? await MessageAsync(response, deadline.Token, ct) : null) { Inbox = Value(response, DevReplay.InboxAnswer) });
         }
         catch (Exception e) when (e is HttpRequestException or IOException || (e is OperationCanceledException && !ct.IsCancellationRequested))
         {

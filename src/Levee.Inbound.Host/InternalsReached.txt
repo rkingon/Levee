@@ -3,6 +3,7 @@
 
 [Levee]
 Levee.DevReplay
+Levee.DevReplay.InboxAnswer
 Levee.DevReplay.SignedAnswer
 Levee.DevReplay.WebhookAnswer
 Levee.DevSigned
@@ -15,6 +16,7 @@ Levee.IWebhookAcceptor.DevSignAsync(Levee.InboundSource, string, Levee.InboundEn
 Levee.IWebhookAcceptor.Find(System.Type)
 Levee.InboundAnswer
 Levee.InboundAnswer.Accepted
+Levee.InboundAnswer.Declined
 Levee.InboundAnswer.Duplicate
 Levee.InboundAnswer.Unknown
 Levee.InboundAnswer.Unverified

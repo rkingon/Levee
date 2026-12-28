@@ -12,6 +12,13 @@ public sealed record TextRoute(string? Project);
 public sealed record RouteText(string Line, string Phone, string Keyword) : IOperation<TextRoute>;
 // end-snippet
 
+// begin-snippet: inbound-filter-lookup
+// What an organization's filter reads before a text is kept: one indexed read at its level, of its own lines alone.
+[Operation("texts.holds_number", "webhook", Summary = "Whether one of the organization's lines is the number a text was sent to.", Level = ScopeLevel.Parent,
+    Internal = true)]
+public sealed record HoldsNumber(string Number) : IOperation<bool>;
+// end-snippet
+
 public sealed record TextReceived(bool Duplicate);
 
 // begin-snippet: parent-handed-write

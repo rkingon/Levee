@@ -248,6 +248,10 @@ internal static class ProviderChecks
         + "read elsewhere, so the policy may have changed in between, and it's refused before anything is sent. Fix: read the credential through "
         + "the same connection settings as {4}, or in {4} itself or a Platform = true read it sends, which hold the table as they prove it.");
 
+    public static readonly RunTimeCheck SentFromFilter = new("Vendor calls",
+        "{0} {1} was sent from {2}'s filter: a filter decides before its delivery is kept, so it reaches no vendor, a lookup or a billed read included, and the delivery is kept. "
+        + "Fix: decide from the record or a read of the app's own data, await arrival.ReadAsync(new <YourLookup>(<YourArguments>), ct); ask the vendor from an operation the source's DeliverAsync sends once it's kept.");
+
     public static readonly RunTimeCheck SentFromDiscard = new("Vendor calls",
         "{0} {1} {2}, and is sent from a job's discard ({3}): a discard records what became of its job, and what it does is its own unit's, "
         + "so its record covers all of it. Fix: send nothing to a vendor from a discard; what the vendor must be told is a job of its own the "

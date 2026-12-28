@@ -343,6 +343,24 @@ Step …'s decision … isn't one a delivery can record and read back: …. Fix:
 A vendor's deliveries were …, and the app doesn't compose Levee's inbound module, so there are none to reach. Fix: reference the Levee.Inbound package from the project that declares the app's context, <PackageReference Include="Levee.Inbound" />, and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.
 ```
 
+### Filter streams
+
+```text wrap
+…'s filter opened …, a stream: a filter decides on reads that answer once, before its delivery is kept, so the delivery is kept. Fix: read once in the filter, await arrival.ReadAsync(new <YourLookup>(<YourArguments>), ct); open the stream from a handler the source's DeliverAsync sends once it's kept.
+```
+
+### Filter unwebhooked
+
+```text wrap
+The inbound source … filters what it keeps (… is an IInboundFilter), but takes no webhook: a filter runs only on a webhook's verified delivery, never on a poll's or a socket's. Fix: drop IInboundFilter from …, and leave out what isn't the app's where its poll reads; or connect it from its root's webhook key, o.ConnectFrom<YourRoot, YourWebhookKey>([r => r.<YourKeySlot>], k => k.<YourSecret>).
+```
+
+### Filter writes
+
+```text wrap
+…'s filter sent …, which writes: a filter decides before its delivery is kept, so what it runs only reads, and the delivery is kept. Fix: read in the filter, await arrival.ReadAsync(new <YourLookup>(<YourArguments>), ct), and write from the source's DeliverAsync once it's kept, await send.WriteAsync("<your-step>", <yourWrite>, ct).
+```
+
 ### Handed from tenant
 
 ```text wrap
@@ -448,7 +466,7 @@ The webhook … for … names no {connection}: a delivery is verified and kept a
 ### Out of bounds
 
 ```text wrap
-The inbound source …'s options are out of bounds: MaxAttempts and MaxBytes are 1 or more, Retain and ReplayFor longer than zero, Queue named, and a poll every second or longer. Fix: set each within them, or leave it at its default.
+The inbound source …'s options are out of bounds: MaxAttempts and MaxBytes are 1 or more, Retain and ReplayFor longer than zero, Queue named, a poll every second or longer, and FilterTimeout from a millisecond to 5 seconds. Fix: set each within them, or leave it at its default.
 ```
 
 ### Outside handler
@@ -681,6 +699,12 @@ Process … runs in …, but its row says it was started in …, so it isn't run
 IExternalEffects.OnceAsync(…) was called from a job's discard (…): a discard records what became of its job, and what it does is its own unit's. Fix: do nothing outside the platform from a discard; what must be done is a job of its own the discard's handler enqueues.
 ```
 
+### From filter
+
+```text wrap
+…'s filter …: a filter decides before its delivery is kept, and a job would run for a delivery it may decline, so the delivery is kept. Fix: only read in the filter, await arrival.ReadAsync(new <YourLookup>(<YourArguments>), ct); enqueue from a write the source's DeliverAsync sends once it's kept.
+```
+
 ### Guest unrestored
 
 ```text wrap
@@ -897,6 +921,12 @@ The recorded meter '…' was reported from …, which runs at a parent's level, 
 
 ```text wrap
 A recorded meter's report would be written somewhere else than the operation's own transaction is (…): the record goes where the operation's data is, so nothing was recorded. Fix: name the app's host, database, role and search path in its connection string, not a physical connection initializer or a list of hosts, so a connection made from it reaches what the operation's does.
+```
+
+### From filter
+
+```text wrap
+The meter '…' was reported from …'s filter: a filter decides before its delivery is kept, and uses no vendor's work it would meter, so the delivery is kept. Fix: decide from the record or a read of the app's own data, await arrival.ReadAsync(new <YourLookup>(<YourArguments>), ct); report usage from the adapter of an operation the source's DeliverAsync sends once it's kept.
 ```
 
 ### Inexact
@@ -2663,6 +2693,12 @@ IBilledSends is read outside any operation (its handler or an admission's check)
 
 ```text wrap
 … … …, and is sent from a job's discard (…): a discard records what became of its job, and what it does is its own unit's, so its record covers all of it. Fix: send nothing to a vendor from a discard; what the vendor must be told is a job of its own the discard's handler enqueues.
+```
+
+### Sent from filter
+
+```text wrap
+… … was sent from …'s filter: a filter decides before its delivery is kept, so it reaches no vendor, a lookup or a billed read included, and the delivery is kept. Fix: decide from the record or a read of the app's own data, await arrival.ReadAsync(new <YourLookup>(<YourArguments>), ct); ask the vendor from an operation the source's DeliverAsync sends once it's kept.
 ```
 
 ### Sent outside its attempt

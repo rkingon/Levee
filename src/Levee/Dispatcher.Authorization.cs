@@ -23,7 +23,7 @@ public sealed partial class Dispatcher
         ArgumentNullException.ThrowIfNull(principal);
         if (catalog.Find(operation.GetType()) is not { } descriptor)
         {
-            return Error.NotFound(LeveeErrors.UnknownOperation, $"{operation.GetType().Name} isn't in the catalog.");
+            return Unknown(operation);
         }
         var scope = ScopeOf(descriptor, operation, principal);
         return scope.IsSuccess ? await AuthorizeAsync(descriptor, operation, principal, scope.Value, observed: null, ct) : scope.Error;
@@ -36,7 +36,7 @@ public sealed partial class Dispatcher
         using var alone = AmbientOperation.Suspend();
         if (catalog.Find(operation.GetType()) is not { } descriptor)
         {
-            return Error.NotFound(LeveeErrors.UnknownOperation, $"{operation.GetType().Name} isn't in the catalog.");
+            return Unknown(operation);
         }
         // A job runs with no one to approve it: what a person must approve is sent as a call they approve.
         if (descriptor.Destructive)

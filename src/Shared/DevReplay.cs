@@ -24,6 +24,9 @@ internal static class DevReplay
 
     public const string SignedAnswer = "Levee-Dev-Signed";
 
+    /// <summary>On a replay's answer: what the inbox made of it (<c>accepted</c>, <c>duplicate</c>, <c>declined</c> by its source's filter, ...).</summary>
+    public const string InboxAnswer = "Levee-Dev-Inbox";
+
     /// <summary>
     /// How the collector asks a Host to prove it holds the credential dev handed it before anything else goes to it: a method
     /// of its own, so the hello takes no path of the app's and runs none of its routes. A webhook's is asked at the Host's

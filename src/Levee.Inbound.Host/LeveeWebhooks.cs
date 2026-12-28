@@ -77,8 +77,10 @@ public static class LeveeWebhookEndpointRouteBuilderExtensions
             {
                 return Results.StatusCode(e.StatusCode);
             }
+            // Copied, not read through the request: a source's filter may read them after the request has ended.
+            var headers = http.Request.Headers.ToDictionary(h => h.Key, h => h.Value.ToString(), StringComparer.OrdinalIgnoreCase);
             var envelope = new InboundEnvelope(body, http.Request.Method, new Uri(http.Request.GetEncodedUrl()),
-                name => http.Request.Headers.TryGetValue(name, out var values) ? values.ToString() : null);
+                name => headers.TryGetValue(name, out var value) ? value : null);
             // Set only by the dev replay's check, never by anything a request carries.
             if (http.Items.TryGetValue(typeof(DevReplayed), out var marked) && marked is DevReplayed replayed)
             {
@@ -96,10 +98,15 @@ public static class LeveeWebhookEndpointRouteBuilderExtensions
                 }
                 http.Response.Headers[DevReplay.SignedAnswer] = scheme;
             }
-            // Nothing of why: a vendor's retry is told only whether to retry.
-            return await acceptor.AcceptAsync(source, connection, envelope, http.RequestAborted, root) switch
+            var answer = await acceptor.AcceptAsync(source, connection, envelope, http.RequestAborted, root);
+            if (http.Items.ContainsKey(typeof(DevReplayed)))
             {
-                InboundAnswer.Accepted or InboundAnswer.Duplicate => Results.Ok(),
+                http.Response.Headers[DevReplay.InboxAnswer] = answer.ToString().ToLowerInvariant();
+            }
+            // Nothing of why: a vendor's retry is told only whether to retry, and a declined delivery is answered as a kept one.
+            return answer switch
+            {
+                InboundAnswer.Accepted or InboundAnswer.Duplicate or InboundAnswer.Declined => Results.Ok(),
                 InboundAnswer.Unknown or InboundAnswer.Unverified => Results.StatusCode(StatusCodes.Status401Unauthorized),
                 _ => Results.StatusCode(StatusCodes.Status503ServiceUnavailable),
             };

@@ -263,6 +263,8 @@ public sealed class ProviderClient<TClient>
     internal async Task<Result<TResponse>> SendAsync<TResponse>(ProviderRequest request, ProviderAction action, Func<ProviderReply, Result<TResponse>> read,
         CancellationToken ct)
     {
+        // Before a token is had or anything is recorded: a filter's send reaches nothing of the vendor's.
+        HoldFromFilter(action);
         if (Reconciling.Active && action.Acts != Acts.Reads)
         {
             throw new InvalidOperationException(EffectChecks.WhileReconciling.Format($"{_provider.Name} {action.Name} (Acts.{action.Acts})"));
@@ -1112,12 +1114,25 @@ public sealed class ProviderClient<TClient>
     /// </summary>
     private void HoldToOperation(ProviderAction action, OperationDescriptor? operation)
     {
+        HoldFromFilter(action);
         if (action.Acts == Acts.Reads || (operation is not null && operation.Effects.HasFlag(Effects.External)))
         {
             return;
         }
         throw new InvalidOperationException(ProviderChecks.ActsOutsideExternal.Format(_provider.Name, action.Name, action.Acts,
             operation is null ? "is sent outside any operation's handler" : $"{operation.Name} doesn't declare Effects.External"));
+    }
+
+    /// <summary>
+    /// Nothing a source's filter runs reaches a vendor, a read or a billed lookup included, at any depth and however long it
+    /// runs past its timeout: its delivery isn't kept, and may be declined.
+    /// </summary>
+    private void HoldFromFilter(ProviderAction action)
+    {
+        if (AmbientOperation.Filtering is { } filtering)
+        {
+            throw filtering.Refuse(ProviderChecks.SentFromFilter.Format(_provider.Name, action.Name, filtering.Source));
+        }
     }
 
     /// <summary>

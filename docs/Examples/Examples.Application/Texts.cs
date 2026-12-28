@@ -10,6 +10,13 @@ public interface IKeywordRoutes
     Task<string?> ProjectForAsync(string line, string keyword, CancellationToken ct);
 }
 
+/// <summary>The numbers an organization holds, each assigned to one of its lines.</summary>
+[Port]
+public interface INumbers
+{
+    Task<bool> HoldsAsync(string number, CancellationToken ct);
+}
+
 /// <summary>A project's inbound texts: the vendor's event as it came, and the message it carries.</summary>
 [Port]
 public interface IInbox
@@ -26,6 +33,11 @@ internal sealed class RouteTextHandler(IPartitionClaims claims, IKeywordRoutes k
             ?? await keywords.ProjectForAsync(operation.Line, operation.Keyword, ct));
 }
 // end-snippet
+
+internal sealed class HoldsNumberHandler(INumbers numbers) : IOperationHandler<HoldsNumber, bool>
+{
+    public async Task<Result<bool>> HandleAsync(HoldsNumber operation, OperationContext context, CancellationToken ct) => await numbers.HoldsAsync(operation.Number, ct);
+}
 
 // begin-snippet: parent-handed-write-handler
 internal sealed class ReceiveTextHandler(IPartitionClaims claims, IInbox inbox) : IOperationHandler<ReceiveText, TextReceived>

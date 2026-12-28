@@ -11,7 +11,7 @@ public sealed record VendorText(string EventId, string Profile, string Line, str
 // begin-snippet: inbound-source
 // The vendor's texts: verified over the raw body with the connection's secrets, named by the event id the signed body carries,
 // then routed and written as the organization's connection.
-public sealed class TextsInbound : IInboundSource<VendorText>
+public sealed partial class TextsInbound : IInboundSource<VendorText>
 {
     // From the body the signature covers, never the bound record, so a payload that won't bind is still named.
     public string? EventId(InboundEnvelope envelope) => Member(envelope, "eventId");
@@ -66,6 +66,16 @@ public sealed class TextsInbound : IInboundSource<VendorText>
             return null;
         }
     }
+}
+// end-snippet
+
+// begin-snippet: inbound-filter
+// The vendor posts each of its account's texts to every profile's webhook: one sent to a number none of the organization's lines
+// is, is declined before it's kept, by one read at the organization's level as its line. A read that fails keeps it.
+public sealed partial class TextsInbound : IInboundFilter<VendorText>
+{
+    public async Task<bool> KeepsAsync(VendorText text, InboundArrival arrival, CancellationToken ct) =>
+        await arrival.ReadAsync(new HoldsNumber(text.Line), ct) is not { IsSuccess: true, Value: false };
 }
 // end-snippet
 

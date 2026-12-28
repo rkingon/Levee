@@ -114,77 +114,80 @@ flowchart LR
   p24{{"Examples.Application.INotes"}}
   a1 -->|declares port| p24
   a0 -->|implements| p24
-  p25{{"Examples.Application.IOperatorAccounts"}}
+  p25{{"Examples.Application.INumbers"}}
   a1 -->|declares port| p25
   a0 -->|implements| p25
-  p26{{"Examples.Application.IOrganizationProfiles"}}
+  p26{{"Examples.Application.IOperatorAccounts"}}
   a1 -->|declares port| p26
   a0 -->|implements| p26
-  p27{{"Examples.Application.IPayments"}}
+  p27{{"Examples.Application.IOrganizationProfiles"}}
   a1 -->|declares port| p27
-  a0 -->|implements as acme| p27
-  p28{{"Examples.Application.IReceiptPrinter"}}
+  a0 -->|implements| p27
+  p28{{"Examples.Application.IPayments"}}
   a1 -->|declares port| p28
-  a0 -->|implements| p28
-  p29{{"Examples.Application.IReminderChannels"}}
+  a0 -->|implements as acme| p28
+  p29{{"Examples.Application.IReceiptPrinter"}}
   a1 -->|declares port| p29
-  a0 -->|implements as sandbox| p29
-  p30{{"Examples.Application.IReminders"}}
+  a0 -->|implements| p29
+  p30{{"Examples.Application.IReminderChannels"}}
   a1 -->|declares port| p30
-  a0 -->|implements| p30
-  p31{{"Examples.Application.IReplies"}}
+  a0 -->|implements as sandbox| p30
+  p31{{"Examples.Application.IReminders"}}
   a1 -->|declares port| p31
   a0 -->|implements| p31
-  p32{{"Examples.Application.IRestoreAttempts"}}
+  p32{{"Examples.Application.IReplies"}}
   a1 -->|declares port| p32
   a0 -->|implements| p32
-  p33{{"Examples.Application.ISentMessages"}}
+  p33{{"Examples.Application.IRestoreAttempts"}}
   a1 -->|declares port| p33
   a0 -->|implements| p33
-  p34{{"Examples.Application.IShippingRates"}}
+  p34{{"Examples.Application.ISentMessages"}}
   a1 -->|declares port| p34
-  a0 -->|implements as acme| p34
-  a0 -->|implements as embedded| p34
-  a0 -->|implements as fixed| p34
-  p35{{"Examples.Application.ISignOnDomains"}}
+  a0 -->|implements| p34
+  p35{{"Examples.Application.IShippingRates"}}
   a1 -->|declares port| p35
-  a0 -->|implements| p35
-  p36{{"Examples.Application.ISignOnProviders"}}
+  a0 -->|implements as acme| p35
+  a0 -->|implements as embedded| p35
+  a0 -->|implements as fixed| p35
+  p36{{"Examples.Application.ISignOnDomains"}}
   a1 -->|declares port| p36
   a0 -->|implements| p36
-  p37{{"Examples.Application.ISubscriptions"}}
+  p37{{"Examples.Application.ISignOnProviders"}}
   a1 -->|declares port| p37
   a0 -->|implements| p37
-  p38{{"Examples.Application.ITeams"}}
+  p38{{"Examples.Application.ISubscriptions"}}
   a1 -->|declares port| p38
   a0 -->|implements| p38
-  p39{{"Examples.Application.ITenantConnections"}}
+  p39{{"Examples.Application.ITeams"}}
   a1 -->|declares port| p39
   a0 -->|implements| p39
-  p40{{"Examples.Application.ITenantNames"}}
+  p40{{"Examples.Application.ITenantConnections"}}
   a1 -->|declares port| p40
   a0 -->|implements| p40
-  p41{{"Examples.Application.ITenantSignOns"}}
+  p41{{"Examples.Application.ITenantNames"}}
   a1 -->|declares port| p41
   a0 -->|implements| p41
-  p42{{"Examples.Application.ITenantStanding"}}
+  p42{{"Examples.Application.ITenantSignOns"}}
   a1 -->|declares port| p42
   a0 -->|implements| p42
-  p43{{"Examples.Application.ITenantWebhooks"}}
+  p43{{"Examples.Application.ITenantStanding"}}
   a1 -->|declares port| p43
   a0 -->|implements| p43
-  p44{{"Examples.Application.ITenants"}}
+  p44{{"Examples.Application.ITenantWebhooks"}}
   a1 -->|declares port| p44
   a0 -->|implements| p44
-  p45{{"Examples.Application.ITexter"}}
+  p45{{"Examples.Application.ITenants"}}
   a1 -->|declares port| p45
   a0 -->|implements| p45
-  p46{{"Examples.Application.IWebhookDeliveries"}}
+  p46{{"Examples.Application.ITexter"}}
   a1 -->|declares port| p46
   a0 -->|implements| p46
-  p47{{"Examples.Onboarding.Application.IChecklists"}}
-  a9 -->|declares port| p47
-  a8 -->|implements| p47
+  p47{{"Examples.Application.IWebhookDeliveries"}}
+  a1 -->|declares port| p47
+  a0 -->|implements| p47
+  p48{{"Examples.Onboarding.Application.IChecklists"}}
+  a9 -->|declares port| p48
+  a8 -->|implements| p48
   v0[/"acme"/]
   v1[/"acme_agent_drive"/]
   v2[/"acme_auth"/]
@@ -457,15 +460,16 @@ flowchart LR
     o154["tenants.set_plan<br/>platform-admin · write · platform"]
     o155["tenants.set_retention<br/>platform-admin · write · platform"]
     o156["texts.deliveries<br/>platform-admin · read · platform"]
-    o157["texts.receive<br/>webhook · write · input"]
-    o158["texts.replay<br/>platform-admin · write · platform"]
-    o159["texts.route<br/>webhook · read · parent"]
-    o160["trials.offer<br/>anyone · read · unscoped"]
-    o161["waitlist.join<br/>anyone · write · unscoped"]
-    o162["webhooks.point<br/>member · write · input"]
-    o163["webhooks.send<br/>member · write|external · input"]
-    s164(["notes.follow<br/>member · streams Examples.Contracts.NoteView · input"])
-    s165(["notes.watch<br/>member · streams Examples.Contracts.NoteView · input"])
+    o157["texts.holds_number<br/>webhook · read · parent"]
+    o158["texts.receive<br/>webhook · write · input"]
+    o159["texts.replay<br/>platform-admin · write · platform"]
+    o160["texts.route<br/>webhook · read · parent"]
+    o161["trials.offer<br/>anyone · read · unscoped"]
+    o162["waitlist.join<br/>anyone · write · unscoped"]
+    o163["webhooks.point<br/>member · write · input"]
+    o164["webhooks.send<br/>member · write|external · input"]
+    s165(["notes.follow<br/>member · streams Examples.Contracts.NoteView · input"])
+    s166(["notes.watch<br/>member · streams Examples.Contracts.NoteView · input"])
   end
   subgraph a10["Examples.Onboarding.Contracts"]
     o106["onboarding.checklist<br/>member · read · input"]
@@ -548,7 +552,7 @@ What runs, the database its migrations make, and each vendor it declares, as C4.
 ```mermaid
 C4Container
   title "Examples.Host"
-  Container(a6, "Examples.Host", "Host", "164 operations, 2 subscriptions")
+  Container(a6, "Examples.Host", "Host", "165 operations, 2 subscriptions")
   Container(a14, "Examples.Tool", "Tool", "run as the database's owner")
   Container(a17, "Levee.Benchmarks", "Tool", "run as the database's owner")
   Container(a15, "Examples.Web", "Web", "")

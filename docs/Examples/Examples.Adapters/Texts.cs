@@ -10,6 +10,13 @@ internal sealed class EfKeywordRoutes(AppDbContext db) : IKeywordRoutes
         db.Database.SqlQuery<string?>($"select project as \"Value\" from keyword_routes where line = {line} and keyword = {keyword}").SingleOrDefaultAsync(ct);
 }
 
+// The organization's numbers are under EnableScopeParentIsolation too: one indexed read sees its own alone.
+internal sealed class EfNumbers(AppDbContext db) : INumbers
+{
+    public Task<bool> HoldsAsync(string number, CancellationToken ct) =>
+        db.Database.SqlQuery<bool>($"select exists (select 1 from organization_numbers where number = {number}) as \"Value\"").SingleAsync(ct);
+}
+
 // A project's texts are under EnableScopePartitionIsolation, so the write lands in the project the route chose, or nowhere.
 internal sealed class EfInbox(AppDbContext db) : IInbox
 {
