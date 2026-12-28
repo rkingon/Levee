@@ -521,6 +521,56 @@ public sealed class WakeOnCommitTests(OwnPostgresFixture postgres) : IClassFixtu
         }
     }
 
+    /// <summary>
+    /// A woken run left waiting with its own wake spent, as a fetch that ran while a duplicate insert held its row leaves it: the
+    /// next wake meets it as the duplicate, and its run starts within moments of that commit, the queue polled every 2 minutes.
+    /// </summary>
+    [Fact]
+    public async Task A_wake_that_meets_its_drains_run_waiting_unfetched_starts_it_within_moments()
+    {
+        var (drain, name, queue) = (new RecordingDrain(), Name(), Queue());
+        using var host = Build(name, drain, queue, oxbow: o => o.FetchPollInterval = TimeSpan.FromMinutes(2));
+        await host.StartAsync(Ct);
+        try
+        {
+            await QuietAsync(host, name);
+            var client = host.Services.GetRequiredService<IOxbowNpgsqlClient>();
+            var (tenant, ada) = NewTenant();
+            await client.PauseQueueAsync(queue, Ct);
+            await CreateAsync(host, tenant, ada, "waiting");
+            await UntilAsync(async () => await JobsAsync(name, "available") == 1, TimeSpan.FromSeconds(5), "The wake enqueued nothing.");
+            await using (var holding = new NpgsqlConnection(postgres.Owner))
+            {
+                await holding.OpenAsync(Ct);
+                await using var held = await holding.BeginTransactionAsync(Ct);
+                await using (var hold = new NpgsqlCommand(
+                    "select id from oxbow_job where kind = 'levee_events' and args ->> 'drain' = $1 and state = 'available' for update", holding, held))
+                {
+                    hold.Parameters.AddWithValue(name);
+                    Assert.NotNull(await hold.ExecuteScalarAsync(Ct));
+                }
+                // Whatever fetch the resume prompts passes the held row by.
+                await client.ResumeQueueAsync(queue, Ct);
+                await Task.Delay(1000, Ct);
+                await held.CommitAsync(Ct);
+            }
+            await Task.Delay(500, Ct);
+            Assert.Equal(1, await JobsAsync(name, "available"));
+            Assert.DoesNotContain(drain.Events, e => Text(e) == "waiting");
+
+            await CreateAsync(host, tenant, ada, "meets it");
+            var committed = DateTimeOffset.UtcNow;
+            await UntilAsync(() => drain.Events.Any(e => Text(e) == "meets it"), TimeSpan.FromSeconds(20), "The run met as a duplicate never started.");
+
+            Assert.Contains(drain.Events, e => Text(e) == "waiting");
+            TestContext.Current.TestOutputHelper?.WriteLine($"commit to delivery: {(DateTimeOffset.UtcNow - committed).TotalMilliseconds:F0} ms");
+        }
+        finally
+        {
+            await host.StopAsync(Ct);
+        }
+    }
+
     [Fact]
     public async Task A_woken_run_that_finds_the_drain_held_runs_once_its_holder_lets_go_with_no_further_commit()
     {

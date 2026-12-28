@@ -53,9 +53,9 @@ public sealed partial class ReleaseUpgradeTests
         var app = AppOf(owner);
         await KeptBy0242Async(owner, app);
 
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
         await OwnerAsync(owner, PostgresFixture.Modules);
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
         await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
         // A rerun of the upgrade and the modules, with no grants after, keeps each function as it is, and what it's granted.
         const string Kept = """
@@ -63,7 +63,7 @@ public sealed partial class ReleaseUpgradeTests
               from pg_proc p where p.pronamespace = 'public'::regnamespace and (p.proname like 'levee_%membership%' or p.proname like 'levee_%invitation%' or p.proname like 'levee_tenant_role%')
             """;
         var granted = await OwnerScalarAsync(owner, Kept);
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
         await OwnerAsync(owner, PostgresFixture.Modules);
         Assert.Equal(granted, await OwnerScalarAsync(owner, Kept));
 
@@ -113,7 +113,7 @@ public sealed partial class ReleaseUpgradeTests
         var app = AppOf(owner);
         await KeptBy0242Async(owner, app);
 
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
         await OwnerAsync(owner, PostgresFixture.Grants);
 
         Assert.Equal(5, await OwnerScalarAsync(owner, "select version from levee_module where name = 'invitations'"));
@@ -139,13 +139,14 @@ public sealed partial class ReleaseUpgradeTests
     {
         var owner = await Installed0242Async("rolesets_guard");
         var refusal = PostgresChecks.RoleSetsNotInstalled.Format("public", "");
+        await OwnerAsync(owner, PostgresFixture.OxbowUpgrade);
 
         var tool = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants));
         Assert.Equal(refusal, tool.MessageText);
         Assert.Contains(refusal, await StartProblemsAsync(AppOf(owner)));
         Assert.Contains("migrationBuilder.UpgradeLeveeSchema()", refusal, StringComparison.Ordinal);
 
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
         await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
 
         Assert.Empty(await StartProblemsAsync(AppOf(owner)));

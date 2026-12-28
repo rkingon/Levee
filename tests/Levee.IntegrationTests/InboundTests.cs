@@ -340,8 +340,9 @@ public sealed class InboundTests(PostgresFixture postgres) : IClassFixture<Postg
 
     /// <param name="dev">Handed dev's collector, as <c>dotnet levee dev</c> hands a Host it runs in Development, with a private-key vendor's route too.</param>
     /// <param name="capturedMail">A Development Host composing a mail provider whose sends it captures, its key unset.</param>
+    /// <param name="poll">How seldom Oxbow polls the queue, so a job reaches its worker sooner only by its queue's wake.</param>
     private async Task<WebApplication> StartAsync(bool works = true, int maxAttempts = 3, string queue = "default", bool connectFails = false, Logs? logs = null,
-        bool dev = false, bool capturedMail = false)
+        bool dev = false, bool capturedMail = false, TimeSpan? poll = null)
     {
         var builder = WebApplication.CreateBuilder(capturedMail ? new WebApplicationOptions { EnvironmentName = "Development" } : new WebApplicationOptions());
         builder.WebHost.UseTestServer();
@@ -362,7 +363,9 @@ public sealed class InboundTests(PostgresFixture postgres) : IClassFixture<Postg
                 {
                     o.Queues["default"] = new QueueOptions { MaxWorkers = 4 };
                     o.Queues["held"] = new QueueOptions { MaxWorkers = 4 };
+                    o.Queues[queue] = new QueueOptions { MaxWorkers = 4 };
                 }
+                o.FetchPollInterval = poll ?? o.FetchPollInterval;
             })
             .AddLeveeJobs(sealSecrets: true).AddArgsEncryption(o => o.UniqueKeySecret = PostgresFixture.UniqueKeySecret);
         builder.Services.AddSingleton<IRetryPolicy, RetrySoon>();
@@ -468,6 +471,33 @@ public sealed class InboundTests(PostgresFixture postgres) : IClassFixture<Postg
         Assert.Equal($"{connection}@{tenant}", await postgres.TextAsync("select subject from levee_audit where operation = 'notes.create' and input ->> 'id' = $1", id.ToString()));
         Assert.Equal("1", await postgres.TextAsync("select count(*)::text from levee_inbound where event_key = 'evt_once'"));
         Assert.Equal("", await postgres.TextAsync("select coalesce(payload, '') from levee_inbound where event_key = 'evt_once'"));
+    }
+
+    /// <summary>
+    /// Its queue polled once a minute: a delivery is processed within moments only because its job's insert wakes the queue.
+    /// How long it took is written out, never asserted, so a loaded machine can't fail it.
+    /// </summary>
+    [Fact]
+    public async Task A_deliverys_job_starts_as_its_delivery_commits_not_at_the_queues_next_poll()
+    {
+        await using var app = await StartAsync(queue: "prompt", poll: TimeSpan.FromMinutes(1));
+        using var http = app.GetTestClient();
+        var (connection, tenant, key) = Connect();
+        var id = Guid.CreateVersion7();
+        // Past the producer's first fetch as it starts, which would find the job by itself.
+        await Task.Delay(TimeSpan.FromSeconds(1), Ct);
+
+        var answered = await http.SendAsync(Signed(connection, key, Note(id, tenant), "evt_prompt"), Ct);
+        var sent = DateTime.UtcNow;
+        var deadline = sent.AddSeconds(20);
+        while (await NotesAsync(id) == 0 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(20, Ct);
+        }
+
+        Assert.Equal(HttpStatusCode.OK, answered.StatusCode);
+        Assert.Equal(1, await NotesAsync(id));
+        TestContext.Current.TestOutputHelper?.WriteLine($"answered to processed: {(DateTime.UtcNow - sent).TotalMilliseconds:F0} ms");
     }
 
     [Fact]

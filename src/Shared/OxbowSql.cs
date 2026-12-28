@@ -98,6 +98,8 @@ internal static class OxbowSql
             begin
               if to_regclass('public.oxbow_migration') is not null then
                 execute 'select coalesce(max(version), 0) from public.oxbow_migration' into installed;
+              elsif to_regclass('public.oxbow_job') is not null then
+                raise exception using message = {Quoted(Unrecorded, "oxbow_")};
               end if;
             {string.Join("\n", steps)}
             end $levee$;
@@ -216,6 +218,87 @@ internal static class OxbowSql
         revoke all on function public.levee_{prefix}hold_attempt(bigint, timestamptz) from public;
         """);
 
+    /// <summary>
+    /// The version of Oxbow's schema whose functions Levee's SQL calls to insert, cancel and retry a job (<c>job_insert</c>,
+    /// <c>job_cancel</c>, <c>job_retry</c>): what the grants, the inbound module's install and a Host's start refuse to go without.
+    /// </summary>
+    public const int Version = 4;
+
+    /// <summary>Oxbow's functions at <paramref name="prefix"/> that Levee's SQL calls, by their full signatures.</summary>
+    public static string[] Functions(string prefix) =>
+    [
+        $"public.{prefix}job_insert(text, jsonb, integer, text, integer, timestamptz, text[], jsonb, text)",
+        $"public.{prefix}job_cancel(bigint)",
+        $"public.{prefix}job_retry(bigint)",
+    ];
+
+    /// <summary>The functions of Levee's that call <see cref="Functions"/> at <paramref name="prefix"/> from its grants, by their full signatures.</summary>
+    public static string[] Callers(string prefix) =>
+        [$"public.levee_{prefix}cancel_job(bigint)", $"public.levee_{prefix}admin_retry(bigint, timestamptz)", $"public.levee_{prefix}admin_cancel(bigint, timestamptz)"];
+
+    /// <summary>The queue there without the table its schema version is recorded in: {0} its table's prefix.</summary>
+    public const string Unrecorded = "Oxbow's queue public.{0}job is there, but public.{0}migration, where Oxbow records its schema version, isn't, "
+        + "so no migration can tell what it's to apply. Fix: as the owner, restore public.{0}migration with a row for each version the queue's "
+        + "tables are at, then apply Oxbow's migrations past it and the grants again.";
+
+    /// <summary>A queue below <see cref="Version"/>: {0} its table's prefix, {1} the version Oxbow recorded.</summary>
+    public const string Behind = "Oxbow's queue public.{0}job is at schema version {1}, and Levee's functions call what version 4 installs "
+        + "({0}job_insert, {0}job_cancel, {0}job_retry), so a job couldn't be enqueued, cancelled or retried.";
+
+    /// <summary>
+    /// How a queue below <see cref="Version"/> is brought up to it, before the grants: its default prefix by Levee's own install, which
+    /// applies Oxbow's migrations past the version installed and is safe to run on any; any other by Oxbow's, from {1}.
+    /// </summary>
+    public const string BehindFix = "Fix: as the owner, before the grants, what dotnet levee db schema --jobs prints (LeveeJobsSchema.Create()), "
+        + "which applies Oxbow's migrations past the version installed; where the app's own migrations install Oxbow's tables, in a new "
+        + "migration of the app's: migrationBuilder.Sql(LeveeJobsSchema.Create()).";
+
+    public const string BehindFixPrefixed = "Fix: as the owner, once, before the grants, the SQL of OxbowSchema.GetMigrations({1}, 4, \"public\", \"{0}\").";
+
+    /// <summary>At <see cref="Version"/> or past it, a function missing or one a role that owns Levee's calls of it can't execute.</summary>
+    public const string Unreachable = "Oxbow's queue public.{0}job records schema version {1}, but Levee's functions can't call {2}. Fix: as "
+        + "the owner, grant execute on each function to the role named beside it; one dropped since is made again, in one transaction, by "
+        + "its create function statement and its revoke from public, both from Oxbow's version 4 script (OxbowSchema.GetMigrations(3, 4, "
+        + "\"public\", \"{0}\")), then that grant.";
+
+    /// <summary><paramref name="template"/> filled with <paramref name="values"/>, as an SQL string literal.</summary>
+    private static string Quoted(string template, params string[] values) =>
+        "'" + string.Format(System.Globalization.CultureInfo.InvariantCulture, template, values).Replace("'", "''", StringComparison.Ordinal) + "'";
+
+    /// <summary>
+    /// Statements of a plpgsql block refusing, before Levee's calls of Oxbow's functions are made, a queue at the prefix
+    /// <c>v_prefix</c> holds that is below <see cref="Version"/>, or whose functions a role that will own those calls (the one
+    /// running this, and the owner of each of <paramref name="wrappers"/> already there) can't execute. The block declares
+    /// <c>v_prefix text</c>, <c>v_installed int</c> and <c>v_unreachable text</c>.
+    /// </summary>
+    internal static string Refusal(params string[] wrappers)
+    {
+        static string Sql(string template, string unreachable = "") => Quoted(template, "%1$s", "%2$s", unreachable);
+        var functions = string.Join(", ", Functions("' || v_prefix || '").Select(f => $"'{f}'"));
+        var owners = "select r.rolname from pg_catalog.pg_proc p join pg_catalog.pg_roles r on r.oid = p.proowner "
+            + $"where p.oid = any (array[{string.Join(", ", wrappers.Select(w => $"to_regprocedure('{w}')"))}]::oid[])";
+        return $"""
+            v_installed := 0;
+            if to_regclass('public.' || v_prefix || 'migration') is null and to_regclass('public.' || v_prefix || 'job') is not null then
+              raise exception using message = format({Sql(Unrecorded)}, v_prefix);
+            end if;
+            if to_regclass('public.' || v_prefix || 'migration') is not null then
+              execute format('select coalesce(max(version), 0) from public.%I', v_prefix || 'migration') into v_installed;
+            end if;
+            if v_installed < {Version} then
+              raise exception using message = format({Sql(Behind)}, v_prefix, v_installed),
+                hint = case when v_prefix = 'oxbow_' then {Sql(BehindFix)} else format({Sql(BehindFixPrefixed)}, v_prefix, v_installed) end;
+            end if;
+            select string_agg(f.name || ' (' || o.rolname || ')', ', ' order by f.name, o.rolname) into v_unreachable
+              from unnest(array[{functions}]) f(name)
+              cross join (select current_user::name as rolname union {owners}) o
+              where to_regprocedure(f.name) is null or not has_function_privilege(o.rolname, to_regprocedure(f.name), 'execute');
+            if v_unreachable is not null then
+              raise exception using message = format({Sql(Unreachable, "%3$s")}, v_prefix, v_installed, v_unreachable);
+            end if;
+            """;
+    }
+
     /// <summary>The columns of <c>oxbow_job</c> Oxbow's insert names: the app's role inserts these, and no others.</summary>
     public static readonly string[] InsertColumns = ["args", "kind", "max_attempts", "metadata", "priority", "queue", "scheduled_at", "state",
         "tags", "unique_key", "unique_states", "batch_id", "sequence_key", "sequence_continue_on", "partition_key"];
@@ -227,6 +310,15 @@ internal static class OxbowSql
     /// </summary>
     /// <remarks><paramref name="schema"/> is where Levee's functions are, which the insert policy reads.</remarks>
     public static string Grants(string app, string jobs, string schema = "public", string prefix = "oxbow_") => Prefixed(prefix, $"""
+        -- Levee's calls of Oxbow's functions, refused before any is made where the queue can't answer them.
+        do $levee_oxbow$
+        declare
+          v_prefix text := '{prefix}';
+          v_installed int;
+          v_unreachable text;
+        begin
+        {Refusal(Callers(prefix))}
+        end $levee_oxbow$;
         -- Whether the caller this transaction's unit of work runs as is the one a job names, where it may act: a job enqueued
         -- in a scope that caller may run in (any, for a platform operation); a process's write in its own scope, whatever the
         -- writing transaction's own flag (any scope only for a process the platform started).
@@ -303,8 +395,8 @@ internal static class OxbowSql
           public.levee_oxbow_field(jsonb, text) to {app};
         grant execute on function public.levee_{prefix}hold_attempt(bigint, timestamptz) to {app};
 
-        -- A job of Levee's cancelled by the write that runs, committed with it: Oxbow's own cancel, as its client writes it, so its
-        -- notification and its mark land only if that write commits. Held to the jobs of the write's scope as each was
+        -- A job of Levee's cancelled by the write that runs, committed with it: Oxbow's own cancel, in the write's transaction, so
+        -- its notification and its mark land only if that write commits. Held to the jobs of the write's scope as each was
         -- authorized (the platform's reach any), and to their holder; one of no one's or the platform's, or authorized where its row doesn't say,
         -- is the platform's to cancel. Another scope's job is looked at, never locked, and answered as none.
         create or replace function public.levee_{prefix}cancel_job(job bigint) returns text
@@ -337,19 +429,8 @@ internal static class OxbowSql
                     or found_job.metadata ->> '{TargetHolders}' = 'any') then
               return null;
             end if;
-            -- Waits, as Oxbow's completer does, for a write its run has open (that write holds its row), and for a fetch
-            -- claiming it: what's read is the row as committed.
-            select j.id, j.queue, j.state::text as state, j.finalized_at into found_job from public.{prefix}job j where j.id = job for no key update;
-            if not found or found_job.state in ('cancelled', 'completed', 'discarded') or found_job.finalized_at is not null then
-              return null;
-            end if;
-            perform pg_notify('public.{prefix}control', json_build_object('action', 'cancel', 'job_id', job, 'queue', found_job.queue)::text);
-            update public.{prefix}job j set
-              state = case when j.state = 'running' then j.state else 'cancelled' end,
-              finalized_at = case when j.state = 'running' then j.finalized_at else now() end,
-              metadata = jsonb_set(j.metadata, '{"{"}{CancelRequested}{"}"}', to_jsonb(now()), true)
-              where j.id = job;
-            return case when found_job.state = 'running' then 'running' else 'waiting' end;
+            -- Oxbow's cancel waits, as its completer does, for a write the run has open (it holds the row) and for a fetch claiming it.
+            return case public.{prefix}job_cancel(job) when 'waiting' then 'waiting' when 'running' then 'running' end;
           end $$;
         revoke all on function public.levee_{prefix}cancel_job(bigint) from public;
         grant execute on function public.levee_{prefix}cancel_job(bigint) to {app};
@@ -461,7 +542,7 @@ internal static class OxbowSql
           end $$;
         revoke all on function public.levee_{{prefix}}admin_job(bigint) from public;
 
-        -- Run again what didn't finish, as Oxbow's own retry writes it, its row otherwise whole: who enqueued it, where it was
+        -- Run again what didn't finish, by Oxbow's own retry, its row otherwise whole: who enqueued it, where it was
         -- authorized, its attempts and their errors. Only the execution staff saw (its attempted_at, none for a job never
         -- fetched), under the row's lock a fetch skips, then the job's end lock the abandonment's end decision waits on. Never one that ran to its end,
         -- one whose end Levee decided (a success committed before Oxbow knew, a discard) or decides (one declaring a discard Oxbow
@@ -506,18 +587,11 @@ internal static class OxbowSql
                and (attempts is not null or (right(j.kind, 7) = '_sealed' and not j.metadata ? '{{JobName}}')) then
               return 'ended';
             end if;
-            -- Oxbow keeps its counters in a smallint: at its ceiling, no attempt is left to give.
-            if (attempts is not null and j.attempt >= attempts) or j.attempt >= 32767 then
+            if attempts is not null and j.attempt >= attempts then
               return 'spent';
             end if;
-            begin
-              update public.{{prefix}}job set state = 'available', scheduled_at = now(), finalized_at = null,
-                max_attempts = greatest(max_attempts, attempt + 1), metadata = metadata - '{{CancelRequested}}'
-                where id = p_job;
-            exception when unique_violation then
-              return 'duplicate';
-            end;
-            return 'retried';
+            -- Oxbow's retry answers 'spent' at its smallint ceiling, and 'duplicate' where another live job holds its unique key.
+            return coalesce(public.{{prefix}}job_retry(p_job), 'not_found');
           end $$;
         revoke all on function public.levee_{{prefix}}admin_retry(bigint, timestamptz) from public;
 
@@ -536,16 +610,7 @@ internal static class OxbowSql
             if j.attempted_at is distinct from p_attempted then
               return 'moved';
             end if;
-            if j.state in ('cancelled', 'completed', 'discarded') or j.finalized_at is not null then
-              return 'finished';
-            end if;
-            perform pg_notify('public.{{prefix}}control', json_build_object('action', 'cancel', 'job_id', p_job, 'queue', j.queue)::text);
-            update public.{{prefix}}job set
-              state = case when state = 'running' then state else 'cancelled' end,
-              finalized_at = case when state = 'running' then finalized_at else now() end,
-              metadata = jsonb_set(metadata, '{{{CancelRequested}}}', to_jsonb(now()), true)
-              where id = p_job;
-            return case when j.state = 'running' then 'running' else 'waiting' end;
+            return coalesce(public.{{prefix}}job_cancel(p_job), 'not_found');
           end $$;
         revoke all on function public.levee_{{prefix}}admin_cancel(bigint, timestamptz) from public;
         grant execute on function public.levee_{{prefix}}admin_jobs(text[], text, text, bigint, integer), public.levee_{{prefix}}admin_job(bigint),

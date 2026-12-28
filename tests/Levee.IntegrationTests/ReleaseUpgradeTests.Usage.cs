@@ -39,7 +39,7 @@ public sealed partial class ReleaseUpgradeTests
         }
 
         var before = await MissingAsync();
-        await OwnerAsync(owner, LeveeSchema.Upgrade() + "\n" + PostgresFixture.Modules);
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade + "\n" + PostgresFixture.Modules);
         var between = await MissingAsync();
         var reachedBetween = await ReachedAsync();
         await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);

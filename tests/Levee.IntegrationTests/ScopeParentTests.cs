@@ -431,8 +431,8 @@ public sealed class ScopeParentTests(PostgresFixture postgres) : IClassFixture<P
         await OwnerAsync(owner, await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct));
         await OwnerAsync(owner, await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
 
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
         await OwnerAsync(owner, LeveeSchema.Grants("app"));
 
         Assert.Equal(true, await OwnerScalarAsync(owner, "select has_function_privilege('app', 'public.levee_parent()', 'execute')"));

@@ -629,7 +629,7 @@ public sealed class ProcessStepKeyUpgradeFromAlpha42Tests
         await AsOwner(await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), ct));
         await AsOwner(await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), ct));
 
-        await AsOwner(LeveeSchema.Upgrade());
+        await AsOwner(PostgresFixture.SchemaUpgrade);
         await AsOwner(OxbowSql.Guard());
         await AsOwner(PostgresFixture.Grants);
 

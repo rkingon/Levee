@@ -486,7 +486,7 @@ public sealed class EventReplayTests(OwnPostgresFixture postgres) : IClassFixtur
 
         // Core upgraded, the events module not yet installed (an app's migration asking, before the owner's deploy step): the
         // request is kept, it waits, and the rest is drained; the module and the drain's grants deliver it.
-        await Owner(LeveeSchema.Upgrade());
+        await Owner(PostgresFixture.SchemaUpgrade);
         await Owner(LeveeSchema.ReplayRejected(name));
         drain.Before = null;
         await WriteAsync("two");

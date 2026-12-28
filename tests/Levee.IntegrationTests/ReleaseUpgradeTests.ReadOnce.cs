@@ -189,7 +189,7 @@ public sealed partial class ReleaseUpgradeTests
         Assert.Contains("ro_notes levee_scope {public} ALL using=(levee_platform() OR (tenant = (NULLIF(levee_scope(), ''::text) COLLATE \"C\")))", bare, StringComparison.Ordinal);
         await OwnsItsRowsAsync(app);
 
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
 
         // The holder reads the lookalikes took over are the grants' to make again, below.
         string[] Moved(object? policies) => [.. ((string)policies!).Split('\n').Where(l => !l.StartsWith("levee_once levee_holder_reads", StringComparison.Ordinal)
@@ -207,7 +207,7 @@ public sealed partial class ReleaseUpgradeTests
         Assert.Equal(lookalikes, await OwnerScalarAsync(owner, LookalikePolicies));
         await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
         var deployed = await CatalogAsync(owner);
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
         await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
 
         Assert.Equal(OnceExpected(), await OwnerScalarAsync(owner, OncePolicies));
@@ -271,12 +271,12 @@ public sealed partial class ReleaseUpgradeTests
             """);
         var before = await OwnerScalarAsync(owner, OncePolicies);
 
-        var refused = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(owner, LeveeSchema.Upgrade()));
+        var refused = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(owner, PostgresFixture.SchemaUpgrade));
 
         Assert.Contains("refused at the child", refused.MessageText, StringComparison.Ordinal);
         Assert.Equal(before, await OwnerScalarAsync(owner, OncePolicies));
         await OwnerAsync(owner, "drop event trigger ro_refuse;");
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
         Assert.Equal(OnceExpected(granted: false), await OwnerScalarAsync(owner, OncePolicies));
     }
 

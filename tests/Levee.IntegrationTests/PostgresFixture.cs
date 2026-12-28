@@ -113,7 +113,27 @@ public class PostgresFixture : IAsyncLifetime
     /// What the owner's deploy brings an installation up to from 0.17.0, before the grants: Levee's own schema, then the modules
     /// of Levee's own the suite composes, as its Tool installs them.
     /// </summary>
-    public static string Upgraded() => $"{LeveeSchema.Upgrade()}\n{Modules}";
+    public static string Upgraded() => $"{SchemaUpgrade}\n{Modules}";
+
+    /// <summary>What a deploy's migrations bring an installation up to: Levee's own schema, then <see cref="OxbowUpgrade"/>.</summary>
+    public static string SchemaUpgrade => LeveeSchema.Upgrade() + "\n" + OxbowUpgrade;
+
+    /// <summary>
+    /// Oxbow's version 4 where Oxbow's tables are there at 3, as a release before 0.27.0 left them: what the Tool's
+    /// <c>LeveeJobsSchema.Create</c> applies before the modules and the grants.
+    /// </summary>
+    public static string OxbowUpgrade => $"""
+        do $oxbow_upgrade$
+        declare installed int := 0;
+        begin
+          if to_regclass('public.oxbow_migration') is not null then
+            execute 'select coalesce(max(version), 0) from public.oxbow_migration' into installed;
+          end if;
+          if installed = 3 then
+            execute $oxbow${string.Join("\n", global::Oxbow.OxbowSchema.GetMigrations(3, 4).Select(m => m.Sql))}$oxbow$;
+          end if;
+        end $oxbow_upgrade$;
+        """;
 
     /// <summary>What `dotnet levee db grants app --jobs-role jobs` prints: the shipped grants, held as the real roles.</summary>
     public static string Grants { get; } = LeveeSchema.Grants("app", "public", OxbowSql.Grants("app", "jobs"));

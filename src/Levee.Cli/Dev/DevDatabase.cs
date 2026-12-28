@@ -1423,6 +1423,11 @@ internal static partial class DevDatabase
                 ? "The app's migrations install Oxbow's tables but don't hold its queue to who enqueues. Fix: after OxbowSchema.GetMigrations, in the same migration, what dotnet levee db jobs-guard prints."
                 : "The app runs jobs (Levee.Oxbow), and its migrations name OxbowSchema.GetMigrations but didn't install Oxbow's tables. Fix: apply them in a migration (migrationBuilder.Sql of each), then what dotnet levee db jobs-guard prints.");
         }
+        // Where the app's migrations install Oxbow's tables, one from before Levee called Oxbow's functions leaves them behind.
+        if (app.Jobs && migrated.JobsVersion < OxbowSql.Version)
+        {
+            throw new CliException(string.Format(CultureInfo.InvariantCulture, OxbowSql.Behind + " " + OxbowSql.BehindFix, "oxbow_", migrated.JobsVersion));
+        }
         // The leads the app declares, where neither its migrations nor its Tool write them (the scaffold's, until it has either).
         if (app.ComposesApiAccess != false && !app.OwnerWritesLeads && app.Leads is { } leads)
         {
