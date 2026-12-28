@@ -143,8 +143,8 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>
-    /// A vendor's body, sent (<c>ProviderRequest.Post</c>, <c>Put</c>, <c>Patch</c>, <c>PostForm</c>, a multipart's
-    /// <c>ProviderPart.Json</c>) or read
+    /// A vendor's body, sent (<c>ProviderRequest.Post</c>, <c>Put</c>, <c>Patch</c>, <c>Delete</c>, <c>PostForm</c>, a
+    /// multipart's <c>ProviderPart.Json</c>) or read
     /// (<c>ProviderReply.Read</c>, or the 2xx's body <c>SendAsync&lt;T&gt;</c> reads): a record class of the vendor's, or
     /// <c>Unit</c> for nothing read, and a form's every member one value; the rules the client holds again before a send.
     /// </summary>
@@ -154,7 +154,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         var owner = method.ContainingType.OriginalDefinition;
         var body = owner.ToDisplayString() switch
         {
-            ProviderRequest when method.Name is "Post" or "Put" or "Patch" or "PostForm" && method.TypeArguments.Length == 1 => method.TypeArguments[0],
+            ProviderRequest when method.Name is "Post" or "Put" or "Patch" or "Delete" or "PostForm" && method.TypeArguments.Length == 1 => method.TypeArguments[0],
             ProviderReply when method.Name == "Read" => method.TypeArguments[0],
             ProviderPart when method.Name == "Json" => method.TypeArguments[0],
             ProviderEvent when method.Name == "Read" => method.TypeArguments[0],

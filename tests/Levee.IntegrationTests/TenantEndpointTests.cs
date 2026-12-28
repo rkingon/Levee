@@ -110,6 +110,23 @@ public sealed class TenantEndpointTests(PostgresFixture postgres) : IClassFixtur
             StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_delete_to_a_tenants_endpoint_carries_its_body_signed_over_it()
+    {
+        var (host, dispatcher, tenant, ada) = await StartAsync();
+        using var _ = host;
+        var id = await ConnectedAsync(dispatcher, tenant, ada);
+        _wire.Answers(HttpStatusCode.NoContent);
+
+        var removed = await dispatcher.SendAsync(new DeliverHook(id, tenant, "unhook-1", HookSigning.Unhook), ada, Ct);
+
+        Assert.True(removed.IsSuccess, removed.Error?.Message);
+        var sent = Assert.Single(_wire.Sent);
+        Assert.Equal(("unhook", HttpMethod.Delete, """{"kind":"removed"}"""), (sent.Action, sent.Method, sent.Body));
+        Assert.Equal(("unhook-1", sent.Key), (sent.SendId, sent.Header("webhook-id")));
+        Assert.True(sent.SignedWith(Secret));
+    }
+
     /// <summary>
     /// Billed: each send's record names the origin of the endpoint it went to, never its path or query, so two of one
     /// provider's endpoints reconcile apart; one that failed keeps it; and each tenant reads its own.

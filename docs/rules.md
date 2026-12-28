@@ -1011,8 +1011,8 @@ public Task<Result<AcmeTransfer>> TransferAsync(string account, decimal amount, 
     acme.SendAsync<AcmeTransfer>(ProviderRequest.Post("transfers", new AcmeTransferRequest(account, amount, sendId)).WithIdempotencyKey(sendId), ct);
 ```
 
-A vendor's body, sent (`ProviderRequest.Post`, `Put`, `Patch`, `PostForm`, a multipart's `ProviderPart.Json`) or read
-(`ProviderReply.Read<T>`, the 2xx body `SendAsync<T>(request, ct)` reads, or a streamed answer's events:
+A vendor's body, sent (`ProviderRequest.Post`, `Put`, `Patch`, `Delete`, `PostForm`, a multipart's `ProviderPart.Json`) or
+read (`ProviderReply.Read<T>`, the 2xx body `SendAsync<T>(request, ct)` reads, or a streamed answer's events:
 `StreamAsync<T>(request, ct)`, `reply.Events<T>()`, `ProviderEvent.Read<T>`), is a record class of the vendor's, in every role: a record's members are its
 constructor's, required as declared, so the provider's strict wire holds the vendor to them, and the record is the
 vendor's schema, written as an object of them. A `string`, a `JsonElement`, a collection, a record that's enumerable

@@ -382,6 +382,14 @@ public sealed class ProviderTests
         public Task<Result<Unit>> ManyAsync(CancellationToken ct) => other.SendAsync<Unit>(ProviderRequest.Put("notes", new System.Collections.Generic.List<Quote>()), ct);
         """, "ProviderRequest.Put takes System.Collections.Generic.List<Quote> as a vendor's body")]
     [InlineData("""
+        [ProviderAction("unhook", Acts.Idempotently)]
+        public Task<Result<Unit>> UnhookAsync(CancellationToken ct) => other.SendAsync<Unit>(ProviderRequest.Delete("hooks", new Bag()), ct);
+        """, "ProviderRequest.Delete takes Bag as a vendor's body, and Bag isn't a record class of the vendor's")]
+    [InlineData("""
+        [ProviderAction("unhook", Acts.Idempotently)]
+        public Task<Result<Unit>> UnhookAsync(TenantEndpoint endpoint, CancellationToken ct) => other.SendAsync<Unit>(ProviderRequest.Delete(endpoint, "hook-1"), ct);
+        """, "ProviderRequest.Delete takes string as a vendor's body")]
+    [InlineData("""
         [ProviderAction("bag", Acts.Reads)]
         public Task<Result<Bag>> BagAsync(CancellationToken ct) => other.SendAsync<Bag>(ProviderRequest.Get("q"), ct);
         """, "ProviderClient.SendAsync takes Bag as a vendor's body, and Bag isn't a record class of the vendor's")]
@@ -453,6 +461,34 @@ public sealed class ProviderTests
                 [ProviderAction("scan", Acts.Idempotently)]
                 public Task<Result<Unit>> ScanAsync(byte[] bytes, CancellationToken ct) =>
                     other.SendAsync<Unit>(ProviderRequest.Put("scans/1", ProviderContent.Bytes("application/pdf", bytes)), ct);
+            }
+            """);
+
+        Assert.DoesNotContain(Raw(output), m => m.Contains("as a vendor's body", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_delete_carries_a_vendors_record_or_a_document_or_nothing()
+    {
+        var output = await Compile("Adapter", """
+            public sealed record Unhook(string Id);
+
+            [Provider("other", Dev = DevUses.Sandbox)]
+            public sealed class Other(ProviderClient<Other> other)
+            {
+                [ProviderAction("unhook", Acts.Idempotently)]
+                public Task<Result<Unit>> UnhookAsync(CancellationToken ct) => other.SendAsync<Unit>(ProviderRequest.Delete("hooks", new Unhook("h-1")), ct);
+
+                [ProviderAction("unhook.tenant", Acts.Idempotently)]
+                public Task<Result<Unit>> UnhookTenantAsync(TenantEndpoint endpoint, CancellationToken ct) =>
+                    other.SendAsync<Unit>(ProviderRequest.Delete(endpoint, new Unhook("h-1")), ct);
+
+                [ProviderAction("unhook.bytes", Acts.Idempotently)]
+                public Task<Result<Unit>> UnhookBytesAsync(byte[] bytes, CancellationToken ct) =>
+                    other.SendAsync<Unit>(ProviderRequest.Delete("hooks", ProviderContent.Bytes("application/xml", bytes)), ct);
+
+                [ProviderAction("remove", Acts.Idempotently)]
+                public Task<Result<Unit>> RemoveAsync(CancellationToken ct) => other.SendAsync<Unit>(ProviderRequest.Delete("hooks/h-1"), ct);
             }
             """);
 
