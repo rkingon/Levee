@@ -57,6 +57,7 @@ internal static class EventDrains
             events.Drain("workflows", EventsFrom.Now, sp => new S3EventDrain(sp.GetRequiredService<IAmazonS3>(), bucket), d =>
             {
                 d.Login = "drain";
+                d.WakeOnCommit = true; // run as a note commits, not at its next Interval
                 d.Filter.Committed().On<CreateNote>().On<NotesImported>();
             });
             services.AddScoped<IStartCheck, S3DrainAtStart>(); // its client composed, or the Host doesn't start
@@ -372,6 +373,7 @@ if (configuration["Events:S3:Bucket"] is { Length: > 0 } bucket)
     events.Drain("workflows", EventsFrom.Now, sp => new S3EventDrain(sp.GetRequiredService<IAmazonS3>(), bucket), d =>
     {
         d.Login = "drain";
+        d.WakeOnCommit = true; // run as a note commits, not at its next Interval
         d.Filter.Committed().On<CreateNote>().On<NotesImported>();
     });
     services.AddScoped<IStartCheck, S3DrainAtStart>(); // its client composed, or the Host doesn't start
@@ -411,8 +413,9 @@ No filter widens anything: every event is redacted before it's built, so no drai
 
 A drain runs every `Interval`, so what's downstream of it sees a commit anywhere from at once to a whole interval later.
 `d.WakeOnCommit = true` starts its run as the write commits instead: tens of milliseconds, a wake, an insert and Oxbow's
-fetch, on a queue nothing else is busy on (on a busy one, Oxbow 1.2.1 sends at most one wake per queue per 100 ms, so a run
-may wait for Oxbow's next poll, `FetchPollInterval`, a second unless set). Off unless set, and nothing else changes: no app code, schema or catalog.
+fetch, on a quiet queue; about a tenth of a second where the drain's own wakes or other jobs keep it busy, since Oxbow
+fetches a queue at most once a `FetchCooldown` (100 ms unless set). Off unless set, and nothing else changes: no app code,
+schema or catalog.
 
 - **What wakes it:** a write whose audit record may hold an event the drain takes, decided in memory as it commits: by
   `On<T>()`, `Committed()`/`Observed()`, `Outcomes` and `WithoutSubjects`, never `Where`, which reads what the database
@@ -421,7 +424,7 @@ may wait for Oxbow's next poll, `FetchPollInterval`, a second unless set). Off u
   at its COMMIT, sends nothing; one whose answer was lost may have committed, so it does.
 - **How:** the writer's process sends the wake (`levee_drain_wake`) after the commit, on the drain's own data source, the
   app's database, where its queue is. A process working the drain's queue listens, on a connection of the jobs role's, and
-  enqueues the drain's job as its schedule does, so one is live at a time and Oxbow's queue pause, timeout and retries hold
+  enqueues the drain's job (kind `levee_events`, the drain in its `args`) as its schedule does, so one is live at a time and Oxbow's queue pause, timeout and retries hold
   a woken run as any: a failing batch keeps its backoff however many commits wake it, and a paused `levee-events:{name}`
   enqueues nothing. A burst of commits costs one run, and one more behind a run already reading.
 - **What commits as a run reads:** the run's pass took its snapshot before, so the wake waits for that run to end and
@@ -430,7 +433,8 @@ may wait for Oxbow's next poll, `FetchPollInterval`, a second unless set). Off u
 - **The schedule stays:** what a wake missed is delivered on the next scheduled run: a process that died between the commit
   and its wake, a worker that polls only (`o.PollOnly`, as one behind a transaction pooler must), a write
   from a release before this one, and an installation not yet upgraded to 0.11.0's passes, whose run reads only below the
-  oldest transaction running. After its connection drops, a listener wakes every drain it listens for once.
+  oldest transaction running. As it connects, at start and after its connection drops, a listener wakes every drain it
+  listens for once, so a worker that restarts takes up what waited.
 - **Replays:** a run takes up what the owner asked again at most once an `Interval` in each process, so a failing replay
   isn't sent again per commit, and a drain woken without pause still replays.
 - **Cost:** a job row per woken run, never per event; every process working the queue tries the insert, all but one meeting

@@ -35,6 +35,7 @@ internal static class EventDrains
             events.Drain("workflows", EventsFrom.Now, sp => new S3EventDrain(sp.GetRequiredService<IAmazonS3>(), bucket), d =>
             {
                 d.Login = "drain";
+                d.WakeOnCommit = true; // run as a note commits, not at its next Interval
                 d.Filter.Committed().On<CreateNote>().On<NotesImported>();
             });
             services.AddScoped<IStartCheck, S3DrainAtStart>(); // its client composed, or the Host doesn't start

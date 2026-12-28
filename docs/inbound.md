@@ -833,7 +833,8 @@ public sealed record HoldsNumber(string Number) : IOperation<bool>;
 
 The filter gets the record as the hook would, and the arrival: the connection as the route named it, its `Binding`
 (`Scope`, `Parent`), `Partition` and `Root`, and the envelope, whose headers outlive the request. A source without one
-neither reads the record nor waits: its deliveries are kept as before.
+neither reads the record nor waits: its deliveries are kept as before. A delivery the vendor sends again is filtered again,
+before it's found a duplicate.
 
 **Bounded, and open on failure.** The filter runs detached, in a scope of its own, for at most `o.FilterTimeout` (a second
 by default, at most 5): one that blocks or ignores its token holds the answer no longer. The delivery is kept, as if the
