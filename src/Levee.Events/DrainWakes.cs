@@ -202,6 +202,9 @@ internal sealed partial class DrainWakeListener(IServiceProvider services, ILogg
     /// <summary>How many times the listener has begun listening, for a test to wait on.</summary>
     internal int Connects => Volatile.Read(ref _connects);
 
+    /// <summary>Awaited before each resolution of a drain's wakes; a test's holds one to order it against a run.</summary>
+    internal Func<string, CancellationToken, Task>? Resolving { get; set; }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var listened = DrainWake.Listened(services);
@@ -299,6 +302,10 @@ internal sealed partial class DrainWakeListener(IServiceProvider services, ILogg
             {
                 try
                 {
+                    if (Resolving is { } resolving)
+                    {
+                        await resolving(waking.Registration.Name, _stopping);
+                    }
                     waking.Covered = await ResolveAsync(waking.Registration, () => Interlocked.Read(ref waking.Arrived), _stopping);
                 }
                 catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
@@ -347,7 +354,8 @@ internal sealed partial class DrainWakeListener(IServiceProvider services, ILogg
             {
                 await using var transaction = await connection.BeginTransactionAsync(ct);
                 // Every listener's resolver of the drain takes its turn, so of two that waited for the same run, the second
-                // sees the first's job: in a statement of its own, since a statement's snapshot is taken before it waits.
+                // sees the first's job: in a statement of its own, since a statement's snapshot is taken before it waits, and
+                // what's read after it is timed by its statement, never by the transaction's start before the wait.
                 await using (var turn = new NpgsqlCommand("select pg_advisory_xact_lock(hashtextextended($1, 0))", connection, transaction))
                 {
                     turn.Parameters.AddWithValue($"{DrainWake.Channel}:{DrainWake.Payload(drain)}");
@@ -355,10 +363,10 @@ internal sealed partial class DrainWakeListener(IServiceProvider services, ILogg
                 }
                 asked = arrived();
                 await using (var state = new NpgsqlCommand($"""
-                    select now(),
+                    select statement_timestamp(),
                       coalesce((select paused_at is not null from {oxbow.Schema}.{oxbow.TablePrefix}periodic_job where name = $1 for share), false),
-                      $2::bigint is not null and exists (select 1 from {job} s where s.id > $2 and s.created_at > $3
-                        and s.unique_key = (select unique_key from {job} where id = $2))
+                      (select s.state::text from {job} s where $2::bigint is not null and s.id > $2 and s.created_at > $3
+                        and s.unique_key = (select unique_key from {job} where id = $2) order by s.id desc limit 1)
                     """, connection, transaction))
                 {
                     state.Parameters.AddWithValue(DrainWake.PeriodicName(drain.Name));
@@ -371,10 +379,11 @@ internal sealed partial class DrainWakeListener(IServiceProvider services, ILogg
                     {
                         return asked;
                     }
-                    if (reader.GetBoolean(2))
+                    // A job enqueued after the one waited for covers what arrived by then; one that hasn't started yet, all of it.
+                    if (!reader.IsDBNull(2))
                     {
                         Telemetry.WakeCoalesced(drain.Name, log);
-                        return waited!.Value.Arrived;
+                        return reader.GetString(2) is "available" or "pending" or "scheduled" or "retryable" ? asked : waited!.Value.Arrived;
                     }
                 }
                 met = await client.InsertAsync(connection, transaction, new DrainEvents(drain.Name), DrainWake.Schedule(drain.Options, woken: true), ct);

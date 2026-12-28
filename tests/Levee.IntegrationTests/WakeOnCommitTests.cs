@@ -44,6 +44,8 @@ public sealed class WakeOnCommitTests(OwnPostgresFixture postgres) : IClassFixtu
         builder.Services.AddLeveeOxbow(jobs ?? postgres.JobsSource, o =>
         {
             o.Queues[queue] = new QueueOptions { MaxWorkers = 4 };
+            // Levee's upkeep goes on the first queue by name: never the test's, whose wakes it would share Oxbow's limiter with.
+            o.Queues["aupkeep"] = new QueueOptions { MaxWorkers = 1 };
             o.FetchPollInterval = TimeSpan.FromSeconds(30);
             oxbow?.Invoke(o);
         }).AddLeveeJobs();
@@ -189,12 +191,79 @@ public sealed class WakeOnCommitTests(OwnPostgresFixture postgres) : IClassFixtu
         }
     }
 
+    /// <summary>
+    /// A run X held as it delivers, a burst behind it, and the follow-up Y held as it delivers that burst. Every commit of the
+    /// burst preceded Y, so Y covers them all: a resolution that started after X ended and met Y running would enqueue a third.
+    /// </summary>
     [Fact]
     public async Task A_burst_behind_a_running_run_costs_one_run_after_it_and_what_committed_meanwhile_is_delivered_by_it()
     {
         var (name, queue) = (Name(), Queue());
-        var delivering = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (first, firstGo) = (new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        var (burst, burstGo) = (new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        var drain = new RecordingDrain();
+        using var host = Build(name, drain, queue);
+        await host.StartAsync(Ct);
+        try
+        {
+            await QuietAsync(host, name);
+            var (tenant, ada) = NewTenant();
+            var released = false;
+            host.Services.GetRequiredService<DrainWakeListener>().Resolving = (_, ct) => Volatile.Read(ref released) ? burst.Task.WaitAsync(ct) : Task.CompletedTask;
+            drain.Before = async (batch, ct) =>
+            {
+                if (batch.Events.Any(e => Text(e) == "first"))
+                {
+                    first.TrySetResult();
+                    await firstGo.Task.WaitAsync(ct);
+                }
+                else if (batch.Events.Any(e => Text(e)?.StartsWith("burst", StringComparison.Ordinal) == true))
+                {
+                    burst.TrySetResult();
+                    await burstGo.Task.WaitAsync(ct);
+                }
+            };
+            var before = await JobsAsync(name);
+            await CreateAsync(host, tenant, ada, "first");
+            await first.Task.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+
+            // Committed while the run's pass, opened before them, delivers: none is its to read.
+            for (var i = 0; i < 20; i++)
+            {
+                await CreateAsync(host, tenant, ada, $"burst {i}");
+            }
+            await Task.Delay(500, Ct);
+            Assert.Equal(1, await JobsAsync(name, Live));
+            Volatile.Write(ref released, true);
+            firstGo.SetResult();
+            await burst.Task.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+            await Task.Delay(500, Ct);
+            burstGo.SetResult();
+
+            await UntilAsync(() => drain.Events.Count(e => Text(e)?.StartsWith("burst", StringComparison.Ordinal) == true) == 20, TimeSpan.FromSeconds(5),
+                "What committed during the run was never delivered.");
+            await UntilAsync(async () => await JobsAsync(name, Live) == 0, TimeSpan.FromSeconds(5), "The runs never ended.");
+            await Task.Delay(500, Ct);
+            Assert.Equal(2, await JobsAsync(name) - before);
+        }
+        finally
+        {
+            firstGo.TrySetResult();
+            burstGo.TrySetResult();
+            await host.StopAsync(Ct);
+        }
+    }
+
+    /// <summary>
+    /// A resolver waiting for its drain's turn while another enqueued the follow-up, here the test, holding the turn as it does:
+    /// it reads that job once its turn comes, and enqueues no other. Read in the statement that waited, it wouldn't see it.
+    /// </summary>
+    [Fact]
+    public async Task A_resolver_that_waited_its_turn_sees_the_job_enqueued_meanwhile_and_enqueues_no_other()
+    {
+        var (name, queue) = (Name(), Queue());
+        var (first, firstGo) = (new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        var (during, duringGo) = (new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
         var drain = new RecordingDrain();
         using var host = Build(name, drain, queue);
         await host.StartAsync(Ct);
@@ -206,31 +275,56 @@ public sealed class WakeOnCommitTests(OwnPostgresFixture postgres) : IClassFixtu
             {
                 if (batch.Events.Any(e => Text(e) == "first"))
                 {
-                    delivering.TrySetResult();
-                    await release.Task.WaitAsync(ct);
+                    first.TrySetResult();
+                    await firstGo.Task.WaitAsync(ct);
+                }
+                else if (batch.Events.Any(e => Text(e) == "during"))
+                {
+                    during.TrySetResult();
+                    await duringGo.Task.WaitAsync(ct);
                 }
             };
             var before = await JobsAsync(name);
             await CreateAsync(host, tenant, ada, "first");
-            await delivering.Task.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+            await first.Task.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+            var running = await postgres.TextAsync("select id::text || ':' || xmin::text from oxbow_job where args ->> 'drain' = $1 and state = 'running'", name);
+            await CreateAsync(host, tenant, ada, "during");
+            // The wake met X running: its insert's conflict wrote X's row.
+            await UntilAsync(async () => await postgres.TextAsync("select id::text || ':' || xmin::text from oxbow_job where id = $1",
+                long.Parse(running.Split(':')[0], System.Globalization.CultureInfo.InvariantCulture)) != running, TimeSpan.FromSeconds(5), "The wake never met the running run.");
 
-            // Committed while the run's pass, opened before them, delivers: none is its to read.
-            for (var i = 0; i < 20; i++)
+            await using var turn = new NpgsqlConnection(postgres.Owner);
+            await turn.OpenAsync(Ct);
+            await using (var take = new NpgsqlCommand("select pg_advisory_lock(hashtextextended($1, 0))", turn))
             {
-                await CreateAsync(host, tenant, ada, $"burst {i}");
+                take.Parameters.AddWithValue($"levee_drain_wake:public.{name}");
+                await take.ExecuteNonQueryAsync(Ct);
+            }
+            firstGo.SetResult();
+            await UntilAsync(async () => await postgres.CountAsync("select count(*) from pg_locks where locktype = 'advisory' and not granted") > 0,
+                TimeSpan.FromSeconds(5), "The resolver never waited for its turn.");
+            var jobs = host.Services.GetRequiredKeyedService<NpgsqlDataSource>(LeveeOxbow.JobsDataSource);
+            await using (var connection = await jobs.OpenConnectionAsync(Ct))
+            {
+                await host.Services.GetRequiredService<IOxbowNpgsqlClient>().InsertAsync(connection, null, new DrainEvents(name),
+                    DrainWake.Schedule(new DrainOptions { Queue = queue }, woken: true), Ct);
+            }
+            await during.Task.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+            await using (var give = new NpgsqlCommand("select pg_advisory_unlock_all()", turn))
+            {
+                await give.ExecuteNonQueryAsync(Ct);
             }
             await Task.Delay(500, Ct);
-            Assert.Equal(1, await JobsAsync(name, Live));
-            release.SetResult();
+            duringGo.SetResult();
 
-            await UntilAsync(() => drain.Events.Count(e => Text(e)?.StartsWith("burst", StringComparison.Ordinal) == true) == 20, TimeSpan.FromSeconds(5),
-                "What committed during the run was never delivered.");
             await UntilAsync(async () => await JobsAsync(name, Live) == 0, TimeSpan.FromSeconds(5), "The runs never ended.");
+            await Task.Delay(500, Ct);
             Assert.Equal(2, await JobsAsync(name) - before);
         }
         finally
         {
-            release.TrySetResult();
+            firstGo.TrySetResult();
+            duringGo.TrySetResult();
             await host.StopAsync(Ct);
         }
     }
