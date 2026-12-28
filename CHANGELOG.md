@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.28.0 (2026-12-28)
+
+A live page outlives its access token. A stream whose token ran out was ended as though its caller had signed out, so a page
+following signals or a feed showed a failure and stopped until it was reloaded; now the browser opens it again with a
+refreshed session, and the person sees nothing. What ends a stream for good is what should: a sign-out, a revoked
+credential, access lost, and a page refused as it opens its stream again now says so. Nothing to do but upgrade the Host.
+
+### Levee
+- **`LeveeErrors.CredentialExpired` (`stream.credential_expired`), transient:** the access token a stream opened with expired,
+  and nothing it was issued under ended. Open the stream again with a fresh token
+  ([the decision](docs/decisions/a-live-stream-outlives-its-token.md)).
+
+### Levee.AspNetCore
+- **A live page no longer shows a failure once its access token expires.** The recheck ended a stream whose token had only
+  run out as `unauthenticated`, for good, so a page following signals or a feed stopped updating until it was reloaded. It
+  ends with `stream.credential_expired` now, and the browser opens it again with a refreshed session. A revoked credential, an
+  ended sign-in, lost access and an expired API key still end it for good. Upgrading the Host alone mends an older web's pages.
+- A reader of its own (`LeveeClient`) that treated `unauthenticated` as its token expiring reads `stream.credential_expired`
+  instead: take a fresh token and open the stream again.
+
+### Levee.Identity.Host
+- **A staff connection that refreshes keeps its streams past each access token:** they're opened again until the
+  connection's own deadline.
+
+### Levee.Web
+- **A live page whose caller lost access while its stream was closed is told.** Opened again and refused, the stream closes
+  with the refusal, which `<levee-failure>` shows, where the page kept trying and said nothing.
+
 ## 0.27.0 (2026-12-28)
 
 Work starts when it's committed, and a webhook that isn't yours costs nothing to keep. A product-event drain can run as
@@ -113,33 +141,3 @@ before this release's grants: see Upgrading.
 - **No SQL of Levee's writes Oxbow's job table or names its channels:** `OxbowWritesTests` (in `Levee.Docs.Tests`) reads
   every string of the packages and refuses an insert, update or delete of the job table, or a channel of Oxbow's, written
   by hand, naming the function of Oxbow's to call; each exception stands where it says, with its reason.
-
-## 0.26.0 (2026-12-27)
-
-Native apps under `dotnet levee dev`. The dev sign-in page leads a native app's sign-in back to its registered redirect. `dotnet levee dev --public-url https://<tunnel>/` serves the Host that signs in at a tunnel's URL for a phone; every sign-in waits on this machine's approval of the code its page shows (`dotnet levee dev signin --challenge`), and the page goes on by itself once it's approved. `--port Name=https:NNNN` gives a Host its https, its issuer following, so two checkouts run side by side. An `AddLeveeAuthorizationCode` provider whose client is missing starts in Development and refuses only consents. Nothing to migrate.
-
-### Levee.Cli
-- **`--port Name=https:NNNN`:** dev gives a project its https port, and a Host's issuer pinned on this machine follows the
-  port dev serves its scheme at, each web's authority with it, so two checkouts run side by side with no tracked file
-  changed.
-- **`dotnet levee dev --public-url https://<tunnel>/`** serves the Host that signs in at a tunnel's URL for a phone, its
-  issuer and every web's authority this run; **`dotnet levee dev signin --challenge <code> --as <who>`** approves the one
-  sign-in whose page shows that code, with no web running.
-
-### Levee.Http
-- **A consent provider whose client is missing starts in Development:** an `AddLeveeAuthorizationCode` provider whose
-  client id or secret is unset logs why as the Host starts and refuses every consent with it, its addresses still held;
-  anywhere else the start is refused as before. `AuthorizationCodeClient` takes the id and secret as `string?`.
-
-### Levee.Identity.Host
-- **The dev sign-in page reaches a native app's redirect:** under `dotnet levee dev`, the dev provider's page lets its form
-  lead to a `NativeClientAsync` client's registered redirect (its private-use scheme, or its claimed link's origin), as it
-  does to a web's callback, so a native app's sign-in through the page ends back in the app.
-- **A phone signs in under `dotnet levee dev`:** a Host served at a tunnel's public URL (`--public-url`) has its dev
-  provider answer there too, and every sign-in, at localhost as well, only by this machine's approval of the code its page
-  shows (`dotnet levee dev signin --challenge`), the page going on by itself once it's approved, and the Host's lines
-  saying each waiting sign-in's code. The Host refuses to start where its issuer isn't that URL, and fetches no third
-  party's document from this machine while it's served.
-
-### Docs
-- **A native app in development:** the simulator, an emulator and a device, each with how it reaches and trusts the Host.

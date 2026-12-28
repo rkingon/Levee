@@ -174,10 +174,15 @@ public static class LeveeEndpointRouteBuilderExtensions
             async Task<Error?> StillAllowed(CancellationToken ct)
             {
                 Principal? now;
+                var hold = CredentialHold.Holds;
                 try
                 {
                     // A key revoked or expired since the stream opened ends it; the request's own claims would never say so.
-                    if (held is not null && !await held.HoldsAsync(ct))
+                    if (held is not null)
+                    {
+                        hold = await held.HoldsAsync(ct);
+                    }
+                    if (hold == CredentialHold.Gone)
                     {
                         return Error.Unauthenticated("The credential the stream opened with no longer holds.");
                     }
@@ -193,7 +198,10 @@ public static class LeveeEndpointRouteBuilderExtensions
                     RecheckFailed(http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("Levee.AspNetCore"), e, name);
                     return Error.Unavailable(LeveeErrors.CallerUnconfirmed, "The caller couldn't be confirmed: open the stream again.");
                 }
-                return await dispatcher.RecheckAsync(opened.Value, now, ct);
+                // Access lost outranks a token expired: opened again, the stream would only be refused.
+                return await dispatcher.RecheckAsync(opened.Value, now, ct) ?? (hold == CredentialHold.Expired
+                    ? Error.Unavailable(LeveeErrors.CredentialExpired, "The token the stream opened with expired: open it again with a fresh one.")
+                    : null);
             }
             // A resumable stream's positions are sealed for its reader, bound to this stream; one it sends back resumes it, or, not
             // holding, says first that it reads whole.

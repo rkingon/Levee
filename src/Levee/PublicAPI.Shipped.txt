@@ -570,6 +570,7 @@ const Levee.LeveeErrors.Cancelled = "operation.cancelled" -> string!
 const Levee.LeveeErrors.Conflict = "conflict" -> string!
 const Levee.LeveeErrors.ConstraintViolation = "store.constraint" -> string!
 const Levee.LeveeErrors.Contention = "store.contention" -> string!
+const Levee.LeveeErrors.CredentialExpired = "stream.credential_expired" -> string!
 const Levee.LeveeErrors.IdempotencyMismatch = "idempotency.mismatch" -> string!
 const Levee.LeveeErrors.IdempotencyReplayed = "idempotency.replayed" -> string!
 const Levee.LeveeErrors.Internal = "internal" -> string!

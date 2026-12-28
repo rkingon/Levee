@@ -68,6 +68,10 @@ Levee.ConsentChecks.Caller(Levee.OperationContext, string, bool)
 Levee.ConsentChecks.ConsentHeld
 Levee.ConsentRouteMetadata
 Levee.ConsentRouteMetadata.Scheme
+Levee.CredentialHold
+Levee.CredentialHold.Expired
+Levee.CredentialHold.Gone
+Levee.CredentialHold.Holds
 Levee.CredentialKindUsed
 Levee.CredentialKindUsed.Add(Microsoft.Extensions.DependencyInjection.IServiceCollection, Levee.CredentialKindUsed)
 Levee.CredentialKindUsed.CredentialKindUsed(string, string, string)

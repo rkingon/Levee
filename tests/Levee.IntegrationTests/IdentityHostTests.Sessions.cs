@@ -348,4 +348,31 @@ public sealed partial class IdentityHostTests
         Inactive(await IntrospectAsync(quinn, resource, "rs-secret", byGrant.GetProperty("access_token").GetString()!));
         Inactive(await IntrospectAsync(rae, resource, "rs-secret", bySession.GetProperty("access_token").GetString()!));
     }
+
+    [Fact]
+    public async Task A_stream_whose_token_expired_is_opened_again_with_a_refreshed_one_and_ends_for_good_where_its_sign_in_ended_too()
+    {
+        var db = await DatabaseAsync();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var app = await HostAsync(db, m => Decided(m.Passwords()), services: s => s.AddSingleton<TimeProvider>(clock));
+        await UserAsync(app, "sol.sessions@example.test", "Correct-horse-66");
+        using var http = Client(app);
+        var tokens = await SignInAsync(http, "sol.sessions@example.test", "Correct-horse-66");
+
+        var expired = await StreamedAsync(app, http, tokens, () =>
+        {
+            clock.Advance(TimeSpan.FromMinutes(16));
+            return Task.CompletedTask;
+        });
+        var refreshed = await RefreshedAsync(http, tokens, "web");
+        var ended = await StreamedAsync(app, http, refreshed, async () =>
+        {
+            await RevokedAsync(http, "web", refreshed);
+            clock.Advance(TimeSpan.FromMinutes(16));
+        });
+
+        Assert.Contains(expired, l => l.Contains($"\"code\":\"{LeveeErrors.CredentialExpired}\"", StringComparison.Ordinal));
+        Assert.DoesNotContain(expired, l => l.Contains("\"code\":\"unauthenticated\"", StringComparison.Ordinal));
+        EndedUnauthenticated(ended);
+    }
 }

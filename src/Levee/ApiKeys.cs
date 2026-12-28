@@ -174,6 +174,18 @@ internal interface IRequestCredential
 /// </summary>
 internal interface IRecheckedCredential
 {
-    Task<bool> HoldsAsync(CancellationToken ct);
+    Task<CredentialHold> HoldsAsync(CancellationToken ct);
+}
+
+/// <summary>Whether a credential a stream opened with still holds, as its recheck reads it.</summary>
+internal enum CredentialHold
+{
+    Holds,
+
+    /// <summary>Its own lifetime ran out and nothing else: what issued it may issue another, so its caller opens the stream again.</summary>
+    Expired,
+
+    /// <summary>Revoked, or what it was issued under ended; a key past its expiry too, which nothing refreshes.</summary>
+    Gone,
 }
 

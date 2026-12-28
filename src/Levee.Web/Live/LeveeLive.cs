@@ -200,6 +200,14 @@ public static class LeveeLive
             }
             if (!opened.IsSuccess)
             {
+                // Refused as it's opened again (access lost while it was closed), the page is told: a bare status is one the
+                // runtime tries again for good, saying nothing.
+                if (OpenedBefore(httpContext) && Closing(opened.Error!, httpContext) is { } refused
+                    && !(opened.Error!.Kind == ErrorKind.Unauthenticated && await LeveeSignIn.LapsedAsync(httpContext)))
+                {
+                    await TypedResults.ServerSentEvents(new[] { refused }.ToAsyncEnumerable()).ExecuteAsync(httpContext);
+                    return;
+                }
                 await LeveeResults.Failure(opened.Error!).ExecuteAsync(httpContext);
                 return;
             }
@@ -240,7 +248,7 @@ public static class LeveeLive
             // before then resumes from it still.
             yield return new SseItem<string>("", "levee:keepalive") { ReconnectionInterval = options.LiveRetry, EventId = held ?? NoPosition };
             // Opened again, what changed while it was closed isn't known, and the URL says what the page first showed, not now.
-            var reopened = http.Request.Headers.ContainsKey("Last-Event-ID") || http.Request.Query.ContainsKey(Reopened);
+            var reopened = OpenedBefore(http);
             var showed = reopened ? [] : FirstPaint.Read(http.Request.Query[FirstPaint.Key]);
             var batch = new List<Pending>();
             // The bytes a resumable stream's run holds back for its position, which past MostRun go with none.
@@ -716,6 +724,9 @@ public static class LeveeLive
 
         /// <summary>An event to send; for a push sent as the stream catches up, the digest of what the page showed, which it isn't sent again for.</summary>
         private readonly record struct Pending(LiveEvent Event, string? Showed);
+
+        /// <summary>Whether this page opened its stream before: the browser reopening it, or the runtime opening it anew.</summary>
+        private static bool OpenedBefore(HttpContext http) => http.Request.Headers.ContainsKey("Last-Event-ID") || http.Request.Query.ContainsKey(Reopened);
 
         /// <summary>A failure's last event: none for one that may pass, so the browser opens the stream again; <c>levee:closed</c> for one that won't.</summary>
         private static SseItem<string>? Closing(Error error, HttpContext http) =>

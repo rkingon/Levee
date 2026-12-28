@@ -582,6 +582,37 @@ public sealed class FragmentSignInTests : IAsyncDisposable
     }
 
     /// <summary>
+    /// Opened again and refused as no one, though the session goes on: tried again only where the token's time may be why (the
+    /// provider couldn't be asked to refresh it, or it expired as the stream opened), which the next request's refresh mends.
+    /// </summary>
+    [Theory]
+    [InlineData("fresh", HttpStatusCode.OK)]
+    [InlineData("unasked", HttpStatusCode.Unauthorized)]
+    [InlineData("expired on its way", HttpStatusCode.Unauthorized)]
+    public async Task A_stream_opened_again_and_refused_as_no_one_is_tried_again_only_where_its_token_lapsed(string token, HttpStatusCode status)
+    {
+        await WebAsync(recheck: TimeSpan.FromMinutes(5));
+        var cookie = await RefreshableAsync();
+        _events.Enqueue(() => FakePlatform.Refused(Error.Unauthenticated("Sign in first.")));
+        _events.Enqueue(() => FakePlatform.Events(Following + Note));
+        if (token == "unasked")
+        {
+            _time.Advance(TimeSpan.FromMinutes(6));
+            _provider = () => new(HttpStatusCode.ServiceUnavailable);
+        }
+        _asItFollows = token == "expired on its way" ? TimeSpan.FromMinutes(16) : TimeSpan.Zero;
+
+        using var refused = await SendAsync("/live/feed?levee-reopened=1", cookie, As.Stream);
+        var said = await refused.Content.ReadAsStringAsync(Ct);
+        _provider = () => Tokens("next-access", "next-refresh");
+        var again = await (await SendAsync("/live/feed?levee-reopened=1", cookie, As.Stream)).Content.ReadAsStringAsync(Ct);
+
+        Assert.Equal(status, refused.StatusCode);
+        Assert.Equal(status == HttpStatusCode.OK, said.Contains("event: levee:closed", StringComparison.Ordinal));
+        Assert.Contains("<p>Ship it</p>", again, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// A recheck shorter than the time a refresh's answer is shared, and a provider that keeps the refresh token, saying none
     /// or the same one back: the stream opened past it is refreshed anew, not handed the answer from a recheck ago, which
     /// would leave it nothing to push.

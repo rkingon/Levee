@@ -1099,6 +1099,15 @@ public static partial class LeveeSignIn
         return options.Recheck < due - refreshed ? refreshed + options.Recheck : due;
     }
 
+    /// <summary>
+    /// Whether this request's token, refused as no one's, may be so only for its time: it expired as the request ran, or the
+    /// provider couldn't be asked to refresh it. The next request refreshes it; any other token refused is refused again.
+    /// </summary>
+    internal static async Task<bool> LapsedAsync(HttpContext http) =>
+        http.RequestServices.GetService<LeveeSignInOptions>() is not null
+        && await http.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme) is { Succeeded: true, Properties: { } properties }
+        && (http.Items.ContainsKey(HeldThisRequest) || Times(properties).Expires is var expires && expires != DateTimeOffset.MinValue && expires <= Now(http));
+
     private static (DateTimeOffset Expires, DateTimeOffset Refreshed, DateTimeOffset Ends) Times(AuthenticationProperties properties) =>
     (
         properties.GetTokenValue("expires_at") is { } at && DateTimeOffset.TryParse(at, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var e) ? e : DateTimeOffset.MinValue,
