@@ -122,6 +122,27 @@ An upgrade is a release like any other, its Tool first. Each step, in order:
 6. **Then the Hosts**, as [the release](#the-release) rolls them, or, where the release's section below says so, started once
    the Tool is done, the old release stopped before it ran.
 
+### From 0.26 to 0.27
+
+0.27 inserts, cancels and retries a job through Oxbow's own functions (`oxbow_job_insert`, `oxbow_job_cancel`,
+`oxbow_job_retry`), which Oxbow's schema version 4 adds, so a webhook's, a poll's and a socket's job and a staff retry wake
+their queue as they commit. Version 4 adds three functions and changes no table, so 0.26 Hosts (Oxbow 1.2) run on it, and
+0.27's functions keep 0.26's signatures and answers: the release rolls as any does. In order:
+
+1. **The tool and the packages, to 0.27.0**, as for any release ([Upgrading](#upgrading)); an app that pins Oxbow's packages
+   pins 1.3.0.
+2. **Oxbow's version 4, before the modules and the grants.** A Tool that runs `LeveeJobsSchema.Create()` every deploy, as
+   the scaffold's and [the Tool, whole](postgres.md#the-tool-whole) do, applies it itself. An app whose own migrations
+   install Oxbow's tables adds a migration running it, `migrationBuilder.Sql(LeveeJobsSchema.Create())`, which applies
+   Oxbow's migrations past the version installed (a range of `OxbowSchema.GetMigrations` written in would fail on a fresh
+   database an earlier migration already took to version 4). A queue at another prefix runs, once, against each database at version 3, the SQL of
+   `OxbowSchema.GetMigrations(3, 4, "public", "<prefix>")`: a repair as the owner, never a migration a fresh database replays.
+   Passing tests don't show the migration is there: a test's database is made fresh, where an earlier migration that calls
+   `OxbowSchema.GetMigrations(0)` already reaches version 4, while a database deployed under 0.26 stays at 3.
+3. **The Tool's modules and grants**, as every deploy. Without version 4 each refuses, naming step 2, and commits nothing,
+   so the running 0.26 Hosts keep their functions; a 0.27 Host doesn't start on such a database either.
+4. **Then the Hosts.**
+
 ### From 0.24 to 0.25
 
 0.25 holds a set of roles a member and an invitation where 0.24 held one: Levee's schema keeps the declared ones by name in

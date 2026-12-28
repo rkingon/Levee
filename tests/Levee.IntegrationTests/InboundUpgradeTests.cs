@@ -83,7 +83,7 @@ public sealed class InboundUpgradeTests
         {
             var before = await StartAsync();
             // The upgrade grants the inbox's functions to the runtime role it already names; the grants run again after, as ever.
-            await AsOwner(LeveeSchema.Upgrade());
+            await AsOwner(PostgresFixture.SchemaUpgrade);
             await AsOwner(PostgresFixture.ModulesAlone);
             var upgraded = await StartAsync();
             await AsOwner(PostgresFixture.Grants);
@@ -183,8 +183,8 @@ public sealed class InboundUpgradeTests
         try
         {
             var before = await StartAsync();
-            await AsOwner(LeveeSchema.Upgrade());
-            await AsOwner(LeveeSchema.Upgrade());
+            await AsOwner(PostgresFixture.SchemaUpgrade);
+            await AsOwner(PostgresFixture.SchemaUpgrade);
             await AsOwner(PostgresFixture.ModulesAlone);
             var upgraded = await StartAsync();
             await AsOwner(PostgresFixture.Grants);
@@ -287,7 +287,7 @@ public sealed class InboundUpgradeTests
     }
 
     /// <summary>What the owner's deploy runs from 0.17.0: core's upgrade, the modules the app composes, then the grants.</summary>
-    private static string Deployed() => $"{LeveeSchema.Upgrade()}\n{PostgresFixture.Modules}\n{PostgresFixture.Grants}";
+    private static string Deployed() => $"{PostgresFixture.SchemaUpgrade}\n{PostgresFixture.Modules}\n{PostgresFixture.Grants}";
 
     /// <summary>
     /// 0.17.0 moves a vendor's deliveries into the inbound module. A 0.16.0 inbox with a delivery in the middle of its processing
@@ -355,7 +355,7 @@ public sealed class InboundUpgradeTests
                 + "|| (select count(*) from levee_inbound_cursor)::text || '|' || (select count(*) from levee_inbound_socket)::text";
             var before = await installed.OwnerAsync(Kept);
 
-            await installed.OwnerAsync(LeveeSchema.Upgrade());
+            await installed.OwnerAsync(PostgresFixture.SchemaUpgrade);
             await installed.OwnerAsync(PostgresFixture.Grants);
             var unmoduled = await Record.ExceptionAsync(async () =>
             {
@@ -410,7 +410,7 @@ public sealed class InboundUpgradeTests
     public async Task The_modules_first_schema_upgrades_to_holders_with_its_waiting_delivery_kept_and_processed_unheld()
     {
         await using var installed = await Installed.StartAsync();
-        await installed.OwnerAsync(LeveeSchema.Upgrade());
+        await installed.OwnerAsync(PostgresFixture.SchemaUpgrade);
         await installed.OwnerAsync(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Upgrades", "inbound-1", "module.sql"), Ct));
         await installed.OwnerAsync(PostgresFixture.Grants);
         var keys = Directory.CreateTempSubdirectory("levee-inbound-held-upgrade-keys");
@@ -489,7 +489,7 @@ public sealed class InboundUpgradeTests
     public async Task The_modules_third_schemas_cursors_are_adopted_without_a_grant_and_read_from_nothing_under_one()
     {
         await using var installed = await Installed.StartAsync();
-        await installed.OwnerAsync(LeveeSchema.Upgrade());
+        await installed.OwnerAsync(PostgresFixture.SchemaUpgrade);
         await installed.OwnerAsync(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Upgrades", "0.21.0", "modules.sql"), Ct));
         await installed.OwnerAsync(PostgresFixture.Grants);
         Assert.Equal("3", await installed.OwnerAsync("select version::text from levee_module where name = 'inbound'"));
@@ -524,7 +524,7 @@ public sealed class InboundUpgradeTests
         const string accept = "public.levee_inbound_accept(regclass, uuid, text, text, text, text, text, text, text, text, text, text, text, integer)";
         Assert.Equal("true", await installed.OwnerAsync($"select has_function_privilege('app', '{accept}', 'execute')::text"));
 
-        await installed.OwnerAsync($"{LeveeSchema.Upgrade()}\n{LeveeSchema.Grants("app", "public", OxbowSql.Grants("app", "jobs"))}");
+        await installed.OwnerAsync($"{PostgresFixture.SchemaUpgrade}\n{LeveeSchema.Grants("app", "public", OxbowSql.Grants("app", "jobs"))}");
 
         Assert.Equal("1", await installed.OwnerAsync("select count(*)::text from levee_inbound where event_key = 'evt_old'"));
         Assert.Equal("false", await installed.OwnerAsync($"select has_function_privilege('app', '{accept}', 'execute')::text"));

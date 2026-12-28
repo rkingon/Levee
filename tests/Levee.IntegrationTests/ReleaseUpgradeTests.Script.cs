@@ -181,7 +181,7 @@ public sealed partial class ReleaseUpgradeTests
             """);
 
         await OwnerAsync(owner, Script<PendingRotationDb>(o => new(o)));
-        await OwnerAsync(owner, PostgresFixture.Modules + "\n" + LeveeSchema.CredentialLeads(RotatedLeads) + "\n" + PostgresFixture.Grants);
+        await OwnerAsync(owner, PostgresFixture.OxbowUpgrade + "\n" + PostgresFixture.Modules + "\n" + LeveeSchema.CredentialLeads(RotatedLeads) + "\n" + PostgresFixture.Grants);
 
         Assert.Equal(3L, await OwnerScalarAsync(owner, "select count(*) from \"__EFMigrationsHistory\""));
         Assert.Equal(ApiAccessSchema.Installed.Version, await OwnerScalarAsync(owner, $"select version from levee_module where name = '{ApiAccessSchema.Installed.Name}'"));

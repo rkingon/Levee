@@ -288,7 +288,7 @@ public sealed partial class JoiningTests(OwnPostgresFixture postgres) : IClassFi
             """));
 
         Assert.Contains("predates a partition's read-only rows", refused.MessageText, StringComparison.Ordinal);
-        await OwnerAsync(db.Owner, LeveeSchema.Upgrade());
+        await OwnerAsync(db.Owner, PostgresFixture.SchemaUpgrade);
         await OwnerAsync(db.Owner, $"""
             create table workspace_plans (id uuid primary key, workspace text not null);
             {LeveeSchema.PartitionReadOnly("workspace_plans", "workspace")}

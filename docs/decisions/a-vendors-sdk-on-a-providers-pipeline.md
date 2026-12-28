@@ -13,7 +13,8 @@ call is made in one of the client's actions, `SendAsync(t => <the SDK's call>, c
 `SendAsync((key, t) => <the SDK's call with key>, sendId, ct)`, Levee handed the send id and the SDK the key Levee makes of
 it; its one request is that action's call: the provider's timeouts, retries, failures,
 billed record and logs. A request the SDK makes outside any action, or a second in one call (its own retry), is refused
-before anything leaves; nothing an SDK sends is undeclared. An action done once is never an SDK's call.
+before anything leaves; nothing an SDK sends is undeclared. An action done once was
+never an SDK's call until 0.27.0 ([its decision](an-sdks-call-done-once.md)).
 
 **Why:** an SDK that builds its own transport has none of [the provider client's](outbound-provider-calls-levee-http.md)
 timeouts, gated retries, failures or redacted logs. Sending what no action declares, held only to an External operation

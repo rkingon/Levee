@@ -607,6 +607,21 @@ public sealed class TestingTests
     }
 
     [Fact]
+    public async Task Jobs_with_Oxbows_tables_migrated_below_the_version_levee_calls_names_the_migration_to_add()
+    {
+        var failed = await Assert.ThrowsAsync<InvalidOperationException>(() => LeveePostgres.StartAsync(new LeveePostgresOptions
+        {
+            Image = Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine",
+            Jobs = true,
+            JobsSchema = false,
+            Migrate = Installs(string.Join("\n", global::Oxbow.OxbowSchema.GetMigrations(0, 3).Select(m => m.Sql)) + "\n" + OxbowSql.Guard()),
+        }, Ct));
+
+        Assert.StartsWith("Oxbow's queue public.oxbow_job is at schema version 3, and Levee's functions call what version 4 installs", failed.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: as the owner, before the grants, what dotnet levee db schema --jobs prints (LeveeJobsSchema.Create())", failed.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_guard_run_again_leaves_no_earlier_overload_behind()
     {
         await using var postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions

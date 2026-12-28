@@ -39,7 +39,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         ArgumentNullException.ThrowIfNull(principal);
         if (catalog.Find(operation.GetType()) is not { } descriptor)
         {
-            return Error.NotFound(LeveeErrors.UnknownOperation, $"{operation.GetType().Name} isn't in the catalog.");
+            return Unknown(operation);
         }
         using var observed = Observe(Call.Send, descriptor, principal, entry: null);
         var result = await RunAsync(descriptor, operation, principal, wire: null, pinned: null, idempotencyKey, observed, ct);
@@ -67,7 +67,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         ArgumentNullException.ThrowIfNull(principal);
         if (catalog.Find(operation.GetType()) is not { } descriptor)
         {
-            return (Error.NotFound(LeveeErrors.UnknownOperation, $"{operation.GetType().Name} isn't in the catalog."), false);
+            return (Unknown(operation), false);
         }
         using var observed = Observe(Call.Send, descriptor, principal, entry: null);
         observed.Within = within;
@@ -100,7 +100,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         ArgumentException.ThrowIfNullOrEmpty(once);
         if (catalog.Find(operation.GetType()) is not { } descriptor)
         {
-            return new OnceSent.Failed(Error.NotFound(LeveeErrors.UnknownOperation, $"{operation.GetType().Name} isn't in the catalog."));
+            return new OnceSent.Failed(Unknown(operation));
         }
         if (descriptor.ReadOnly)
         {
@@ -236,7 +236,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         ArgumentNullException.ThrowIfNull(principal);
         if (catalog.Find(operation.GetType()) is not { } descriptor)
         {
-            return Error.NotFound(LeveeErrors.UnknownOperation, $"{operation.GetType().Name} isn't in the catalog.");
+            return Unknown(operation);
         }
         using var observed = Observe(Call.Send, descriptor, principal, Entry.Http, http: http);
         // Taken as a typed send is (a refusal of its input told and ended as one), answered as a JSON send is.
@@ -459,10 +459,25 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         return error;
     }
 
+    /// <summary>An operation the catalog doesn't hold, which fails a source's filter whose lookup sent it.</summary>
+    private static Error Unknown(object operation)
+    {
+        AmbientOperation.Filtering?.Fail();
+        return Error.NotFound(LeveeErrors.UnknownOperation, $"{operation.GetType().Name} isn't in the catalog.");
+    }
+
     private Error Unexpected(Exception exception, OperationDescriptor descriptor)
     {
         var trace = Activity.Current?.TraceId.ToHexString() ?? ActivityTraceId.CreateRandom().ToHexString();
-        LogUnexpected(log, exception, descriptor.Name, trace);
+        // A filter's lookup runs on a delivery not kept: its exception's message may carry the payload, so only its type is said.
+        if (AmbientOperation.Filtering is not null)
+        {
+            LogUnexpectedFiltering(log, descriptor.Name, trace, exception.GetType().Name);
+        }
+        else
+        {
+            LogUnexpected(log, exception, descriptor.Name, trace);
+        }
         return Error.Internal(trace, repeats: RepeatedBugException.In(exception));
     }
 
@@ -472,6 +487,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         ArgumentNullException.ThrowIfNull(principal);
         if (!found.IsSuccess)
         {
+            AmbientOperation.Filtering?.Fail();
             return found.Error;
         }
         var descriptor = found.Value;
@@ -479,6 +495,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         var operation = ReadInput(descriptor, input, observed);
         if (!operation.IsSuccess)
         {
+            AmbientOperation.Filtering?.Fail();
             return operation.Error;
         }
         var result = await RunAsync(descriptor, operation.Value, principal, input, pinned, key, observed, ct, job: job);
@@ -615,10 +632,50 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             ? Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name}, {how} a read held to {heldTo}, would run in {scope.Key ?? "every scope"}.")
             : null;
 
+    private Task<Result<object?>> RunAsync(OperationDescriptor descriptor, IOperation operation, Principal principal,
+        JsonElement? wire, string? pinned, string? key, Observation observed, CancellationToken ct, bool answerWire = false, JobRun? job = null) =>
+        AmbientOperation.Filtering is { } filtering
+            ? FilteredAsync(filtering, descriptor, () => RunHeldAsync(descriptor, operation, principal, wire, pinned, key, observed, answerWire, job, ct))
+            : RunHeldAsync(descriptor, operation, principal, wire, pinned, key, observed, answerWire, job, ct);
+
+    /// <summary>
+    /// What a source's filter sends, at any depth and as anyone: a read alone, bounded with its source's other filters' reads,
+    /// and any that fails or throws fails the filter's lookup, so it can't decline on a read it didn't have.
+    /// </summary>
+    private static async Task<Result<object?>> FilteredAsync(InboundFiltering filtering, OperationDescriptor descriptor, Func<Task<Result<object?>>> run)
+    {
+        if (!descriptor.ReadOnly)
+        {
+            throw filtering.Refuse(InboundChecks.FilterWrites.Format(filtering.Source, descriptor.Name));
+        }
+        if (!filtering.Began())
+        {
+            return Error.Unavailable(LeveeErrors.InboundFilterBusy, $"{descriptor.Name} was sent by {filtering.Source}'s filter past the lookups its filters may have running at once.");
+        }
+        try
+        {
+            var result = await run();
+            if (!result.IsSuccess)
+            {
+                filtering.Fail();
+            }
+            return result;
+        }
+        catch
+        {
+            filtering.Fail();
+            throw;
+        }
+        finally
+        {
+            filtering.Ended();
+        }
+    }
+
     // wire: the input as it was received, for an operation sent as JSON, which is answered as JSON; null for one sent typed,
     // which answerWire answers as JSON too.
-    private async Task<Result<object?>> RunAsync(OperationDescriptor descriptor, IOperation operation, Principal principal,
-        JsonElement? wire, string? pinned, string? key, Observation observed, CancellationToken ct, bool answerWire = false, JobRun? job = null)
+    private async Task<Result<object?>> RunHeldAsync(OperationDescriptor descriptor, IOperation operation, Principal principal,
+        JsonElement? wire, string? pinned, string? key, Observation observed, bool answerWire, JobRun? job, CancellationToken ct)
     {
         var run = Runs.TryGetValue(principal, out var held) ? held : null;
         // A typed input is taken once, before any transaction opens: written and read back as the wire would (refused as it
@@ -1008,15 +1065,18 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             }
             if (keeping is { } held)
             {
+                // A source's filter's read takes what's kept and keeps nothing, leading or joining no fill: what a lookup that failed
+                // below it answers would be the next delivery's, or another caller's.
+                var filtering = AmbientOperation.Filtering is not null;
                 // Before the store is asked, so concurrent misses meet here whatever it answers. A read counted under its parent
                 // doesn't wait: its count is the parent its own transaction pins, which a later one may not.
-                var fill = _fills.GetOrAdd(held.Key, static (key, fills) => new Fill(key, fills), _fills);
-                if (fill.Lead())
+                var fill = filtering ? null : _fills.GetOrAdd(held.Key, static (key, fills) => new Fill(key, fills), _fills);
+                if (fill?.Lead() == true)
                 {
                     turn.Leads = fill;
                     Filling.Value = true;
                 }
-                else if (turn.MayWait && descriptor.Quota?.By != QuotaBy.Parent)
+                else if (fill is not null && turn.MayWait && descriptor.Quota?.By != QuotaBy.Parent)
                 {
                     // Ended as a hit's is, before it waits: what it holds, it lets go.
                     await unit.CommitAsync(ct);
@@ -1033,6 +1093,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                     return answered;
                 }
                 observed.ReadCache(hit: false);
+                if (filtering)
+                {
+                    keeping = null;
+                }
             }
             // In its unit, so the approval is spent with its write alone.
             ApprovalAsked? approved = null;
@@ -1291,6 +1355,19 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         }
     }
 
+    // A source's filter's lookup is of a delivery not kept: what failed to serialize may say what it held, so only its type is said.
+    private void Unredactable(Exception e, string type)
+    {
+        if (AmbientOperation.Filtering is not null)
+        {
+            LogUnredactableFiltering(log, type, e.GetType().Name);
+        }
+        else
+        {
+            LogUnredactable(log, e, type);
+        }
+    }
+
     /// <summary>The input as the audit keeps it: every [Secret] and [Personal] value replaced, at any depth.</summary>
     private static string Redact(IOperation operation) => LeveeJson.Redact(operation, operation.GetType(), LeveeJson.Options);
 
@@ -1307,7 +1384,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         }
         catch (Exception e)
         {
-            LogUnredactable(log, e, descriptor.ResultType.Name);
+            Unredactable(e, descriptor.ResultType.Name);
             return null;
         }
     }
@@ -1324,7 +1401,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         }
         catch (Exception e)
         {
-            LogUnredactable(log, e, operation.GetType().Name);
+            Unredactable(e, operation.GetType().Name);
             return "\"[unredactable]\"";
         }
     }
@@ -1344,8 +1421,14 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     [LoggerMessage(Level = LogLevel.Error, Message = "{Input}, the input of an operation, couldn't be serialized for its outcome")]
     private static partial void LogUnredactable(ILogger logger, Exception exception, string input);
 
+    [LoggerMessage(Level = LogLevel.Error, Message = "{Input}, sent by a source's filter, couldn't be serialized for its outcome, throwing {Exception}")]
+    private static partial void LogUnredactableFiltering(ILogger logger, string input, string exception);
+
     [LoggerMessage(Level = LogLevel.Error, Message = "{Operation} failed unexpectedly (trace {Trace})")]
     private static partial void LogUnexpected(ILogger logger, Exception exception, string operation, string trace);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "{Operation} failed unexpectedly in a source's filter, throwing {Exception} (trace {Trace})")]
+    private static partial void LogUnexpectedFiltering(ILogger logger, string operation, string trace, string exception);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "{Operation} failed with {Code}, which its contract doesn't declare: add it to [Operation(Errors = ...)]")]
     private static partial void LogUndeclaredError(ILogger logger, string operation, string code);
@@ -1355,6 +1438,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Operation}'s kept result couldn't be read as its contract, so it was read again")]
     private static partial void LogKeptUnreadable(ILogger logger, Exception exception, string operation);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Operation}'s kept result couldn't be read as its contract in a source's filter, throwing {Exception}, so it was read again")]
+    private static partial void LogKeptUnreadableFiltering(ILogger logger, string operation, string exception);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Operation}'s result isn't kept: its caller, a {Principal}, can't be written as JSON, which is what tells one caller's result from another's")]
     private static partial void LogCallerUnkeyed(ILogger logger, string operation, string principal);

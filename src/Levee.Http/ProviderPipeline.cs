@@ -400,7 +400,12 @@ internal sealed class TransportEdge(ProviderDev? dev = null, ProviderKeys? keys 
             try
             {
                 // Admitted again after everything awaited since: the attempt, its call, its cancellation, its time and the send's opening as they are now.
-                response = await admitted.LeaveAsync(t => developing is null ? base.SendAsync(request, t) : developing.SendAsync(w => base.SendAsync(request, w), t),
+                response = await admitted.LeaveAsync(t =>
+                    {
+                        // Past everything that writes the request, the provider's key included.
+                        attempt.Handing(request);
+                        return developing is null ? base.SendAsync(request, t) : developing.SendAsync(w => base.SendAsync(request, w), t);
+                    },
                     key is null ? null : () => key.Place(request));
             }
             catch (Exception failure) when (admitted.Left)

@@ -25,6 +25,8 @@ internal static class TestingChecks
         "Jobs is set, but Oxbow's tables aren't held to who enqueues after Migrate. Fix: in the migration that installs them, after "
         + "OxbowSchema.GetMigrations, what dotnet levee db jobs-guard prints.");
 
+    internal static readonly RunTimeCheck JobsBehind = new(Area, OxbowSql.Behind + " " + OxbowSql.BehindFix);
+
     internal static readonly RunTimeCheck SharedNamedDatabase = new(Area,
         "Shared gives each start a database of its own, named by Levee.Testing, and Database names it \"{0}\". Fix: where the app's "
         + "owner SQL needs that name, leave Shared off, for a container of the fixture's own; otherwise leave Database unset and name "

@@ -67,13 +67,15 @@ public sealed class JobEndUpgradeTests
             return refused?.ToString() ?? "";
         }
 
+        // Oxbow's step of the deploy, without which this release's Host doesn't start at all.
+        await AsOwner(PostgresFixture.OxbowUpgrade);
         var before = await StartAsync();
         // A Host whose catalog declares no discard settles nothing where the schema keeps no ends.
         using (var undeclared = Build(declares: false))
         {
             await undeclared.Services.GetRequiredService<JobEndings>().SettleAsync(Ct);
         }
-        await AsOwner(LeveeSchema.Upgrade() + "\n" + LeveeSchema.Modules(Levee.Generated.LeveeComposition.Modules));
+        await AsOwner(PostgresFixture.SchemaUpgrade + "\n" + LeveeSchema.Modules(Levee.Generated.LeveeComposition.Modules));
         await AsOwner(LeveeJobsSchema.Upgrade());
         await AsOwner(PostgresFixture.ModulesAlone);
         var guardStale = await StartAsync();

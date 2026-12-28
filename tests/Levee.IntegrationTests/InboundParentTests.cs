@@ -53,6 +53,24 @@ internal sealed class ProbeTextSource : IInboundSource<ProbeText>
 }
 
 /// <summary>
+/// The same texts, the vendor's account-wide: what no project of the organization's would take is declined before it's kept,
+/// by a read at the organization's level, as its connection.
+/// </summary>
+internal sealed class ScreenedProbeTextSource : IInboundSource<ProbeText>, IInboundFilter<ProbeText>
+{
+    private readonly ProbeTextSource _texts = new();
+
+    public string? EventId(InboundEnvelope envelope) => _texts.EventId(envelope);
+
+    public bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now) => _texts.Verify(envelope, material, now);
+
+    public Task<Result<Unit>> DeliverAsync(ProbeText text, InboundDelivery delivery, InboundSender send, CancellationToken ct) => _texts.DeliverAsync(text, delivery, send, ct);
+
+    public async Task<bool> KeepsAsync(ProbeText text, InboundArrival arrival, CancellationToken ct) =>
+        (await arrival.ReadAsync(new RouteProbeText(text.Conversation, text.Keyword), ct)) is not { IsSuccess: true, Value.Project: null };
+}
+
+/// <summary>
 /// An organization's webhook through the inbox, as the app's own role: kept, then routed at the organization's level and
 /// written into its project, each held to the organization, a route decided once read back on every attempt after.
 /// </summary>
@@ -133,25 +151,28 @@ public sealed class InboundParentTests(PostgresFixture postgres) : IClassFixture
         builder.Services.AddSingleton<IRetryPolicy, RetrySoon>();
         builder.Services.AddSingleton<IParentWorkHooks>(new ParentWorkHooks());
         builder.Services.AddSingleton<IAccessPolicy, ParentWorkAccess>();
+        ValueTask<InboundConnection?> Connected(IServiceProvider _, string connection, CancellationToken __) => ValueTask.FromResult<InboundConnection?>(connection == "acme-line"
+            ? new InboundConnection(new Connection($"connection-of-{Acme}", Acme), InboundBinding.UnderParent($"acme-line@{Acme}", Acme), new InboundMaterial(Key))
+            : null);
         builder.Services.AddLeveeInbound<ProbeTextSource, ProbeText>("texts", o =>
         {
             o.MaxAttempts = 50;
-            o.Connect = (_, connection, _) => ValueTask.FromResult<InboundConnection?>(connection == "acme-line"
-                ? new InboundConnection(new Connection($"connection-of-{Acme}", Acme), InboundBinding.UnderParent($"acme-line@{Acme}", Acme), new InboundMaterial(Key))
-                : null);
+            o.Connect = Connected;
         });
+        builder.Services.AddLeveeInbound<ScreenedProbeTextSource, ProbeText>("screened-texts", o => o.Connect = Connected);
         var app = builder.Build();
         app.MapLeveeWebhook<ProbeTextSource>("/webhooks/texts/{connection}");
+        app.MapLeveeWebhook<ScreenedProbeTextSource>("/webhooks/screened-texts/{connection}");
         await app.StartAsync(Ct);
         return app;
     }
 
-    private static HttpRequestMessage Signed(string eventId, ProbeText text)
+    private static HttpRequestMessage Signed(string eventId, ProbeText text, string route = "texts")
     {
         var body = System.Text.Json.JsonSerializer.Serialize(text, System.Text.Json.JsonSerializerOptions.Web);
         var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
         var signature = Convert.ToBase64String(InboundSignatures.HmacSha256(Key, Encoding.UTF8.GetBytes($"{eventId}.{timestamp}."), Encoding.UTF8.GetBytes(body)));
-        return new HttpRequestMessage(HttpMethod.Post, "/webhooks/texts/acme-line")
+        return new HttpRequestMessage(HttpMethod.Post, $"/webhooks/{route}/acme-line")
         {
             Content = new StringContent(body, Encoding.UTF8, "application/json"),
             Headers = { { "webhook-id", eventId }, { "webhook-timestamp", timestamp }, { "webhook-signature", $"v1,{signature}" } },
@@ -226,5 +247,21 @@ public sealed class InboundParentTests(PostgresFixture postgres) : IClassFixture
 
         Assert.Equal("processed", await SettledAsync(db, "e-held"));
         Assert.Equal(("e-held", ""), (await TextsAsync(db, Rocket), await TextsAsync(db, Comet)));
+    }
+
+    [Fact]
+    public async Task An_organizations_filter_reads_at_its_level_and_declines_what_no_project_would_take()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StartAsync(db);
+        using var http = app.GetTestClient();
+
+        var routed = await http.SendAsync(Signed("e-screened", new ProbeText("c-screened", "rocket", "mine"), "screened-texts"), Ct);
+        var unrouted = await http.SendAsync(Signed("e-unrouted", new ProbeText("c-unrouted", "nobody", "not mine"), "screened-texts"), Ct);
+
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK), (routed.StatusCode, unrouted.StatusCode));
+        Assert.Equal("processed", await SettledAsync(db, "e-screened"));
+        Assert.Equal("e-screened", await TextsAsync(db, Rocket));
+        Assert.Equal(0L, (long)(await OwnerAsync(db.Owner, "select count(*) from levee_inbound where event_key = 'e-unrouted'"))!);
     }
 }

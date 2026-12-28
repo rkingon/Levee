@@ -91,7 +91,7 @@ public sealed class DevInboxTests : IAsyncLifetime
     }
 
     /// <summary>A collector of the checkout's that answers a replay after <paramref name="after"/>, or never.</summary>
-    private static async Task<WebApplication> SlowCollectorAsync(TimeSpan after)
+    private static async Task<WebApplication> SlowCollectorAsync(TimeSpan after, string? inbox = null)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
@@ -100,7 +100,7 @@ public sealed class DevInboxTests : IAsyncLifetime
         app.MapPost("/inbound/replay", async (HttpContext http) =>
         {
             await Task.Delay(after, http.RequestAborted);
-            return Results.Json(new DevInbound.Replayed("Api", "/webhooks/acme/c1", 202, "AcmeHooks", "Standard Webhooks", null), DevJson.Served);
+            return Results.Json(new DevInbound.Replayed("Api", "/webhooks/acme/c1", 202, "AcmeHooks", "Standard Webhooks", null) { Inbox = inbox }, DevJson.Served);
         });
         await app.StartAsync();
         return app;
@@ -123,6 +123,22 @@ public sealed class DevInboxTests : IAsyncLifetime
 
         Assert.Equal(0, code);
         Assert.Contains("answered 202", output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_replay_its_sources_filter_declined_says_nothing_was_kept()
+    {
+        await using var collector = await SlowCollectorAsync(TimeSpan.Zero, inbox: "declined");
+        File.WriteAllText(Path.Combine(_root, "App.slnx"), "<Solution />");
+        DevDiscovery.Publish(_root, new DevCollectorFile(UrlOf(collector), "http://x.collector.localhost:1", "t0ken", DevProcess.Current));
+        var payload = Path.Combine(_root, "payload.json");
+        File.WriteAllText(payload, "{}");
+        using var output = new StringWriter();
+
+        var code = await DevVerbs.InboundAsync(Args.Parse(["inbound", "/webhooks/acme/c1", "--file", payload]), _root, output, Ct);
+
+        Assert.Equal(0, code);
+        Assert.Contains("answered 202, declined by its source's filter: nothing kept.", output.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

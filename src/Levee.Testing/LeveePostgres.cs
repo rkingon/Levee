@@ -193,6 +193,11 @@ public sealed class LeveePostgres : IAsyncDisposable
                 await migrate(owner, ct).ConfigureAwait(false);
             }
             await ExecuteAsync(owner, options.Sql ?? "", ct).ConfigureAwait(false);
+            // Before the modules, whose install would refuse it in Postgres's words.
+            if (options.Jobs && await OwnerSetup.StateAsync(owner, options.Schema, ct).ConfigureAwait(false) is { JobsVersion: > 0 and < OxbowSql.Version } behind)
+            {
+                throw new InvalidOperationException(TestingChecks.JobsBehind.Format("oxbow_", behind.JobsVersion));
+            }
             await ExecuteAsync(owner, EntityFrameworkCore.LeveeSchema.Modules(options.Modules, options.Schema), ct).ConfigureAwait(false);
             if (options.CredentialLeads is { } leads)
             {

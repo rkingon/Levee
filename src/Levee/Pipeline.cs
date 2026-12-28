@@ -1016,6 +1016,15 @@ internal interface ITransactionWitness
     void TransactionEnded(TransactionOutcome outcome);
 }
 
+/// <summary>
+/// Told by a unit of work of each audited write whose COMMIT the store didn't refuse: committed, or its answer lost. Told
+/// after the store answered, whatever the caller's cancellation; it never throws into the commit.
+/// </summary>
+internal interface IAuditCommitted
+{
+    void Committed(AuditEntry entry);
+}
+
 /// <summary>For a unit of work no call observes (an authorization a projection asks for alone).</summary>
 internal sealed class Unwitnessed : ITransactionWitness
 {

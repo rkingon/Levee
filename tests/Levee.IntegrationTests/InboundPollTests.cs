@@ -114,8 +114,9 @@ public sealed class InboundPollTests(OwnPostgresFixture postgres) : IClassFixtur
     /// <param name="wire">A vendor's wire faked in the Host, as a pipeline fixture fakes one: its polls are the test's to drive.</param>
     /// <param name="background">With the wire, polled on the schedule after all.</param>
     /// <param name="proxy">The Host's way to Postgres, to be cut as a node that dies is; its connections named <c>poll-{name}</c>.</param>
+    /// <param name="poll">How seldom Oxbow polls the queue, so a job reaches its worker sooner only by its queue's wake.</param>
     private async Task<Host> StartAsync(Database db, bool works = true, bool keyless = false, TimeSpan? lease = null, bool wire = false, bool background = false,
-        PostgresCut? proxy = null, string name = "node")
+        PostgresCut? proxy = null, string name = "node", TimeSpan? poll = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
@@ -135,6 +136,7 @@ public sealed class InboundPollTests(OwnPostgresFixture postgres) : IClassFixtur
                 {
                     o.Queues["default"] = new QueueOptions { MaxWorkers = 4 };
                 }
+                o.FetchPollInterval = poll ?? o.FetchPollInterval;
             })
             .AddLeveeJobs().AddArgsEncryption(_ => { });
         builder.Services.AddSingleton<IRetryPolicy, RetrySoon>();
@@ -320,7 +322,7 @@ public sealed class InboundPollTests(OwnPostgresFixture postgres) : IClassFixtur
             """);
 
         var refused = await Record.ExceptionAsync(() => StartAsync(db));
-        await OwnerAsync(db.Owner, $"{LeveeSchema.Upgrade()}\n{PostgresFixture.Modules}\n{PostgresFixture.Grants}");
+        await OwnerAsync(db.Owner, $"{PostgresFixture.SchemaUpgrade}\n{PostgresFixture.Modules}\n{PostgresFixture.Grants}");
         await using var host = await StartAsync(db);
 
         Assert.Contains("public's inbox is from before 0.9.0", refused?.Message, StringComparison.Ordinal);
@@ -570,6 +572,27 @@ public sealed class InboundPollTests(OwnPostgresFixture postgres) : IClassFixtur
         Assert.Equal("", await ReceiptsAsync(db));
         Assert.Contains(_logs.Entries, e => e.Exception?.Message.StartsWith(
             "HookPoll.PollAsync, run for a vendor's delivery, sent probe.hook_line as a SystemPrincipal", StringComparison.Ordinal) == true);
+    }
+
+    /// <summary>
+    /// Its queue polled once a minute and the fan-out driven here, never by a job: the connection's poll, and then its delivery,
+    /// run within moments only because each job's insert wakes the queue.
+    /// </summary>
+    [Fact]
+    public async Task A_fan_outs_poll_job_starts_as_the_fan_out_commits_not_at_the_queues_next_poll()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db, poll: TimeSpan.FromMinutes(1));
+        var (line, _) = await LineAsync(host);
+        Vendor(line, "prompt1");
+        // Past the producer's first fetch and the fan-out the start runs, either of which would find a job by itself.
+        await Task.Delay(TimeSpan.FromSeconds(1), Ct);
+
+        Assert.Equal([line], (await host.Poller.DueAsync(host.Source, Ct)).Select(t => t.Key));
+        var due = DateTime.UtcNow;
+
+        Assert.Equal("processed", await SettledAsync(db, "prompt1", seconds: 20));
+        TestContext.Current.TestOutputHelper?.WriteLine($"fan-out to processed: {(DateTime.UtcNow - due).TotalMilliseconds:F0} ms");
     }
 
     /// <summary>
@@ -829,7 +852,7 @@ public sealed class InboundPollTests(OwnPostgresFixture postgres) : IClassFixtur
         Assert.Contains("is from before 0.11.0, which polls a connection again once a poll a node left running holds its lease no longer", refused.Message,
             StringComparison.Ordinal);
 
-        await OwnerAsync(db.Owner, LeveeSchema.Upgrade());
+        await OwnerAsync(db.Owner, PostgresFixture.SchemaUpgrade);
         await OwnerAsync(db.Owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
         await using var host = await StartAsync(db, keyless: true);
         var (line, _) = await LineAsync(host, project: "t1", keyed: false, kind: "mode");
@@ -870,7 +893,7 @@ public sealed class InboundPollTests(OwnPostgresFixture postgres) : IClassFixtur
         var refused = await Assert.ThrowsAnyAsync<Exception>(() => StartAsync(db, keyless: true));
         Assert.Contains("is from before 0.12.0, which keeps a cursor per child of a connection", refused.Message, StringComparison.Ordinal);
 
-        await OwnerAsync(db.Owner, LeveeSchema.Upgrade());
+        await OwnerAsync(db.Owner, PostgresFixture.SchemaUpgrade);
         await OwnerAsync(db.Owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
         var child = await AsRuntimeAsync("select (levee_inbound_poll_claim('modes', $1, 'n1', 'c1', interval '5 minutes') ->> 'claim')", ns);
         var kept = await AsRuntimeAsync("""

@@ -289,13 +289,14 @@ public sealed class MessageTests
     {
         var kept = Fix("LEVEE023", "keeps or uses the transport");
         var keyless = Fix("LEVEE023", "makes its SDK call with none");
-        var once = Fix("LEVEE023", "makes its call through its vendor's SDK");
+        var once = Fix("LEVEE023", "makes its SDK call without the read");
         var transient = Fix("LEVEE023", "'s SDK call answers Error.Unavailable");
 
         Assert.Contains("new <YourSdkClient>(<yourClient>.Transport())", kept, StringComparison.Ordinal);
         Assert.Contains("=> <yourClient>.Transport() from the SDK's HTTP client factory", kept, StringComparison.Ordinal);
         Assert.Contains("{1}.SendAsync<YourSdkResult>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct)", keyless, StringComparison.Ordinal);
-        Assert.Contains("declare it Acts.ByKey, hand Levee the send id and the SDK the key its call is handed, {1}.SendAsync<YourSdkResult>(", once, StringComparison.Ordinal);
+        Assert.Contains("{1}.SendAsync<YourSdkResult>(async t => await <yourSdkCall>(t), <yourSendId>, ct => <yourLandedRead>(<yourSendId>, ct), ct)", once, StringComparison.Ordinal);
+        Assert.Contains("declare it [ProviderAction(\"{2}\", Acts.ByKey)] instead: {1}.SendAsync<YourSdkResult>(async (key, t) =>", once, StringComparison.Ordinal);
         Assert.Contains("Error.Unavailable(\"<your-area>.<your-reason>\", \"<your-message>\", <yourRetryAfter>)", transient, StringComparison.Ordinal);
         // The SDK's call is handed no reply: a refusal it reads is answered by what it is.
         Assert.DoesNotContain("reply.", transient, StringComparison.Ordinal);

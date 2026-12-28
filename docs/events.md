@@ -57,6 +57,7 @@ internal static class EventDrains
             events.Drain("workflows", EventsFrom.Now, sp => new S3EventDrain(sp.GetRequiredService<IAmazonS3>(), bucket), d =>
             {
                 d.Login = "drain";
+                d.WakeOnCommit = true; // run as a note commits, not at its next Interval
                 d.Filter.Committed().On<CreateNote>().On<NotesImported>();
             });
             services.AddScoped<IStartCheck, S3DrainAtStart>(); // its client composed, or the Host doesn't start
@@ -372,6 +373,7 @@ if (configuration["Events:S3:Bucket"] is { Length: > 0 } bucket)
     events.Drain("workflows", EventsFrom.Now, sp => new S3EventDrain(sp.GetRequiredService<IAmazonS3>(), bucket), d =>
     {
         d.Login = "drain";
+        d.WakeOnCommit = true; // run as a note commits, not at its next Interval
         d.Filter.Committed().On<CreateNote>().On<NotesImported>();
     });
     services.AddScoped<IStartCheck, S3DrainAtStart>(); // its client composed, or the Host doesn't start
@@ -406,6 +408,43 @@ of the audit still moves its cursor.
   name.
 
 No filter widens anything: every event is redacted before it's built, so no drain sees what the audit doesn't keep.
+
+### Woken as it commits
+
+A drain runs every `Interval`, so what's downstream of it sees a commit anywhere from at once to a whole interval later.
+`d.WakeOnCommit = true` starts its run as the write commits instead: tens of milliseconds, a wake, an insert and Oxbow's
+fetch, on a quiet queue; about a tenth of a second where the drain's own wakes or other jobs keep it busy, since Oxbow
+fetches a queue at most once a `FetchCooldown` (100 ms unless set), and longer while every worker the queue has is
+taken. Off unless set, and nothing else changes: no app code, schema or catalog.
+
+- **What wakes it:** a write whose audit record may hold an event the drain takes, decided in memory as it commits: by
+  `On<T>()`, `Committed()`/`Observed()`, `Outcomes` and `WithoutSubjects`, never `Where`, which reads what the database
+  writes, so a drain with one is woken by what its other selectors take
+  ([the decision](decisions/a-drain-woken-as-its-events-commit.md)). Only a commit wakes it: a write rolled back, or refused
+  at its COMMIT, sends nothing; one whose answer was lost may have committed, so it does.
+- **How:** the writer's process sends the wake (`levee_drain_wake`) after the commit, on the drain's own data source, the
+  app's database, where its queue is. A process working the drain's queue listens, on a connection of the jobs role's, and
+  enqueues the drain's job (kind `levee_events`, the drain in its `args`) as its schedule does, so one is live at a time and Oxbow's queue pause, timeout and retries hold
+  a woken run as any: a failing batch keeps its backoff however many commits wake it, and a paused `levee-events:{name}`
+  enqueues nothing. A burst of commits costs one run, and one more behind a run already reading.
+- **What commits as a run reads:** the run's pass took its snapshot before, so the wake waits for that run to end and
+  enqueues the one after it. A run that stops at `RunFor` with more to read, or finds the drain held by another (a rescue,
+  a run by hand) and still is when its time is up, wakes the drain again.
+- **The schedule stays:** what a wake missed is delivered on the next scheduled run: a process that died between the commit
+  and its wake, a worker that polls only (`o.PollOnly`, as one behind a transaction pooler must), a write
+  from a release before this one, and an installation not yet upgraded to 0.11.0's passes, whose run reads only below the
+  oldest transaction running. As it connects, at start and after its connection drops, a listener wakes every drain it
+  listens for once, so a worker that restarts takes up what waited.
+- **Replays:** a run takes up what the owner asked again at most once an `Interval` in each process, so a failing replay
+  isn't sent again per commit, and a drain woken without pause still replays.
+- **Cost:** a job row per woken run, never per event; every process working the queue tries the insert, all but one meeting
+  the live job. Each listening process holds one more connection of the jobs role's pool, beside Oxbow's own LISTEN, so its
+  pool is 3 at least (`Postgres:Logins:jobs:MaxConnections` 4, one kept beside), refused at start otherwise.
+- **Upgrading:** turn it on once every worker runs this release. One from before takes a woken job as any and may end at a
+  pass an earlier run opened, leaving what committed since to the schedule.
+
+A woken drain's runs are counted on `levee.events.runs` by `levee.drain` and `levee.events.trigger` (`scheduled` or `wake`), and wakes that
+started no run of their own, taken in by one already queued or about to be, on `levee.events.coalesced`.
 
 ### Where a drain starts
 
@@ -536,7 +575,7 @@ subject's does.
 - **The build:** an event is a declared record, tracked as one, and never named by a string ([LEVEE119](rules.md#levee119-a-product-event-is-declared-never-improvised)): no
   `Track("x", new { ... })`, no anonymous type, no `e.Operation == "..."`. `dotnet levee diff` holds a declared event's
   name and shape, and an operation's event name, as it holds an operation's result.
-- **Startup and run time:** a drain with no connection to the database (or two), one whose role lacks the drains' grants, one scheduled under a second, one reading batches under one, two drains of one name, and a
+- **Startup and run time:** a drain with no connection to the database (or two), one whose role lacks the drains' grants, one scheduled under a second, one reading batches under one, one woken on commit on a jobs pool under 3, two drains of one name, and a
   filter naming what's never an event are refused as the app starts ([startup checks](reference/startup-checks.md#product-events));
   tracking what isn't a declared event, and a record a filtered drain can't place, are refused or recorded as it runs
   ([run-time checks](reference/run-time-checks.md#product-events)); an event its drain refuses, or fails on alone at its
@@ -552,7 +591,8 @@ subject's does.
 ## Your choice
 
 The drains: what each is (`IEventDrain`), where it starts (`EventsFrom`), what it takes (`d.Filter`), how often and
-how much it's sent (`Interval`, `BatchSize`, `ObservedFlush`, the latency downstream sees), and whether a transient failure
+how much it's sent (`Interval`, `BatchSize`, `ObservedFlush`, the latency downstream sees), whether a commit starts its run
+at once (`WakeOnCommit`), and whether a transient failure
 gives up on an event (`Attempts`, never unless set). Which operations are events,
 and under what name (`[ProductEvent]`), and the events of the app's own. Who a caller is, as the events record them:
 `Principal.Kind` (an app's operator principal says `SubjectKind.Operator`) and `Principal.Credential` (one of Levee's

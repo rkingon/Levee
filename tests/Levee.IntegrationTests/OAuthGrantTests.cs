@@ -520,7 +520,7 @@ public sealed partial class OAuthGrantTests(OwnPostgresFixture postgres) : IClas
             }
             finally
             {
-                await postgres.ExecuteAsync(LeveeSchema.Upgrade() + PostgresFixture.Grants);
+                await postgres.ExecuteAsync(PostgresFixture.SchemaUpgrade + PostgresFixture.Grants);
             }
             Assert.DoesNotContain(await ProblemsAsync(host, new IsolationAtStart<SampleDbContext>()), p => p.Contains("OAuth grant", StringComparison.Ordinal));
         }

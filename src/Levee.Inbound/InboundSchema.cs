@@ -131,6 +131,24 @@ internal sealed class InboundSchema : ModuleSchema
     /// processing of a delivery it didn't accept.
     /// </summary>
     private static string Inbox(string schema) => $$"""
+            -- Refused before this install replaces anything running: a job table the owner named whose Oxbow insert this module's
+            -- enqueues couldn't call.
+            do $levee_inbound_oxbow$
+            declare
+              v_prefix text;
+              v_installed int;
+              v_unreachable text;
+            begin
+              if to_regclass('{{schema}}.levee_process_job_table') is not null then
+                for v_prefix in select left(c.relname, -3) from {{schema}}.levee_process_job_table t
+                    join pg_catalog.pg_class c on c.oid = t.job_table join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+                    where n.nspname = 'public' and right(c.relname, 3) = 'job' loop
+            {{OxbowSql.Refusal($"{schema}.levee_inbound_enqueue(regclass, uuid, text, integer)",
+                $"{schema}.levee_inbound_poll_swept(regclass, text, text, text[], text[], text[], text[], text[], text[], text[], interval)",
+                $"{schema}.levee_inbound_socket_due(regclass, text, text, text[], text[], text[], text[], interval, interval)")}}
+                end loop;
+              end if;
+            end $levee_inbound_oxbow$;
             create table if not exists {{schema}}.{{InboundTable}} (
               id uuid primary key,
               source text not null,
@@ -327,8 +345,8 @@ internal sealed class InboundSchema : ModuleSchema
               declare v_job bigint;
               begin
                 perform {{schema}}.levee_job_end_hold_of(p_jobs);
-                execute format('insert into %s (kind, args, queue, max_attempts) values ($1, $2, $3, $4) returning id', p_jobs)
-                  into v_job using '{{InboundJobKind}}', jsonb_build_object('receipt', p_receipt), p_queue, least(p_max_attempts + {{InboundAttemptMargin}}, 32767)::smallint;
+                execute {{JobInsert}} into v_job
+                  using '{{InboundJobKind}}', jsonb_build_object('receipt', p_receipt), least(p_max_attempts + {{InboundAttemptMargin}}, 32767), p_queue;
                 update {{schema}}.{{InboundTable}} set job_table = p_jobs, job_id = v_job where id = p_receipt;
                 return v_job;
               end $$;
@@ -498,9 +516,9 @@ internal sealed class InboundSchema : ModuleSchema
                     || 'or (state::text = ''running'' and attempted_at > clock_timestamp() - $4)) limit 1', p_jobs)
                     into v_queued using '{{InboundPollJobKind}}', p_source, r.connection, p_stale, r.root, r.child;
                   if v_queued is null then
-                    execute format('insert into %s (kind, args, queue, max_attempts) values ($1, $2, $3, 1)', p_jobs)
+                    execute {{JobInsert}}
                       using '{{InboundPollJobKind}}', jsonb_strip_nulls(jsonb_build_object('source', p_source, 'connection', r.connection,
-                        'root', nullif(r.root, ''), 'namespace', r.namespace, 'child', nullif(r.child, ''))), p_queue;
+                        'root', nullif(r.root, ''), 'namespace', r.namespace, 'child', nullif(r.child, ''))), 1, p_queue;
                   end if;
                   return next jsonb_build_object('namespace', r.namespace, 'child', r.child);
                 end loop;
@@ -897,8 +915,8 @@ internal sealed class InboundSchema : ModuleSchema
                     || 'or (state::text = ''running'' and attempted_at > clock_timestamp() - $5)) limit 1', p_jobs)
                     into v_queued using '{{InboundSocketJobKind}}', p_source, r.connection, coalesce(r.claim::text, ''), p_stale;
                   if v_queued is null then
-                    execute format('insert into %s (kind, args, queue, max_attempts) values ($1, $2, $3, 1)', p_jobs)
-                      using '{{InboundSocketJobKind}}', jsonb_build_object('source', p_source, 'connection', r.connection, 'over', r.claim), p_queue;
+                    execute {{JobInsert}}
+                      using '{{InboundSocketJobKind}}', jsonb_build_object('source', p_source, 'connection', r.connection, 'over', r.claim), 1, p_queue;
                   end if;
                   return next r.namespace;
                 end loop;
@@ -1325,6 +1343,14 @@ internal sealed class InboundSchema : ModuleSchema
 
     /// <summary>The job kind a connection's holder runs as, inserted by <c>levee_inbound_socket_due</c> alone.</summary>
     internal const string InboundSocketJobKind = "levee_inbound_socket_hold";
+
+    /// <summary>
+    /// The statement inserting a job into <c>p_jobs</c> by Oxbow's own insert, in that table's schema, its name the table's with
+    /// <c>_insert</c>: bound to the kind, the args, the attempts and the queue, in that order. Oxbow's wakes the queue as the
+    /// transaction commits.
+    /// </summary>
+    private const string JobInsert = "(select format('select %I.%I($1, $2, $3, $4)', n.nspname, c.relname || '_insert') "
+        + "from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace where c.oid = p_jobs)";
 
     /// <summary>Oxbow's attempts past a delivery's own, for runs that crash before Levee decides: the delivery's count is what ends it.</summary>
     internal const int InboundAttemptMargin = 3;

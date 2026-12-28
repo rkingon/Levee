@@ -32,8 +32,8 @@ public sealed partial class ReleaseUpgradeTests
             insert into levee_audit (id, at, scope, subject, operation, input) values (gen_random_uuid(), now(), 'acme', 'ada@acme', 'notes.create', '{}');
             """);
 
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
         await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
         var app = new Npgsql.NpgsqlConnectionStringBuilder(postgres.App) { Database = new Npgsql.NpgsqlConnectionStringBuilder(owner).Database }.ConnectionString;
 
@@ -73,7 +73,7 @@ public sealed partial class ReleaseUpgradeTests
                 '{"levee:target": "acme"}', 1, 'default', now() + interval '1 day', 'scheduled');
             """);
 
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
         await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
         var app = new Npgsql.NpgsqlConnectionStringBuilder(postgres.App) { Database = new Npgsql.NpgsqlConnectionStringBuilder(owner).Database }.ConnectionString;
 
@@ -121,6 +121,8 @@ public sealed partial class ReleaseUpgradeTests
         await OwnerAsync(owner, await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct));
         await OwnerAsync(owner, SampleDbContext.Sql + PostgresFixture.SampleHeld);
         await OwnerAsync(owner, await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
+        // Oxbow's step of the deploy, which this release's Hosts start only after.
+        await OwnerAsync(owner, PostgresFixture.OxbowUpgrade);
         return owner;
     }
 
@@ -154,8 +156,8 @@ public sealed partial class ReleaseUpgradeTests
             await set.ExecuteNonQueryAsync(Ct);
         }
 
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
         await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
 
         await using (var pending = new NpgsqlCommand("select count(*) from levee_once where state = 'pending'", before, snapshot))
@@ -240,8 +242,8 @@ public sealed partial class ReleaseUpgradeTests
         await AppStepsAsync(app, Unheld, KeptAs("k", "kept").Replace("'ada@acme'", $"'{subject}'", StringComparison.Ordinal));
         await AppStepsAsync(app, Unheld, Landed("acme", effect));
 
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
         await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
 
         Assert.Equal("""{"state": "kept", "result": "kept"}""", await AppStepsAsync(app, Unheld, Claimed("k", subject)));
@@ -275,8 +277,8 @@ public sealed partial class ReleaseUpgradeTests
         Assert.Equal(PostgresErrorCodes.ProgramLimitExceeded, refused.SqlState);
         Assert.Equal(0L, await OwnerScalarAsync(owner, "select count(*) from pg_attribute where attname = 'holder_key'"));
 
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
         await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
 
         Assert.Equal(ledger == "idempotency" ? """{"state": "kept", "result": "kept"}""" : "landed",
@@ -329,7 +331,7 @@ public sealed partial class ReleaseUpgradeTests
                 "select id as \"Id\", scope as \"Scope\", effect as \"Effect\", key as \"Key\", at as \"At\" from public.levee_once where state = 'pending' order by at, id")));
         }
 
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
         await CallsAsync("acme");
         await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
         await CallsAsync("globex");
@@ -367,7 +369,7 @@ public sealed partial class ReleaseUpgradeTests
             create trigger a_fill_refused before update on levee_{ledger} for each row execute function fill_refused();
             """);
 
-        var refused = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(owner, LeveeSchema.Upgrade()));
+        var refused = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(owner, PostgresFixture.SchemaUpgrade));
         Assert.Equal("fill refused", refused.MessageText);
         Assert.Equal(before, await OwnerScalarAsync(owner, keyed));
         Assert.EndsWith("|t|t|0", (string)before!, StringComparison.Ordinal);
@@ -375,7 +377,7 @@ public sealed partial class ReleaseUpgradeTests
         Assert.Equal("landed", await AppStepsAsync(app, Unheld, Found("acme", "e-1")));
 
         await OwnerAsync(owner, $"drop trigger a_fill_refused on levee_{ledger}");
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
         await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
         Assert.Equal("""{"state": "kept", "result": "kept"}""", await AppStepsAsync(app, Unheld, Claimed("k")));
         Assert.Equal("landed", await AppStepsAsync(app, Unheld, Found("acme", "e-1")));
@@ -404,7 +406,7 @@ public sealed partial class ReleaseUpgradeTests
         await using var connection = new NpgsqlConnection(owner);
         await connection.OpenAsync(Ct);
         await using var upgrade = await connection.BeginTransactionAsync(Ct);
-        await using (var counted = new NpgsqlCommand("set local track_functions = 'all';\n" + LeveeSchema.Upgrade(), connection, upgrade))
+        await using (var counted = new NpgsqlCommand("set local track_functions = 'all';\n" + PostgresFixture.SchemaUpgrade, connection, upgrade))
         {
             await counted.ExecuteNonQueryAsync(Ct);
         }
@@ -435,7 +437,7 @@ public sealed partial class ReleaseUpgradeTests
             Assert.Equal("letter-1", (await before.Services.GetRequiredService<Dispatcher>().SendAsync(send, agent, Ct)).Value);
         }
 
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
         await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
 
         using var after = HolderKeyTests.OnceHost(app, _ => NpgsqlDataSource.Create(jobs), wire);

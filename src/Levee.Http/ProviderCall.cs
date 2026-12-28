@@ -232,6 +232,9 @@ internal sealed partial class ProviderCall
     /// </summary>
     public int? WireStatus => Current?.WireStatus;
 
+    /// <summary>Whether a refusal at the wire is of the only request the current attempt sent (<see cref="ProviderAttempt.Refusable"/>).</summary>
+    public bool Refusable => Current?.Refusable == true;
+
     /// <summary>Levee's code for how the current attempt's exchange failed at the wire, or null.</summary>
     public string? WireFailure => Current?.WireFailure;
 
@@ -728,6 +731,7 @@ internal sealed class ProviderAttempt(int number, long started, Lock gate, Cance
     private string? _wireFailure;
     private bool _devReplayed;
     private volatile bool _closed;
+    private volatile bool _refusable;
 
     public int Number => number;
 
@@ -738,6 +742,18 @@ internal sealed class ProviderAttempt(int number, long started, Lock gate, Cance
     public long Started => started;
 
     public bool Closed => _closed;
+
+    /// <summary>
+    /// Whether a refusal answering it (a 429) is the vendor's of the one request it sent: .NET's own handler sends a request
+    /// again, unseen, when a reused HTTP/1 connection closes under it with nothing of its body begun, so one with no body, or
+    /// one whose body waits for a 100 Continue, may have been acted on before the refusal. Over HTTP/2 it sends one again only
+    /// where the vendor said it processed none of it.
+    /// </summary>
+    public bool Refusable => _refusable;
+
+    /// <summary>As it leaves, the request itself told: whatever a handler made of the one its action sent.</summary>
+    public void Handing(HttpRequestMessage request) =>
+        _refusable = request.Content?.Headers.ContentLength > 0 && !request.Headers.NonValidated.Contains("Expect");
 
     /// <summary>The attempt carried by a message of the provider's: only Levee's retries make one.</summary>
     public static ProviderAttempt Of(HttpRequestMessage request) =>

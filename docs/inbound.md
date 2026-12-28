@@ -15,7 +15,7 @@ The source, in a Projection: which event a delivery is, how it's verified, and w
 ```csharp
 // The vendor's texts: verified over the raw body with the connection's secrets, named by the event id the signed body carries,
 // then routed and written as the organization's connection.
-public sealed class TextsInbound : IInboundSource<VendorText>
+public sealed partial class TextsInbound : IInboundSource<VendorText>
 {
     // From the body the signature covers, never the bound record, so a payload that won't bind is still named.
     public string? EventId(InboundEnvelope envelope) => Member(envelope, "eventId");
@@ -781,7 +781,8 @@ the route names, verifies the delivery with that connection's material, names it
 it, sealed, with the job that processes it. Then it answers:
 
 - **2xx:** kept, or a duplicate of one kept (the same event under the same connection's namespace, for as long as
-  `Retain` after it was last received).
+  `Retain` after it was last received), or declined by the source's filter, keeping nothing
+  ([Declined before it's kept](#declined-before-its-kept)).
 - **401:** no such connection, or a signature that doesn't verify (a stale timestamp included). Nothing is kept.
 - **413:** a body over the cap.
 - **503:** the connection's store or the inbox unavailable: the vendor retries.
@@ -798,6 +799,69 @@ source says how its vendor names them, `o.Naming` on its `AddLeveeInbound` (`Jso
 A delivery's event id comes from what its signature covers (a signed header, a member of the signed body), never the
 bound record. One that names no event is kept and rejected, unless the source identifies deliveries by their body's hash
 (`IdentifyByBody`): then two identical events are one delivery, and one event encoded twice is two.
+
+## Declined before it's kept
+
+A vendor whose webhooks are account-wide posts every connection what isn't its own too: each such delivery would be kept,
+queued and processed only for the hook to find it isn't the app's. A webhook's source that also implements
+`IInboundFilter<TRecord>` is asked, after the delivery verifies and before anything of it is kept, whether the inbox keeps it:
+one it declines is answered 2xx, so the vendor doesn't retry it, and keeps no row, no dedupe marker and no job.
+
+<!-- snippet: inbound-filter -->
+```csharp
+// The vendor posts each of its account's texts to every profile's webhook: one sent to a number none of the organization's lines
+// is, is declined before it's kept, by one read at the organization's level as its line. A read that fails keeps it.
+public sealed partial class TextsInbound : IInboundFilter<VendorText>
+{
+    public async Task<bool> KeepsAsync(VendorText text, InboundArrival arrival, CancellationToken ct) =>
+        await arrival.ReadAsync(new HoldsNumber(text.Line), ct) is not { IsSuccess: true, Value: false };
+}
+```
+<!-- end-snippet -->
+
+Its one lookup is a read, sent as the connection through `arrival.ReadAsync`, so it's held where the connection's deliveries
+are and the database isolates it as the hook's sends are; a read at the organization's level here:
+
+<!-- snippet: inbound-filter-lookup -->
+```csharp
+// What an organization's filter reads before a text is kept: one indexed read at its level, of its own lines alone.
+[Operation("texts.holds_number", "webhook", Summary = "Whether one of the organization's lines is the number a text was sent to.", Level = ScopeLevel.Parent,
+    Internal = true)]
+public sealed record HoldsNumber(string Number) : IOperation<bool>;
+```
+<!-- end-snippet -->
+
+The filter gets the record as the hook would, and the arrival: the connection as the route named it, its `Binding`
+(`Scope`, `Parent`), `Partition` and `Root`, and the envelope, whose headers outlive the request. A source without one
+neither reads the record nor waits: its deliveries are kept as before. A delivery the vendor sends again is filtered again,
+before it's found a duplicate.
+
+**Bounded, and open on failure.** The filter runs detached, in a scope of its own, for at most `o.FilterTimeout` (a second
+by default, at most 5): one that blocks or ignores its token holds the answer no longer. The delivery is kept, as if the
+filter had kept it, when the filter runs past its timeout, throws, answers false while any read it sent failed (a read
+below it included) or still runs, or gets a body that doesn't read as the record (kept and rejected, as without a
+filter). At most 16 of a source's filters and their reads run at once, a lookup that outlived its timeout included, so a
+filter that blocks holds a bounded share of the pool, never all of it; past it, a delivery is kept without asking, and a
+read is answered `inbound.filter_busy`. A read the filter left running when it answered is cancelled. Each is logged at `Warning` by source, why and the exception's type, never its
+message or the payload, and counted (below), a filter that answered true over a failed read included, so a lookup that's
+down is seen. The request's own cancellation ends it as it ends any delivery's acceptance.
+
+**It only reads.** Whatever runs from the filter, at any depth and after its timeout: a write is refused, a job or a process
+isn't enqueued or started, a stream isn't opened, no vendor is sent anything (a lookup or a billed read included) and no
+usage is reported; each refusal keeps the delivery, whether or not the filter catches it. A `[Cached]` read answers from the
+cache, and fills it only outside a filter. What the filter's reads ran is logged with the exception's type alone. An
+`IOperationOutcome` is told of its reads as of any operation's.
+
+**Webhooks only.** A poll's or a held socket's deliveries are never filtered, and a source that takes no webhook and
+implements the filter stops the app as it composes. A source that's polled too may keep by its poll what its webhook
+declined: what the poll reads is the app's to leave out. `dotnet levee dev inbound` replays through the same route, and
+says when the filter declined it.
+
+**Held:** the filter runs only on a webhook's verified delivery, an unsigned or forged one refused before it; what it runs
+is refused any write, job, process, stream, vendor send or usage report, at any depth and past its timeout
+([run-time checks](reference/run-time-checks.md#inbound)); a timeout, a throw, a failed or unfinished read, a body that
+doesn't read, or too many running keeps the delivery. **You decide:** what's the app's (the filter's answer and its one read),
+and `FilterTimeout`.
 
 ## Processed as the connection
 
@@ -1149,10 +1213,12 @@ vector the code under test signed, so the test says where its vector came from. 
 ## Observed
 
 A delivery whose record didn't read, and a later copy that took its place, are each logged at `Warning`.
-`levee.inbound.deliveries` counts each delivery as the webhook answered it (`accepted`, `duplicate`, `unknown`,
+`levee.inbound.deliveries` counts each delivery as the webhook answered it (`accepted`, `duplicate`, `declined`, `unknown`,
 `unverified`, `unavailable`) and as its processing settled it (`processed`, `refused`, `failed`, `rejected`), tagged
 `levee.inbound.source` and `levee.inbound.outcome`: the names the app registered, never a connection's, so the series stay
-few. A connection gone quiet (an endpoint its vendor disabled) is the app's to watch, from its own rows. Each event a
+few. `levee.inbound.unfiltered` counts each verified delivery kept without its filter's decision, by source and
+`levee.inbound.reason` (`timed_out`, `threw`, `read_failed`, `unfinished`, `unreadable`, `saturated`), each counted as
+answered too. A connection gone quiet (an endpoint its vendor disabled) is the app's to watch, from its own rows. Each event a
 [poll](#polled) keeps is counted `accepted` or `duplicate`, as a webhook's is.
 
 ## Polled
@@ -1734,13 +1800,14 @@ in a transaction that can't hold the claim.
   for one (two kinds of child are [two sources](#per-child)), with no poll or naming a member that isn't the child's own property, a cadence by age with a root not polled per
   aged child, a held socket from settings, by body or over several roots, through
   a port not marked to run long, with its term or queue out of bounds or its holders on any source's `Queue`, options out of
-  bounds, or a source registered twice stop the app as it composes ([run-time checks](reference/run-time-checks.md#inbound)); a Host with a source and no args protector or no inbound module, over an inbox from before
+  bounds, a filter on a source that takes no webhook, or a source registered twice stop the app as it composes ([run-time checks](reference/run-time-checks.md#inbound)); a Host with a source and no args protector or no inbound module, over an inbox from before
   0.0.1-alpha.6.9 (0.12.0, for a poll; 0.11.0, for a held socket), a held socket's port unbound or its root isolated under a
   parent, or with a root or a child its context doesn't map, a column it names unmapped, two roots of one source in one table,
   an aggregate's part polled by a key other than its own root's, a root's or a child's table not isolated as one of
   Levee's installers isolates one, or held by holder over a partition's isolation, doesn't start ([startup checks](reference/startup-checks.md)). A route naming no root, for
   a source with several that take webhooks, or a root it doesn't have, stops the app as it's mapped.
-- **At run time:** a handoff from a delivery that isn't the platform's, or while one of its sends is running, a job
+- **At run time:** a filter's write, job, process, stream, vendor send or usage report
+  ([Declined before it's kept](#declined-before-its-kept)), a handoff from a delivery that isn't the platform's, or while one of its sends is running, a job
   enqueued or a process started from a delivery handed to a partition, a webhook mapped for a source that takes none, a write sent from a poll, a read sent as a write, a write sent as a read, a decision that can't be recorded, a connection
   bound under a parent its principal isn't held to, a connection bound to the platform whose caller isn't the system, a caller holding a holder its connection doesn't bind, deliveries read or replayed outside a handler, a replay from an operation declaring no write,
   and a send for a delivery (from its hook or its poll, a handler, a stream's item, or a job or a process it enqueued or started) as anyone but the delivery's caller (a record a Composition class sends as the system) ([run-time checks](reference/run-time-checks.md)).
@@ -1750,7 +1817,8 @@ in a transaction that can't hold the claim.
 How a delivery is verified and named (the source's `Verify` and `EventId`, with `InboundSignatures` for Standard
 Webhooks, Ed25519 and the primitives), the connection's aggregate (who owns it, its slots, when an overlap ends, which roots take
 deliveries), or a key from settings (`Connect`), what a delivery does
-(`DeliverAsync`), how a connection's events are read and how often (`IInboundPoll<TRecord>`, `every`, a cadence by age),
+(`DeliverAsync`), which verified deliveries are kept at all and how long that's decided for (`IInboundFilter<TRecord>`,
+`FilterTimeout`), how a connection's events are read and how often (`IInboundPoll<TRecord>`, `every`, a cadence by age),
 which roots a source connects from and their names, which children a root is polled per (`PolledPer`), how a held socket
 connects, frames and acknowledges (`IInboundSocket`'s adapter), its term and its holders' queue (`HeldBy`), and each
 source's `Naming`, `MaxAttempts`, `Retain`, `ReplayFor`, `MaxBytes` and `Queue`. A vendor that needs an

@@ -26,6 +26,7 @@ public sealed class StandInRequest
 
     private readonly string _query;
 
+    /// <summary>The HTTP method it was sent with: <c>HttpMethod.Delete</c> for a <c>ProviderRequest.Delete</c>.</summary>
     public HttpMethod Method => _call.Request.Method;
 
     /// <summary>The path under the provider's base address, as the action wrote it (escaped), without its query.</summary>

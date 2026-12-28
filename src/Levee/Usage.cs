@@ -296,6 +296,10 @@ internal sealed class Usage(Meters meters, IServiceProvider services, TimeProvid
     public async Task<Result<Unit>> RecordAsync(string meter, decimal quantity, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(meter);
+        if (AmbientOperation.Filtering is { } filtering)
+        {
+            throw filtering.Refuse(UsageChecks.FromFilter.Format(meter, filtering.Source));
+        }
         var declared = meters.Of(meter)
             ?? throw new InvalidOperationException(UsageChecks.Undeclared.Format(meter,
                 meters.All.Count == 0 ? "none is declared" : $"those declared are {string.Join(", ", meters.All.Select(m => m.Name).Order(StringComparer.Ordinal))}"));
@@ -432,6 +436,10 @@ internal static class UsageChecks
     public static readonly RunTimeCheck Undeclared = new(Area,
         "The meter '{0}' was reported, and no class declares it ({1}), so nothing bounds the names a report, a metric or the catalog carries. "
         + "Fix: declare it on the adapter that reports it, [Meter(\"{0}\", \"<YourUnit>\")], or report one it declares.");
+
+    public static readonly RunTimeCheck FromFilter = new(Area,
+        "The meter '{0}' was reported from {1}'s filter: a filter decides before its delivery is kept, and uses no vendor's work it would meter, so the delivery is kept. "
+        + "Fix: decide from the record or a read of the app's own data, await arrival.ReadAsync(new <YourLookup>(<YourArguments>), ct); report usage from the adapter of an operation the source's DeliverAsync sends once it's kept.");
 
     public static readonly RunTimeCheck Negative = new(Area,
         "The meter '{0}' was reported {1}: a report counts what was used, never a credit, so nothing was reported. "

@@ -526,8 +526,8 @@ public sealed class ParentWorkTests(PostgresFixture postgres) : IClassFixture<Po
         }
 
         var before = await StartAsync();
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
         await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
         var after = await StartAsync();
 

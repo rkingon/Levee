@@ -477,6 +477,10 @@ there to write it with.
 - `ListAsync(string! source, System.DateTimeOffset since, int take, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.InboundDeliveryView!>!>!`: The deliveries of `source` last received since `since`, oldest first, at most `take`.
 - `ReplayAsync(System.Guid delivery, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.InboundReplay>!`: Processes a delivery that failed, was refused or was rejected again, from the handler of an operation that writes: a new budget of attempts, and what its writes committed and what it decided kept, so it resumes where it was.
 
+**`Levee.IInboundFilter<TRecord>`**: A webhook source's check of a verified delivery before the inbox keeps it, implemented beside `IInboundSource`: a vendor whose webhooks are account-wide sends what isn't the app's too, and a delivery it declines is answered 2xx and keeps nothing, no row, no dedupe marker and no job. Bounded by `InboundOptions.FilterTimeout`; a check that doesn't decide in time, throws, or whose read fails keeps the delivery, as one without a filter would.
+
+- `KeepsAsync(TRecord! record, Levee.InboundArrival! arrival, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Whether the inbox keeps this delivery, verified and read as `TRecord`: false declines it. What it reads it reads through `InboundArrival.ReadAsync` as the connection; nothing it runs writes, enqueues or sends to a vendor.
+
 **`Levee.IInboundHook<TRecord>`**: What a vendor's delivery does in the platform, whichever way it came in: a webhook's source (`IInboundSource`) is one. A vendor with no webhook implements this alone, its connections polled (`InboundOptions.PollFrom`).
 
 - `DeliverAsync(TRecord! record, Levee.InboundDelivery! delivery, Levee.InboundSender! send, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: What the delivery does in the platform, sent through `send` as its connection: run again until it succeeds, refuses, or its attempts are spent, so each write is a named step answered what it committed. A refusal ends the delivery, kept and replayable; a failure that may pass (`Error.Transient`) tries it again later.
@@ -683,6 +687,15 @@ there to write it with.
 
 - `const Subject = "levee.identity" -> string!`: The subject of the `SystemPrincipal` each of sign-in's sends is made as.
 
+**`Levee.InboundArrival`**: A verified delivery as a source's filter sees it, before anything of it is kept: the connection its route named, bound as it would be processed, its envelope, and its one way to read, as the connection.
+
+- `Binding { get; } -> Levee.InboundBinding!`: Where the connection's deliveries are processed: what a lookup the filter keeps of its own is keyed by.
+- `Connection { get; } -> string!`: The connection, as the route named it (`{connection}`).
+- `Envelope { get; } -> Levee.InboundEnvelope!`: The delivery as the vendor sent it, verified.
+- `Partition { get; } -> string?`: The partition the connection's root is bound to, as `InboundDelivery.Partition`; null for a connection bound otherwise.
+- `ReadAsync<TResult>(Levee.IOperation<TResult>! read, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TResult>>!`
+- `Root { get; } -> string?`: The name of the root the connection is, as `InboundDelivery.Root`; null for a source's only unnamed root.
+
 **`Levee.InboundBinding`**: Where a connection's deliveries are processed, decided as each is accepted and required again as it's processed: a connection reassigned or moved since isn't processed as whoever holds it now.
 
 - `static InScope(string! namespace, string! scope) -> Levee.InboundBinding!`: Processed in `scope`, as the caller its principal is.
@@ -758,6 +771,7 @@ there to write it with.
 - `Connect { get; set; } -> System.Func<System.IServiceProvider!, string!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Levee.InboundConnection?>>?`: The connection a delivery names in its route, read once from where the app keeps it: null when there's none (the vendor is answered 401, or the delivery isn't processed); a throw when it can't be read now (503, or tried again).
 - `ConnectFrom<TRoot, TKey>(System.Linq.Expressions.Expression<System.Func<TRoot!, Levee.Sealed<TKey!>?>!>![]! keys, System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! secret, Levee.InboundKeyText text = Levee.InboundKeyText.Utf8, System.Linq.Expressions.Expression<System.Func<TRoot!, bool>!>? where = null, System.Linq.Expressions.Expression<System.Func<TRoot!, string?>!>? account = null) -> void`
 - `ConnectFrom<TRoot, TKey>(string! root, System.Linq.Expressions.Expression<System.Func<TRoot!, Levee.Sealed<TKey!>?>!>![]! keys, System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! secret, Levee.InboundKeyText text = Levee.InboundKeyText.Utf8, System.Linq.Expressions.Expression<System.Func<TRoot!, bool>!>? where = null, System.Linq.Expressions.Expression<System.Func<TRoot!, string?>!>? account = null) -> void`
+- `FilterTimeout { get; set; } -> System.TimeSpan`: How long a source's filter (`IInboundFilter`) has to decide, from a millisecond to 5 seconds: past it, the delivery is kept as if the filter had kept it, and its lookup goes on detached, still only reading.
 - `HeldBy<TPort>(System.TimeSpan term, string! queue) -> void`
 - `HoldFrom<TRoot>(System.Linq.Expressions.Expression<System.Func<TRoot!, bool>!>? where = null) -> void`
 - `IdentifyByBody { get; set; } -> bool`: Deliveries are told apart by their body's hash, for a vendor that names no event: two identical events are one delivery, and the same event encoded twice is two.
@@ -1034,6 +1048,7 @@ there to write it with.
 - `const IdempotencyReplayed = "idempotency.replayed" -> string!`: The key's request was done already, its result not kept: it carries a secret, shown once.
 - `const InboundAttemptsSpent = "inbound.attempts_spent" -> string!`: A vendor's delivery whose attempts were spent on failures that may pass: kept, and replayable.
 - `const InboundBindingChanged = "inbound.binding_changed" -> string!`: A delivery whose connection is gone or rebound since it was accepted (reassigned, moved scope): never processed as its holder now.
+- `const InboundFilterBusy = "inbound.filter_busy" -> string!`: A read a source's filter sent past the lookups its source's filters may have running at once: the delivery is kept without the filter's decision.
 - `const InboundHandedElsewhere = "inbound.handed_elsewhere" -> string!`: A platform-bound delivery handed to a partition after writing at the platform's level, or to another than an earlier attempt: it goes to one partition, once, so it ends refused.
 - `const InboundUndecided = "inbound.undecided" -> string!`: A delivery found what decides its next step undecided (no project takes the conversation): tried later, nothing recorded.
 - `const InboundUnreadable = "inbound.unreadable" -> string!`: A delivery whose payload isn't its source's record, or names no event: kept, not processed.
@@ -2167,6 +2182,7 @@ there to write it with.
 - `Queue { get; set; } -> string?`: The queue the drain's job is enqueued on: one some process works.
 - `RunFor { get; set; } -> System.TimeSpan`: How long one run of the job delivers before it ends and leaves the rest to the next, inside Oxbow's job timeout.
 - `Schema { get; set; } -> string!`: The schema Levee's objects are in.
+- `WakeOnCommit { get; set; } -> bool`: Whether a write that commits an event this drain may take starts its run at once, rather than at its next `DrainOptions.Interval`: off unless set. Each process sends the wake after the commit, and a process working `DrainOptions.Queue` enqueues the drain's job on it; the schedule stays, delivering what a wake missed (a process that died between the commit and the wake, one that polls only). Turn it on once every worker runs this release.
 
 **`Levee.Events.EventsModule`**: Product events' drains, a module of Levee's own: its tables installed by the owner's `LeveeSchema.Modules`, its drains declared where the app composes (`o.Events(e => e.Drain(...))`), and each drain's committed side an Oxbow periodic job that reads the audit past the drain's own cursor, one run at a time across every process, retried with Oxbow's backoff, scheduled where a process adds Levee's jobs and works a queue; its observed side a buffer of its own in every process that composes it. On Oxbow, since a loop of its own would run on every node at once. Composed by the generated `LeveeComposition.Modules`, never by hand.
 
@@ -3561,6 +3577,7 @@ there to write it with.
 **`Levee.Http.ProviderClient<TClient>`**: What a typed provider client sends through: its vendor's base address and authentication, configured once where it's registered, its timeouts and retries, its failures as Levee's, an event and a log per attempt. Each send is made from one of `TClient`'s actions, the method marked `ProviderActionAttribute` it's called in, which says what it does at the vendor. Made only by its registration, so no other HttpClient reaches the vendor.
 
 - `SendAsync<T>(System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<T>>!>! call, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<T>>!`
+- `SendAsync<T>(System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<T>>!>! call, string! key, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<Levee.Landing<T>!>>!>! landed, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<T>>!`
 - `SendAsync<T>(System.Func<string!, System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<T>>!>! call, string! key, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<T>>!`
 - `SendAsync<TResponse>(Levee.Http.ProviderRequest! request, System.Func<Levee.Http.ProviderReply!, Levee.Result<TResponse>>! read, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<Levee.Landing<TResponse>!>>!>! landed, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<TResponse>>!`
 - `SendAsync<TResponse>(Levee.Http.ProviderRequest! request, System.Func<Levee.Http.ProviderReply!, Levee.Result<TResponse>>! read, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<TResponse>>!`
@@ -3570,7 +3587,7 @@ there to write it with.
 - `StreamAsync<TResponse>(Levee.Http.ProviderRequest! request, System.Func<Levee.Http.ProviderReply!, Levee.Result<TResponse>>! read, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<TResponse>>!`
 - `Transport() -> System.Net.Http.HttpClient!`: The provider's pipeline as an `HttpClient`, for its vendor's SDK alone: handed straight to the SDK (its constructor, or returned from its HTTP client factory), never kept or sent through. Each request the SDK makes goes through this client as the action whose SDK call is running (`ProviderClient.SendAsync`), with its timeouts, retries, failures, records and logs; one made outside any such call is never sent. It holds no connection: an SDK that caches it, or disposes it, changes nothing. Set the SDK's own retries off (Levee's are the call's).
 
-**`Levee.Http.ProviderContent`**: A request's body that's no record of the vendor's: a document's bytes under its media type (`ProviderContent.Bytes`), or a multipart body of parts, a vendor's record and a document's bytes side by side (`ProviderContent.Related`, as Google's uploads take a file's metadata and its bytes; `ProviderContent.FormData`, as a form's upload does). Sent by `ProviderRequest.Post`, `Put` or `Patch`, written once for the call as every body is, so each attempt, and the send after a 401, carries the same bytes. Levee keeps its own copy of what it's handed, and a multipart body framed once more as it's written; past the provider's `ProviderOptions.MaxRequestBytes`, the send is answered `provider.request_too_large`, nothing sent. Never logged, never shown: a trace says a body was sent, not what it was.
+**`Levee.Http.ProviderContent`**: A request's body that's no record of the vendor's: a document's bytes under its media type (`ProviderContent.Bytes`), or a multipart body of parts, a vendor's record and a document's bytes side by side (`ProviderContent.Related`, as Google's uploads take a file's metadata and its bytes; `ProviderContent.FormData`, as a form's upload does). Sent by `ProviderRequest.Post`, `Put`, `Patch` or `Delete`, written once for the call as every body is, so each attempt, and the send after a 401, carries the same bytes. Levee keeps its own copy of what it's handed, and a multipart body framed once more as it's written; past the provider's `ProviderOptions.MaxRequestBytes`, the send is answered `provider.request_too_large`, nothing sent. Never logged, never shown: a trace says a body was sent, not what it was.
 
 - `static Bytes(string! mediaType, byte[]! bytes) -> Levee.Http.ProviderContent!`: A document's bytes, sent as they are under `mediaType` (`application/pdf`, `image/png`, `text/csv; charset=utf-8`, its parameters as written). Copied as it's made: changing the array after changes nothing sent. Not JSON, a form or multipart, each of which has its own shape.
 - `static FormData(params Levee.Http.ProviderPart![]! parts) -> Levee.Http.ProviderContent!`: A `multipart/form-data` body (RFC 7578) of `parts`, each named as the vendor's form names it (`ProviderPart.Named`).
@@ -3652,7 +3669,11 @@ there to write it with.
 **`Levee.Http.ProviderRequest`**: What an action sends: a method, a path under its provider's base address, a query, headers, a body that's one of the vendor's records, written by the provider's wire as JSON or as a form, or a document's bytes or parts (`ProviderContent`), for a keyed action the vendor's idempotency key, and the connection it's authenticated with, where the app has more than one.
 
 - `static Delete(Levee.TenantEndpoint! endpoint) -> Levee.Http.ProviderRequest!`: A DELETE of a tenant's endpoint.
+- `static Delete(Levee.TenantEndpoint! endpoint, Levee.Http.ProviderContent! content) -> Levee.Http.ProviderRequest!`: A DELETE carrying `content` to a tenant's endpoint, for one that requires a body on it.
 - `static Delete(string! path) -> Levee.Http.ProviderRequest!`: A DELETE of `path`, relative to the provider's base address.
+- `static Delete(string! path, Levee.Http.ProviderContent! content) -> Levee.Http.ProviderRequest!`: A DELETE carrying `content`, for a vendor whose API requires a body on one.
+- `static Delete<TBody>(Levee.TenantEndpoint! endpoint, TBody body) -> Levee.Http.ProviderRequest!`
+- `static Delete<TBody>(string! path, TBody body) -> Levee.Http.ProviderRequest!`
 - `static Get(Levee.TenantEndpoint! endpoint) -> Levee.Http.ProviderRequest!`: A GET of a tenant's endpoint, the one on the connection the operation loaded: its URL whole, opened as it's sent, through a client registered with `AddLeveeEndpointProvider`.
 - `static Get(string! path) -> Levee.Http.ProviderRequest!`: A GET of `path`, relative to the base address the provider was registered with.
 - `static Patch(Levee.TenantEndpoint! endpoint, Levee.Http.ProviderContent! content) -> Levee.Http.ProviderRequest!`: A PATCH of `content` to a tenant's endpoint.
@@ -3719,7 +3740,7 @@ there to write it with.
 - `Body<T>() -> T`
 - `Bytes { get; } -> System.ReadOnlyMemory<byte>`: The body's bytes as it sent them (a document's, `ProviderContent.Bytes`), or empty for none.
 - `ContentType { get; } -> string?`: The `Content-Type` its body was sent under, or null for none.
-- `Method { get; } -> System.Net.Http.HttpMethod!`
+- `Method { get; } -> System.Net.Http.HttpMethod!`: The HTTP method it was sent with: `HttpMethod.Delete` for a `ProviderRequest.Delete`.
 - `Parts { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Http.SentPart!>!`: A multipart body's parts as it sent them, in order (`ProviderContent.Related`, `FormData`); empty for any other body.
 - `Path { get; } -> string!`: The path under the provider's base address, as the action wrote it (escaped), without its query.
 - `Query(string! name) -> string?`: The query parameter's value, or null where it isn't sent; never a credential's.
@@ -4039,7 +4060,7 @@ there to write it with.
 - `Connection { get; } -> string?`: The connection of the credential chosen for the call (`WithCredential`), or null for the provider's own.
 - `Header(string! name) -> string?`: A header as it arrived, when it's what its action set (`WithHeader`, its key, its send id, Levee's own `Accept` and `Content-Type`), or a signed send's `webhook-id`, `webhook-timestamp` and `webhook-signature` (`ProviderCredential.Signed`); null when it arrived without it. One a handler of the provider's added, changed or appended to is its authentication's, compared with `VendorSend.Carries` and never read.
 - `Key { get; } -> string?`: The idempotency key the vendor read where its action sends it (a header, the query, a body's member): made of `VendorSend.SendId` and the operation's scope; null for an action that isn't keyed.
-- `Method { get; } -> System.Net.Http.HttpMethod!`
+- `Method { get; } -> System.Net.Http.HttpMethod!`: The HTTP method it was sent with: `HttpMethod.Delete` for a `ProviderRequest.Delete`.
 - `Operation { get; } -> string!`: The operation whose handler sent it (`AdapterOperation.Name` inside `AdapterOperation.Enter`), or `(none)`.
 - `Parts { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Http.SentPart!>!`: A multipart body's parts as they arrived, in order (`ProviderContent.Related`, `FormData`), each its `Content-Type`, a form's name, and its bytes; empty for any other body.
 - `Path { get; } -> string!`: The path under the provider's base address, as it arrived (escaped): `prices/941`; a credential sent in the path (`ProviderCredential.Path`) as its placeholder, `{credential}/info.json/941`, compared with `VendorSend.Carries`.

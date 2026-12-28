@@ -200,6 +200,24 @@ public sealed class JobCancelTests(PostgresFixture postgres) : IClassFixture<Pos
     }
 
     [Fact]
+    public async Task A_write_that_cancels_a_waiting_job_and_rolls_back_leaves_it_waiting_and_one_that_commits_cancels_it()
+    {
+        using var writer = Build(works: false);
+        var ada = NewMember();
+        var job = await SendAsync(writer, new QueueCancellable(ada.Tenant, Guid.CreateVersion7(), Tomorrow, CancellableWork.UntilReleased), ada);
+        var gate = Guid.CreateVersion7();
+        Cancellable.Release(gate);
+
+        var refused = await writer.Services.GetRequiredService<Dispatcher>().SendAsync(new CancelThenWait(ada.Tenant, job, gate, Refuse: true), ada, Ct);
+
+        Assert.Equal("probe.refused", refused.Error?.Code);
+        Assert.Equal(("scheduled", ""), (await StateAsync(job), await MarkAsync(job)));
+        Assert.Equal("Waiting", await SendAsync(writer, new CancelThenWait(ada.Tenant, job, gate, Refuse: false), ada));
+        Assert.Equal("cancelled", await StateAsync(job));
+        Assert.NotEqual("", await MarkAsync(job));
+    }
+
+    [Fact]
     public async Task A_node_that_heard_no_notification_finds_the_cancel_on_the_row()
     {
         // Polling only: no node listens, so what reaches the run is the mark the write committed on its row.

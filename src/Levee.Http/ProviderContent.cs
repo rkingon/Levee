@@ -9,8 +9,8 @@ namespace Levee.Http;
 /// A request's body that's no record of the vendor's: a document's bytes under its media type (<see cref="Bytes"/>), or a
 /// multipart body of parts, a vendor's record and a document's bytes side by side (<see cref="Related"/>, as Google's
 /// uploads take a file's metadata and its bytes; <see cref="FormData"/>, as a form's upload does). Sent by
-/// <c>ProviderRequest.Post</c>, <c>Put</c> or <c>Patch</c>, written once for the call as every body is, so each attempt,
-/// and the send after a 401, carries the same bytes. Levee keeps its own copy of what it's handed, and a multipart body
+/// <c>ProviderRequest.Post</c>, <c>Put</c>, <c>Patch</c> or <c>Delete</c>, written once for the call as every body is, so
+/// each attempt, and the send after a 401, carries the same bytes. Levee keeps its own copy of what it's handed, and a multipart body
 /// framed once more as it's written; past the provider's <see cref="ProviderOptions.MaxRequestBytes"/>, the send is
 /// answered <c>provider.request_too_large</c>, nothing sent. Never logged, never shown: a trace says a body was sent, not
 /// what it was.

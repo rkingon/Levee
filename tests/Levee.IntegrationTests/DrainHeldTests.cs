@@ -151,7 +151,7 @@ public sealed class DrainHeldTests(OwnPostgresFixture postgres) : IClassFixture<
         await drains.RunAsync(name, Ct);
         Assert.Single(sink.Events, e => e.Scope == before);
 
-        await OwnerSetup.ExecuteAsync(owner, $"{LeveeSchema.Upgrade()}\n{LeveeSchema.Modules(LeveeComposition.Modules)}", Ct);
+        await OwnerSetup.ExecuteAsync(owner, $"{PostgresFixture.SchemaUpgrade}\n{LeveeSchema.Modules(LeveeComposition.Modules)}", Ct);
         var after = await HeldBackAsync();
 
         Assert.Single(sink.Events, e => e.Scope == after);

@@ -86,6 +86,7 @@ what's still missing as Levee's gap.
 - [A vendor's emulator or local server on a developer's machine (Dev = DevUses.Local)](#a-vendors-emulator-or-local-server-on-a-developers-machine-dev--devuseslocal) → a provider's local server (`DevUses.Local`): https under a development CA its handler trusts
 - [A vendor's token for the app's client id and secret (OAuth 2.0 client credentials)](#a-vendors-token-for-the-apps-client-id-and-secret-oauth-20-client-credentials) → `AddLeveeClientCredentials<TSettings>(settings => new ClientCredentials(...))` on the provider
 - [A vendor's webhook (a signed callback: an inbound text, a payment's event)](#a-vendors-webhook-a-signed-callback-an-inbound-text-a-payments-event) → `o.ConnectFrom<TRoot, TKey>(...)`, its key sealed on the connection; an `IInboundSource<TRecord>`, registered with `AddLeveeInbound`; `o.Webhook<YourSource>("/webhooks/<vendor>/{connection}")` in the Host's `AddLeveeHost`
+- [A vendor's webhook whose deliveries aren't all the app's (an account-wide webhook), declined before they're kept](#a-vendors-webhook-whose-deliveries-arent-all-the-apps-an-account-wide-webhook-declined-before-theyre-kept) → `IInboundFilter<TRecord>` on the source, `arrival.ReadAsync` its one lookup
 - [A webhook written once across an organization's projects, its conversation kept where it began](#a-webhook-written-once-across-an-organizations-projects-its-conversation-kept-where-it-began) → `IPartitionClaims` in the partition's write, `FindAsync` in the parent's read
 - [A write a client may send again (a lost answer, a retry)](#a-write-a-client-may-send-again-a-lost-answer-a-retry) → its `Idempotency` on `[Operation]`, an `Idempotency-Key` on the send
 - [Agents calling the platform's operations as tools](#agents-calling-the-platforms-operations-as-tools) → `.WithLeveeOperations()` on the app's MCP server builder
@@ -357,7 +358,7 @@ what's still missing as Levee's gap.
 
 ### A vendor reached only by its SDK (AWS's, one that takes an HttpClient)
 
-- `[Provider]`: Hand the SDK &lt;client>.Transport() (its HttpClient argument, or from its HttpClientFactory), its retries off; each SDK call in an action, &lt;client>.SendAsync&lt;T>(async t => await &lt;sdkCall>(t), ct), keyed SendAsync&lt;T>(async (key, t) => await &lt;sdkCall>(key, t), sendId, ct). ([Vendor calls: A vendor reached by its SDK](../providers.md#a-vendor-reached-by-its-sdk))
+- `[Provider]`: Hand the SDK &lt;client>.Transport() (its HttpClient argument, or from its HttpClientFactory), its retries off; each SDK call in an action, &lt;client>.SendAsync&lt;T>(async t => await &lt;sdkCall>(t), ct), keyed SendAsync&lt;T>(async (key, t) => await &lt;sdkCall>(key, t), sendId, ct), done once (Acts.Once: no key at the vendor, as Amazon SES) SendAsync&lt;T>(async t => await &lt;sdkCall>(t), sendId, ct => &lt;landedRead>, ct). ([Vendor calls: A vendor reached by its SDK](../providers.md#a-vendor-reached-by-its-sdk))
 
 ### A vendor send worthless after a time (a reminder after the appointment)
 
@@ -416,6 +417,10 @@ what's still missing as Levee's gap.
 - `ConnectionInScope`: A [Credential] record ([property: Secret] string Secret) as Sealed&lt;TKey>? WebhookKeyA and WebhookKeyB on the root; o.ConnectFrom&lt;TRoot, TKey>([r => r.WebhookKeyA, r => r.WebhookKeyB], k => k.Secret); the policy grants ConnectionInScope or ConnectionUnderParent. Never a key looked up in Connect. ([A vendor's deliveries: From a connection](../inbound.md#from-a-connection))
 - `IInboundSource<TRecord>`: An IInboundSource&lt;TRecord> in a Projection (EventId from what the signature covers, Verify, DeliverAsync through InboundSender.DecideAsync or WriteAsync(step, write)), registered with AddLeveeInbound&lt;TSource, TRecord>(name, o => o.ConnectFrom&lt;TRoot, TKey>(...)) where the app composes, mapped in the Host by builder.AddLeveeHost(o => o.Webhook&lt;YourSource>("/webhooks/&lt;your-vendor>/{connection}")). Never a signature checked in the operation, or operations sent from the request. ([A vendor's deliveries: You write](../inbound.md#you-write))
 - `LeveeWebhookEndpointRouteBuilderExtensions`: builder.AddLeveeHost(o => o.Webhook&lt;YourSource>("/webhooks/&lt;vendor>/{connection}")) and app.MapLeveeHost() in the Host: the body read once under its cap, verified with the connection's material, kept with its processing, then 2xx. Never 4xx for the payload's shape. ([A vendor's deliveries: You write](../inbound.md#you-write))
+
+### A vendor's webhook whose deliveries aren't all the app's (an account-wide webhook), declined before they're kept
+
+- `IInboundFilter<TRecord>`: IInboundFilter&lt;TRecord> on the source beside IInboundSource&lt;TRecord>: KeepsAsync(record, arrival, ct) answers false for a delivery that isn't the app's, from the record or one read, arrival.ReadAsync(new &lt;YourLookup>(&lt;YourArguments>), ct). Never a filter in DeliverAsync after the delivery is kept, or a write, a job or a vendor's send from the check. ([A vendor's deliveries: Declined before it's kept](../inbound.md#declined-before-its-kept))
 
 ### A webhook written once across an organization's projects, its conversation kept where it began
 
@@ -494,7 +499,7 @@ what's still missing as Levee's gap.
 
 ### Product analytics: what every caller did, without instrumenting each screen
 
-- `IEventDrain`: Levee.Events referenced from the project declaring the app's context, then in AddLeveeOperations: o.Events(e => e.Drain("warehouse", EventsFrom.Beginning, sp => new MyDrain(...), d => { d.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain"); d.Filter.WithoutSubjects(SubjectKind.Operator); })), drained where the process adds Levee's jobs, and an IEventDrain: every operation an event. Staff out by that filter, never an app flag. A drain never retries an event itself: what it can never deliver it throws (a refusal, OperationFailedException, or ProductEventsRejectedException), rejected alone while the rest goes on; d.Attempts, only for a receiver deduping on event_id, caps a transient failure. ([Product events: Product analytics](../events.md#product-analytics))
+- `IEventDrain`: Levee.Events referenced from the project declaring the app's context, then in AddLeveeOperations: o.Events(e => e.Drain("warehouse", EventsFrom.Beginning, sp => new MyDrain(...), d => { d.Login = "drain"; d.Filter.WithoutSubjects(SubjectKind.Operator); })), drained where the process adds Levee's jobs, and an IEventDrain: every operation an event. d.WakeOnCommit = true starts its run as a matching write commits, rather than at its next Interval. Staff out by that filter, never an app flag. A drain never retries an event itself: what it can never deliver it throws (a refusal, OperationFailedException, or ProductEventsRejectedException), rejected alone while the rest goes on; d.Attempts, only for a receiver deduping on event_id, caps a transient failure. ([Product events: Product analytics](../events.md#product-analytics))
 
 ### Roles a tenant defines
 

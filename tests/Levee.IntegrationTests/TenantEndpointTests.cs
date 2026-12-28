@@ -105,9 +105,26 @@ public sealed class TenantEndpointTests(PostgresFixture postgres) : IClassFixtur
         var sent = Assert.Single(_wire.Sent);
         Assert.Equal("evt-once", sent.Header("webhook-id"));
         Assert.True(sent.SignedWith(Secret));
-        Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, again.Error?.Code);
+        Assert.True(again.IsSuccess, again.Error?.Message);
         Assert.StartsWith($"landed|https://{Host}", await postgres.TextAsync("select state || '|' || origin from levee_once where key = 'evt-once' and scope = $1", tenant),
             StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_delete_to_a_tenants_endpoint_carries_its_body_signed_over_it()
+    {
+        var (host, dispatcher, tenant, ada) = await StartAsync();
+        using var _ = host;
+        var id = await ConnectedAsync(dispatcher, tenant, ada);
+        _wire.Answers(HttpStatusCode.NoContent);
+
+        var removed = await dispatcher.SendAsync(new DeliverHook(id, tenant, "unhook-1", HookSigning.Unhook), ada, Ct);
+
+        Assert.True(removed.IsSuccess, removed.Error?.Message);
+        var sent = Assert.Single(_wire.Sent);
+        Assert.Equal(("unhook", HttpMethod.Delete, """{"kind":"removed"}"""), (sent.Action, sent.Method, sent.Body));
+        Assert.Equal(("unhook-1", sent.Key), (sent.SendId, sent.Header("webhook-id")));
+        Assert.True(sent.SignedWith(Secret));
     }
 
     /// <summary>

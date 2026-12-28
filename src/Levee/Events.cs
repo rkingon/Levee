@@ -255,6 +255,21 @@ public sealed class DrainFilter
             && (_outcomes.Count == 0 || _outcomes.Any(o => EventFacts.Name(o) == product.Outcome))
             && (product.SubjectKind is null || !_without.Contains(product.SubjectKind))
             && _where.All(w => w(product)));
+
+    /// <summary>
+    /// Whether a committed write's audit record may hold an event this drain takes, known in memory as it commits: false only
+    /// where a selector rules every one of its events out. A <see cref="Where"/> isn't asked, since what it reads (the
+    /// record's aggregates, its id and time) is the database's to write.
+    /// </summary>
+    internal bool MayTakeCommitted(OperationDescriptor operation, IReadOnlyList<TrackedEvent> tracked, SubjectKind kind) =>
+        TakesCommitted
+        && !_without.Contains(EventFacts.Name(kind))
+        && (EventFacts.EventOf(operation) is not null || tracked.Count > 0)
+        && (_types.Count == 0 || _types.Any(t => (t == operation.InputType && EventFacts.EventOf(operation) is not null)
+            || (EventFacts.Declared(t) && tracked.Any(e => e.Name == EventFacts.EventOf(t)))));
+
+    /// <summary>Whether it may take a committed event at all: what the audit holds always ended ok.</summary>
+    internal bool TakesCommitted => _source != ProductEventSource.Observed && (_outcomes.Count == 0 || _outcomes.Contains(ProductEventOutcome.Ok));
 }
 
 /// <summary>
@@ -511,7 +526,7 @@ public sealed record EventBatch(string Drain, ProductEventSource Source, IReadOn
 /// Levee knows nothing downstream (funnels, identity, consent): a drain only carries the facts.
 /// </summary>
 [Brief("Product analytics: what every caller did, without instrumenting each screen",
-    Shape = "Levee.Events referenced from the project declaring the app's context, then in AddLeveeOperations: o.Events(e => e.Drain(\"warehouse\", EventsFrom.Beginning, sp => new MyDrain(...), d => { d.DataSource = _ => LeveeDataSource.Create(configuration, environment, \"drain\"); d.Filter.WithoutSubjects(SubjectKind.Operator); })), drained where the process adds Levee's jobs, and an IEventDrain: every operation an event. Staff out by that filter, never an app flag. A drain never retries an event itself: what it can never deliver it throws (a refusal, OperationFailedException, or ProductEventsRejectedException), rejected alone while the rest goes on; d.Attempts, only for a receiver deduping on event_id, caps a transient failure.",
+    Shape = "Levee.Events referenced from the project declaring the app's context, then in AddLeveeOperations: o.Events(e => e.Drain(\"warehouse\", EventsFrom.Beginning, sp => new MyDrain(...), d => { d.Login = \"drain\"; d.Filter.WithoutSubjects(SubjectKind.Operator); })), drained where the process adds Levee's jobs, and an IEventDrain: every operation an event. d.WakeOnCommit = true starts its run as a matching write commits, rather than at its next Interval. Staff out by that filter, never an app flag. A drain never retries an event itself: what it can never deliver it throws (a refusal, OperationFailedException, or ProductEventsRejectedException), rejected alone while the rest goes on; d.Attempts, only for a receiver deduping on event_id, caps a transient failure.",
     Index = "`o.Events(e => e.Drain(name, EventsFrom.Beginning, sp => drain, d => ...))` and an `IEventDrain`",
     Doc = "docs/events.md#Product analytics")]
 public interface IEventDrain

@@ -435,6 +435,7 @@ public sealed class VendorSend
     /// <summary>The call's attempt it was, from 1: a retry is the same call's next.</summary>
     public int Attempt { get; }
 
+    /// <summary>The HTTP method it was sent with: <c>HttpMethod.Delete</c> for a <c>ProviderRequest.Delete</c>.</summary>
     public HttpMethod Method { get; }
 
     /// <summary>

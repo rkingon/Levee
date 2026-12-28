@@ -27,9 +27,6 @@ namespace Levee.Events;
 [EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class EventsModule : LeveeModule, ISchemaModule, IJobsModule
 {
-    private static readonly IReadOnlyList<JobState> LiveStates =
-        [JobState.Available, JobState.Pending, JobState.Running, JobState.Scheduled, JobState.Retryable];
-
     ModuleSchema ISchemaModule.Schema { get; } = new EventsSchema();
 
     internal override IEnumerable<string> DrainLogins(LeveeOptions options) =>
@@ -66,6 +63,13 @@ public sealed class EventsModule : LeveeModule, ISchemaModule, IJobsModule
             services.AddSingleton<IHostedService>(sp => new ObservedDelivery(registration, sp.GetRequiredService<Drains>(), sp.GetRequiredService<ObservedEvents>(),
                 sp.GetRequiredService<ILogger<ObservedDelivery>>()));
         }
+        // Off, nothing marks, sends or listens: no write is told of its commit.
+        if (drains.Any(d => DrainWake.Wakes(d.Options)))
+        {
+            services.AddSingleton<DrainWakes>();
+            services.AddSingleton<IAuditCommitted>(sp => sp.GetRequiredService<DrainWakes>());
+            services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<DrainWakes>());
+        }
     }
 
     /// <summary>
@@ -83,6 +87,12 @@ public sealed class EventsModule : LeveeModule, ISchemaModule, IJobsModule
         oxbow.AddWorker<DrainEvents, DrainEventsWorker>();
         services.AddSingleton<DrainEventsWorker>();
         StartChecks.Add(services, new DrainHoldAtStart());
+        if (drains.Any(d => DrainWake.Wakes(d.Options)))
+        {
+            services.AddSingleton<DrainWakeListener>();
+            services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<DrainWakeListener>());
+            StartChecks.Add(services, new DrainWakeAtStart());
+        }
         // A process that works no queue schedules nothing: its observed events still go out on the drain's own role, and the
         // committed side is drained wherever a process works the queues.
         services.PostConfigure<OxbowOptions>(o =>
@@ -94,8 +104,8 @@ public sealed class EventsModule : LeveeModule, ISchemaModule, IJobsModule
             foreach (var registration in drains)
             {
                 var drain = registration.Name;
-                o.AddPeriodicJob($"levee-events:{drain}", PeriodicSchedule.Every(registration.Options.Interval), () => new DrainEvents(drain),
-                    new InsertOptions { Queue = registration.Options.Queue, Unique = new UniqueOptions { ByArgs = true, ByState = LiveStates } }, true);
+                o.AddPeriodicJob(DrainWake.PeriodicName(drain), PeriodicSchedule.Every(registration.Options.Interval), () => new DrainEvents(drain),
+                    DrainWake.Schedule(registration.Options, woken: false), true);
             }
         });
     }
@@ -202,6 +212,14 @@ public sealed class DrainOptions
     /// on <see cref="ProductEvent.EventId"/>: an event sent alone is a batch of its own id, and may repeat one whose answer was lost.
     /// </summary>
     public int? Attempts { get; set; }
+
+    /// <summary>
+    /// Whether a write that commits an event this drain may take starts its run at once, rather than at its next
+    /// <see cref="Interval"/>: off unless set. Each process sends the wake after the commit, and a process working
+    /// <see cref="Queue"/> enqueues the drain's job on it; the schedule stays, delivering what a wake missed (a process that died
+    /// between the commit and the wake, one that polls only). Turn it on once every worker runs this release.
+    /// </summary>
+    public bool WakeOnCommit { get; set; }
 
     /// <summary>The queue the drain's job is enqueued on: one some process works.</summary>
     public string? Queue { get; set; }

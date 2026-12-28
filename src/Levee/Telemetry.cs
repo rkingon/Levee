@@ -549,7 +549,7 @@ internal static partial class Telemetry
     private static Counter<long>? _deliveries;
 
     /// <summary>
-    /// A vendor's delivery, as the webhook answered it (accepted, duplicate, unknown, unverified, unavailable) or as its
+    /// A vendor's delivery, as the webhook answered it (accepted, duplicate, declined, unknown, unverified, unavailable) or as its
     /// processing settled it (processed, refused, failed, rejected), by its source: names the app registered, never a
     /// connection's, so the series stay few.
     /// </summary>
@@ -566,6 +566,16 @@ internal static partial class Telemetry
             LogListenerFailed(log, e, "levee.inbound.deliveries");
         }
     }
+
+    private static Counter<long>? _unfiltered;
+
+    /// <summary>
+    /// A verified delivery kept without its source's filter's decision, by source and why (<c>timed_out</c>, <c>threw</c>,
+    /// <c>read_failed</c>, <c>unfinished</c>, <c>unreadable</c>, <c>saturated</c>): each also counted as the webhook answered it.
+    /// </summary>
+    internal static void Unfiltered(string source, string reason, ILogger log) =>
+        Count(ref _unfiltered, "levee.inbound.unfiltered", "{delivery}", "A source's verified deliveries kept without its filter's decision, by why.", log,
+            new KeyValuePair<string, object?>("levee.inbound.source", source), new KeyValuePair<string, object?>("levee.inbound.reason", reason));
 
     private static Counter<long>? _quotaCalls;
 
@@ -677,6 +687,20 @@ internal static partial class Telemetry
             }
         }
     }
+
+    private static Counter<long>? _drainRuns;
+
+    /// <summary>A run of a drain's committed side, by what started it: <c>scheduled</c> (its periodic job) or <c>wake</c> (a commit).</summary>
+    internal static void DrainRun(string drain, string trigger, ILogger log) =>
+        Count(ref _drainRuns, "levee.events.runs", "{run}", "Runs of each drain's committed side, by what started them: its schedule or a commit's wake.", log,
+            new KeyValuePair<string, object?>("levee.drain", drain), new KeyValuePair<string, object?>("levee.events.trigger", trigger));
+
+    private static Counter<long>? _coalesced;
+
+    /// <summary>A commit's wake that started no run of its own: a run of the drain was already queued or waiting to be enqueued.</summary>
+    internal static void WakeCoalesced(string drain, ILogger log) =>
+        Count(ref _coalesced, "levee.events.coalesced", "{wake}", "Commits' wakes of a drain taken in by a run already queued or about to be.", log,
+            new KeyValuePair<string, object?>("levee.drain", drain));
 
     private static Counter<long>? _dropped;
 

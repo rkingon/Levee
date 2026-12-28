@@ -518,9 +518,9 @@ public sealed partial class ExactKeyTests(PostgresFixture postgres) : IClassFixt
         const string Upgrade = "select set_config('levee.membered', 'on', false), set_config('levee.platform', '', false);";
         var before = await OwnerScalarAsync(db, Generation);
 
-        await PostgresFixture.ExecuteOnAsync(db.Owner, Upgrade + LeveeSchema.Upgrade());
+        await PostgresFixture.ExecuteOnAsync(db.Owner, Upgrade + PostgresFixture.SchemaUpgrade);
         var moved = await OwnerScalarAsync(db, Generation);
-        await PostgresFixture.ExecuteOnAsync(db.Owner, Upgrade + LeveeSchema.Upgrade());
+        await PostgresFixture.ExecuteOnAsync(db.Owner, Upgrade + PostgresFixture.SchemaUpgrade);
 
         Assert.Equal("rocket:acme", await OwnerScalarAsync(db, "select string_agg(partition || ':' || parent, ',' order by partition) from levee_scope_parent"));
         Assert.Equal("kept:rocket", await OwnerScalarAsync(db, "select string_agg(key || ':' || partition, ',' order by key) from levee_partition_claim"));
@@ -546,7 +546,7 @@ public sealed partial class ExactKeyTests(PostgresFixture postgres) : IClassFixt
         Assert.Contains($"{SampleDbContext.NotesTable} (levee_scope)", weak, StringComparison.Ordinal);
         Assert.Contains("Fix: migrationBuilder.UpgradeLeveeSchema() in a migration the owner runs", weak, StringComparison.Ordinal);
 
-        await PostgresFixture.ExecuteOnAsync(db.Owner, LeveeSchema.Upgrade());
+        await PostgresFixture.ExecuteOnAsync(db.Owner, PostgresFixture.SchemaUpgrade);
         Assert.DoesNotContain(await ProblemsAsync(db), p => p.Contains("doesn't compare its key exactly", StringComparison.Ordinal));
 
         // Two installers' policies side by side: every scope reads what either admits.

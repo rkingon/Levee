@@ -8,9 +8,10 @@ public sealed partial class Dispatcher
     public async Task<Result<IAsyncEnumerable<TItem>>> SubscribeAsync<TItem>(ISubscription<TItem> subscription, Principal principal, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(subscription);
+        UnfilteredStream(subscription.GetType().Name);
         if (catalog.Find(subscription.GetType()) is not { } descriptor)
         {
-            return Error.NotFound(LeveeErrors.UnknownOperation, $"{subscription.GetType().Name} isn't in the catalog.");
+            return Unknown(subscription);
         }
         using var observed = Observe(Call.Open, descriptor, principal, entry: null);
         // Taken once, as a typed send's input is: what its scope, admissions, outcome and handler read is the same.
@@ -175,6 +176,7 @@ public sealed partial class Dispatcher
         Principal principal, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(principal);
+        UnfilteredStream(found.IsSuccess ? found.Value.Name : "an unknown stream");
         if (!found.IsSuccess)
         {
             return found.Error;
@@ -315,6 +317,15 @@ public sealed partial class Dispatcher
             {
                 yield return (TItem)item!;
             }
+        }
+    }
+
+    /// <summary>Refused before anything of it is looked at: a source's filter decides on reads that answer once.</summary>
+    private static void UnfilteredStream(string name)
+    {
+        if (AmbientOperation.Filtering is { } filtering)
+        {
+            throw filtering.Refuse(InboundChecks.FilterStreams.Format(filtering.Source, name));
         }
     }
 

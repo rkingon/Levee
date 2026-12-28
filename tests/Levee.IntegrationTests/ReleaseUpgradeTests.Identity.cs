@@ -41,7 +41,7 @@ public sealed partial class ReleaseUpgradeTests
         var (owner, app, address, domain) = await StaffedAsync("0.14.0");
         var before = await OwnerScalarAsync(owner, Staffed);
 
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
         await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
 
         Assert.Equal(before, await OwnerScalarAsync(owner, Staffed));
@@ -63,7 +63,7 @@ public sealed partial class ReleaseUpgradeTests
         var (owner, app, _, _) = await StaffedAsync("0.14.0");
         var before = await OwnerScalarAsync(owner, Staffed);
 
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
         await OwnerAsync(owner, PostgresFixture.Grants);
 
         Assert.Equal(before, await OwnerScalarAsync(owner, Staffed));
@@ -79,7 +79,7 @@ public sealed partial class ReleaseUpgradeTests
     public async Task A_0_18_0_Hosts_approval_calls_answer_as_before_on_the_schema_0_18_1_installs()
     {
         var (owner, app, address, _) = await StaffedAsync("0.14.0");
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
         await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
         const string Call = "'ada', null::text, null::text, null::uuid, 'ops.forget', 'platform', 'h', '{}'::jsonb";
         const string Ada = "select set_config('levee.subject', 'ada', true)";

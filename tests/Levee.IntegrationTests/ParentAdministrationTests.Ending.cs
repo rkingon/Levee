@@ -200,7 +200,7 @@ public sealed partial class ParentAdministrationTests
                          (gen_random_uuid(), '{ClientLead}globexglobexglob', decode(repeat('00', 32), 'hex'), '{Globex}', array['org.read'], 'sam');
                 """);
         }
-        await OwnerAsync(owner, LeveeSchema.Upgrade() + "\n" + LeveeSchema.Grants("app"));
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade + "\n" + LeveeSchema.Grants("app"));
         using var host = Build(db);
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
 

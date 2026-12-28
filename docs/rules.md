@@ -969,8 +969,11 @@ So these are refused, each where it's written:
 - a key that reads no parameter of the action's marked `[SendId]`, the mark that holds its callers to pass on the send
   id they were handed ([LEVEE130](#levee130-a-send-id-is-made-where-the-send-is-decided));
 - a key sent by an action that isn't `Acts.ByKey` or `Acts.Once`;
+- a DELETE (`ProviderRequest.Delete`) made in an action declared `Acts.Reads`: it changes the vendor's state, and an action
+  that reads is sent from anywhere and repeated as harmless;
 - an `Acts.Once` action sent without the read that says whether an earlier send of its key landed
-  (`SendAsync(request, landed, ct)`): a run after a lost answer would send it again blind;
+  (`SendAsync(request, landed, ct)`, or `SendAsync(call, sendId, landed, ct)` for an SDK's call): a run after a lost answer
+  would send it again blind;
 - a key named in more than one place (`KeyHeader`, `KeyQuery`, `KeyMember`): a vendor reads it in the one place its
   reference documents for the endpoint, and takes what's elsewhere as the request's own
   ([where the key goes](providers.md#where-the-key-goes)).
@@ -1011,8 +1014,8 @@ public Task<Result<AcmeTransfer>> TransferAsync(string account, decimal amount, 
     acme.SendAsync<AcmeTransfer>(ProviderRequest.Post("transfers", new AcmeTransferRequest(account, amount, sendId)).WithIdempotencyKey(sendId), ct);
 ```
 
-A vendor's body, sent (`ProviderRequest.Post`, `Put`, `Patch`, `PostForm`, a multipart's `ProviderPart.Json`) or read
-(`ProviderReply.Read<T>`, the 2xx body `SendAsync<T>(request, ct)` reads, or a streamed answer's events:
+A vendor's body, sent (`ProviderRequest.Post`, `Put`, `Patch`, `Delete`, `PostForm`, a multipart's `ProviderPart.Json`) or
+read (`ProviderReply.Read<T>`, the 2xx body `SendAsync<T>(request, ct)` reads, or a streamed answer's events:
 `StreamAsync<T>(request, ct)`, `reply.Events<T>()`, `ProviderEvent.Read<T>`), is a record class of the vendor's, in every role: a record's members are its
 constructor's, required as declared, so the provider's strict wire holds the vendor to them, and the record is the
 vendor's schema, written as an object of them. A `string`, a `JsonElement`, a collection, a record that's enumerable

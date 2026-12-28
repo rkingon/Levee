@@ -282,6 +282,41 @@ public sealed class BilledSendTests(OwnPostgresFixture postgres) : IClassFixture
         Assert.Equal(1, await postgres.CountAsync("select count(*) from levee_billed_send where scope = $1 and outcome = 'answered'", tenant));
     }
 
+    /// <summary>
+    /// The same lookup from a source's filter, before its delivery is kept: refused before anything is recorded or sent, and so
+    /// from a task that runs on after the filter's own flow ended (past its timeout).
+    /// </summary>
+    [Fact]
+    public async Task A_billed_read_from_an_inbound_filter_is_refused_before_the_wire_and_after_its_timeout_too()
+    {
+        using var host = Build();
+        var (tenant, ada) = NewTenant();
+        _wire.Answers("p-1", 2.5m);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var filtering = new InboundFiltering("meters", new System.Runtime.CompilerServices.StrongBox<int>(), 16);
+        var arrival = new InboundArrival(dispatcher, ada, filtering, "c-1", InboundBinding.InScope("c-1:1", tenant),
+            new InboundEnvelope(System.Text.Encoding.UTF8.GetBytes("{}"), "POST", new Uri("https://platform.test/webhooks/meters/c-1"), _ => null), root: null);
+        var later = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<Result<decimal>> late;
+        using (AmbientOperation.Filters(filtering))
+        {
+            late = Task.Run(async () =>
+            {
+                await later.Task;
+                return await dispatcher.SendAsync(new ReadMeter(tenant, "p-1"), ada, Ct);
+            }, Ct);
+        }
+
+        var read = await arrival.ReadAsync(new ReadMeter(tenant, "p-1"), Ct);
+        later.SetResult();
+        var after = await late;
+
+        Assert.Equal((false, false), (read.IsSuccess, after.IsSuccess));
+        Assert.True(filtering.Failed);
+        Assert.Empty(_wire.Sent);
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_billed_send where scope = $1", tenant));
+    }
+
     [Fact]
     public async Task A_billed_send_stays_recorded_when_its_operation_rolls_back()
     {
@@ -846,7 +881,7 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
         await AsOwner("create role app login password 'app' nosuperuser nobypassrls nocreatedb nocreaterole; create role jobs login password 'jobs' nosuperuser nobypassrls nocreatedb nocreaterole; revoke create on schema public from public;");
         await AsOwner(await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), ct));
         await AsOwner(SampleDbContext.Sql + PostgresFixture.SampleHeld);
-        await AsOwner(LeveeSchema.Upgrade());
+        await AsOwner(PostgresFixture.SchemaUpgrade);
         await AsOwner(PostgresFixture.Modules);
         var stale = await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), ct);
         var app = new NpgsqlConnectionStringBuilder(tls.Verified(container.GetConnectionString())) { Username = "app", Password = "app" }.ConnectionString;
@@ -949,7 +984,7 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
         using var host = Build();
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         var before = await dispatcher.SendAsync(new ReadMeter("acme", "p-1"), ada, ct);
-        await AsOwner(LeveeSchema.Upgrade() + "\n" + PostgresFixture.Modules);
+        await AsOwner(PostgresFixture.SchemaUpgrade + "\n" + PostgresFixture.Modules);
         // The upgrade alone grants every writer to the runtime role it names: an instance of any release keeps recording
         // before the grants are run again.
         await using (var upgraded = new NpgsqlConnection(tls.Verified(container.GetConnectionString())))

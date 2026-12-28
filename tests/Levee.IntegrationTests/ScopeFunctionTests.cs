@@ -125,7 +125,7 @@ public sealed class ScopeFunctionTests(OwnPostgresFixture postgres) : IClassFixt
             """);
         try
         {
-            var refused = await Assert.ThrowsAsync<PostgresException>(() => postgres.ExecuteAsync(by == "upgrade" ? LeveeSchema.Upgrade() : PostgresFixture.Grants));
+            var refused = await Assert.ThrowsAsync<PostgresException>(() => postgres.ExecuteAsync(by == "upgrade" ? PostgresFixture.SchemaUpgrade : PostgresFixture.Grants));
 
             Assert.Contains("PUBLIC may still run public.levee_scope() or public.levee_platform()", refused.MessageText, StringComparison.Ordinal);
             Assert.StartsWith("Fix: as the role that granted it", refused.Hint, StringComparison.Ordinal);

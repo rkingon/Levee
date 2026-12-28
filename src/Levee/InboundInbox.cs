@@ -10,7 +10,8 @@ internal sealed class InboundSource(string name, Type type, Type record, Inbound
     Func<IServiceProvider, InboundEnvelope, InboundMaterial, DateTimeOffset, bool>? verify,
     Func<IServiceProvider, InboundEnvelope, string?>? eventId,
     Func<IServiceProvider, ReadOnlyMemory<byte>, InboundDelivery, InboundSender, CancellationToken, (Task<Result<Unit>>? Delivering, string? Unreadable)> deliver,
-    Func<IServiceProvider, InboundPoll, CancellationToken, Task<Result<PolledPage>>>? poll)
+    Func<IServiceProvider, InboundPoll, CancellationToken, Task<Result<PolledPage>>>? poll,
+    Func<IServiceProvider, ReadOnlyMemory<byte>, InboundArrival, CancellationToken, Task<bool?>>? filter = null)
 {
     public string Name { get; } = name;
 
@@ -30,6 +31,12 @@ internal sealed class InboundSource(string name, Type type, Type record, Inbound
     public InboundRoot? WebhookRoot(string? name) => name is null
         ? Options.Roots.Where(r => !r.Keyless).ToList() is [var only] ? only : null
         : Options.Roots.FirstOrDefault(r => r.Name == name && !r.Keyless);
+
+    /// <summary>Whether a webhook's verified delivery is filtered before it's kept (<see cref="IInboundFilter{TRecord}"/>).</summary>
+    public bool Filters => filter is not null;
+
+    /// <summary>The filter's answer, its record read from <paramref name="body"/>; null when the body doesn't read as the record.</summary>
+    public Task<bool?> FilterAsync(IServiceProvider services, ReadOnlyMemory<byte> body, InboundArrival arrival, CancellationToken ct) => filter!(services, body, arrival, ct);
 
     public bool Verify(IServiceProvider services, InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now) => verify!(services, envelope, material, now);
 
@@ -77,6 +84,19 @@ internal sealed class InboundSource(string name, Type type, Type record, Inbound
                 return page.IsSuccess
                     ? Result<PolledPage>.Success(new PolledPage([.. page.Value.Events.Select(e => (e.EventId, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(e.Record, json)))], page.Value.Cursor))
                     : page.Error;
+            } : null,
+            typeof(IInboundFilter<TRecord>).IsAssignableFrom(typeof(TSource)) ? async (services, body, arrival, ct) =>
+            {
+                TRecord? record;
+                try
+                {
+                    record = System.Text.Json.JsonSerializer.Deserialize<TRecord>(body.Span, json);
+                }
+                catch (System.Text.Json.JsonException)
+                {
+                    return null;
+                }
+                return record is null ? null : await ((IInboundFilter<TRecord>)services.GetRequiredService<TSource>()).KeepsAsync(record, arrival, ct);
             } : null);
     }
 
@@ -131,6 +151,9 @@ internal enum InboundAnswer
 {
     Accepted,
     Duplicate,
+
+    /// <summary>Verified, and declined by its source's filter: answered as kept, with nothing kept.</summary>
+    Declined,
     Unknown,
     Unverified,
     Unavailable,
@@ -250,8 +273,21 @@ internal static class InboundChecks
         + "row's column, as the database holds it. Fix: name the property itself, account: r => r.<YourVendorAccount>.");
 
     public static readonly RunTimeCheck OutOfBounds = new(Area,
-        "The inbound source {0}'s options are out of bounds: MaxAttempts and MaxBytes are 1 or more, Retain and ReplayFor longer than zero, Queue named, and a poll every second or longer. "
+        "The inbound source {0}'s options are out of bounds: MaxAttempts and MaxBytes are 1 or more, Retain and ReplayFor longer than zero, Queue named, a poll every second or longer, "
+        + "and FilterTimeout from a millisecond to 5 seconds. "
         + "Fix: set each within them, or leave it at its default.");
+
+    public static readonly RunTimeCheck FilterUnwebhooked = new(Area,
+        "The inbound source {0} filters what it keeps ({1} is an IInboundFilter), but takes no webhook: a filter runs only on a webhook's verified delivery, never on a poll's or a socket's. "
+        + "Fix: drop IInboundFilter from {1}, and leave out what isn't the app's where its poll reads; or connect it from its root's webhook key, o.ConnectFrom<YourRoot, YourWebhookKey>([r => r.<YourKeySlot>], k => k.<YourSecret>).");
+
+    public static readonly RunTimeCheck FilterWrites = new(Area,
+        "{0}'s filter sent {1}, which writes: a filter decides before its delivery is kept, so what it runs only reads, and the delivery is kept. "
+        + "Fix: read in the filter, await arrival.ReadAsync(new <YourLookup>(<YourArguments>), ct), and write from the source's DeliverAsync once it's kept, await send.WriteAsync(\"<your-step>\", <yourWrite>, ct).");
+
+    public static readonly RunTimeCheck FilterStreams = new(Area,
+        "{0}'s filter opened {1}, a stream: a filter decides on reads that answer once, before its delivery is kept, so the delivery is kept. "
+        + "Fix: read once in the filter, await arrival.ReadAsync(new <YourLookup>(<YourArguments>), ct); open the stream from a handler the source's DeliverAsync sends once it's kept.");
 
     public static readonly RunTimeCheck Twice = new(Area,
         "The inbound source {0} ({1}) is registered twice, by name or by type: a delivery would be kept under one and processed by the other. "

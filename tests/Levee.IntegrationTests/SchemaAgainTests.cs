@@ -225,8 +225,8 @@ public sealed class SchemaAgainTests
         {
             await alpha5.RunAsync(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Upgrades", "alpha.5", file), Ct));
         }
-        await alpha5.RunAsync("create table notes (\"Id\" uuid primary key, \"Tenant\" text, \"Text\" text);" + LeveeSchema.Isolation("notes", "Tenant")
-            + LeveeSchema.Grants("app", "public", LeveeJobsSchema.Grants("app", "jobs")));
+        await alpha5.RunAsync(PostgresFixture.OxbowUpgrade + "\ncreate table notes (\"Id\" uuid primary key, \"Tenant\" text, \"Text\" text);"
+            + LeveeSchema.Isolation("notes", "Tenant") + LeveeSchema.Grants("app", "public", LeveeJobsSchema.Grants("app", "jobs")));
         await alpha5.WriteAsync("acme", "before");
         var audit = await alpha5.TextAsync("select pg_relation_filenode('public.levee_audit')::text");
 

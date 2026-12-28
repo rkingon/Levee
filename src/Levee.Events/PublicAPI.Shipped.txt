@@ -31,3 +31,5 @@ Levee.Events.DrainOptions.Login.get -> string?
 Levee.Events.DrainOptions.Login.set -> void
 Levee.Events.DrainOptions.Attempts.get -> int?
 Levee.Events.DrainOptions.Attempts.set -> void
+Levee.Events.DrainOptions.WakeOnCommit.get -> bool
+Levee.Events.DrainOptions.WakeOnCommit.set -> void

@@ -627,6 +627,8 @@ public sealed class InboundSocketTests(OwnPostgresFixture postgres) : IClassFixt
             var (line, _) = await LineAsync(host);
             var a = (await host.TakeAsync(line))!;
             Assert.Equal(SocketAnswer.Accepted, await host.AcceptAsync(a, "u1"));
+            // Its job done first: the grants lock what the job writes, in another order.
+            Assert.Equal("processed", await SettledAsync(db, "u1"));
             await OwnerAsync(db.Owner, PostgresFixture.Grants);
             Assert.Equal(SocketAnswer.Accepted, await host.AcceptAsync(a, "u2"));
             Assert.Equal("processed", await SettledAsync(db, "u2"));

@@ -297,6 +297,10 @@ internal static class Descriptors
         "LEVEE023", "A vendor is called only through its typed provider client",
         "{0} isn't held to a key, and sends an idempotency key, which it has no place for. Fix: if the vendor holds the action to the key, declare it [ProviderAction(\"{1}\", Acts.ByKey)]; otherwise send no key");
 
+    public static readonly DiagnosticDescriptor DeleteReads = Rule(
+        "LEVEE023", "A vendor is called only through its typed provider client",
+        "{0} is declared to change nothing at the vendor (Acts.Reads), and sends a DELETE: Levee would let it be sent from anywhere, a read included, and repeated as harmless. Fix: where sending it again lands the same state (a delete by id), declare it [ProviderAction(\"{1}\", Acts.Idempotently)]; where the vendor holds it to an idempotency key, Acts.ByKey; where it holds it to none and a repeat removes something more, Acts.Once with its landed read; and send it from an operation declaring Effects.External");
+
     public static readonly DiagnosticDescriptor KeyPlacedTwice = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
         "{0} names its key in more than one place, {1}: a key goes where the vendor reads it, once, and a vendor that read it in one place would take the other for a request's own. Fix: keep the one the vendor's reference documents for this endpoint, [ProviderAction(\"{2}\", Acts.ByKey, KeyHeader = \"<Your-Key-Header>\")], KeyQuery = \"<your_key_parameter>\" or KeyMember = \"<your_key_member>\"; with none, the key goes in Idempotency-Key");
@@ -331,7 +335,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor SdkOnce = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} acts once (Acts.Once), and makes its call through its vendor's SDK, which has no read of the vendor's Levee can run before it sends: a run after a lost answer would send it again blind, and the call is thrown. Fix: if the SDK sends the vendor's key, declare it Acts.ByKey, hand Levee the send id and the SDK the key its call is handed, {1}.SendAsync<YourSdkResult>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct); otherwise send it as a typed request with its landed read");
+        "{0} acts once (Acts.Once), and makes its SDK call without the read that says whether an earlier send of its key landed: a run after a lost answer would send it again blind, and the call is thrown. Fix: hand Levee the send id and that read: {1}.SendAsync<YourSdkResult>(async t => await <yourSdkCall>(t), <yourSendId>, ct => <yourLandedRead>(<yourSendId>, ct), ct), the read answering Landing<YourSdkResult>.Unknown where the vendor can't tell; if the SDK sends the vendor's idempotency key, declare it [ProviderAction(\"{2}\", Acts.ByKey)] instead: {1}.SendAsync<YourSdkResult>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct)");
 
     public static readonly DiagnosticDescriptor SdkReadTransient = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",

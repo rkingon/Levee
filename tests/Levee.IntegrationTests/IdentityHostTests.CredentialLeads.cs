@@ -376,7 +376,7 @@ public sealed partial class IdentityHostTests
         await using (var migration = await OwnerTransaction.BeginAsync(db))
         await using (var other = await OwnerTransaction.BeginAsync(db))
         {
-            await migration.RunAsync(LeveeSchema.Upgrade());
+            await migration.RunAsync(PostgresFixture.SchemaUpgrade);
             var billing = other.RunAsync(LeveeSchema.CredentialLeads(new CredentialLeads { RegisteredClients = new("billing_") }, "billing"));
             await WaitsOnLeadsAsync(db, other.Pid);
             await migration.RunAsync(LeveeSchema.CredentialLeads(Sample.Adapters.SampleCredentials.Leads));
