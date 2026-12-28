@@ -64,7 +64,8 @@ internal static class StartChecks
             }
             if (problems.Count > 0)
             {
-                throw new InvalidOperationException(string.Join(" ", problems));
+                // The app's role and the jobs role may each find the same problem.
+                throw new InvalidOperationException(string.Join(" ", problems.Distinct(StringComparer.Ordinal)));
             }
         }
     }

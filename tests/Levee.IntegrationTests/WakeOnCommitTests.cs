@@ -536,33 +536,44 @@ public sealed class WakeOnCommitTests(OwnPostgresFixture postgres) : IClassFixtu
             await QuietAsync(host, name);
             var client = host.Services.GetRequiredService<IOxbowNpgsqlClient>();
             var (tenant, ada) = NewTenant();
-            await client.PauseQueueAsync(queue, Ct);
-            await CreateAsync(host, tenant, ada, "waiting");
-            await UntilAsync(async () => await JobsAsync(name, "available") == 1, TimeSpan.FromSeconds(5), "The wake enqueued nothing.");
-            await using (var holding = new NpgsqlConnection(postgres.Owner))
+            // A fetch late enough to come after the hold takes the job, and leaves nothing to meet: set up again then.
+            var waiting = "";
+            for (var attempt = 1; ; attempt++)
             {
-                await holding.OpenAsync(Ct);
-                await using var held = await holding.BeginTransactionAsync(Ct);
-                await using (var hold = new NpgsqlCommand(
-                    "select id from oxbow_job where kind = 'levee_events' and args ->> 'drain' = $1 and state = 'available' for update", holding, held))
+                waiting = $"waiting {attempt}";
+                await client.PauseQueueAsync(queue, Ct);
+                await CreateAsync(host, tenant, ada, waiting);
+                await UntilAsync(async () => await JobsAsync(name, "available") == 1, TimeSpan.FromSeconds(5), "The wake enqueued nothing.");
+                await using (var holding = new NpgsqlConnection(postgres.Owner))
                 {
-                    hold.Parameters.AddWithValue(name);
-                    Assert.NotNull(await hold.ExecuteScalarAsync(Ct));
+                    await holding.OpenAsync(Ct);
+                    await using var held = await holding.BeginTransactionAsync(Ct);
+                    await using (var hold = new NpgsqlCommand(
+                        "select id from oxbow_job where kind = 'levee_events' and args ->> 'drain' = $1 and state = 'available' for update", holding, held))
+                    {
+                        hold.Parameters.AddWithValue(name);
+                        Assert.NotNull(await hold.ExecuteScalarAsync(Ct));
+                    }
+                    // Whatever fetch the resume prompts passes the held row by.
+                    await client.ResumeQueueAsync(queue, Ct);
+                    await Task.Delay(1000, Ct);
+                    await held.CommitAsync(Ct);
                 }
-                // Whatever fetch the resume prompts passes the held row by.
-                await client.ResumeQueueAsync(queue, Ct);
-                await Task.Delay(1000, Ct);
-                await held.CommitAsync(Ct);
+                await Task.Delay(500, Ct);
+                if (await JobsAsync(name, "available") == 1 && !drain.Events.Any(e => Text(e) == waiting))
+                {
+                    break;
+                }
+                Assert.True(attempt < 5, "A fetch took the held run each time, so no wake met one waiting.");
+                await UntilAsync(() => drain.Events.Any(e => Text(e) == waiting), TimeSpan.FromSeconds(20), "The run fetched early delivered nothing.");
+                await QuietAsync(host, name);
             }
-            await Task.Delay(500, Ct);
-            Assert.Equal(1, await JobsAsync(name, "available"));
-            Assert.DoesNotContain(drain.Events, e => Text(e) == "waiting");
 
             await CreateAsync(host, tenant, ada, "meets it");
             var committed = DateTimeOffset.UtcNow;
             await UntilAsync(() => drain.Events.Any(e => Text(e) == "meets it"), TimeSpan.FromSeconds(20), "The run met as a duplicate never started.");
 
-            Assert.Contains(drain.Events, e => Text(e) == "waiting");
+            Assert.Contains(drain.Events, e => Text(e) == waiting);
             TestContext.Current.TestOutputHelper?.WriteLine($"commit to delivery: {(DateTimeOffset.UtcNow - committed).TotalMilliseconds:F0} ms");
         }
         finally
