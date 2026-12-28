@@ -19,6 +19,7 @@ A source's settings, where the app composes.
 | `MaxBytes` | `int` | `256 * 1024` | The largest body taken: over it, 413 as it's read. |
 | `Queue` | `string` | `"default"` | The queue its processing runs on; some process works it. |
 | `IdentifyByBody` | `bool` |  | Deliveries are told apart by their body's hash, for a vendor that names no event: two identical events are one delivery, and the same event encoded twice is two. |
+| `FilterTimeout` | `TimeSpan` | `TimeSpan.FromSeconds(1)` | How long a source's filter (`IInboundFilter{TRecord}`) has to decide, from a millisecond to 5 seconds: past it, the delivery is kept as if the filter had kept it, and its lookup goes on detached, still only reading. |
 | `Naming` | `System.Text.Json.Serialization.JsonKnownNamingPolicy` | `System.Text.Json.Serialization.JsonKnownNamingPolicy.CamelCase` | How the vendor names members on the wire, where its record's `[JsonPropertyName]` doesn't say; camelCase when unset. |
 
 ### JobOptions

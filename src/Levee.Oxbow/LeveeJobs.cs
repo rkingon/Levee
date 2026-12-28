@@ -300,6 +300,10 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         where TInput : notnull
     {
         ArgumentNullException.ThrowIfNull(input);
+        if (AmbientOperation.Filtering is { } filtering)
+        {
+            throw filtering.Refuse(JobChecks.FromFilter.Format(filtering.Source, $"starts the process {typeof(TInput).Name}"));
+        }
         var context = Running(current, "A process is started");
         // Refused as the caller's before what it starts is looked at: the call answers it, its write rolled back, whatever its
         // handler makes of this or of any later mistake it catches. The same write starts it from the staff's own session.
@@ -503,6 +507,10 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         ArgumentNullException.ThrowIfNull(operation);
         var descriptor = dispatcher.Catalog.Find(operation.GetType())
             ?? throw new ArgumentException($"{operation.GetType().Name} isn't in the catalog.", nameof(operation));
+        if (AmbientOperation.Filtering is { } filtering)
+        {
+            throw filtering.Refuse(JobChecks.FromFilter.Format(filtering.Source, $"enqueues {descriptor.Name}"));
+        }
         if (enqueuing.Scope.Consenting)
         {
             throw new InvalidOperationException(HolderConsentChecks.ConsentingUses.Format(enqueuing.Descriptor.Name, enqueuing.Scope.Holder, $"enqueue {descriptor.Name}"));

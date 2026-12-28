@@ -771,7 +771,7 @@ step answered what it committed:
 ```csharp
 // The vendor's texts: verified over the raw body with the connection's secrets, named by the event id the signed body carries,
 // then routed and written as the organization's connection.
-public sealed class TextsInbound : IInboundSource<VendorText>
+public sealed partial class TextsInbound : IInboundSource<VendorText>
 {
     // From the body the signature covers, never the bound record, so a payload that won't bind is still named.
     public string? EventId(InboundEnvelope envelope) => Member(envelope, "eventId");

@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -49,6 +50,134 @@ public interface IInboundHook<in TRecord>
     /// the delivery, kept and replayable; a failure that may pass (<see cref="Error.Transient"/>) tries it again later.
     /// </summary>
     Task<Result<Unit>> DeliverAsync(TRecord record, InboundDelivery delivery, InboundSender send, CancellationToken ct);
+}
+
+/// <summary>
+/// A webhook source's check of a verified delivery before the inbox keeps it, implemented beside <see cref="IInboundSource{TRecord}"/>:
+/// a vendor whose webhooks are account-wide sends what isn't the app's too, and a delivery it declines is answered 2xx and
+/// keeps nothing, no row, no dedupe marker and no job. Bounded by <see cref="InboundOptions.FilterTimeout"/>; a check that
+/// doesn't decide in time, throws, or whose read fails keeps the delivery, as one without a filter would.
+/// </summary>
+[Brief("A vendor's webhook whose deliveries aren't all the app's (an account-wide webhook), declined before they're kept",
+    Shape = "IInboundFilter<TRecord> on the source beside IInboundSource<TRecord>: KeepsAsync(record, arrival, ct) answers false for a delivery that isn't the app's, from the record or one read, arrival.ReadAsync(new <YourLookup>(...), ct). Never a filter in DeliverAsync after the delivery is kept, or a write, a job or a vendor's send from the check.",
+    Index = "`IInboundFilter<TRecord>` on the source, `arrival.ReadAsync` its one lookup",
+    Doc = "docs/inbound.md#Declined before it's kept")]
+public interface IInboundFilter<in TRecord>
+    where TRecord : class
+{
+    /// <summary>
+    /// Whether the inbox keeps this delivery, verified and read as <typeparamref name="TRecord"/>: false declines it. What it
+    /// reads it reads through <see cref="InboundArrival.ReadAsync{TResult}"/> as the connection; nothing it runs writes,
+    /// enqueues or sends to a vendor.
+    /// </summary>
+    Task<bool> KeepsAsync(TRecord record, InboundArrival arrival, CancellationToken ct);
+}
+
+/// <summary>
+/// A verified delivery as a source's filter sees it, before anything of it is kept: the connection its route named, bound as it
+/// would be processed, its envelope, and its one way to read, as the connection.
+/// </summary>
+public sealed class InboundArrival
+{
+    private readonly Dispatcher _dispatcher;
+    private readonly Principal _caller;
+    private readonly InboundFiltering _filtering;
+
+    internal InboundArrival(Dispatcher dispatcher, Principal caller, InboundFiltering filtering, string connection, InboundBinding binding, InboundEnvelope envelope,
+        string? root)
+    {
+        _dispatcher = dispatcher;
+        _caller = caller;
+        _filtering = filtering;
+        Connection = connection;
+        Binding = binding;
+        Envelope = envelope;
+        Root = root;
+    }
+
+    /// <summary>The connection, as the route named it (<c>{connection}</c>).</summary>
+    public string Connection { get; }
+
+    /// <summary>Where the connection's deliveries are processed: what a lookup the filter keeps of its own is keyed by.</summary>
+    public InboundBinding Binding { get; }
+
+    /// <summary>The partition the connection's root is bound to, as <see cref="InboundDelivery.Partition"/>; null for a connection bound otherwise.</summary>
+    public string? Partition => Binding.Partition;
+
+    /// <summary>The name of the root the connection is, as <see cref="InboundDelivery.Root"/>; null for a source's only unnamed root.</summary>
+    public string? Root { get; }
+
+    /// <summary>The delivery as the vendor sent it, verified.</summary>
+    public InboundEnvelope Envelope { get; }
+
+    /// <summary>
+    /// A read, sent as the connection and held to where its deliveries are bound. A write is refused; and one that fails, a
+    /// read it sends included, keeps the delivery whatever the filter answers.
+    /// </summary>
+    public async Task<Result<TResult>> ReadAsync<TResult>(IOperation<TResult> read, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(read);
+        // Whatever flow it's called from: an arrival handed to a worker of the app's still only reads.
+        using (AmbientOperation.Filters(_filtering))
+        {
+            return await _dispatcher.SendAsync(read, _caller, ct);
+        }
+    }
+}
+
+/// <summary>
+/// A source's filter as it runs, in its flow alone (<see cref="AmbientOperation.Filtering"/>): whether what it sent still runs,
+/// and whether any of it failed or was refused, which keeps the delivery whatever the filter answers. Its sends take units of
+/// what all the source's filters have running, each filter and each read, up to the bound.
+/// </summary>
+internal sealed class InboundFiltering(string source, StrongBox<int> units, int bound)
+{
+    private int _failed;
+    private int _sending;
+
+    public string Source { get; } = source;
+
+    public bool Failed => Volatile.Read(ref _failed) == 1;
+
+    public bool Sending => Volatile.Read(ref _sending) > 0;
+
+    public void Fail() => Volatile.Write(ref _failed, 1);
+
+    /// <summary>A send of the filter's, at any depth, taking a unit until it ends; false, failing the filter, past the bound.</summary>
+    public bool Began()
+    {
+        if (!Take(units, bound))
+        {
+            Fail();
+            return false;
+        }
+        Interlocked.Increment(ref _sending);
+        return true;
+    }
+
+    public void Ended()
+    {
+        Interlocked.Decrement(ref _sending);
+        Interlocked.Decrement(ref units.Value);
+    }
+
+    /// <summary>A unit of <paramref name="units"/>, unless <paramref name="bound"/> are taken.</summary>
+    public static bool Take(StrongBox<int> units, int bound)
+    {
+        if (Interlocked.Increment(ref units.Value) <= bound)
+        {
+            return true;
+        }
+        Interlocked.Decrement(ref units.Value);
+        return false;
+    }
+
+    /// <summary>A refusal of what a filter may not do, failing its lookup before it's thrown: a filter that catches it still keeps.</summary>
+    public InvalidOperationException Refuse(string message)
+    {
+        Fail();
+        return new InvalidOperationException(message);
+    }
 }
 
 /// <summary>A delivery as the vendor sent it: its raw body, its headers, how and where it was sent.</summary>
@@ -384,6 +513,15 @@ public sealed class InboundOptions
     /// delivery, and the same event encoded twice is two.
     /// </summary>
     public bool IdentifyByBody { get; set; }
+
+    /// <summary>
+    /// How long a source's filter (<see cref="IInboundFilter{TRecord}"/>) has to decide, from a millisecond to 5 seconds: past it,
+    /// the delivery is kept as if the filter had kept it, and its lookup goes on detached, still only reading.
+    /// </summary>
+    public TimeSpan FilterTimeout { get; set; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>How many of a source's filters and the reads they sent run at once, timed out or not: past it, a delivery is kept without one.</summary>
+    internal int FiltersAtOnce { get; set; } = 16;
 
     /// <summary>How the vendor names members on the wire, where its record's <c>[JsonPropertyName]</c> doesn't say; camelCase when unset.</summary>
     public System.Text.Json.Serialization.JsonKnownNamingPolicy Naming { get; set; } = System.Text.Json.Serialization.JsonKnownNamingPolicy.CamelCase;
@@ -733,8 +871,13 @@ public static class LeveeInboundServiceCollectionExtensions
             root.Hold(name);
         }
         Children(name, options);
+        if (typeof(IInboundFilter<TRecord>).IsAssignableFrom(typeof(TSource)) && options.Connect is null && options.Roots.All(r => r.Keyless))
+        {
+            throw new ArgumentException(InboundChecks.FilterUnwebhooked.Format(name, typeof(TSource).Name), nameof(configure));
+        }
         if (options.MaxAttempts < 1 || options.MaxBytes < 1 || options.Retain <= TimeSpan.Zero || options.ReplayFor <= TimeSpan.Zero
-            || string.IsNullOrWhiteSpace(options.Queue) || options.Poll is { Every: var every } && every < TimeSpan.FromSeconds(1))
+            || string.IsNullOrWhiteSpace(options.Queue) || options.Poll is { Every: var every } && every < TimeSpan.FromSeconds(1)
+            || options.FilterTimeout < TimeSpan.FromMilliseconds(1) || options.FilterTimeout > TimeSpan.FromSeconds(5) || options.FiltersAtOnce < 1)
         {
             throw new ArgumentException(InboundChecks.OutOfBounds.Format(name), nameof(configure));
         }

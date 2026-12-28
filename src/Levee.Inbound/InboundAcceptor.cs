@@ -193,7 +193,8 @@ internal static class InboxEntry
 
 /// <summary>
 /// A delivery taken from the vendor: its connection read once, its signature verified with that connection's material, its
-/// event named from what the signature covers, then kept, sealed, with its processing job, in a transaction of Levee's own.
+/// source's filter asked whether it's kept, its event named from what the signature covers, then kept, sealed, with its
+/// processing job, in a transaction of Levee's own.
 /// </summary>
 internal sealed partial class InboundAcceptor(IServiceScopeFactory scopes, Dispatcher dispatcher, IEnumerable<InboundSource> sources, TimeProvider time,
     IServiceProvider root, ILogger<InboundAcceptor> log) : IWebhookAcceptor
@@ -250,6 +251,10 @@ internal sealed partial class InboundAcceptor(IServiceScopeFactory scopes, Dispa
         if (!verified)
         {
             return InboundAnswer.Unverified;
+        }
+        if (source.Filters && !await KeepsAsync(source, connection, found, envelope, ct))
+        {
+            return InboundAnswer.Declined;
         }
         var (kind, key) = InboxEntry.Key(source.EventId(services.ServiceProvider, envelope), envelope.Body.Span, source.Options.IdentifyByBody);
         try

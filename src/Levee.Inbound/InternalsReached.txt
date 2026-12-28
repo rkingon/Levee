@@ -5,6 +5,8 @@
 Levee.AmbientOperation
 Levee.AmbientOperation.Current
 Levee.AmbientOperation.Deliver(Levee.Principal, string)
+Levee.AmbientOperation.Detached(System.Func<System.Threading.Tasks.Task>)
+Levee.AmbientOperation.Filters(Levee.InboundFiltering)
 Levee.AttemptSuperseded
 Levee.AttemptSuperseded.AttemptSuperseded(System.Exception)
 Levee.ConnectionInScope.ConnectionInScope(string, string, System.Guid, string, string)
@@ -82,10 +84,12 @@ Levee.IWebhookAcceptor.DevSignAsync(Levee.InboundSource, string, Levee.InboundEn
 Levee.IWebhookAcceptor.Find(System.Type)
 Levee.InboundAnswer
 Levee.InboundAnswer.Accepted
+Levee.InboundAnswer.Declined
 Levee.InboundAnswer.Duplicate
 Levee.InboundAnswer.Unavailable
 Levee.InboundAnswer.Unknown
 Levee.InboundAnswer.Unverified
+Levee.InboundArrival.InboundArrival(Levee.Dispatcher, Levee.Principal, Levee.InboundFiltering, string, Levee.InboundBinding, Levee.InboundEnvelope, string)
 Levee.InboundBinding.AtPlatform
 Levee.InboundBinding.HandedTo
 Levee.InboundBinding.Holder
@@ -100,11 +104,17 @@ Levee.InboundChildren.Name
 Levee.InboundChildren.RootKey
 Levee.InboundChildren.Type
 Levee.InboundChildren.Where
+Levee.InboundFiltering
+Levee.InboundFiltering.Failed
+Levee.InboundFiltering.InboundFiltering(string, System.Runtime.CompilerServices.StrongBox<int>, int)
+Levee.InboundFiltering.Sending
+Levee.InboundFiltering.Take(System.Runtime.CompilerServices.StrongBox<int>, int)
 Levee.InboundHolding
 Levee.InboundHolding.Hold
 Levee.InboundHolding.Port
 Levee.InboundHolding.Queue
 Levee.InboundHolding.Term
+Levee.InboundOptions.FiltersAtOnce
 Levee.InboundOptions.Poll
 Levee.InboundOptions.PollLease
 Levee.InboundOptions.Root
@@ -139,6 +149,8 @@ Levee.InboundSocketsHeld.Background
 Levee.InboundSource
 Levee.InboundSource.Deliver(System.IServiceProvider, System.ReadOnlyMemory<byte>, Levee.InboundDelivery, Levee.InboundSender, System.Threading.CancellationToken)
 Levee.InboundSource.EventId(System.IServiceProvider, Levee.InboundEnvelope)
+Levee.InboundSource.FilterAsync(System.IServiceProvider, System.ReadOnlyMemory<byte>, Levee.InboundArrival, System.Threading.CancellationToken)
+Levee.InboundSource.Filters
 Levee.InboundSource.Name
 Levee.InboundSource.Options
 Levee.InboundSource.PollAsync(System.IServiceProvider, Levee.InboundPoll, System.Threading.CancellationToken)
@@ -224,6 +236,7 @@ Levee.StartupCheck.Format(params object[])
 Levee.StartupCheck.StartupCheck(string, string)
 Levee.Telemetry
 Levee.Telemetry.Delivery(string, string, Microsoft.Extensions.Logging.ILogger)
+Levee.Telemetry.Unfiltered(string, string, Microsoft.Extensions.Logging.ILogger)
 Levee.WorkScope.EveryHolder
 Levee.WorkScope.PartitionSeparator
 

@@ -457,15 +457,16 @@ flowchart LR
     o154["tenants.set_plan<br/>platform-admin · write · platform"]
     o155["tenants.set_retention<br/>platform-admin · write · platform"]
     o156["texts.deliveries<br/>platform-admin · read · platform"]
-    o157["texts.receive<br/>webhook · write · input"]
-    o158["texts.replay<br/>platform-admin · write · platform"]
-    o159["texts.route<br/>webhook · read · parent"]
-    o160["trials.offer<br/>anyone · read · unscoped"]
-    o161["waitlist.join<br/>anyone · write · unscoped"]
-    o162["webhooks.point<br/>member · write · input"]
-    o163["webhooks.send<br/>member · write|external · input"]
-    s164(["notes.follow<br/>member · streams Examples.Contracts.NoteView · input"])
-    s165(["notes.watch<br/>member · streams Examples.Contracts.NoteView · input"])
+    o157["texts.holds_number<br/>webhook · read · parent"]
+    o158["texts.receive<br/>webhook · write · input"]
+    o159["texts.replay<br/>platform-admin · write · platform"]
+    o160["texts.route<br/>webhook · read · parent"]
+    o161["trials.offer<br/>anyone · read · unscoped"]
+    o162["waitlist.join<br/>anyone · write · unscoped"]
+    o163["webhooks.point<br/>member · write · input"]
+    o164["webhooks.send<br/>member · write|external · input"]
+    s165(["notes.follow<br/>member · streams Examples.Contracts.NoteView · input"])
+    s166(["notes.watch<br/>member · streams Examples.Contracts.NoteView · input"])
   end
   subgraph a10["Examples.Onboarding.Contracts"]
     o106["onboarding.checklist<br/>member · read · input"]
@@ -548,7 +549,7 @@ What runs, the database its migrations make, and each vendor it declares, as C4.
 ```mermaid
 C4Container
   title "Examples.Host"
-  Container(a6, "Examples.Host", "Host", "164 operations, 2 subscriptions")
+  Container(a6, "Examples.Host", "Host", "165 operations, 2 subscriptions")
   Container(a14, "Examples.Tool", "Tool", "run as the database's owner")
   Container(a17, "Levee.Benchmarks", "Tool", "run as the database's owner")
   Container(a15, "Examples.Web", "Web", "")

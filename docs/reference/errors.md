@@ -27,6 +27,7 @@ jobs and `LeveeClient` try it again.
 | `idempotency.replayed` | Conflict | 409 | no | The key's request was done already, its result not kept: it carries a secret, shown once. |
 | `inbound.attempts_spent` | Unavailable | 503 | yes | A vendor's delivery whose attempts were spent on failures that may pass: kept, and replayable. |
 | `inbound.binding_changed` | Forbidden | 403 | no | A delivery whose connection is gone or rebound since it was accepted (reassigned, moved scope): never processed as its holder now. |
+| `inbound.filter_busy` | Unavailable | 503 | yes | A read a source's filter sent past the lookups its source's filters may have running at once: the delivery is kept without the filter's decision. |
 | `inbound.handed_elsewhere` | Forbidden | 403 | no | A platform-bound delivery handed to a partition after writing at the platform's level, or to another than an earlier attempt: it goes to one partition, once, so it ends refused. |
 | `inbound.undecided` | Unavailable | 503 | yes | A delivery found what decides its next step undecided (no project takes the conversation): tried later, nothing recorded. |
 | `inbound.unreadable` | Validation | 400 | no | A delivery whose payload isn't its source's record, or names no event: kept, not processed. |

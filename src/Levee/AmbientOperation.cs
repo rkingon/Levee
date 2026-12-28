@@ -19,6 +19,21 @@ internal static class AmbientOperation
 
     private static readonly AsyncLocal<OperationContext?> Checked = new();
 
+    // A source's filter, before its delivery is kept: unlike a handler's holder, never ended, so a check, a handler or a task
+    // either left running past the filter's timeout still reads only.
+    private static readonly AsyncLocal<InboundFiltering?> Filter = new();
+
+    /// <summary>The source's filter this flow runs for, whatever runs in it: it reads, and writes, enqueues and sends to no vendor.</summary>
+    public static InboundFiltering? Filtering => Filter.Value;
+
+    /// <summary>Makes what runs from here, until the result is disposed, <paramref name="filtering"/>'s.</summary>
+    public static FilterRestore Filters(InboundFiltering filtering)
+    {
+        var outer = Filter.Value;
+        Filter.Value = filtering;
+        return new FilterRestore(outer);
+    }
+
     /// <summary>
     /// The call what a check sends is part of, holding no authority of it: the call an admission admits, or what sent the call a
     /// policy checks. What that call keeps depends on it.
@@ -104,9 +119,11 @@ internal static class AmbientOperation
         var outer = Running.Value;
         var hook = Hook.Value;
         var checkedFor = Checked.Value;
+        var filtering = Filter.Value;
         Running.Value = null;
         Hook.Value = null;
         Checked.Value = null;
+        Filter.Value = null;
         // Nor is what it runs part of the call's dev trace: an outcome recorder's statements are its own.
         var captured = DevCapture.Enter(null);
         // Nor any step's: what it reports is no one's.
@@ -122,6 +139,7 @@ internal static class AmbientOperation
             Running.Value = outer;
             Hook.Value = hook;
             Checked.Value = checkedFor;
+            Filter.Value = filtering;
         }
     }
 
@@ -167,5 +185,10 @@ internal static class AmbientOperation
     public readonly struct HookRestore(HookHolder? outer) : IDisposable
     {
         public void Dispose() => Hook.Value = outer;
+    }
+
+    public readonly struct FilterRestore(InboundFiltering? outer) : IDisposable
+    {
+        public void Dispose() => Filter.Value = outer;
     }
 }

@@ -491,6 +491,13 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Forbidden)]
     public const string InboundHandedElsewhere = "inbound.handed_elsewhere";
 
+    /// <summary>
+    /// A read a source's filter sent past the lookups its source's filters may have running at once: the delivery is kept
+    /// without the filter's decision.
+    /// </summary>
+    [LeveeCode(ErrorKind.Unavailable)]
+    public const string InboundFilterBusy = "inbound.filter_busy";
+
     /// <summary>A vendor's delivery whose attempts were spent on failures that may pass: kept, and replayable.</summary>
     [LeveeCode(ErrorKind.Unavailable)]
     public const string InboundAttemptsSpent = "inbound.attempts_spent";
@@ -682,7 +689,7 @@ public static class LeveeErrors
         Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, HolderElsewhere, RoleRefused, LastOwner, Taken, ParentHeld, Uninvited, InvitationAnotherAddress, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, AccessReserved, ReceiptUnavailable, StaffConnectionQueued, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed, ViewChanged,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
-        ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderConsentRequired, ProviderConsentSuperseded, ProviderConsentDiscontinued, ProviderConsentUnknown, ProviderEndpointRefused, ProviderDestinationRefused, ProviderRequestTooLarge, WebhookEventUnknown, JobDeadlinePassed, EffectInFlight, EffectMayHaveActed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundHandedElsewhere, InboundAttemptsSpent,
+        ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderConsentRequired, ProviderConsentSuperseded, ProviderConsentDiscontinued, ProviderConsentUnknown, ProviderEndpointRefused, ProviderDestinationRefused, ProviderRequestTooLarge, WebhookEventUnknown, JobDeadlinePassed, EffectInFlight, EffectMayHaveActed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundHandedElsewhere, InboundFilterBusy, InboundAttemptsSpent,
         QuotaExceeded, FlagOff, StaffOnly, ApprovalRequired, RoleUnknown, RoleTaken, RoleHeld, RoleAtParent, AccessUnassignable,
     };
 }

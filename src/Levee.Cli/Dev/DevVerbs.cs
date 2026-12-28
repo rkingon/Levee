@@ -133,7 +133,7 @@ internal static partial class DevVerbs
             await output.WriteLineAsync(replayed.Webhook is null
                 ? $"{replayed.Host} {replayed.Route} answered {replayed.Status}: {replayed.Message ?? "not a webhook route there"}."
                 : $"{replayed.Host} {replayed.Route} ({replayed.Webhook}, {(replayed.Signed == "fixture" ? "the fixture's headers" : $"signed as {replayed.Signed}")}) answered {replayed.Status}"
-                    + (replayed.Message is { } message ? $": {message}" : "."));
+                    + (replayed.Message is { } message ? $": {message}" : replayed.Inbox == "declined" ? ", declined by its source's filter: nothing kept." : "."));
         }
         return replayed.Webhook is not null && replayed.Status is >= 200 and < 300 ? 0 : 1;
     }

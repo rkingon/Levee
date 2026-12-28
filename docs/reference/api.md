@@ -477,6 +477,10 @@ there to write it with.
 - `ListAsync(string! source, System.DateTimeOffset since, int take, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.InboundDeliveryView!>!>!`: The deliveries of `source` last received since `since`, oldest first, at most `take`.
 - `ReplayAsync(System.Guid delivery, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.InboundReplay>!`: Processes a delivery that failed, was refused or was rejected again, from the handler of an operation that writes: a new budget of attempts, and what its writes committed and what it decided kept, so it resumes where it was.
 
+**`Levee.IInboundFilter<TRecord>`**: A webhook source's check of a verified delivery before the inbox keeps it, implemented beside `IInboundSource`: a vendor whose webhooks are account-wide sends what isn't the app's too, and a delivery it declines is answered 2xx and keeps nothing, no row, no dedupe marker and no job. Bounded by `InboundOptions.FilterTimeout`; a check that doesn't decide in time, throws, or whose read fails keeps the delivery, as one without a filter would.
+
+- `KeepsAsync(TRecord! record, Levee.InboundArrival! arrival, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Whether the inbox keeps this delivery, verified and read as `TRecord`: false declines it. What it reads it reads through `InboundArrival.ReadAsync` as the connection; nothing it runs writes, enqueues or sends to a vendor.
+
 **`Levee.IInboundHook<TRecord>`**: What a vendor's delivery does in the platform, whichever way it came in: a webhook's source (`IInboundSource`) is one. A vendor with no webhook implements this alone, its connections polled (`InboundOptions.PollFrom`).
 
 - `DeliverAsync(TRecord! record, Levee.InboundDelivery! delivery, Levee.InboundSender! send, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: What the delivery does in the platform, sent through `send` as its connection: run again until it succeeds, refuses, or its attempts are spent, so each write is a named step answered what it committed. A refusal ends the delivery, kept and replayable; a failure that may pass (`Error.Transient`) tries it again later.
@@ -683,6 +687,15 @@ there to write it with.
 
 - `const Subject = "levee.identity" -> string!`: The subject of the `SystemPrincipal` each of sign-in's sends is made as.
 
+**`Levee.InboundArrival`**: A verified delivery as a source's filter sees it, before anything of it is kept: the connection its route named, bound as it would be processed, its envelope, and its one way to read, as the connection.
+
+- `Binding { get; } -> Levee.InboundBinding!`: Where the connection's deliveries are processed: what a lookup the filter keeps of its own is keyed by.
+- `Connection { get; } -> string!`: The connection, as the route named it (`{connection}`).
+- `Envelope { get; } -> Levee.InboundEnvelope!`: The delivery as the vendor sent it, verified.
+- `Partition { get; } -> string?`: The partition the connection's root is bound to, as `InboundDelivery.Partition`; null for a connection bound otherwise.
+- `ReadAsync<TResult>(Levee.IOperation<TResult>! read, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TResult>>!`
+- `Root { get; } -> string?`: The name of the root the connection is, as `InboundDelivery.Root`; null for a source's only unnamed root.
+
 **`Levee.InboundBinding`**: Where a connection's deliveries are processed, decided as each is accepted and required again as it's processed: a connection reassigned or moved since isn't processed as whoever holds it now.
 
 - `static InScope(string! namespace, string! scope) -> Levee.InboundBinding!`: Processed in `scope`, as the caller its principal is.
@@ -758,6 +771,7 @@ there to write it with.
 - `Connect { get; set; } -> System.Func<System.IServiceProvider!, string!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Levee.InboundConnection?>>?`: The connection a delivery names in its route, read once from where the app keeps it: null when there's none (the vendor is answered 401, or the delivery isn't processed); a throw when it can't be read now (503, or tried again).
 - `ConnectFrom<TRoot, TKey>(System.Linq.Expressions.Expression<System.Func<TRoot!, Levee.Sealed<TKey!>?>!>![]! keys, System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! secret, Levee.InboundKeyText text = Levee.InboundKeyText.Utf8, System.Linq.Expressions.Expression<System.Func<TRoot!, bool>!>? where = null, System.Linq.Expressions.Expression<System.Func<TRoot!, string?>!>? account = null) -> void`
 - `ConnectFrom<TRoot, TKey>(string! root, System.Linq.Expressions.Expression<System.Func<TRoot!, Levee.Sealed<TKey!>?>!>![]! keys, System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! secret, Levee.InboundKeyText text = Levee.InboundKeyText.Utf8, System.Linq.Expressions.Expression<System.Func<TRoot!, bool>!>? where = null, System.Linq.Expressions.Expression<System.Func<TRoot!, string?>!>? account = null) -> void`
+- `FilterTimeout { get; set; } -> System.TimeSpan`: How long a source's filter (`IInboundFilter`) has to decide, from a millisecond to 5 seconds: past it, the delivery is kept as if the filter had kept it, and its lookup goes on detached, still only reading.
 - `HeldBy<TPort>(System.TimeSpan term, string! queue) -> void`
 - `HoldFrom<TRoot>(System.Linq.Expressions.Expression<System.Func<TRoot!, bool>!>? where = null) -> void`
 - `IdentifyByBody { get; set; } -> bool`: Deliveries are told apart by their body's hash, for a vendor that names no event: two identical events are one delivery, and the same event encoded twice is two.
@@ -1034,6 +1048,7 @@ there to write it with.
 - `const IdempotencyReplayed = "idempotency.replayed" -> string!`: The key's request was done already, its result not kept: it carries a secret, shown once.
 - `const InboundAttemptsSpent = "inbound.attempts_spent" -> string!`: A vendor's delivery whose attempts were spent on failures that may pass: kept, and replayable.
 - `const InboundBindingChanged = "inbound.binding_changed" -> string!`: A delivery whose connection is gone or rebound since it was accepted (reassigned, moved scope): never processed as its holder now.
+- `const InboundFilterBusy = "inbound.filter_busy" -> string!`: A read a source's filter sent past the lookups its source's filters may have running at once: the delivery is kept without the filter's decision.
 - `const InboundHandedElsewhere = "inbound.handed_elsewhere" -> string!`: A platform-bound delivery handed to a partition after writing at the platform's level, or to another than an earlier attempt: it goes to one partition, once, so it ends refused.
 - `const InboundUndecided = "inbound.undecided" -> string!`: A delivery found what decides its next step undecided (no project takes the conversation): tried later, nothing recorded.
 - `const InboundUnreadable = "inbound.unreadable" -> string!`: A delivery whose payload isn't its source's record, or names no event: kept, not processed.
