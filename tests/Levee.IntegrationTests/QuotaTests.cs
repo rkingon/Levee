@@ -262,7 +262,7 @@ public sealed class QuotaTests(PostgresFixture postgres) : IClassFixture<Postgre
         var address = NewAddress();
         Assert.True((await dispatcher.SendAsync(new SignUpProbe(new ProbeAddress(address)), Caller(), Ct)).IsSuccess);
         var rows = await postgres.CountAsync("select count(*) from levee_quota where name = 'probe.sign_ups'");
-        await postgres.ExecuteAsync(LeveeSchema.Upgrade() + LeveeSchema.Grants("app"));
+        await postgres.ExecuteAsync(PostgresFixture.SchemaUpgrade + LeveeSchema.Grants("app"));
         Assert.True((await dispatcher.SendAsync(new SignUpProbe(new ProbeAddress(address)), Caller(), Ct)).IsSuccess);
 
         Assert.Equal(LeveeErrors.QuotaExceeded, (await dispatcher.SendAsync(new SignUpProbe(new ProbeAddress(address)), Caller(), Ct)).Error?.Code);
@@ -291,7 +291,7 @@ public sealed class QuotaTests(PostgresFixture postgres) : IClassFixture<Postgre
         }
         finally
         {
-            await postgres.ExecuteAsync(LeveeSchema.Upgrade() + LeveeSchema.Grants("app"));
+            await postgres.ExecuteAsync(PostgresFixture.SchemaUpgrade + LeveeSchema.Grants("app"));
         }
 
         Assert.DoesNotContain(await ProblemsAsync(host), p => p.Contains("QuotaBy.Member", StringComparison.Ordinal));
@@ -311,7 +311,7 @@ public sealed class QuotaTests(PostgresFixture postgres) : IClassFixture<Postgre
             select n, k, w, w + interval '3600 seconds', 1
             from (select to_timestamp(floor(extract(epoch from clock_timestamp()) / 3600) * 3600) as w) s,
               (values ('probe.stamps', 's:{ada.Subject}'), ('probe.lookups', 'c:{tenant}')) as kept(n, k);
-            {LeveeSchema.Upgrade()}
+            {PostgresFixture.SchemaUpgrade}
             {LeveeSchema.Grants("app")}
             """);
 

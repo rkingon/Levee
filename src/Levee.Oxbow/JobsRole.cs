@@ -51,6 +51,12 @@ internal static partial class JobsRoleChecks
         "Oxbow's queue isn't held to who enqueues: {0}. Fix: as the owner, run what dotnet levee db jobs-guard prints (an install "
         + "from before 0.0.1-alpha.5), then what dotnet levee db grants <app_role> --jobs-role <jobs_role> prints.");
 
+    public static readonly StartupCheck OxbowBehind = new(Area, OxbowSql.Behind + " " + OxbowSql.BehindFix);
+
+    public static readonly StartupCheck OxbowBehindPrefixed = new(Area, OxbowSql.Behind + " " + OxbowSql.BehindFixPrefixed);
+
+    public static readonly StartupCheck OxbowUnreachable = new(Area, OxbowSql.Unreachable);
+
     /// <summary>A job whose args name someone the row's insert wasn't held to: one the database couldn't read (sealed), forged.</summary>
     public static readonly RunTimeCheck ForgedEnqueuer = new(Area,
         "Job {0} runs as {1}, but was enqueued by {2}, so it isn't run. Fix: enqueue through IJobs, which stores who enqueues as "
@@ -117,6 +123,39 @@ internal static partial class JobsRoleChecks
         return string.IsNullOrEmpty(missing) ? null : missing;
     }
 
+    /// <summary>
+    /// Oxbow's functions Levee's own call, read from the catalog as any role sees it: the queue at <see cref="OxbowSql.Version"/>, and
+    /// each function there, executable by whoever owns Levee's cancel of a job. Asked only of a role that may read Oxbow's version, as
+    /// its grants give both; one that can't is the grants' to name.
+    /// </summary>
+    internal static async Task<string?> FunctionsAsync(DbConnection connection, DbTransaction? transaction, OxbowOptions options, CancellationToken ct)
+    {
+        var prefix = options.TablePrefix;
+        if (await ScalarAsync<bool?>(connection, transaction, $"select has_table_privilege('public.{prefix}migration', 'select')", ct) != true)
+        {
+            return null;
+        }
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = $"""
+            select (select coalesce(max(version), 0) from public.{prefix}migration),
+              (select string_agg(f.name || ' (' || coalesce(o.rolname, 'missing') || ')', ', ' order by f.name)
+               from unnest(@functions::text[]) f(name)
+               left join pg_catalog.pg_proc w on w.oid = to_regprocedure('public.levee_{prefix}cancel_job(bigint)')
+               left join pg_catalog.pg_roles o on o.oid = w.proowner
+               where to_regprocedure(f.name) is null or (o.rolname is not null and not has_function_privilege(o.rolname, to_regprocedure(f.name), 'execute')))
+            """;
+        command.Parameters.Add(new NpgsqlParameter("functions", OxbowSql.Functions(prefix)));
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        await reader.ReadAsync(ct);
+        var installed = reader.GetInt32(0).ToString(CultureInfo.InvariantCulture);
+        if (reader.GetInt32(0) >= OxbowSql.Version)
+        {
+            return reader.IsDBNull(1) ? null : JobsRoleChecks.OxbowUnreachable.Format(prefix, installed, reader.GetString(1));
+        }
+        return prefix == "oxbow_" ? JobsRoleChecks.OxbowBehind.Format(prefix, installed) : JobsRoleChecks.OxbowBehindPrefixed.Format(prefix, installed);
+    }
+
     /// <summary>The app's role, on its own connection: enqueue on Oxbow's queue, nothing more.</summary>
     internal static async Task<IReadOnlyList<string>> AppAsync(DbConnection connection, DbTransaction? transaction, OxbowOptions options,
         IReadOnlyList<string> tables, CancellationToken ct)
@@ -124,6 +163,10 @@ internal static partial class JobsRoleChecks
         if (await GuardAsync(connection, transaction, options, ct) is { } missing)
         {
             return [JobsRoleChecks.GuardMissing.Format(missing)];
+        }
+        if (await FunctionsAsync(connection, transaction, options, ct) is { } behind)
+        {
+            return [behind];
         }
         var role = await ScalarAsync<string>(connection, transaction, "select current_user::text", ct);
         var job = JobTableOf(options);
@@ -169,6 +212,10 @@ internal static partial class JobsRoleChecks
         if (await GuardAsync(connection, null, options, ct) is { } missing)
         {
             return [JobsRoleChecks.GuardMissing.Format(missing)];
+        }
+        if (await FunctionsAsync(connection, null, options, ct) is { } behind)
+        {
+            return [behind];
         }
         var job = JobTableOf(options);
         var workerGrants = WorkerGrants(options.TablePrefix);

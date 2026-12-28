@@ -31,7 +31,8 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
     /// <summary>What the Host logged of a refusal it answered as its own failure: a bug's message, with its fix.</summary>
     private string Logged() => string.Join("\n", _logs.Entries.Select(e => e.Exception?.Message).OfType<string>());
 
-    private IHost Build(bool works, bool approvals = true)
+    /// <param name="poll">How seldom Oxbow polls the queue, so a job reaches its worker sooner only by its queue's wake.</param>
+    private IHost Build(bool works, bool approvals = true, TimeSpan? poll = null)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Logging.AddProvider(_logs);
@@ -47,6 +48,7 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
                 {
                     o.Queues["cancels"] = new QueueOptions { MaxWorkers = 4 };
                 }
+                o.FetchPollInterval = poll ?? o.FetchPollInterval;
             })
             .AddLeveeJobs();
         builder.Services.AddSingleton<IRetryPolicy, RetrySoon>();
@@ -170,6 +172,35 @@ public sealed class StaffAdminJobsTests(PostgresFixture postgres) : IClassFixtur
         Assert.Equal(1, Cancellable.Runs[id]);
         Assert.Equal(ada.Subject, await postgres.TextAsync("select subject from levee_audit where operation = 'probe.run_cancellable' and scope = $1", ada.Tenant));
         Assert.Equal("Completed", await RetriedAsync(writer, job, await AttemptedAsync(job)));
+    }
+
+    /// <summary>
+    /// The queue polled once a minute, its worker started and idle before staff retry: the job runs again within moments only
+    /// because the retry wakes its queue. How long it took is written out, never asserted.
+    /// </summary>
+    [Fact]
+    public async Task A_retried_job_starts_as_staffs_retry_commits_not_at_the_queues_next_poll()
+    {
+        using var worker = Build(works: true, poll: TimeSpan.FromMinutes(1));
+        var ada = NewMember();
+        var (job, id) = await QueuedAsync(worker, ada);
+        var attempted = await EndedAsync(job);
+        await worker.StartAsync(Ct);
+        // Past the producer's first fetch as it starts, which would find the job by itself.
+        await Task.Delay(TimeSpan.FromSeconds(1), Ct);
+
+        Assert.Equal("Retried", await RetriedAsync(worker, job, attempted));
+        var retried = DateTime.UtcNow;
+        var deadline = retried.AddSeconds(20);
+        while (await StateAsync(job) != "completed" && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(20, Ct);
+        }
+        await worker.StopAsync(Ct);
+
+        Assert.Equal("completed", await StateAsync(job));
+        Assert.Equal(1, Cancellable.Runs[id]);
+        TestContext.Current.TestOutputHelper?.WriteLine($"retried to completed: {(DateTime.UtcNow - retried).TotalMilliseconds:F0} ms");
     }
 
     private async Task<DateTimeOffset?> AttemptedAsync(long job) =>

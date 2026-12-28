@@ -25,6 +25,7 @@ public sealed partial class ReleaseUpgradeTests
         var owner = await InstalledAsync("unmoved",
             await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct),
             await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
+        await OwnerAsync(owner, PostgresFixture.OxbowUpgrade);
         var tool = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants));
         Assert.Equal(Unmoved, tool.MessageText);
         Assert.Null(tool.Hint);
@@ -39,7 +40,7 @@ public sealed partial class ReleaseUpgradeTests
             Assert.Contains(Unmoved, refused.Message, StringComparison.Ordinal);
         }
 
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
         await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
 
         Assert.Empty(await StartProblemsAsync(app));
@@ -63,9 +64,10 @@ public sealed partial class ReleaseUpgradeTests
                 await File.ReadAllTextAsync(Path.Combine(printed, "grants.sql"), Ct));
         if (made != "fresh")
         {
+            await OwnerAsync(owner, PostgresFixture.OxbowUpgrade);
             var tool = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants));
             Assert.Equal(PostgresChecks.RoleSetsNotInstalled.Format("public", ""), tool.MessageText);
-            await OwnerAsync(owner, LeveeSchema.Upgrade());
+            await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
         }
         await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
 

@@ -40,7 +40,7 @@ public sealed partial class ReleaseUpgradeTests
         var (owner, app) = await InvitedAsync("0.14.0");
         var before = await OwnerScalarAsync(owner, Kept);
 
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
         await OwnerAsync(owner, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
 
         Assert.Equal(before, await OwnerScalarAsync(owner, Kept));
@@ -64,7 +64,7 @@ public sealed partial class ReleaseUpgradeTests
         var (owner, app) = await InvitedAsync("0.14.0");
         var before = await OwnerScalarAsync(owner, Kept);
 
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
         await OwnerAsync(owner, PostgresFixture.Grants);
 
         Assert.Equal(before, await OwnerScalarAsync(owner, Kept));

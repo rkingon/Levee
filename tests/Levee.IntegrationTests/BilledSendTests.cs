@@ -881,7 +881,7 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
         await AsOwner("create role app login password 'app' nosuperuser nobypassrls nocreatedb nocreaterole; create role jobs login password 'jobs' nosuperuser nobypassrls nocreatedb nocreaterole; revoke create on schema public from public;");
         await AsOwner(await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), ct));
         await AsOwner(SampleDbContext.Sql + PostgresFixture.SampleHeld);
-        await AsOwner(LeveeSchema.Upgrade());
+        await AsOwner(PostgresFixture.SchemaUpgrade);
         await AsOwner(PostgresFixture.Modules);
         var stale = await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), ct);
         var app = new NpgsqlConnectionStringBuilder(tls.Verified(container.GetConnectionString())) { Username = "app", Password = "app" }.ConnectionString;
@@ -984,7 +984,7 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
         using var host = Build();
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         var before = await dispatcher.SendAsync(new ReadMeter("acme", "p-1"), ada, ct);
-        await AsOwner(LeveeSchema.Upgrade() + "\n" + PostgresFixture.Modules);
+        await AsOwner(PostgresFixture.SchemaUpgrade + "\n" + PostgresFixture.Modules);
         // The upgrade alone grants every writer to the runtime role it names: an instance of any release keeps recording
         // before the grants are run again.
         await using (var upgraded = new NpgsqlConnection(tls.Verified(container.GetConnectionString())))

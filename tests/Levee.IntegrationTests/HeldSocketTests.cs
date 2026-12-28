@@ -98,7 +98,8 @@ public sealed class HeldSocketTests(OwnPostgresFixture postgres) : IClassFixture
     /// A node: its own name, its holders on the "sockets" queue and deliveries on "default". Supervised, its supervisor starts
     /// holders on its own; otherwise a test holds by hand. Its connections may go through <paramref name="proxy"/>, to be cut.
     /// </summary>
-    private async Task<Node> StartAsync(Database db, string name, bool supervised = false, TimeSpan? lease = null, TimeSpan? term = null, PostgresCut? proxy = null)
+    private async Task<Node> StartAsync(Database db, string name, bool supervised = false, TimeSpan? lease = null, TimeSpan? term = null, PostgresCut? proxy = null,
+        TimeSpan? poll = null)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = "none";
@@ -114,6 +115,7 @@ public sealed class HeldSocketTests(OwnPostgresFixture postgres) : IClassFixture
             {
                 o.Queues["default"] = new QueueOptions { MaxWorkers = 4 };
                 o.Queues["sockets"] = new QueueOptions { MaxWorkers = 4 };
+                o.FetchPollInterval = poll ?? o.FetchPollInterval;
             })
             .AddLeveeJobs().AddArgsEncryption(_ => { });
         builder.Services.AddSingleton<IRetryPolicy, RetrySoon>();
@@ -307,6 +309,26 @@ public sealed class HeldSocketTests(OwnPostgresFixture postgres) : IClassFixture
         Assert.Equal(HoldEnd.Ended, await heldB.WaitAsync(TimeSpan.FromSeconds(30), Ct));
         await Until(async () => await HooksAsync(db) == "e1,e2", "both processed");
         Assert.Equal(["a", "b"], SocketVendor.Of(line).Nodes);
+    }
+
+    /// <summary>
+    /// The holders' queue polled every 3 minutes: the holder the supervisor queues reaches its worker before then only because its
+    /// insert wakes the queue, however long the queue's leader takes to start supervising. How long it took is written out.
+    /// </summary>
+    [Fact]
+    public async Task A_holder_the_supervisor_queues_starts_as_it_commits_not_at_the_queues_next_poll()
+    {
+        var db = await DatabaseAsync();
+        await using var vendor = await VendorSocket.StartAsync(Ct);
+        await using var node = await StartAsync(db, "prompt", supervised: true, poll: TimeSpan.FromMinutes(3));
+        // Past the holders' producer's first fetch as it starts, which would find a holder by itself.
+        await Task.Delay(TimeSpan.FromSeconds(1), Ct);
+        var (line, _) = await LineAsync(node);
+        SocketVendor.For(line, vendor.Url);
+        var connected = DateTime.UtcNow;
+
+        await vendor.ConnectedAsync(Ct).WaitAsync(TimeSpan.FromSeconds(90), Ct);
+        TestContext.Current.TestOutputHelper?.WriteLine($"connected to held: {(DateTime.UtcNow - connected).TotalMilliseconds:F0} ms");
     }
 
     [Fact]

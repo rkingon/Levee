@@ -387,16 +387,8 @@ internal sealed partial class DrainWakeListener(IServiceProvider services, ILogg
                         return reader.GetString(2) is "available" or "pending" or "scheduled" or "retryable" ? asked : waited!.Value.Arrived;
                     }
                 }
+                // A job met waiting stays locked until this commits, so a fetch meanwhile skips it: Oxbow wakes its queue again then.
                 met = await client.InsertAsync(connection, transaction, new DrainEvents(drain.Name), DrainWake.Schedule(drain.Options, woken: true), ct);
-                // Meeting the job locks its row until this commits, and a fetch meanwhile skips it, its own wake spent: Oxbow's
-                // queue wake again, on its channel, delivered as the lock goes.
-                if (met.UniqueSkippedAsDuplicate && met.Job.State == JobState.Available)
-                {
-                    await using var again = new NpgsqlCommand("select pg_notify($1, $2)", connection, transaction);
-                    again.Parameters.AddWithValue($"{oxbow.Schema}.{oxbow.TablePrefix}insert");
-                    again.Parameters.AddWithValue(JsonSerializer.Serialize(new { queue = met.Job.Queue }));
-                    await again.ExecuteNonQueryAsync(ct);
-                }
                 await transaction.CommitAsync(ct);
             }
             if (!met.UniqueSkippedAsDuplicate)

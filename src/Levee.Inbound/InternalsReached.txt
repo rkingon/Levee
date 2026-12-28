@@ -309,3 +309,5 @@ Levee.Oxbow.OperationUnavailableException.OperationUnavailableException(string)
 Levee.Oxbow.Run
 Levee.Oxbow.Run.Ending(Levee.Error)
 Levee.Oxbow.Run.Told(System.Collections.Generic.IReadOnlyList<Oxbow.AttemptError>)
+Levee.OxbowSql
+Levee.OxbowSql.Refusal(params string[])

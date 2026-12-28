@@ -1977,6 +1977,12 @@ The drains' role would be …, which LeveePostgresOptions.… names too, and a d
 The inbound source … was driven by a test in a Host that doesn't compose Levee's inbound module, so nothing would poll or hold it. Fix: reference the Levee.Inbound package from the project that declares the app's context, <PackageReference Include="Levee.Inbound" />, and install it in the test's database with Modules = LeveeComposition.Modules on LeveePostgresOptions.
 ```
 
+### Jobs behind
+
+```text wrap
+Oxbow's queue public.…job is at schema version …, and Levee's functions call what version 4 installs (…job_insert, …job_cancel, …job_retry), so a job couldn't be enqueued, cancelled or retried. Fix: as the owner, before the grants, what dotnet levee db schema --jobs prints (LeveeJobsSchema.Create()), which applies Oxbow's migrations past the version installed; where the app's own migrations install Oxbow's tables, in a new migration of the app's: migrationBuilder.Sql(LeveeJobsSchema.Create()).
+```
+
 ### Jobs without guard
 
 ```text wrap

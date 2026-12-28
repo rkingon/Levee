@@ -824,6 +824,23 @@ public sealed class DevDatabaseTests : IDisposable
     }
 
     [Fact]
+    public async Task Oxbows_tables_the_apps_migrations_leave_below_the_version_levee_calls_are_refused_naming_the_migration_to_add()
+    {
+        var app = App(tool: null, dotnetEf: true, new DevDatabase.Migration("1_Init", "/app/src/A/A.csproj", AddsLeveeSchema: true, InstallsJobs: true));
+        var owner = new Owner(OwnerState.Empty);
+
+        var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.ProvisionAsync(app, Defaults, owner, Connection, "/app", (_, _, _) =>
+        {
+            owner.State = owner.State with { LeveeSchema = true, JobsVersion = 3, JobsGuard = true, Applied = new HashSet<string>(["1_Init"]) };
+            return Task.FromResult((0, ""));
+        }, Ct));
+
+        Assert.StartsWith("Oxbow's queue public.oxbow_job is at schema version 3, and Levee's functions call what version 4 installs", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("migrationBuilder.Sql(LeveeJobsSchema.Create())", refused.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(owner.Ran, sql => sql.Contains("levee_oxbow_cancel_job", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task What_the_apps_Tool_makes_as_the_owner_dev_leaves_to_it()
     {
         var tool = Directory.CreateDirectory(Path.Combine(_dir, "src", "Acme.Desk.Tool")).FullName;

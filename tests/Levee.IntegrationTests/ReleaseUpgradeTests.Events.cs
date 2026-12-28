@@ -48,7 +48,7 @@ public sealed partial class ReleaseUpgradeTests
 
     /// <summary>What the owner's deploy runs from 0.17.0: core's upgrade, the modules the app composes, then the grants.</summary>
     private static string Deployed() =>
-        $"{LeveeSchema.Upgrade()}\n{LeveeSchema.Modules(LeveeComposition.Modules)}\n{PostgresFixture.Grants}\n{LeveeSchema.DrainGrants("drain")}";
+        $"{PostgresFixture.SchemaUpgrade}\n{LeveeSchema.Modules(LeveeComposition.Modules)}\n{PostgresFixture.Grants}\n{LeveeSchema.DrainGrants("drain")}";
 
     private async Task<string> AsDrainAsync(string owner, string sql)
     {
@@ -165,7 +165,7 @@ public sealed partial class ReleaseUpgradeTests
 
         var before = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(owner, LeveeSchema.DrainGrants("drain")));
         Assert.Equal("", await AsDrainAsync(owner, Moves()));
-        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
         var upgraded = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(owner, LeveeSchema.DrainGrants("drain")));
         Assert.Equal("", await AsDrainAsync(owner, Moves()));
         var fresh = $"fresh_{Guid.CreateVersion7():N}"[..30];

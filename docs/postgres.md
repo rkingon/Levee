@@ -208,7 +208,10 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
   message naming this fix, and a read of `IBilledSends` fails. Until one from before 0.0.1-alpha.6.6 is upgraded (with `LeveeJobsSchema.Upgrade` too where it
   has jobs) and the grants run again after it, neither does a Host whose catalog reads at a parent's level, nor one whose jobs' operations
   declare a discard ([Jobs & processes](jobs.md#a-job-that-ends-unfinished)); and a caller held to a parent is refused at
-  its first operation.
+  its first operation. Oxbow's tables are brought to the version Levee calls (4, from 0.27.0) by `LeveeJobsSchema.Create()`,
+  which the Tool runs every deploy before the modules and the grants; where the app's own migrations install them, a
+  migration of the app's runs it. Until it's applied, the grants, the inbound module's install and a Host's start refuse,
+  each naming that fix ([From 0.26 to 0.27](deploying.md#from-026-to-027)).
 - **Upgrading to keys compared exactly (0.15.0).** The upgrade moves each isolation policy an earlier installer of
   Levee's wrote on the app's tables to the key compared exactly, maps each partition's parent again where the mapping
   kept another spelling than the table naming it, and moves every kept read on where anything changed. It moves a policy

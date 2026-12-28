@@ -686,9 +686,10 @@ strands runs still queued; a stored name resolves only to the input of a registe
 cancelled, never loaded. The catalog publishes what each process keeps, its input and each step's result, and `dotnet levee diff`
 holds them across a deploy a run outlives ([What's in it](clients.md#whats-in-it)).
 
-Steps need Oxbow's schema version 3. A fresh installation gets it from `dotnet levee db schema --jobs`; an older one
-applies Oxbow's pending migrations (`OxbowSchema.GetMigrations(fromVersion: 2)`), then runs
-`dotnet levee db grants <role> --jobs-role <jobs_role>` again. A step's keys need `LeveeSchema.Upgrade` from alpha.5, which names Oxbow's
+Levee needs Oxbow's schema version 4, whose functions its own SQL inserts, cancels and retries a job through. A fresh
+installation gets it from `dotnet levee db schema --jobs`; an older one from `LeveeJobsSchema.Create()`, which the Tool
+runs every deploy and which applies Oxbow's migrations past the version installed, then the grants again
+([From 0.26 to 0.27](deploying.md#from-026-to-027)). A step's keys need `LeveeSchema.Upgrade` from alpha.5, which names Oxbow's
 job table for their sweep ([Postgres](postgres.md)); until it's run, a step's write is refused before its handler runs.
 
 ### A step that runs for minutes
@@ -1112,7 +1113,9 @@ dotnet levee db jobs-guard                              # for an install from be
 ```
 
 An app whose own migrations install Oxbow's tables (`OxbowSchema.GetMigrations`) runs what `dotnet levee db jobs-guard`
-prints after them, in the same migration.
+prints after them, in the same migration, and a migration running `LeveeJobsSchema.Create()` where a release of Levee needs a
+later version of Oxbow's schema: until it's applied, the grants, the inbound module's install and a Host's start refuse,
+each naming it.
 
 ## What holds it
 

@@ -633,6 +633,24 @@ Jobs seal their inputs (AddLeveeJobs(sealSecrets: true)), and their sealing has 
 The runtime role may write … past its writers (insert, update, delete or truncate), so a marker could be forged, settled or removed. Fix: as the schema's owner, run this release's grants (LeveeSchema.Grants, dotnet levee db grants), which reset the role to its read of it.
 ```
 
+### Oxbow behind
+
+```text wrap
+Oxbow's queue public.…job is at schema version …, and Levee's functions call what version 4 installs (…job_insert, …job_cancel, …job_retry), so a job couldn't be enqueued, cancelled or retried. Fix: as the owner, before the grants, what dotnet levee db schema --jobs prints (LeveeJobsSchema.Create()), which applies Oxbow's migrations past the version installed; where the app's own migrations install Oxbow's tables, in a new migration of the app's: migrationBuilder.Sql(LeveeJobsSchema.Create()).
+```
+
+### Oxbow behind prefixed
+
+```text wrap
+Oxbow's queue public.…job is at schema version …, and Levee's functions call what version 4 installs (…job_insert, …job_cancel, …job_retry), so a job couldn't be enqueued, cancelled or retried. Fix: as the owner, once, before the grants, the SQL of OxbowSchema.GetMigrations(…, 4, "public", "…").
+```
+
+### Oxbow unreachable
+
+```text wrap
+Oxbow's queue public.…job records schema version …, but Levee's functions can't call …. Fix: as the owner, grant execute on each function to the role named beside it; one dropped since is made again by Oxbow's version 4 script (OxbowSchema.GetMigrations(3, 4, "public", "…")), its create function statements alone.
+```
+
 ### Several discards
 
 ```text wrap
