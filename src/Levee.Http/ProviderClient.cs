@@ -962,16 +962,15 @@ public sealed class ProviderClient<TClient>
     /// <summary>
     /// What the wire says of an <see cref="Acts.Once"/> send: landed on the vendor's own 2xx, whatever a handler made of it;
     /// unsent where nothing was handed over, or the vendor refused to take it (a 401, a 403 its read said was its credential's, a
-    /// 429), which it didn't act on; pending, for a later run's read, on anything else. A 429 to a request with no body proves
-    /// nothing: .NET's own handler sends one again, unseen, when a reused connection closes under it, so the vendor may have
-    /// acted on the first; one whose body it began writing it never does.
+    /// 429), which it didn't act on; pending, for a later run's read, on anything else. A 429 is a refusal only where
+    /// it answers the one request the attempt sent (<see cref="ProviderAttempt.Refusable"/>).
     /// </summary>
     private static OnceState Landing(ProviderCall call, bool credentialRefused) => call.WireStatus switch
     {
         _ when !call.EverReached => OnceState.Unsent,
         >= 200 and < 300 => OnceState.Landed,
         401 => OnceState.Unsent,
-        429 when call.Request.Body is { Bytes.Length: > 0 } => OnceState.Unsent,
+        429 when call.Refusable => OnceState.Unsent,
         403 when credentialRefused => OnceState.Unsent,
         _ => OnceState.Pending,
     };

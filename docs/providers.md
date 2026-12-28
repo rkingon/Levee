@@ -563,9 +563,9 @@ of the provider's that hands one over twice is refused there.
 
 How a call ends is the wire's to say. The vendor's own 2xx lands the marker, whatever a handler of the app's, the
 action's read or the caller's cancellation made of the answer after; nothing handed over, or a 401 (or a 403 the action's read answers `reply.CredentialRefused()` to), leaves it
-unsent, and the send after a refused credential is under the same claim; so does a 429 to
-a request with a body, taken as the vendor refusing it unacted on, so a later run sends it (one with no body .NET may have sent twice
-over a closed connection, so its 429 is pending); anything else (a 5xx, a timeout, an answer
+unsent, and the send after a refused credential is under the same claim; so does a 429, taken as the
+vendor refusing a request it didn't act on, so a later run sends it; but one answering a request with no body, or with
+`Expect: 100-continue`, is pending, since .NET may have sent that request twice over a closed connection. anything else (a 5xx, a timeout, an answer
 broken off) leaves it pending. A run that finds it landed answers what the read finds and sends nothing; an action that
 answers `Unit` has nothing to find, so there a read's `Unknown` is answered as the landing it is, and a 2xx
 its own read, or its SDK, made a failure of is left pending. One that finds

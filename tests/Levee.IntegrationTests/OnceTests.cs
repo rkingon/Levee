@@ -159,6 +159,60 @@ public sealed class OnceTests(PostgresFixture postgres) : IClassFixture<Postgres
         Assert.Equal(1, _wire.Posts);
     }
 
+    /// <summary>A 429 is sent again by the next run only where the transport can't have sent the request twice before it, judged of the request as it left.</summary>
+    [Theory]
+    [InlineData("none", "unsent", null, 2)]
+    [InlineData("expect", "pending", LeveeErrors.EffectMayHaveActed, 1)]
+    [InlineData("bodiless", "pending", LeveeErrors.EffectMayHaveActed, 1)]
+    public async Task A_throttled_send_is_sent_again_only_where_its_refusal_is_of_the_one_request_it_sent(string edit, string state, string? again, int posts)
+    {
+        using var host = Build();
+        var (tenant, ada) = NewTenant();
+        var key = NewKey();
+        _wire.Then(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests))).Then(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        _wire.Reads = _ => HttpStatusCode.Accepted;
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+
+        await dispatcher.SendAsync(new PostPing(tenant, key, Edit: edit), ada, Ct);
+        var marker = await MarkerAsync(key);
+        var rerun = await dispatcher.SendAsync(new PostPing(tenant, key, Edit: edit), ada, Ct);
+
+        Assert.Contains($"|{state}|", marker, StringComparison.Ordinal);
+        Assert.Equal(again, rerun.Error?.Code);
+        Assert.Equal(posts, _wire.Posts);
+    }
+
+    /// <summary>An SDK's call that returns with its request still on its way: the request, cancelled, ends the marker pending, and its claim goes well before its lease.</summary>
+    [Fact]
+    public async Task An_sdks_call_that_returns_before_its_request_ends_leaves_its_marker_pending_and_let_go()
+    {
+        using var host = Build();
+        var (tenant, ada) = NewTenant();
+        var key = NewKey();
+        _wire.Then(async ct =>
+        {
+            PostHandler.Reached(key).SetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return PostWire.Letter("never");
+        });
+        _wire.Reads = _ => HttpStatusCode.Accepted;
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+
+        await dispatcher.SendAsync(new PostPing(tenant, key, Edit: "early"), ada, Ct);
+        Result<Unit> rerun;
+        var tries = 0;
+        do
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(100), Ct);
+            rerun = await dispatcher.SendAsync(new PostPing(tenant, key, Edit: "waits"), ada, Ct);
+        }
+        while (rerun.Error?.Code == LeveeErrors.EffectInFlight && ++tries < 50);
+
+        Assert.Contains("|pending|", await MarkerAsync(key), StringComparison.Ordinal);
+        Assert.Equal(1, _wire.Posts);
+        Assert.Equal(LeveeErrors.EffectMayHaveActed, rerun.Error?.Code);
+    }
+
     /// <summary>D1: the marker commits beside the operation, before anything leaves, so the operation's rollback never takes it.</summary>
     [Fact]
     public async Task A_marker_stays_when_its_operation_rolls_back_after_the_send()

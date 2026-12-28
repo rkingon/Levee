@@ -68,6 +68,22 @@ internal sealed class PostApi(ProviderClient<PostApi> post)
         post.SendAsync<Unit>(ProviderRequest.Post("pings", new PostLetterRequest("ada")).WithIdempotencyKey(sendId), _ => Error.Validation("probe.refused", "It failed."),
             c => PingedAsync(sendId, c), ct);
 
+    /// <param name="edit">What <see cref="PostHandler"/> makes of its request before it leaves.</param>
+    [ProviderAction("pings.send_edited", Acts.Once)]
+    public Task<Result<Unit>> PingEditedAsync(string sendId, string edit, CancellationToken ct) =>
+        post.SendAsync<Unit>(ProviderRequest.Post("pings", new PostLetterRequest("ada")).WithHeader(PostHandler.Edit, edit).WithIdempotencyKey(sendId), c => PingedAsync(sendId, c), ct);
+
+    /// <param name="reached">The SDK's request is left on its way once this ends, its call returning then; null waits for its answer.</param>
+    [ProviderAction("pings.send_sdk_early", Acts.Once)]
+    public Task<Result<Unit>> PingEarlyAsync(string sendId, Task? reached, CancellationToken ct) =>
+        post.SendAsync<Unit>(async t =>
+        {
+            var sent = new PostSdk(post.Transport()).PostAsync("ada", t);
+            _ = sent.ContinueWith(s => s.Exception, TaskScheduler.Default);
+            await (reached ?? sent);
+            return Unit.Value;
+        }, sendId, c => PingedAsync(sendId, c), ct);
+
     [ProviderAction("pings.find", Acts.Reads)]
     public Task<Result<Landing<Unit>>> PingedAsync(string sendId, CancellationToken ct) =>
         post.SendAsync<Landing<Unit>>(ProviderRequest.Get($"pings/{Uri.EscapeDataString(sendId)}"), reply => reply.Status switch
@@ -116,6 +132,8 @@ internal sealed class PostHandler : DelegatingHandler
 
     public const string Rewrite = "X-Test-Rewrite";
 
+    public const string Edit = "X-Test-Edit";
+
     public static readonly ConcurrentDictionary<string, TaskCompletionSource> Gates = new();
 
     public static readonly ConcurrentDictionary<string, TaskCompletionSource> Arrived = new();
@@ -132,6 +150,18 @@ internal sealed class PostHandler : DelegatingHandler
             Reached(name).TrySetResult();
             await Gate(name).Task;
             return await base.SendAsync(request, CancellationToken.None);
+        }
+        if (request.Headers.TryGetValues(Edit, out var edits))
+        {
+            switch (edits.Single())
+            {
+                case "expect":
+                    request.Headers.ExpectContinue = true;
+                    break;
+                case "bodiless":
+                    request.Content = null;
+                    break;
+            }
         }
         var response = await base.SendAsync(request, cancellationToken);
         if (request.Headers.Contains(Rewrite) && response.IsSuccessStatusCode)
@@ -206,7 +236,7 @@ public sealed record PostLetterExchanged(string Tenant, string SendId) : IOperat
 }
 
 [Operation("probe.post_ping", "member", Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]
-public sealed record PostPing(string Tenant, string SendId, bool Failing = false) : IOperation<Unit>, IScopedOperation
+public sealed record PostPing(string Tenant, string SendId, bool Failing = false, string? Edit = null) : IOperation<Unit>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
@@ -297,7 +327,9 @@ internal sealed class PostLetterExchangedHandler(PostApi post) : IOperationHandl
 internal sealed class PostPingHandler(PostApi post) : IOperationHandler<PostPing, Unit>
 {
     public Task<Result<Unit>> HandleAsync(PostPing operation, OperationContext context, CancellationToken ct) =>
-        operation.Failing ? post.PingFailingAsync(operation.SendId, ct) : post.PingAsync(operation.SendId, ct);
+        operation.Edit is "early" or "waits" ? post.PingEarlyAsync(operation.SendId, operation.Edit == "early" ? PostHandler.Reached(operation.SendId).Task : null, ct)
+        : operation.Edit is { } edit ? post.PingEditedAsync(operation.SendId, edit, ct)
+        : operation.Failing ? post.PingFailingAsync(operation.SendId, ct) : post.PingAsync(operation.SendId, ct);
 }
 
 internal sealed class PostLetterAcrossHandler(PostApi post) : IOperationHandler<PostLetterAcross, string>

@@ -397,6 +397,7 @@ internal sealed class TransportEdge(ProviderDev? dev = null, ProviderKeys? keys 
                     throw e is AttemptSuperseded or OperationCanceledException ? e : new ReachUnmarkedException(e);
                 }
             }
+            attempt.Handing(request);
             try
             {
                 // Admitted again after everything awaited since: the attempt, its call, its cancellation, its time and the send's opening as they are now.
