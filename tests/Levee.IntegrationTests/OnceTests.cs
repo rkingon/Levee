@@ -80,6 +80,59 @@ public sealed class OnceTests(PostgresFixture postgres) : IClassFixture<Postgres
         Assert.Equal(tenant, await postgres.TextAsync("select scope from levee_once where key = $1", key));
     }
 
+    /// <summary>What the read finds is the call's answer, whether the SDK's own exception for its unsent request is thrown or made a failure of.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_sdks_call_done_once_lands_and_its_rerun_answers_what_its_read_finds_sending_nothing(bool swallows)
+    {
+        using var host = Build();
+        var (tenant, ada) = NewTenant();
+        var key = NewKey();
+        _wire.Answers("letter-1");
+        _wire.Reads = _ => HttpStatusCode.OK;
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+
+        var first = await dispatcher.SendAsync(new PostLetterBySdk(tenant, key, swallows), ada, Ct);
+        var again = await dispatcher.SendAsync(new PostLetterBySdk(tenant, key, swallows), ada, Ct);
+
+        Assert.Equal("letter-1", first.Value);
+        Assert.Equal($"letter-of-{key}", again.Value);
+        Assert.Equal(["POST", "GET"], _wire.Sent.Select(s => s.Method));
+        Assert.Equal("post letters.send_sdk|landed|-|true", await MarkerAsync(key));
+    }
+
+    [Fact]
+    public async Task Two_runs_of_an_sdks_call_send_once_and_a_lost_one_is_sent_again_only_once_its_read_finds_it_absent()
+    {
+        using var host = Build(total: TimeSpan.FromMilliseconds(500));
+        var (tenant, ada) = NewTenant();
+        var key = NewKey();
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _wire.Then(async ct =>
+        {
+            reached.TrySetResult();
+            await Task.Delay(TimeSpan.FromSeconds(10), ct);
+            return PostWire.Letter("never");
+        }).Answers("letter-2");
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+
+        var first = dispatcher.SendAsync(new PostLetterBySdk(tenant, key), ada, Ct);
+        await reached.Task.WaitAsync(Ct);
+        var beside = await dispatcher.SendAsync(new PostLetterBySdk(tenant, key), ada, Ct);
+        var lost = await first;
+        var pending = await MarkerAsync(key);
+        await Task.Delay(TimeSpan.FromMilliseconds(700), Ct);
+        var again = await dispatcher.SendAsync(new PostLetterBySdk(tenant, key), ada, Ct);
+
+        Assert.Equal(LeveeErrors.EffectInFlight, beside.Error?.Code);
+        Assert.Equal(LeveeErrors.ProviderUnavailable, lost.Error?.Code);
+        Assert.Equal("post letters.send_sdk|pending|-|true", pending);
+        Assert.Equal("letter-2", again.Value);
+        Assert.Equal(2, _wire.Posts);
+        Assert.Equal("post letters.send_sdk|landed|-|true", await MarkerAsync(key));
+    }
+
     /// <summary>D1: the marker commits beside the operation, before anything leaves, so the operation's rollback never takes it.</summary>
     [Fact]
     public async Task A_marker_stays_when_its_operation_rolls_back_after_the_send()

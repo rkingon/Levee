@@ -225,10 +225,34 @@ public sealed class ProviderSdkTests
             && m.Contains("Fix: hand Levee the send id, a [SendId] parameter, and the SDK the key its call is handed: acme.SendAsync<YourSdkResult>(", StringComparison.Ordinal));
         Assert.Contains(refused, m => m.StartsWith("AcmeApi.FreshAsync sends an idempotency key made of Guid.NewGuid()", StringComparison.Ordinal)
             && m.Contains("or SendAsync(<yourSdkCall>, sendId, ct) for an SDK's call)", StringComparison.Ordinal));
-        Assert.Contains(refused, m => m.StartsWith("AcmeApi.OnceAsync acts once (Acts.Once), and makes its call through its vendor's SDK", StringComparison.Ordinal));
+        Assert.Contains(refused, m => m.StartsWith("AcmeApi.OnceAsync acts once (Acts.Once), and makes its SDK call without the read that says whether an earlier send of its key landed", StringComparison.Ordinal));
         Assert.Contains(refused, m => m.StartsWith("AcmeApi.FindAsync isn't held to a key, and sends an idempotency key", StringComparison.Ordinal));
         Assert.Contains(refused, m => m.StartsWith("AcmeApi.OutsideAsync sends through ProviderClient<AcmeApi> outside one of AcmeApi's actions", StringComparison.Ordinal));
         Assert.Equal(5, refused.Count);
+    }
+
+    [Fact]
+    public async Task An_sdk_call_done_once_with_its_landed_read_is_allowed_and_its_key_is_held()
+    {
+        var refused = await Refused("""
+            [Provider("acme", Dev = DevUses.Sandbox)]
+            public sealed class AcmeApi(ProviderClient<AcmeApi> acme, AcmeClient sdk)
+            {
+                [ProviderAction("mail.send", Acts.Once)]
+                public Task<Result<string>> SendAsync([SendId] string sendId, CancellationToken ct) =>
+                    acme.SendAsync<string>(async t => await sdk.ChargeAsync(null, t), sendId, c => LandedAsync(sendId, c), ct);
+
+                [ProviderAction("mail.fresh", Acts.Once)]
+                public Task<Result<string>> FreshAsync([SendId] string sendId, CancellationToken ct) =>
+                    acme.SendAsync<string>(async t => await sdk.ChargeAsync(null, t), Guid.NewGuid().ToString(), c => LandedAsync(sendId, c), ct);
+
+                [ProviderAction("mail.find", Acts.Reads)]
+                public Task<Result<Landing<string>>> LandedAsync([SendId] string sendId, CancellationToken ct) =>
+                    acme.SendAsync<Landing<string>>(async t => Landing.Of(await sdk.ChargeAsync(sendId, t)), ct);
+            }
+            """);
+
+        Assert.StartsWith("AcmeApi.FreshAsync sends an idempotency key made of Guid.NewGuid()", Assert.Single(refused), StringComparison.Ordinal);
     }
 
     [Fact]

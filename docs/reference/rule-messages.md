@@ -348,7 +348,7 @@ This SQL calls levee_oxbow_cancel_job, which IJobs.CancelAsync alone calls, from
 ```
 
 ```text wrap
-… acts once (Acts.Once), and makes its call through its vendor's SDK, which has no read of the vendor's Levee can run before it sends: a run after a lost answer would send it again blind, and the call is thrown. Fix: if the SDK sends the vendor's key, declare it Acts.ByKey, hand Levee the send id and the SDK the key its call is handed, ….SendAsync<YourSdkResult>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct); otherwise send it as a typed request with its landed read
+… acts once (Acts.Once), and makes its SDK call without the read that says whether an earlier send of its key landed: a run after a lost answer would send it again blind, and the call is thrown. Fix: hand Levee the send id and that read: ….SendAsync<YourSdkResult>(async t => await <yourSdkCall>(t), <yourSendId>, ct => <yourLandedRead>(<yourSendId>, ct), ct), the read answering Landing<YourSdkResult>.Unknown where the vendor can't tell; if the SDK sends the vendor's idempotency key, declare it [ProviderAction("…", Acts.ByKey)] instead: ….SendAsync<YourSdkResult>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct)
 ```
 
 ```text wrap

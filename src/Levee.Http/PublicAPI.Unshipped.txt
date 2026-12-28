@@ -1,1 +1,2 @@
 #nullable enable
+Levee.Http.ProviderClient<TClient>.SendAsync<T>(System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<T>>!>! call, string! key, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<Levee.Landing<T>!>>!>! landed, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<T>>!

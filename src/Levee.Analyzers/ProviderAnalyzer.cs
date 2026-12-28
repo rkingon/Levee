@@ -530,6 +530,10 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         {
             if (acts == Once)
             {
+                if (invocation.TargetMethod.Parameters.Any(p => p.Name == "landed"))
+                {
+                    return;
+                }
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.SdkOnce, invocation.Syntax.GetLocation(), named, sender, ActionName(action)));
             }
             else if (!invocation.TargetMethod.Parameters.Any(p => p.Name == "key"))

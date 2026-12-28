@@ -591,7 +591,7 @@ public sealed class ProviderRequest
             throw new InvalidOperationException(
                 $"{provider} {action.Name} was handed a request for {taken.Address.GetLeftPart(UriPartial.Authority)}, away from its provider's origin, {baseAddress.GetLeftPart(UriPartial.Authority)}: a provider's pipeline sends only to its own vendor.");
         }
-        if (action.Acts == Acts.Once)
+        if (action.Acts == Acts.Once && _once is null)
         {
             throw new InvalidOperationException(ProviderChecks.OnceUnprobed.Format(provider, action.Name));
         }
@@ -606,6 +606,9 @@ public sealed class ProviderRequest
         // key made per invocation is a new act on every run.
         HeldKey? key = (action.Key, vendorKey ?? _key, found) switch
         {
+            // Its marker's, never the vendor's.
+            (null, null, _) when action.Acts == Acts.Once => throw new InvalidOperationException(ProviderChecks.KeyMissing.Format(provider, action.Name)),
+            (null, _, _) when action.Acts == Acts.Once => null,
             (null, null, _) => null,
             (null, { }, _) => throw new InvalidOperationException(ProviderChecks.KeyUnexpected.Format(provider, action.Name, action.Acts)),
             ({ }, null, _) or ({ }, _, []) => throw new InvalidOperationException(ProviderChecks.KeyMissing.Format(provider, action.Name)),

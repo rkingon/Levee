@@ -563,8 +563,10 @@ of the provider's that hands one over twice is refused there.
 
 How a call ends is the wire's to say. The vendor's own 2xx lands the marker, whatever a handler of the app's, the
 action's read or the caller's cancellation made of the answer after; nothing handed over, or a 401 (or a 403 the action's read answers `reply.CredentialRefused()` to), leaves it
-unsent, and the send after a refused credential is under the same claim; anything else (a 5xx, a timeout, an answer
-broken off) leaves it pending. A run that finds it landed answers what the read finds and sends nothing. One that finds
+unsent, and the send after a refused credential is under the same claim; so does a 429, the vendor taking nothing, so a
+later run sends it; anything else (a 5xx, a timeout, an answer
+broken off) leaves it pending. A run that finds it landed answers what the read finds and sends nothing; an action that
+answers `Unit` has nothing to find, so there a read's `Unknown` is answered as the landing it is. One that finds
 it pending, held by no run, runs the read: `Landing.Of(record)` lands it and answers the record, `Landing<T>.Absent`
 sends it again once the call's `TotalTimeout` has passed since the earlier attempt was handed over (until then it may still
 reach the vendor, and the run answers `effect.in_flight`), and `Landing<T>.Unknown` answers `effect.may_have_acted`, never retried, for [the job's
@@ -1096,8 +1098,19 @@ is the call's answer, whatever the SDK made of it. An answer to HEAD keeps its `
 
 A keyed SDK call hands Levee the send id and the SDK the key its call is handed, `SendAsync(async (key, t) => <the SDK's
 call with key>, sendId, ct)`: Levee makes the vendor's key before the SDK builds its request, which it may sign, and the
-request must carry that key, once, where the action says, or it's refused before anything leaves. An SDK has no read of the vendor's Levee can run first, so an action done once (`Acts.Once`) is never an
-SDK's call.
+request must carry that key, once, where the action says, or it's refused before anything leaves.
+
+An SDK's call the vendor holds to no key is an action done once, [`Acts.Once`](#an-action-the-vendor-holds-to-no-key), its
+marker and its read as a typed request's are: `SendAsync(async t => <the SDK's call>, sendId, ct => <the landed read>, ct)`.
+The send id is the marker's, and Levee sends it nowhere: put it where the vendor keeps it. Where an earlier send may have
+landed, the SDK's request isn't sent, and the read, an SDK call in a read action of its own or anything else that acts on
+nothing, answers in its place. Amazon SES takes no idempotency key, and finds no mail by anything the app chose:
+
+<!-- snippet: provider-sdk-once -->
+<!-- end-snippet -->
+
+Answering `Unknown`, it sends each mail once: a throttled one (429) is sent by a later run, one that landed answers done, and
+one whose answer was lost answers `effect.may_have_acted`, never retried, for the job's discard or an operator to settle.
 
 What the SDK sends is never sent undeclared: a request made outside any of its typed client's actions (an SDK call in the
 adapter, a paginator enumerated after its action returned, a task the SDK left running) is refused before its body is
@@ -1109,8 +1122,8 @@ with its action, whatever token the SDK passes, and the answer it's handed back 
 
 **Held:** the transport handed straight to the SDK, never kept
 ([LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)); an SDK's request outside its
-client's actions, a second in one call, a keyed one without the action's key, or one done once is refused before it
-leaves ([run-time checks](reference/run-time-checks.md#vendor-calls)). **You decide:** the SDK's configuration (its
+client's actions, a second in one call, a keyed one without the action's key, or one done once without its landed
+read is refused before it leaves ([run-time checks](reference/run-time-checks.md#vendor-calls)). **You decide:** the SDK's configuration (its
 credentials; the provider's origin and its own retries off, or its requests are refused) and how each action maps the
 SDK's answer and its exceptions.
 

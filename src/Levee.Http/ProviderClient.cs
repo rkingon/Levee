@@ -168,10 +168,28 @@ public sealed class ProviderClient<TClient>
         return await SdkAsync(t => call(vendorKey, t), key, declared, ct);
     }
 
-    private async Task<Result<T>> SdkAsync<T>(Func<CancellationToken, Task<Result<T>>> call, string? key, ProviderAction action, CancellationToken ct)
+    /// <summary>
+    /// Makes <paramref name="call"/>, one call of the vendor's SDK over <see cref="Transport"/>, as the <see cref="Acts.Once"/>
+    /// action it's called from, under the marker <paramref name="key"/>, the send id, names: the key is the marker's alone, sent
+    /// nowhere by Levee. Where the marker says an earlier send may have landed, the SDK's request isn't sent and
+    /// <paramref name="landed"/> reads the vendor instead, sending nothing but reads: what it found is answered, whatever the SDK
+    /// made of its call, and only <see cref="Landing{T}.Absent"/> sends again.
+    /// </summary>
+    [SuppressMessage("ApiDesign", "RS0026", Justification = "The action is the compiler's to fill (CallerMemberName) and refused written by hand (LEVEE023), so no call binds to it.")]
+    public Task<Result<T>> SendAsync<T>(Func<CancellationToken, Task<Result<T>>> call, string key, Func<CancellationToken, Task<Result<Landing<T>>>> landed, CancellationToken ct,
+        [CallerMemberName] string action = "")
+        where T : notnull
+    {
+        ArgumentNullException.ThrowIfNull(landed);
+        VendorKey.Hold(key, nameof(key));
+        return SdkAsync(call, key, Probed(ProviderActions<TClient>.Find(action)), ct, landed);
+    }
+
+    private async Task<Result<T>> SdkAsync<T>(Func<CancellationToken, Task<Result<T>>> call, string? key, ProviderAction action, CancellationToken ct,
+        Func<CancellationToken, Task<Result<Landing<T>>>>? landed = null)
     {
         ArgumentNullException.ThrowIfNull(call);
-        if (action.Acts == Acts.Once)
+        if (action.Acts == Acts.Once && landed is null)
         {
             throw new InvalidOperationException(SdkChecks.Once.Format(_provider.Name, action.Name));
         }
@@ -179,14 +197,35 @@ public sealed class ProviderClient<TClient>
         {
             throw new InvalidOperationException(SdkChecks.KeyMissing.Format(_provider.Name, action.Name));
         }
-        if (action.Acts != Acts.ByKey && key is not null)
+        if (action.Acts is not (Acts.ByKey or Acts.Once) && key is not null)
         {
             throw new InvalidOperationException(ProviderChecks.KeyUnexpected.Format(_provider.Name, action.Name, action.Acts));
         }
         HoldFromConsenting(action, request: null);
         // Before the SDK builds anything: what Development answers in its place may refuse the call here, before it can leave.
         _dev?.Hold(_provider, action, body: null, sdk: true);
-        var sdk = new SdkCall(_provider, action, key, (request, read, t) => SendAsync(request, action, read, t), ct);
+        // What an earlier send made, where the marker's read finds it: the SDK can't be handed it, so it's answered past the SDK.
+        Result<T>? earlier = null;
+        using var stands = landed is null ? null : new HttpResponseMessage();
+        var once = landed is null ? null : new OnceRun<HttpResponseMessage>(async t =>
+        {
+            var found = await landed(t);
+            if (!found.IsSuccess)
+            {
+                return found.Error;
+            }
+            if (found.Value.Kind != LandingKind.Landed)
+            {
+                return found.Value.Kind == LandingKind.Absent ? Landing<HttpResponseMessage>.Absent : Landing<HttpResponseMessage>.Unknown;
+            }
+            earlier = found.Value.Value;
+            return Levee.Landing.Of(stands!);
+        }, typeof(T) != typeof(Unit) ? null : () =>
+        {
+            earlier = (T)(object)Unit.Value;
+            return stands!;
+        });
+        var sdk = new SdkCall(_provider, action, key, (request, read, t) => SendAsync(once is null ? request : request.Probed(once), action, read, t), stands, ct);
         Result<T> made;
         using (sdk.Enter())
         {
@@ -194,12 +233,12 @@ public sealed class ProviderClient<TClient>
             {
                 made = await call(ct);
             }
-            catch (Exception e) when (sdk.Answered is not null && !(e is OperationCanceledException && ct.IsCancellationRequested))
+            catch (Exception e) when ((sdk.Answered is not null || sdk.LandedBefore) && !(e is OperationCanceledException && ct.IsCancellationRequested))
             {
-                return sdk.Answered;
+                return sdk.Answered is { } failed ? failed : earlier!.Value;
             }
         }
-        return sdk.Answered ?? made;
+        return sdk.LandedBefore ? earlier!.Value : sdk.Answered ?? made;
     }
 
     /// <summary>
@@ -909,14 +948,14 @@ public sealed class ProviderClient<TClient>
 
     /// <summary>
     /// What the wire says of an <see cref="Acts.Once"/> send: landed on the vendor's own 2xx, whatever a handler made of it;
-    /// unsent where nothing was handed over, or the vendor refused its credential (a 401, or a 403 its read said so of), which it
-    /// didn't act on; pending, for a later run's read, on anything else.
+    /// unsent where nothing was handed over, or the vendor refused to take it (a 401, a 403 its read said was its credential's, a
+    /// 429), which it didn't act on; pending, for a later run's read, on anything else.
     /// </summary>
     private static OnceState Landing(ProviderCall call, bool credentialRefused) => call.WireStatus switch
     {
         _ when !call.EverReached => OnceState.Unsent,
         >= 200 and < 300 => OnceState.Landed,
-        401 => OnceState.Unsent,
+        401 or 429 => OnceState.Unsent,
         403 when credentialRefused => OnceState.Unsent,
         _ => OnceState.Pending,
     };
@@ -961,6 +1000,10 @@ public sealed class ProviderClient<TClient>
         }
         if (found.Found == OnceFound.Landed)
         {
+            if (landing.Value.Kind == LandingKind.Unknown && once.Nothing is { } nothing)
+            {
+                return Result<TResponse>.Success(nothing());
+            }
             return Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, $"{effect} landed under its key, and its read didn't find what it made, which isn't its contract.");
         }
         if (landing.Value.Kind == LandingKind.Unknown)

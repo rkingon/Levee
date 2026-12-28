@@ -7,7 +7,8 @@ namespace Levee.Http;
 /// running past it (a paginator enumerated later) finds it closed, and a request still in flight then is cancelled.
 /// </summary>
 internal sealed class SdkCall(ProviderRegistration provider, ProviderAction action, string? key,
-    Func<ProviderRequest, Func<ProviderReply, Result<HttpResponseMessage>>, CancellationToken, Task<Result<HttpResponseMessage>>> send, CancellationToken ct)
+    Func<ProviderRequest, Func<ProviderReply, Result<HttpResponseMessage>>, CancellationToken, Task<Result<HttpResponseMessage>>> send, HttpResponseMessage? stands,
+    CancellationToken ct)
 {
     private static readonly AsyncLocal<SdkCall?> Running = new();
 
@@ -15,6 +16,7 @@ internal sealed class SdkCall(ProviderRegistration provider, ProviderAction acti
 
     private int _entered;
     private volatile bool _closed;
+    private volatile bool _landedBefore;
     private Error? _answered;
 
     public static SdkCall? Current => Running.Value;
@@ -38,6 +40,15 @@ internal sealed class SdkCall(ProviderRegistration provider, ProviderAction acti
 
     /// <summary>The first failure Levee answered for its request: the call's answer, whatever the SDK made of it after.</summary>
     public Error? Answered => Volatile.Read(ref _answered);
+
+    /// <summary>
+    /// Whether an <see cref="Acts.Once"/> call's read found an earlier send of its key landed, so its request wasn't sent: what
+    /// the read found is the call's answer, whatever the SDK made of it after.
+    /// </summary>
+    public bool LandedBefore => _landedBefore;
+
+    /// <summary>Whether <paramref name="answer"/> stands for an earlier send found landed, no answer of the vendor's to hand the SDK.</summary>
+    public bool Landed(HttpResponseMessage answer) => ReferenceEquals(answer, stands) && (_landedBefore = true);
 
     public Task<Result<HttpResponseMessage>> SendAsync(ProviderRequest request, Func<ProviderReply, Result<HttpResponseMessage>> read, CancellationToken ct) =>
         send(request, read, ct);
@@ -128,6 +139,10 @@ internal sealed class SdkTransport(ProviderRegistration provider, TimeProvider t
         {
             throw Answered(call, answered.Error);
         }
+        if (call.Landed(answered.Value))
+        {
+            throw new ProviderAnsweredException($"{provider.Name} {call.Action.Name} landed under its key before, and isn't sent again.");
+        }
         // The SDK's answer is to the request it made, as a transport's is.
         answered.Value.RequestMessage = request;
         return answered.Value;
@@ -136,7 +151,7 @@ internal sealed class SdkTransport(ProviderRegistration provider, TimeProvider t
     private static ProviderAnsweredException Answered(SdkCall call, Error error)
     {
         call.Answer(error);
-        return new ProviderAnsweredException(error);
+        return new ProviderAnsweredException(error.Message);
     }
 
     /// <summary>
@@ -151,14 +166,14 @@ internal sealed class SdkTransport(ProviderRegistration provider, TimeProvider t
     };
 }
 
-/// <summary>A failure Levee answered for an SDK's request, thrown through the SDK to the action's send, which answers it.</summary>
-internal sealed class ProviderAnsweredException(Error error) : Exception(error.Message);
+/// <summary>What Levee answered in place of an SDK's request (a failure, an earlier send found landed), thrown through the SDK to the action's send, which answers it.</summary>
+internal sealed class ProviderAnsweredException(string message) : Exception(message);
 
 internal static class SdkChecks
 {
     public static readonly RunTimeCheck Undeclared = new("Vendor calls",
         "{0}'s SDK sent a {1} request outside any of its typed client's actions: nothing declares what it does at the vendor, and it isn't sent. "
-        + "Fix: make each SDK call in an action of its typed client, [ProviderAction(\"<your-action>\", Acts.Reads)] (or Acts.Idempotently, Acts.ByKey) "
+        + "Fix: make each SDK call in an action of its typed client, [ProviderAction(\"<your-action>\", Acts.Reads)] (or Acts.Idempotently, Acts.ByKey, Acts.Once) "
         + "public Task<Result<YourSdkResult>> <YourActionAsync>(CancellationToken ct) => <yourClient>.SendAsync<YourSdkResult>(async t => await <yourSdkCall>(t), ct); "
         + "enumerate an SDK's paginator inside the action, and make an operation the SDK sends in several requests one action per request.");
 
@@ -168,10 +183,10 @@ internal static class SdkChecks
         + "Fix: set the SDK's own retries off (AWS: MaxErrorRetry = 0); an operation the SDK sends in several requests is one action per request.");
 
     public static readonly RunTimeCheck Once = new("Vendor calls",
-        "{0} {1} acts once (Acts.Once), and was sent through its vendor's SDK, which has no read of the vendor's Levee can run before it sends: a run after a lost answer would send it again blind. "
-        + "Fix: if the SDK sends the vendor's idempotency key, declare it [ProviderAction(\"{1}\", Acts.ByKey)] and hand Levee the send id and the SDK the key its call is handed, "
-        + "<yourClient>.SendAsync<YourSdkResult>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct); otherwise send it as a typed request with its read, "
-        + "SendAsync(ProviderRequest.Post(\"<your-path>\", <yourBody>).WithIdempotencyKey(<yourSendId>), ct => <yourLandedRead>(<yourSendId>, ct), ct).");
+        "{0} {1} acts once (Acts.Once), and its SDK call was made without the read that says whether an earlier send of its key landed: a run after a lost answer would send it again blind. "
+        + "Fix: hand Levee the send id and that read, <yourClient>.SendAsync<YourSdkResult>(async t => await <yourSdkCall>(t), <yourSendId>, ct => <yourLandedRead>(<yourSendId>, ct), ct), "
+        + "the read answering Landing<YourSdkResult>.Unknown where the vendor can't tell; if the SDK sends the vendor's idempotency key, declare it [ProviderAction(\"{1}\", Acts.ByKey)] instead, "
+        + "<yourClient>.SendAsync<YourSdkResult>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct).");
 
     public static readonly RunTimeCheck KeyMissing = new("Vendor calls",
         "{0} {1} is held to its key, and its SDK call was sent with none: every send of it (a retry, a job's, a run after a crash) would be a new act at the vendor. "

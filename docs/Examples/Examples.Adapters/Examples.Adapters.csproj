@@ -34,5 +34,7 @@
     <PackageReference Include="Microsoft.Bcl.Cryptography" />
     <!-- S3 reached by AWS's own SDK on a provider's pipeline (S3.cs). -->
     <PackageReference Include="AWSSDK.S3" />
+    <!-- SES reached the same way, a mail done once (Ses.cs). -->
+    <PackageReference Include="AWSSDK.SimpleEmailV2" />
   </ItemGroup>
 </Project>

@@ -15,6 +15,26 @@ internal sealed class PostApi(ProviderClient<PostApi> post)
         post.SendAsync<PostLetter>((hold is null ? ProviderRequest.Post("letters", new PostLetterRequest(to))
             : ProviderRequest.Post("letters", new PostLetterRequest(to)).WithHeader(PostHandler.Hold, hold)).WithIdempotencyKey(sendId), c => FindAsync(sendId, c), ct);
 
+    /// <summary>The letter posted through the vendor's SDK, which maps what stops its request to an exception of its own, and read back through it too.</summary>
+    /// <param name="swallows">Whether the action's call makes a failure of its own of whatever the SDK throws.</param>
+    [ProviderAction("letters.send_sdk", Acts.Once)]
+    public Task<Result<PostLetter>> SendBySdkAsync(string to, string sendId, bool swallows, CancellationToken ct) =>
+        post.SendAsync<PostLetter>(async t =>
+        {
+            try
+            {
+                return await new PostSdk(post.Transport()).PostAsync(to, t);
+            }
+            catch (PostSdkException) when (swallows)
+            {
+                return Error.Validation("probe.sdk_failed", "The SDK failed.");
+            }
+        }, sendId, c => FindBySdkAsync(sendId, c), ct);
+
+    [ProviderAction("letters.find_sdk", Acts.Reads)]
+    public Task<Result<Landing<PostLetter>>> FindBySdkAsync(string sendId, CancellationToken ct) =>
+        post.SendAsync<Landing<PostLetter>>(async t => await new PostSdk(post.Transport()).FindAsync(sendId, t) is { } letter ? Landing.Of(letter) : Landing<PostLetter>.Absent, ct);
+
     [ProviderAction("letters.find", Acts.Reads)]
     public Task<Result<Landing<PostLetter>>> FindAsync(string sendId, CancellationToken ct) =>
         post.SendAsync<Landing<PostLetter>>(ProviderRequest.Get($"letters/{Uri.EscapeDataString(sendId)}"), reply => reply.Status switch
@@ -51,6 +71,33 @@ internal sealed class PostApi(ProviderClient<PostApi> post)
             _ => Landing<Unit>.Unknown,
         }, ct);
 }
+
+/// <summary>The post's SDK over an <see cref="HttpClient"/> it's handed: every failure of its transport is an exception of its own.</summary>
+internal sealed class PostSdk(HttpClient http)
+{
+    public async Task<PostLetter> PostAsync(string to, CancellationToken ct) => (await SendAsync(new(HttpMethod.Post, "https://post.test/letters")
+    {
+        Content = new StringContent($$"""{"to":"{{to}}"}""", Encoding.UTF8, "application/json"),
+    }, ct))!;
+
+    public Task<PostLetter?> FindAsync(string id, CancellationToken ct) => SendAsync(new(HttpMethod.Get, $"https://post.test/letters/{id}"), ct);
+
+    private async Task<PostLetter?> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        try
+        {
+            using var answer = await http.SendAsync(request, ct);
+            return answer.StatusCode == HttpStatusCode.NotFound ? null
+                : new(System.Text.Json.JsonDocument.Parse(await answer.Content.ReadAsStringAsync(ct)).RootElement.GetProperty("id").GetString()!);
+        }
+        catch (Exception e)
+        {
+            throw new PostSdkException(e);
+        }
+    }
+}
+
+internal sealed class PostSdkException(Exception inner) : Exception("The post's SDK failed.", inner);
 
 internal sealed record PostLetterRequest(string To);
 
@@ -133,6 +180,12 @@ public sealed record PostLetterOnce(string Tenant, string To, string SendId, str
     string IScopedOperation.ScopeKey => Tenant;
 }
 
+[Operation("probe.post_letter_sdk", "member", Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record PostLetterBySdk(string Tenant, string SendId, bool Swallows = false) : IOperation<string>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
 /// <summary>Posts the letter, writes a note, then refuses: the note goes, the marker stays.</summary>
 [Operation("probe.post_letter_then_refuse", "member", Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent, Errors = ["probe.refused"])]
 public sealed record PostLetterThenRefuse(string Tenant, string SendId, Guid Note) : IOperation<Unit>, IScopedOperation
@@ -211,6 +264,12 @@ internal sealed class PostLetterOnceHandler(PostApi post) : IOperationHandler<Po
 {
     public async Task<Result<string>> HandleAsync(PostLetterOnce operation, OperationContext context, CancellationToken ct) =>
         (await post.SendAsync(operation.To, operation.SendId, operation.Hold, ct)).Map(l => l.Id);
+}
+
+internal sealed class PostLetterBySdkHandler(PostApi post) : IOperationHandler<PostLetterBySdk, string>
+{
+    public async Task<Result<string>> HandleAsync(PostLetterBySdk operation, OperationContext context, CancellationToken ct) =>
+        (await post.SendBySdkAsync("ada", operation.SendId, operation.Swallows, ct)).Map(l => l.Id);
 }
 
 internal sealed class PostLetterThenRefuseHandler(PostApi post, Sample.Application.INotes notes) : IOperationHandler<PostLetterThenRefuse, Unit>

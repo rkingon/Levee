@@ -39,9 +39,17 @@ internal abstract class OnceRun
 }
 
 /// <summary>An <see cref="Acts.Once"/> call whose read answers what the action answers, <typeparamref name="T"/>.</summary>
-internal sealed class OnceRun<T>(Func<CancellationToken, Task<Result<Landing<T>>>> landed) : OnceRun
+/// <param name="nothing">What a landed marker answers where the read can't tell: an action that answers nothing has nothing the read must find. Null where it answers something.</param>
+internal sealed class OnceRun<T>(Func<CancellationToken, Task<Result<Landing<T>>>> landed, Func<T>? nothing) : OnceRun
 {
+    public OnceRun(Func<CancellationToken, Task<Result<Landing<T>>>> landed)
+        : this(landed, typeof(T) == typeof(Unit) ? () => (T)(object)Unit.Value : null)
+    {
+    }
+
     public Func<CancellationToken, Task<Result<Landing<T>>>> Landed { get; } = landed;
+
+    public Func<T>? Nothing { get; } = nothing;
 }
 
 /// <summary>An attempt of an <see cref="Acts.Once"/> action whose claim was lost before it was handed to the transport: nothing of it was.</summary>

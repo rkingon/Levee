@@ -382,7 +382,7 @@ public sealed partial class ProviderTests
     {
         var s3 = S3();
         var undeclared = new SdkCall(Services().GetRequiredService<ProviderRegistration>(), new ProviderAction("other", Acts.Reads, null, false), null,
-            (_, _, _) => throw new InvalidOperationException("sent"), Ct);
+            (_, _, _) => throw new InvalidOperationException("sent"), null, Ct);
 
         var put = await Assert.ThrowsAsync<InvalidOperationException>(() => Charging(() => s3.UndeclaredPutAsync(Ct)));
         var head = await Assert.ThrowsAsync<InvalidOperationException>(() => s3.UndeclaredHeadAsync(Ct));
@@ -427,7 +427,7 @@ public sealed partial class ProviderTests
 
         Assert.Contains("https://bucket.s3.vendor.test, away from its provider's origin", hosted.Message, StringComparison.Ordinal);
         Assert.StartsWith("aws_s3 objects.put changes the vendor's state (Acts.Idempotently), and is sent outside any operation's handler", outside.Message, StringComparison.Ordinal);
-        Assert.StartsWith("aws_s3 objects.once acts once (Acts.Once), and was sent through its vendor's SDK", once.Message, StringComparison.Ordinal);
+        Assert.StartsWith("aws_s3 objects.once acts once (Acts.Once), and its SDK call was made without the read that says whether an earlier send of its key landed", once.Message, StringComparison.Ordinal);
         Assert.Empty(_transport.Sent);
     }
 

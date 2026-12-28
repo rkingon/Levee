@@ -972,7 +972,8 @@ So these are refused, each where it's written:
 - a DELETE (`ProviderRequest.Delete`) made in an action declared `Acts.Reads`: it changes the vendor's state, and an action
   that reads is sent from anywhere and repeated as harmless;
 - an `Acts.Once` action sent without the read that says whether an earlier send of its key landed
-  (`SendAsync(request, landed, ct)`): a run after a lost answer would send it again blind;
+  (`SendAsync(request, landed, ct)`, or `SendAsync(call, sendId, landed, ct)` for an SDK's call): a run after a lost answer
+  would send it again blind;
 - a key named in more than one place (`KeyHeader`, `KeyQuery`, `KeyMember`): a vendor reads it in the one place its
   reference documents for the endpoint, and takes what's elsewhere as the request's own
   ([where the key goes](providers.md#where-the-key-goes)).
