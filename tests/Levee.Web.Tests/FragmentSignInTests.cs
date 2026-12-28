@@ -582,34 +582,58 @@ public sealed class FragmentSignInTests : IAsyncDisposable
     }
 
     /// <summary>
-    /// Opened again and refused as no one, though the session goes on: tried again only where the token's time may be why (the
-    /// provider couldn't be asked to refresh it, or it expired as the stream opened), which the next request's refresh mends.
+    /// Opened again and refused as no one, though the session goes on: tried again while the token's time may be why (it ran
+    /// out sooner than the session reckoned, the provider couldn't be asked to refresh it, or it expired as the stream opened).
     /// </summary>
     [Theory]
-    [InlineData("fresh", HttpStatusCode.OK)]
-    [InlineData("unasked", HttpStatusCode.Unauthorized)]
-    [InlineData("expired on its way", HttpStatusCode.Unauthorized)]
-    public async Task A_stream_opened_again_and_refused_as_no_one_is_tried_again_only_where_its_token_lapsed(string token, HttpStatusCode status)
+    [InlineData("not refreshed")]
+    [InlineData("unasked")]
+    [InlineData("expired on its way")]
+    public async Task A_stream_opened_again_and_refused_as_no_one_is_tried_again_while_its_tokens_time_may_be_why(string token)
     {
         await WebAsync(recheck: TimeSpan.FromMinutes(5));
         var cookie = await RefreshableAsync();
         _events.Enqueue(() => FakePlatform.Refused(Error.Unauthenticated("Sign in first.")));
         _events.Enqueue(() => FakePlatform.Events(Following + Note));
-        if (token == "unasked")
+        if (token != "not refreshed")
         {
             _time.Advance(TimeSpan.FromMinutes(6));
+        }
+        if (token == "unasked")
+        {
             _provider = () => new(HttpStatusCode.ServiceUnavailable);
         }
         _asItFollows = token == "expired on its way" ? TimeSpan.FromMinutes(16) : TimeSpan.Zero;
 
         using var refused = await SendAsync("/live/feed?levee-reopened=1", cookie, As.Stream);
-        var said = await refused.Content.ReadAsStringAsync(Ct);
+        _time.Advance(TimeSpan.FromMinutes(6));
         _provider = () => Tokens("next-access", "next-refresh");
         var again = await (await SendAsync("/live/feed?levee-reopened=1", cookie, As.Stream)).Content.ReadAsStringAsync(Ct);
 
-        Assert.Equal(status, refused.StatusCode);
-        Assert.Equal(status == HttpStatusCode.OK, said.Contains("event: levee:closed", StringComparison.Ordinal));
+        Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
         Assert.Contains("<p>Ship it</p>", again, StringComparison.Ordinal);
+    }
+
+    /// <summary>The platform knows the caller no more, though the session still refreshes: the page is told, never left trying.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_stream_opened_again_and_refused_as_no_one_with_a_token_just_refreshed_closes_for_good(bool expires)
+    {
+        if (!expires)
+        {
+            _provider = () => new(HttpStatusCode.OK) { Content = new StringContent("""{"access_token":"next-access","refresh_token":"next-refresh"}""", Encoding.UTF8, "application/json") };
+        }
+        await WebAsync(recheck: TimeSpan.FromMinutes(5));
+        var cookie = await RefreshableAsync();
+        _events.Enqueue(() => FakePlatform.Refused(Error.Unauthenticated("Sign in first.")));
+
+        using var before = await SendAsync("/live/feed?levee-reopened=1", cookie, As.Stream);
+        _time.Advance(TimeSpan.FromMinutes(6));
+        using var refreshed = await SendAsync("/live/feed?levee-reopened=1", cookie, As.Stream);
+
+        Assert.Equal((HttpStatusCode.Unauthorized, HttpStatusCode.OK), (before.StatusCode, refreshed.StatusCode));
+        Assert.Contains("event: levee:closed", await refreshed.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
     }
 
     /// <summary>

@@ -203,7 +203,7 @@ public static class LeveeLive
                 // Refused as it's opened again (access lost while it was closed), the page is told: a bare status is one the
                 // runtime tries again for good, saying nothing.
                 if (OpenedBefore(httpContext) && Closing(opened.Error!, httpContext) is { } refused
-                    && !(opened.Error!.Kind == ErrorKind.Unauthenticated && await LeveeSignIn.LapsedAsync(httpContext)))
+                    && !(opened.Error!.Kind == ErrorKind.Unauthenticated && await LeveeSignIn.MayBeStaleAsync(httpContext)))
                 {
                     await TypedResults.ServerSentEvents(new[] { refused }.ToAsyncEnumerable()).ExecuteAsync(httpContext);
                     return;

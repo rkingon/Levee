@@ -1100,13 +1100,15 @@ public static partial class LeveeSignIn
     }
 
     /// <summary>
-    /// Whether this request's token, refused as no one's, may be so only for its time: it expired as the request ran, or the
-    /// provider couldn't be asked to refresh it. The next request refreshes it; any other token refused is refused again.
+    /// Whether this request's token, refused as no one's, may be so only for its time, which a later request's refresh mends:
+    /// any but one this request refreshed and that hasn't expired since. The expiry kept as a session signs in counts from when its
+    /// token arrived, so the token may end sooner than it says; a refresh's counts from when it was asked for.
     /// </summary>
-    internal static async Task<bool> LapsedAsync(HttpContext http) =>
+    internal static async Task<bool> MayBeStaleAsync(HttpContext http) =>
         http.RequestServices.GetService<LeveeSignInOptions>() is not null
         && await http.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme) is { Succeeded: true, Properties: { } properties }
-        && (http.Items.ContainsKey(HeldThisRequest) || Times(properties).Expires is var expires && expires != DateTimeOffset.MinValue && expires <= Now(http));
+        && (!(http.Items.TryGetValue(KeptThisRequest, out var kept) && kept is AuthenticationTicket)
+            || Times(properties).Expires is var expires && expires != DateTimeOffset.MinValue && expires <= Now(http));
 
     private static (DateTimeOffset Expires, DateTimeOffset Refreshed, DateTimeOffset Ends) Times(AuthenticationProperties properties) =>
     (
