@@ -95,6 +95,12 @@ public static partial class LeveeSignIn
     /// </summary>
     private const string Exact = ".exact";
 
+    /// <summary>
+    /// Set once a refresh gave the session its token, whose expiry then counts from when it was asked for; the one it signed in
+    /// with counts from when it arrived, so it may end sooner than the session says.
+    /// </summary>
+    private const string Renewed = "levee.renewed";
+
     private static readonly object KeptThisRequest = new();
 
     /// <summary>Set on a request whose refresh the provider couldn't answer: its session holds while its access token does.</summary>
@@ -825,6 +831,7 @@ public static partial class LeveeSignIn
         }
         properties.StoreTokens(tokens.Select(t => new AuthenticationToken { Name = t.Key, Value = t.Value }));
         Stamp(properties, Refreshed, at);
+        properties.Items[Renewed] = "1";
         // Renewed from now to the session's end, not for its whole lifetime again.
         (properties.IssuedUtc, properties.ExpiresUtc) = (at, ends);
         var renewed = new AuthenticationTicket(principal, properties, CookieAuthenticationDefaults.AuthenticationScheme);
@@ -1101,13 +1108,12 @@ public static partial class LeveeSignIn
 
     /// <summary>
     /// Whether this request's token, refused as no one's, may be so only for its time, which a later request's refresh mends:
-    /// any but one this request refreshed and that hasn't expired since. The expiry kept as a session signs in counts from when its
-    /// token arrived, so the token may end sooner than it says; a refresh's counts from when it was asked for.
+    /// any but one a refresh gave the session, on whichever request, still short of its expiry (<see cref="Renewed"/>).
     /// </summary>
     internal static async Task<bool> MayBeStaleAsync(HttpContext http) =>
         http.RequestServices.GetService<LeveeSignInOptions>() is not null
         && await http.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme) is { Succeeded: true, Properties: { } properties }
-        && (!(http.Items.TryGetValue(KeptThisRequest, out var kept) && kept is AuthenticationTicket)
+        && (http.Items.ContainsKey(HeldThisRequest) || !properties.Items.ContainsKey(Renewed)
             || Times(properties).Expires is var expires && expires != DateTimeOffset.MinValue && expires <= Now(http));
 
     private static (DateTimeOffset Expires, DateTimeOffset Refreshed, DateTimeOffset Ends) Times(AuthenticationProperties properties) =>

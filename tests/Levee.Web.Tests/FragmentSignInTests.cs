@@ -616,9 +616,11 @@ public sealed class FragmentSignInTests : IAsyncDisposable
 
     /// <summary>The platform knows the caller no more, though the session still refreshes: the page is told, never left trying.</summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task A_stream_opened_again_and_refused_as_no_one_with_a_token_just_refreshed_closes_for_good(bool expires)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    // Another tab's request refreshed the session first, as it may every time: the stream's own never does.
+    [InlineData(true, true)]
+    public async Task A_stream_opened_again_and_refused_as_no_one_with_a_refreshed_token_closes_for_good(bool expires, bool elsewhere)
     {
         if (!expires)
         {
@@ -630,9 +632,15 @@ public sealed class FragmentSignInTests : IAsyncDisposable
 
         using var before = await SendAsync("/live/feed?levee-reopened=1", cookie, As.Stream);
         _time.Advance(TimeSpan.FromMinutes(6));
+        if (elsewhere)
+        {
+            using var another = await SendAsync("/again", cookie, As.Page);
+            _time.Advance(TimeSpan.FromSeconds(1));
+        }
         using var refreshed = await SendAsync("/live/feed?levee-reopened=1", cookie, As.Stream);
 
         Assert.Equal((HttpStatusCode.Unauthorized, HttpStatusCode.OK), (before.StatusCode, refreshed.StatusCode));
+        Assert.Single(_asked);
         Assert.Contains("event: levee:closed", await refreshed.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
     }
 

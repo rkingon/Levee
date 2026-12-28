@@ -16,8 +16,9 @@ refreshes the session, and the page is brought up to date, or, over an `IResumab
 position.
 
 Opened again and refused, a live page's stream closes with the refusal (`levee:closed`), where it answered a bare status
-the runtime tried again for good, saying nothing. A 401 is tried again until a token the request itself refreshed is
-refused too, since any other may have run out sooner than the web reckoned: within the sign-in's `Recheck`, one is.
+the runtime tried again for good, saying nothing. A 401 is tried again until a token the session was refreshed with is
+refused too, since the one it signed in with may have run out sooner than the web reckoned: within the sign-in's `Recheck`,
+one is.
 
 **Why:** a stream that sends signals or a feed carries no token in what it sends, so a web keeps it open past its token's
 refresh, and the Host then ended it as though its caller had signed out, on a session that was fine. Only the Host knows
