@@ -185,7 +185,10 @@ internal sealed partial class DrainWakeListener(IServiceProvider services, ILogg
     {
         public DrainRegistration Registration { get; } = registration;
 
-        public int Pending;
+        /// <summary>How many wakes have arrived, and how many of them a job enqueued or met already reads after.</summary>
+        public long Arrived;
+
+        public long Covered;
 
         public int Active;
     }
@@ -261,19 +264,18 @@ internal sealed partial class DrainWakeListener(IServiceProvider services, ILogg
         {
             return;
         }
-        if (Interlocked.Exchange(ref waking.Pending, 1) == 1)
+        Interlocked.Increment(ref waking.Arrived);
+        if (!Start(waking))
         {
             Telemetry.WakeCoalesced(waking.Registration.Name, log);
-            return;
         }
-        Start(waking);
     }
 
-    private void Start(Waking waking)
+    private bool Start(Waking waking)
     {
         if (Interlocked.CompareExchange(ref waking.Active, 1, 0) != 0)
         {
-            return;
+            return false;
         }
         Task resolving;
         using (ExecutionContext.SuppressFlow())
@@ -282,18 +284,22 @@ internal sealed partial class DrainWakeListener(IServiceProvider services, ILogg
         }
         _resolving.TryAdd(resolving, 0);
         _ = resolving.ContinueWith(t => _resolving.TryRemove(t, out _), TaskScheduler.Default);
+        return true;
     }
 
-    /// <summary>One resolver per drain at a time; a wake arriving as it ends starts it again, never lost between the two.</summary>
+    /// <summary>
+    /// One resolver per drain at a time, until every wake that arrived is covered. Both sides fence (the arrival's increment, the
+    /// resolver's exchange as it lets go), so a wake arriving as it ends is seen by one of them.
+    /// </summary>
     private async Task ResolveAllAsync(Waking waking)
     {
         while (true)
         {
-            while (Interlocked.Exchange(ref waking.Pending, 0) == 1)
+            while (Interlocked.Read(ref waking.Arrived) != waking.Covered)
             {
                 try
                 {
-                    await ResolveAsync(waking.Registration, _stopping);
+                    waking.Covered = await ResolveAsync(waking.Registration, () => Interlocked.Read(ref waking.Arrived), _stopping);
                 }
                 catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
                 {
@@ -302,7 +308,6 @@ internal sealed partial class DrainWakeListener(IServiceProvider services, ILogg
                 catch (Exception e)
                 {
                     LogEnqueueFailed(log, e, waking.Registration.Name);
-                    Volatile.Write(ref waking.Pending, 1);
                     await Task.Delay(TimeSpan.FromSeconds(1), _stopping).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
                     if (_stopping.IsCancellationRequested)
                     {
@@ -310,8 +315,8 @@ internal sealed partial class DrainWakeListener(IServiceProvider services, ILogg
                     }
                 }
             }
-            Volatile.Write(ref waking.Active, 0);
-            if (Volatile.Read(ref waking.Pending) == 0 || Interlocked.CompareExchange(ref waking.Active, 1, 0) != 0)
+            Interlocked.Exchange(ref waking.Active, 0);
+            if (Interlocked.Read(ref waking.Arrived) == waking.Covered || Interlocked.CompareExchange(ref waking.Active, 1, 0) != 0)
             {
                 return;
             }
@@ -319,50 +324,57 @@ internal sealed partial class DrainWakeListener(IServiceProvider services, ILogg
     }
 
     /// <summary>
-    /// The drain's job enqueued for one wake, as its schedule enqueues it, unless its periodic job is paused: decided in the
-    /// insert's own transaction, whose queue NOTIFY commits with it. A live job that hasn't started reads what committed; one
-    /// running may have read before it, so the wake waits for it to end, then enqueues again unless a job enqueued since will.
+    /// The drain's job enqueued for the wakes arrived so far, as its schedule enqueues it, unless its periodic job is paused:
+    /// decided in the insert's own transaction, whose queue NOTIFY commits with it. A live job that hasn't started reads what
+    /// committed; one running may have read before it, so the wake waits for it to end, then enqueues again unless a job
+    /// enqueued since will. Returns how many of <paramref name="arrived"/>'s wakes the job it enqueued or met reads after.
     /// </summary>
-    private async Task ResolveAsync(DrainRegistration drain, CancellationToken ct)
+    private async Task<long> ResolveAsync(DrainRegistration drain, Func<long> arrived, CancellationToken ct)
     {
         var jobs = services.GetRequiredKeyedService<NpgsqlDataSource>(LeveeOxbow.JobsDataSource);
         var client = services.GetRequiredService<IOxbowNpgsqlClient>();
         var oxbow = services.GetRequiredService<IOptions<OxbowOptions>>().Value;
         var job = $"{oxbow.Schema}.{oxbow.TablePrefix}job";
         var began = Stopwatch.GetTimestamp();
-        (long Id, DateTime At)? waited = null;
+        // The running job waited for, when it was met, and the wakes arrived by then: those a job enqueued after it reads after.
+        (long Id, DateTime At, long Arrived)? waited = null;
         while (true)
         {
             InsertResult met;
             DateTime at;
+            long asked;
             await using (var connection = await jobs.OpenConnectionAsync(ct))
             {
                 await using var transaction = await connection.BeginTransactionAsync(ct);
                 // Every listener's resolver of the drain takes its turn, so of two that waited for the same run, the second
-                // sees the first's job.
-                await using (var turn = new NpgsqlCommand($"""
-                    select pg_advisory_xact_lock(hashtextextended($1, 0)), now(),
-                      coalesce((select paused_at is not null from {oxbow.Schema}.{oxbow.TablePrefix}periodic_job where name = $2 for share), false),
-                      $3::bigint is not null and exists (select 1 from {job} s where s.id > $3 and s.created_at > $4
-                        and s.unique_key = (select unique_key from {job} where id = $3))
-                    """, connection, transaction))
+                // sees the first's job: in a statement of its own, since a statement's snapshot is taken before it waits.
+                await using (var turn = new NpgsqlCommand("select pg_advisory_xact_lock(hashtextextended($1, 0))", connection, transaction))
                 {
                     turn.Parameters.AddWithValue($"{DrainWake.Channel}:{DrainWake.Payload(drain)}");
-                    turn.Parameters.AddWithValue(DrainWake.PeriodicName(drain.Name));
-                    turn.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Bigint, Value = (object?)waited?.Id ?? DBNull.Value });
-                    turn.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.TimestampTz, Value = (object?)waited?.At ?? DBNull.Value });
-                    await using var reader = await turn.ExecuteReaderAsync(ct);
+                    await turn.ExecuteNonQueryAsync(ct);
+                }
+                asked = arrived();
+                await using (var state = new NpgsqlCommand($"""
+                    select now(),
+                      coalesce((select paused_at is not null from {oxbow.Schema}.{oxbow.TablePrefix}periodic_job where name = $1 for share), false),
+                      $2::bigint is not null and exists (select 1 from {job} s where s.id > $2 and s.created_at > $3
+                        and s.unique_key = (select unique_key from {job} where id = $2))
+                    """, connection, transaction))
+                {
+                    state.Parameters.AddWithValue(DrainWake.PeriodicName(drain.Name));
+                    state.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Bigint, Value = (object?)waited?.Id ?? DBNull.Value });
+                    state.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.TimestampTz, Value = (object?)waited?.At ?? DBNull.Value });
+                    await using var reader = await state.ExecuteReaderAsync(ct);
                     await reader.ReadAsync(ct);
-                    at = reader.GetFieldValue<DateTime>(1);
-                    // Paused, nothing is enqueued; enqueued after the run waited for was met, a job reads what committed.
-                    var (paused, after) = (reader.GetBoolean(2), reader.GetBoolean(3));
-                    if (paused || after)
+                    at = reader.GetFieldValue<DateTime>(0);
+                    if (reader.GetBoolean(1))
                     {
-                        if (after)
-                        {
-                            Telemetry.WakeCoalesced(drain.Name, log);
-                        }
-                        return;
+                        return asked;
+                    }
+                    if (reader.GetBoolean(2))
+                    {
+                        Telemetry.WakeCoalesced(drain.Name, log);
+                        return waited!.Value.Arrived;
                     }
                 }
                 met = await client.InsertAsync(connection, transaction, new DrainEvents(drain.Name), DrainWake.Schedule(drain.Options, woken: true), ct);
@@ -379,14 +391,14 @@ internal sealed partial class DrainWakeListener(IServiceProvider services, ILogg
             }
             if (!met.UniqueSkippedAsDuplicate)
             {
-                return;
+                return asked;
             }
             if (met.Job.State != JobState.Running)
             {
                 Telemetry.WakeCoalesced(drain.Name, log);
-                return;
+                return asked;
             }
-            waited = (met.Job.Id, at);
+            waited = (met.Job.Id, at, asked);
             while ((await client.GetAsync(met.Job.Id, ct))?.State == JobState.Running)
             {
                 await Task.Delay(Stopwatch.GetElapsedTime(began) < drain.Options.RunFor ? TimeSpan.FromMilliseconds(100) : TimeSpan.FromSeconds(1), ct);

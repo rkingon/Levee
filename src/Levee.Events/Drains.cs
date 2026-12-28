@@ -890,7 +890,8 @@ internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time
             {
                 return false;
             }
-            if (time.GetElapsedTime(started) >= drain.Options.RunFor)
+            // A second at least, so a drain held for long costs a job a second, whatever its RunFor.
+            if (time.GetElapsedTime(started) >= TimeSpan.FromTicks(Math.Max(drain.Options.RunFor.Ticks, TimeSpan.TicksPerSecond)))
             {
                 wakes?.Wake(drain.Name);
                 return false;

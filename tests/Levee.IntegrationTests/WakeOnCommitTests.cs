@@ -226,7 +226,7 @@ public sealed class WakeOnCommitTests(OwnPostgresFixture postgres) : IClassFixtu
             await UntilAsync(() => drain.Events.Count(e => Text(e)?.StartsWith("burst", StringComparison.Ordinal) == true) == 20, TimeSpan.FromSeconds(5),
                 "What committed during the run was never delivered.");
             await UntilAsync(async () => await JobsAsync(name, Live) == 0, TimeSpan.FromSeconds(5), "The runs never ended.");
-            Assert.InRange(await JobsAsync(name) - before, 2, 3);
+            Assert.Equal(2, await JobsAsync(name) - before);
         }
         finally
         {

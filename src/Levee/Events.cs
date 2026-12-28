@@ -263,13 +263,13 @@ public sealed class DrainFilter
     /// </summary>
     internal bool MayTakeCommitted(OperationDescriptor operation, IReadOnlyList<TrackedEvent> tracked, SubjectKind kind) =>
         TakesCommitted
-        && (_outcomes.Count == 0 || _outcomes.Contains(ProductEventOutcome.Ok))
         && !_without.Contains(EventFacts.Name(kind))
         && (EventFacts.EventOf(operation) is not null || tracked.Count > 0)
         && (_types.Count == 0 || _types.Any(t => (t == operation.InputType && EventFacts.EventOf(operation) is not null)
             || (EventFacts.Declared(t) && tracked.Any(e => e.Name == EventFacts.EventOf(t)))));
 
-    internal bool TakesCommitted => _source != ProductEventSource.Observed;
+    /// <summary>Whether it may take a committed event at all: what the audit holds always ended ok.</summary>
+    internal bool TakesCommitted => _source != ProductEventSource.Observed && (_outcomes.Count == 0 || _outcomes.Contains(ProductEventOutcome.Ok));
 }
 
 /// <summary>
