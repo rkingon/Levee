@@ -30,6 +30,7 @@ internal sealed class RecordingServer : IAsyncDisposable
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource _stop = new();
     private readonly ConcurrentQueue<HttpStatusCode> _answers;
+    private readonly ConcurrentBag<(TcpClient Client, Task Serving)> _connections = [];
     private readonly Task _accepting;
 
     public RecordingServer(params HttpStatusCode[] answers)
@@ -56,7 +57,7 @@ internal sealed class RecordingServer : IAsyncDisposable
             {
                 return;
             }
-            _ = ServeAsync(client);
+            _connections.Add((client, ServeAsync(client)));
         }
     }
 
@@ -99,6 +100,21 @@ internal sealed class RecordingServer : IAsyncDisposable
         await _stop.CancelAsync();
         _listener.Stop();
         await _accepting;
+        // A keep-alive connection waits on its next request until it's closed.
+        foreach (var (client, _) in _connections)
+        {
+            client.Dispose();
+        }
+        foreach (var (_, serving) in _connections)
+        {
+            try
+            {
+                await serving;
+            }
+            catch (Exception e) when (e is IOException or ObjectDisposedException or SocketException)
+            {
+            }
+        }
         _stop.Dispose();
     }
 }
