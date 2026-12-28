@@ -366,7 +366,8 @@ internal sealed partial class DrainWakeListener(IServiceProvider services, ILogg
                     select statement_timestamp(),
                       coalesce((select paused_at is not null from {oxbow.Schema}.{oxbow.TablePrefix}periodic_job where name = $1 for share), false),
                       (select s.state::text from {job} s where $2::bigint is not null and s.id > $2 and s.created_at > $3
-                        and s.unique_key = (select unique_key from {job} where id = $2) order by s.id desc limit 1)
+                        and s.unique_key = (select unique_key from {job} where id = $2) and s.state::text not in ('cancelled', 'discarded')
+                        order by s.id desc limit 1)
                     """, connection, transaction))
                 {
                     state.Parameters.AddWithValue(DrainWake.PeriodicName(drain.Name));
@@ -379,7 +380,7 @@ internal sealed partial class DrainWakeListener(IServiceProvider services, ILogg
                     {
                         return asked;
                     }
-                    // A job enqueued after the one waited for covers what arrived by then; one that hasn't started yet, all of it.
+                    // A job enqueued after the one waited for covers what arrived by then, unless it never ran; one that hasn't started yet, all of it.
                     if (!reader.IsDBNull(2))
                     {
                         Telemetry.WakeCoalesced(drain.Name, log);
