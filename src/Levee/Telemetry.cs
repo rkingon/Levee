@@ -688,6 +688,20 @@ internal static partial class Telemetry
         }
     }
 
+    private static Counter<long>? _drainRuns;
+
+    /// <summary>A run of a drain's committed side, by what started it: <c>scheduled</c> (its periodic job) or <c>wake</c> (a commit).</summary>
+    internal static void DrainRun(string drain, string trigger, ILogger log) =>
+        Count(ref _drainRuns, "levee.events.runs", "{run}", "Runs of each drain's committed side, by what started them: its schedule or a commit's wake.", log,
+            new KeyValuePair<string, object?>("levee.drain", drain), new KeyValuePair<string, object?>("levee.events.trigger", trigger));
+
+    private static Counter<long>? _coalesced;
+
+    /// <summary>A commit's wake that started no run of its own: a run of the drain was already queued or waiting to be enqueued.</summary>
+    internal static void WakeCoalesced(string drain, ILogger log) =>
+        Count(ref _coalesced, "levee.events.coalesced", "{wake}", "Commits' wakes of a drain taken in by a run already queued or about to be.", log,
+            new KeyValuePair<string, object?>("levee.drain", drain));
+
     private static Counter<long>? _dropped;
 
     /// <summary>Observed product events the buffer had no room for: what a crash or a slow drain cost, as a metric beside the events.dropped event.</summary>

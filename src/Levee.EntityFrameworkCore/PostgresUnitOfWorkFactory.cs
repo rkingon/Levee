@@ -80,7 +80,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     IEnumerable<OnceActions>? once = null, IEnumerable<OAuthGrantUse>? grants = null, IOAuthGrantLedger? grantLedger = null,
     IEnumerable<KeyedActions>? keyed = null, IVendorKeyring? keyring = null, CeilingChecked? ceilings = null,
     IEnumerable<IModuleCheck>? modules = null, ComposedModules? composed = null, IInvitationAcceptance? invited = null,
-    IEnumerable<MeterDeclaration>? meters = null) : IUnitOfWorkFactory
+    IEnumerable<MeterDeclaration>? meters = null, IAuditCommitted? auditCommitted = null) : IUnitOfWorkFactory
     where TContext : DbContext
 {
     // Outside a host nothing validates on start: the first operation does.
@@ -1274,7 +1274,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             }
             ambient.Current = (db.Database.GetDbConnection(), tx.GetDbTransaction());
             var work = new PostgresUnitOfWork(db, tx, scope, ambient, witness, target, logs) { Pinned = roles, Joined = joined,
-                JoinsAtParent = memberAtParent && join is not null };
+                JoinsAtParent = memberAtParent && join is not null, AuditCommitted = auditCommitted };
             var tables = await SealedTablesAsync(target, ct);
             var (platform, withheld) = await PlatformAsync(work, tables, witness, target, snapshot && pinned, ct);
             Aggregates.Begin(db, new SealedUnit(protection, target.Database, tables.Schemas, platform, work, target)

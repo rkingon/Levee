@@ -2182,6 +2182,7 @@ there to write it with.
 - `Queue { get; set; } -> string?`: The queue the drain's job is enqueued on: one some process works.
 - `RunFor { get; set; } -> System.TimeSpan`: How long one run of the job delivers before it ends and leaves the rest to the next, inside Oxbow's job timeout.
 - `Schema { get; set; } -> string!`: The schema Levee's objects are in.
+- `WakeOnCommit { get; set; } -> bool`: Whether a write that commits an event this drain may take starts its run at once, rather than at its next `DrainOptions.Interval`: off unless set. Each process sends the wake after the commit, and a process working `DrainOptions.Queue` enqueues the drain's job on it; the schedule stays, delivering what a wake missed (a process that died between the commit and the wake, one that polls only). Turn it on once every worker runs this release.
 
 **`Levee.Events.EventsModule`**: Product events' drains, a module of Levee's own: its tables installed by the owner's `LeveeSchema.Modules`, its drains declared where the app composes (`o.Events(e => e.Drain(...))`), and each drain's committed side an Oxbow periodic job that reads the audit past the drain's own cursor, one run at a time across every process, retried with Oxbow's backoff, scheduled where a process adds Levee's jobs and works a queue; its observed side a buffer of its own in every process that composes it. On Oxbow, since a loop of its own would run on every node at once. Composed by the generated `LeveeComposition.Modules`, never by hand.
 

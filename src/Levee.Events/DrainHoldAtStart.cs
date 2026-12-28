@@ -17,7 +17,7 @@ internal sealed class DrainHoldAtStart : ILeveeStartCheck
     {
         var worked = services.GetRequiredService<IOptions<OxbowOptions>>().Value.Queues;
         var problems = new List<string>();
-        foreach (var drain in services.GetServices<DrainRegistration>().Where(d => worked.ContainsKey(d.Options.Queue ?? DefaultQueue)))
+        foreach (var drain in services.GetServices<DrainRegistration>().Where(d => worked.ContainsKey(d.Options.Queue ?? DrainWake.DefaultQueue)))
         {
             NpgsqlDataSource source;
             try
@@ -36,7 +36,4 @@ internal sealed class DrainHoldAtStart : ILeveeStartCheck
         }
         return Task.FromResult<IReadOnlyList<string>>(problems);
     }
-
-    // Oxbow's, where a job names none.
-    private const string DefaultQueue = "default";
 }

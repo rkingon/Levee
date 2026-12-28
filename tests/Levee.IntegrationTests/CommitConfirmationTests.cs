@@ -19,6 +19,16 @@ public sealed class CommitConfirmationTests(OwnPostgresFixture postgres) : IClas
 {
     private readonly Traced _traced = new();
 
+    private readonly Told _told = new();
+
+    /// <summary>What a drain woken on commit is told: an unknown commit may have committed, so it's told too.</summary>
+    private sealed class Told : IAuditCommitted
+    {
+        public int Count;
+
+        public void Committed(AuditEntry entry) => Interlocked.Increment(ref Count);
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public void Dispose() => _traced.Dispose();
@@ -57,6 +67,7 @@ public sealed class CommitConfirmationTests(OwnPostgresFixture postgres) : IClas
         Assert.Equal(1, await postgres.CountAsync("select count(*) from notes where id = $1", note.Id));
         var span = Assert.Single(_traced.InTrace(root.TraceId));
         Assert.Equal(("unknown", true), (Tag(span, "levee.transaction.outcome"), Tag(span, "levee.handler.ran")));
+        Assert.Equal(1, _told.Count);
 
         // The caller retries as transient tells it to, under the same key: the first result, and nothing written again.
         var retried = await dispatcher.SendAsync(note, ada, "create-once", Ct);
@@ -65,6 +76,7 @@ public sealed class CommitConfirmationTests(OwnPostgresFixture postgres) : IClas
         Assert.Equal(1, await postgres.CountAsync("select count(*) from notes where id = $1", note.Id));
         var again = _traced.InTrace(root.TraceId).Single(s => s != span);
         Assert.Equal(("kept", false), (Tag(again, "levee.idempotency.claim"), Tag(again, "levee.handler.ran")));
+        Assert.Equal(1, _told.Count);
     }
 
     private static object? Tag(Activity span, string name) => span.GetTagItem(name);
@@ -80,6 +92,7 @@ public sealed class CommitConfirmationTests(OwnPostgresFixture postgres) : IClas
         // Oxbow's tables are in the database, and the isolation check leaves alone only what an installed package owns.
         builder.Services.AddLeveeOxbow(postgres.JobsSource);
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
+        builder.Services.AddSingleton<IAuditCommitted>(_told);
         return builder.Build();
     }
 }
