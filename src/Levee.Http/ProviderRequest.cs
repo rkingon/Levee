@@ -104,6 +104,13 @@ public sealed class ProviderRequest
     public static ProviderRequest Patch<TBody>(string path, TBody body)
         where TBody : notnull => With(HttpMethod.Patch, path, body);
 
+    /// <summary>
+    /// A DELETE carrying <paramref name="body"/>, for a vendor whose API requires one: HTTP gives a DELETE's body no general
+    /// meaning, and some intermediaries drop it.
+    /// </summary>
+    public static ProviderRequest Delete<TBody>(string path, TBody body)
+        where TBody : notnull => With(HttpMethod.Delete, path, body);
+
     /// <summary>A POST of <paramref name="content"/>, a document's bytes or a multipart body, to <paramref name="path"/>.</summary>
     public static ProviderRequest Post(string path, ProviderContent content) => With(HttpMethod.Post, path, content);
 
@@ -112,6 +119,9 @@ public sealed class ProviderRequest
 
     /// <summary>A PATCH of <paramref name="content"/>, a document's bytes or a multipart body, to <paramref name="path"/>.</summary>
     public static ProviderRequest Patch(string path, ProviderContent content) => With(HttpMethod.Patch, path, content);
+
+    /// <summary>A DELETE carrying <paramref name="content"/>, for a vendor whose API requires a body on one.</summary>
+    public static ProviderRequest Delete(string path, ProviderContent content) => With(HttpMethod.Delete, path, content);
 
     /// <summary>
     /// A GET of a tenant's endpoint, the one on the connection the operation loaded: its URL whole, opened as it's sent, through
@@ -137,6 +147,10 @@ public sealed class ProviderRequest
     public static ProviderRequest Patch<TBody>(TenantEndpoint endpoint, TBody body)
         where TBody : notnull => To(HttpMethod.Patch, endpoint, body);
 
+    /// <summary>A DELETE carrying <paramref name="body"/> to a tenant's endpoint, for one that requires a body on it.</summary>
+    public static ProviderRequest Delete<TBody>(TenantEndpoint endpoint, TBody body)
+        where TBody : notnull => To(HttpMethod.Delete, endpoint, body);
+
     /// <summary>A POST of <paramref name="content"/>, a document's bytes or a multipart body, to a tenant's endpoint.</summary>
     public static ProviderRequest Post(TenantEndpoint endpoint, ProviderContent content) => To(HttpMethod.Post, endpoint, content);
 
@@ -145,6 +159,9 @@ public sealed class ProviderRequest
 
     /// <summary>A PATCH of <paramref name="content"/> to a tenant's endpoint.</summary>
     public static ProviderRequest Patch(TenantEndpoint endpoint, ProviderContent content) => To(HttpMethod.Patch, endpoint, content);
+
+    /// <summary>A DELETE carrying <paramref name="content"/> to a tenant's endpoint, for one that requires a body on it.</summary>
+    public static ProviderRequest Delete(TenantEndpoint endpoint, ProviderContent content) => To(HttpMethod.Delete, endpoint, content);
 
     private static ProviderRequest To(HttpMethod method, TenantEndpoint endpoint, ProviderContent content)
     {

@@ -233,7 +233,9 @@ naming another declared action by hand is caught only by the build.
 
 `ProviderRequest` is what an action sends: `Get`, `Post`, `Put`, `Patch` or `Delete`, a path under the base address
 (never an absolute one), `.WithQuery` (escaped), `.WithHeader`, `.WithIdempotencyKey`, and a body that's one of the
-vendor's records. A request goes only to its provider's origin, judged on the address as it resolves, not the path as
+vendor's records. `Delete` takes a body too, for a vendor whose API requires one (a webhook's removal naming what it
+removes): HTTP gives a DELETE's body no general meaning, and some proxies and gateways drop it, so send one only where the
+vendor documents it. A request goes only to its provider's origin, judged on the address as it resolves, not the path as
 written: one that leads elsewhere (`" //host"` resolves to another host) is thrown before anything is sent. Escape what's
 put into a path (`Uri.EscapeDataString`).
 
@@ -261,8 +263,8 @@ A body that's no record (a scan, a mail's attachment saved to the member's Drive
 `ProviderContent.Bytes(mediaType, bytes)`, or as parts: `ProviderContent.Related(...)`, a `multipart/related` body whose first
 part is its root (a file's metadata, one of the vendor's records, `ProviderPart.Json(record)`, then its bytes,
 `ProviderPart.Bytes(mediaType, bytes)`), as Google's uploads take them, or `ProviderContent.FormData(...)`, each part named
-as the vendor's form names it (`.Named("file", "scan.png")`). `ProviderRequest.Post`, `Put` and `Patch` take it, to a path
-or a tenant's endpoint, with any credential, a grant's included:
+as the vendor's form names it (`.Named("file", "scan.png")`). `ProviderRequest.Post`, `Put`, `Patch` and `Delete` take it,
+to a path or a tenant's endpoint, with any credential, a grant's included:
 
 <!-- snippet: provider-upload -->
 ```csharp

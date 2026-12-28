@@ -109,6 +109,11 @@ internal sealed class HookApi(ProviderClient<HookApi> hooks)
     public Task<Result<Unit>> DeliverBilledAsync(TenantEndpoint endpoint, ProviderCredential credential, CancellationToken ct) =>
         hooks.SendAsync<Unit>(ProviderRequest.Get(endpoint).WithCredential(credential), ct);
 
+    /// <summary>A removal the endpoint takes as a DELETE naming what it removes in its body, signed over that body.</summary>
+    [ProviderAction("unhook", Acts.ByKey, KeyHeader = "webhook-id")]
+    public Task<Result<Unit>> UnhookAsync(TenantEndpoint endpoint, string key, ProviderCredential credential, CancellationToken ct) =>
+        hooks.SendAsync<Unit>(ProviderRequest.Delete(endpoint, new HookEvent("removed")).WithIdempotencyKey(key).WithCredential(credential), ct);
+
     [ProviderAction("ping", Acts.Reads)]
     public Task<Result<Unit>> PingAsync(TenantEndpoint endpoint, ProviderCredential credential, CancellationToken ct) =>
         hooks.SendAsync<Unit>(ProviderRequest.Get(endpoint).WithCredential(credential), ct);
@@ -198,6 +203,7 @@ public enum HookSigning
     VendorExchangeUnset,
     Once,
     Billed,
+    Unhook,
 }
 
 [Operation("probe.hook_deliver", "member", Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]
@@ -223,6 +229,8 @@ internal sealed class DeliverHookHandler(IHookConnections connections, HookApi h
                 return await hooks.DeliverOnceAsync(connection.Endpoint!, operation.Key, ProviderCredential.Signed([connection.SecretA], s => s.Secret), ct);
             case HookSigning.Billed:
                 return await hooks.DeliverBilledAsync(connection.Endpoint!, ProviderCredential.Signed([connection.SecretA], s => s.Secret), ct);
+            case HookSigning.Unhook:
+                return await hooks.UnhookAsync(connection.Endpoint!, operation.Key, ProviderCredential.Signed([connection.SecretA], s => s.Secret), ct);
             case HookSigning.Stamped:
                 return await hooks.DeliverStampedAsync(connection.Endpoint!, operation.Key, ProviderCredential.Signed([connection.SecretA], s => s.Secret), ct);
         }
