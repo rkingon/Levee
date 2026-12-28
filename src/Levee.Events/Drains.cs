@@ -729,25 +729,36 @@ internal sealed record AuditRow(Guid Id, string? Txid, DateTimeOffset At, string
 /// on; one that fails with a refusal, or past its cap on attempts, has the batch sent an event at a time, so the event it fails
 /// on never holds back the rest.
 /// </summary>
-internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time, ILogger<DrainEventsWorker> log) : IWorker<DrainEvents>
+internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time, ILogger<DrainEventsWorker> log, DrainWakes? wakes = null) : IWorker<DrainEvents>
 {
-    public Task WorkAsync(Job<DrainEvents> job, CancellationToken ct) => RunAsync(job.Args.Drain, ct);
+    public Task WorkAsync(Job<DrainEvents> job, CancellationToken ct)
+    {
+        if (DrainWake.Wakes(drains[job.Args.Drain].Options))
+        {
+            Telemetry.DrainRun(job.Args.Drain, DrainWake.Woken(job.Metadata) ? "wake" : "scheduled", log);
+        }
+        return RunAsync(job.Args.Drain, ct);
+    }
+
+    // When this process last took up a woken drain's replays: a run per commit mustn't send a failing one again each time.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> _replayedAt = new(StringComparer.Ordinal);
 
     /// <summary>One run: how many events it delivered, or null when another run holds the drain.</summary>
     internal async Task<int?> RunAsync(string name, CancellationToken ct)
     {
         var drain = drains[name];
         var schema = drain.Options.Schema;
+        var woken = DrainWake.Wakes(drain.Options);
         var started = time.GetTimestamp();
         var delivered = 0;
         await using var connection = await drain.Source.OpenConnectionAsync(ct);
         await DrainSql.StartAsync(connection, schema, name, drain.Registration.From, ct);
-        if (!await DrainSql.HoldAsync(connection, name, ct))
+        if (!await HoldAsync(drain, connection, woken, started, ct))
         {
             return null;
         }
         var lag = DrainLag.Of(name, log);
-        var replayed = false;
+        var replayed = woken && _replayedAt.TryGetValue(name, out var last) && time.GetElapsedTime(last) < drain.Options.Interval;
         try
         {
             while (true)
@@ -755,6 +766,10 @@ internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time
                 if (!replayed && !await DrainSql.InFlightAsync(connection, schema, name, ct))
                 {
                     replayed = true;
+                    if (woken)
+                    {
+                        _replayedAt[name] = time.GetTimestamp();
+                    }
                     // A replay that fails waits, pending, for the next run: it never holds back what's past the cursor.
                     try
                     {
@@ -842,8 +857,17 @@ internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time
                     (lag.Seconds, lag.Held) = await DrainSql.LagAsync(connection, advancing, schema, advanced, ct);
                     await advancing.CommitAsync(ct);
                 }
-                if ((!cursor.InFlight && !cursor.Before && rows.Count < drain.Options.BatchSize) || time.GetElapsedTime(started) >= drain.Options.RunFor)
+                // Woken, a short batch of a pass an earlier run opened goes on to a fresh pass, which reads what committed since.
+                if (!cursor.InFlight && !cursor.Before && rows.Count < drain.Options.BatchSize && (!woken || pass is null || opened))
                 {
+                    return delivered;
+                }
+                if (time.GetElapsedTime(started) >= drain.Options.RunFor)
+                {
+                    if (woken)
+                    {
+                        wakes?.Wake(name);
+                    }
                     return delivered;
                 }
             }
@@ -852,6 +876,28 @@ internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time
         {
             await DrainSql.ReleaseAsync(connection, name);
         }
+    }
+
+    /// <summary>
+    /// Whether this run holds the drain. A woken drain's run that finds another holding it tries again until its time is up,
+    /// then wakes the drain: the holder may have read before what woke this one, and one waiting run is all it takes.
+    /// </summary>
+    private async Task<bool> HoldAsync(Drain drain, NpgsqlConnection connection, bool woken, long started, CancellationToken ct)
+    {
+        while (!await DrainSql.HoldAsync(connection, drain.Name, ct))
+        {
+            if (!woken)
+            {
+                return false;
+            }
+            if (time.GetElapsedTime(started) >= drain.Options.RunFor)
+            {
+                wakes?.Wake(drain.Name);
+                return false;
+            }
+            await Task.Delay(TimeSpan.FromMilliseconds(250), time, ct);
+        }
+        return true;
     }
 
     /// <summary>

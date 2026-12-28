@@ -2,8 +2,14 @@
 # Generated from its source as its build compiled it; LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites it.
 
 [Levee]
+Levee.AuditEntry
+Levee.AuditEntry.Events
+Levee.AuditEntry.Operation
+Levee.AuditEntry.SubjectKind
 Levee.CurrentOperation
+Levee.DrainFilter.MayTakeCommitted(Levee.OperationDescriptor, System.Collections.Generic.IReadOnlyList<Levee.TrackedEvent>, Levee.SubjectKind)
 Levee.DrainFilter.Takes(Levee.ProductEvent)
+Levee.DrainFilter.TakesCommitted
 Levee.DrainFilter.TakesObserved
 Levee.DrainFilter.Types
 Levee.EventBatch.Alone
@@ -23,6 +29,8 @@ Levee.HeldDatabase
 Levee.HeldDatabase.HeldDatabase(System.Data.Common.DbDataSource, string)
 Levee.HttpArrival
 Levee.HttpArrival.Answered(Levee.Error)
+Levee.IAuditCommitted
+Levee.IAuditCommitted.Committed(Levee.AuditEntry)
 Levee.ILeveeStartCheck
 Levee.ILeveeStartCheck.ProblemsAsync(System.IServiceProvider, System.Threading.CancellationToken)
 Levee.IObservedTap
@@ -64,10 +72,12 @@ Levee.StartupCheck
 Levee.StartupCheck.Format(params object[])
 Levee.StartupCheck.StartupCheck(string, string)
 Levee.Telemetry
+Levee.Telemetry.DrainRun(string, string, Microsoft.Extensions.Logging.ILogger)
 Levee.Telemetry.Dropped(string, long, Microsoft.Extensions.Logging.ILogger)
 Levee.Telemetry.LogListenerFailed(Microsoft.Extensions.Logging.ILogger, System.Exception, string)
 Levee.Telemetry.Meter
 Levee.Telemetry.Rejected(string, long, string, Microsoft.Extensions.Logging.ILogger)
+Levee.Telemetry.WakeCoalesced(string, Microsoft.Extensions.Logging.ILogger)
 Levee.TransactionPools
 Levee.TransactionPools.Holds(System.Data.Common.DbDataSource, System.IServiceProvider, out string)
 Levee.UiFacts
@@ -112,5 +122,9 @@ Levee.EntityFrameworkCore.TablePrivileges.operator |(Levee.EntityFrameworkCore.T
 [Levee.Oxbow]
 Levee.Oxbow.IJobsModule
 Levee.Oxbow.IJobsModule.Jobs(Microsoft.Extensions.DependencyInjection.IOxbowBuilder)
+Levee.Oxbow.LeveeOxbow
+Levee.Oxbow.LeveeOxbow.JobsDataSource
+Levee.Oxbow.LeveeOxbowRoles
+Levee.Oxbow.LeveeOxbowRoles.Works
 Levee.Oxbow.TransactionPoolChecks
 Levee.Oxbow.TransactionPoolChecks.DrainHold

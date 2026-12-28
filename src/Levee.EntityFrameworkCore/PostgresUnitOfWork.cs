@@ -92,6 +92,9 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
 
     public PinnedRoles? Pinned { get; init; }
 
+    /// <summary>Told of the audited write once COMMIT wasn't refused: what wakes a drain on commit.</summary>
+    internal IAuditCommitted? AuditCommitted { get; init; }
+
     public Joined Joined { get; init; }
 
     /// <summary>An invitee's acceptance at a parent's level: its membership is pinned there, and it writes none of the parent's rows.</summary>
@@ -383,6 +386,24 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
         var answer = await CommitOnServerAsync();
         _committed = answer.Outcome == TransactionOutcome.Committed;
         witness.TransactionEnded(answer.Outcome);
+        if (_audit is { } written && answer.Outcome != TransactionOutcome.RolledBack && AuditCommitted is { } told)
+        {
+            try
+            {
+                told.Committed(written);
+            }
+            catch (Exception e)
+            {
+                try
+                {
+                    LogAuditCommittedFailed(logs?.CreateLogger("Levee.EntityFrameworkCore") ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, e);
+                }
+                catch (Exception)
+                {
+                    // What the store answered stands: nothing told of it may replace it.
+                }
+            }
+        }
         if (answer.Failure is { } failure)
         {
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
@@ -427,6 +448,10 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
             return (TransactionOutcome.Unknown, other);
         }
     }
+
+    [Microsoft.Extensions.Logging.LoggerMessage(Level = Microsoft.Extensions.Logging.LogLevel.Warning,
+        Message = "What a committed write wakes couldn't be told of it; the write stands")]
+    private static partial void LogAuditCommittedFailed(Microsoft.Extensions.Logging.ILogger logger, Exception exception);
 
     [Microsoft.Extensions.Logging.LoggerMessage(Level = Microsoft.Extensions.Logging.LogLevel.Warning,
         Message = "[Cached] reads aren't kept: {Schema}'s Levee schema keeps no read generations the runtime role reads. Run LeveeSchema.Upgrade as the owner, then Levee's grants")]

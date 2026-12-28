@@ -74,6 +74,12 @@ internal static class DrainChecks
         "The drain {0} reads batches of {1}, so a read past its cursor finds nothing however much is waiting, and the drain takes that for caught up. "
         + "Fix: set o.BatchSize to 1 or more (500 unless set).");
 
+    public static readonly StartupCheck WakePool = new(Area,
+        "The drain {0} wakes on commit, and this process works its queue on a jobs data source that pools {1} connections: Oxbow's LISTEN "
+        + "and the drains' wakes each hold one for as long as the Host runs, leaving too few to fetch, complete and enqueue jobs with. "
+        + "Fix: let the jobs login pool {2} or more, Postgres:Logins:<YourJobsLogin>:MaxConnections at least {3} (one is kept beside), or "
+        + "a Maximum Pool Size of {2} or more on the data source AddLeveeOxbow is handed.");
+
     public static readonly StartupCheck NameTaken = new(Area,
         "A drain named {0} is registered already: each drain's cursor is its name's. Fix: name each drain apart.");
 

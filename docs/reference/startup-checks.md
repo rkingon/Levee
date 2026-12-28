@@ -1221,6 +1221,12 @@ The drain … reads Levee's schema …, where … isn't there, so it couldn't pl
 The drain … couldn't connect to the database as its role: … Fix: set the drain's login (Postgres:Logins:drain) to the drains' role, made by the owner's deploy with the app's roles; in a pipeline test, LeveePostgresOptions.Plan = LeveeOwnerPlan.Of(<YourRegisteredServices>) makes and grants each drain's role the app declares, as the Tool does (LeveePostgresOptions.DrainRole for a drain kept on a connection string), its login (Postgres:Logins:drain) in the LeveePostgres.Settings the fixture copies into the Host.
 ```
 
+### Wake pool
+
+```text wrap
+The drain … wakes on commit, and this process works its queue on a jobs data source that pools … connections: Oxbow's LISTEN and the drains' wakes each hold one for as long as the Host runs, leaving too few to fetch, complete and enqueue jobs with. Fix: let the jobs login pool … or more, Postgres:Logins:<YourJobsLogin>:MaxConnections at least … (one is kept beside), or a Maximum Pool Size of … or more on the data source AddLeveeOxbow is handed.
+```
+
 ## Security
 
 ### Assignable undeclared
