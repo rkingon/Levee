@@ -1,3 +1,1 @@
 #nullable enable
-Levee.Events.DrainOptions.WakeOnCommit.get -> bool
-Levee.Events.DrainOptions.WakeOnCommit.set -> void

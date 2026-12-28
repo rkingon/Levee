@@ -1,13 +1,1 @@
 #nullable enable
-const Levee.LeveeErrors.InboundFilterBusy = "inbound.filter_busy" -> string!
-Levee.IInboundFilter<TRecord>
-Levee.IInboundFilter<TRecord>.KeepsAsync(TRecord! record, Levee.InboundArrival! arrival, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
-Levee.InboundArrival
-Levee.InboundArrival.Binding.get -> Levee.InboundBinding!
-Levee.InboundArrival.Connection.get -> string!
-Levee.InboundArrival.Envelope.get -> Levee.InboundEnvelope!
-Levee.InboundArrival.Partition.get -> string?
-Levee.InboundArrival.ReadAsync<TResult>(Levee.IOperation<TResult>! read, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TResult>>!
-Levee.InboundArrival.Root.get -> string?
-Levee.InboundOptions.FilterTimeout.get -> System.TimeSpan
-Levee.InboundOptions.FilterTimeout.set -> void
