@@ -8,7 +8,7 @@ bump: patch
   and the notifications it sends are unchanged, so a Host on 1.2.1 works the queue beside one on 1.2.2.
 
 ## Levee.Oxbow
-- **A job an operation enqueues starts as soon as the operation commits (Oxbow 1.2.2):** a busy queue no longer leaves it
+- **A job an operation enqueues starts once the operation commits (Oxbow 1.2.2):** a busy queue no longer leaves it
   waiting up to a second for the queue's poll (`FetchPollInterval`). The cost is the enqueueing write's: every job it
   enqueues (`IJobs.EnqueueAsync`, `StartAsync`) now sends its NOTIFY in the operation's transaction, a round trip of its
   own, where 1.2.1 sent one a queue a tenth of a second from each process; and Postgres commits notifying transactions
