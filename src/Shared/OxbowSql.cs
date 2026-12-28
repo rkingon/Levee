@@ -230,9 +230,14 @@ internal static class OxbowSql
         $"public.{prefix}job_retry(bigint)",
     ];
 
-    /// <summary>The names of Levee's functions that call <see cref="Functions"/> at <paramref name="prefix"/>, in whatever schema each is.</summary>
+    /// <summary>The functions of Levee's that call <see cref="Functions"/> at <paramref name="prefix"/> from its grants, by their full signatures.</summary>
     public static string[] Callers(string prefix) =>
-        [$"levee_{prefix}cancel_job", $"levee_{prefix}admin_retry", $"levee_{prefix}admin_cancel", "levee_inbound_enqueue", "levee_inbound_poll_swept", "levee_inbound_socket_due"];
+        [$"public.levee_{prefix}cancel_job(bigint)", $"public.levee_{prefix}admin_retry(bigint, timestamptz)", $"public.levee_{prefix}admin_cancel(bigint, timestamptz)"];
+
+    /// <summary>The queue there without the table its schema version is recorded in: {0} its table's prefix.</summary>
+    public const string Unrecorded = "Oxbow's queue public.{0}job is there, but public.{0}migration, where Oxbow records its schema version, isn't, "
+        + "so no migration can tell what it's to apply. Fix: as the owner, restore public.{0}migration with a row for each version the queue's "
+        + "tables are at, then apply Oxbow's migrations past it and the grants again.";
 
     /// <summary>A queue below <see cref="Version"/>: {0} its table's prefix, {1} the version Oxbow recorded.</summary>
     public const string Behind = "Oxbow's queue public.{0}job is at schema version {1}, and Levee's functions call what version 4 installs "
@@ -269,6 +274,9 @@ internal static class OxbowSql
             + $"where p.oid = any (array[{string.Join(", ", wrappers.Select(w => $"to_regprocedure('{w}')"))}]::oid[])";
         return $"""
             v_installed := 0;
+            if to_regclass('public.' || v_prefix || 'migration') is null and to_regclass('public.' || v_prefix || 'job') is not null then
+              raise exception using message = format({Sql(Unrecorded)}, v_prefix);
+            end if;
             if to_regclass('public.' || v_prefix || 'migration') is not null then
               execute format('select coalesce(max(version), 0) from public.%I', v_prefix || 'migration') into v_installed;
             end if;
@@ -304,7 +312,7 @@ internal static class OxbowSql
           v_installed int;
           v_unreachable text;
         begin
-        {Refusal($"public.levee_{prefix}cancel_job(bigint)", $"public.levee_{prefix}admin_retry(bigint, timestamptz)", $"public.levee_{prefix}admin_cancel(bigint, timestamptz)")}
+        {Refusal(Callers(prefix))}
         end $levee_oxbow$;
         -- Whether the caller this transaction's unit of work runs as is the one a job names, where it may act: a job enqueued
         -- in a scope that caller may run in (any, for a platform operation); a process's write in its own scope, whatever the

@@ -93,6 +93,34 @@ public sealed partial class ReleaseUpgradeTests
         Assert.Empty(await StartProblemsAsync(AppOf(owner)));
     }
 
+    /// <summary>
+    /// A function of the same name elsewhere, owned by a role that can't call Oxbow's, is no caller of this queue's: the grants and
+    /// the start pass. Oxbow's migration table gone with its queue still there is refused by both, naming what to restore.
+    /// </summary>
+    [Fact]
+    public async Task Only_this_queues_callers_are_held_and_a_queue_whose_versions_are_lost_is_refused_naming_them()
+    {
+        var owner = await InstalledAsync("oxbow_named", LeveeSchema.Create("public") + "\n" + OxbowSql.Create("public"), PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
+        var other = $"owner_{Guid.CreateVersion7():N}"[..30];
+        await OwnerAsync(owner, $"""
+            create role {other} nologin;
+            create schema elsewhere;
+            create function elsewhere.levee_oxbow_cancel_job(job bigint) returns text language sql as $$ select null::text $$;
+            create function public.levee_oxbow_cancel_job(job bigint, reason text) returns text language sql as $$ select null::text $$;
+            alter function elsewhere.levee_oxbow_cancel_job(bigint) owner to {other};
+            alter function public.levee_oxbow_cancel_job(bigint, text) owner to {other};
+            """);
+
+        await OwnerAsync(owner, PostgresFixture.Grants);
+        Assert.Empty(await StartProblemsAsync(AppOf(owner)));
+
+        await OwnerAsync(owner, "drop table oxbow_migration");
+        var refused = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(owner, PostgresFixture.Grants));
+        var unrecorded = JobsRoleChecks.OxbowUnrecorded.Format("oxbow_");
+        Assert.Equal(unrecorded, refused.MessageText);
+        Assert.Contains(unrecorded, await StartProblemsAsync(AppOf(owner)));
+    }
+
     /// <summary>A release's installation as its own CLI printed it, with its modules where the snapshot keeps them.</summary>
     private async Task<string> InstalledReleaseAsync(string release)
     {

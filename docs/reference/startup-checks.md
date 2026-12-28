@@ -651,6 +651,12 @@ Oxbow's queue public.…job is at schema version …, and Levee's functions call
 Oxbow's queue public.…job records schema version …, but Levee's functions can't call …. Fix: as the owner, grant execute on each function to the role named beside it; one dropped since is made again, in one transaction, by its create function statement and its revoke from public, both from Oxbow's version 4 script (OxbowSchema.GetMigrations(3, 4, "public", "…")), then that grant.
 ```
 
+### Oxbow unrecorded
+
+```text wrap
+Oxbow's queue public.…job is there, but public.…migration, where Oxbow records its schema version, isn't, so no migration can tell what it's to apply. Fix: as the owner, restore public.…migration with a row for each version the queue's tables are at, then apply Oxbow's migrations past it and the grants again.
+```
+
 ### Several discards
 
 ```text wrap

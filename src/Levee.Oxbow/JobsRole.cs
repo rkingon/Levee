@@ -57,6 +57,8 @@ internal static partial class JobsRoleChecks
 
     public static readonly StartupCheck OxbowUnreachable = new(Area, OxbowSql.Unreachable);
 
+    public static readonly StartupCheck OxbowUnrecorded = new(Area, OxbowSql.Unrecorded);
+
     /// <summary>A job whose args name someone the row's insert wasn't held to: one the database couldn't read (sealed), forged.</summary>
     public static readonly RunTimeCheck ForgedEnqueuer = new(Area,
         "Job {0} runs as {1}, but was enqueued by {2}, so it isn't run. Fix: enqueue through IJobs, which stores who enqueues as "
@@ -124,27 +126,33 @@ internal static partial class JobsRoleChecks
     }
 
     /// <summary>
-    /// Oxbow's functions Levee's own call, read from the catalog as any role sees it: the queue at <see cref="OxbowSql.Version"/>, and
-    /// each function there, executable by the owner of every function of Levee's installed that calls them. Asked only of a role that
-    /// may read Oxbow's version where its table is there, as its grants give both; one that can't is the grants' to name.
+    /// Oxbow's functions Levee's own call, as any role sees the catalog: the queue at <see cref="OxbowSql.Version"/>, and each function
+    /// there executable by the owner of each of Levee's grants' functions that call them (the inbound module's are held as it's
+    /// installed). Asked only of a role that may read Oxbow's version, as its grants give it; one that can't is the grants' to name.
     /// </summary>
     internal static async Task<string?> FunctionsAsync(DbConnection connection, DbTransaction? transaction, OxbowOptions options, CancellationToken ct)
     {
         var prefix = options.TablePrefix;
-        if (await ScalarAsync<bool?>(connection, transaction,
-            $"select to_regclass('public.{prefix}migration') is null or has_table_privilege('public.{prefix}migration', 'select')", ct) != true)
+        var recorded = await ScalarAsync<string>(connection, transaction, $"""
+            select case when to_regclass('public.{prefix}migration') is null then 'missing'
+              when has_table_privilege('public.{prefix}migration', 'select') then 'readable' else 'unreadable' end
+            """, ct);
+        if (recorded == "missing")
+        {
+            return JobsRoleChecks.OxbowUnrecorded.Format(prefix);
+        }
+        if (recorded != "readable")
         {
             return null;
         }
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = $"""
-            select case when to_regclass('public.{prefix}migration') is null then 0
-                else (xpath('/row/v/text()', query_to_xml('select coalesce(max(version), 0) as v from public.{prefix}migration', false, true, '')))[1]::text::int end,
+            select (select coalesce(max(version), 0) from public.{prefix}migration),
               (select string_agg(f.name || ' (' || coalesce(o.rolname, 'missing') || ')', ', ' order by f.name, o.rolname)
                from unnest(@functions::text[]) f(name)
                left join (select distinct r.rolname from pg_catalog.pg_proc p join pg_catalog.pg_roles r on r.oid = p.proowner
-                 where p.proname = any (@callers::text[])) o on true
+                 where p.oid = any (select to_regprocedure(c) from unnest(@callers::text[]) c)) o on true
                where to_regprocedure(f.name) is null or (o.rolname is not null and not has_function_privilege(o.rolname, to_regprocedure(f.name), 'execute')))
             """;
         command.Parameters.Add(new NpgsqlParameter("functions", OxbowSql.Functions(prefix)));
