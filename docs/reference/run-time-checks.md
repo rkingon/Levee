@@ -346,19 +346,19 @@ A vendor's deliveries were …, and the app doesn't compose Levee's inbound modu
 ### Filter streams
 
 ```text wrap
-…'s filter opened …, a stream: a filter decides on reads that answer once, before its delivery is kept, so the delivery is kept. Fix: read once in the filter, await arrival.ReadAsync(new <YourLookup>(...), ct); open the stream from a handler the source's DeliverAsync sends once it's kept.
+…'s filter opened …, a stream: a filter decides on reads that answer once, before its delivery is kept, so the delivery is kept. Fix: read once in the filter, await arrival.ReadAsync(new <YourLookup>(<YourArguments>), ct); open the stream from a handler the source's DeliverAsync sends once it's kept.
 ```
 
 ### Filter unwebhooked
 
 ```text wrap
-The inbound source … filters what it keeps (… is an IInboundFilter), but takes no webhook: a filter runs only on a webhook's verified delivery, never on a poll's or a socket's. Fix: drop IInboundFilter from …, and leave out what isn't the app's where its poll reads; or connect it from its root's webhook key, o.ConnectFrom<YourRoot, YourWebhookKey>(...).
+The inbound source … filters what it keeps (… is an IInboundFilter), but takes no webhook: a filter runs only on a webhook's verified delivery, never on a poll's or a socket's. Fix: drop IInboundFilter from …, and leave out what isn't the app's where its poll reads; or connect it from its root's webhook key, o.ConnectFrom<YourRoot, YourWebhookKey>([r => r.<YourKeySlot>], k => k.<YourSecret>).
 ```
 
 ### Filter writes
 
 ```text wrap
-…'s filter sent …, which writes: a filter decides before its delivery is kept, so what it runs only reads, and the delivery is kept. Fix: read in the filter, await arrival.ReadAsync(new <YourLookup>(...), ct), and write from the source's DeliverAsync with WriteAsync(step, ...) once it's kept.
+…'s filter sent …, which writes: a filter decides before its delivery is kept, so what it runs only reads, and the delivery is kept. Fix: read in the filter, await arrival.ReadAsync(new <YourLookup>(<YourArguments>), ct), and write from the source's DeliverAsync once it's kept, await send.WriteAsync("<your-step>", <yourWrite>, ct).
 ```
 
 ### Handed from tenant
@@ -702,7 +702,7 @@ IExternalEffects.OnceAsync(…) was called from a job's discard (…): a discard
 ### From filter
 
 ```text wrap
-…'s filter …: a filter decides before its delivery is kept, and a job would run for a delivery it may decline, so the delivery is kept. Fix: only read in the filter, await arrival.ReadAsync(new <YourLookup>(...), ct); enqueue from a write the source's DeliverAsync sends once it's kept.
+…'s filter …: a filter decides before its delivery is kept, and a job would run for a delivery it may decline, so the delivery is kept. Fix: only read in the filter, await arrival.ReadAsync(new <YourLookup>(<YourArguments>), ct); enqueue from a write the source's DeliverAsync sends once it's kept.
 ```
 
 ### Guest unrestored
@@ -926,7 +926,7 @@ A recorded meter's report would be written somewhere else than the operation's o
 ### From filter
 
 ```text wrap
-The meter '…' was reported from …'s filter: a filter decides before its delivery is kept, and uses no vendor's work it would meter, so the delivery is kept. Fix: decide from the record or a read of the app's own data, await arrival.ReadAsync(new <YourLookup>(...), ct); report usage from the source's DeliverAsync once it's kept.
+The meter '…' was reported from …'s filter: a filter decides before its delivery is kept, and uses no vendor's work it would meter, so the delivery is kept. Fix: decide from the record or a read of the app's own data, await arrival.ReadAsync(new <YourLookup>(<YourArguments>), ct); report usage from the adapter of an operation the source's DeliverAsync sends once it's kept.
 ```
 
 ### Inexact
@@ -2698,7 +2698,7 @@ IBilledSends is read outside any operation (its handler or an admission's check)
 ### Sent from filter
 
 ```text wrap
-… … was sent from …'s filter: a filter decides before its delivery is kept, so it reaches no vendor, a lookup or a billed read included, and the delivery is kept. Fix: decide from the record or a read of the app's own data, await arrival.ReadAsync(new <YourLookup>(...), ct); ask the vendor from the source's DeliverAsync once it's kept.
+… … was sent from …'s filter: a filter decides before its delivery is kept, so it reaches no vendor, a lookup or a billed read included, and the delivery is kept. Fix: decide from the record or a read of the app's own data, await arrival.ReadAsync(new <YourLookup>(<YourArguments>), ct); ask the vendor from an operation the source's DeliverAsync sends once it's kept.
 ```
 
 ### Sent outside its attempt

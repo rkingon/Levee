@@ -1439,6 +1439,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Operation}'s kept result couldn't be read as its contract, so it was read again")]
     private static partial void LogKeptUnreadable(ILogger logger, Exception exception, string operation);
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Operation}'s kept result couldn't be read as its contract in a source's filter, throwing {Exception}, so it was read again")]
+    private static partial void LogKeptUnreadableFiltering(ILogger logger, string operation, string exception);
+
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Operation}'s result isn't kept: its caller, a {Principal}, can't be written as JSON, which is what tells one caller's result from another's")]
     private static partial void LogCallerUnkeyed(ILogger logger, string operation, string principal);
 

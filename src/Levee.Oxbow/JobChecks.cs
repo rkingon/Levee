@@ -61,7 +61,7 @@ internal static class JobChecks
 
     public static readonly RunTimeCheck FromFilter = new(Area,
         "{0}'s filter {1}: a filter decides before its delivery is kept, and a job would run for a delivery it may decline, so the delivery is kept. "
-        + "Fix: only read in the filter, await arrival.ReadAsync(new <YourLookup>(...), ct); enqueue from a write the source's DeliverAsync sends once it's kept.");
+        + "Fix: only read in the filter, await arrival.ReadAsync(new <YourLookup>(<YourArguments>), ct); enqueue from a write the source's DeliverAsync sends once it's kept.");
 
     public static readonly RunTimeCheck EnqueuedWithoutWrite = new(Area,
         "{0} enqueues {1} and declares no write, and a job is queued with the write it follows, committed with it or not at all. Fix: enqueue "

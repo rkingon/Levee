@@ -840,9 +840,10 @@ by default, at most 5): one that blocks or ignores its token holds the answer no
 filter had kept it, when the filter runs past its timeout, throws, answers false while any read it sent failed (a read
 below it included) or still runs, or gets a body that doesn't read as the record (kept and rejected, as without a
 filter). At most 16 of a source's filters and their reads run at once, a lookup that outlived its timeout included, so a
-filter that blocks holds at most that many of the pool's connections; past it, a delivery is kept without asking, and a
-read is answered `inbound.filter_busy`. Each is logged at `Warning` by source, why and the exception's type, never its
-message or the payload, and counted (below). The request's own cancellation ends it as it ends any delivery's acceptance.
+filter that blocks holds a bounded share of the pool, never all of it; past it, a delivery is kept without asking, and a
+read is answered `inbound.filter_busy`. A read the filter left running when it answered is cancelled. Each is logged at `Warning` by source, why and the exception's type, never its
+message or the payload, and counted (below), a filter that answered true over a failed read included, so a lookup that's
+down is seen. The request's own cancellation ends it as it ends any delivery's acceptance.
 
 **It only reads.** Whatever runs from the filter, at any depth and after its timeout: a write is refused, a job or a process
 isn't enqueued or started, a stream isn't opened, no vendor is sent anything (a lookup or a billed read included) and no

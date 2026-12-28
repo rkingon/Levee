@@ -439,7 +439,7 @@ internal static class UsageChecks
 
     public static readonly RunTimeCheck FromFilter = new(Area,
         "The meter '{0}' was reported from {1}'s filter: a filter decides before its delivery is kept, and uses no vendor's work it would meter, so the delivery is kept. "
-        + "Fix: decide from the record or a read of the app's own data, await arrival.ReadAsync(new <YourLookup>(...), ct); report usage from the source's DeliverAsync once it's kept.");
+        + "Fix: decide from the record or a read of the app's own data, await arrival.ReadAsync(new <YourLookup>(<YourArguments>), ct); report usage from the adapter of an operation the source's DeliverAsync sends once it's kept.");
 
     public static readonly RunTimeCheck Negative = new(Area,
         "The meter '{0}' was reported {1}: a report counts what was used, never a credit, so nothing was reported. "

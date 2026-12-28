@@ -420,7 +420,7 @@ what's still missing as Levee's gap.
 
 ### A vendor's webhook whose deliveries aren't all the app's (an account-wide webhook), declined before they're kept
 
-- `IInboundFilter<TRecord>`: IInboundFilter&lt;TRecord> on the source beside IInboundSource&lt;TRecord>: KeepsAsync(record, arrival, ct) answers false for a delivery that isn't the app's, from the record or one read, arrival.ReadAsync(new &lt;YourLookup>(...), ct). Never a filter in DeliverAsync after the delivery is kept, or a write, a job or a vendor's send from the check. ([A vendor's deliveries: Declined before it's kept](../inbound.md#declined-before-its-kept))
+- `IInboundFilter<TRecord>`: IInboundFilter&lt;TRecord> on the source beside IInboundSource&lt;TRecord>: KeepsAsync(record, arrival, ct) answers false for a delivery that isn't the app's, from the record or one read, arrival.ReadAsync(new &lt;YourLookup>(&lt;YourArguments>), ct). Never a filter in DeliverAsync after the delivery is kept, or a write, a job or a vendor's send from the check. ([A vendor's deliveries: Declined before it's kept](../inbound.md#declined-before-its-kept))
 
 ### A webhook written once across an organization's projects, its conversation kept where it began
 

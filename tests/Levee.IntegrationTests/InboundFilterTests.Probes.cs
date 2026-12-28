@@ -7,7 +7,7 @@ namespace Levee.IntegrationTests;
 public sealed record ScreenedNote(string Id, string Tenant, string Text, string Filter = "keep");
 
 /// <summary>A Standard Webhooks source that filters what it keeps, each note's <c>Filter</c> its filter's way.</summary>
-internal sealed class ScreenedNoteSource : IInboundSource<ScreenedNote>, IInboundFilter<ScreenedNote>
+internal sealed class ScreenedNoteSource(IJobs jobs) : IInboundSource<ScreenedNote>, IInboundFilter<ScreenedNote>
 {
     /// <summary>Each note's filter's runs, by its id.</summary>
     public static readonly ConcurrentDictionary<string, int> Asked = new();
@@ -55,6 +55,18 @@ internal sealed class ScreenedNoteSource : IInboundSource<ScreenedNote>, IInboun
             case "failed-read":
                 await arrival.ReadAsync(new ScreenFails(note.Tenant), ct);
                 return false;
+            case "failed-read-true":
+                await arrival.ReadAsync(new ScreenFails(note.Tenant), ct);
+                return true;
+            case "enqueue-caught":
+                try
+                {
+                    await jobs.EnqueueAsync(new CreateNote(id, note.Tenant, "from the filter's job"), null, ct);
+                }
+                catch (InvalidOperationException)
+                {
+                }
+                return false;
             case "write":
                 await arrival.ReadAsync(new CreateNote(id, note.Tenant, "from the filter"), ct);
                 return false;
@@ -76,6 +88,9 @@ internal sealed class ScreenedNoteSource : IInboundSource<ScreenedNote>, IInboun
                 return false;
             case "unfinished":
                 _ = arrival.ReadAsync(new ScreenWaits(note.Tenant, note.Id), CancellationToken.None);
+                return false;
+            case "unfinished-token":
+                _ = arrival.ReadAsync(new ScreenWaitsOnToken(note.Tenant), ct);
                 return false;
             case "bound":
                 // Declines only what's bound where the payload says, read from the arrival alone.
@@ -168,6 +183,22 @@ internal sealed class ScreenWaitsHandler : IOperationHandler<ScreenWaits, bool>
     public async Task<Result<bool>> HandleAsync(ScreenWaits operation, OperationContext context, CancellationToken ct)
     {
         await ScreenedNoteSource.Gates[operation.Gate].Task;
+        return false;
+    }
+}
+
+/// <summary>A lookup that runs until its token is cancelled.</summary>
+[Operation("probe.screen_waits_on_token", "member")]
+public sealed record ScreenWaitsOnToken(string Tenant) : IOperation<bool>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class ScreenWaitsOnTokenHandler : IOperationHandler<ScreenWaitsOnToken, bool>
+{
+    public async Task<Result<bool>> HandleAsync(ScreenWaitsOnToken operation, OperationContext context, CancellationToken ct)
+    {
+        await Task.Delay(Timeout.Infinite, ct);
         return false;
     }
 }

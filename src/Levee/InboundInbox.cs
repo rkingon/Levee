@@ -279,15 +279,15 @@ internal static class InboundChecks
 
     public static readonly RunTimeCheck FilterUnwebhooked = new(Area,
         "The inbound source {0} filters what it keeps ({1} is an IInboundFilter), but takes no webhook: a filter runs only on a webhook's verified delivery, never on a poll's or a socket's. "
-        + "Fix: drop IInboundFilter from {1}, and leave out what isn't the app's where its poll reads; or connect it from its root's webhook key, o.ConnectFrom<YourRoot, YourWebhookKey>(...).");
+        + "Fix: drop IInboundFilter from {1}, and leave out what isn't the app's where its poll reads; or connect it from its root's webhook key, o.ConnectFrom<YourRoot, YourWebhookKey>([r => r.<YourKeySlot>], k => k.<YourSecret>).");
 
     public static readonly RunTimeCheck FilterWrites = new(Area,
         "{0}'s filter sent {1}, which writes: a filter decides before its delivery is kept, so what it runs only reads, and the delivery is kept. "
-        + "Fix: read in the filter, await arrival.ReadAsync(new <YourLookup>(...), ct), and write from the source's DeliverAsync with WriteAsync(step, ...) once it's kept.");
+        + "Fix: read in the filter, await arrival.ReadAsync(new <YourLookup>(<YourArguments>), ct), and write from the source's DeliverAsync once it's kept, await send.WriteAsync(\"<your-step>\", <yourWrite>, ct).");
 
     public static readonly RunTimeCheck FilterStreams = new(Area,
         "{0}'s filter opened {1}, a stream: a filter decides on reads that answer once, before its delivery is kept, so the delivery is kept. "
-        + "Fix: read once in the filter, await arrival.ReadAsync(new <YourLookup>(...), ct); open the stream from a handler the source's DeliverAsync sends once it's kept.");
+        + "Fix: read once in the filter, await arrival.ReadAsync(new <YourLookup>(<YourArguments>), ct); open the stream from a handler the source's DeliverAsync sends once it's kept.");
 
     public static readonly RunTimeCheck Twice = new(Area,
         "The inbound source {0} ({1}) is registered twice, by name or by type: a delivery would be kept under one and processed by the other. "

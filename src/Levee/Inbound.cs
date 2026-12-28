@@ -59,7 +59,7 @@ public interface IInboundHook<in TRecord>
 /// doesn't decide in time, throws, or whose read fails keeps the delivery, as one without a filter would.
 /// </summary>
 [Brief("A vendor's webhook whose deliveries aren't all the app's (an account-wide webhook), declined before they're kept",
-    Shape = "IInboundFilter<TRecord> on the source beside IInboundSource<TRecord>: KeepsAsync(record, arrival, ct) answers false for a delivery that isn't the app's, from the record or one read, arrival.ReadAsync(new <YourLookup>(...), ct). Never a filter in DeliverAsync after the delivery is kept, or a write, a job or a vendor's send from the check.",
+    Shape = "IInboundFilter<TRecord> on the source beside IInboundSource<TRecord>: KeepsAsync(record, arrival, ct) answers false for a delivery that isn't the app's, from the record or one read, arrival.ReadAsync(new <YourLookup>(<YourArguments>), ct). Never a filter in DeliverAsync after the delivery is kept, or a write, a job or a vendor's send from the check.",
     Index = "`IInboundFilter<TRecord>` on the source, `arrival.ReadAsync` its one lookup",
     Doc = "docs/inbound.md#Declined before it's kept")]
 public interface IInboundFilter<in TRecord>

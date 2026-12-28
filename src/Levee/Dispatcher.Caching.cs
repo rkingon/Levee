@@ -45,7 +45,15 @@ public sealed partial class Dispatcher
         }
         catch (Exception e) when (e is JsonException or InvalidOperationException)
         {
-            LogKeptUnreadable(log, e, descriptor.Name);
+            // A source's filter's read: what didn't read may be of the delivery, so only its type is said.
+            if (AmbientOperation.Filtering is not null)
+            {
+                LogKeptUnreadableFiltering(log, descriptor.Name, e.GetType().Name);
+            }
+            else
+            {
+                LogKeptUnreadable(log, e, descriptor.Name);
+            }
             observed.ReadCache(hit: false);
             return null;
         }

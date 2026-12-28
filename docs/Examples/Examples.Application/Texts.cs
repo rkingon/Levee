@@ -8,8 +8,13 @@ namespace Examples.Application;
 public interface IKeywordRoutes
 {
     Task<string?> ProjectForAsync(string line, string keyword, CancellationToken ct);
+}
 
-    Task<bool> HoldsAsync(string line, CancellationToken ct);
+/// <summary>The numbers an organization holds, each assigned to one of its lines.</summary>
+[Port]
+public interface INumbers
+{
+    Task<bool> HoldsAsync(string number, CancellationToken ct);
 }
 
 /// <summary>A project's inbound texts: the vendor's event as it came, and the message it carries.</summary>
@@ -29,9 +34,9 @@ internal sealed class RouteTextHandler(IPartitionClaims claims, IKeywordRoutes k
 }
 // end-snippet
 
-internal sealed class HoldsNumberHandler(IKeywordRoutes keywords) : IOperationHandler<HoldsNumber, bool>
+internal sealed class HoldsNumberHandler(INumbers numbers) : IOperationHandler<HoldsNumber, bool>
 {
-    public async Task<Result<bool>> HandleAsync(HoldsNumber operation, OperationContext context, CancellationToken ct) => await keywords.HoldsAsync(operation.Number, ct);
+    public async Task<Result<bool>> HandleAsync(HoldsNumber operation, OperationContext context, CancellationToken ct) => await numbers.HoldsAsync(operation.Number, ct);
 }
 
 // begin-snippet: parent-handed-write-handler

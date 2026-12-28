@@ -29,7 +29,7 @@ internal sealed partial class InboundAcceptor
         var bounded = CancellationTokenSource.CreateLinkedTokenSource(ct);
         bounded.CancelAfter(timeout);
         var filtering = new InboundFiltering(source.Name, units, source.Options.FiltersAtOnce);
-        (bool? Keeps, Exception? Threw) ended = default;
+        (bool? Keeps, Exception? Threw, bool Unfinished, bool Failed) ended = default;
         var filter = AmbientOperation.Detached(async () =>
         {
             try
@@ -44,13 +44,17 @@ internal sealed partial class InboundAcceptor
                     using (AmbientOperation.Deliver(caller, $"{source.Type.Name}.KeepsAsync"))
                     {
                         var arrival = new InboundArrival(dispatcher, caller, filtering, connection, found.Binding, envelope, found.Root?.Name);
-                        ended = (await source.FilterAsync(services.ServiceProvider, envelope.Body, arrival, bounded.Token), null);
+                        var keeps = await source.FilterAsync(services.ServiceProvider, envelope.Body, arrival, bounded.Token);
+                        // As it returned, before its scope is disposed: running first, since a read that ends fails the filter before
+                        // it stops running, so none is missed in between.
+                        var unfinished = filtering.Sending;
+                        ended = (keeps, null, unfinished, filtering.Failed);
                     }
                 }
             }
             catch (Exception e)
             {
-                ended = (null, e);
+                ended = (null, e, false, false);
             }
             finally
             {
@@ -69,16 +73,24 @@ internal sealed partial class InboundAcceptor
         ct.ThrowIfCancellationRequested();
         // Its own clock, not the timers': a pool too busy to run them on time doesn't let an overdue decline through.
         var late = bounded.IsCancellationRequested || Stopwatch.GetElapsedTime(began) >= timeout;
-        bounded.Dispose();
+        if (ended.Unfinished)
+        {
+            // Decided already: a read the filter left running is let go, and its unit with it, rather than run on to no one.
+            bounded.Cancel();
+        }
+        else
+        {
+            bounded.Dispose();
+        }
+        // Each end that isn't a decision is said so, even under a true: a lookup that's down is seen, whatever the filter made of it.
         return ended switch
         {
-            (_, { } threw) => Unfiltered(source, late ? "timed_out" : "threw", threw),
-            (true, _) => true,
+            { Threw: { } threw } => Unfiltered(source, late ? "timed_out" : "threw", threw),
             _ when late => Unfiltered(source, "timed_out", null),
-            (null, _) => Unfiltered(source, "unreadable", null),
-            _ when filtering.Failed => Unfiltered(source, "read_failed", null),
-            _ when filtering.Sending => Unfiltered(source, "unfinished", null),
-            _ => false,
+            { Keeps: null } => Unfiltered(source, "unreadable", null),
+            { Unfinished: true } => Unfiltered(source, "unfinished", null),
+            { Failed: true } => Unfiltered(source, "read_failed", null),
+            { Keeps: var keeps } => keeps.Value,
         };
     }
 

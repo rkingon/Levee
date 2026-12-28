@@ -95,6 +95,10 @@ public sealed class InboundFilterTests(PostgresFixture postgres) : IClassFixture
     private Task<long> JobsAsync(string eventId) => postgres.CountAsync(
         "select count(*) from oxbow_job j join levee_inbound i on (j.args->>'receipt')::uuid = i.id where i.event_key = $1", eventId);
 
+    // A processing job no inbox row names: what a declined delivery's job would be.
+    private Task<long> OrphanJobsAsync() => postgres.CountAsync(
+        "select count(*) from oxbow_job j where j.kind = 'levee_inbound' and not exists (select 1 from levee_inbound i where i.id = (j.args->>'receipt')::uuid)");
+
     private Task<long> NotesAsync(Guid id) => postgres.CountAsync("select count(*) from notes where id = $1", id);
 
     private async Task<string> SettledAsync(string eventId)
@@ -140,7 +144,7 @@ public sealed class InboundFilterTests(PostgresFixture postgres) : IClassFixture
         Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK), (declined.StatusCode, again.StatusCode));
         // No dedupe marker either: the vendor's copy is asked again, and declined again.
         Assert.Equal(2, ScreenedNoteSource.Asked[id.ToString()]);
-        Assert.Equal((0, 0), (await KeptAsync("evt_declined"), await JobsAsync("evt_declined")));
+        Assert.Equal((0, 0, 0), (await KeptAsync("evt_declined"), await JobsAsync("evt_declined"), await OrphanJobsAsync()));
         await Task.Delay(300, Ct);
         Assert.Equal(0, await NotesAsync(id));
     }
@@ -202,6 +206,8 @@ public sealed class InboundFilterTests(PostgresFixture postgres) : IClassFixture
     [Theory]
     [InlineData("throw")]
     [InlineData("failed-read")]
+    [InlineData("failed-read-true")]
+    [InlineData("enqueue-caught")]
     [InlineData("write")]
     [InlineData("write-caught")]
     [InlineData("nested-write")]
@@ -252,6 +258,24 @@ public sealed class InboundFilterTests(PostgresFixture postgres) : IClassFixture
 
         Assert.Equal(HttpStatusCode.OK, answered.StatusCode);
         Assert.Equal(1, await KeptAsync("evt_unfinished_" + id.ToString("N")));
+    }
+
+    [Fact]
+    public async Task A_read_the_filter_left_running_is_cancelled_and_lets_its_unit_go()
+    {
+        await using var app = await StartAsync(atOnce: 2);
+        using var http = app.GetTestClient();
+
+        var left = await PostAsync(http, "unfinished-token");
+        // A filter and its read take both units: declined only once the read left running has let its unit go.
+        var declined = false;
+        for (var deadline = DateTime.UtcNow.AddSeconds(10); !declined && DateTime.UtcNow < deadline;)
+        {
+            declined = (await PostAsync(http, "tenant-has-notes")).Kept == 0;
+        }
+
+        Assert.Equal((HttpStatusCode.OK, 1), (left.Status, left.Kept));
+        Assert.True(declined);
     }
 
     [Fact]
@@ -342,11 +366,12 @@ public sealed class InboundFilterTests(PostgresFixture postgres) : IClassFixture
 
         await PostAsync(http, "decline", with: InTrace);
         await PostAsync(http, "throw", with: InTrace);
+        await PostAsync(http, "failed-read-true", with: InTrace);
 
-        // As the webhook answered each: the kept one's processing, in its job's trace, may count there too.
-        Assert.Equal(["declined", "accepted"], traced.MeasuredIn(root.TraceId, "levee.inbound.deliveries")
+        // As the webhook answered each: the kept ones' processing, in their jobs' traces, may count there too.
+        Assert.Equal(["declined", "accepted", "accepted"], traced.MeasuredIn(root.TraceId, "levee.inbound.deliveries")
             .Where(m => (string?)m.Tags["levee.inbound.source"] == Source).Select(m => (string?)m.Tags["levee.inbound.outcome"]).Where(o => o != "processed"));
-        Assert.Equal(["threw"], traced.MeasuredIn(root.TraceId, "levee.inbound.unfiltered").Select(m => (string?)m.Tags["levee.inbound.reason"]));
+        Assert.Equal(["threw", "read_failed"], traced.MeasuredIn(root.TraceId, "levee.inbound.unfiltered").Select(m => (string?)m.Tags["levee.inbound.reason"]));
     }
 
     [Fact]
