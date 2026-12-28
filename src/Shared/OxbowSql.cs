@@ -230,6 +230,10 @@ internal static class OxbowSql
         $"public.{prefix}job_retry(bigint)",
     ];
 
+    /// <summary>The names of Levee's functions that call <see cref="Functions"/> at <paramref name="prefix"/>, in whatever schema each is.</summary>
+    public static string[] Callers(string prefix) =>
+        [$"levee_{prefix}cancel_job", $"levee_{prefix}admin_retry", $"levee_{prefix}admin_cancel", "levee_inbound_enqueue", "levee_inbound_poll_swept", "levee_inbound_socket_due"];
+
     /// <summary>A queue below <see cref="Version"/>: {0} its table's prefix, {1} the version Oxbow recorded.</summary>
     public const string Behind = "Oxbow's queue public.{0}job is at schema version {1}, and Levee's functions call what version 4 installs "
         + "({0}job_insert, {0}job_cancel, {0}job_retry), so a job couldn't be enqueued, cancelled or retried.";
@@ -246,8 +250,9 @@ internal static class OxbowSql
 
     /// <summary>At <see cref="Version"/> or past it, a function missing or one a role that owns Levee's calls of it can't execute.</summary>
     public const string Unreachable = "Oxbow's queue public.{0}job records schema version {1}, but Levee's functions can't call {2}. Fix: as "
-        + "the owner, grant execute on each function to the role named beside it; one dropped since is made again by Oxbow's version 4 "
-        + "script (OxbowSchema.GetMigrations(3, 4, \"public\", \"{0}\")), its create function statements alone.";
+        + "the owner, grant execute on each function to the role named beside it; one dropped since is made again, in one transaction, by "
+        + "its create function statement and its revoke from public, both from Oxbow's version 4 script (OxbowSchema.GetMigrations(3, 4, "
+        + "\"public\", \"{0}\")), then that grant.";
 
     /// <summary>
     /// Statements of a plpgsql block refusing, before Levee's calls of Oxbow's functions are made, a queue at the prefix

@@ -12,8 +12,8 @@ bump: major
      [the Tool, whole](docs/postgres.md#the-tool-whole)) applies it itself, nothing to add. An app whose own migrations
      install Oxbow's tables adds a migration, `migrationBuilder.Sql(LeveeJobsSchema.Create())`, which applies Oxbow's
      migrations past the version installed; not a range of `OxbowSchema.GetMigrations`, which fails on a fresh database an
-     earlier migration already took to version 4. A queue at another table prefix runs, once, the SQL of
-     `OxbowSchema.GetMigrations(3, 4, "public", "<prefix>")`.
+     earlier migration already took to version 4. A queue at another table prefix runs, once, against each database at version 3, the SQL of
+     `OxbowSchema.GetMigrations(3, 4, "public", "<prefix>")`: a repair as the owner, never a migration a fresh database replays.
   3. The Tool's modules and grants, as every deploy (`LeveeSchema.Modules`, `LeveeSchema.Grants`, `LeveeJobsSchema.Grants`).
   4. The Hosts.
 

@@ -41,7 +41,7 @@ public sealed partial class ReleaseUpgradeTests
     /// A rolling deploy from 0.26.0, its webhook's accept called as its Hosts call it, as the app's role, at every step: as
     /// installed; after modules refused for want of Oxbow's version 4; once Oxbow's step installed it under 0.26.0's own
     /// functions; and once this release's modules and grants replaced them, when its job's insert wakes the queue as it commits.
-    /// Staff's retry and a write's cancel of an operation's job run through Oxbow's functions then.
+    /// Staff's retry and a write's cancel of an operation's job, as the app's role, run through Oxbow's functions then.
     /// </summary>
     [Fact]
     public async Task A_0_26_0_webhook_is_kept_with_its_job_through_every_step_of_the_deploy_and_woken_once_its_modules_are_this_releases()
@@ -62,29 +62,35 @@ public sealed partial class ReleaseUpgradeTests
               values ('levee_operation', '{"{}"}', 'default', 1, 'discarded', 1, '2026-12-01T10:00:00Z', now(), '{"{"}"{OxbowSql.Target}": null{"}"}')
               returning id
             """))!;
-        Assert.Equal("retried", await AdminAsync(owner, $"select public.levee_oxbow_admin_retry({job}, '2026-12-01T10:00:00Z')"));
+        Assert.Equal("retried", await AdminAsync(app, $"select public.levee_oxbow_admin_retry({job}, '2026-12-01T10:00:00Z')"));
         Assert.Equal("available", await OwnerScalarAsync(owner, $"select state::text from oxbow_job where id = {job}"));
-        Assert.Equal("waiting", await AdminAsync(owner, $"select public.levee_oxbow_cancel_job({job})"));
+        Assert.Equal("waiting", await AdminAsync(app, $"select public.levee_oxbow_cancel_job({job})"));
         Assert.Equal("cancelled", await OwnerScalarAsync(owner, $"select state::text from oxbow_job where id = {job}"));
     }
 
     /// <summary>
-    /// Levee's cancel of a job keeps the owner it was made with as it's replaced: where that role can't execute Oxbow's functions,
-    /// the grants are refused naming each function and the role, whoever runs them, until they're granted.
+    /// A function of Levee's calling Oxbow's keeps the owner it was made with as it's replaced: where that role can't execute
+    /// Oxbow's functions, the grants are refused, whoever runs them, and a Host's start too, each naming every function and the
+    /// role, until they're granted.
     /// </summary>
-    [Fact]
-    public async Task Grants_whose_cancel_is_owned_by_a_role_that_cant_call_oxbows_are_refused_naming_it_until_its_granted()
+    [Theory]
+    [InlineData("public.levee_oxbow_cancel_job(bigint)")]
+    [InlineData("public.levee_oxbow_admin_retry(bigint, timestamp with time zone)")]
+    public async Task Oxbows_functions_a_caller_of_levees_owner_cant_execute_are_refused_by_the_grants_and_the_start_until_granted(string caller)
     {
         var owner = await InstalledAsync("oxbow_owned", LeveeSchema.Create("public") + "\n" + OxbowSql.Create("public"), PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
         var other = $"owner_{Guid.CreateVersion7():N}"[..30];
-        await OwnerAsync(owner, $"create role {other} nologin; alter function public.levee_oxbow_cancel_job(bigint) owner to {other};");
+        await OwnerAsync(owner, $"create role {other} nologin; alter function {caller} owner to {other};");
+        var unreachable = JobsRoleChecks.OxbowUnreachable.Format("oxbow_", 4,
+            string.Join(", ", OxbowSql.Functions("oxbow_").Order(StringComparer.Ordinal).Select(f => $"{f} ({other})")));
 
         var refused = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(owner, PostgresFixture.Grants));
+        Assert.Contains(unreachable, await StartProblemsAsync(AppOf(owner)));
         await OwnerAsync(owner, $"grant execute on function {string.Join(", ", OxbowSql.Functions("oxbow_"))} to {other};");
         await OwnerAsync(owner, PostgresFixture.Grants);
 
-        Assert.Equal(JobsRoleChecks.OxbowUnreachable.Format("oxbow_", 4, string.Join(", ", OxbowSql.Functions("oxbow_").Order(StringComparer.Ordinal).Select(f => $"{f} ({other})"))),
-            refused.MessageText);
+        Assert.Equal(unreachable, refused.MessageText);
+        Assert.Empty(await StartProblemsAsync(AppOf(owner)));
     }
 
     /// <summary>A release's installation as its own CLI printed it, with its modules where the snapshot keeps them.</summary>
@@ -134,10 +140,10 @@ public sealed partial class ReleaseUpgradeTests
         Assert.Equal(woken, heard > 0);
     }
 
-    /// <summary>A statement of Levee's staff operations, as their port marks its transaction, as the owner, committed.</summary>
-    private static async Task<string?> AdminAsync(string owner, string sql)
+    /// <summary>A statement as the app's role, its transaction marked as Levee's staff operations' port marks it, committed.</summary>
+    private static async Task<string?> AdminAsync(string app, string sql)
     {
-        await using var connection = new NpgsqlConnection(owner);
+        await using var connection = new NpgsqlConnection(app);
         await connection.OpenAsync(Ct);
         await using var transaction = await connection.BeginTransactionAsync(Ct);
         await using (var mark = new NpgsqlCommand($"select set_config('{OxbowSql.AdminSetting}', '{OxbowSql.AdminMark}', true), set_config('levee.platform', 'on', true)",

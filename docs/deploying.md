@@ -135,8 +135,8 @@ their queue as they commit. Version 4 adds three functions and changes no table,
    the scaffold's and [the Tool, whole](postgres.md#the-tool-whole) do, applies it itself. An app whose own migrations
    install Oxbow's tables adds a migration running it, `migrationBuilder.Sql(LeveeJobsSchema.Create())`, which applies
    Oxbow's migrations past the version installed (a range of `OxbowSchema.GetMigrations` written in would fail on a fresh
-   database an earlier migration already took to version 4). A queue at another prefix runs, once, the SQL of
-   `OxbowSchema.GetMigrations(3, 4, "public", "<prefix>")`.
+   database an earlier migration already took to version 4). A queue at another prefix runs, once, against each database at version 3, the SQL of
+   `OxbowSchema.GetMigrations(3, 4, "public", "<prefix>")`: a repair as the owner, never a migration a fresh database replays.
 3. **The Tool's modules and grants**, as every deploy. Without version 4 each refuses, naming step 2, and commits nothing,
    so the running 0.26 Hosts keep their functions; a 0.27 Host doesn't start on such a database either.
 4. **Then the Hosts.**

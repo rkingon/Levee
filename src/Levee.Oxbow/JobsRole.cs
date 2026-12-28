@@ -125,27 +125,30 @@ internal static partial class JobsRoleChecks
 
     /// <summary>
     /// Oxbow's functions Levee's own call, read from the catalog as any role sees it: the queue at <see cref="OxbowSql.Version"/>, and
-    /// each function there, executable by whoever owns Levee's cancel of a job. Asked only of a role that may read Oxbow's version, as
-    /// its grants give both; one that can't is the grants' to name.
+    /// each function there, executable by the owner of every function of Levee's installed that calls them. Asked only of a role that
+    /// may read Oxbow's version where its table is there, as its grants give both; one that can't is the grants' to name.
     /// </summary>
     internal static async Task<string?> FunctionsAsync(DbConnection connection, DbTransaction? transaction, OxbowOptions options, CancellationToken ct)
     {
         var prefix = options.TablePrefix;
-        if (await ScalarAsync<bool?>(connection, transaction, $"select has_table_privilege('public.{prefix}migration', 'select')", ct) != true)
+        if (await ScalarAsync<bool?>(connection, transaction,
+            $"select to_regclass('public.{prefix}migration') is null or has_table_privilege('public.{prefix}migration', 'select')", ct) != true)
         {
             return null;
         }
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = $"""
-            select (select coalesce(max(version), 0) from public.{prefix}migration),
-              (select string_agg(f.name || ' (' || coalesce(o.rolname, 'missing') || ')', ', ' order by f.name)
+            select case when to_regclass('public.{prefix}migration') is null then 0
+                else (xpath('/row/v/text()', query_to_xml('select coalesce(max(version), 0) as v from public.{prefix}migration', false, true, '')))[1]::text::int end,
+              (select string_agg(f.name || ' (' || coalesce(o.rolname, 'missing') || ')', ', ' order by f.name, o.rolname)
                from unnest(@functions::text[]) f(name)
-               left join pg_catalog.pg_proc w on w.oid = to_regprocedure('public.levee_{prefix}cancel_job(bigint)')
-               left join pg_catalog.pg_roles o on o.oid = w.proowner
+               left join (select distinct r.rolname from pg_catalog.pg_proc p join pg_catalog.pg_roles r on r.oid = p.proowner
+                 where p.proname = any (@callers::text[])) o on true
                where to_regprocedure(f.name) is null or (o.rolname is not null and not has_function_privilege(o.rolname, to_regprocedure(f.name), 'execute')))
             """;
         command.Parameters.Add(new NpgsqlParameter("functions", OxbowSql.Functions(prefix)));
+        command.Parameters.Add(new NpgsqlParameter("callers", OxbowSql.Callers(prefix)));
         await using var reader = await command.ExecuteReaderAsync(ct);
         await reader.ReadAsync(ct);
         var installed = reader.GetInt32(0).ToString(CultureInfo.InvariantCulture);

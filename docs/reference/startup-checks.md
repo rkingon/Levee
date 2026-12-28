@@ -648,7 +648,7 @@ Oxbow's queue public.…job is at schema version …, and Levee's functions call
 ### Oxbow unreachable
 
 ```text wrap
-Oxbow's queue public.…job records schema version …, but Levee's functions can't call …. Fix: as the owner, grant execute on each function to the role named beside it; one dropped since is made again by Oxbow's version 4 script (OxbowSchema.GetMigrations(3, 4, "public", "…")), its create function statements alone.
+Oxbow's queue public.…job records schema version …, but Levee's functions can't call …. Fix: as the owner, grant execute on each function to the role named beside it; one dropped since is made again, in one transaction, by its create function statement and its revoke from public, both from Oxbow's version 4 script (OxbowSchema.GetMigrations(3, 4, "public", "…")), then that grant.
 ```
 
 ### Several discards
