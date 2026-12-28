@@ -105,7 +105,7 @@ public sealed class TenantEndpointTests(PostgresFixture postgres) : IClassFixtur
         var sent = Assert.Single(_wire.Sent);
         Assert.Equal("evt-once", sent.Header("webhook-id"));
         Assert.True(sent.SignedWith(Secret));
-        Assert.Equal(LeveeErrors.ProviderUnexpectedResponse, again.Error?.Code);
+        Assert.True(again.IsSuccess, again.Error?.Message);
         Assert.StartsWith($"landed|https://{Host}", await postgres.TextAsync("select state || '|' || origin from levee_once where key = 'evt-once' and scope = $1", tenant),
             StringComparison.Ordinal);
     }
