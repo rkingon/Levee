@@ -73,7 +73,7 @@ public sealed partial class OperationGenerator
     }
 
     /// <summary>A member of <paramref name="type"/> marked [Secret] on itself, or on the interface member it implements.</summary>
-    private static bool MarkedSecret(INamedTypeSymbol type, ISymbol member) =>
+    internal static bool MarkedSecret(INamedTypeSymbol type, ISymbol member) =>
         member.GetAttributes().Any(IsSecret) || (member is IPropertySymbol property && type.AllInterfaces
             .SelectMany(i => i.GetMembers().OfType<IPropertySymbol>())
             .Any(i => i.GetAttributes().Any(IsSecret) && SymbolEqualityComparer.Default.Equals(type.FindImplementationForInterfaceMember(i), property)));

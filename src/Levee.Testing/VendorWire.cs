@@ -594,6 +594,8 @@ public static class VendorWireServiceCollectionExtensions
         services.AddSingleton(new FakedWire(provider));
         // A test of an adapter alone has no database keeping the installation's secret.
         services.TryAddSingleton<IVendorKeyring>(FixedVendorKeyring.Testing);
+        services.TryAddSingleton<IKeptTokens, KeptTokensInMemory>();
+        services.TryAddSingleton<IKeptStore>(s => new KeptStoreInMemory(s.GetService<TimeProvider>() ?? TimeProvider.System));
         services.AddSingleton(new InboundPollsHeld(() => !wire.Background));
         // A holder's adapter would take answers another test queued, as a poll would.
         services.AddSingleton(new InboundSocketsHeld(() => false));

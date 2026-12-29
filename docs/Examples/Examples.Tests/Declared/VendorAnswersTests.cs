@@ -4,6 +4,7 @@ using Levee;
 using Levee.Generated;
 using Levee.Http;
 using Levee.Testing;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -21,6 +22,7 @@ public sealed class VendorAnswersTests : IAsyncDisposable
     private readonly VendorWire _reports;
     private readonly VendorWire _parts;
     private readonly VendorWire _post;
+    private readonly VendorWire _avm;
     private readonly OnceRecorder _once;
 
     public VendorAnswersTests()
@@ -32,6 +34,7 @@ public sealed class VendorAnswersTests : IAsyncDisposable
             ["AcmeLookups:Url"] = "https://api.acme.test/",
             ["AcmeReports:Url"] = "https://api.acme.test/",
             ["AcmeParts:Url"] = "https://api.acme.test/",
+            ["Avm:Url"] = "https://api.avm.test/",
         }).Build();
         var services = new ServiceCollection().AddLogging().AddLeveeOperations(configuration);
         services.AddLeveeBilledSendRecorder();
@@ -40,6 +43,9 @@ public sealed class VendorAnswersTests : IAsyncDisposable
         _reports = services.AddLeveeVendorWire("acme_reports");
         _parts = services.AddLeveeVendorWire("acme_parts");
         _post = services.AddLeveeVendorWire("acme_post");
+        _avm = services.AddLeveeVendorWire("avm");
+        // A kept answer is sealed in the store.
+        services.AddDataProtection();
         _once = services.AddLeveeOnceRecorder();
         _services = services.BuildServiceProvider();
     }
@@ -104,6 +110,28 @@ public sealed class VendorAnswersTests : IAsyncDisposable
 
             Assert.Equal(12.5m, balance.Value);
             Assert.Equal(LeveeErrors.ProviderCredentialRefused, refused.Error?.Code);
+        }
+    }
+
+    [Fact]
+    public async Task A_valuation_found_and_one_not_found_are_each_kept_and_asked_again_once_forgotten()
+    {
+        _avm.AnswersJson(HttpStatusCode.OK, """{"address":"1 Main St","value":350000}""")
+            .Answers(HttpStatusCode.NotFound)
+            .AnswersJson(HttpStatusCode.OK, """{"address":"1 Main St","value":360000}""");
+        var avm = Client<AvmApi>();
+
+        using (AdapterOperation.Enter())
+        {
+            var found = await avm.ValuationAsync("1 Main St", fresh: false, Ct);
+            var none = await avm.ValuationAsync("9 Nowhere Rd", fresh: false, Ct);
+            var kept = await avm.ValuationAsync("1 Main St", fresh: false, Ct);
+            await avm.ForgetAsync("1 Main St", Ct);
+            var asked = await avm.ValuationAsync("1 Main St", fresh: false, Ct);
+
+            Assert.Equal((350000m, 350000m, 360000m), (found.Value!.Value, kept.Value!.Value, asked.Value!.Value));
+            Assert.Null(none.Value);
+            Assert.Equal(3, _avm.Sent.Count);
         }
     }
 

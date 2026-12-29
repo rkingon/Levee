@@ -5060,3 +5060,113 @@ builder.AddLeveeHost(host => host.Identity(o => o.SignIn.Passkeys().ExternalLogi
     google.ClientSecret = builder.Configuration["Google:ClientSecret"]!;
 })));
 ```
+
+## LEVEE290: A kept answer is a read's
+
+A kept action's answer is looked up at the send and answered without sending, for the time its reply decides
+([A vendor's answer kept](providers.md#a-vendors-answer-kept)). Only a read's answer is the same when it's asked again:
+a change kept would be done once and answered after as if it were done again, its later changes never sent. So `Keeps`
+goes on an `Acts.Reads` action alone, and `KeepsAcrossScopes` and `KeepsVersion`, which say how a kept answer is kept, on
+one marked `Keeps = true`. Registering the provider refuses the same.
+
+Wrong: an upsert kept.
+
+<!-- snippet: levee290-wrong -->
+```csharp
+// Wrong: an upsert kept, so a second one answers the first's contact without sending its change.
+[ProviderAction("contacts.upsert", Acts.Idempotently, Keeps = true)]
+public Task<Result<AcmeContact>> UpsertAsync(AcmeContact contact, CancellationToken ct) =>
+    acme.SendAsync(ProviderRequest.Put($"contacts/{Uri.EscapeDataString(contact.Id)}", contact),
+        static reply => reply.Read<AcmeContact>().KeepFor(TimeSpan.FromDays(1)), ct);
+```
+<!-- end-snippet -->
+
+Right: a read kept for as long as its answer stays true.
+
+<!-- snippet: kept-action -->
+```csharp
+// A valuation is paid for and good for two weeks; "none" for a day. The reply decides, since a vendor may say "not found"
+// inside a 200. Asked again within it, by any call of the scope's, it sends nothing.
+[ProviderAction("valuations.find", Acts.Reads, Billed = true, Keeps = true)]
+public Task<Result<AvmValuation?>> ValuationAsync(string address, bool fresh, CancellationToken ct) =>
+    avm.SendAsync(Valuation(address, fresh), static reply => reply.Status switch
+    {
+        HttpStatusCode.OK => reply.Read<AvmValuation>().Map<AvmValuation?>(v => v).KeepFor(TimeSpan.FromDays(14)),
+        HttpStatusCode.NotFound => reply.KeepFor<AvmValuation?>(null, TimeSpan.FromDays(1)),
+        _ => reply.Unexpected(),
+    }, ct);
+```
+<!-- end-snippet -->
+
+## LEVEE291: A kept answer's time is its reply's
+
+How long a vendor's answer stays true is the reply's to say, since a vendor may say "not found" inside a 200: `KeepFor`, in
+the kept action's own read, on each answer it keeps. A `KeepFor` anywhere else keeps nothing while reading as if it did, and
+a kept action with none keeps nothing at all. The read is static: an answer kept from one call's read is every later
+call's, so what a read took of its caller (a label, a permission) would be answered to the next caller; and it's a
+lambda in the send, so the read is the action's own. What's the
+caller's goes after `SendAsync` returns, which runs on every hit.
+
+Wrong: a read that writes its caller into the answer it keeps.
+
+<!-- snippet: levee291-wrong -->
+```csharp
+// Wrong: the read writes the caller's own label into the answer it keeps, which the next caller is then answered.
+[ProviderAction("valuations.find", Acts.Reads, Keeps = true)]
+public Task<Result<AcmeValuation>> ValuationAsync(string address, string label, CancellationToken ct) =>
+    acme.SendAsync(ProviderRequest.Get($"valuations/{Uri.EscapeDataString(address)}"),
+        reply => reply.Read<AcmeValuation>().Map(v => v with { Label = label }).KeepFor(TimeSpan.FromDays(14)), ct);
+```
+<!-- end-snippet -->
+
+Right: a static read, each answer kept for its own time.
+
+<!-- snippet: kept-action -->
+```csharp
+// A valuation is paid for and good for two weeks; "none" for a day. The reply decides, since a vendor may say "not found"
+// inside a 200. Asked again within it, by any call of the scope's, it sends nothing.
+[ProviderAction("valuations.find", Acts.Reads, Billed = true, Keeps = true)]
+public Task<Result<AvmValuation?>> ValuationAsync(string address, bool fresh, CancellationToken ct) =>
+    avm.SendAsync(Valuation(address, fresh), static reply => reply.Status switch
+    {
+        HttpStatusCode.OK => reply.Read<AvmValuation>().Map<AvmValuation?>(v => v).KeepFor(TimeSpan.FromDays(14)),
+        HttpStatusCode.NotFound => reply.KeepFor<AvmValuation?>(null, TimeSpan.FromDays(1)),
+        _ => reply.Unexpected(),
+    }, ct);
+```
+<!-- end-snippet -->
+
+## LEVEE292: A kept request carries no secret
+
+A kept answer's key is made of its request: its path, its query, its headers and its body. The key is hashed under the
+installation's secret, but a secret in it would still be the input of every key kept for weeks, and a request that
+carries one is the credential's job: `WithCredential`, whose value is never part of the key (its row is). So a kept
+action reads no `[Secret]` member outside what makes its credential, in its own body or a method of its class it calls,
+and sends no body record holding one; at run time a body whose type can't be told free of one is refused too.
+
+Wrong: a token in the query.
+
+<!-- snippet: levee292-wrong -->
+```csharp
+// Wrong: the token in the query, so every kept answer's key is made of it.
+[ProviderAction("valuations.find", Acts.Reads, Keeps = true)]
+public Task<Result<AcmeValuation>> ValuationAsync(string address, CancellationToken ct) =>
+    acme.SendAsync(ProviderRequest.Get($"valuations/{Uri.EscapeDataString(address)}").WithQuery("token", settings.Token),
+        static reply => reply.Read<AcmeValuation>().KeepFor(TimeSpan.FromDays(14)), ct);
+```
+<!-- end-snippet -->
+
+Right: the vendor's key sent by the provider's registration (or a tenant's, as the action's credential sealed on its
+connection's row), never part of the request.
+
+<!-- snippet: kept-fresh -->
+```csharp
+// The same request every time, the vendor's key the registration's (never part of it): Fresh() skips the lookup for this
+// call, and what it keeps replaces what was kept.
+private static ProviderRequest Valuation(string address, bool fresh)
+{
+    var request = ProviderRequest.Get($"valuations/{Uri.EscapeDataString(address)}");
+    return fresh ? request.Fresh() : request;
+}
+```
+<!-- end-snippet -->

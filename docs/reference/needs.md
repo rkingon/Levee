@@ -50,6 +50,7 @@ what's still missing as Levee's gap.
 - [A nightly run over thousands of rows, or every row recomputed without flooding the queue](#a-nightly-run-over-thousands-of-rows-or-every-row-recomputed-without-flooding-the-queue) → `context.EachPageAsync(...)` in a process, each page answering an `IPageQueued<TCursor>`; Oxbow's `AddPeriodicJob` starting an `IProcess<TInput>` per tenant
 - [A page hiding the buttons its person can't use here](#a-page-hiding-the-buttons-its-person-cant-use-here) → `context.Access` in a read of the app's at the place; `GET /ops?scope=`
 - [A page reached by a link carrying its own token (a share link, an emailed receipt)](#a-page-reached-by-a-link-carrying-its-own-token-a-share-link-an-emailed-receipt) → a Projection route whose delegate makes the token a principal, never a `SystemPrincipal` and the token in the input
+- [A paid or slow vendor lookup kept for as long as its answer stays true (a valuation, a registry entry)](#a-paid-or-slow-vendor-lookup-kept-for-as-long-as-its-answer-stays-true-a-valuation-a-registry-entry) → `[ProviderAction(..., Acts.Reads, Keeps = true)]`, each answer `KeepFor(time)`
 - [A parent's caller (an organization's webhook) handing work to one of its partitions](#a-parents-caller-an-organizations-webhook-handing-work-to-one-of-its-partitions) → an `IParentScopedPrincipal`, its routing read `Level = ScopeLevel.Parent`, `IPartitionClaims`
 - [A part of a page showing what the platform answers, which htmx fetches, posts to or refreshes](#a-part-of-a-page-showing-what-the-platform-answers-which-htmx-fetches-posts-to-or-refreshes) → `@inherits Fragment<TData>`, `LoadAsync`, the markup reading `Data`; `[Fragment("/{tenant}/notes/list")]` on a component, `<HxRegion Get="@NoteList.For(tenant)">`
 - [A part of the app built apart (a module), or one other code uses one way](#a-part-of-the-app-built-apart-a-module-or-one-other-code-uses-one-way) → a module's projects by one reference, its `HostPart` mapped; `[Brief(...)]` on its types
@@ -261,6 +262,10 @@ what's still missing as Levee's gap.
 ### A page reached by a link carrying its own token (a share link, an emailed receipt)
 
 - `LeveeProblems`: A Projection route whose caller delegate (MapSharedNote(http => ...)) verifies the token, making an IScopedPrincipal naming that record, which the policy grants. Never an operation sent as a SystemPrincipal or AnonymousPrincipal, or the token in its input (LEVEE045). ([Security: A link that carries its own token](../security.md#a-link-that-carries-its-own-token))
+
+### A paid or slow vendor lookup kept for as long as its answer stays true (a valuation, a registry entry)
+
+- `[ProviderAction]`: [ProviderAction("name", Acts.Reads, Keeps = true)] (KeepsAcrossScopes = true to share one row's answer across scopes), sent &lt;yourClient>.SendAsync(&lt;yourRequest>, static reply => reply.Status switch { HttpStatusCode.OK => reply.Read&lt;YourRecord>().KeepFor(&lt;yourTime>), HttpStatusCode.NotFound => reply.KeepFor&lt;YourRecord?>(null, &lt;yourTime>), _ => reply.Unexpected() }, ct), its credential the provider's own or sealed on the connection; request.Fresh() to ask again, ForgetAsync(credential, ct) or ForgetAsync(nameof(&lt;YourAction>), &lt;yourRequest>, ct) from a write. Never a cache or a table of the app's. ([Vendor calls: A vendor's answer kept](../providers.md#a-vendors-answer-kept))
 
 ### A parent's caller (an organization's webhook) handing work to one of its partitions
 

@@ -87,7 +87,7 @@ public static partial class LeveeSchema
         // transaction's parent or holder (idempotency keys, generations, the audit); the once markers before what a job's end reads of them. The leads'
         // lock before all of it, as every owner's step takes it first (then the modules' lock, then DDL): a migration that goes on
         // to write the leads, or install a module, never holds this DDL's locks while it waits for another schema's owner.
-        return TakeCredentialLeadsLock + "\n" + Membership(schema) + "\n" + Parents(schema) + "\n" + Holders(schema) + "\n" + Idempotency(schema) + "\n" + Audit(schema) + "\n" + ReadGenerations(schema) + "\n" + BilledSends(schema) + "\n" + Usage(schema) + "\n" + Once(schema) + "\n" + OAuthGrants(schema) + "\n" + JobEnds(schema) + "\n" + Founding(schema) + "\n" + ParentMembership(schema) + "\n" + TenantRoles(schema) + "\n" + Quotas(schema) + "\n" + VendorKeys(schema) + "\n" + AggregateFunctions(schema) + "\n" + ExactKeys(schema) + "\n" + ReadOncePolicies(schema) + "\n" + ModuleRegistry(schema);
+        return TakeCredentialLeadsLock + "\n" + Membership(schema) + "\n" + Parents(schema) + "\n" + Holders(schema) + "\n" + Idempotency(schema) + "\n" + Audit(schema) + "\n" + ReadGenerations(schema) + "\n" + BilledSends(schema) + "\n" + Usage(schema) + "\n" + Once(schema) + "\n" + OAuthGrants(schema) + "\n" + JobEnds(schema) + "\n" + Founding(schema) + "\n" + ParentMembership(schema) + "\n" + TenantRoles(schema) + "\n" + Quotas(schema) + "\n" + VendorKeys(schema) + "\n" + KeptAnswers(schema) + "\n" + AggregateFunctions(schema) + "\n" + ExactKeys(schema) + "\n" + ReadOncePolicies(schema) + "\n" + ModuleRegistry(schema);
     }
 
     /// <summary>

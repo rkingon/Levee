@@ -80,7 +80,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     IEnumerable<OnceActions>? once = null, IEnumerable<OAuthGrantUse>? grants = null, IOAuthGrantLedger? grantLedger = null,
     IEnumerable<KeyedActions>? keyed = null, IVendorKeyring? keyring = null, CeilingChecked? ceilings = null,
     IEnumerable<IModuleCheck>? modules = null, ComposedModules? composed = null, IInvitationAcceptance? invited = null,
-    IEnumerable<MeterDeclaration>? meters = null, IAuditCommitted? auditCommitted = null) : IUnitOfWorkFactory
+    IEnumerable<MeterDeclaration>? meters = null, IAuditCommitted? auditCommitted = null, IEnumerable<KeptActions>? kept = null,
+    IKeptTokens? keptTokens = null) : IUnitOfWorkFactory
     where TContext : DbContext
 {
     // Outside a host nothing validates on start: the first operation does.
@@ -228,9 +229,15 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             refusals.Add(unmarked);
         }
         // Only where the secret is this database's: a test's keyring is fixed.
-        if (keyring is PostgresVendorKeyring && await VendorKeyStartChecks.MissingAsync(db, keyed ?? [], ct) is { } unkeyed)
+        // A kept action's key is made under the same secret, so a Host that keeps answers and keys nothing needs it as well.
+        if (keyring is PostgresVendorKeyring && await VendorKeyStartChecks.MissingAsync(db,
+                [.. keyed ?? [], .. (kept ?? []).Select(k => new KeyedActions(k.Provider, k.Actions))], ct) is { } unkeyed)
         {
             refusals.Add(unkeyed);
+        }
+        if (keptTokens is PostgresKeptTokens && await KeptTokenChecks.MissingAsync(db, kept ?? [], ct) is { } untokened)
+        {
+            refusals.Add(untokened);
         }
         // Only where the grants are this database's to keep: a test's in-memory ledger keeps them elsewhere.
         if (grantLedger is PostgresOAuthGrantLedger && await OAuthGrantStoreChecks.MissingAsync(db, grants ?? [], ct) is { } ungranted)
