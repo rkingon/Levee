@@ -7,6 +7,7 @@ using Levee.Admin;
 [assembly: Levee.LeveeHandles(typeof(ListClients))]
 [assembly: Levee.LeveeHandles(typeof(IssueClient))]
 [assembly: Levee.LeveeHandles(typeof(RevokeClient))]
+[assembly: Levee.LeveeHandles(typeof(ChangeClientAccess))]
 [assembly: Levee.LeveeHandles(typeof(PendingCredentials))]
 [assembly: Levee.LeveeHandles(typeof(RedeemCredential))]
 [assembly: Levee.LeveeHandles(typeof(CancelCredential))]
@@ -102,6 +103,15 @@ internal sealed class RevokeClientHandler(IRegisteredClients clients) : IOperati
     {
         var target = AdminTargets.Client(operation.ScopeKey, operation.Organization);
         return target.IsSuccess ? await clients.RevokeAsync(target.Value, operation.Id, ct) : target.Error;
+    }
+}
+
+internal sealed class ChangeClientAccessHandler(IRegisteredClients clients) : IOperationHandler<ChangeClientAccess, bool>
+{
+    public async Task<Result<bool>> HandleAsync(ChangeClientAccess operation, OperationContext context, CancellationToken ct)
+    {
+        var target = AdminTargets.Client(operation.ScopeKey, operation.Organization);
+        return target.IsSuccess ? await clients.ChangeAccessAsync(target.Value, operation.Id, operation.Add ?? [], operation.Remove ?? [], ct) : target.Error;
     }
 }
 

@@ -15,6 +15,10 @@ namespace Levee;
     Shape = "The client asks connect/token for scope=<word> <word>, of the words IRegisteredClients.IssueAsync gave it: the token carries those alone, and a word it wasn't issued is refused. No second client per word.",
     Index = "`scope=` at `connect/token`",
     Doc = "docs/sign-in.md#A token narrowed to some of its words")]
+[Brief("A client's access words changed, its secret kept (no revoke and reissue)",
+    Shape = "In the write that may revoke it: IRegisteredClients.ChangeAccessAsync(id, add, remove), words to add and to remove; a removal stops its tokens at once.",
+    Index = "`IRegisteredClients.ChangeAccessAsync`",
+    Doc = "docs/sign-in.md#A client's access changed")]
 [ProvidedByModule("Levee.ApiAccess")]
 public interface IRegisteredClients
 {
@@ -64,6 +68,26 @@ public interface IRegisteredClients
     /// <summary>The clients at <paramref name="target"/>, exactly, never their secret: from a platform operation, never a [Cached] one.</summary>
     Task<IReadOnlyList<RegisteredClient>> ListAsync(CredentialTarget target, CancellationToken ct) =>
         throw new NotSupportedException(CredentialTargetChecks.Unimplemented.Format(GetType().Name, nameof(IRegisteredClients), "ListAsync(target, ...)"));
+
+    /// <summary>
+    /// Changes the access words of the scope's client <paramref name="id"/>, its secret unchanged: <paramref name="add"/> joins what
+    /// it holds and <paramref name="remove"/> leaves it, so two changes at once never undo each other. Only added words are held to
+    /// the caller, as <see cref="IssueAsync(Guid, IReadOnlyCollection{string}, CancellationToken)"/> holds a client's words; a word
+    /// removed may be one the caller lacks, or no operation declares any more. A removal stops every token the client holds at
+    /// once (its next one carries what's left); an addition arrives with its next token. Refused with <see cref="LeveeErrors.InvalidInput"/>
+    /// when it names no word, names one both ways, or would leave the client none (revoke it instead). False where the scope has
+    /// no such client unrevoked, as <see cref="RevokeAsync(Guid, CancellationToken)"/> answers. From the write it was issued in's
+    /// scope or parent.
+    /// </summary>
+    Task<Result<bool>> ChangeAccessAsync(Guid id, IReadOnlyCollection<string> add, IReadOnlyCollection<string> remove, CancellationToken ct) =>
+        throw new NotSupportedException(CredentialTargetChecks.Unimplemented.Format(GetType().Name, nameof(IRegisteredClients), "ChangeAccessAsync(...)"));
+
+    /// <summary>
+    /// As <see cref="ChangeAccessAsync(Guid, IReadOnlyCollection{string}, IReadOnlyCollection{string}, CancellationToken)"/>, for the
+    /// client <paramref name="id"/> at <paramref name="target"/>, exactly: from a platform write.
+    /// </summary>
+    Task<Result<bool>> ChangeAccessAsync(CredentialTarget target, Guid id, IReadOnlyCollection<string> add, IReadOnlyCollection<string> remove, CancellationToken ct) =>
+        throw new NotSupportedException(CredentialTargetChecks.Unimplemented.Format(GetType().Name, nameof(IRegisteredClients), "ChangeAccessAsync(target, ...)"));
 }
 
 /// <summary>Levee.ApiAccess' clients where the app doesn't compose it: every call refused with the reference that composes it.</summary>
@@ -87,6 +111,12 @@ internal sealed class UncomposedRegisteredClients(CurrentOperation current) : IR
     public Task<bool> RevokeAsync(CredentialTarget target, Guid id, CancellationToken ct) => throw Refused("revoke a client at a target");
 
     public Task<IReadOnlyList<RegisteredClient>> ListAsync(CredentialTarget target, CancellationToken ct) => throw Refused("list clients at a target");
+
+    public Task<Result<bool>> ChangeAccessAsync(Guid id, IReadOnlyCollection<string> add, IReadOnlyCollection<string> remove, CancellationToken ct) =>
+        throw Refused("change a client's access");
+
+    public Task<Result<bool>> ChangeAccessAsync(CredentialTarget target, Guid id, IReadOnlyCollection<string> add, IReadOnlyCollection<string> remove, CancellationToken ct) =>
+        throw Refused("change a client's access at a target");
 }
 
 /// <summary>A client as it's issued: <see cref="Secret"/> is answered this once, and kept nowhere but its hash.</summary>
@@ -185,9 +215,10 @@ internal abstract record ClientBinding
 
 /// <summary>
 /// A client as Levee's clients unit reads it; <see cref="HandedOver"/> false while it awaits its hand-over; <see cref="Adopted"/>
-/// when the owner adopted it under the app's own id. A revoked one is found too, so the id it held is never taken for another client.
+/// when the owner adopted it under the app's own id; <see cref="Generation"/> raised by each change that removed a word, which a
+/// token issued before is held to. A revoked one is found too, so the id it held is never taken for another client.
 /// </summary>
-internal sealed record StoredClient(Guid Id, byte[] Hash, ClientBinding Binding, string[] Access, bool HandedOver, bool Revoked, bool Adopted)
+internal sealed record StoredClient(Guid Id, byte[] Hash, ClientBinding Binding, string[] Access, bool HandedOver, bool Revoked, bool Adopted, int Generation)
 {
     /// <summary>Whether a token may be issued to it now, its secret holding.</summary>
     public bool Live => HandedOver && !Revoked;
@@ -206,13 +237,18 @@ internal interface IRegisteredClientStore
     /// <summary>The client <paramref name="clientId"/>, revoked or not, read-only.</summary>
     Task<StoredClient?> ResolveAsync(string clientId, CancellationToken ct);
 
-    /// <summary>Whether the client registered as <paramref name="id"/> is still live: what a token issued to it is held to.</summary>
-    Task<bool> LiveAsync(Guid id, CancellationToken ct);
+    /// <summary>
+    /// Whether the client registered as <paramref name="id"/> is still live, and no word was removed from it since the token of
+    /// <paramref name="generation"/> was issued: what a token issued to it is held to.
+    /// </summary>
+    Task<bool> LiveAsync(Guid id, int generation, CancellationToken ct);
 
     /// <summary>
-    /// The live client <paramref name="clientId"/>, let in, recorded active as its token is issued: the row a token binds, locked
-    /// until the unit commits, so a revocation either came first and nothing is found, or waits and stops the token where it's used.
+    /// The live client <paramref name="clientId"/>, let in, recorded active as its token is issued, if it still holds exactly
+    /// <paramref name="access"/> at <paramref name="generation"/> (what its admission was asked against): the row a token binds,
+    /// locked until the unit commits, so a revocation or a change either came first and nothing is found, or waits and stops the
+    /// token where it's used.
     /// </summary>
-    Task<StoredClient?> ActivateAsync(string clientId, CancellationToken ct);
+    Task<StoredClient?> ActivateAsync(string clientId, IReadOnlyCollection<string> access, int generation, CancellationToken ct);
 }
 

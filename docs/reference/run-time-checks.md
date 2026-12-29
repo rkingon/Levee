@@ -1120,7 +1120,7 @@ The client … wasn't adopted: the identity provider's store in this database is
 ### Client adopted uninstalled
 
 ```text wrap
-LeveeOwner.AdoptClientAsync was asked to adopt the client id '…' in …, where API access, which keeps registered clients, isn't installed. Fix: reference Levee.ApiAccess from the Adapter project that declares the app's context, and run LeveeSchema.Modules(LeveeComposition.Modules) as the owner before adopting.
+LeveeOwner.AdoptClientAsync was asked to adopt the client id '…' in …, where API access, which keeps registered clients, isn't installed, or is from before its version 5. Fix: reference Levee.ApiAccess from the Adapter project that declares the app's context, and run LeveeSchema.Modules(LeveeComposition.Modules) as the owner before adopting.
 ```
 
 ### Client unadoptable

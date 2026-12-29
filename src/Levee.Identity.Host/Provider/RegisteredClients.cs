@@ -26,13 +26,13 @@ internal sealed class RegisteredClientUnit(Dispatcher dispatcher)
         dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true), Reader, "a registered client",
             (unit, token) => unit.GetService<IRegisteredClientStore>()?.ResolveAsync(clientId, token) ?? Task.FromResult<StoredClient?>(null), ct);
 
-    public Task<StoredClient?> ActivateAsync(string clientId, CancellationToken ct) =>
+    public Task<StoredClient?> ActivateAsync(string clientId, IReadOnlyCollection<string> access, int generation, CancellationToken ct) =>
         dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Reader, "a registered client's token",
-            (unit, token) => unit.GetService<IRegisteredClientStore>()?.ActivateAsync(clientId, token) ?? Task.FromResult<StoredClient?>(null), ct);
+            (unit, token) => unit.GetService<IRegisteredClientStore>()?.ActivateAsync(clientId, access, generation, token) ?? Task.FromResult<StoredClient?>(null), ct);
 
-    public Task<bool> LiveAsync(Guid id, CancellationToken ct) =>
+    public Task<bool> LiveAsync(Guid id, int generation, CancellationToken ct) =>
         dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true), Reader, "a registered client's token",
-            (unit, token) => unit.GetService<IRegisteredClientStore>()?.LiveAsync(id, token) ?? Task.FromResult(false), ct);
+            (unit, token) => unit.GetService<IRegisteredClientStore>()?.LiveAsync(id, generation, token) ?? Task.FromResult(false), ct);
 
     /// <summary>The row a provider's application is the copy of, when it's one Levee made: its <see cref="RegisteredProperty"/>.</summary>
     public static Guid? CopyOf(IReadOnlyDictionary<string, JsonElement> properties) =>
@@ -134,6 +134,7 @@ internal sealed class RegisteredClientCopies(RegisteredClientUnit registered, IS
             context.Reject(Errors.UnauthorizedClient, "The client hasn't been handed over yet.");
             return;
         }
+        var wrote = false;
         if (copy is null)
         {
             try
@@ -145,13 +146,29 @@ internal sealed class RegisteredClientCopies(RegisteredClientUnit registered, IS
             {
             }
             copy = await CopyAsync(clientId, ct);
+            wrote = true;
         }
-        else if (!copy.Scoped(row.Access))
+        // Brought to exactly the row's words: a word added is asked for by scope, a word removed no longer is (a copy made before
+        // its words were scopes, 0.11.0's, too). Once written, the row is read again: a change committed since the read it was
+        // written from moves it again, and another request may have written it from an older read.
+        for (var tried = 0; copy is not null && copy.Row == row.Id; tried++)
         {
-            // A copy made before its words were scopes (0.11.0's) is brought up to them, so its token can be narrowed too; read
-            // again after, as another request may have brought it up first.
+            if (wrote)
+            {
+                if (await registered.ResolveAsync(clientId, ct) is not { Revoked: false } again || again.Id != row.Id)
+                {
+                    context.Reject(Errors.InvalidClient, "The client isn't registered.");
+                    return;
+                }
+                row = again;
+            }
+            if (copy.Scoped(row.Access) || tried == ReconcileTries)
+            {
+                break;
+            }
             await PermitAsync(clientId, row.Access, ct);
             copy = await CopyAsync(clientId, ct);
+            wrote = true;
         }
         if (copy is null || copy.Row == row.Id && !copy.Scoped(row.Access))
         {
@@ -163,9 +180,12 @@ internal sealed class RegisteredClientCopies(RegisteredClientUnit registered, IS
         }
     }
 
+    private const int ReconcileTries = 3;
+
     private sealed record Copy(Guid? Row, IReadOnlySet<string> Granted)
     {
-        public bool Scoped(IEnumerable<string> access) => ScopePermissions(access).All(Granted.Contains);
+        public bool Scoped(IEnumerable<string> access) =>
+            Granted.Where(p => p.StartsWith(Permissions.Prefixes.Scope, StringComparison.Ordinal)).ToHashSet(StringComparer.Ordinal).SetEquals(ScopePermissions(access));
     }
 
     /// <summary>The scope permissions a client's access words are asked for by: each that's an OAuth scope token.</summary>
@@ -205,12 +225,13 @@ internal sealed class RegisteredClientCopies(RegisteredClientUnit registered, IS
         }
         var client = new OpenIddictApplicationDescriptor();
         await applications.PopulateAsync(client, application, ct);
+        client.Permissions.RemoveWhere(p => p.StartsWith(Permissions.Prefixes.Scope, StringComparison.Ordinal));
         client.Permissions.UnionWith(ScopePermissions(access));
         try
         {
             await applications.UpdateAsync(application, client, ct);
         }
-        // Another request brought it up first: the caller reads it again either way.
+        // Another request brought it there first: the caller reads it again either way.
         catch (Exception e) when (e is OpenIddictExceptions.ConcurrencyException or DbUpdateException)
         {
         }

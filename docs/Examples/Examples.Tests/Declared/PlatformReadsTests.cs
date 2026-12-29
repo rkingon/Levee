@@ -115,6 +115,23 @@ public sealed class PlatformReadsTests(PipelineFixture pipeline)
     }
 
     [Fact]
+    public async Task A_clients_access_is_changed_in_place_never_to_none_and_not_once_its_revoked()
+    {
+        var ada = NewMember();
+        var id = Guid.CreateVersion7();
+
+        await Dispatcher.SendAsync(new RegisterClient(id, ada.Tenant), ada, Ct);
+        var kept = await Dispatcher.SendAsync(new ChangeClientAccess(id, ada.Tenant, ["member"], []), ada, Ct);
+        var emptied = await Dispatcher.SendAsync(new ChangeClientAccess(id, ada.Tenant, [], ["member"]), ada, Ct);
+        await Dispatcher.SendAsync(new RevokeClient(id, ada.Tenant), ada, Ct);
+        var revoked = await Dispatcher.SendAsync(new ChangeClientAccess(id, ada.Tenant, ["member"], []), ada, Ct);
+
+        Assert.True(kept.Value);
+        Assert.Equal(LeveeErrors.InvalidInput, emptied.Error?.Code);
+        Assert.False(revoked.Value);
+    }
+
+    [Fact]
     public async Task A_vaulted_client_is_let_in_by_its_hand_over_alone_once()
     {
         var ada = NewMember();

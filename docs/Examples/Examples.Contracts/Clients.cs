@@ -57,6 +57,16 @@ public sealed record HandOverClient(Guid Id, string Tenant) : IOperation<bool>, 
 }
 // end-snippet
 
+// begin-snippet: registered-clients-change-access-contract
+// A client's words changed, its secret kept: the words to add and the words to remove, never a whole new set.
+[Operation("clients.change_access", "member", Summary = "Adds and removes the access words of one of the tenant's clients.",
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record ChangeClientAccess(Guid Id, string Tenant, IReadOnlyList<string> Add, IReadOnlyList<string> Remove) : IOperation<bool>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+// end-snippet
+
 // begin-snippet: organization-client-contract
 // An organization's server's client, registered by its owner at the organization's level: one credential for every project
 // under it, each call naming its project.
