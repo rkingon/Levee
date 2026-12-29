@@ -251,10 +251,10 @@ public sealed partial class IdentityHostTests
         foreach (var (name, refused) in new[] { ("identity.clients_issue_from_read", fromRead), ("identity.clients_issue_outside", fromOutside) })
         {
             Assert.Equal(RegisteredClientChecks.OutsideScope.Format(name, "register a client", "without declaring a write",
-                "register, hand over and revoke clients in a scope's write (IScopedOperation or CallerScoped, Effects.Write), or an organization's in its member's write at its level (Level = ScopeLevel.Parent, IParentScopedOperation)"), refused.Value);
+                "register, hand over, change and revoke clients in a scope's write (IScopedOperation or CallerScoped, Effects.Write), or an organization's in its member's write at its level (Level = ScopeLevel.Parent, IParentScopedOperation)"), refused.Value);
         }
         Assert.Equal(RegisteredClientChecks.OutsideScope.Format("identity.clients_issue_unscoped", "register a client", "in no scope",
-            "register, hand over and revoke clients in a scope's write (IScopedOperation or CallerScoped, Effects.Write), or an organization's in its member's write at its level (Level = ScopeLevel.Parent, IParentScopedOperation)"), unscoped.Value);
+            "register, hand over, change and revoke clients in a scope's write (IScopedOperation or CallerScoped, Effects.Write), or an organization's in its member's write at its level (Level = ScopeLevel.Parent, IParentScopedOperation)"), unscoped.Value);
         Assert.Equal(RegisteredClientChecks.ListCached.Format("identity.clients_list_cached"), cached.Value);
         Assert.Equal(RegisteredClientChecks.OutsideHandler.Format("register a client"), outside.Message);
         // Nothing was registered by any of them.

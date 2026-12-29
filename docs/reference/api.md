@@ -350,6 +350,10 @@ there to write it with.
 - `Connection { get; } -> string!`: The connection it's kept under, `schema.table/key`: what a send made with it names (`ProviderCredential.Bearer(handed.Connection, ...)`).
 - `Of(System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! member) -> string!`: A member it was handed for (`c => c.Key`): one the handover selected, present and more than whitespace.
 
+**`Levee.HandsOutAccessAttribute`**: On an operation's input: the access words the operation hands out (a key's, a client's, words added to a client), a list of strings or one string. A third-party client calling it as an MCP tool, its token lacking one of them, is answered `403 insufficient_scope` naming the words it holds and those it lacks, where the person who connected it could consent to every one, so it asks them for those and calls again; otherwise the call goes on to the operation's own refusal (`access.beyond_issuer`). It only says so in HTTP's terms: what the caller may hand out is still the operation's to decide. A value the MCP server binds itself is never read. Property-only: `[property: HandsOutAccess]` on a positional record.
+
+- `HandsOutAccessAttribute() -> void`
+
 **`Levee.Holders`**: Whose held rows an operation reaches (`OperationAttribute.Holders`): its own holder's, every holder's in its scope, or, consenting, the one its input names. Shown in the catalog, and a change to it is breaking.
 
 - `Any = 1 -> Levee.Holders`: Every holder's rows in its scope: what manages each holder's rows (an admin listing or rotating each agent's connections), sent by a caller that holds none.
@@ -586,6 +590,8 @@ there to write it with.
 
 **`Levee.IRegisteredClients`**: The OAuth clients registered in the operation's scope, or at the parent's level a member's write runs at: Levee's one table, each bound to the full scope key it was issued in (mode and all) or to that parent, limited to the access words it was issued, its secret kept as a SHA-256 hash and answered once. Issued and revoked in that write; the Host's identity provider takes a client's token request against its row, and every token it was issued against it as it's used, so a client revoked stops at once.
 
+- `ChangeAccessAsync(Levee.CredentialTarget! target, System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! add, System.Collections.Generic.IReadOnlyCollection<string!>! remove, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<bool>>!`: As `IRegisteredClients.ChangeAccessAsync`, for the client `id` at `target`, exactly: from a platform write.
+- `ChangeAccessAsync(System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! add, System.Collections.Generic.IReadOnlyCollection<string!>! remove, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<bool>>!`: Changes the access words of the scope's client `id`, its secret unchanged: `add` joins what it holds and `remove` leaves it, so two changes at once never undo each other. Only added words are held to the caller, as `IRegisteredClients.IssueAsync` holds a client's words; a word removed may be one the caller lacks, or no operation declares any more. A removal stops every token the client holds at once (its next one carries what's left); an addition arrives with its next token. Refused with `LeveeErrors.InvalidInput` when it names no word, names one both ways, or would leave the client none (revoke it instead). False where the scope has no such client unrevoked, as `IRegisteredClients.RevokeAsync` answers. From the write it was issued in's scope or parent.
 - `HandOverAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Lets in the client `id`, issued by `IRegisteredClients.IssueForHandOverAsync`, now that its secret is where its server reads it. False when there's no such client awaiting its hand-over here (let in already, revoked, or another's). From the write it was issued in's scope or parent.
 - `IssueAsync(Levee.CredentialTarget! target, System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.IssuedClient!>>!`: Registers a client at `target`, a scope key whole or a parent, let in as it's issued, as `IRegisteredClients.IssueAsync` limits one: from a platform write (`Platform = true`), the platform's own back office answered the secret. A holder is no client's target (`LeveeErrors.InvalidInput`).
 - `IssueAsync(System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.IssuedClient!>>!`: Registers a client in the operation's scope, limited to `access` (operations' access words), its id `id`, so a repeat of the write conflicts rather than registering a second. From a scope's write. Refused with `LeveeErrors.AccessUnknown` for a word no operation declares and `LeveeErrors.AccessBeyondIssuer` for one its caller doesn't hold, as `IApiKeys.IssueAsync` is. The client is pending until its first token.
@@ -2354,15 +2360,19 @@ there to write it with.
 - `Refused { get; } -> string?`: Why there's nothing to answer; null otherwise.
 - `Registered { get; } -> bool`: It registered itself here, rather than being known by its metadata document.
 - `ResourceName { get; } -> string!`: The resource it would act on.
-- `Staff { get; } -> bool`: Staff connect it, for themselves, in no partition: each word is a checkbox named `ConsentState.WordField`, valued the word, checked where `ConsentWord.Selected`; what's checked is all it's granted. `ConsentState.Partitions` is empty.
+- `Select { get; } -> Levee.Web.PostTarget?`: Staff selecting without answering: a form posting the word boxes (`ConsentState.WordField`) and one `ConsentState.SelectField` valued `all`, `none`, `all:` or `none:` and a `ConsentWord.Group`, or `count`; answered with this page again, its boxes so, the consent still waiting. A write's box is kept only as this page showed it. Null for a member, and where `ConsentState.Refused`.
+- `const SelectField = "levee_select" -> string!`: A selection's field.
+- `Staff { get; } -> bool`: Staff connect it, for themselves, in no partition: each word is a checkbox named `ConsentState.WordField`, valued the word, checked where `ConsentWord.Selected`; what's checked is all it's granted. `ConsentState.Partitions` is empty. A write is granted only from the page that showed it as one: `ConsentState.Answer` carries what this page shows.
 - `const WordField = "levee_word" -> string!`: A word's field, one per word staff select.
 - `Words { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ConsentWord!>!`: What it would be allowed: each access word, by its line.
 
 **`Levee.Identity.ConsentWord`**: An access word a consent would allow, and what it lets the client do.
 
+- `Group { get; } -> string!`: Its group on the page: what's before its first dot (`orders` for `orders.read`), the word itself where there's none.
 - `Line { get; } -> string!`: What it lets a caller do, in the app's one line.
-- `Mutates { get; } -> bool`: An operation declaring it writes: a staff member selects it by hand, never by default.
-- `Selected { get; } -> bool`: Whether its checkbox starts checked, for staff: a word that only reads.
+- `Mutates { get; } -> bool`: An operation declaring it writes: shown as changing data.
+- `New { get; } -> bool`: Staff connecting the same client again: a word they didn't grant it last time (one it didn't ask for then, or one they left unticked), never selected for them. False on a first connection, and for a member.
+- `Selected { get; } -> bool`: Whether its checkbox starts checked, for staff: on a first connection, a word that only reads; connecting the same client again, a word they granted it last time, a write among them only if it was one then too. Always true for a member, whose consent grants every word.
 - `Word { get; } -> string!`: The word.
 
 **`Levee.Identity.ConsentsState`**: The signed-in member's consents to third-party clients, each revoked at once with every token issued under it.
@@ -2984,6 +2994,15 @@ there to write it with.
 - `CancelJob(long Job, System.DateTimeOffset? AttemptedAt) -> void`
 - `Job { get; init; } -> long`
 
+**`Levee.Admin.ChangeClientAccess`**: Changes the words of the client `Id` at `ScopeKey` or the organization `Organization`, its secret unchanged: `Add` joins them and `Remove` leaves them. A word removed stops every token it holds at once; one added arrives with its next token. False where there's no such client unrevoked; refused where it would be left no word (revoke it instead).
+
+- `Add { get; init; } -> System.Collections.Generic.IReadOnlyList<string!>!`
+- `ChangeClientAccess(System.Guid Id, System.Collections.Generic.IReadOnlyList<string!>! Add, System.Collections.Generic.IReadOnlyList<string!>! Remove, string? ScopeKey = null, string? Organization = null) -> void`
+- `Id { get; init; } -> System.Guid`
+- `Organization { get; init; } -> string?`
+- `Remove { get; init; } -> System.Collections.Generic.IReadOnlyList<string!>!`
+- `ScopeKey { get; init; } -> string?`
+
 **`Levee.Admin.ClientListed`**
 
 - `Access { get; init; } -> System.Collections.Generic.IReadOnlyList<string!>!`
@@ -3538,6 +3557,13 @@ there to write it with.
 - `static implicit operator Levee.Http.EventRead<TEvent>(Levee.Error! error) -> Levee.Http.EventRead<TEvent>`
 - `static implicit operator Levee.Http.EventRead<TEvent>(Levee.Http.EventRead word) -> Levee.Http.EventRead<TEvent>`
 
+**`Levee.Http.Kept<T>`**: What a kept action's read answered, and how long Levee keeps it (`ProviderReply.KeepFor`, `ProviderKeeping.KeepFor`): the reply decides, since a vendor may say "not found" inside a 200. A failure, or an answer read without `KeepFor`, is answered and never kept.
+
+- `Kept() -> void`
+- `Result { get; } -> Levee.Result<T>`: What the call answers.
+- `static implicit operator Levee.Http.Kept<T>(Levee.Error! error) -> Levee.Http.Kept<T>`
+- `static implicit operator Levee.Http.Kept<T>(Levee.Result<T> result) -> Levee.Http.Kept<T>`
+
 **`Levee.Http.LeveeDeliveryServiceCollectionExtensions`**
 
 - `static AddLeveeDelivery<TClient, TBody, TAnswer>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! action, System.Func<TBody!, Levee.Http.DevDelivery!>! delivery, System.Func<TBody!, TAnswer>! answer) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!`
@@ -3559,6 +3585,9 @@ there to write it with.
 
 - `Acts { get; } -> Levee.Http.Acts`
 - `Billed { get; set; } -> bool`: The vendor charges for every send it receives (a lookup billed per call), whatever the action does. Each send is recorded before it leaves, in a transaction of its own, and its outcome after (`IBilledSends`); Levee's retries send it again only after an attempt that failed before the wire (a provider's handler), since each one handed to the wire may have been a charge.
+- `Keeps { get; set; } -> bool`: A read whose answer is kept for the time its reply decides (`ProviderReply.KeepFor`), so asking again sends nothing, whatever has been written since: looked up at the send, after the call's admission and every hold of the send's, keyed by the scope, the holder, the credential's row (never its secret), the action and the request, and kept sealed in the app's shared store. Only an `Acts.Reads` action, sent with the provider's own credential or one sealed on a row.
+- `KeepsAcrossScopes { get; set; } -> bool`: A kept answer shared by every scope sending with the same credential row (the provider's own: every scope), its holder still apart: whether the vendor's terms allow one account's answer to be handed to every tenant using it is the app's to read in its contract. Only with `ProviderActionAttribute.Keeps`.
+- `KeepsVersion { get; set; } -> int`: Moves every key the action's answers are kept under: raised when its read maps the vendor's reply differently and the record it keeps hasn't changed (a changed record or converter moves them itself). Only with `ProviderActionAttribute.Keeps`.
 - `KeyHeader { get; set; } -> string?`: The header an `Acts.ByKey` action sends its key in, when the vendor doesn't take the IETF's `Idempotency-Key`. Not for any other action, which sends none; one place of the three.
 - `KeyMember { get; set; } -> string?`: The top-level member of its body, as the wire names it, an `Acts.ByKey` action's key is in, where the vendor reads it there: the body carries the send id `ProviderRequest.WithIdempotencyKey` is handed, Levee writes the vendor's key in its place, and every attempt sends that body. One place of the three.
 - `KeyQuery { get; set; } -> string?`: The query parameter an `Acts.ByKey` action sends its key in, where the vendor reads it there: `ProviderRequest.WithIdempotencyKey` adds it, and nothing else may name it. One place of the three.
@@ -3577,9 +3606,13 @@ there to write it with.
 
 **`Levee.Http.ProviderClient<TClient>`**: What a typed provider client sends through: its vendor's base address and authentication, configured once where it's registered, its timeouts and retries, its failures as Levee's, an event and a log per attempt. Each send is made from one of `TClient`'s actions, the method marked `ProviderActionAttribute` it's called in, which says what it does at the vendor. Made only by its registration, so no other HttpClient reaches the vendor.
 
+- `ForgetAsync(Levee.Http.ProviderCredential! credential, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Forgets every answer kept under `credential`'s row (every slot on it), for this operation's scope and holder; a platform operation's forget reaches the answers shared across scopes too. Committed with the operation's write.
+- `ForgetAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Forgets every answer kept under the provider's own credential, for this operation's scope and holder; a platform operation's forget reaches the answers shared across scopes too. Committed with the operation's write.
+- `ForgetAsync(string! action, Levee.Http.ProviderRequest! request, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Forgets the answer kept for `request`, as the kept action whose method is `action` (`nameof(YourAction)`) would send it (erasure, an answer found wrong); one shared across scopes only from a platform operation. Committed with the operation's write.
 - `SendAsync<T>(System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<T>>!>! call, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<T>>!`
 - `SendAsync<T>(System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<T>>!>! call, string! key, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<Levee.Landing<T>!>>!>! landed, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<T>>!`
 - `SendAsync<T>(System.Func<string!, System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<T>>!>! call, string! key, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<T>>!`
+- `SendAsync<TResponse>(Levee.Http.ProviderRequest! request, System.Func<Levee.Http.ProviderReply!, Levee.Http.Kept<TResponse>>! read, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<TResponse>>!`
 - `SendAsync<TResponse>(Levee.Http.ProviderRequest! request, System.Func<Levee.Http.ProviderReply!, Levee.Result<TResponse>>! read, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<Levee.Landing<TResponse>!>>!>! landed, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<TResponse>>!`
 - `SendAsync<TResponse>(Levee.Http.ProviderRequest! request, System.Func<Levee.Http.ProviderReply!, Levee.Result<TResponse>>! read, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<TResponse>>!`
 - `SendAsync<TResponse>(Levee.Http.ProviderRequest! request, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<Levee.Landing<TResponse>!>>!>! landed, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<TResponse>>!`
@@ -3629,6 +3662,10 @@ there to write it with.
 - `Skip() -> Levee.Http.EventRead`: The event is passed over (a vendor's ping, metadata the action doesn't map): the stream reads on.
 - `Unexpected(string? why = null) -> Levee.Error!`: An event the action doesn't read: `LeveeErrors.ProviderUnexpectedResponse`, ending the stream.
 
+**`Levee.Http.ProviderKeeping`**: How a kept action's read keeps what it read: `reply.Read<T>().KeepFor(TimeSpan.FromDays(14))`.
+
+- `static KeepFor<T>(this Levee.Result<T> result, System.TimeSpan time) -> Levee.Http.Kept<T>`
+
 **`Levee.Http.ProviderKey`**: Where a provider's own key goes on each send that reaches its vendor, read from the provider's key record (`[Settings("Section", KeyOf = typeof(TheProvider))]`) by the members it names: Levee reads them itself, from the values the record was bound with, as the send is handed to the wire, so no code of the app's runs with the key and a send Development answers itself never has it. Handed to `AddLeveeKey`.
 
 - `static Basic<TKey>(System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! username, System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! password) -> Levee.Http.ProviderKey!`
@@ -3663,6 +3700,7 @@ there to write it with.
 - `Events<TEvent>() -> Levee.Result<Levee.Http.ProviderStream<TEvent>!>`
 - `Events<TEvent>(System.Func<Levee.Http.ProviderEvent!, Levee.Http.EventRead<TEvent>>! read, bool endsWithEvent = false) -> Levee.Result<Levee.Http.ProviderStream<TEvent>!>`
 - `Header(string! name) -> string?`: The first value of a header the vendor sent (a `Location`, its request's id), or null.
+- `KeepFor<T>(T value, System.TimeSpan time) -> Levee.Http.Kept<T>`
 - `Read<T>() -> Levee.Result<T>`
 - `Status { get; } -> System.Net.HttpStatusCode`
 - `Unexpected(string? why = null) -> Levee.Error!`: The answer isn't one the action reads (a status it doesn't expect, a record its values break): `LeveeErrors.ProviderUnexpectedResponse`, which repeating can't help.
@@ -3675,6 +3713,7 @@ there to write it with.
 - `static Delete(string! path, Levee.Http.ProviderContent! content) -> Levee.Http.ProviderRequest!`: A DELETE carrying `content`, for a vendor whose API requires a body on one.
 - `static Delete<TBody>(Levee.TenantEndpoint! endpoint, TBody body) -> Levee.Http.ProviderRequest!`
 - `static Delete<TBody>(string! path, TBody body) -> Levee.Http.ProviderRequest!`
+- `Fresh() -> Levee.Http.ProviderRequest!`: The same request asked of the vendor whatever's kept, where its action keeps its answer (`ProviderActionAttribute.Keeps`): this call skips the lookup, and an answer its read keeps replaces the one kept before, for every later call.
 - `static Get(Levee.TenantEndpoint! endpoint) -> Levee.Http.ProviderRequest!`: A GET of a tenant's endpoint, the one on the connection the operation loaded: its URL whole, opened as it's sent, through a client registered with `AddLeveeEndpointProvider`.
 - `static Get(string! path) -> Levee.Http.ProviderRequest!`: A GET of `path`, relative to the base address the provider was registered with.
 - `static Patch(Levee.TenantEndpoint! endpoint, Levee.Http.ProviderContent! content) -> Levee.Http.ProviderRequest!`: A PATCH of `content` to a tenant's endpoint.

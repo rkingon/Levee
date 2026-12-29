@@ -6,6 +6,10 @@ from: the maintainer
 
 # Staff through any MCP client
 
+Partly superseded by [a staff reconnection starting from what was granted last time](a-staff-reconnection-starts-from-its-last-choices.md):
+since 0.29.0 a reconnection of the same client starts from what was granted last time. A first connection still never has a
+write selected for its staff member.
+
 Built in 0.18.1 (0.18.0 refused it, `t.Staff()` at the build (LEVEE180) and `.LeveeStaffAccess(...)` at the Host's
 start, while its reviews found the binding of a staff delegate's validated credential, and the holds its writes take, not
 yet sound; 0.18.1 binds every Levee decision to what its own schemes answered and holds a connection's standing where its

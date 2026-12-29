@@ -75,6 +75,8 @@ public static class LeveePostgresServiceCollectionExtensions
         services.TryAddSingleton<IBilledSendLedger, PostgresBilledSendLedger>();
         services.TryAddSingleton<IUsageLedger, PostgresUsageLedger>();
         services.TryAddSingleton<IVendorKeyring, PostgresVendorKeyring>();
+        // Over a test's in-memory ones, whichever is registered first: kept answers' tokens are the database's where there is one.
+        services.Replace(ServiceDescriptor.Singleton<IKeptTokens, PostgresKeptTokens>());
         services.TryAddSingleton<IJobReach, PostgresJobReach>();
         services.TryAddSingleton<IOnceLedger, PostgresOnceLedger>();
         services.TryAddSingleton<IOAuthGrantLedger, PostgresOAuthGrantLedger>();
@@ -89,6 +91,7 @@ public static class LeveePostgresServiceCollectionExtensions
         // A [Cached] read's results, in this process and the app's IDistributedCache where it registers one.
         services.AddHybridCache();
         services.TryAddSingleton<IReadCache, HybridReadCache>();
+        services.Replace(ServiceDescriptor.Singleton<IKeptStore, HybridKeptStore>());
         services.ConfigureDbContext<TContext>(o => o.AddInterceptors(OutsideOperationGuard.Instance, Aggregates.Instance)
             .ReplaceService<Microsoft.EntityFrameworkCore.Storage.IExceptionDetector, LeveeExceptionDetector>());
         // A module's repositories can't name the app's context, so they take DbContext: the operation's own instance.

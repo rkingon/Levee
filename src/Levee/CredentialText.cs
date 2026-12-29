@@ -63,6 +63,9 @@ internal static class ClientText
     /// <summary>The identity provider's application property, and its token's claim, naming the row a copy was made from.</summary>
     public const string CopyProperty = "levee_scope_client";
 
+    /// <summary>A registered client's token's claim: the generation of its row's access it was issued at; a token issued before 0.29.0 has none, read as 0.</summary>
+    public const string GenerationClaim = "levee_client_generation";
+
     /// <summary>The system subject whose platform unit alone reads and activates a registered client.</summary>
     public const string Resolver = "levee.clients";
 

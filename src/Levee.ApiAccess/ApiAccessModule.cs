@@ -36,6 +36,7 @@ public sealed class ApiAccessModule : LeveeModule, ISchemaModule
         services.AddScoped<IOperationHandler<Levee.Admin.ListClients, IReadOnlyList<Levee.Admin.ClientListed>>, ListClientsHandler>();
         services.AddScoped<IOperationHandler<Levee.Admin.IssueClient, Levee.Admin.CredentialAsked>, IssueClientHandler>();
         services.AddScoped<IOperationHandler<Levee.Admin.RevokeClient, bool>, RevokeClientHandler>();
+        services.AddScoped<IOperationHandler<Levee.Admin.ChangeClientAccess, bool>, ChangeClientAccessHandler>();
         services.AddScoped<IOperationHandler<Levee.Admin.PendingCredentials, IReadOnlyList<Levee.Admin.CredentialPending>>, PendingCredentialsHandler>();
         services.AddScoped<IOperationHandler<Levee.Admin.RedeemCredential, Levee.Admin.CredentialTaken>, RedeemCredentialHandler>();
         services.AddScoped<IOperationHandler<Levee.Admin.CancelCredential, bool>, CancelCredentialHandler>();

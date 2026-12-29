@@ -29,6 +29,7 @@ what's still missing as Levee's gap.
 - [A capability: anything a caller, an agent or a job does](#a-capability-anything-a-caller-an-agent-or-a-job-does) → an `[Operation(name, access)]` record and handler: `dotnet levee generate operation`
 - [A change to an operation clients or queued jobs were built against](#a-change-to-an-operation-clients-or-queued-jobs-were-built-against) → `[Retired("name")]` on the record; `dotnet levee diff`
 - [A check that needs the database (a membership row, a lease)](#a-check-that-needs-the-database-a-membership-row-a-lease) → an `IAdmission`, declaring `[Refuses]`: in Application over a port, registered by Composition
+- [A client's access words changed, its secret kept (no revoke and reissue)](#a-clients-access-words-changed-its-secret-kept-no-revoke-and-reissue) → `IRegisteredClients.ChangeAccessAsync`
 - [A client's token narrowed to some of its access words (a read-only token)](#a-clients-token-narrowed-to-some-of-its-access-words-a-read-only-token) → `scope=` at `connect/token`
 - [A costly read asked again (a dashboard, a price list, a report)](#a-costly-read-asked-again-a-dashboard-a-price-list-a-report) → `[Cached(Seconds = n)]` on the read's operation
 - [A credential the app hands out (an API key, a client's id and secret), written with the app's own prefix](#a-credential-the-app-hands-out-an-api-key-a-clients-id-and-secret-written-with-the-apps-own-prefix) → `<YourApp>Credentials.Leads`, declared once: `o.CredentialLeads(...)`, and the Tool's `LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads)`
@@ -49,6 +50,7 @@ what's still missing as Levee's gap.
 - [A nightly run over thousands of rows, or every row recomputed without flooding the queue](#a-nightly-run-over-thousands-of-rows-or-every-row-recomputed-without-flooding-the-queue) → `context.EachPageAsync(...)` in a process, each page answering an `IPageQueued<TCursor>`; Oxbow's `AddPeriodicJob` starting an `IProcess<TInput>` per tenant
 - [A page hiding the buttons its person can't use here](#a-page-hiding-the-buttons-its-person-cant-use-here) → `context.Access` in a read of the app's at the place; `GET /ops?scope=`
 - [A page reached by a link carrying its own token (a share link, an emailed receipt)](#a-page-reached-by-a-link-carrying-its-own-token-a-share-link-an-emailed-receipt) → a Projection route whose delegate makes the token a principal, never a `SystemPrincipal` and the token in the input
+- [A paid or slow vendor lookup kept for as long as its answer stays true (a valuation, a registry entry)](#a-paid-or-slow-vendor-lookup-kept-for-as-long-as-its-answer-stays-true-a-valuation-a-registry-entry) → `[ProviderAction(..., Acts.Reads, Keeps = true)]`, each answer `KeepFor(time)`
 - [A parent's caller (an organization's webhook) handing work to one of its partitions](#a-parents-caller-an-organizations-webhook-handing-work-to-one-of-its-partitions) → an `IParentScopedPrincipal`, its routing read `Level = ScopeLevel.Parent`, `IPartitionClaims`
 - [A part of a page showing what the platform answers, which htmx fetches, posts to or refreshes](#a-part-of-a-page-showing-what-the-platform-answers-which-htmx-fetches-posts-to-or-refreshes) → `@inherits Fragment<TData>`, `LoadAsync`, the markup reading `Data`; `[Fragment("/{tenant}/notes/list")]` on a component, `<HxRegion Get="@NoteList.For(tenant)">`
 - [A part of the app built apart (a module), or one other code uses one way](#a-part-of-the-app-built-apart-a-module-or-one-other-code-uses-one-way) → a module's projects by one reference, its `HostPart` mapped; `[Brief(...)]` on its types
@@ -93,6 +95,7 @@ what's still missing as Levee's gap.
 - [An adapter's own setup (a typed client, its options, a vendor's SDK)](#an-adapters-own-setup-a-typed-client-its-options-a-vendors-sdk) → an internal static `[AdapterSetup]` method in the Adapter project
 - [An agent's tools or a client's operations, listing only what its caller may call](#an-agents-tools-or-a-clients-operations-listing-only-what-its-caller-may-call) → `ListsAsync` on the app's `IAccessPolicy`
 - [An edit two people may make at once, or a write derived from a root it only read, which an older one mustn't overwrite](#an-edit-two-people-may-make-at-once-or-a-write-derived-from-a-root-it-only-read-which-an-older-one-mustnt-overwrite) → `IReadVersionedOperation<TId>` (`ReadRootId`, `ReadVersion`, `ReadInputs` with `HasInputs`); `IVersionedOperation<TId>` (`RootId`, `ExpectedVersion`)
+- [An operation that hands out access words (issues a key, a client or an invitation holding them), called by an AI's client](#an-operation-that-hands-out-access-words-issues-a-key-a-client-or-an-invitation-holding-them-called-by-an-ais-client) → `[property: HandsOutAccess]` on the input carrying the words
 - [An organization founded by the platform's staff, its row the app's](#an-organization-founded-by-the-platforms-staff-its-row-the-apps) → `IParentFounding`
 - [An organization's own rows its members change](#an-organizations-own-rows-its-members-change) → `EnableScopeParentWrites`, a write at `Level = ScopeLevel.Parent`
 - [An organization's own server calling any of its projects (a client registered at its level)](#an-organizations-own-server-calling-any-of-its-projects-a-client-registered-at-its-level) → `IRegisteredClients` in a `Level = ScopeLevel.Parent` write, `[SignedIn(Caller.ParentClient)]`, `AdmitsParentClients`
@@ -171,6 +174,10 @@ what's still missing as Levee's gap.
 ### A check that needs the database (a membership row, a lease)
 
 - `IAdmission`: An IAdmission, run in the operation's transaction before its handler, its refusals declared with [Refuses]: in Application when it reads through a port (internal, registered by Composition), else in Composition. It decides; it sends, enqueues or calls nothing. ([Security: Through the app's admissions](../security.md#through-the-apps-admissions))
+
+### A client's access words changed, its secret kept (no revoke and reissue)
+
+- `IRegisteredClients`: In the write that may revoke it: IRegisteredClients.ChangeAccessAsync(id, add, remove), words to add and to remove; a removal stops its tokens at once. ([Sign-in: A client's access changed](../sign-in.md#a-clients-access-changed))
 
 ### A client's token narrowed to some of its access words (a read-only token)
 
@@ -255,6 +262,10 @@ what's still missing as Levee's gap.
 ### A page reached by a link carrying its own token (a share link, an emailed receipt)
 
 - `LeveeProblems`: A Projection route whose caller delegate (MapSharedNote(http => ...)) verifies the token, making an IScopedPrincipal naming that record, which the policy grants. Never an operation sent as a SystemPrincipal or AnonymousPrincipal, or the token in its input (LEVEE045). ([Security: A link that carries its own token](../security.md#a-link-that-carries-its-own-token))
+
+### A paid or slow vendor lookup kept for as long as its answer stays true (a valuation, a registry entry)
+
+- `[ProviderAction]`: [ProviderAction("name", Acts.Reads, Keeps = true)] (KeepsAcrossScopes = true to share one row's answer across scopes), sent &lt;yourClient>.SendAsync(&lt;yourRequest>, static reply => reply.Status switch { HttpStatusCode.OK => reply.Read&lt;YourRecord>().KeepFor(&lt;yourTime>), HttpStatusCode.NotFound => reply.KeepFor&lt;YourRecord?>(null, &lt;yourTime>), _ => reply.Unexpected() }, ct), its credential the provider's own or sealed on the connection; request.Fresh() to ask again, ForgetAsync(credential, ct) or ForgetAsync(nameof(&lt;YourAction>), &lt;yourRequest>, ct) from a write. Never a cache or a table of the app's. ([Vendor calls: A vendor's answer kept](../providers.md#a-vendors-answer-kept))
 
 ### A parent's caller (an organization's webhook) handing work to one of its partitions
 
@@ -446,6 +457,10 @@ what's still missing as Levee's gap.
 
 - `IReadVersionedOperation<TId>`: An IReadVersionedOperation&lt;TId> naming the root it read (ReadRootId) and its version (ReadVersion, the root's Version): moved since, refused store.stale. Derived from some members: e.HasInputs("&lt;name>", r => new { r.A }) in the model, the adapter answering await db.InputsOfAsync(root, "&lt;name>", ct) as ReadInputs. Never a counter of the app's. ([Aggregates: A write held to a root it only read](../aggregates.md#a-write-held-to-a-root-it-only-read))
 - `IVersionedOperation<TId>`: An IVersionedOperation&lt;TId> naming the root it edits (RootId) and the version its caller saw (ExpectedVersion, a view's Version): a stale edit is refused store.stale before the handler acts. ([LEVEE114](../rules.md#levee114-a-versioned-operation-writes))
+
+### An operation that hands out access words (issues a key, a client or an invitation holding them), called by an AI's client
+
+- `[HandsOutAccess]`: [property: HandsOutAccess] on the input that carries the words (IReadOnlyList&lt;string>): a connected client lacking one is challenged 403 insufficient_scope for it, so its person consents to it and the call is made again. ([Sign-in: A call handing out words its connection lacks](../sign-in.md#a-call-handing-out-words-its-connection-lacks))
 
 ### An organization founded by the platform's staff, its row the app's
 

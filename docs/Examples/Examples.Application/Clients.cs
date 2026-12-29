@@ -62,6 +62,15 @@ internal sealed class HandOverClientHandler(IRegisteredClients clients) : IOpera
 }
 // end-snippet
 
+// begin-snippet: registered-clients-change-access
+internal sealed class ChangeClientAccessHandler(IRegisteredClients clients) : IOperationHandler<ChangeClientAccess, bool>
+{
+    // A word added is held to what the caller may do; one removed stops the client's tokens at once.
+    public Task<Result<bool>> HandleAsync(ChangeClientAccess operation, OperationContext context, CancellationToken ct) =>
+        clients.ChangeAccessAsync(operation.Id, operation.Add, operation.Remove, ct);
+}
+// end-snippet
+
 // begin-snippet: organization-client-handler
 internal sealed class RegisterOrganizationClientHandler(IRegisteredClients clients) : IOperationHandler<RegisterOrganizationClient, RegisteredClientView>
 {

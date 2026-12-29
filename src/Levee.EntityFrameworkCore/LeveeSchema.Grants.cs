@@ -88,6 +88,11 @@ public static partial class LeveeSchema
               if to_regprocedure('{VendorKeySecretFunction(schema)}') is not null then
                 execute 'grant execute on function {VendorKeySecretFunction(schema)} to {role}';
               end if;
+              -- An installation from before 0.29.0 keeps no provider action's answer until the owner upgrades it, and a kept action's
+              -- Host doesn't start. The table isn't the role's: it reads and forgets through the functions alone.
+              if to_regprocedure('{KeptTokensFunction(schema)}') is not null then
+                execute 'grant execute on function {KeptTokensFunction(schema)}, {KeptForgetFunction(schema)}, {KeptRefreshFunction(schema)} to {role}';
+              end if;
               -- An installation from before 0.10.0 counts no member's value until the owner upgrades it, and such a quota's operation is refused.
               if to_regprocedure('{schema}.levee_quota_take_value(text, text, bytea, integer, integer)') is not null then
                 execute 'grant execute on function {schema}.levee_quota_take_value(text, text, bytea, integer, integer) to {role}';

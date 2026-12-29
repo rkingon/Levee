@@ -17,6 +17,12 @@ namespace Levee.Identity;
 internal sealed record HeldToken(string? Subject, bool Guest, string? Registered, string? Session, bool Staff, Guid? Grant, bool Delegate,
     StaffConsent? Connection, DateTimeOffset? Issued, DateTimeOffset? Expires)
 {
+    /// <summary>
+    /// The generation of a registered client's access its token was issued at: 0 where it names none, as one issued before any was;
+    /// null where it names one that isn't a generation, which holds to nothing.
+    /// </summary>
+    public int? Generation { get; init; } = 0;
+
     public static HeldToken Of(ClaimsPrincipal token) => new(
         token.GetClaim(Claims.Subject),
         token.GetClaim(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Guest),
@@ -28,7 +34,11 @@ internal sealed record HeldToken(string? Subject, bool Guest, string? Registered
         Connected(token),
         // An access token's issue, which the connection's duration counts from; a code or a refresh token lasts to its deadline.
         token.HasTokenType(TokenTypeIdentifiers.AccessToken) ? token.GetCreationDate() ?? DateTimeOffset.MinValue : null,
-        token.GetExpirationDate());
+        token.GetExpirationDate())
+    {
+        Generation = token.GetClaim(ClientText.GenerationClaim) is not { } generation ? 0
+            : int.TryParse(generation, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var at) ? at : null,
+    };
 
     /// <summary>Whether anything holds it beyond its signature, so a long-lived response asks again.</summary>
     public bool Held => Guest || Delegate || Registered is not null || Staff || Session is not null;
@@ -61,9 +71,11 @@ internal sealed class TokenHolds(GuestStore guests, RegisteredClientUnit registe
         {
             return "The guest this token was issued to isn't a guest any more.";
         }
-        if (token.Registered is { } client && (!Guid.TryParse(client, out var row) || !await registered.LiveAsync(row, ct)))
+        // A word removed from the client since this token was issued stops it, as a revoke does: its next token carries what's left.
+        if (token.Registered is { } client && (!Guid.TryParse(client, out var row) || token.Generation is not { } generation
+            || !await registered.LiveAsync(row, generation, ct)))
         {
-            return "The client this token was issued to is revoked.";
+            return "The client this token was issued to is revoked, or a word was taken from it since: take a fresh token.";
         }
         if (token.Session is { } session && await sessions.EndedAsync(session, ct))
         {

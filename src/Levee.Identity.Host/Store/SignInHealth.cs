@@ -46,6 +46,9 @@ internal sealed class SignInStoreCheck([FromKeyedServices(IdentitySchema.Login)]
     // Identity's own authenticator keeps an account's key among its tokens; an app's own provider keeps its state where it does.
     private static readonly (string Table, string[] Privileges) Authenticator = ("AspNetUserTokens", ["SELECT", "INSERT", "UPDATE", "DELETE"]);
 
+    // What a staff member last granted a client: read by the consent page, written by Allow, forgotten by a revocation, swept with its client.
+    private static readonly (string Table, string[] Privileges) StaffChoices = ("levee_staff_choices", ["SELECT", "INSERT", "UPDATE", "DELETE"]);
+
     private readonly (string Table, string[] Privileges)[] _needed =
         [
             .. Always,
@@ -53,6 +56,7 @@ internal sealed class SignInStoreCheck([FromKeyedServices(IdentitySchema.Login)]
             .. methods.Source is null ? [] : new[] { Binds },
             .. methods.Provisioning is null ? [] : new[] { Provisions },
             .. methods.Codes ? new[] { Challenges } : [],
+            .. services.GetService<LeveeIdentityOptions>()?.ThirdParty?.StaffConnections is null ? [] : new[] { StaffChoices },
             .. methods.SecondFactorProvider is { } provider && Accounts.IdentitysAuthenticator(identityOptions.Value, services, provider) ? new[] { Authenticator } : [],
         ];
 

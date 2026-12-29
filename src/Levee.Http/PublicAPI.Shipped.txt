@@ -285,3 +285,22 @@ static Levee.Http.ProviderRequest.Delete(string! path, Levee.Http.ProviderConten
 static Levee.Http.ProviderRequest.Delete<TBody>(Levee.TenantEndpoint! endpoint, TBody body) -> Levee.Http.ProviderRequest!
 static Levee.Http.ProviderRequest.Delete<TBody>(string! path, TBody body) -> Levee.Http.ProviderRequest!
 Levee.Http.ProviderClient<TClient>.SendAsync<T>(System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<T>>!>! call, string! key, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<Levee.Landing<T>!>>!>! landed, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<T>>!
+Levee.Http.Kept<T>
+Levee.Http.Kept<T>.Kept() -> void
+Levee.Http.Kept<T>.Result.get -> Levee.Result<T>
+Levee.Http.ProviderActionAttribute.Keeps.get -> bool
+Levee.Http.ProviderActionAttribute.Keeps.set -> void
+Levee.Http.ProviderActionAttribute.KeepsAcrossScopes.get -> bool
+Levee.Http.ProviderActionAttribute.KeepsAcrossScopes.set -> void
+Levee.Http.ProviderActionAttribute.KeepsVersion.get -> int
+Levee.Http.ProviderActionAttribute.KeepsVersion.set -> void
+Levee.Http.ProviderClient<TClient>.ForgetAsync(Levee.Http.ProviderCredential! credential, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!
+Levee.Http.ProviderClient<TClient>.ForgetAsync(string! action, Levee.Http.ProviderRequest! request, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!
+Levee.Http.ProviderClient<TClient>.ForgetAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!
+Levee.Http.ProviderClient<TClient>.SendAsync<TResponse>(Levee.Http.ProviderRequest! request, System.Func<Levee.Http.ProviderReply!, Levee.Http.Kept<TResponse>>! read, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<TResponse>>!
+Levee.Http.ProviderKeeping
+Levee.Http.ProviderReply.KeepFor<T>(T value, System.TimeSpan time) -> Levee.Http.Kept<T>
+Levee.Http.ProviderRequest.Fresh() -> Levee.Http.ProviderRequest!
+static Levee.Http.Kept<T>.implicit operator Levee.Http.Kept<T>(Levee.Error! error) -> Levee.Http.Kept<T>
+static Levee.Http.Kept<T>.implicit operator Levee.Http.Kept<T>(Levee.Result<T> result) -> Levee.Http.Kept<T>
+static Levee.Http.ProviderKeeping.KeepFor<T>(this Levee.Result<T> result, System.TimeSpan time) -> Levee.Http.Kept<T>

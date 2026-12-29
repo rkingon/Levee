@@ -1802,6 +1802,36 @@ Signals are listened for on …, the … login's, which Postgres:Logins:…:Pool
 …'s key names the header …, which no key goes in: the last handler before the wire takes a trace header off every request, and Host names another site on the vendor's address. Fix: the header the vendor reads its key from, ProviderKey.Header<…>("<Your-Key-Header>", key => key.<YourKey>).
 ```
 
+### Kept behind handler
+
+```text wrap
+… keeps vendors' answers (…), and its client has a handler of the app's, …, which could answer, rewrite or re-aim a send whose answer is kept for the vendor's. Fix: take the handler off …'s registration; what it did (a header, a version) goes in the action's request (WithHeader).
+```
+
+### Kept change
+
+```text wrap
+….… keeps its answer (Keeps = true) and acts as Acts.…: only a read's answer is the same when it's asked again (LEVEE290). Fix: take Keeps = true off, or declare the action Acts.Reads where it changes nothing at the vendor.
+```
+
+### Kept undeclared
+
+```text wrap
+….… sets … without Keeps = true, which says how a kept answer is kept (LEVEE290). Fix: add Keeps = true, or take … off.
+```
+
+### Kept unsealed
+
+```text wrap
+… keeps vendors' answers (…), and …: every kept answer is sealed in the store, so the app doesn't start. Fix: register the key ring every node shares, persisted and protected at rest, under one application name: services.AddDataProtection().SetApplicationName("<your-app>").PersistKeysTo...(...).ProtectKeysWith...(...).
+```
+
+### Kept who consented
+
+```text wrap
+….… reads who consented (ReadsWhoConsented = true) and keeps its answer: a consent's reads are sent once, before the app decides on it. Fix: take Keeps = true off.
+```
+
 ### Key as address
 
 ```text wrap
@@ -1907,6 +1937,12 @@ Signals are listened for on …, the … login's, which Postgres:Logins:…:Pool
 ### Not installed
 
 ```text wrap
+… kept, and …: a kept answer is keyed under its tokens, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants); the Host starts once both have run.
+```
+
+### Not installed
+
+```text wrap
 … by each connection's OAuth grant, and …: each grant is kept there, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants); the Host starts once both have run.
 ```
 
@@ -1938,6 +1974,12 @@ The Host is handed … in …, outside Development: a provider would be answered
 
 ```text wrap
 … by each connection's OAuth grant, and grants would be sealed by an IDataProtectionProvider, …, that doesn't use the key ring the app keeps: every grant it seals is lost with it, at the latest as the process ends. Fix: leave grants to the ring services.AddDataProtection() keeps: remove UseEphemeralDataProtectionProvider(), or the IDataProtectionProvider registered in place of Data Protection's own.
+```
+
+### Reachable
+
+```text wrap
+… kept, and the runtime role holds a privilege on … itself, where only levee_kept_tokens(), levee_kept_forget() and levee_kept_refresh() should reach it. Fix: as the schema's owner, run this release's grants (LeveeSchema.Grants, dotnet levee db grants), which reset the role to the functions alone, and take the role out of any predefined role that reads or writes every table (pg_read_all_data, pg_write_all_data, pg_maintain).
 ```
 
 ### Reachable

@@ -78,7 +78,7 @@ public sealed partial class IdentityHostTests
         Assert.Equal(HttpStatusCode.OK, read.Status);
         Assert.False(Failed(read.Body), read.Body.ToString());
         Assert.Equal(HttpStatusCode.Forbidden, keys.Status);
-        Assert.Contains("error=\"insufficient_scope\", scope=\"keys\"", keys.Challenge, StringComparison.Ordinal);
+        Assert.Contains("error=\"insufficient_scope\", scope=\"integration keys\"", keys.Challenge, StringComparison.Ordinal);
     }
 
     /// <summary>

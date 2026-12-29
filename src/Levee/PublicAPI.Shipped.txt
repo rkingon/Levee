@@ -2322,3 +2322,7 @@ Levee.InboundArrival.ReadAsync<TResult>(Levee.IOperation<TResult>! read, System.
 Levee.InboundArrival.Root.get -> string?
 Levee.InboundOptions.FilterTimeout.get -> System.TimeSpan
 Levee.InboundOptions.FilterTimeout.set -> void
+Levee.IRegisteredClients.ChangeAccessAsync(Levee.CredentialTarget! target, System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! add, System.Collections.Generic.IReadOnlyCollection<string!>! remove, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<bool>>!
+Levee.IRegisteredClients.ChangeAccessAsync(System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! add, System.Collections.Generic.IReadOnlyCollection<string!>! remove, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<bool>>!
+Levee.HandsOutAccessAttribute
+Levee.HandsOutAccessAttribute.HandsOutAccessAttribute() -> void

@@ -150,6 +150,15 @@ internal sealed partial class ProviderDev
         Active && !_faked.Contains(provider.Name) && provider.Owner is null && Way(provider) != DevWay.Vendor;
 
     /// <summary>
+    /// Where an answer to <paramref name="provider"/> comes from, as a kept answer is keyed by it: the vendor; a test's wire,
+    /// which fakes it; or what Development answers in its place, by its way and its scenario. One never answers for another.
+    /// </summary>
+    public string Source(ProviderRegistration provider) =>
+        _faked.Contains(provider.Name) ? "faked"
+        : Answers(provider) ? $"dev:{Way(provider)}:{Run?.Scenarios.GetValueOrDefault(provider.Name) ?? ""}"
+        : "vendor";
+
+    /// <summary>
     /// Whether Development answers <paramref name="provider"/> itself, sending nothing to the vendor: a token endpoint where
     /// its provider is, which then has none.
     /// </summary>

@@ -103,7 +103,7 @@ public static class LeveeMcpBuilderExtensions
         }
         builder.Services.AddSingleton<IProjectedTools>(services => new ProjectedTools(
             OperationTool.For(mcp.Catalog ?? services.GetRequiredService<OperationCatalog>(), mcp, services.GetService<OperationCatalog>())
-                .ToDictionary(t => t.ProtocolTool.Name, t => t.Descriptor, StringComparer.Ordinal)));
+                .ToDictionary(t => t.ProtocolTool.Name, t => new ProjectedTool(t.Descriptor, t.HandsOut), StringComparer.Ordinal)));
         builder.Services.AddOptions<McpServerOptions>().PostConfigure<IServiceProvider>((options, services) =>
         {
             var catalog = mcp.Catalog ?? services.GetService<OperationCatalog>()
@@ -125,9 +125,9 @@ public static class LeveeMcpBuilderExtensions
     }
 }
 
-internal sealed class ProjectedTools(IReadOnlyDictionary<string, OperationDescriptor> tools) : IProjectedTools
+internal sealed class ProjectedTools(IReadOnlyDictionary<string, ProjectedTool> tools) : IProjectedTools
 {
-    public OperationDescriptor? Find(string tool) => tools.GetValueOrDefault(tool);
+    public ProjectedTool? Find(string tool) => tools.GetValueOrDefault(tool);
 }
 
 internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, LeveeMcpOptions mcp) : McpServerTool
@@ -137,6 +137,9 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
     public override IReadOnlyList<object> Metadata => [];
 
     public OperationDescriptor Descriptor => descriptor;
+
+    /// <summary>The inputs the model fills that carry access words the operation hands out; read as the tool is made, so a wrong mark fails at start.</summary>
+    public IReadOnlyList<HandedOut> HandsOut { get; } = HandedOut.Of(descriptor.InputType, mcp.BoundInputs);
 
     private readonly HashSet<string> _inputs = LeveeJson.Schema(descriptor.InputType, LeveeJson.Options)["properties"] is System.Text.Json.Nodes.JsonObject properties
         ? properties.Select(p => p.Key).ToHashSet(StringComparer.OrdinalIgnoreCase)

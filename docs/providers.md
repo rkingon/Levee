@@ -856,6 +856,125 @@ with `StandInAnswer.Body(HttpStatusCode.OK, "application/pdf", <yourBytes>)`, an
 a test answers it on the provider's wire, `<yourWire>.AnswersBody(HttpStatusCode.OK, "application/pdf", <yourBytes>)`
 ([its decision](decisions/a-vendors-body-read-as-bytes.md)).
 
+## A vendor's answer kept
+
+A paid or slow lookup whose answer stays true for days (a valuation, a company's registry entry) is kept at its action:
+`Keeps = true` on an `Acts.Reads` action, and its read says, per answer, how long it's kept with `KeepFor`. Asked again
+within that time, by any call its key holds, the action sends nothing and is answered what was kept, whatever has been
+written since; the adapter's own mapping, after `SendAsync`, runs on every hit:
+
+<!-- snippet: kept-action -->
+```csharp
+// A valuation is paid for and good for two weeks; "none" for a day. The reply decides, since a vendor may say "not found"
+// inside a 200. Asked again within it, by any call of the scope's, it sends nothing.
+[ProviderAction("valuations.find", Acts.Reads, Billed = true, Keeps = true)]
+public Task<Result<AvmValuation?>> ValuationAsync(string address, bool fresh, CancellationToken ct) =>
+    avm.SendAsync(Valuation(address, fresh), static reply => reply.Status switch
+    {
+        HttpStatusCode.OK => reply.Read<AvmValuation>().Map<AvmValuation?>(v => v).KeepFor(TimeSpan.FromDays(14)),
+        HttpStatusCode.NotFound => reply.KeepFor<AvmValuation?>(null, TimeSpan.FromDays(1)),
+        _ => reply.Unexpected(),
+    }, ct);
+```
+<!-- end-snippet -->
+
+The read is static (what it keeps is every later call's), and the request is built the same way every time, its
+credential the provider's own (or a tenant's, sealed on its connection's row, `WithCredential`), never part of the request:
+
+<!-- snippet: kept-fresh -->
+```csharp
+// The same request every time, the vendor's key the registration's (never part of it): Fresh() skips the lookup for this
+// call, and what it keeps replaces what was kept.
+private static ProviderRequest Valuation(string address, bool fresh)
+{
+    var request = ProviderRequest.Get($"valuations/{Uri.EscapeDataString(address)}");
+    return fresh ? request.Fresh() : request;
+}
+```
+<!-- end-snippet -->
+
+**Held:** only a read keeps ([LEVEE290](rules.md#levee290-a-kept-answer-is-a-reads)); `KeepFor` only in a kept action's
+own static read, and every kept action has one ([LEVEE291](rules.md#levee291-a-kept-answers-time-is-its-replys)); no
+secret in a kept request but its credential ([LEVEE292](rules.md#levee292-a-kept-request-carries-no-secret)); a credential
+made from text, an exchange, an OAuth grant, a tenant's endpoint, a signed send, a header that authenticates set by hand,
+a document's content, an SDK's call and a stream refused under `Keeps` before anything is sent; a provider with a kept
+action refuses any handler of the app's in its client; a Host with a kept action and no key ring, or an installation
+without the kept answers' tokens, doesn't start ([startup checks](reference/startup-checks.md#vendor-calls)).
+**You decide:** how long each answer stays true, whether one account's answer may be handed to every scope sending with it
+(`KeepsAcrossScopes`, a licensing decision), when to bump `KeepsVersion`, and when to ask afresh or forget.
+
+### Where it's looked up
+
+At the send, after the call's admissions and every hold of the send's own (a source's filter, the request's size, a
+consent's, Development's), the credential judged as a send judges it (loaded by the operation's unit, opened, told to
+`ICredentialOpenings`) and the request held as a send holds it, before any token is had or exchanged, any billed send
+recorded or any attempt made. A miss goes on to all of those; retries and the resend after a 401 are inside it, and its
+answer is kept once, after the call's last read. A hit on a billed action records no send: it's told as the product
+event `outcome: saved`, `saved_from` the billed send that answered, under the call it answered, and a `[Cached]` read
+whose fill it was part of keeps that send to tell its own hits.
+
+In one process, concurrent misses of one key make one send: the rest, each past its own holds, wait for it, a waiter's
+cancellation ending its wait alone; a send that keeps nothing (it failed, was cancelled, or its reply didn't keep) leaves
+them to ask again, one leading. A waiter holds its handler's transaction as its own send would.
+
+It's looked up and kept in a read's handler and in a write's. Sent from a long step, an access policy or an admission, a
+kept action is sent each time and logged once as not kept: there's no unit to read its tokens in
+([held](decisions/a-vendors-answer-kept-from-a-long-step.md)).
+
+### What it's kept under
+
+A key hashed under the installation's secret (HMAC-SHA256, derived apart from a vendor's idempotency keys), so nothing of it
+is readable in the store: the scope and its holder; the account (a sealed credential's row, its column and what of it goes
+where, never its value; a connection's own OAuth client's row; or the provider's own credential), at the provider's
+address; the action; the request as sent but its credential (method, path as written, query, headers set by hand, body);
+whether the action is billed; where the answer came from (the vendor, a test's wire, or what Development answers in its
+place, so a stand-in's answer is never the vendor's); the record's shape as the wire reads it; `KeepsVersion`; and its
+tokens (below). A credential rotated on its row keeps its answers; another row never sees them.
+
+The record's shape is its members as the wire names them, which are required or may be null, its constructors, its
+members' types as deep as they go, its enums' values and its converters by name: a deploy that leaves it alone keeps every
+answer, and one that changes it misses. A converter's or constructor's changed code under the same names, or a read that
+maps the vendor's reply differently, doesn't move it: raise `KeepsVersion`.
+
+What's kept is the record the read answered, as the wire writes it, and the billed send that answered, sealed by the
+app's Data Protection key ring under the key itself, in the `IDistributedCache` HybridCache keeps in alone (the keyed one
+`HybridCacheOptions.DistributedCacheServiceKey` names, else the app's unkeyed one; a later answer replaces it for every
+process), this process's memory where HybridCache has none: no store registered, or only .NET's in-memory one
+(`AddDistributedMemoryCache`, which a web Host registers) beside .NET's own memory cache, for the time its reply said
+and nothing else: no write drops it, and no day caps it. A store that's down, an entry that's corrupt and one that doesn't
+open (a key ring lost) are each a miss, logged by its failure's type alone, never the call's failure; a failure, or a
+reply its read didn't keep, is never kept, and neither is an answer over the shared store's largest entry
+(`HybridCacheOptions.MaximumPayloadBytes`, 1 MB by default), logged once a process.
+
+### Asking afresh, and forgetting
+
+`request.Fresh()` skips the lookup for one call; what its read keeps replaces what was kept for every later call, and a
+fill already under way when it began never overwrites it. From a write's handler, the adapter forgets what's kept:
+
+<!-- snippet: kept-forget -->
+```csharp
+// From a write's handler: every valuation kept under the provider's own key for this scope, or the one for an address
+// (erasure, an answer found wrong).
+public Task<Result<Unit>> ForgetAsync(CancellationToken ct) => avm.ForgetAsync(ct);
+
+public Task<Result<Unit>> ForgetAsync(string address, CancellationToken ct) => avm.ForgetAsync(nameof(ValuationAsync), Valuation(address, fresh: false), ct);
+```
+<!-- end-snippet -->
+
+A forget replaces a token kept in Levee's schema (random, never a count), committed with the write that forgets, so
+what was kept is under a key no later lookup makes, in every process, whatever the store still holds: nothing evicted
+revives it, and a forget that rolls back forgets nothing. It drops the answers of the operation's own scope and holder:
+by row, every slot on it; by request, that one, for every scope where the action keeps across scopes. Answers kept across
+scopes are forgotten by row only by a platform operation. A send in flight as a forget commits keeps its answer under
+the token it read, where nothing looks again; a write that loaded its credential before the row was replaced and
+forgotten is neither answered what's kept nor keeps its own: it asks the vendor. A forgotten entry stays sealed in the store until its time passes.
+
+### What it costs
+
+A kept send reads its tokens in the operation's own transaction, one round trip on the connection it holds, under a
+savepoint so a failure there is a miss and the transaction goes on; the installation's secret is read once per process.
+A hit opens the credential locally and sends nothing; a miss is a send, its answer sealed and set once.
+
 ## A streamed answer
 
 An answer read as it arrives (a model's tokens, server-sent events) is a send of its own, `StreamAsync`: each event's data
@@ -1794,7 +1913,9 @@ prints, holds a credential. A signed send's `webhook-id`, `webhook-timestamp` an
 the signature by hand from them and `Bytes` as a receiver does ([Webhooks](webhooks.md#testing-it)). A billed action's send, outside any operation there, is recorded by
 `services.AddLeveeBilledSendRecorder()`, which returns the recorder: assert its `Sends`, the record the app's database
 keeps in production (`generate adapter --billed` writes it so). An `Acts.Once` action's marker, inside `AdapterOperation.Enter()`,
-is kept by `services.AddLeveeOnceRecorder()`: assert its `Marks`.
+is kept by `services.AddLeveeOnceRecorder()`: assert its `Marks`. A kept action's answers, inside
+`AdapterOperation.Enter()`, are kept in the test's memory by the wire, sealed by the key ring it registers
+(`services.AddDataProtection()`), so its second call is answered without a send and a forget holds at once.
 
 A test that proves a billed send was recorded (the lookup kept even when the change after it fails) runs the real
 adapter over a faked wire, never a stand-in: a development adapter chosen by the port's setting never reaches
@@ -1887,6 +2008,11 @@ bearer key, whether it's `--billed`, and what each test holds.
   a primary `HttpClientHandler`; a `Host` naming another site; with client credentials, a credential of the action's own,
   the provider's client or its token endpoint's moved off its registered origin, a handler that changes the token; a
   tenant's credential under a read kept for every tenant. Each is thrown, or answered, before anything leaves.
+- **Kept answers:** only a read keeps ([LEVEE290](rules.md#levee290-a-kept-answer-is-a-reads)), for the time its own
+  static read says ([LEVEE291](rules.md#levee291-a-kept-answers-time-is-its-replys)), its request carrying no secret but its
+  credential ([LEVEE292](rules.md#levee292-a-kept-request-carries-no-secret)); a credential Levee can't name an account by
+  refused under it, a handler of the app's in a kept provider's client refused as it's built, and no key ring or no tokens
+  stop the start ([above](#a-vendors-answer-kept)).
 - **Usage:** a meter is declared on the adapter that reports it ([LEVEE145](rules.md#levee145-a-meter-is-declared-by-the-adapter-that-reports-it));
   a report outside any call, undeclared or negative is refused, and a recorded meter with no store or writer stops the start
   ([above](#usage-an-adapter-meters)).
@@ -1900,7 +2026,7 @@ rather than a startup check.
 ## Your choice
 
 The vendor's contract is the typed client's: its records, its actions and their kinds, `Naming`, `KeyHeader`,
-`KeyQuery` or `KeyMember`, `Billed` and `SendIdHeader`. An adapter's meters are its own: their names, units, which are `Recorded`,
+`KeyQuery` or `KeyMember`, `Billed` and `SendIdHeader`, `Keeps` with each answer's `KeepFor`, `KeepsAcrossScopes` and `KeepsVersion`. An adapter's meters are its own: their names, units, which are `Recorded`,
 and what it counts. The deployment's are `ProviderOptions` (timeouts, retries, `RetryDelay`, `MaxAnswerBytes`, `StreamIdleTimeout`, `MaxStreamBytes`), the base address, the authentication
 handler or client credentials (from a settings record, and `ClientCredentialsOptions`: the scope, how the client
 authenticates, the skew) or the app's own exchange per connection (`ProviderCredentialExchange`), and which adapter serves the port (its setting). How the calls are sent again, failed and
@@ -1919,5 +2045,10 @@ logged, and how a client-credentials token is had, kept and had again, is Levee'
   `IAdapters<TPort>`.
 - [`Naming` for a vendor whose members are PascalCase](decisions/a-providers-members-in-pascalcase.md): `[JsonPropertyName]`
   on each member a record sends.
+- [A kept answer sent with an OAuth grant](decisions/a-vendors-answer-kept-under-an-oauth-grant.md): held; send it with
+  the provider's own credential or one sealed on the connection, or keep it in the app.
+- [A kept answer from a tenant's endpoint](decisions/a-vendors-answer-kept-from-a-tenants-endpoint.md): held.
+- [A kept answer sent from a long step](decisions/a-vendors-answer-kept-from-a-long-step.md): held; it's sent each time,
+  logged.
 - [`generate adapter` for a port that both sends and reads, or takes a sealed credential](decisions/generate-adapter-acts-per-method-and-a-sealed-port.md):
   held; generate it for a port of one kind, or write the adapter by hand.

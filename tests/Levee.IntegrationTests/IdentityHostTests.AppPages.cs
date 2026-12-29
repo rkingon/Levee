@@ -68,9 +68,14 @@ public sealed partial class IdentityHostTests
     {
         protected override void BuildRenderTree(RenderTreeBuilder builder) =>
             AppLayout(builder, "App consent", Said(State.Refused) + $"<p>{WebUtility.HtmlEncode(State.ClientName)} on {WebUtility.HtmlEncode(State.ResourceName)}: "
-                + string.Join(", ", State.Words.Select(w => w.Word)) + "</p>", b => Form(b, State.Answer, "answer",
-                string.Concat(State.Partitions.Select(p => $"""<input type="radio" name="{ConsentState.PartitionField}" value="{WebUtility.HtmlEncode(p.Key)}" /> {WebUtility.HtmlEncode(p.Name)}"""))
-                + $"""<button name="{ConsentState.DecisionField}" value="{ConsentState.Deny}">No</button>"""));
+                + string.Join(", ", State.Words.Select(w => w.Word)) + "</p>"
+                + (State.Staff ? $"""<p data-selected>{string.Join(' ', State.Words.Where(w => w.Selected).Select(w => w.Word))}</p>""" : ""), b =>
+                {
+                    Form(b, State.Answer, "answer",
+                        string.Concat(State.Partitions.Select(p => $"""<input type="radio" name="{ConsentState.PartitionField}" value="{WebUtility.HtmlEncode(p.Key)}" /> {WebUtility.HtmlEncode(p.Name)}"""))
+                        + $"""<button name="{ConsentState.DecisionField}" value="{ConsentState.Deny}">No</button>""");
+                    Form(b, State.Select, "select", "");
+                });
     }
 
     /// <summary>A page of the app's that says which it is and renders every form its state holds, each marked by where it is.</summary>

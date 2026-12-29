@@ -293,7 +293,8 @@ public static class LeveeOwner
         // couldn't see, let alone lock. Before the id's reservation too, so two adopting several ids each never wait on the other's.
         await ScalarAsync(connection, transaction, $"select {LeveeSchema.CredentialLeadsLock}::text", ct);
         // The row is API access's, installed by its module where the app composes it.
-        if (await ScalarAsync(connection, transaction, $"select to_regclass('{schema}.{LeveeSchema.RegisteredClientTable}')::text", ct) is null)
+        // From version 5, which keeps the words an adoption made a row with apart from the words a change left it.
+        if (await ScalarAsync(connection, transaction, $"select to_regprocedure('{schema}.levee_registered_client_change(uuid, text[], text[])')::text", ct) is null)
         {
             throw new InvalidOperationException(PostgresChecks.ClientAdoptedUninstalled.Format(clientId, schema));
         }
@@ -356,17 +357,18 @@ public static class LeveeOwner
             throw new InvalidOperationException(PostgresChecks.ClientAdoptedElsewhere.Format(clientId, $"a registered client's row in {other}"));
         }
         if (await ScalarAsync(connection, transaction, $"""
-                insert into {schema}.{LeveeSchema.RegisteredClientTable} (id, client_id, hash, scope_key, access, issued_by, adopted)
-                  values ($1, $2, $3, $4, $5, '{ClientText.Adopter}', true)
+                insert into {schema}.{LeveeSchema.RegisteredClientTable} (id, client_id, hash, scope_key, access, issued_by, adopted, adopted_access)
+                  values ($1, $2, $3, $4, $5, '{ClientText.Adopter}', true, $5)
                 on conflict do nothing returning 'made'
                 """, ct, id, clientId, secretSha256, scopeKey, words) is not null)
         {
             return true;
         }
-        // A rerun finds its own row as it made it; anything else holds the id or the row.
+        // A rerun finds its own row as it made it, its words as adopted whatever a change has left it since; anything else holds
+        // the id or the row.
         var same = await ScalarAsync(connection, transaction, $"""
             select 'same' from {schema}.{LeveeSchema.RegisteredClientTable} c
-            where c.id = $1 and c.client_id = $2 and c.hash = $3 and c.scope_key = $4 and c.parent is null and c.access = $5
+            where c.id = $1 and c.client_id = $2 and c.hash = $3 and c.scope_key = $4 and c.parent is null and coalesce(c.adopted_access, c.access) = $5
             """, ct, id, clientId, secretSha256, scopeKey, words);
         return same is not null ? false
             : throw new InvalidOperationException(PostgresChecks.ClientAdoptedElsewhere.Format(clientId, "a registered client's row other than this one, or this row's id with other values"));

@@ -54,6 +54,7 @@ Levee.ClientIds.Readable(string)
 Levee.ClientText
 Levee.ClientText.AdoptedLead
 Levee.ClientText.CopyProperty
+Levee.ClientText.GenerationClaim
 Levee.ClientText.Reservation(string)
 Levee.ClientText.Resolver
 Levee.ClientText.Shaped(string, Levee.CredentialLead)
@@ -227,6 +228,9 @@ Levee.EvidenceSelection.Stops
 Levee.EvidenceSelection.User()
 Levee.GuardedTransport
 Levee.GuardedTransport.Make(Levee.EndpointGuard, bool)
+Levee.HandedOut
+Levee.HandedOut.Collection
+Levee.HandedOut.Wire
 Levee.HostComposition
 Levee.HostComposition.Mapped
 Levee.HostComposition.SignIn
@@ -252,8 +256,8 @@ Levee.IProjectedTools.Find(string)
 Levee.IRecheckedCredential
 Levee.IRecheckedCredential.HoldsAsync(System.Threading.CancellationToken)
 Levee.IRegisteredClientStore
-Levee.IRegisteredClientStore.ActivateAsync(string, System.Threading.CancellationToken)
-Levee.IRegisteredClientStore.LiveAsync(System.Guid, System.Threading.CancellationToken)
+Levee.IRegisteredClientStore.ActivateAsync(string, System.Collections.Generic.IReadOnlyCollection<string>, int, System.Threading.CancellationToken)
+Levee.IRegisteredClientStore.LiveAsync(System.Guid, int, System.Threading.CancellationToken)
 Levee.IRegisteredClientStore.ResolveAsync(string, System.Threading.CancellationToken)
 Levee.IRequestCredential
 Levee.IRequestCredential.SelectAsync(System.IServiceProvider, bool)
@@ -302,6 +306,9 @@ Levee.OnceSent.Failed.Error
 Levee.OperationContext.SentBy
 Levee.OperationDescriptor.Cached
 Levee.ParentClientAdmitter.ParentClientAdmitter(string)
+Levee.ProjectedTool
+Levee.ProjectedTool.Descriptor
+Levee.ProjectedTool.HandsOut
 Levee.RequestEvidence
 Levee.RequestEvidence.Attempted(Levee.EvidenceAttempt)
 Levee.RequestEvidence.Attempts()
@@ -325,6 +332,8 @@ Levee.RequestHandle.End()
 Levee.RequestHandle.Ended
 Levee.RequestHandle.Of()
 Levee.RequestHandle.Request
+Levee.ReservedAccess
+Levee.ReservedAccess.Is(string)
 Levee.RunTimeCheck
 Levee.RunTimeCheck.Format(params object[])
 Levee.RunTimeCheck.RunTimeCheck(string, string)
@@ -387,6 +396,7 @@ Levee.StoredClient
 Levee.StoredClient.Access
 Levee.StoredClient.Adopted
 Levee.StoredClient.Binding
+Levee.StoredClient.Generation
 Levee.StoredClient.HandedOver
 Levee.StoredClient.Hash
 Levee.StoredClient.Id
@@ -397,6 +407,7 @@ Levee.TransactionPools
 Levee.TransactionPools.Holds(System.Data.Common.DbDataSource, System.IServiceProvider, out string)
 Levee.ValidatedCredential
 Levee.ValidatedCredential.Access
+Levee.ValidatedCredential.Connection
 Levee.ValidatedCredential.Kind
 Levee.ValidatedCredential.Of(string, System.Security.Claims.ClaimsPrincipal, bool, Levee.IRecheckedCredential)
 Levee.ValidatedCredential.ValidatedCredential(string, Levee.Caller, string, string, Levee.StaffConsent, System.Collections.Generic.IReadOnlySet<string>, Levee.IRecheckedCredential)

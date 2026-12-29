@@ -17,6 +17,9 @@ internal sealed record ProviderRegistration(Type Client, string Name, string Cli
     /// <summary>Sends to tenants' endpoints (<c>AddLeveeEndpointProvider</c>), each send's own, rather than one vendor's address.</summary>
     public bool Endpoint { get; init; }
 
+    /// <summary>Its actions that keep their answers (<see cref="ProviderActionAttribute.Keeps"/>): with any, no handler of the app's may stand between it and the wire.</summary>
+    public IReadOnlyList<string> Kept { get; set; } = [];
+
     /// <summary>A tenant's endpoint may resolve to loopback: Development's alone.</summary>
     public bool Localhost { get; init; }
 
@@ -113,6 +116,9 @@ internal sealed record ProviderAction(string Name, Acts Acts, ActionKey? Key, bo
 
     /// <summary>A read of who consented, which a pending consent's token is sent with once: <see cref="ProviderActionAttribute.ReadsWhoConsented"/>.</summary>
     public bool ReadsWhoConsented { get; init; }
+
+    /// <summary>How its answers are kept (<see cref="ProviderActionAttribute.Keeps"/>), or null where they aren't.</summary>
+    public KeptAction? Kept { get; init; }
 
     /// <summary>
     /// Whether an attempt that may have reached the vendor may be sent again: a billed one may have been charged, one done
@@ -426,6 +432,9 @@ internal static class ProviderActions<TClient>
     /// <summary>The names of the actions held by the vendor to their key.</summary>
     public static IReadOnlyList<string> Keyed() => [.. ByMethod.Value.Values.Where(a => a.Acts == Acts.ByKey).Select(a => a.Name).Order(StringComparer.Ordinal)];
 
+    /// <summary>The names of the actions whose answers are kept.</summary>
+    public static IReadOnlyList<string> Kept() => [.. ByMethod.Value.Values.Where(a => a.Kept is not null).Select(a => a.Name).Order(StringComparer.Ordinal)];
+
     /// <summary>The names of the actions the vendor bills for.</summary>
     public static IReadOnlyList<string> Billed() => [.. ByMethod.Value.Values.Where(a => a.Billed).Select(a => a.Name).Order(StringComparer.Ordinal)];
 
@@ -513,7 +522,25 @@ internal static class ProviderActions<TClient>
         {
             throw new InvalidOperationException(AuthorizationCodeChecks.IdentityNotARead.Format(typeof(TClient).Name, method, declared.Acts));
         }
-        return new(declared.Name, declared.Acts, key, declared.Billed, declared.SendIdHeader) { Unrepeatable = unrepeatable, ReadsWhoConsented = declared.ReadsWhoConsented };
+        if (declared.Keeps && declared.Acts != Acts.Reads)
+        {
+            throw new InvalidOperationException(KeptChecks.KeptChange.Format(typeof(TClient).Name, method, declared.Acts));
+        }
+        if (!declared.Keeps && (declared.KeepsAcrossScopes || declared.KeepsVersion != 0))
+        {
+            throw new InvalidOperationException(KeptChecks.KeptUndeclared.Format(typeof(TClient).Name, method,
+                declared.KeepsAcrossScopes ? nameof(declared.KeepsAcrossScopes) : nameof(declared.KeepsVersion)));
+        }
+        if (declared.Keeps && declared.ReadsWhoConsented)
+        {
+            throw new InvalidOperationException(KeptChecks.KeptWhoConsented.Format(typeof(TClient).Name, method));
+        }
+        return new(declared.Name, declared.Acts, key, declared.Billed, declared.SendIdHeader)
+        {
+            Unrepeatable = unrepeatable,
+            ReadsWhoConsented = declared.ReadsWhoConsented,
+            Kept = declared.Keeps ? new KeptAction(declared.KeepsAcrossScopes, declared.KeepsVersion) : null,
+        };
     }
 }
 
