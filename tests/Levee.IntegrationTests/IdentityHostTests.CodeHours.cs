@@ -254,11 +254,10 @@ public sealed partial class IdentityHostTests
     public async Task A_Host_on_a_sign_in_store_missing_its_last_migration_refuses_to_start_and_one_on_a_newer_store_starts()
     {
         var unmigrated = await DatabaseAsync();
-        // As the store is where the Tool stopped one migration short: its tables there, the last one's constraints not.
+        // As the store is where the Tool stopped one migration short: its tables there, the last one's not.
         await OwnerAsync(unmigrated, """
-            alter table identity.levee_sign_in_challenges drop constraint levee_sign_in_challenges_attempts,
-              drop constraint levee_sign_in_challenges_verified, drop constraint levee_sign_in_challenges_redeemed;
-            delete from identity.levee_identity_users_migrations where "MigrationId" = '20261220000000_ChallengeLifecycle';
+            drop table identity.levee_staff_choices;
+            delete from identity.levee_identity_users_migrations where "MigrationId" = '20261228000000_StaffChoices';
             """);
         var newer = await DatabaseAsync();
         // A later release's: more than this one knows of, what it needs still there.
@@ -272,7 +271,7 @@ public sealed partial class IdentityHostTests
         await using var started = await HostAsync(newer);
         var unreached = await Record.ExceptionAsync(() => HostAsync(newer, settings: new Dictionary<string, string?> { ["Postgres:Logins:identity:Password"] = "wrong" }));
 
-        Assert.Contains("20261220000000_ChallengeLifecycle", (refused as InvalidOperationException)?.Message, StringComparison.Ordinal);
+        Assert.Contains("20261228000000_StaffChoices", (refused as InvalidOperationException)?.Message, StringComparison.Ordinal);
         Assert.Contains("Fix: run the Tool", refused!.Message, StringComparison.Ordinal);
         Assert.Contains("Sign-in's store couldn't be checked", (unreached as InvalidOperationException)?.Message, StringComparison.Ordinal);
     }

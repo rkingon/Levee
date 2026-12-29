@@ -5,6 +5,8 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using OpenIddict.Abstractions;
+using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace Levee.Identity;
 
@@ -133,7 +135,8 @@ internal sealed class ThirdPartyResources(EndpointDataSource endpoints, LeveeIde
 
 /// <summary>
 /// What a marked resource's endpoints run first: a request whose credential the Host's scheme didn't take is answered 401 with
-/// where the resource's metadata is; a delegate calling an MCP tool its member didn't consent to, 403 naming the word it needs.
+/// where the resource's metadata is; a delegate calling an MCP tool without a word it needs (the tool's own, or one the call hands
+/// out) that its person could consent to, 403 naming the scope to ask for.
 /// The dispatcher still decides every call; this only says so in HTTP's terms, as the MCP authorization specification asks.
 /// </summary>
 internal static class ResourceGate
@@ -169,17 +172,78 @@ internal static class ResourceGate
             : ThirdParty.Delegated(user) && !ThirdParty.Staff(user)
                 ? System.Collections.Frozen.FrozenSet.ToFrozenSet(user.FindAll(LeveeClaims.Access).Select(c => c.Value), StringComparer.Ordinal)
             : null;
-        switch (words is null ? default : await NeededAsync(http, words))
+        switch (words is null ? default : await CalledAsync(http))
         {
             case { Larger: true }:
                 // Read whole or not at all: a call the gate can't read for its tool is never sent on unread to MCP.
                 http.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
                 return;
-            case { Word: { } needed }:
-                Challenge(http, resources, resource, StatusCodes.Status403Forbidden, "insufficient_scope", [needed]);
+            case { Tool: { } tool } called when await StepUpAsync(http, resource, selection, user, words!, tool.Descriptor, called.HandedOut) is { } scope:
+                Challenge(http, resources, resource, StatusCodes.Status403Forbidden, "insufficient_scope", scope);
                 return;
         }
         await next(http);
+    }
+
+    /// <summary>
+    /// The scope a delegate's client asks its person for, so the call it made goes through when it's made again: the words it
+    /// needs (the tool's own, and those the call hands out, <see cref="HandsOutAccessAttribute"/>) beside those its consent holds
+    /// that it may still be granted. Null where it holds every word it needs, or where consenting again can't give it them (a
+    /// word the resource doesn't offer its kind of caller, or its member's roles there don't grant; a word Levee's own
+    /// administration reserves handed out; an operation a member's delegate never runs; a sub-scope no longer offered; a consent
+    /// gone): the call goes on to its own refusal.
+    /// </summary>
+    private static async Task<IReadOnlyList<string>?> StepUpAsync(HttpContext http, Resource resource, EvidenceSelection selection, ClaimsPrincipal user,
+        IReadOnlySet<string> words, OperationDescriptor operation, IReadOnlyList<string> handedOut)
+    {
+        var needed = handedOut.Prepend(operation.Access).Distinct(StringComparer.Ordinal).ToList();
+        if (needed.All(words.Contains) || handedOut.Any(ReservedAccess.Is))
+        {
+            return null;
+        }
+        string? consent;
+        IReadOnlySet<string> grantable;
+        if (selection.Capture?.Credential is { Kind: Caller.StaffDelegate } staff)
+        {
+            consent = staff.Connection?.Consent;
+            grantable = resource.Staff.ToHashSet(StringComparer.Ordinal);
+        }
+        else
+        {
+            // What a member's delegate can never run, its token bound to one partition: no consent makes it runnable.
+            if (operation.Platform || operation.Unscoped || operation.StaffOnly || operation.Joins != Join.None
+                || user.FindFirst(LeveeClaims.Scope)?.Value is not { } partition || user.FindFirst(Claims.Subject)?.Value is not { } subject)
+            {
+                return null;
+            }
+            var separator = partition.IndexOf(WorkScope.PartitionSeparator, StringComparison.Ordinal);
+            if (separator >= 0 && !(http.RequestServices.GetService<LeveeIdentityOptions>()?.ThirdParty?.SubscopesOffered ?? []).Contains(partition[(separator + 1)..], StringComparer.Ordinal))
+            {
+                return null;
+            }
+            IReadOnlySet<string>? held;
+            try
+            {
+                held = await http.RequestServices.GetRequiredService<Dispatcher>().MemberGrantsAsync(subject, partition, http.RequestAborted);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                return null;
+            }
+            if (held is null)
+            {
+                return null;
+            }
+            consent = user.GetAuthorizationId();
+            grantable = resource.Mark.Access.Where(held.Contains).ToHashSet(StringComparer.Ordinal);
+        }
+        if (!needed.All(grantable.Contains) || consent is null
+            || await http.RequestServices.GetRequiredService<ThirdPartyStore>().ConsentAsync(consent, http.RequestAborted) is not { } row)
+        {
+            return null;
+        }
+        // Consenting again replaces the consent: what it holds that's still grantable is asked for again beside what's missing.
+        return [.. needed.Union(row.Scopes.Where(grantable.Contains), StringComparer.Ordinal).Order(StringComparer.Ordinal)];
     }
 
     private static void Challenge(HttpContext http, ThirdPartyResources resources, Resource resource, int status, string? error, IEnumerable<string> scope)
@@ -196,33 +260,43 @@ internal static class ResourceGate
     }
 
     /// <summary>
-    /// The access word of the tool a JSON-RPC tools/call names, when it's one of the Host's MCP tools and the token wasn't
-    /// consented to it; or that the request is larger than the gate reads (<see cref="Largest"/>), said or found as it's read.
-    /// Anything else goes on to MCP as it came.
+    /// The Host's MCP tool a JSON-RPC tools/call names, and the access words its arguments hand out, each input its tool marks
+    /// read as the wire binds it (a list of strings, or one); an input of another shape, or named twice, hands out nothing here,
+    /// left to the call's own validation. Or that the request is larger than the gate reads (<see cref="Largest"/>), said or found
+    /// as it's read. Anything else goes on to MCP as it came.
     /// </summary>
-    private static async Task<(string? Word, bool Larger)> NeededAsync(HttpContext http, IReadOnlySet<string> words)
+    private static async Task<(ProjectedTool? Tool, IReadOnlyList<string> HandedOut, bool Larger)> CalledAsync(HttpContext http)
     {
         if (!HttpMethods.IsPost(http.Request.Method) || http.RequestServices.GetServices<IProjectedTools>().ToList() is not { Count: > 0 } projections)
         {
-            return default;
+            return (null, [], false);
         }
         if (http.Request.ContentLength > Largest || http.Request.Body is { CanSeek: true } buffered && buffered.Length > Largest)
         {
-            return (null, true);
+            return (null, [], true);
         }
         // A body something buffered before the gate has no limit of its own and may have been read: rewound, and counted here.
         http.Request.EnableBuffering(bufferThreshold: 64 * 1024, bufferLimit: Largest);
         http.Request.Body.Position = 0;
-        string? tool = null;
+        ProjectedTool? tool = null;
+        List<string> handedOut = [];
         try
         {
             using var body = await JsonDocument.ParseAsync(new Capped(http.Request.Body, Largest), cancellationToken: http.RequestAborted);
             if (body.RootElement is { ValueKind: JsonValueKind.Object } call
                 && call.TryGetProperty("method", out var method) && method.ValueKind == JsonValueKind.String && method.GetString() == "tools/call"
                 && call.TryGetProperty("params", out var parameters) && parameters.ValueKind == JsonValueKind.Object
-                && parameters.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String)
+                && parameters.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String
+                && name.GetString() is { } named)
             {
-                tool = name.GetString();
+                tool = projections.Select(p => p.Find(named)).FirstOrDefault(t => t is not null);
+                if (tool is not null && parameters.TryGetProperty("arguments", out var arguments) && arguments.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var input in tool.HandsOut)
+                    {
+                        handedOut.AddRange(HandedOut(arguments, input));
+                    }
+                }
             }
         }
         catch (JsonException)
@@ -231,7 +305,7 @@ internal static class ResourceGate
         // A body of no stated length past the buffer's limit: the buffer refuses it as it's read.
         catch (IOException) when (!http.RequestAborted.IsCancellationRequested)
         {
-            return (null, true);
+            return (null, [], true);
         }
         finally
         {
@@ -240,8 +314,21 @@ internal static class ResourceGate
                 http.Request.Body.Position = 0;
             }
         }
-        var operation = tool is null ? null : projections.Select(p => p.Find(tool)).FirstOrDefault(o => o is not null);
-        return (operation is not null && !words.Contains(operation.Access) ? operation.Access : null, false);
+        return (tool, handedOut, false);
+    }
+
+    private static List<string> HandedOut(JsonElement arguments, HandedOut input)
+    {
+        // The wire binds a name in any case, and refuses one sent twice however it's spelled.
+        var values = arguments.EnumerateObject().Where(p => string.Equals(p.Name, input.Wire, StringComparison.OrdinalIgnoreCase)).Select(p => p.Value).ToList();
+        if (values is not [var value])
+        {
+            return [];
+        }
+        return input.Collection
+            ? value.ValueKind == JsonValueKind.Array && value.EnumerateArray().All(e => e.ValueKind == JsonValueKind.String)
+                ? value.EnumerateArray().Select(e => e.GetString()!).Where(w => w.Length > 0).ToList() : []
+            : value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } one ? [one] : [];
     }
 
     /// <summary>A body read no further than <c>limit</c> bytes: one past it throws as the buffer's own limit does.</summary>
