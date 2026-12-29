@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using Sample.Adapters;
 
@@ -18,11 +19,18 @@ public sealed class KeptAnswerTests(OwnPostgresFixture postgres) : IClassFixture
 
     private readonly ValuerWire _wire = new();
 
-    public void Dispose() => _wire.Dispose();
+    private readonly Logs _logs = new();
 
-    private IHost Build(bool ring = true, RecordingCache? shared = null, IDataProtectionProvider? sharedRing = null)
+    public void Dispose()
+    {
+        _wire.Dispose();
+        _logs.Dispose();
+    }
+
+    private IHost Build(bool ring = true, RecordingCache? shared = null, IDataProtectionProvider? sharedRing = null, Action<IServiceCollection>? more = null)
     {
         var builder = Host.CreateApplicationBuilder();
+        builder.Logging.AddProvider(_logs);
         builder.Configuration["Sample:BannedWords"] = "list";
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
         builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
@@ -42,6 +50,7 @@ public sealed class KeptAnswerTests(OwnPostgresFixture postgres) : IClassFixture
         {
             builder.Services.AddSingleton<Microsoft.Extensions.Caching.Distributed.IDistributedCache>(shared);
         }
+        more?.Invoke(builder.Services);
         builder.Services.AddLeveeProvider<ValuerApi>(http => http.BaseAddress = new Uri("https://valuer.test/"), o => o.RetryDelay = TimeSpan.Zero)
             .ConfigurePrimaryHttpMessageHandler(() => _wire);
         return builder.Build();
@@ -160,6 +169,39 @@ public sealed class KeptAnswerTests(OwnPostgresFixture postgres) : IClassFixture
         Assert.True(answered.IsSuccess, answered.Error?.Message);
         Assert.Equal(answered.Value[1], answered.Value[2]);
         Assert.Equal(2, _wire.Sent.Count);
+    }
+
+    /// <summary>A web Host registers .NET's in-memory distributed cache, which HybridCache keeps nothing in: this process's memory keeps the answer.</summary>
+    [Fact]
+    public async Task With_dotnets_in_memory_distributed_cache_registered_a_second_call_makes_no_send()
+    {
+        using var host = Build(more: s => s.AddDistributedMemoryCache());
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+
+        var first = await dispatcher.SendAsync(new ReadValue(tenant, "8 Main St"), ada, Ct);
+        var second = await dispatcher.SendAsync(new ReadValue(tenant, "8 Main St"), ada, Ct);
+
+        Assert.Equal(first.Value, second.Value);
+        Assert.Single(_wire.Sent);
+    }
+
+    [Fact]
+    public async Task An_answer_over_the_shared_stores_largest_entry_is_answered_not_kept_and_said_once()
+    {
+        var store = new RecordingCache();
+        using var host = Build(shared: store, more: s => s.Configure<Microsoft.Extensions.Caching.Hybrid.HybridCacheOptions>(o => o.MaximumPayloadBytes = 64));
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+
+        var first = await dispatcher.SendAsync(new ReadValue(tenant, "9 Main St"), ada, Ct);
+        var second = await dispatcher.SendAsync(new ReadValue(tenant, "9 Main St"), ada, Ct);
+        await dispatcher.SendAsync(new ReadValue(tenant, "9 Main St"), ada, Ct);
+
+        Assert.True(first.IsSuccess && second.IsSuccess);
+        Assert.Equal(3, _wire.Sent.Count);
+        Assert.Empty(store.Entries);
+        Assert.Single(_logs.Entries, e => e.Message.Contains("is over the store's largest entry", StringComparison.Ordinal));
     }
 
     [Fact]

@@ -334,6 +334,30 @@ public sealed class KeptAnswerTests : IDisposable
         Assert.Single(_transport.Sent);
     }
 
+    /// <summary>
+    /// A send that asks its own key again while it leads its fill (its transport, here) is never made to wait on that fill,
+    /// which only it can end: it's sent, and the outer send is answered.
+    /// </summary>
+    [Fact]
+    public async Task A_send_that_asks_its_own_key_while_it_leads_never_waits_on_itself()
+    {
+        var services = Services();
+        var reentered = 0;
+        _transport.Then(async (_, ct) =>
+        {
+            if (Interlocked.Increment(ref reentered) == 1)
+            {
+                Assert.True((await services.GetRequiredService<Appraiser>().DetailAsync("1 Main St", null, ct)).IsSuccess);
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Found, Encoding.UTF8, "application/json") };
+        });
+
+        var answered = await In(Reading(), () => services.GetRequiredService<Appraiser>().DetailAsync("1 Main St", null, Ct)).WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+        Assert.Equal(350000, answered.Value!.Value);
+        Assert.Equal(2, _transport.Sent.Count);
+    }
+
     [Fact]
     public async Task A_leader_cancelled_leaves_its_waiters_to_send_and_a_waiter_cancelled_ends_its_wait_alone()
     {
