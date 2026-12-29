@@ -27,7 +27,9 @@ bump: minor
 - **API access' schema version 5:** a client's access generation, raised by each removal, and the words an adoption made it
   with, which `LeveeOwner.AdoptClientAsync`'s rerun now compares, so it keeps a change made since. Every write of a key or a
   client takes the receipts first, then the leads, as the module's install and an organization's ending do, so a platform
-  write composing several (a revoke, a change, a receipt) never deadlocks with either.
+  write composing several (a revoke, a change, a receipt) waits for an ending, or the ending for it. A write that reads a
+  credential table (a list) before it changes one can still meet the owner's install in a deadlock Postgres breaks: rerun
+  whichever side it aborted.
 
 ## Levee.Identity.Host
 - **A registered client's token carries the generation of its access it was issued at**, and is refused once a word is

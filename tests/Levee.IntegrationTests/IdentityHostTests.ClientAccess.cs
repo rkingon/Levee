@@ -31,6 +31,20 @@ public sealed partial class IdentityHostTests
         from identity."OpenIddictApplications" a cross join lateral jsonb_array_elements_text(a."Permissions"::jsonb) p where a."ClientId" = '{client}'
         """))!;
 
+    // Levee's clients unit's settings on the runtime role's own login, as a Host's unit reaches the functions.
+    private static async Task<object?> AsAppClientsUnitAsync(Database db, string sql)
+    {
+        await using var connection = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(db.Owner) { Username = "app", Password = "app" }.ConnectionString);
+        await connection.OpenAsync(Ct);
+        await using (var unit = new NpgsqlCommand(
+            "select set_config('levee.platform', 'on', false), set_config('levee.system', 'on', false), set_config('levee.subject', 'levee.clients', false)", connection))
+        {
+            await unit.ExecuteNonQueryAsync(Ct);
+        }
+        await using var command = new NpgsqlCommand(sql, connection);
+        return await command.ExecuteScalarAsync(Ct);
+    }
+
     private static async Task<string?> AccessTokenAsync(HttpClient http, IssuedProbeClient client) =>
         (await ClientTokenAsync(http, client.ClientId, client.Secret)).Body.GetProperty("access_token").GetString();
 
@@ -138,7 +152,7 @@ public sealed partial class IdentityHostTests
         Assert.Equal("integration|1|true", await RowAsync(db, wide));
         Assert.True(already.Value);
         Assert.Equal("integration|0|false", await RowAsync(db, other.Id));
-        Assert.Equal(1L, await AsClientsUnitAsync(db, $"select count(*) from levee_registered_client_take('{other.ClientId}')"));
+        Assert.Equal(1L, await AsAppClientsUnitAsync(db, $"select count(*) from levee_registered_client_take('{other.ClientId}')"));
         Assert.False(absent.Value);
         Assert.False(otherMode.Value);
         Assert.False(ofRevoked.Value);
@@ -163,21 +177,21 @@ public sealed partial class IdentityHostTests
         Assert.True((await ChangeAsync(app, ada, narrowed.Id, "acme:live", [], ["signed-in"])).Value);
 
         async Task<string> Before(IssuedProbeClient client) => string.Join(',',
-            await AsClientsUnitAsync(db, $"select revoked from levee_registered_client_find('{client.ClientId}')"),
-            await AsClientsUnitAsync(db, $"select count(*) from levee_registered_client_resolve('{client.ClientId}')"),
-            await AsClientsUnitAsync(db, $"select levee_registered_client_live('{client.Id}')"),
-            await AsClientsUnitAsync(db, $"select count(*) from levee_registered_client_take('{client.ClientId}')"),
-            await AsClientsUnitAsync(db, $"select count(*) from levee_registered_client_activate('{client.ClientId}')"));
+            await AsAppClientsUnitAsync(db, $"select revoked from levee_registered_client_find('{client.ClientId}')"),
+            await AsAppClientsUnitAsync(db, $"select count(*) from levee_registered_client_resolve('{client.ClientId}')"),
+            await AsAppClientsUnitAsync(db, $"select levee_registered_client_live('{client.Id}')"),
+            await AsAppClientsUnitAsync(db, $"select count(*) from levee_registered_client_take('{client.ClientId}')"),
+            await AsAppClientsUnitAsync(db, $"select count(*) from levee_registered_client_activate('{client.ClientId}')"));
 
         Assert.Equal("False,1,True,1,1", await Before(unchanged));
         Assert.Equal("True,0,True,0,0", await Before(widened));
         Assert.Equal("True,0,False,0,0", await Before(narrowed));
         // This release's reader holds a token to the generation it was issued at, exactly: one claiming none (a Host from before's) is 0.
         Assert.Equal("True,True,False", string.Join(',',
-            await AsClientsUnitAsync(db, $"select levee_registered_client_live('{widened.Id}', 0)"),
-            await AsClientsUnitAsync(db, $"select levee_registered_client_live('{narrowed.Id}', 1)"),
-            await AsClientsUnitAsync(db, $"select levee_registered_client_live('{narrowed.Id}', 2)")));
-        Assert.Equal(false, await AsClientsUnitAsync(db, $"select levee_registered_client_live('{narrowed.Id}', 0)"));
+            await AsAppClientsUnitAsync(db, $"select levee_registered_client_live('{widened.Id}', 0)"),
+            await AsAppClientsUnitAsync(db, $"select levee_registered_client_live('{narrowed.Id}', 1)"),
+            await AsAppClientsUnitAsync(db, $"select levee_registered_client_live('{narrowed.Id}', 2)")));
+        Assert.Equal(false, await AsAppClientsUnitAsync(db, $"select levee_registered_client_live('{narrowed.Id}', 0)"));
     }
 
     /// <summary>
@@ -436,6 +450,16 @@ public sealed partial class IdentityHostTests
         Assert.Equal("integration signed-in|0|true", await RowAsync(db, id));
         Assert.Equal("integration", await OwnerScalarAsync(db, $"select array_to_string(adopted_access, ' ') from levee_registered_client where id = '{id}'"));
         Assert.Equal(PostgresChecks.ClientAdoptedElsewhere.Format("ledger-sync", "a registered client's row other than this one, or this row's id with other values"), other.Message);
+
+        // Adopted by an owner from before (its insert names no adopted words): the change keeps the words it was adopted with.
+        var older = Guid.CreateVersion7();
+        await OwnerAsync(db, $"""
+            insert into levee_registered_client (id, client_id, hash, scope_key, access, issued_by, adopted)
+              values ('{older}', 'books-sync', sha256(convert_to('{secret}', 'UTF8')), 'acme:live', array['integration'], 'levee.owner', true)
+            """);
+        Assert.True((await ChangeAsync(app, ada, older, "acme:live", ["signed-in"], [])).Value);
+        Assert.False(await AdoptAsync(db, "acme:live", older, "books-sync", secret, ["integration"]));
+        Assert.Equal("integration signed-in|0|true", await RowAsync(db, older));
     }
 
     /// <summary>
@@ -468,6 +492,87 @@ public sealed partial class IdentityHostTests
         Assert.Equal(HttpStatusCode.OK, first.Status);
         Assert.Equal("scp:integration|2", await ScopePermissionsAsync(db, issued.ClientId));
         var token = first.Body.GetProperty("access_token").GetString();
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(http, "identity.tenant_read", new { scope = "acme:live" }, token)).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(http, "identity.whoami", new { }, token)).Status);
+    }
+
+    /// <summary>A stream the client opened ends at its next recheck once a word is removed, and goes on through an addition.</summary>
+    [Fact]
+    public async Task A_stream_a_client_opened_goes_on_through_an_addition_and_ends_once_a_word_is_removed()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db);
+        var options = app.Services.GetRequiredService<LeveeOptions>();
+        options.SubscriptionKeepAlive = TimeSpan.FromMilliseconds(40);
+        options.SubscriptionRecheck = TimeSpan.FromMilliseconds(150);
+        using var http = Client(app);
+        var ada = new Person(await OwnerOfAsync(db, "acme"));
+        var issued = await RegisterAsync(app, ada, "acme:live", "integration", "signed-in");
+        var token = await AccessTokenAsync(http, issued);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, "ops/identity.tenant_watch/events?input=" + Uri.EscapeDataString("{\"scope\":\"acme:live\"}"));
+        request.Headers.Authorization = new("Bearer", token);
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token));
+        var said = new List<string>();
+        var (added, keptAfterAdd, removed) = (false, 0, false);
+        string? line;
+        while ((line = await reader.ReadLineAsync(timeout.Token)) is not null)
+        {
+            said.Add(line);
+            if (line.StartsWith("data: 1", StringComparison.Ordinal) && !added)
+            {
+                added = (await ChangeAsync(app, ada, issued.Id, "acme:live", ["anywhere"], [])).Value;
+            }
+            // Several rechecks after the addition held it open, the removal ends it.
+            else if (added && !removed && ++keptAfterAdd == 8)
+            {
+                removed = (await ChangeAsync(app, ada, issued.Id, "acme:live", [], ["signed-in"])).Value;
+            }
+        }
+
+        Assert.True(added);
+        Assert.True(removed);
+        Assert.Contains(said, l => l.Contains("\"code\":\"unauthenticated\"", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A change still uncommitted as a token request activates the client: the activation waits on the row, finds it changed once
+    /// the change commits, and the request asks the admission again of the row as it is then.
+    /// </summary>
+    [Fact]
+    public async Task An_activation_waiting_on_an_uncommitted_change_finds_it_once_committed_and_admits_afresh()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, methods: m => m.Passwords().AdmitsClients(a => new AdmitClientWords(a.ScopeKey, a.Client, [.. a.Access])));
+        using var http = Client(app);
+        var ada = new Person(await OwnerOfAsync(db, "acme"));
+        var issued = await RegisterAsync(app, ada, "acme:live", "integration", "signed-in");
+        // Begun as the first admission runs, committed only once the activation has had time to wait on its row.
+        var owner = new NpgsqlConnection(db.Owner);
+        await owner.OpenAsync(Ct);
+        var changing = await owner.BeginTransactionAsync(Ct);
+        await using (var change = new NpgsqlCommand(
+            $"update levee_registered_client set access = array['integration'], access_generation = access_generation + 1, edited_at = now() where id = '{issued.Id}'",
+            owner, changing))
+        {
+            await change.ExecuteNonQueryAsync(Ct);
+        }
+        var committed = Task.Run(async () =>
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(800), Ct);
+            await changing.CommitAsync(Ct);
+            await owner.DisposeAsync();
+        }, Ct);
+
+        var answered = await ClientTokenAsync(http, issued.ClientId, issued.Secret);
+        await committed;
+
+        Assert.Equal(HttpStatusCode.OK, answered.Status);
+        Assert.Equal(["integration signed-in", "integration"], AdmittingWords.Asked[issued.ClientId]);
+        var token = answered.Body.GetProperty("access_token").GetString();
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(http, "identity.tenant_read", new { scope = "acme:live" }, token)).Status);
         Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(http, "identity.whoami", new { }, token)).Status);
     }
