@@ -155,15 +155,22 @@ it: a value conversion to one column, as [Aggregates](aggregates.md#you-write) m
 In an app split into modules, each with its Contracts project, a record several of them carry (an address) is declared once,
 in a Contracts project they all reference, and marked:
 
+<!-- snippet: shared-record -->
 ```csharp
 [SharedRecord]
-public sealed record Address(string Line1, string? Line2, string City, State State, ZipCode Zip);
+public sealed record PostalAddress(string Line1, string? Line2, string City, string Region, string PostalCode);
 ```
+<!-- end-snippet -->
 
 Any operation there or in a project referencing it carries it as its own: one type in `catalog.json` and in each generated
 client, and one mapper to the domain's type, which stays in Kernel with its rules. Every record it carries is marked too.
 Changing it changes each operation that carries it, and `dotnet levee diff` says so for each. A record only one module's
 operations carry stays unmarked, so no other module takes it by accident.
+
+**Held:** another Contracts project's record is refused unless it's marked, and a marked one is judged where it's
+declared, with every record it carries
+([LEVEE104](rules.md#levee104-operations-are-declared-whole)); the start check refuses the same. **You decide:** which
+records are shared, and which Contracts project declares them.
 
 ## On the wire
 

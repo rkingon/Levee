@@ -485,7 +485,7 @@ public sealed partial class OperationGenerator
             }
             else if (type.IsGenericType)
             {
-                Report($"a [SharedRecord] is judged as it's declared, and a generic one is another record for each type it's given. Fix: declare one for each, record <YourItem>{type.Name}(...)");
+                Report($"a [SharedRecord] is judged as it's declared, and a generic one is another record for each type it's given. Fix: declare one for each, a record with no type parameter");
             }
             else if (Untyped(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), "") is { } untyped)
             {
