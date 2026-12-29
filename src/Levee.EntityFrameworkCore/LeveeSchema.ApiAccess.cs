@@ -13,9 +13,10 @@ internal sealed class ApiAccessSchema : ModuleSchema
 
     /// <summary>
     /// The module's schema's version, as its package declares it: raised whenever its install makes something new. 3 names a
-    /// credential's target from the platform, and keeps a receipt for one; 4 revokes a parent's clients as it's ended.
+    /// credential's target from the platform, and keeps a receipt for one; 4 revokes a parent's clients as it's ended; 5 changes a
+    /// client's access in place, holding each token to the generation it was issued at.
     /// </summary>
-    public const int Version = 4;
+    public const int Version = 5;
 
     /// <summary>What raises a request asked again for another credential, classified as <see cref="LeveeErrors.IdempotencyMismatch"/>.</summary>
     public const string ReceiptMismatchState = "LV010";
@@ -40,13 +41,17 @@ internal sealed class ApiAccessSchema : ModuleSchema
 public static partial class LeveeSchema
 {
     /// <summary>
-    /// API access's tables and functions: its keys, its leads, then its clients, as core's upgrade made them until 0.17.0. The leads'
-    /// table is locked first where it's there: a write issuing a key or a client holds its lead's row before it inserts, so DDL on
-    /// their tables taken first would wait on that write while it waits on the DDL.
+    /// API access's tables and functions: its keys, its leads, then its clients, as core's upgrade made them until 0.17.0. The receipts
+    /// and then the leads' table are locked first where they're there, in the order a write takes them: a write making a client holds
+    /// the receipts, then its lead's row, before it inserts, and one issuing a key its lead's row, so DDL on their tables taken first
+    /// would wait on that write while it waits on the DDL.
     /// </summary>
     internal static string ApiAccess(string schema) => $"""
         do $levee$
         begin
+          if to_regclass('{schema}.{CredentialReceiptTable}') is not null then
+            lock table {schema}.{CredentialReceiptTable} in exclusive mode;
+          end if;
           if to_regclass('{schema}.{CredentialLeadTable}') is not null then
             lock table {schema}.{CredentialLeadTable} in exclusive mode;
           end if;

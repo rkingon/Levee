@@ -232,7 +232,7 @@ internal static class PostgresChecks
         + "client (IRegisteredClients.IssueAsync) and hand its server the id and secret that answers.");
 
     public static readonly RunTimeCheck ClientAdoptedUninstalled = new(Area,
-        "LeveeOwner.AdoptClientAsync was asked to adopt the client id '{0}' in {1}, where API access, which keeps registered clients, isn't installed. "
+        "LeveeOwner.AdoptClientAsync was asked to adopt the client id '{0}' in {1}, where API access, which keeps registered clients, isn't installed, or is from before its version 5. "
         + "Fix: reference Levee.ApiAccess from the Adapter project that declares the app's context, and run LeveeSchema.Modules(LeveeComposition.Modules) "
         + "as the owner before adopting.");
 

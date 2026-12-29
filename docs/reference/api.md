@@ -590,6 +590,8 @@ there to write it with.
 
 **`Levee.IRegisteredClients`**: The OAuth clients registered in the operation's scope, or at the parent's level a member's write runs at: Levee's one table, each bound to the full scope key it was issued in (mode and all) or to that parent, limited to the access words it was issued, its secret kept as a SHA-256 hash and answered once. Issued and revoked in that write; the Host's identity provider takes a client's token request against its row, and every token it was issued against it as it's used, so a client revoked stops at once.
 
+- `ChangeAccessAsync(Levee.CredentialTarget! target, System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! add, System.Collections.Generic.IReadOnlyCollection<string!>! remove, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<bool>>!`: As `IRegisteredClients.ChangeAccessAsync`, for the client `id` at `target`, exactly: from a platform write.
+- `ChangeAccessAsync(System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! add, System.Collections.Generic.IReadOnlyCollection<string!>! remove, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<bool>>!`: Changes the access words of the scope's client `id`, its secret unchanged: `add` joins what it holds and `remove` leaves it, so two changes at once never undo each other. Only added words are held to the caller, as `IRegisteredClients.IssueAsync` holds a client's words; a word removed may be one the caller lacks, or no operation declares any more. A removal stops every token the client holds at once (its next one carries what's left); an addition arrives with its next token. Refused with `LeveeErrors.InvalidInput` when it names no word, names one both ways, or would leave the client none (revoke it instead). False where the scope has no such client unrevoked, as `IRegisteredClients.RevokeAsync` answers. From the write it was issued in's scope or parent.
 - `HandOverAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Lets in the client `id`, issued by `IRegisteredClients.IssueForHandOverAsync`, now that its secret is where its server reads it. False when there's no such client awaiting its hand-over here (let in already, revoked, or another's). From the write it was issued in's scope or parent.
 - `IssueAsync(Levee.CredentialTarget! target, System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.IssuedClient!>>!`: Registers a client at `target`, a scope key whole or a parent, let in as it's issued, as `IRegisteredClients.IssueAsync` limits one: from a platform write (`Platform = true`), the platform's own back office answered the secret. A holder is no client's target (`LeveeErrors.InvalidInput`).
 - `IssueAsync(System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.IssuedClient!>>!`: Registers a client in the operation's scope, limited to `access` (operations' access words), its id `id`, so a repeat of the write conflicts rather than registering a second. From a scope's write. Refused with `LeveeErrors.AccessUnknown` for a word no operation declares and `LeveeErrors.AccessBeyondIssuer` for one its caller doesn't hold, as `IApiKeys.IssueAsync` is. The client is pending until its first token.
@@ -2991,6 +2993,15 @@ there to write it with.
 - `AttemptedAt { get; init; } -> System.DateTimeOffset?`
 - `CancelJob(long Job, System.DateTimeOffset? AttemptedAt) -> void`
 - `Job { get; init; } -> long`
+
+**`Levee.Admin.ChangeClientAccess`**: Changes the words of the client `Id` at `ScopeKey` or the organization `Organization`, its secret unchanged: `Add` joins them and `Remove` leaves them. A word removed stops every token it holds at once; one added arrives with its next token. False where there's no such client unrevoked; refused where it would be left no word (revoke it instead).
+
+- `Add { get; init; } -> System.Collections.Generic.IReadOnlyList<string!>!`
+- `ChangeClientAccess(System.Guid Id, System.Collections.Generic.IReadOnlyList<string!>! Add, System.Collections.Generic.IReadOnlyList<string!>! Remove, string? ScopeKey = null, string? Organization = null) -> void`
+- `Id { get; init; } -> System.Guid`
+- `Organization { get; init; } -> string?`
+- `Remove { get; init; } -> System.Collections.Generic.IReadOnlyList<string!>!`
+- `ScopeKey { get; init; } -> string?`
 
 **`Levee.Admin.ClientListed`**
 

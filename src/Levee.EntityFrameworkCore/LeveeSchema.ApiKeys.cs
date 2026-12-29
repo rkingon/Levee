@@ -74,6 +74,15 @@ public static partial class LeveeSchema
             create or replace function {{schema}}.levee_api_key_reach(p_holder text) returns boolean language sql stable
               set search_path = {{schema}}, pg_temp
               as $$ select {{schema}}.levee_holders_any() or p_holder is not distinct from nullif({{schema}}.levee_holder(), '') $$;
+            -- What every write of a key or a client takes before any lead, key or client of its own (0.29.0): the receipts, as a
+            -- receipt's insert takes them, so one asked for later in the write takes nothing more, and in the order the module's install
+            -- and levee_parent_clients_end take them, so a write composing several and either of them each wait for the other, never both.
+            create or replace function {{schema}}.levee_credential_turn() returns void language plpgsql volatile
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                lock table {{schema}}.{{CredentialReceiptTable}} in row exclusive mode;
+              end $$;
             create or replace function {{schema}}.levee_api_key_issue(p_id uuid, p_lead text, p_prefix text, p_hash bytea, p_access text[], p_expires timestamptz,
                 p_holder text)
               returns void language plpgsql volatile security definer
@@ -89,6 +98,7 @@ public static partial class LeveeSchema
                 if not {{schema}}.levee_api_key_reach(p_holder) then
                   raise exception 'An API key for a holder is issued by that holder, or by an operation reaching every holder' using errcode = '42501';
                 end if;
+                perform {{schema}}.levee_credential_turn();
                 -- Under the app's issued lead alone, held until this commits so the owner's change of the leads waits for it.
                 perform from {{schema}}.{{CredentialLeadTable}} l where l.kind = '{{Levee.CredentialLeads.ApiKey}}' and l.issued and l.lead = p_lead for share;
                 if not found then
@@ -109,6 +119,7 @@ public static partial class LeveeSchema
               as $$
               declare v_scope text := {{schema}}.levee_api_key_scope();
               begin
+                perform {{schema}}.levee_credential_turn();
                 update {{schema}}.{{ApiKeyTable}} k set revoked_at = now()
                   where k.id = p_id and k.scope_key = v_scope and k.revoked_at is null and {{schema}}.levee_api_key_reach(k.holder);
                 return found;
@@ -157,6 +168,7 @@ public static partial class LeveeSchema
                   where k.id = p_id and (k.last_used_at is null or k.last_used_at < now() - interval '1 hour');
               end $$;
             revoke all on function {{schema}}.levee_api_key_scope() from public;
+            revoke all on function {{schema}}.levee_credential_turn() from public;
             revoke all on function {{schema}}.levee_api_key_resolver() from public;
             revoke all on function {{schema}}.levee_api_key_reach(text) from public;
             revoke all on function {{schema}}.levee_api_key_issue(uuid, text, text, bytea, text[], timestamptz, text) from public;
