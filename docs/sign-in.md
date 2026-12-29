@@ -3323,6 +3323,8 @@ that signs people in (not a `--public` one, nor one `new` writes for a Host serv
 its Development client in its own settings and the Tool's alike (`--web`, or `generate web` after). What's the app's it writes as stubs that refuse until they're written, never a default that ships: the code's
 delivery, `SendSignInCodeHandler`, which sends nothing and answers `sign_in.delivery_unwired`, and who signs into which web,
 `DecideSignInHandler`, which admits no one and logs a warning saying so, with its `Fix:`. Both are tested as they refuse, so the tests change with them.
+The code's email itself is a template with `--emails`, or `dotnet levee generate emails` after
+([An email's templates](providers.md#an-emails-templates)).
 
 ```sh
 dotnet levee new Acme.Billing --composition --sign-in --web Portal

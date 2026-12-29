@@ -1,0 +1,9 @@
+Subject: Welcome to Acme.Billing, Ada
+
+Acme.Billing
+
+Welcome, Ada
+
+Your account is ready.
+
+Get started (https://app.example/start)

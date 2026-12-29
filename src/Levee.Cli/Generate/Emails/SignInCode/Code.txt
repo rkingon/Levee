@@ -1,0 +1,9 @@
+Subject: Your Acme.Billing sign-in code
+
+Acme.Billing
+
+Your sign-in code
+
+123456
+
+It works once, and expires soon. Didn't ask for it? Ignore this email.

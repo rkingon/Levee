@@ -53,7 +53,7 @@ internal static partial class GenerateAdapter
         var tests = Files.ProjectsOf(root, "PipelineTest") is { Count: 0 } && args.Option("tests") is null
             ? null
             : Destination(root, workingDirectory, "PipelineTest", args.Option("tests"), "--tests", "the PipelineTest project its test is written in");
-        var xunit = tests is null ? false : await XunitAsync(tests, ct);
+        var xunit = tests is null ? false : await XunitAsync(tests, "PipelineTest", ct);
         var scaffold = new Scaffold(name, port, Files.RootNamespace(adapters), tests is null ? null : Files.RootNamespace(tests), acts, args.Flag("billed"), xunit);
         var adapterFile = Path.Combine(Path.GetDirectoryName(adapters)!, $"{name}.cs");
         var testFile = tests is null ? null : Path.Combine(Path.GetDirectoryName(tests)!, $"{name}Tests.cs");
@@ -178,7 +178,7 @@ internal static partial class GenerateAdapter
     /// The project of <paramref name="role"/> the scaffold goes in: the one at the path named, else the one of the name, else
     /// the app's one, and otherwise each named so the caller can say.
     /// </summary>
-    private static string Destination(string root, string workingDirectory, string role, string? named, string option, string what)
+    internal static string Destination(string root, string workingDirectory, string role, string? named, string option, string what)
     {
         var projects = Files.ProjectsOf(root, role);
         if (named is not null)
@@ -324,10 +324,10 @@ internal static partial class GenerateAdapter
     }
 
     /// <summary>
-    /// Whether the PipelineTest project imports Xunit for every file; it must reference xunit.v3 itself, whose TestContext and
+    /// Whether the test project imports Xunit for every file; it must reference xunit.v3 itself, whose TestContext and
     /// runner the test is written for, or it's named before anything is written.
     /// </summary>
-    private static async Task<bool> XunitAsync(string tests, CancellationToken ct)
+    internal static async Task<bool> XunitAsync(string tests, string role, CancellationToken ct)
     {
         var stdout = (await Child.RunAsync(Child.Dotnet(["msbuild", tests, "-getItem:PackageReference", "-getItem:Using", "-nologo", .. Child.NoNodeReuse]),
             Child.Evaluate, ct)).Output;
@@ -349,8 +349,8 @@ internal static partial class GenerateAdapter
         }
         if (!packages.Any(p => p.Equals("xunit.v3", StringComparison.OrdinalIgnoreCase)))
         {
-            throw new CliException($"{Path.GetFileName(tests)} isn't on xUnit v3 (it references no xunit.v3), which the adapter's test is written for. "
-                + "Fix: name a PipelineTest project that is (--tests), or reference xunit.v3 in it; nothing was written.");
+            throw new CliException($"{Path.GetFileName(tests)} isn't on xUnit v3 (it references no xunit.v3), which its test is written for. "
+                + $"Fix: name a {role} project that is (--tests), or reference xunit.v3 in it; nothing was written.");
         }
         return usings.Contains("Xunit", StringComparer.Ordinal);
     }
@@ -360,7 +360,7 @@ internal static partial class GenerateAdapter
         && !path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal);
 
     /// <summary>Whether the project's text references <paramref name="referenced"/>, by its file's name however the path's written.</summary>
-    private static bool References(string text, string referenced) =>
+    internal static bool References(string text, string referenced) =>
         ProjectReference().Matches(text).Any(m => Path.GetFileName(m.Groups[1].Value.Replace('\\', '/')) == Path.GetFileName(referenced));
 
     private static bool ReferencesHttp(string text) => HttpReference().IsMatch(text);

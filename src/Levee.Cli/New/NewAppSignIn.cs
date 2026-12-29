@@ -47,7 +47,7 @@ internal static partial class NewApp
                     Task.FromResult<Result<Unit>>(Error.Unavailable("{{DeliveryUnwired}}", "Sign-in sends no code yet: SendSignInCodeHandler is the scaffold's stub. "
                         + "Fix: send it through the app's mail port (a [Port] whose send's key is its [SendId]) and its vendor's adapter (dotnet levee generate adapter "
                         + "<Vendor> --port <YourMailer> --transport http --acts bykey --write), the send marked [Delivers(DeliveryChannel.Email)] so dotnet levee dev's "
-                        + "inbox shows the code; then drop \"{{DeliveryUnwired}}\" from SendSignInCode's Errors and its test's Outcomes.Failed, which LEVEE127 then stops asking for "
+                        + "inbox shows the code, its words rendered there from a template (dotnet levee generate emails writes one); then drop \"{{DeliveryUnwired}}\" from SendSignInCode's Errors and its test's Outcomes.Failed, which LEVEE127 then stops asking for "
                         + "(dotnet levee docs sign-in.md#from-the-scaffold)."));
             }
 

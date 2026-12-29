@@ -38,6 +38,10 @@ internal static partial class NewApp
             var files = Templates(choices.Name!, Cli.Version, choices.PackageSource, choices.Shape)
                 .ToDictionary(f => Path.Combine(staged, f.Key.Replace('/', Path.DirectorySeparatorChar)), f => f.Value);
             Files.WriteNew(files, TextWriter.Null);
+            if (choices.Shape.Emails)
+            {
+                GenerateEmails.Write(staged, choices.Name!);
+            }
             foreach (var web in webs)
             {
                 // A Host that serves no HTTP makes no members from a request, so a web would sign in as no one it knows.
@@ -118,8 +122,8 @@ internal static partial class NewApp
         {
             return (found, $"{relative} (it isn't a tool manifest)");
         }
-        // The CLI moves with the packages, so it's held to this one's version; a dotnet ef the repository pins already is its own.
-        var pinned = Tools(File.ReadAllText(staged))!.Where(t => string.Equals(t.Key, "levee.cli", StringComparison.OrdinalIgnoreCase))
+        // The CLI moves with the packages and Mailboat's with its snapshots, so each is held to the version here; a dotnet ef the repository pins already is its own.
+        var pinned = Tools(File.ReadAllText(staged))!.Where(t => t.Key is "levee.cli" or GenerateEmails.Tool)
             .Select(t => (t.Key, Version: (string?)t.Value?["version"]))
             .Where(t => theirs.FirstOrDefault(o => string.Equals(o.Key, t.Key, StringComparison.OrdinalIgnoreCase)).Value?["version"] is { } version && (string?)version != t.Version)
             .ToList();
@@ -127,7 +131,7 @@ internal static partial class NewApp
     }
 
     // The manifest's tools, each an object pinning a version, as dotnet tool restore reads them; null for anything else.
-    private static JsonObject? Tools(string manifest)
+    internal static JsonObject? Tools(string manifest)
     {
         try
         {
@@ -360,6 +364,12 @@ internal static partial class NewApp
         ];
     }
 
+    private static string EmailsAgents(string name) => $$"""
+        - **Emails** are Mailboat's Razor components in `src/{{name}}.Emails`, each held to its accepted snapshot by
+          `tests/{{name}}.UnitTests/Emails` (`MAILBOAT_ACCEPT=1 dotnet test` accepts a change; look at it first, `dotnet mailboat dev`). A
+          mail vendor's adapter renders one through `IEmailRenderer`; Application says what an email tells, never its markup.
+        """;
+
     /// <summary>dotnet ef and its design package, at the EF Core Levee is built on.</summary>
     internal const string EfVersion = "10.0.15";
 
@@ -537,7 +547,7 @@ internal static partial class NewApp
                   its pages. The build refuses a test in the wrong one, and says where it goes.
                 - **Webs** (`dotnet levee generate web <Name>`, `src/{{name}}.<Name>`) serve pages and reach the platform only
                   through its typed client; what they share (the theme, the page-wide elements, elements more than one web
-                  shows) is `src/{{name}}.Web`. `dotnet levee dev` runs every Host and web at once under `dotnet watch`.{{(shape.SignIn ? "\n" + SignInAgents(name) : "")}}
+                  shows) is `src/{{name}}.Web`. `dotnet levee dev` runs every Host and web at once under `dotnet watch`.{{(shape.SignIn ? "\n" + SignInAgents(name) : "")}}{{(shape.Emails ? "\n" + EmailsAgents(name) : "")}}
                 - **Levee is pinned**, the tool (the tool manifest, `dotnet-tools.json`) and the packages
                   (`Directory.Packages.props`) alike: move them together, to a version named exactly
                   (`dotnet tool update Levee.Cli --version <version>`), and the brief moves with them. Just after a
