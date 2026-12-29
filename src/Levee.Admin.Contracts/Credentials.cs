@@ -46,6 +46,17 @@ public sealed record IssueClient(Guid Request, IReadOnlyList<string> Access, str
     Summary = "Revokes an OAuth client at a scope key or an organization.")]
 public sealed record RevokeClient(Guid Id, string? ScopeKey = null, string? Organization = null) : IOperation<bool>;
 
+/// <summary>
+/// Changes the words of the client <c>Id</c> at <c>ScopeKey</c> or the organization <c>Organization</c>, its secret unchanged:
+/// <c>Add</c> joins them and <c>Remove</c> leaves them. A word removed stops every token it holds at once; one added arrives with
+/// its next token. False where there's no such client unrevoked; refused where it would be left no word (revoke it instead).
+/// </summary>
+[LeveeModuleOperation("api_access")]
+[Operation("levee.clients.change_access", "levee.credentials.write", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Destructive = true,
+    Summary = "Adds and removes access words of an OAuth client at a scope key or an organization, its secret unchanged.")]
+public sealed record ChangeClientAccess(Guid Id, IReadOnlyList<string> Add, IReadOnlyList<string> Remove, string? ScopeKey = null, string? Organization = null)
+    : IOperation<bool>;
+
 /// <summary>A credential asked for: a receipt the staff person who asked redeems on the Host's own page, signed in.</summary>
 /// <param name="Receipt">What the page names it by.</param>
 /// <param name="RedeemBy">When it lapses unredeemed.</param>

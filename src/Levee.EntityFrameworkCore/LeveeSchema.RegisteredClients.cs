@@ -52,6 +52,20 @@ public static partial class LeveeSchema
                 update {{schema}}.{{RegisteredClientTable}} set adopted = client_id !~ '^lvs_[{{ApiKeyText.Alphabet}}]{{{ApiKeyText.PrefixLength}}}$';
               end if;
             end $levee$;
+            -- 0.29.0: a client's access changed in place. access_generation is raised by each change that removed a word, and every
+            -- token is held to the one it was issued at; edited_at marks any change, to which no Host from before issues a token.
+            alter table {{schema}}.{{RegisteredClientTable}} add column if not exists access_generation integer not null default 0 check (access_generation >= 0);
+            alter table {{schema}}.{{RegisteredClientTable}} add column if not exists edited_at timestamptz;
+            -- 0.29.0: the words an adoption made the row with, which its rerun compares, apart from the words it holds now. Made with
+            -- the column, so a rerun never takes a change for the adoption.
+            do $levee$
+            begin
+              if not exists (select from pg_catalog.pg_attribute a where a.attrelid = '{{schema}}.{{RegisteredClientTable}}'::regclass
+                  and a.attname = 'adopted_access' and not a.attisdropped) then
+                alter table {{schema}}.{{RegisteredClientTable}} add column adopted_access text[];
+                update {{schema}}.{{RegisteredClientTable}} set adopted_access = access where adopted;
+              end if;
+            end $levee$;
             revoke all on table {{schema}}.{{RegisteredClientTable}} from public;
             -- Where a client is issued, handed over, revoked or listed: a write's (or a read's) one scope key, or the parent a member's
             -- transaction at its level is pinned to; never the platform's across every scope.
@@ -74,6 +88,16 @@ public static partial class LeveeSchema
                   raise exception 'A client is registered and revoked in a write' using errcode = '25006';
                 end if;
               end $$;
+            -- What every write of a client takes before any lead or client of its own: the receipts (levee_credential_turn), then
+            -- the issued leads clients are made under, in the order levee_parent_clients_end takes them, so a platform write that
+            -- composes several (a revoke, a change, a receipt) and an ending each wait for the other, never both.
+            create or replace function {{schema}}.levee_registered_client_turn() returns void language plpgsql volatile
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                perform {{schema}}.levee_credential_turn();
+                perform from {{schema}}.{{CredentialLeadTable}} l where l.kind = '{{Levee.CredentialLeads.RegisteredClient}}' and l.issued for share;
+              end $$;
             create or replace function {{schema}}.levee_registered_client_issue(p_id uuid, p_client_id text, p_hash bytea, p_access text[], p_handed_over boolean)
               returns void language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
@@ -83,6 +107,7 @@ public static partial class LeveeSchema
               declare v_lead text;
               begin
                 select * into v_at from {{schema}}.levee_registered_client_at(true);
+                perform {{schema}}.levee_registered_client_turn();
                 if v_subject = '' then
                   raise exception 'A client is registered by a caller' using errcode = '42501';
                 end if;
@@ -110,6 +135,7 @@ public static partial class LeveeSchema
               declare v_at record;
               begin
                 select * into v_at from {{schema}}.levee_registered_client_at(true);
+                perform {{schema}}.levee_registered_client_turn();
                 update {{schema}}.{{RegisteredClientTable}} c set handed_over_at = now()
                   where c.id = p_id and c.scope_key is not distinct from v_at.o_scope and c.parent is not distinct from v_at.o_parent
                     and c.handed_over_at is null and c.revoked_at is null;
@@ -122,6 +148,7 @@ public static partial class LeveeSchema
               declare v_at record;
               begin
                 select * into v_at from {{schema}}.levee_registered_client_at(true);
+                perform {{schema}}.levee_registered_client_turn();
                 update {{schema}}.{{RegisteredClientTable}} c set revoked_at = now()
                   where c.id = p_id and c.scope_key is not distinct from v_at.o_scope and c.parent is not distinct from v_at.o_parent
                     and c.revoked_at is null;
@@ -158,14 +185,14 @@ public static partial class LeveeSchema
               as $$ select {{schema}}.levee_platform() and coalesce(current_setting('levee.system', true), '') = 'on'
                       and coalesce(current_setting('levee.subject', true), '') = '{{ClientText.Resolver}}' $$;
             -- 0.10.0's, kept for a Host from before: a live client by its client id, of the rows such a Host can issue a token to
-            -- (a scope's, let in, under an id Levee made, whose subject is its id); nothing for any other, alike.
+            -- (a scope's, let in, under an id Levee made, whose subject is its id, never changed); nothing for any other, alike.
             create or replace function {{schema}}.levee_registered_client_resolve(p_client_id text)
               returns table (id uuid, hash bytea, scope_key text, access text[])
               language sql stable security definer
               set search_path = {{schema}}, pg_temp
               as $$ select c.id, c.hash, c.scope_key, c.access from {{schema}}.{{RegisteredClientTable}} c
                     where {{schema}}.levee_registered_client_reader() and c.client_id = p_client_id and c.revoked_at is null
-                      and not c.adopted and c.scope_key is not null and c.handed_over_at is not null $$;
+                      and not c.adopted and c.scope_key is not null and c.handed_over_at is not null and c.edited_at is null $$;
             -- 0.15.0's find and take answer whether the client was adopted: made again where they're from before.
             do $levee$
             begin
@@ -178,19 +205,22 @@ public static partial class LeveeSchema
                 drop function {{schema}}.levee_registered_client_take(text);
               end if;
             end $levee$;
-            -- The row holding a client id, revoked or not, so an id a row has held is never taken for another client.
+            -- 0.15.0's, kept for a Host from before: the row holding a client id, revoked or not, so an id a row has held is never
+            -- taken for another client. A row whose access was changed reads as revoked, so such a Host issues it no token.
             create or replace function {{schema}}.levee_registered_client_find(p_client_id text)
               returns table (id uuid, hash bytea, scope_key text, parent text, access text[], handed_over boolean, revoked boolean, adopted boolean)
               language sql stable security definer
               set search_path = {{schema}}, pg_temp
-              as $$ select c.id, c.hash, c.scope_key, c.parent, c.access, c.handed_over_at is not null, c.revoked_at is not null, c.adopted
+              as $$ select c.id, c.hash, c.scope_key, c.parent, c.access, c.handed_over_at is not null,
+                      c.revoked_at is not null or c.edited_at is not null, c.adopted
                     from {{schema}}.{{RegisteredClientTable}} c
                     where {{schema}}.levee_registered_client_reader() and c.client_id = p_client_id $$;
-            -- Whether a token's client is still live, by the id its token carries.
+            -- 0.10.0's, kept for a Host from before: whether a token's client is still live, by the id its token carries; never once a
+            -- word was removed from it, since such a Host's token carries no generation to tell one issued before from after.
             create or replace function {{schema}}.levee_registered_client_live(p_id uuid) returns boolean language sql stable security definer
               set search_path = {{schema}}, pg_temp
               as $$ select {{schema}}.levee_registered_client_reader()
-                      and exists (select from {{schema}}.{{RegisteredClientTable}} c where c.id = p_id and c.revoked_at is null) $$;
+                      and exists (select from {{schema}}.{{RegisteredClientTable}} c where c.id = p_id and c.revoked_at is null and c.access_generation = 0) $$;
             -- 0.10.0's, kept for a Host from before: as levee_registered_client_take, of a scope's client alone.
             create or replace function {{schema}}.levee_registered_client_activate(p_client_id text)
               returns table (id uuid, hash bytea, scope_key text, access text[])
@@ -203,11 +233,10 @@ public static partial class LeveeSchema
                 end if;
                 return query update {{schema}}.{{RegisteredClientTable}} c set activated_at = coalesce(c.activated_at, now())
                   where c.client_id = p_client_id and c.revoked_at is null and not c.adopted
-                    and c.scope_key is not null and c.handed_over_at is not null
+                    and c.scope_key is not null and c.handed_over_at is not null and c.edited_at is null
                   returning c.id, c.hash, c.scope_key, c.access;
               end $$;
-            -- A live client, let in, recorded active as its token is issued, its row locked until the unit commits: what the token
-            -- binds. One awaiting its hand-over is found by nothing here.
+            -- 0.15.0's, kept for a Host from before: as the take below, of a client whose access was never changed.
             create or replace function {{schema}}.levee_registered_client_take(p_client_id text)
               returns table (id uuid, hash bytea, scope_key text, parent text, access text[], handed_over boolean, revoked boolean, adopted boolean)
               language plpgsql volatile security definer
@@ -218,8 +247,111 @@ public static partial class LeveeSchema
                   raise exception 'A client is activated by Levee''s clients unit' using errcode = '42501';
                 end if;
                 return query update {{schema}}.{{RegisteredClientTable}} c set activated_at = coalesce(c.activated_at, now())
-                  where c.client_id = p_client_id and c.revoked_at is null and c.handed_over_at is not null
+                  where c.client_id = p_client_id and c.revoked_at is null and c.handed_over_at is not null and c.edited_at is null
                   returning c.id, c.hash, c.scope_key, c.parent, c.access, true, false, c.adopted;
+              end $$;
+            -- The row holding a client id, revoked or not, so an id a row has held is never taken for another client, with the
+            -- generation its tokens are issued at.
+            create or replace function {{schema}}.levee_registered_client_found(p_client_id text)
+              returns table (id uuid, hash bytea, scope_key text, parent text, access text[], handed_over boolean, revoked boolean, adopted boolean,
+                generation integer)
+              language sql stable security definer
+              set search_path = {{schema}}, pg_temp
+              as $$ select c.id, c.hash, c.scope_key, c.parent, c.access, c.handed_over_at is not null, c.revoked_at is not null, c.adopted,
+                      c.access_generation
+                    from {{schema}}.{{RegisteredClientTable}} c
+                    where {{schema}}.levee_registered_client_reader() and c.client_id = p_client_id $$;
+            -- A live client, let in, recorded active as its token is issued, its row locked until the unit commits: what the token
+            -- binds. Only while it holds exactly p_access at p_generation, what its admission was asked against, so a change
+            -- committed since finds nothing and leaves it as it was. One awaiting its hand-over is found by nothing here.
+            create or replace function {{schema}}.levee_registered_client_take(p_client_id text, p_access text[], p_generation integer)
+              returns table (id uuid, hash bytea, scope_key text, parent text, access text[], handed_over boolean, revoked boolean, adopted boolean,
+                generation integer)
+              language plpgsql volatile security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                if not {{schema}}.levee_registered_client_reader() then
+                  raise exception 'A client is activated by Levee''s clients unit' using errcode = '42501';
+                end if;
+                return query update {{schema}}.{{RegisteredClientTable}} c set activated_at = coalesce(c.activated_at, now())
+                  where c.client_id = p_client_id and c.revoked_at is null and c.handed_over_at is not null
+                    and c.access = p_access and c.access_generation = p_generation
+                  returning c.id, c.hash, c.scope_key, c.parent, c.access, true, false, c.adopted, c.access_generation;
+              end $$;
+            -- Whether a token's client is still live, by the id its token carries, and no word was removed from it since the
+            -- generation the token was issued at.
+            create or replace function {{schema}}.levee_registered_client_live(p_id uuid, p_generation integer) returns boolean language sql stable security definer
+              set search_path = {{schema}}, pg_temp
+              as $$ select {{schema}}.levee_registered_client_reader()
+                      and exists (select from {{schema}}.{{RegisteredClientTable}} c
+                        where c.id = p_id and c.revoked_at is null and c.access_generation = p_generation) $$;
+            -- The unrevoked client p_id bound exactly to p_scope_key or p_parent (a key as its column spells it) changed under its
+            -- row's lock: p_add joins its words and p_remove leaves them, so two changes at once never undo each other. Null where
+            -- there's no such client; 'empty' where it would be left no word, and nothing is written; 'same' where it holds them
+            -- already; else 'changed', its generation raised where a word it held went. Neither checks who calls, so granted to no one.
+            create or replace function {{schema}}.levee_registered_client_alter(p_scope_key text, p_parent text, p_id uuid, p_add text[], p_remove text[])
+              returns text language plpgsql volatile
+              set search_path = {{schema}}, pg_temp
+              as $$
+              declare v_was text[];
+              declare v_now text[];
+              begin
+                if cardinality(coalesce(p_add, '{}')) + cardinality(coalesce(p_remove, '{}')) = 0
+                    or exists (select from unnest(coalesce(p_add, '{}') || coalesce(p_remove, '{}')) w where coalesce(w, '') = '')
+                    or coalesce(p_add, '{}') && coalesce(p_remove, '{}') then
+                  raise exception 'A client''s access is changed by words to add and words to remove, none blank, none both' using errcode = '22023';
+                end if;
+                perform {{schema}}.levee_registered_client_turn();
+                select c.access into v_was from {{schema}}.{{RegisteredClientTable}} c
+                  where c.id = p_id and c.scope_key is not distinct from p_scope_key and c.parent is not distinct from p_parent and c.revoked_at is null
+                  for update;
+                if not found then
+                  return null;
+                end if;
+                v_now := array(select d.w from (select distinct w from unnest(v_was || coalesce(p_add, '{}')) w) d
+                  where not d.w = any (coalesce(p_remove, '{}')) order by d.w collate "C");
+                if cardinality(v_now) = 0 then
+                  return 'empty';
+                end if;
+                if v_now <@ v_was and v_was <@ v_now then
+                  return 'same';
+                end if;
+                update {{schema}}.{{RegisteredClientTable}} c set access = v_now, edited_at = now(),
+                    access_generation = c.access_generation + case when v_was <@ v_now then 0 else 1 end,
+                    adopted_access = case when c.adopted then coalesce(c.adopted_access, v_was) end
+                  where c.id = p_id;
+                return 'changed';
+              end $$;
+            -- A client of the write's scope or parent, its access changed.
+            create or replace function {{schema}}.levee_registered_client_change(p_id uuid, p_add text[], p_remove text[]) returns text
+              language plpgsql volatile security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              declare v_at record;
+              begin
+                select * into v_at from {{schema}}.levee_registered_client_at(true);
+                -- A client holds no holder, so a held write changes none, as it registers and revokes none.
+                if {{schema}}.levee_holder() <> '' then
+                  return null;
+                end if;
+                return {{schema}}.levee_registered_client_alter(v_at.o_scope, v_at.o_parent, p_id, p_add, p_remove);
+              end $$;
+            -- A client at p_scope_key or p_parent (spelled as its column), its access changed by the platform's write.
+            create or replace function {{schema}}.levee_registered_client_admin_change(p_scope_key text, p_parent text, p_id uuid, p_add text[], p_remove text[])
+              returns text language plpgsql volatile security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              declare v_parent text;
+              begin
+                perform {{schema}}.levee_credential_named(true);
+                if num_nonnulls(nullif(p_scope_key, ''), nullif(p_parent, '')) <> 1 then
+                  raise exception 'A client is named by one scope key or one parent' using errcode = '22023';
+                end if;
+                if nullif(p_parent, '') is not null then
+                  v_parent := {{schema}}.levee_parent_key(p_parent);
+                end if;
+                return {{schema}}.levee_registered_client_alter(nullif(p_scope_key, ''), v_parent, p_id, p_add, p_remove);
               end $$;
             -- 0.10.0's, which levee_registered_client_at took the place of: dropped once nothing calls it.
             drop function if exists {{schema}}.levee_registered_client_scope();
@@ -236,6 +368,9 @@ public static partial class LeveeSchema
             revoke all on function {{schema}}.levee_registered_client_listed() from public;
             revoke all on function {{schema}}.levee_registered_client_find(text) from public;
             revoke all on function {{schema}}.levee_registered_client_take(text) from public;
+            revoke all on function {{schema}}.levee_registered_client_turn() from public;
+            revoke all on function {{schema}}.levee_registered_client_alter(text, text, uuid, text[], text[]) from public;
+            {{string.Join("\n", ChangedClientFunctions(schema).Select(f => $"revoke all on function {f} from public;"))}}
             do $levee$
             begin
               if to_regprocedure('{{schema}}.levee_runtime()') is not null then
@@ -245,7 +380,18 @@ public static partial class LeveeSchema
             """;
 
     /// <summary>Every function the runtime role reaches registered clients through: what an upgrade grants and a Host's start checks.</summary>
-    internal static string[] ClientFunctions(string schema) => [.. RegisteredClientFunctions(schema), .. HandedOverClientFunctions(schema)];
+    internal static string[] ClientFunctions(string schema) => [.. RegisteredClientFunctions(schema), .. HandedOverClientFunctions(schema), .. ChangedClientFunctions(schema)];
+
+    /// <summary>
+    /// The functions the runtime role reaches 0.29.0's clients through, whose access is changed in place: the change, and the
+    /// reads that hold a token to the generation it was issued at (API access' version 5).
+    /// </summary>
+    internal static string[] ChangedClientFunctions(string schema) =>
+    [
+        $"{schema}.levee_registered_client_change(uuid, text[], text[])", $"{schema}.levee_registered_client_admin_change(text, text, uuid, text[], text[])",
+        $"{schema}.levee_registered_client_found(text)", $"{schema}.levee_registered_client_take(text, text[], integer)",
+        $"{schema}.levee_registered_client_live(uuid, integer)",
+    ];
 
     /// <summary>
     /// The functions the runtime role reaches 0.12.0's registered clients through: a hand-over, a parent's clients, and the readers

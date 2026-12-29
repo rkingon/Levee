@@ -1,1 +1,3 @@
 #nullable enable
+Levee.IRegisteredClients.ChangeAccessAsync(Levee.CredentialTarget! target, System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! add, System.Collections.Generic.IReadOnlyCollection<string!>! remove, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<bool>>!
+Levee.IRegisteredClients.ChangeAccessAsync(System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! add, System.Collections.Generic.IReadOnlyCollection<string!>! remove, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<bool>>!

@@ -69,7 +69,7 @@ selects them one by one, so a client may read and change nothing. Every operatio
 | Set | Read (`.read`) | Write (`.write`) | Composed by |
 |---|---|---|---|
 | directory | `levee.orgs.list`, `levee.members.list`, `levee.invitations.list` | `levee.orgs.found`, `levee.members.grant`\*, `levee.members.revoke`\*, `levee.invitations.invite`, `levee.invitations.revoke`\* | Levee.Organizations, Levee.Invitations |
-| credentials | `levee.keys.list`, `levee.clients.list` | `levee.keys.issue`, `levee.keys.revoke`\*, `levee.clients.issue`, `levee.clients.revoke`\* | Levee.ApiAccess |
+| credentials | `levee.keys.list`, `levee.clients.list` | `levee.keys.issue`, `levee.keys.revoke`\*, `levee.clients.issue`, `levee.clients.change_access`\*, `levee.clients.revoke`\* | Levee.ApiAccess |
 | jobs | `levee.jobs.list`, `levee.jobs.inspect` | `levee.jobs.retry`\*, `levee.jobs.cancel`\* | Levee.Admin |
 | deliveries | `levee.inbound.list`, `levee.webhooks.list` | `levee.inbound.replay`\*, `levee.webhooks.replay`\* | Levee.Inbound, Levee.Webhooks |
 | audit | `levee.audit.query` | — | Levee.Admin |
@@ -145,6 +145,14 @@ asking caller's own (`access.beyond_issuer`); and never one of Levee's own admin
 asks, in a scope's own write, by the platform, or adopted by the owner. A back office of the app's names a target and takes
 the secret itself with `IApiKeys.IssueAsync(CredentialTarget, ...)` and `IRegisteredClients.IssueAsync(CredentialTarget, ...)`
 from its own platform write.
+
+`levee.clients.change_access` changes a client's words where it's bound, its secret kept, so its server needs nothing new:
+`Add` and `Remove`, never a whole new set. It answers no receipt, since nothing secret is made, and it's destructive: it can
+widen a credential whose secret is already out, so a person approves that very call. Only the words added are held to the
+caller (`access.unknown`, `access.reserved`, `access.beyond_issuer`); a word removed stops every token the client holds at
+once, and one added arrives with its next token. It's `false` where there's no such client unrevoked, and refused
+(`invalid_input`) where it would leave the client no word: revoke it instead
+([A client's access changed](sign-in.md#a-clients-access-changed)).
 
 ## Jobs
 

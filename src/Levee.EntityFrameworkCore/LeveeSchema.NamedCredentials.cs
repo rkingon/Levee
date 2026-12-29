@@ -61,6 +61,7 @@ public static partial class LeveeSchema
                 if coalesce(p_scope_key, '') = '' or p_holder = '' then
                   raise exception 'A key is named by its scope key, and a holder that isn''t blank' using errcode = '22023';
                 end if;
+                perform {{schema}}.levee_credential_turn();
                 perform from {{schema}}.{{CredentialLeadTable}} l where l.kind = '{{Levee.CredentialLeads.ApiKey}}' and l.issued and l.lead = p_lead for share;
                 if not found then
                   raise exception 'An API key is issued under the lead the app issues keys under' using errcode = '22023',
@@ -81,6 +82,7 @@ public static partial class LeveeSchema
               as $$
               begin
                 perform {{schema}}.levee_credential_named(true);
+                perform {{schema}}.levee_credential_turn();
                 update {{schema}}.{{ApiKeyTable}} k set revoked_at = now()
                   where k.id = p_id and k.scope_key = p_scope_key and k.holder is not distinct from p_holder and k.revoked_at is null;
                 return found;
@@ -107,6 +109,7 @@ public static partial class LeveeSchema
                 if num_nonnulls(nullif(p_scope_key, ''), nullif(p_parent, '')) <> 1 then
                   raise exception 'A client is named by one scope key or one parent' using errcode = '22023';
                 end if;
+                perform {{schema}}.levee_registered_client_turn();
                 select l.lead into v_lead from {{schema}}.{{CredentialLeadTable}} l
                   where l.kind = '{{Levee.CredentialLeads.RegisteredClient}}' and l.issued and starts_with(p_client_id, l.lead)
                   for share;
@@ -134,9 +137,9 @@ public static partial class LeveeSchema
                 if nullif(p_parent, '') is not null then
                   v_parent := {{schema}}.levee_parent_key(p_parent);
                 end if;
-                -- The issued leads before the client's row, as an ending takes them: a write revoking, then issuing, at a parent as
-                -- it's ended waits for the ending, or the ending for it, never each for the other.
-                perform from {{schema}}.{{CredentialLeadTable}} l where l.kind = '{{Levee.CredentialLeads.RegisteredClient}}' and l.issued for share;
+                -- The receipts and the issued leads before the client's row, as an ending takes them: a write revoking, then issuing
+                -- or asking for a receipt, at a parent as it's ended waits for the ending, or the ending for it, never each for the other.
+                perform {{schema}}.levee_registered_client_turn();
                 update {{schema}}.{{RegisteredClientTable}} c set revoked_at = now()
                   where c.id = p_id and c.scope_key is not distinct from nullif(p_scope_key, '') and c.parent is not distinct from v_parent
                     and c.revoked_at is null;

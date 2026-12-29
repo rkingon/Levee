@@ -2269,7 +2269,8 @@ issued or the fewer it names ([below](#a-token-narrowed-to-some-of-its-words)).
   `ActivatedAt`. A secret lost before it was handed to the server is a revoke and a new registration: it's kept nowhere.
 - **Read on every call:** each token request reads the row, and the token is bound to what its activation answers, which
   locks the row, so a revoke either commits first and no token is issued, or waits and the token is refused where it's
-  used; each request with one of its tokens reads the row again, so a client revoked stops at once, at the Host and at
+  used; each request with one of its tokens reads the row again, so a client revoked, or one a word was taken from
+  ([below](#a-clients-access-changed)), stops at once, at the Host and at
   introspection (`active: false`), and a stream it opened ends at its next recheck (`LeveeOptions.SubscriptionRecheck`).
   The Tool's clients are as they were: their tokens carry no row, and the Host validates them locally until they expire.
   Every Host that validates or introspects a registered client's token runs this release, as Levee's packages ship in
@@ -2408,6 +2409,59 @@ token once none does.
 **Held:** the provider issues no word the client wasn't issued, and the dispatcher holds the token's caller to the words
 it carries (`access.not_granted`), whatever the policy grants. **You decide:** which words each of the server's token
 requests names; the client's own words are its registration's.
+
+### A client's access changed
+
+A client's words change in place, its secret and its server's configuration kept: `ChangeAccessAsync`, in the same write
+that may revoke it, names the words to add and the words to remove, never a whole new set, so two changes at once never
+undo each other:
+
+<!-- snippet: registered-clients-change-access-contract -->
+```csharp
+// A client's words changed, its secret kept: the words to add and the words to remove, never a whole new set.
+[Operation("clients.change_access", "member", Summary = "Adds and removes the access words of one of the tenant's clients.",
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record ChangeClientAccess(Guid Id, string Tenant, IReadOnlyList<string> Add, IReadOnlyList<string> Remove) : IOperation<bool>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: registered-clients-change-access -->
+```csharp
+internal sealed class ChangeClientAccessHandler(IRegisteredClients clients) : IOperationHandler<ChangeClientAccess, bool>
+{
+    // A word added is held to what the caller may do; one removed stops the client's tokens at once.
+    public Task<Result<bool>> HandleAsync(ChangeClientAccess operation, OperationContext context, CancellationToken ct) =>
+        clients.ChangeAccessAsync(operation.Id, operation.Add, operation.Remove, ct);
+}
+```
+<!-- end-snippet -->
+
+- **Only what's added is held to the caller,** as an issuance is (`access.unknown`, `access.reserved`,
+  `access.beyond_issuer`): a word removed may be one the caller lacks, or one no operation declares any more, so a member
+  narrows a client someone with more issued.
+- **A removal bites at once:** the row's generation rises, and every token issued before is refused where it's used (the
+  Host, introspection, a stream at its next recheck), as a revoked client's is; the client's next token carries what's left.
+  A word removed and added back never revives a token from before.
+- **An addition waits for the next token:** tokens already issued go on with the words they carry.
+- **Never left with none:** a change that would leave the client no word is refused (`invalid_input`): revoke it instead.
+  One naming no word, or a word both ways, is refused too. `false` where the scope has no such client unrevoked, as
+  `RevokeAsync` answers.
+- **A token carries only what the app admitted:** a change committed while a token request is admitted makes the request
+  read the row again and ask the admission again, so no token carries a word the app's `AdmitsClients` wasn't asked about.
+
+The platform changes a client at the target it names with `ChangeAccessAsync(CredentialTarget, ...)`, and staff through
+`levee.clients.change_access` ([The platform's administration](admin.md#credentials-asked-by-the-model-taken-by-the-person)).
+Edit clients only once every Host runs this release: a Host from before refuses a changed client's token requests, and a
+narrowed client's tokens, rather than honor a word the app took away. The owner's adoption rerun compares the words the
+client was adopted with, so it keeps a change made since.
+
+**Held:** the change runs under the client's row lock, in the caller's transaction; the database refuses one that names no
+word or names one both ways, writes none that would leave the client no word, and holds every token to the generation it was
+issued at, so a removed word is honored nowhere once the write commits. **You decide:** the write that changes a client's words and who may send
+it.
 
 ### An organization's own server
 

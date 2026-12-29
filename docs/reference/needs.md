@@ -29,6 +29,7 @@ what's still missing as Levee's gap.
 - [A capability: anything a caller, an agent or a job does](#a-capability-anything-a-caller-an-agent-or-a-job-does) → an `[Operation(name, access)]` record and handler: `dotnet levee generate operation`
 - [A change to an operation clients or queued jobs were built against](#a-change-to-an-operation-clients-or-queued-jobs-were-built-against) → `[Retired("name")]` on the record; `dotnet levee diff`
 - [A check that needs the database (a membership row, a lease)](#a-check-that-needs-the-database-a-membership-row-a-lease) → an `IAdmission`, declaring `[Refuses]`: in Application over a port, registered by Composition
+- [A client's access words changed, its secret kept (no revoke and reissue)](#a-clients-access-words-changed-its-secret-kept-no-revoke-and-reissue) → `IRegisteredClients.ChangeAccessAsync`
 - [A client's token narrowed to some of its access words (a read-only token)](#a-clients-token-narrowed-to-some-of-its-access-words-a-read-only-token) → `scope=` at `connect/token`
 - [A costly read asked again (a dashboard, a price list, a report)](#a-costly-read-asked-again-a-dashboard-a-price-list-a-report) → `[Cached(Seconds = n)]` on the read's operation
 - [A credential the app hands out (an API key, a client's id and secret), written with the app's own prefix](#a-credential-the-app-hands-out-an-api-key-a-clients-id-and-secret-written-with-the-apps-own-prefix) → `<YourApp>Credentials.Leads`, declared once: `o.CredentialLeads(...)`, and the Tool's `LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads)`
@@ -171,6 +172,10 @@ what's still missing as Levee's gap.
 ### A check that needs the database (a membership row, a lease)
 
 - `IAdmission`: An IAdmission, run in the operation's transaction before its handler, its refusals declared with [Refuses]: in Application when it reads through a port (internal, registered by Composition), else in Composition. It decides; it sends, enqueues or calls nothing. ([Security: Through the app's admissions](../security.md#through-the-apps-admissions))
+
+### A client's access words changed, its secret kept (no revoke and reissue)
+
+- `IRegisteredClients`: In the write that may revoke it: IRegisteredClients.ChangeAccessAsync(id, add, remove), words to add and to remove; a removal stops its tokens at once. ([Sign-in: A client's access changed](../sign-in.md#a-clients-access-changed))
 
 ### A client's token narrowed to some of its access words (a read-only token)
 

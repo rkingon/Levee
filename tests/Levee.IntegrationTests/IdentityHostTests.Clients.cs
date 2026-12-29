@@ -384,6 +384,12 @@ public sealed partial class IdentityHostTests
     [InlineData("levee_registered_client_find(text)", "select count(*) from levee_registered_client_find('none')")]
     [InlineData("levee_registered_client_take(text)", "select count(*) from levee_registered_client_take('none')")]
     [InlineData("levee_registered_client_live(uuid)", "select levee_registered_client_live(gen_random_uuid())")]
+    [InlineData("levee_registered_client_found(text)", "select count(*) from levee_registered_client_found('none')")]
+    [InlineData("levee_registered_client_take(text, text[], integer)", "select count(*) from levee_registered_client_take('none', array['integration'], 0)")]
+    [InlineData("levee_registered_client_live(uuid, integer)", "select levee_registered_client_live(gen_random_uuid(), 0)")]
+    [InlineData("levee_registered_client_change(uuid, text[], text[])", "select levee_registered_client_change(gen_random_uuid(), array['integration'], array[]::text[])")]
+    [InlineData("levee_registered_client_admin_change(text, text, uuid, text[], text[])",
+        "select levee_registered_client_admin_change('acme:live', null, gen_random_uuid(), array['integration'], array[]::text[])")]
     [InlineData("levee_registered_client_listed()", "select count(*) from levee_registered_client_listed()")]
     [InlineData("levee_registered_client_hand_over(uuid)", "select levee_registered_client_hand_over(gen_random_uuid())")]
     [InlineData("levee_registered_client_revoke(uuid)", "select levee_registered_client_revoke(gen_random_uuid())")]
