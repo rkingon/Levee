@@ -1975,7 +1975,7 @@ sees Application; a test may declare its own), as a public, top-level, non-gener
   `IReadOnlyList<T>` and their kin, and dictionaries keyed by a value; plain positional records,
   `record Line(string Sku, int Quantity)`, whose members are their parameters; and a choice of shapes, an abstract record
   with no members whose `[JsonDerivedType(typeof(Card), "card")]` subtypes are plain positional records. A contract's
-  records are its own, declared beside its operations. Anything else C# can say about a type is outside it: another
+  records are its own, declared beside its operations, or another Contracts project's marked `[SharedRecord]`. Anything else C# can say about a type is outside it: another
   property or field, a constructor, a base, a struct, an interface, a JSON attribute (`[JsonPropertyName]` aside). A
   checked value (an email, a positive quantity) is a value object, its converter the check. The catalog holds the same
   rule where it's made, from the wire's own metadata.
@@ -2005,6 +2005,19 @@ public sealed record Note(string Text = null!);              // refused: null wh
 [Retired("score")] public sealed record Player(string Score); // refused: score is retired, so a kept int is read as this string
 [Retired("score")] public sealed record Player(string Grade);  // in the language: a new shape under a name of its own
 public sealed record Order(int Copies = 1, Plan Plan = Plan.Free, Guid? Batch = null, string Note = ""); // in the language
+```
+- **A record several modules carry is declared once**: `[SharedRecord]`, on a record (or a choice) in a Contracts project the
+  others reference, whose operations then carry it as their own. It's judged in the project that declares it, whether or not
+  an operation there carries it, since a constructor or a member of its own shows only in its source; every record it carries is
+  marked too, a choice's cases included. It isn't Kernel's or Domain's: a type with rules of its own would be read off the wire
+  without them ([a record several modules carry](value-objects.md#a-record-several-modules-carry)).
+
+```csharp
+// Acme.Contracts, which Acme.Crm.Contracts and Acme.Desking.Contracts reference
+[SharedRecord] public sealed record Address(string Line1, string? Line2, string City, State State, ZipCode Zip);
+
+// Acme.Crm.Contracts
+public sealed record MoveCustomer(Guid Id, Address To) : IOperation<Unit>;
 ```
 - **Value objects say what they write**: a type of the app's that a converter of its own writes, in the input or the
   result, declares the primitive it's written as. No schema can read a converter, so without it every client and agent

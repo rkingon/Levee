@@ -41,9 +41,10 @@ public sealed partial class OperationGenerator
     /// </summary>
     // stored: judged for a job to keep, where a record a Contracts project's operations carry is that project's (LEVEE104
     // judged it there), not this one's to own. own: the assembly whose records are the contract's own; this compilation's, unless
-    // another's walk is being retraced.
+    // another's walk is being retraced. lending: judged as a [SharedRecord], which another project's contract carries whole, so
+    // every record it reaches is marked too.
     internal static (string Path, string Problem)? Shapeless(ITypeSymbol type, HashSet<ITypeSymbol> seen, string path, bool input, Compilation compilation,
-        bool stored = false, IAssemblySymbol? own = null)
+        bool stored = false, IAssemblySymbol? own = null, bool lending = false)
     {
         var mine = own ?? compilation.Assembly;
         var here = path.Length == 0 ? type.ToDisplayString() : path;
@@ -53,7 +54,7 @@ public sealed partial class OperationGenerator
         }
         if (type is IArrayTypeSymbol array)
         {
-            return array.Rank == 1 ? Shapeless(array.ElementType, seen, path, input, compilation, stored, own) : (here, $"is a many-dimensional array. Fix: an array of arrays");
+            return array.Rank == 1 ? Shapeless(array.ElementType, seen, path, input, compilation, stored, own, lending) : (here, $"is a many-dimensional array. Fix: an array of arrays");
         }
         if (type is not INamedTypeSymbol named)
         {
@@ -61,7 +62,7 @@ public sealed partial class OperationGenerator
         }
         if (named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
         {
-            return Shapeless(named.TypeArguments[0], seen, path, input, compilation, stored, own);
+            return Shapeless(named.TypeArguments[0], seen, path, input, compilation, stored, own, lending);
         }
         var name = MetadataName(named);
         if (named.TypeKind == TypeKind.Enum)
@@ -85,7 +86,7 @@ public sealed partial class OperationGenerator
             {
                 return (here, $"is a dictionary keyed by {key.ToDisplayString()}. Fix: key it by a string, number, Guid, date or enum");
             }
-            return named.TypeArguments.Select(t => Shapeless(t, seen, path, input, compilation, stored, own)).FirstOrDefault(p => p is not null);
+            return named.TypeArguments.Select(t => Shapeless(t, seen, path, input, compilation, stored, own, lending)).FirstOrDefault(p => p is not null);
         }
         // A value object: one scalar, written by its own converter, on its type.
         var declared = named.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Levee.ValueObjectAttribute");
@@ -117,16 +118,25 @@ public sealed partial class OperationGenerator
         {
             return (here, $"is {named.ToDisplayString()}, which isn't in the contract language. {Language}");
         }
-        if (stored && !SymbolEqualityComparer.Default.Equals(named.ContainingAssembly, mine) && Roles.Of(named.ContainingAssembly) == Role.Contracts)
+        var marked = IsShared(named);
+        var foreign = !SymbolEqualityComparer.Default.Equals(named.ContainingAssembly, mine);
+        // Its members are walked on under the same rule, so what's reached doesn't turn on which record was met first.
+        var lent = foreign && marked && Roles.Of(named.ContainingAssembly) == Role.Contracts;
+        if (lending && !marked && !foreign)
+        {
+            return (here, $"is {named.Name}, which a [SharedRecord] carries and isn't one, so a contract in another project would be refused it. Fix: mark {named.Name} [SharedRecord] too");
+        }
+        if (stored && foreign && !lent && Roles.Of(named.ContainingAssembly) == Role.Contracts)
         {
             return Judged(named.ContainingAssembly, compilation).Contains(named)
                 ? null
                 : (here, $"is {named.ContainingAssembly.Name}'s, and no operation there carries it, so LEVEE104 never judged it. Fix: declare what a job keeps "
                     + "as a plain positional record beside the process (record X(A a, B b)), or keep a contract's own record that an operation carries");
         }
-        if (!SymbolEqualityComparer.Default.Equals(named.ContainingAssembly, mine))
+        if (foreign && !lent)
         {
-            return (here, $"is {named.ContainingAssembly.Name}'s, not this contract's own. Fix: declare the contract's own record beside the operation (mapping in the handler), or carry the value as a value object or an enum");
+            return (here, $"is {named.ContainingAssembly.Name}'s, not this contract's own. Fix: declare the contract's own record beside the operation (mapping in the handler), or carry the value as a value object or an enum; "
+                + "a record several Contracts projects carry is declared once, [SharedRecord], in a Contracts project they reference");
         }
         // A choice of shapes says only which subtypes it is; anything more, the subtype says.
         var subtypes = named.GetAttributes().Where(a => JsonAttribute(a, "JsonDerivedTypeAttribute")).ToList();
@@ -162,12 +172,16 @@ public sealed partial class OperationGenerator
             {
                 return (here, uncased);
             }
-            return subtypes.Select(d => (ITypeSymbol)d.ConstructorArguments[0].Value!).Select(t => Shapeless(t, seen, path, input, compilation, stored, own)).FirstOrDefault(p => p is not null);
+            return subtypes.Select(d => (ITypeSymbol)d.ConstructorArguments[0].Value!).Select(t => Shapeless(t, seen, path, input, compilation, stored, own, lending)).FirstOrDefault(p => p is not null);
         }
         if (named.BaseType is { SpecialType: not SpecialType.System_Object } baseType
             && !(baseType.IsAbstract && baseType.GetAttributes().Any(a => JsonAttribute(a, "JsonDerivedTypeAttribute") && SymbolEqualityComparer.Default.Equals(a.ConstructorArguments.FirstOrDefault().Value as ITypeSymbol, named))))
         {
             return (here, $"derives from {baseType.Name}: a record's only base is the choice of shapes that names it. {Language}");
+        }
+        if (lending && named.BaseType is { SpecialType: not SpecialType.System_Object } choice && !IsShared(choice))
+        {
+            return (here, $"is a case of {choice.Name}, which isn't a [SharedRecord], so what {named.Name} takes from it is judged nowhere. Fix: mark {choice.Name} [SharedRecord] too");
         }
         if (Declares(named))
         {
@@ -197,7 +211,7 @@ public sealed partial class OperationGenerator
             {
                 return (at, $"carries [{onMember.AttributeClass!.Name.Replace("Attribute", "")}], which changes how the wire reads it apart from what its schema says. {Language}");
             }
-            if (Shapeless(member.Type, seen, at, input, compilation, stored, own) is { } found)
+            if (Shapeless(member.Type, seen, at, input, compilation, stored, own, lending) is { } found)
             {
                 return found;
             }
@@ -445,6 +459,48 @@ public sealed partial class OperationGenerator
         {
             yield return t;
         }
+    }
+
+    private static bool IsShared(INamedTypeSymbol type) => type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == Known.SharedRecordAttribute);
+
+    /// <summary>
+    /// Each <c>[SharedRecord]</c> this project declares, judged here whether or not an operation carries it: a constructor or a
+    /// member of its own shows in its source alone, which no project referencing it has.
+    /// </summary>
+    private static List<INamedTypeSymbol> SharedRecords(List<INamedTypeSymbol> own, Role role, Compilation compilation, SourceProductionContext context)
+    {
+        var declared = new List<INamedTypeSymbol>();
+        foreach (var type in own.Where(IsShared))
+        {
+            void Report(string problem) => context.ReportDiagnostic(Diagnostic.Create(Descriptors.MalformedOperation, type.Locations.FirstOrDefault() ?? Location.None,
+                type.ToDisplayString(), problem));
+            if (role != Role.Contracts)
+            {
+                Report($"a [SharedRecord] is part of the contracts that carry it, but it's declared in a {role} project. Fix: declare it in a Contracts project the others "
+                    + "reference; a type with rules of its own stays here, unmarked, and a handler maps one to the other");
+            }
+            else if (ShapeOf(type) is ContractLanguage.Shape.Value)
+            {
+                Report("a value object travels in any contract already. Fix: take the [SharedRecord] off it");
+            }
+            else if (type.IsGenericType)
+            {
+                Report($"a [SharedRecord] is judged as it's declared, and a generic one is another record for each type it's given. Fix: declare one for each, a record with no type parameter");
+            }
+            else if (Untyped(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), "") is { } untyped)
+            {
+                Report($"its {untyped} is untyped, so its schema, redaction and the strict wire can't see what it holds. Fix: give it a type of its own");
+            }
+            else if (Shapeless(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), "", input: true, compilation, lending: true) is { } shapeless)
+            {
+                Report($"its {shapeless.Path} {shapeless.Problem}");
+            }
+            else
+            {
+                declared.Add(type);
+            }
+        }
+        return declared;
     }
 
     /// <summary>

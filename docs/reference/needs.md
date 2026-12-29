@@ -105,6 +105,7 @@ what's still missing as Levee's gap.
 - [Everything since a client last asked (a sync, a partner's poll), none missed, even a row committed late](#everything-since-a-client-last-asked-a-sync-a-partners-poll-none-missed-even-a-row-committed-late) → `HasFeed()` on the entity, `query.AfterAsync(cursor, take, ct)`, `db.Notes.NowAsync(ct)`
 - [Field descriptions in one vocabulary, not on each member, and a number's unit](#field-descriptions-in-one-vocabulary-not-on-each-member-and-a-numbers-unit) → `[property: Unit("USD")]` on a number or numbers, `[Unit("USD")]` on a numeric value object; `[assembly: Vocabulary(typeof(Terms))]` in Contracts
 - [One consent of a user's sent to a vendor's several hosts (Google's mail, contacts and documents, each its own API host)](#one-consent-of-a-users-sent-to-a-vendors-several-hosts-googles-mail-contacts-and-documents-each-its-own-api-host) → `.AddLeveeGrantOf<TOwner>()` on each other host's provider, sending `ProviderCredential.Granted`
+- [One record that several modules' contracts carry (an address)](#one-record-that-several-modules-contracts-carry-an-address) → `[SharedRecord]` on the record
 - [One vendor source over connections kept in several tables (an organization's lines, a tenant's accounts)](#one-vendor-source-over-connections-kept-in-several-tables-an-organizations-lines-a-tenants-accounts) → `o.ConnectFrom<TRoot, TKey>("<root>", ...)` per root, `o.Webhook<TSource>(pattern, "<root>")`
 - [Pages a browser shows (a marketing site, the app, an admin)](#pages-a-browser-shows-a-marketing-site-the-app-an-admin) → a Web project: `AddLeveeWeb()`, `MapLeveeWeb<App>()`, sending through `LeveeClient`
 - [Plans a tenant is on (free, pro) and what each allows](#plans-a-tenant-is-on-free-pro-and-what-each-allows) → a `[Plan(name)]` record, set by `IPlans.SetPlanAsync`
@@ -499,6 +500,10 @@ what's still missing as Levee's gap.
 ### One consent of a user's sent to a vendor's several hosts (Google's mail, contacts and documents, each its own API host)
 
 - `AuthorizationCode<TClient>`: A provider per host: the one whose consent it is registered AddLeveeAuthorizationCode&lt;YourSettings>(...) as for a user's consent, each other host's AddLeveeProvider&lt;YourOtherApi, YourOtherSettings>(s => s.Url).AddLeveeGrantOf&lt;YourOwnerApi>(), its actions sending WithCredential(ProviderCredential.Granted(connection.Grant)); begun, finished and disconnected through AuthorizationCode&lt;YourOwnerApi> alone. Never a second consent, client or token store for the other hosts. ([A tenant's vendor connection: One consent, several hosts](../connections.md#one-consent-several-hosts))
+
+### One record that several modules' contracts carry (an address)
+
+- `[SharedRecord]`: [SharedRecord] public sealed record Address(string Line1, string City), in a Contracts project the others reference; the domain's own type stays in Kernel or Domain, and one mapper checks one into the other. ([Value objects: A record several modules carry](../value-objects.md#a-record-several-modules-carry))
 
 ### One vendor source over connections kept in several tables (an organization's lines, a tenant's accounts)
 
