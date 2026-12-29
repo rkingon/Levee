@@ -49,6 +49,6 @@ public sealed partial class ReleaseUpgradeTests
         Assert.Equal(1L, foundBefore);
         Assert.Equal("ledger-sync:integration signed-in:integration:0:true,lvs_aaaaaaaaaaaaaaaa:integration:-:0:false", await OwnerScalarAsync(owner, Rows));
         Assert.Equal(0L, await AppStepsAsync(app, ClientsUnit, "select count(*) from levee_registered_client_take('ledger-sync')"));
-        Assert.Equal(5, await OwnerScalarAsync(owner, "select version from levee_module where name = 'api_access'"));
+        Assert.Equal(ApiAccessSchema.Version, await OwnerScalarAsync(owner, "select version from levee_module where name = 'api_access'"));
     }
 }
