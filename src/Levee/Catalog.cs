@@ -670,6 +670,10 @@ public sealed class OperationCatalog
 
     private static string?[] Retired(Type type) => [.. type.GetCustomAttributes(typeof(RetiredAttribute), inherit: false).Cast<RetiredAttribute>().Select(r => r.Name)];
 
+    /// <summary>Whether another project's contract may carry the record: a <see cref="SharedRecordAttribute"/> of a Contracts project.</summary>
+    private static bool Lent(Type type) => type.IsDefined(typeof(SharedRecordAttribute), inherit: false)
+        && type.Assembly.GetCustomAttributes(typeof(LeveeRoleAttribute), inherit: false).Cast<LeveeRoleAttribute>().Any(r => r.Role == "Contracts");
+
     /// <summary>
     /// The first type a contract carries outside the contract language, with why, or null: LEVEE104's rule again, from the wire's
     /// own metadata, for whatever the build didn't see. Values, lists and dictionaries of them, plain positional records (every
@@ -746,7 +750,7 @@ public sealed class OperationCatalog
             {
                 return ContractChecks.NotInLanguage.Format(type.Name);
             }
-            if (owner is not null && type.Assembly != owner)
+            if (owner is not null && type.Assembly != owner && !Lent(type))
             {
                 return ContractChecks.NotOwnRecord.Format(type.Name, type.Assembly.GetName().Name);
             }

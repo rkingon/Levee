@@ -1,1 +1,3 @@
 #nullable enable
+Levee.SharedRecordAttribute
+Levee.SharedRecordAttribute.SharedRecordAttribute() -> void

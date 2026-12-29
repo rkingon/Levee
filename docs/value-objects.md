@@ -143,13 +143,27 @@ value only the domain uses, which no contract carries (an aggregate's typed id t
 What isn't one value isn't a value object. A value with members of its own (an address, an amount and its currency) is
 two types: the contract's, a plain positional record declared beside its operations in Contracts, which the serializer
 writes with no converter; and the domain's, in Domain or Kernel, with its rules. The handler maps one to the other.
-LEVEE104 refuses a contract's record from any other assembly, Kernel's included, because a contract's records are judged
-and published where its operations are: a record shared with the domain would change the wire whenever the domain
-changed it, with nothing to compare. A set of names is an enum, which the catalog lists by name and never carries behind
+LEVEE104 refuses the domain's type as the contract's record, Kernel's included: the wire reads a record by its parameters
+and runs none of its rules, so a handler would be handed an address nobody checked, of the type that says one was. A set of names is an enum, which the catalog lists by name and never carries behind
 a value object.
 
 The converter is the wire, and only the wire. How the database stores the value is the context's choice, made apart from
 it: a value conversion to one column, as [Aggregates](aggregates.md#you-write) maps `TeamId`, or columns of its own.
+
+### A record several modules carry
+
+In an app split into modules, each with its Contracts project, a record several of them carry (an address) is declared once,
+in a Contracts project they all reference, and marked:
+
+```csharp
+[SharedRecord]
+public sealed record Address(string Line1, string? Line2, string City, State State, ZipCode Zip);
+```
+
+Any operation there or in a project referencing it carries it as its own: one type in `catalog.json` and in each generated
+client, and one mapper to the domain's type, which stays in Kernel with its rules. Every record it carries is marked too.
+Changing it changes each operation that carries it, and `dotnet levee diff` says so for each. A record only one module's
+operations carry stays unmarked, so no other module takes it by accident.
 
 ## On the wire
 

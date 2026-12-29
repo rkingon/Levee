@@ -59,7 +59,8 @@ internal static class ContractChecks
 
     public static readonly StartupCheck NotInLanguage = new(Area, "{0} isn't in the contract language." + Language);
 
-    public static readonly StartupCheck NotOwnRecord = new(Area, "{0} is {1}'s, not the contract's own." + Language);
+    public static readonly StartupCheck NotOwnRecord = new(Area, "{0} is {1}'s, not the contract's own." + Language
+        + "; a record several Contracts projects carry is declared once, [SharedRecord], in a Contracts project they reference");
 
     public static readonly StartupCheck JsonAttribute = new(Area, "{0} carries [{1}]." + Language);
 

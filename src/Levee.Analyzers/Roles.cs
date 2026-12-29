@@ -257,6 +257,8 @@ internal static class Known
 
     public const string MetadataAttribute = "Levee.OperationMetadataAttribute";
 
+    public const string SharedRecordAttribute = "Levee.SharedRecordAttribute";
+
     public const string ProductEventAttribute = "Levee.ProductEventAttribute";
 
     /// <summary>

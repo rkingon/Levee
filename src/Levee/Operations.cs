@@ -491,6 +491,19 @@ public sealed class RetiredAttribute(string name) : Attribute
 }
 
 /// <summary>
+/// A contract's record (or a choice of them) that operations of other Contracts projects may carry too: an address every
+/// module's contracts write alike, declared once, so the catalog and each generated client have one type for it. Declared in a
+/// Contracts project the others reference, and judged there (LEVEE104) whether or not an operation carries it; every record it
+/// carries is marked too. Unmarked, a record is its own project's operations' alone.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+[Brief("One record that several modules' contracts carry (an address)",
+    Shape = "[SharedRecord] public sealed record Address(string Line1, string City), in a Contracts project the others reference; the domain's own type stays in Kernel or Domain, and one mapper checks one into the other.",
+    Index = "`[SharedRecord]` on the record",
+    Doc = "docs/value-objects.md#A record several modules carry")]
+public sealed class SharedRecordAttribute : Attribute;
+
+/// <summary>
 /// The terms that describe this assembly's contract members, by wire name: a static class of <c>const string</c>s, each
 /// named as a member is (its name camel cased, or its <c>[JsonPropertyName]</c>) and saying what every member written under
 /// that name is. A member with no <c>[Description]</c> of its own is described by its term in <c>catalog.json</c> and in

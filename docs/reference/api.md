@@ -1779,6 +1779,10 @@ there to write it with.
 - `KeyOf { init; }`: The provider whose key it is (`SettingsAttribute.KeyOf`): bound only where that provider's sends may reach its vendor.
 - `SettingsRecord(System.Type! type, string! section, System.Collections.Generic.IReadOnlyList<Levee.Setting!>! members, System.Func<object?[]!, object!>! make, bool chosen = true) -> void`
 
+**`Levee.SharedRecordAttribute`**: A contract's record (or a choice of them) that operations of other Contracts projects may carry too: an address every module's contracts write alike, declared once, so the catalog and each generated client have one type for it. Declared in a Contracts project the others reference, and judged there (LEVEE104) whether or not an operation carries it; every record it carries is marked too. Unmarked, a record is its own project's operations' alone.
+
+- `SharedRecordAttribute() -> void`
+
 **`Levee.SignInAs`**: What the app's sign-in decision answers for an attempt to sign into one of its clients (Levee.Identity's `o.SignIn.Decides`): refused, or the kind of caller the tokens it issues name. A person's attempt is admitted as a `SignInAs.Person` or `SignInAs.Staff`, a guest's only as a `SignInAs.Guest`; any other answer refuses it.
 
 - `Guest = 3 -> Levee.SignInAs`: A guest, still held to its own partition (`Caller.Guest`).

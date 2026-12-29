@@ -298,7 +298,7 @@ Two operations are named …: … and …, and a name is one operation's on ever
 ### Not own record
 
 ```text wrap
-… is …'s, not the contract's own. Fix: values, lists and dictionaries of them, plain positional records whose members are their parameters, and an abstract record with no members whose [JsonDerivedType] subtypes are such records (LEVEE104).
+… is …'s, not the contract's own. Fix: values, lists and dictionaries of them, plain positional records whose members are their parameters, and an abstract record with no members whose [JsonDerivedType] subtypes are such records (LEVEE104).; a record several Contracts projects carry is declared once, [SharedRecord], in a Contracts project they reference
 ```
 
 ### Not positional
