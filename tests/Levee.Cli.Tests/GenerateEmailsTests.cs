@@ -119,6 +119,34 @@ public sealed class GenerateEmailsTests : IDisposable
         await RefusedAndNothingWritten(".config/dotnet-tools.json has mailboat.cli at 0.0.9");
     }
 
+    [Theory]
+    [InlineData("<PackageVersion Version=\"0.0.9\" Include=\"Mailboat\" />")]
+    [InlineData("<PackageVersion Include=\"Mailboat\"><Version>0.0.9</Version></PackageVersion>")]
+    public async Task A_pin_is_read_however_its_written(string pin)
+    {
+        await New();
+        await File.WriteAllTextAsync(At("Directory.Packages.props"), Read("Directory.Packages.props").Replace("  </ItemGroup>", $"    {pin}\n  </ItemGroup>", StringComparison.Ordinal), Ct);
+        await RefusedAndNothingWritten("Directory.Packages.props has Mailboat at 0.0.9");
+    }
+
+    [Fact]
+    public async Task A_version_the_test_project_overrides_is_refused()
+    {
+        await New();
+        var tests = "tests/Acme.Ledger.UnitTests/Acme.Ledger.UnitTests.csproj";
+        await File.WriteAllTextAsync(At(tests), Read(tests).Replace("    <ProjectReference", "    <PackageReference Include=\"Mailboat.Testing\" VersionOverride=\"0.0.9\" />\n    <ProjectReference", StringComparison.Ordinal), Ct);
+        await RefusedAndNothingWritten("has Mailboat.Testing at 0.0.9");
+    }
+
+    [Fact]
+    public async Task A_file_where_the_tool_manifests_directory_goes_refuses_it_all()
+    {
+        await New();
+        Directory.Delete(At(".config"), recursive: true);
+        await File.WriteAllTextAsync(At(".config"), "mine", Ct);
+        await RefusedAndNothingWritten(".config/dotnet-tools.json is already there");
+    }
+
     [Fact]
     public async Task New_refuses_a_repository_whose_manifest_pins_another_Mailboat()
     {
@@ -142,7 +170,8 @@ public sealed class GenerateEmailsTests : IDisposable
         foreach (var project in new[] { "src/Acme.Ledger.Adapters/Acme.Ledger.Adapters.csproj", "tests/Acme.Ledger.UnitTests/Acme.Ledger.UnitTests.csproj" })
         {
             await File.WriteAllTextAsync(At(project), Read(project)
-                .Replace("  <ItemGroup>\n    <ProjectReference", "  <ItemGroup>\n    <PackageReference Include=\"Levee\" Version=\"0.30.0\" />\n    <ProjectReference", StringComparison.Ordinal), Ct);
+                .Replace("  <ItemGroup>\n    <ProjectReference", "  <ItemGroup>\n    <PackageReference Include=\"Levee\" Version=\"0.30.0\" />\n    <ProjectReference", StringComparison.Ordinal)
+                .Replace("    <LeveeRole>", "    <TargetFramework>net10.0</TargetFramework>\n    <Nullable>enable</Nullable>\n    <ImplicitUsings>disable</ImplicitUsings>\n    <LeveeRole>", StringComparison.Ordinal), Ct);
         }
 
         var (code, _, error) = await Run(App, "generate", "emails");
@@ -153,7 +182,8 @@ public sealed class GenerateEmailsTests : IDisposable
               <PropertyGroup>
                 <TargetFramework>net10.0</TargetFramework>
                 <Nullable>enable</Nullable>
-                <ImplicitUsings>enable</ImplicitUsings>
+                <ImplicitUsings>disable</ImplicitUsings>
+                <RootNamespace>Acme.Ledger.Emails</RootNamespace>
                 <LeveeRole>Infrastructure</LeveeRole>
               </PropertyGroup>
               <ItemGroup>

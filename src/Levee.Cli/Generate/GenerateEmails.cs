@@ -1,5 +1,5 @@
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
+using System.Xml.Linq;
 
 namespace Levee.Cli;
 
@@ -11,7 +11,7 @@ namespace Levee.Cli;
 [Brief("An email people read (an invitation, a receipt, a sign-in code)",
     Shape = "`dotnet levee generate emails` (or `new --emails`) writes `src/<App>.Emails`, a Razor project of Mailboat templates (`EmailTemplate<TTemplate, TModel>`, its `Subject` and its `Samples()`), and a unit test holding each sample to its accepted snapshot. The port takes what the email says, never markup; its vendor's adapter renders it with `IEmailRenderer`. Seen with `dotnet mailboat dev`.",
     Doc = "docs/providers.md#An email's templates")]
-internal static partial class GenerateEmails
+internal static class GenerateEmails
 {
     public const string Command = "generate emails";
 
@@ -98,7 +98,7 @@ internal static partial class GenerateEmails
         // The project's directory first: anything in it would be the project's.
         if (files.Keys.Prepend(Path.GetDirectoryName(project)!).FirstOrDefault(Taken) is { } there)
         {
-            throw new CliException($"{plan.Display(there)} is already there, or a file is where its directory goes; nothing was written. Fix: move it aside.");
+            throw InTheWay(plan.Display(there));
         }
         foreach (var (path, content) in files)
         {
@@ -126,6 +126,9 @@ internal static partial class GenerateEmails
         }
         return starter;
     }
+
+    private static CliException InTheWay(string path) =>
+        new($"{path} is already there, or a file is where its directory goes; nothing was written. Fix: move it aside.");
 
     private static bool Taken(string path)
     {
@@ -161,15 +164,16 @@ internal static partial class GenerateEmails
     /// <summary>Whether <paramref name="package"/> is there, refused at another version than the snapshots were accepted at.</summary>
     private static bool Pinned(string text, string kind, string package, string file)
     {
-        if (Item().Matches(text).FirstOrDefault(m => m.Groups["kind"].Value == kind && string.Equals(m.Groups["package"].Value, package, StringComparison.OrdinalIgnoreCase)) is not { } item)
+        var there = References(XDocument.Parse(text), kind, package).ToList();
+        foreach (var version in there.SelectMany(e => e.Attributes().Select(a => (a.Name.LocalName, a.Value)).Concat(e.Elements().Select(c => (c.Name.LocalName, c.Value))))
+            .Where(v => v.LocalName is "Version" or "VersionOverride").Select(v => v.Value.Trim()))
         {
-            return false;
+            if (version != MailboatVersion)
+            {
+                throw Other(file, package, version);
+            }
         }
-        if (item.Groups["version"] is { Success: true, Value: var version } && version != MailboatVersion)
-        {
-            throw Other(file, package, version);
-        }
-        return true;
+        return there.Count > 0;
     }
 
     private static CliException Other(string file, string package, string version) =>
@@ -195,6 +199,10 @@ internal static partial class GenerateEmails
         string[] places = [Path.Combine(root, ".config", "dotnet-tools.json"), Path.Combine(root, "dotnet-tools.json")];
         if (places.FirstOrDefault(File.Exists) is not { } manifest)
         {
+            if (Taken(places[0]))
+            {
+                throw InTheWay(plan.Display(places[0]));
+            }
             plan.Create(places[0], tool);
             return;
         }
@@ -211,21 +219,24 @@ internal static partial class GenerateEmails
 
     private static string Relative(string from, string to) => Path.GetRelativePath(from, to).Replace(Path.DirectorySeparatorChar, '/');
 
-    /// <summary>What an app gives each project in its Directory.Build.props the project leaves to it; what it doesn't, the project says itself.</summary>
+    private static readonly string[] Shared = ["TargetFramework", "Nullable", "ImplicitUsings"];
+
+    /// <summary>What the Adapter project says itself this one does too: what it doesn't, both are given by the app's shared build files.</summary>
     private static string Project(string project, string adapters, string root)
     {
-        var shared = BuildProps(project);
+        var sibling = File.ReadAllText(adapters);
+        var itself = XDocument.Parse(sibling);
         var central = GenerateAdapter.Central(project, root) is not null;
-        var properties = string.Concat(new[] { ("TargetFramework", "net10.0"), ("Nullable", "enable"), ("ImplicitUsings", "enable") }
-            .Where(p => !shared.Contains($"<{p.Item1}>", StringComparison.Ordinal)).Select(p => $"    <{p.Item1}>{p.Item2}</{p.Item1}>\n"));
-        // Mailboat names a template, and so its snapshot, by the namespace.
-        properties += shared.Contains("<RootNamespace>", StringComparison.Ordinal) ? $"    <RootNamespace>{Path.GetFileNameWithoutExtension(project)}</RootNamespace>\n" : "";
-        var levee = shared.Contains("Include=\"Levee\"", StringComparison.Ordinal) ? ""
-            : $"    <PackageReference Include=\"Levee\"{(central ? "" : $" Version=\"{GenerateAdapter.LeveeVersion(File.ReadAllText(adapters))}\"")} />\n";
+        var properties = string.Concat(Shared
+            .Select(p => itself.Descendants().FirstOrDefault(e => e.Name.LocalName == p)).OfType<XElement>().Select(e => $"    <{e.Name.LocalName}>{e.Value}</{e.Name.LocalName}>\n"));
+        var levee = References(itself, "PackageReference", "Levee").Any()
+            ? $"    <PackageReference Include=\"Levee\"{(central ? "" : $" Version=\"{GenerateAdapter.LeveeVersion(sibling)}\"")} />\n" : "";
+        // The namespace said here, whatever the app's build files give: Mailboat names a template, and so its snapshot, by it.
         return $"""
             <Project Sdk="Microsoft.NET.Sdk.Razor">
               <PropertyGroup>
-            {properties}    <LeveeRole>Infrastructure</LeveeRole>
+            {properties}    <RootNamespace>{Path.GetFileNameWithoutExtension(project)}</RootNamespace>
+                <LeveeRole>Infrastructure</LeveeRole>
               </PropertyGroup>
               <ItemGroup>
             {levee}    <PackageReference Include="Mailboat"{(central ? "" : $" Version=\"{MailboatVersion}\"")} />
@@ -235,24 +246,9 @@ internal static partial class GenerateEmails
             """;
     }
 
-    // MSBuild reads the nearest, and one above it only where that one imports it.
-    private static string BuildProps(string project)
-    {
-        var read = "";
-        for (var dir = new DirectoryInfo(Path.GetDirectoryName(project)!); dir is not null; dir = dir.Parent)
-        {
-            if (Path.Combine(dir.FullName, "Directory.Build.props") is var props && File.Exists(props))
-            {
-                var text = File.ReadAllText(props);
-                read += text;
-                if (!text.Contains("<Import", StringComparison.Ordinal))
-                {
-                    break;
-                }
-            }
-        }
-        return read;
-    }
+    private static IEnumerable<XElement> References(XDocument project, string kind, string package) =>
+        project.Descendants().Where(e => e.Name.LocalName == kind
+            && string.Equals((string?)e.Attribute("Include") ?? (string?)e.Attribute("Update"), package, StringComparison.OrdinalIgnoreCase));
 
     private static string Setup(string name, string ns) => $$"""
         using Levee;
@@ -283,7 +279,7 @@ internal static partial class GenerateEmails
             public static TheoryData<SampleEmail> Samples => [.. EmailSamples.In(typeof({{starter}}Model).Assembly)];
 
             [Theory, MemberData(nameof(Samples))]
-            public Task An_email_is_as_it_was_accepted(SampleEmail email) =>
+            public System.Threading.Tasks.Task An_email_is_as_it_was_accepted(SampleEmail email) =>
                 EmailSnapshot.VerifyAsync(email, cancellationToken: TestContext.Current.CancellationToken);
         }
 
@@ -423,10 +419,7 @@ internal static partial class GenerateEmails
             }
 
             """;
-        files["WelcomeModel.cs"] = $"namespace {name}.Emails;\n\npublic sealed record WelcomeModel(string Name, Uri Start);\n";
+        files["WelcomeModel.cs"] = $"namespace {name}.Emails;\n\npublic sealed record WelcomeModel(string Name, System.Uri Start);\n";
         return files;
     }
-
-    [GeneratedRegex("""<(?<kind>PackageVersion|PackageReference)\s+Include="(?<package>[^"]+)"(?:[^>]*?\sVersion="(?<version>[^"]+)")?""")]
-    private static partial Regex Item();
 }
