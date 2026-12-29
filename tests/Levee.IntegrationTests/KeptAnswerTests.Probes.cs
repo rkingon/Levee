@@ -14,8 +14,10 @@ internal sealed class ValuerApi(ProviderClient<ValuerApi> valuer)
         valuer.SendAsync(Value(address), static reply => reply.Read<Valued>().KeepFor(TimeSpan.FromDays(7)), ct);
 
     [ProviderAction("value.fresh", Acts.Reads, Billed = true, Keeps = true)]
-    public Task<Result<Valued>> FreshValueAsync(string address, CancellationToken ct) =>
-        valuer.SendAsync(Value(address).Fresh(), static reply => reply.Read<Valued>().KeepFor(TimeSpan.FromDays(7)), ct);
+    public Task<Result<Valued>> FreshValueAsync(string address, CancellationToken ct, bool fresh = true) =>
+        valuer.SendAsync(fresh ? Value(address).Fresh() : Value(address), static reply => reply.Read<Valued>().KeepFor(TimeSpan.FromDays(7)), ct);
+
+    public Task<Result<Valued>> ValueFreshlyKeptAsync(string address, CancellationToken ct) => FreshValueAsync(address, ct, fresh: false);
 
     public Task<Result<Unit>> ForgetAsync(string address, CancellationToken ct) => valuer.ForgetAsync(nameof(ValueAsync), Value(address), ct);
 
@@ -132,5 +134,23 @@ internal sealed class ForgetThenFreshHandler(ValuerApi valuer) : IOperationHandl
     {
         var forgot = await valuer.ForgetAllAsync(ct);
         return !forgot.IsSuccess ? forgot.Error : (await valuer.FreshValueAsync(operation.Address, ct)).Map(v => v.Value);
+    }
+}
+
+/// <summary>In one read, asks an address afresh twice, then as usual: answered the last fresh answer, whatever its snapshot still reads.</summary>
+[Operation("probe.value_fresh_twice", "member")]
+public sealed record FreshTwiceThenRead(string Tenant, string Address) : IOperation<decimal[]>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class FreshTwiceThenReadHandler(ValuerApi valuer) : IOperationHandler<FreshTwiceThenRead, decimal[]>
+{
+    public async Task<Result<decimal[]>> HandleAsync(FreshTwiceThenRead operation, OperationContext context, CancellationToken ct)
+    {
+        var first = await valuer.FreshValueAsync(operation.Address, ct);
+        var second = await valuer.FreshValueAsync(operation.Address, ct);
+        var after = await valuer.ValueFreshlyKeptAsync(operation.Address, ct);
+        return first.IsSuccess && second.IsSuccess && after.IsSuccess ? new[] { first.Value.Value, second.Value.Value, after.Value.Value } : Error.Internal("A send failed.");
     }
 }

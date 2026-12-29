@@ -328,7 +328,7 @@ public sealed partial class ProviderClient<TClient>
                 ? fresh.Fresh
                 : read.Value;
         var key = KeptKeys.Key(secret.Value, requestKey, KeptRecords.Of(typeof(TResponse), _provider.Wire), action.Kept, action.Billed, _dev?.Source(_provider) ?? "vendor", tokens);
-        kept.Lookup = new KeptLookup(key, accountKey, requestKey, tokens, secret.Value);
+        kept.Lookup = new KeptLookup(key, accountKey, requestKey, tokens, read.Value, secret.Value);
         if (request.IsFresh)
         {
             kept.Fill = _kept.Fills.Fence(key);
@@ -414,7 +414,7 @@ public sealed partial class ProviderClient<TClient>
                     return;
                 }
                 var tokens = lookup.Tokens with { Request = fresh };
-                Refreshed.GetOrCreateValue(context)[Convert.ToHexString(lookup.Request)] = (lookup.Tokens, tokens);
+                Refreshed.GetOrCreateValue(context)[Convert.ToHexString(lookup.Request)] = (lookup.Read, tokens);
                 key = KeptKeys.Key(lookup.Secret, lookup.Request, KeptRecords.Of(typeof(TResponse), _provider.Wire), action.Kept!, action.Billed, _dev?.Source(_provider) ?? "vendor", tokens);
             }
             var sealedAnswer = KeptEntries.Seal(_protection!, key, kept.Value(_provider.Wire), sendId is { } id ? new SavedSend(id, _provider.Name, action.Name) : null);

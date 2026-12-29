@@ -19,7 +19,8 @@ namespace Levee.Http;
 internal sealed record KeptAccount(IReadOnlyList<string> Identity, IReadOnlyList<string> Row);
 
 /// <summary>A kept action's lookup in one call: the key its answer is kept under, and what made it, which a Fresh's key is made again from.</summary>
-internal sealed record KeptLookup(string Key, byte[] Account, byte[] Request, KeptTokens Tokens, byte[] Secret);
+/// <param name="Read">The tokens as the operation's own transaction read them, which a Fresh's replacement is used in place of.</param>
+internal sealed record KeptLookup(string Key, byte[] Account, byte[] Request, KeptTokens Tokens, KeptTokens Read, byte[] Secret);
 
 /// <summary>
 /// The keys a kept answer is kept and forgotten under: HMAC-SHA256 under the installation's secret, derived apart from a

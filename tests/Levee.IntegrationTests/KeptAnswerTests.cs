@@ -149,6 +149,20 @@ public sealed class KeptAnswerTests(OwnPostgresFixture postgres) : IClassFixture
     }
 
     [Fact]
+    public async Task Two_fresh_answers_in_one_read_leave_its_later_calls_the_last()
+    {
+        using var host = Build();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+
+        var answered = await dispatcher.SendAsync(new FreshTwiceThenRead(tenant, "7 Main St"), ada, Ct);
+
+        Assert.True(answered.IsSuccess, answered.Error?.Message);
+        Assert.Equal(answered.Value[1], answered.Value[2]);
+        Assert.Equal(2, _wire.Sent.Count);
+    }
+
+    [Fact]
     public async Task The_runtime_role_reaches_the_tokens_through_their_functions_alone()
     {
         await using var app = NpgsqlDataSource.Create(postgres.App);
