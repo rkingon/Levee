@@ -2,6 +2,45 @@
 @model ConsentModel
 @{
     ViewData["Title"] = "Allow access";
+    var selected = Model.Words.Count(w => w.Selected);
+    var writes = Model.Words.Count(w => w.Selected && w.Mutates);
+}
+@section Head {
+    @* Its own look, light and plain; the count beside Allow follows each box ticked by CSS alone, and with styles blocked the
+       count the server wrote shows instead, with a button that writes it again. *@
+    <style>
+        :root { color-scheme: light; }
+        body { max-width: 44rem; background: #f6f7f9; color: #1f2328; }
+        .consent-who { background: #fff; border: 1px solid #d8dce1; border-radius: 0.5rem; padding: 0.75rem 1rem; margin: 0 0 1rem; }
+        .consent-who p { margin: 0.25rem 0; }
+        .consent-form { counter-reset: chosen changes; }
+        .consent-bulk, .consent-group-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+        .consent-group { background: #fff; border: 1px solid #d8dce1; border-radius: 0.5rem; padding: 0.5rem 1rem 0.75rem; margin: 0; }
+        .consent-group legend { font-weight: 600; padding: 0 0.25rem; }
+        .consent-where label { display: block; padding: 0.25rem 0; }
+        .consent-group-head { justify-content: flex-end; margin: -0.25rem 0 0.25rem; }
+        .consent-words { list-style: none; margin: 0; padding: 0; }
+        .consent-word { display: flex; gap: 0.75rem; align-items: flex-start; padding: 0.5rem 0; border-top: 1px solid #eef0f2; }
+        .consent-word:first-child { border-top: 0; }
+        .consent-word input { margin: 0.3rem 0 0; padding: 0; width: 1rem; height: 1rem; flex: none; }
+        .consent-word input:checked { counter-increment: chosen; }
+        .consent-word input[data-changes]:checked { counter-increment: chosen changes; }
+        .consent-line { display: block; }
+        .consent-meta { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin-top: 0.15rem; font-size: 0.85rem; color: #59636e; }
+        .consent-meta code { font-size: 0.8rem; }
+        .consent-badge { border-radius: 999px; padding: 0 0.5rem; font-size: 0.75rem; border: 1px solid; }
+        .consent-badge-changes { color: #9a3412; border-color: #f3c7a8; background: #fff7ed; }
+        .consent-badge-new { color: #1d4ed8; border-color: #bfd3fb; background: #eff6ff; }
+        .consent-small { font: inherit; font-size: 0.85rem; padding: 0.2rem 0.6rem; background: #fff; border: 1px solid #c9ced4; border-radius: 0.35rem; color: inherit; }
+        .consent-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.5rem; }
+        .consent-actions button { border-radius: 0.4rem; border: 1px solid #c9ced4; background: #fff; color: inherit; }
+        .consent-actions .consent-allow { background: #1f2328; border-color: #1f2328; color: #fff; }
+        .consent-count { margin: 0 auto 0 0; color: #59636e; font-size: 0.9rem; }
+        .consent-count-written, .consent-recount { display: none; }
+        .consent-count-live::before { content: "Selected: " counter(chosen) " \00B7  Change data: " counter(changes); }
+        .consent-note { color: #59636e; font-size: 0.9rem; }
+        [role="alert"].consent-loopback { background: #fef2f2; border: 1px solid #f5c2c2; border-radius: 0.5rem; padding: 0.5rem 0.75rem; }
+    </style>
 }
 @if (Model.Refused is { } refused)
 {
@@ -9,22 +48,26 @@
 }
 else
 {
-    <p><strong>@Model.ClientName</strong> (<code>@Model.ClientHost</code>) asks to act for you on <strong>@Model.ResourceName</strong>.</p>
-    @if (Model.Registered)
-    {
-        <p>It registered itself here, under the name it gave; who runs it hasn't been verified.</p>
-    }
-    else
-    {
-        <p>Its name is the one its own document at <code>@Model.ClientHost</code> gives; who runs it hasn't been verified.</p>
-    }
-    <p>It sends you back to <code>@Model.RedirectHost</code>.</p>
+    <div class="consent-who">
+        <p><strong>@Model.ClientName</strong> (<code>@Model.ClientHost</code>) asks to act for you on <strong>@Model.ResourceName</strong>.</p>
+        @if (Model.Registered)
+        {
+            <p class="consent-note">It registered itself here, under the name it gave; who runs it hasn't been verified.</p>
+        }
+        else
+        {
+            <p class="consent-note">Its name is the one its own document at <code>@Model.ClientHost</code> gives; who runs it hasn't been verified.</p>
+        }
+        <p class="consent-note">It sends you back to <code>@Model.RedirectHost</code>.</p>
+    </div>
     @if (Model.Loopback)
     {
-        <p role="alert">It returns to this device only (@Model.RedirectHost): allow it only if you started this from an app on this device.</p>
+        <p role="alert" class="consent-loopback">It returns to this device only (@Model.RedirectHost): allow it only if you started this from an app on this device.</p>
     }
-    <form method="post" action="@Model.Action">
+    <form method="post" action="@Model.Action" class="consent-form">
         @Html.AntiForgeryToken()
+        @* First in the form, so Enter in it counts again rather than answering. *@
+        <button type="submit" hidden formaction="@Model.SelectAction" name="@ThirdParty.SelectField" value="count" tabindex="-1">Update count</button>
         @foreach (var (name, value) in Model.Asked)
         {
             <input type="hidden" name="@name" value="@value" />
@@ -32,34 +75,77 @@ else
         <input type="hidden" name="@ThirdParty.ConsentField" value="@Model.Id" />
         @if (Model.Staff)
         {
-            <p>You're connecting it as staff, for yourself. Select what it may do; what changes data is never selected for you.</p>
-            <fieldset>
-                <legend>It may</legend>
-                @foreach (var word in Model.Words)
-                {
-                    <label><input type="checkbox" name="@ThirdParty.WordField" value="@word.Word" checked="@word.Selected" /> <code>@word.Word</code>: @word.Line@(word.Mutates ? " (changes data)" : "")</label>
-                }
-            </fieldset>
+            <input type="hidden" name="@ThirdParty.ShownField" value="@Model.Shown" />
+            <p>You're connecting it as staff, for yourself. Select what it may do.
+                @(Model.Remembered ? "What you allowed it last time is selected, a write only if it was one then; anything else is marked new." : "What changes data is never selected for you.")</p>
+            <div class="consent-bulk">
+                <button type="submit" class="consent-small" formaction="@Model.SelectAction" name="@ThirdParty.SelectField" value="all">Select all</button>
+                <button type="submit" class="consent-small" formaction="@Model.SelectAction" name="@ThirdParty.SelectField" value="none">Select none</button>
+            </div>
         }
         else
         {
-        <p>It would be allowed to:</p>
-        <ul>
-            @foreach (var word in Model.Words)
-            {
-                <li><code>@word.Word</code>: @word.Line</li>
-            }
-        </ul>
+            <p>It would be allowed to:</p>
         }
-        <fieldset hidden="@Model.Staff">
+        @foreach (var group in Model.Groups)
+        {
+            <fieldset class="consent-group">
+                <legend>@group.Key</legend>
+                @if (Model.Staff)
+                {
+                    <div class="consent-group-head">
+                        <button type="submit" class="consent-small" formaction="@Model.SelectAction" name="@ThirdParty.SelectField" value="all:@group.Key" aria-label="Select all of @group.Key">All</button>
+                        <button type="submit" class="consent-small" formaction="@Model.SelectAction" name="@ThirdParty.SelectField" value="none:@group.Key" aria-label="Select none of @group.Key">None</button>
+                    </div>
+                }
+                <ul class="consent-words">
+                    @foreach (var word in group)
+                    {
+                        <li>
+                            <label class="consent-word">
+                                @if (Model.Staff)
+                                {
+                                    <input type="checkbox" name="@ThirdParty.WordField" value="@word.Word" checked="@word.Selected" data-changes="@(word.Mutates ? "" : null)" />
+                                }
+                                <span>
+                                    <span class="consent-line">@word.Line</span>
+                                    <span class="consent-meta">
+                                        <code>@word.Word</code>
+                                        @if (word.Mutates)
+                                        {
+                                            <span class="consent-badge consent-badge-changes">Changes data</span>
+                                        }
+                                        @if (word.New)
+                                        {
+                                            <span class="consent-badge consent-badge-new">New</span>
+                                        }
+                                    </span>
+                                </span>
+                            </label>
+                        </li>
+                    }
+                </ul>
+            </fieldset>
+        }
+        <fieldset class="consent-group consent-where" hidden="@Model.Staff">
             <legend>Where</legend>
             @foreach (var partition in Model.Partitions)
             {
                 <label><input type="radio" name="@ThirdParty.PartitionField" value="@partition" checked="@(partition == Model.Partitions[0])" /> @Model.Names.GetValueOrDefault(partition, partition)</label>
             }
         </fieldset>
-        <button type="submit" name="@ThirdParty.DecisionField" value="allow">Allow</button>
-        <button type="submit" name="@ThirdParty.DecisionField" value="deny">Deny</button>
+        <div class="consent-actions">
+            @if (Model.Staff)
+            {
+                <p class="consent-count" aria-live="polite">
+                    <span class="consent-count-written">Selected: @selected · Change data: @writes</span>
+                    <span class="consent-count-live"></span>
+                </p>
+                <button type="submit" class="consent-recount" formaction="@Model.SelectAction" name="@ThirdParty.SelectField" value="count">Update count</button>
+            }
+            <button type="submit" class="consent-allow" name="@ThirdParty.DecisionField" value="allow">Allow</button>
+            <button type="submit" name="@ThirdParty.DecisionField" value="deny">Deny</button>
+        </div>
     </form>
-    <p>You can revoke it at any time on <a href="@Model.Consents">your connected apps</a>.</p>
+    <p class="consent-note">You can revoke it at any time on <a href="@Model.Consents">your connected apps</a>.</p>
 }

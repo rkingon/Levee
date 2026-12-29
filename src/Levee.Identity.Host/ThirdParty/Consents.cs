@@ -7,9 +7,11 @@ namespace Levee.Identity;
 
 /// <summary>
 /// A person's consents, as the consents page and <see cref="IConsents"/> read and revoke them: each a permanent authorization
-/// of theirs for a third-party client, a partition and a resource.
+/// of theirs for a third-party client, a partition and a resource. A staff connection revoked here takes what its next
+/// connection's page would have started from with it.
 /// </summary>
-internal sealed class ConsentList(IOpenIddictAuthorizationManager authorizations, IOpenIddictApplicationManager applications, Delegates delegates)
+internal sealed class ConsentList(IOpenIddictAuthorizationManager authorizations, IOpenIddictApplicationManager applications, Delegates delegates,
+    ThirdPartyStore store)
 {
     public async Task<IReadOnlyList<Consent>> OfAsync(string subject, CancellationToken ct)
     {
@@ -33,6 +35,7 @@ internal sealed class ConsentList(IOpenIddictAuthorizationManager authorizations
             return false;
         }
         await delegates.RevokeAsync(authorization, ct);
+        await store.ForgetChoicesAsync(id.ToString(), ct);
         return true;
     }
 
@@ -48,7 +51,12 @@ internal sealed class ConsentList(IOpenIddictAuthorizationManager authorizations
         {
             return false;
         }
-        return await delegates.RevokeAsync(authorization, call, ct) ? true : throw Held(call, id);
+        if (!await delegates.RevokeAsync(authorization, call, ct))
+        {
+            throw Held(call, id);
+        }
+        await store.ForgetChoicesAsync(id.ToString(), ct);
+        return true;
     }
 
     private static OperationRefusedException Held(OperationContext call, Guid id) =>

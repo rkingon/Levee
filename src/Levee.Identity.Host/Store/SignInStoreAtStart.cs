@@ -20,10 +20,9 @@ internal sealed class SignInStoreAtStart : ILeveeStartCheck
     /// </summary>
     internal static readonly (Type Context, string Migration, string Made, string Present)[] Newest =
     [
-        (typeof(LeveeUsersDb), "20261220000000_ChallengeLifecycle", "the first-party challenges' lifecycle constraints", $"""
-            select count(*) = 3 from pg_constraint k join pg_class c on c.oid = k.conrelid join pg_namespace n on n.oid = c.relnamespace
-            where n.nspname = '{IdentitySchema.Name}' and c.relname = 'levee_sign_in_challenges'
-              and k.conname in ('levee_sign_in_challenges_attempts', 'levee_sign_in_challenges_verified', 'levee_sign_in_challenges_redeemed')
+        (typeof(LeveeUsersDb), "20261228000000_StaffChoices", "staff members' remembered choices", $"""
+            select count(*) = 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname = '{IdentitySchema.Name}' and c.relkind = 'r' and c.relname = 'levee_staff_choices'
             """),
         (typeof(LeveeIdentityServerDb), "20261206164405_Server", "OpenIddict's tables", $"""
             select count(*) = 4 from pg_class c join pg_namespace n on n.oid = c.relnamespace

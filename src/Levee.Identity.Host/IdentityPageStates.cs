@@ -349,6 +349,7 @@ public sealed class ConsentState
     /// <summary>
     /// Staff connect it, for themselves, in no partition: each word is a checkbox named <see cref="WordField"/>, valued the word,
     /// checked where <see cref="ConsentWord.Selected"/>; what's checked is all it's granted. <see cref="Partitions"/> is empty.
+    /// A write is granted only from the page that showed it as one: <see cref="Answer"/> carries what this page shows.
     /// </summary>
     public bool Staff { get; }
 
@@ -407,7 +408,8 @@ public sealed class ConsentState
 /// <summary>An access word a consent would allow, and what it lets the client do.</summary>
 public sealed class ConsentWord
 {
-    internal ConsentWord(string word, string line, bool mutates = false) => (Word, Line, Mutates) = (word, line, mutates);
+    internal ConsentWord(string word, string line, bool mutates, bool selected, bool isNew) =>
+        (Word, Line, Mutates, Selected, New) = (word, line, mutates, selected, isNew);
 
     /// <summary>The word.</summary>
     public string Word { get; }
@@ -415,11 +417,26 @@ public sealed class ConsentWord
     /// <summary>What it lets a caller do, in the app's one line.</summary>
     public string Line { get; }
 
-    /// <summary>An operation declaring it writes: a staff member selects it by hand, never by default.</summary>
+    /// <summary>An operation declaring it writes: shown as changing data.</summary>
     public bool Mutates { get; }
 
-    /// <summary>Whether its checkbox starts checked, for staff: a word that only reads.</summary>
-    public bool Selected => !Mutates;
+    /// <summary>
+    /// Whether its checkbox starts checked, for staff: on a first connection, a word that only reads; connecting the same client
+    /// again, a word they granted it last time, a write among them only if it was one then too. Always true for a member, whose
+    /// consent grants every word.
+    /// </summary>
+    public bool Selected { get; }
+
+    /// <summary>
+    /// Staff connecting the same client again: a word they didn't grant it last time (one it didn't ask for then, or one they
+    /// left unticked), never selected for them. False on a first connection, and for a member.
+    /// </summary>
+    public bool New { get; }
+
+    /// <summary>Its group on the page: what's before its first dot (<c>orders</c> for <c>orders.read</c>), the word itself where there's none.</summary>
+    public string Group => GroupOf(Word);
+
+    internal static string GroupOf(string word) => word.IndexOf('.', StringComparison.Ordinal) is > 0 and var dot ? word[..dot] : word;
 }
 
 /// <summary>A scope key a consent could be given at: a partition, or one of its sub-scopes the app offers.</summary>

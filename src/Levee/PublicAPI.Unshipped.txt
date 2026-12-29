@@ -1,1 +1,3 @@
 #nullable enable
+Levee.HandsOutAccessAttribute
+Levee.HandsOutAccessAttribute.HandsOutAccessAttribute() -> void

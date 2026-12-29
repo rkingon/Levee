@@ -13,8 +13,8 @@ using static OpenIddict.Abstractions.OpenIddictConstants;
 namespace Levee.Identity;
 
 /// <summary>
-/// A third-party client the platform's staff connect: asked on the consent page for words the resource offers staff, each a
-/// mutation's never selected for them; kept as a permanent authorization bound to the grant they signed in under, the deadline
+/// A third-party client the platform's staff connect: asked on the consent page for words the resource offers staff, a write
+/// never selected for them on a first connection; kept as a permanent authorization bound to the grant they signed in under, the deadline
 /// their fresh sign-in set and whether it refreshes; issued as a staff delegate's token for one resource.
 /// </summary>
 internal sealed partial class Delegates
@@ -125,12 +125,18 @@ internal sealed partial class Delegates
         {
             return IdentityEndpoints.Refused(Errors.InvalidScope, $"'{beyond}' wasn't offered.");
         }
+        // A write is granted only from a page that showed it as one: ticked while it read, it's selected again.
+        var shown = ConsentShown.Of(http, id, (await applications.GetIdAsync(application, ct))!);
+        if (selected.FirstOrDefault(w => Mutates(w) && !shown.Contains(w)) is { } unshown)
+        {
+            return IdentityEndpoints.Refused(Errors.InvalidScope, $"'{unshown}' changes data, which the page you answered didn't show; start again.");
+        }
         var terms = StaffTerms.Granted(grant, resource.Id, authenticated, Connections);
         if (terms.Deadline <= time.GetUtcNow())
         {
             return IdentityEndpoints.Refused(Errors.AccessDenied, "Your sign-in is older than a connection lasts; sign in again.");
         }
-        var authorization = await GrantStaffAsync(application, subject, clientId, resource, selected, terms, ct);
+        var authorization = await GrantStaffAsync(application, subject, clientId, resource, selected, [.. selected.Where(shown.Contains)], terms, ct);
         return Results.SignIn(await StaffPrincipalAsync(subject, clientId, selected, Asked(request.GetScopes()), authorization, proof with { Here = true }, terms),
             authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
@@ -140,7 +146,7 @@ internal sealed partial class Delegates
     /// the deadline and whether it refreshes, replacing the one before it and everything issued under that.
     /// </summary>
     private async Task<string> GrantStaffAsync(object application, string subject, string clientId, Resource resource, IReadOnlyList<string> words,
-        StaffTerms terms, CancellationToken ct)
+        ImmutableArray<string> writes, StaffTerms terms, CancellationToken ct)
     {
         var applicationId = await applications.GetIdAsync(application, ct);
         // One change at a time to the client's staff connections, the sweep forgetting it included: it's used from here, so the
@@ -181,6 +187,7 @@ internal sealed partial class Delegates
                 kept.Duration, kept.Refreshes, token);
             return true;
         }, ct);
+        await store.RememberAsync(new StaffChoice(subject, terms.Grant, applicationId!, resource.Id, id, [.. words], writes), ct);
         return id;
     }
 

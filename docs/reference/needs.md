@@ -93,6 +93,7 @@ what's still missing as Levee's gap.
 - [An adapter's own setup (a typed client, its options, a vendor's SDK)](#an-adapters-own-setup-a-typed-client-its-options-a-vendors-sdk) → an internal static `[AdapterSetup]` method in the Adapter project
 - [An agent's tools or a client's operations, listing only what its caller may call](#an-agents-tools-or-a-clients-operations-listing-only-what-its-caller-may-call) → `ListsAsync` on the app's `IAccessPolicy`
 - [An edit two people may make at once, or a write derived from a root it only read, which an older one mustn't overwrite](#an-edit-two-people-may-make-at-once-or-a-write-derived-from-a-root-it-only-read-which-an-older-one-mustnt-overwrite) → `IReadVersionedOperation<TId>` (`ReadRootId`, `ReadVersion`, `ReadInputs` with `HasInputs`); `IVersionedOperation<TId>` (`RootId`, `ExpectedVersion`)
+- [An operation that hands out access words (issues a key, a client or an invitation holding them), called by an AI's client](#an-operation-that-hands-out-access-words-issues-a-key-a-client-or-an-invitation-holding-them-called-by-an-ais-client) → `[property: HandsOutAccess]` on the input carrying the words
 - [An organization founded by the platform's staff, its row the app's](#an-organization-founded-by-the-platforms-staff-its-row-the-apps) → `IParentFounding`
 - [An organization's own rows its members change](#an-organizations-own-rows-its-members-change) → `EnableScopeParentWrites`, a write at `Level = ScopeLevel.Parent`
 - [An organization's own server calling any of its projects (a client registered at its level)](#an-organizations-own-server-calling-any-of-its-projects-a-client-registered-at-its-level) → `IRegisteredClients` in a `Level = ScopeLevel.Parent` write, `[SignedIn(Caller.ParentClient)]`, `AdmitsParentClients`
@@ -446,6 +447,10 @@ what's still missing as Levee's gap.
 
 - `IReadVersionedOperation<TId>`: An IReadVersionedOperation&lt;TId> naming the root it read (ReadRootId) and its version (ReadVersion, the root's Version): moved since, refused store.stale. Derived from some members: e.HasInputs("&lt;name>", r => new { r.A }) in the model, the adapter answering await db.InputsOfAsync(root, "&lt;name>", ct) as ReadInputs. Never a counter of the app's. ([Aggregates: A write held to a root it only read](../aggregates.md#a-write-held-to-a-root-it-only-read))
 - `IVersionedOperation<TId>`: An IVersionedOperation&lt;TId> naming the root it edits (RootId) and the version its caller saw (ExpectedVersion, a view's Version): a stale edit is refused store.stale before the handler acts. ([LEVEE114](../rules.md#levee114-a-versioned-operation-writes))
+
+### An operation that hands out access words (issues a key, a client or an invitation holding them), called by an AI's client
+
+- `[HandsOutAccess]`: [property: HandsOutAccess] on the input that carries the words (IReadOnlyList&lt;string>): a connected client lacking one is challenged 403 insufficient_scope for it, so its person consents to it and the call is made again. ([Sign-in: A call handing out words its connection lacks](../sign-in.md#a-call-handing-out-words-its-connection-lacks))
 
 ### An organization founded by the platform's staff, its row the app's
 

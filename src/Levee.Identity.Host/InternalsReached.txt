@@ -227,6 +227,9 @@ Levee.EvidenceSelection.Stops
 Levee.EvidenceSelection.User()
 Levee.GuardedTransport
 Levee.GuardedTransport.Make(Levee.EndpointGuard, bool)
+Levee.HandedOut
+Levee.HandedOut.Collection
+Levee.HandedOut.Wire
 Levee.HostComposition
 Levee.HostComposition.Mapped
 Levee.HostComposition.SignIn
@@ -302,6 +305,9 @@ Levee.OnceSent.Failed.Error
 Levee.OperationContext.SentBy
 Levee.OperationDescriptor.Cached
 Levee.ParentClientAdmitter.ParentClientAdmitter(string)
+Levee.ProjectedTool
+Levee.ProjectedTool.Descriptor
+Levee.ProjectedTool.HandsOut
 Levee.RequestEvidence
 Levee.RequestEvidence.Attempted(Levee.EvidenceAttempt)
 Levee.RequestEvidence.Attempts()
@@ -325,6 +331,8 @@ Levee.RequestHandle.End()
 Levee.RequestHandle.Ended
 Levee.RequestHandle.Of()
 Levee.RequestHandle.Request
+Levee.ReservedAccess
+Levee.ReservedAccess.Is(string)
 Levee.RunTimeCheck
 Levee.RunTimeCheck.Format(params object[])
 Levee.RunTimeCheck.RunTimeCheck(string, string)
@@ -397,6 +405,7 @@ Levee.TransactionPools
 Levee.TransactionPools.Holds(System.Data.Common.DbDataSource, System.IServiceProvider, out string)
 Levee.ValidatedCredential
 Levee.ValidatedCredential.Access
+Levee.ValidatedCredential.Connection
 Levee.ValidatedCredential.Kind
 Levee.ValidatedCredential.Of(string, System.Security.Claims.ClaimsPrincipal, bool, Levee.IRecheckedCredential)
 Levee.ValidatedCredential.ValidatedCredential(string, Levee.Caller, string, string, Levee.StaffConsent, System.Collections.Generic.IReadOnlySet<string>, Levee.IRecheckedCredential)

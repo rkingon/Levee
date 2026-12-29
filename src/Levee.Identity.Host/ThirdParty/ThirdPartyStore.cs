@@ -7,8 +7,15 @@ using NpgsqlTypes;
 
 namespace Levee.Identity;
 
-/// <summary>An authorization as its row stands: whose, which client's, and what it was granted under.</summary>
-internal sealed record ConsentRow(string? Subject, string? Client, ImmutableDictionary<string, JsonElement> Properties);
+/// <summary>An authorization as its row stands: whose, which client's, what it was granted under, and the words it granted.</summary>
+internal sealed record ConsentRow(string? Subject, string? Client, ImmutableDictionary<string, JsonElement> Properties, ImmutableArray<string> Scopes);
+
+/// <summary>
+/// What a staff member granted a client on a resource under a grant, by the authorization it made: its words, and those of them
+/// that were writes as the page showed them.
+/// </summary>
+internal sealed record StaffChoice(string Subject, Guid Grant, string Application, string Resource, string Authorization,
+    ImmutableArray<string> Granted, ImmutableArray<string> Writes);
 
 /// <summary>A consent asked for, as it waits for the member's answer: the authorization request it answers, and where it may act.</summary>
 internal sealed record ConsentRequest(Guid Id, string Subject, string ClientId, IReadOnlyDictionary<string, string> Request, string[] Partitions);
@@ -210,6 +217,60 @@ internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] 
         await using var command = identity.CreateCommand("delete from identity.levee_consent_requests where created_at < $1");
         command.Parameters.Add(new() { Value = time.GetUtcNow() - TimeSpan.FromDays(1) });
         await command.ExecuteNonQueryAsync(ct);
+        // A client forgotten is never met again under its application's id: what was chosen for it goes with it.
+        await using var choices = identity.CreateCommand("""
+            delete from identity.levee_staff_choices s
+            where not exists (select from identity."OpenIddictApplications" a where a."Id" = s.application_id)
+            """);
+        await choices.ExecuteNonQueryAsync(ct);
+    }
+
+    /// <summary>
+    /// What a staff member just granted a client on a resource under a grant, by the authorization it made: what their next
+    /// connection there starts from, in place of the one before.
+    /// </summary>
+    public async Task RememberAsync(StaffChoice choice, CancellationToken ct)
+    {
+        await using var command = identity.CreateCommand("""
+            insert into identity.levee_staff_choices (subject, grant_id, application_id, resource, authorization_id, granted, writes, recorded_at)
+            values ($1, $2, $3, $4, $5, $6, $7, $8)
+            on conflict (subject, grant_id, application_id, resource) do update
+              set authorization_id = excluded.authorization_id, granted = excluded.granted, writes = excluded.writes, recorded_at = excluded.recorded_at
+            """);
+        command.Parameters.Add(new() { Value = choice.Subject });
+        command.Parameters.Add(new() { Value = choice.Grant });
+        command.Parameters.Add(new() { Value = choice.Application });
+        command.Parameters.Add(new() { Value = choice.Resource });
+        command.Parameters.Add(new() { Value = choice.Authorization });
+        command.Parameters.Add(new() { Value = choice.Granted.ToArray() });
+        command.Parameters.Add(new() { Value = choice.Writes.ToArray() });
+        command.Parameters.Add(new() { Value = time.GetUtcNow() });
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    /// <summary>What <paramref name="subject"/> last granted the client on the resource under <paramref name="grant"/>; null where nothing's remembered.</summary>
+    public async Task<StaffChoice?> RememberedAsync(string subject, Guid grant, string application, string resource, CancellationToken ct)
+    {
+        await using var command = identity.CreateCommand("""
+            select authorization_id, granted, writes from identity.levee_staff_choices
+            where subject = $1 and grant_id = $2 and application_id = $3 and resource = $4
+            """);
+        command.Parameters.Add(new() { Value = subject });
+        command.Parameters.Add(new() { Value = grant });
+        command.Parameters.Add(new() { Value = application });
+        command.Parameters.Add(new() { Value = resource });
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct)
+            ? new(subject, grant, application, resource, reader.GetString(0), [.. reader.GetFieldValue<string[]>(1)], [.. reader.GetFieldValue<string[]>(2)])
+            : null;
+    }
+
+    /// <summary>What was remembered of the authorization <paramref name="id"/>, forgotten: its person revoked it.</summary>
+    public async Task ForgetChoicesAsync(string id, CancellationToken ct)
+    {
+        await using var command = identity.CreateCommand("delete from identity.levee_staff_choices where authorization_id = $1");
+        command.Parameters.Add(new() { Value = id });
+        await command.ExecuteNonQueryAsync(ct);
     }
 
     /// <summary>
@@ -236,7 +297,7 @@ internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] 
     private static async Task<ConsentRow?> ConsentAsync(NpgsqlConnection connection, string id, CancellationToken ct)
     {
         await using var read = new NpgsqlCommand("""
-            select a."Subject", c."ClientId", a."Properties" from identity."OpenIddictAuthorizations" a
+            select a."Subject", c."ClientId", a."Properties", a."Scopes" from identity."OpenIddictAuthorizations" a
               left join identity."OpenIddictApplications" c on c."Id" = a."ApplicationId"
               where a."Id" = $1 and a."Status" = 'valid'
             """, connection);
@@ -247,8 +308,9 @@ internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] 
             return null;
         }
         var properties = reader.IsDBNull(2) ? null : JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(reader.GetString(2));
+        var scopes = reader.IsDBNull(3) ? null : JsonSerializer.Deserialize<string[]>(reader.GetString(3));
         return new(reader.IsDBNull(0) ? null : reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1),
-            properties?.ToImmutableDictionary(StringComparer.Ordinal) ?? ImmutableDictionary<string, JsonElement>.Empty);
+            properties?.ToImmutableDictionary(StringComparer.Ordinal) ?? ImmutableDictionary<string, JsonElement>.Empty, [.. scopes ?? []]);
     }
 
     /// <summary>

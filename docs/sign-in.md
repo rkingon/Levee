@@ -1879,7 +1879,9 @@ holds what the page says (Levee's sentences, the page's to show or say its own w
 `<PostForm To="...">` renders its action, its antiforgery token and the fields its handler reads back, around the inputs
 a person fills in, each named as the state's member says (`Address`, `Name`, `Password`, `Code`). A form is null where
 its method isn't declared. A passkey's form carries its ceremony's attributes and the field its credential is written to,
-and `<PasskeyScript />` anywhere on the page runs the ceremony.
+and `<PasskeyScript />` anywhere on the page runs the ceremony. A consent page of the app's own gets each word's `Group`,
+whether it `Mutates`, whether its box starts `Selected` (what a staff member granted the client last time, or the reads on a
+first connection) and whether it's `New`; its `Answer` carries what the page showed, so a write is granted from it too.
 
 <!-- snippet: identity-pages -->
 ```csharp
@@ -2870,7 +2872,16 @@ every word of the roles they invite to (a member's to invite a member, the top r
   nothing could hold the connection to it as it's used.
 - **They select its words.** The consent page names the client, its host and where it returns, how it became known and
   that who runs it hasn't been verified, and offers the words the client asked for of those the resource offers staff,
-  each a checkbox: a word only reads selected, a word any write declares never selected for them, to be ticked by hand.
+  each a checkbox, grouped by what's before its first dot, by its line first and the word beside it, a write marked as
+  changing data. On a first connection a word only reads is selected, a word any write declares never selected for them,
+  to be ticked by hand. Connecting the same client to the same resource again, under the same grant, the page starts from
+  what they granted it last time, a write among it only if it was one then too (a word that has since become a write is
+  theirs to tick again), and marks every other word new, unticked; revoking the connection on Connected apps forgets it,
+  while its expiry or a reconnection replacing it doesn't. Select all and Select none, for the page and for each group, and
+  the count beside Allow work without script: the buttons post to the consent page itself, never to the authorization
+  endpoint, so nothing is answered until Allow, and the count follows each box by CSS, written by the server where styles
+  are blocked. A write is granted only from the page that showed it as one: the form carries what it showed, sealed to that
+  consent and client, and a write that page showed as a read is refused, the request started again.
   A client that asks for none is offered the reads alone, and one asking every word the resource's metadata lists is asked
   for the staff words among them (a member, for theirs). What's ticked is all it's granted, in no partition: a code or a
   refresh token is redeemed for the words its connection keeps at most, read from the token as the provider validated it,
@@ -2882,7 +2893,7 @@ every word of the roles they invite to (a member's to invite a member, the top r
   and lengthening them extends nothing already issued.
 - **The token:** the app's record, `(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject),
   IStaffDelegatePrincipal` with `Kind => SubjectKind.Operator`: no membership and no scope, granted by the access policy as
-  staff are, within the words selected (`access.not_granted`, and an MCP tool it lacks is 403 `insufficient_scope`). It's
+  staff are, within the words selected (`access.not_granted`, and an MCP tool it lacks, where it could be granted, is 403 `insufficient_scope`). It's
   held as each token is used, on the Host, a stream's recheck and its code's and refresh token's redemption alike, to the
   platform's grant it was issued under (revoked, it ends it, whichever grant matches the staff since) and to the
   connection, revoked on Connected apps (listed "as staff") or by the grant, or past its deadline as the app sets it now;
@@ -2982,6 +2993,36 @@ principal of its own, takes nothing.
 **Held:** a credential's secret reaches only the staff member who asked, freshly signed in, once. **You decide:** the
 Credentials page's look and path.
 
+### A call handing out words its connection lacks
+
+An operation that hands out access words (a key's, a client's, a role's) marks the input carrying them, so a connected
+client calling it without one of them is told which to ask for:
+
+<!-- snippet: hands-out-access -->
+```csharp
+// The words it hands out marked: a connected app calling it without one is asked to come back with it consented.
+[Operation("roles.define", "owner", Summary = "Defines a role of the tenant's own.", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record DefineRole(string Tenant, string Name, [property: HandsOutAccess] IReadOnlyList<string> Access) : IOperation<Guid>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+A delegate's MCP call (a member's connected app or a staff connection) whose token lacks a word it needs, the tool's own or
+one the call hands out, is answered `403 insufficient_scope`, its `scope` the words its consent holds that the person may
+still grant beside those it lacks: consenting again replaces the connection, so nothing it holds is lost. The client asks
+for that scope, the person consents on the page (what they granted before selected, what's lacking marked new), and the
+call made again goes through. Only where consenting again can give it every word: the resource offers each to that kind of
+caller (a member's roles in the token's partition grant it too), none handed out is Levee's own administration's, and the
+operation is one a member's delegate can run at all; otherwise the call goes on to its own refusal
+(`access.beyond_issuer`, `access.reserved`). An input the MCP server binds itself is never read, nor one of the wrong shape.
+Levee's own `levee.keys.issue` and `levee.clients.issue` are marked ([Credentials](admin.md#credentials-asked-by-the-model-taken-by-the-person)).
+
+**Held:** a mark on anything but a list of strings or one string doesn't start (the MCP server's tools are made at start);
+what's challenged is only ever said in HTTP's terms, the operation still deciding what its caller may hand out.
+**You decide:** which of your operations' inputs carry words they hand out.
+
 ### An access word's line
 
 Each word a resource offers is described once, in the line the consent page shows the member, beside the operations that
@@ -2996,9 +3037,9 @@ declare it in Contracts:
 
 A Host whose resource offers a word no line describes doesn't start. The same line is `catalog.json`'s `access` and
 OpenAPI's `x-levee-access-description` ([Clients](clients.md)). MCP's `tools/list` describes tools, each by its
-operation's summary: a delegate's call of a tool its token lacks is answered 403 with the word as the scope it needs, and
-a client that asks for it, where the resource offers it, reaches the consent page, where its line is
-([the decision](decisions/an-access-word-described-once.md)).
+operation's summary: a delegate's call of a tool its token lacks is answered 403 with the scope to ask for, that word
+beside what its consent holds ([above](#a-call-handing-out-words-its-connection-lacks)), and a client that asks for it
+reaches the consent page, where its line is ([the decision](decisions/an-access-word-described-once.md)).
 
 **Held:** a line anywhere but beside an operation of its word, twice, or not one line fails the build
 ([LEVEE154](rules.md#levee154-an-access-word-is-described-once-where-its-declared)); a word described twice or
@@ -3635,3 +3676,5 @@ leads are later; it's pending until its first token, as any client is, and read 
 - [Which addresses a code is sent to](decisions/an-address-admitted-before-its-code.md): the app's code delivery, and its
   sign-in decision.
 - [The client on a signed-in record](decisions/the-client-on-a-signed-in-record.md): asked of the app's sign-in decision.
+- [A staff connection's own role pinned in an organization](decisions/a-staff-connections-own-role-in-an-organization.md): held;
+  staff hold no membership, so a platform operation reads the organization's with `IMemberships.ListAsync(parent)`.

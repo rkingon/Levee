@@ -437,6 +437,22 @@ public enum Uncounted
 public sealed class SecretAttribute : Attribute;
 
 /// <summary>
+/// On an operation's input: the access words the operation hands out (a key's, a client's, words added to a client), a list of
+/// strings or one string. A third-party client calling it as an MCP tool, its token lacking one of them, is answered
+/// <c>403 insufficient_scope</c> naming the words it holds and those it lacks, where the person who connected it could consent to
+/// every one, so it asks them for those and calls again; otherwise the call goes on to the operation's own refusal
+/// (<c>access.beyond_issuer</c>). It only says so in HTTP's terms: what the caller may hand out is still the operation's to
+/// decide. A value the MCP server binds itself is never read. Property-only: <c>[property: HandsOutAccess]</c> on a positional
+/// record.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property)]
+[Brief("An operation that hands out access words (issues a key, a client or an invitation holding them), called by an AI's client",
+    Shape = "[property: HandsOutAccess] on the input that carries the words (IReadOnlyList<string>): a connected client lacking one is challenged 403 insufficient_scope for it, so its person consents to it and the call is made again.",
+    Index = "`[property: HandsOutAccess]` on the input carrying the words",
+    Doc = "docs/sign-in.md#A call handing out words its connection lacks")]
+public sealed class HandsOutAccessAttribute : Attribute;
+
+/// <summary>
 /// A value object written on the wire as a primitive by a converter of its own (a typed id as a string, a zip code, a
 /// date of birth): what every schema shows for it, since no schema can read the converter. A contract type written by
 /// its own converter declares one (LEVEE104).
