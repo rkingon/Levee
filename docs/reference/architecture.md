@@ -204,9 +204,10 @@ flowchart LR
   v13[/"acme_reports"/]
   v14[/"acme_tenant_ledger"/]
   v15[/"acme_texts"/]
-  v16[/"aws_s3"/]
-  v17[/"aws_ses"/]
-  v18[/"tenant_webhooks"/]
+  v16[/"avm"/]
+  v17[/"aws_s3"/]
+  v18[/"aws_ses"/]
+  v19[/"tenant_webhooks"/]
   a0 -->|declares provider| v0
   a0 -->|declares provider| v1
   a0 -->|declares provider| v2
@@ -226,6 +227,7 @@ flowchart LR
   a0 -->|declares provider| v16
   a0 -->|declares provider| v17
   a0 -->|declares provider| v18
+  a0 -->|declares provider| v19
   m0 -->|references| m1
   a0 -.->|maps its model| m1
   classDef solution stroke-dasharray: 4 4
@@ -575,9 +577,10 @@ C4Container
   System_Ext(v13, "acme_reports", "a vendor")
   System_Ext(v14, "acme_tenant_ledger", "a vendor")
   System_Ext(v15, "acme_texts", "a vendor")
-  System_Ext(v16, "aws_s3", "a vendor")
-  System_Ext(v17, "aws_ses", "a vendor")
-  System_Ext(v18, "tenant_webhooks", "a vendor")
+  System_Ext(v16, "avm", "a vendor")
+  System_Ext(v17, "aws_s3", "a vendor")
+  System_Ext(v18, "aws_ses", "a vendor")
+  System_Ext(v19, "tenant_webhooks", "a vendor")
   Rel(a6, db, "migrations in Examples.Adapters")
   Rel(a15, a6, "references Examples.Contracts")
   Rel(a6, v0, "declares provider")
@@ -599,4 +602,5 @@ C4Container
   Rel(a6, v16, "declares provider")
   Rel(a6, v17, "declares provider")
   Rel(a6, v18, "declares provider")
+  Rel(a6, v19, "declares provider")
 ```

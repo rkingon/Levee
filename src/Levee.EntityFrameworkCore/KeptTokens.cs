@@ -131,9 +131,9 @@ internal static class KeptTokenChecks
         var named = actions.Count == 1 ? $"{actions[0]} is" : $"{string.Join(", ", actions)} are";
         return found switch
         {
-            "missing" => NotInstalled.Format(named, $"{schema}'s Levee schema keeps no kept answer's tokens (an installation from before 0.29.0)"),
-            "ungranted" => NotInstalled.Format(named, $"the runtime role isn't granted {read}, {forget} and {refresh}"),
-            "reachable" => Reachable.Format(named, table),
+            "missing" => KeptTokenChecks.NotInstalled.Format(named, $"{schema}'s Levee schema keeps no kept answer's tokens (an installation from before 0.29.0)"),
+            "ungranted" => KeptTokenChecks.NotInstalled.Format(named, $"the runtime role isn't granted {read}, {forget} and {refresh}"),
+            "reachable" => KeptTokenChecks.Reachable.Format(named, table),
             _ => null,
         };
     }

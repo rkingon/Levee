@@ -2395,6 +2395,18 @@ A billed send's record would be written somewhere else than the operation's own 
 … …'s credential exchange answered success with no credential: there's nothing to authenticate the send with. Fix: answer the connection's credential, ProviderCredential.Bearer(<yourConnectionId>, <yourToken>), or the failure that kept it from being had.
 ```
 
+### Forget from read
+
+```text wrap
+… forgets …'s kept answers from a read: a forget is a write, committed with the operation's. Fix: forget from the handler of an operation that writes.
+```
+
+### Forget unreached
+
+```text wrap
+… forgets …'s kept answers shared across scopes, …, and its operation reaches only its own scope's. Fix: ….
+```
+
 ### Grant before saved
 
 ```text wrap
@@ -2465,6 +2477,48 @@ A billed send's record would be written somewhere else than the operation's own 
 
 ```text wrap
 ….… reads who consented (ReadsWhoConsented = true) and acts as Acts.…, and a pending consent's token is sent only to a read, before the app decides on it. Fix: [ProviderAction("<your-action>", Acts.Reads, ReadsWhoConsented = true)] on the vendor's read of its own user.
+```
+
+### Kept by another overload
+
+```text wrap
+… … keeps its answer, and …. Fix: send it with a read that keeps: ….
+```
+
+### Kept keep for unkept
+
+```text wrap
+… … reads its answer with KeepFor, and isn't marked to keep it (LEVEE291). Fix: [ProviderAction("…", Acts.Reads, Keeps = true)], or answer without KeepFor.
+```
+
+### Kept open body
+
+```text wrap
+… … keeps its answer, and its body, …, is …: whether it holds a secret, which its key would be made of, can't be told from its type (LEVEE292). Fix: send a vendor's record whose every member is a sealed record or a value, or take Keeps = true off.
+```
+
+### Kept read captures
+
+```text wrap
+… … keeps its answer, and its read captures …: an answer kept from one call's read is every later call's, so what the read made of one caller would be answered to the next (LEVEE291). Fix: make the read static (static reply => reply.Status switch { ... }), and map what's the caller's after SendAsync.
+```
+
+### Kept secret body
+
+```text wrap
+… … keeps its answer, and its body, …, holds a secret at …: its key would be made of it (LEVEE292). Fix: send a secret only as the action's credential (WithCredential), or take Keeps = true off.
+```
+
+### Kept unkeyable
+
+```text wrap
+… … keeps its answer, and is sent with …: a kept answer stands for an account Levee names without its secret. Fix: ….
+```
+
+### Kept unstored
+
+```text wrap
+… … keeps its answer, and nothing registered here keeps it: …. Fix: compose the app with its store, AddLeveePostgres<YourDbContext>(...); in a test of an adapter alone, register its wire, services.AddLeveeVendorWire("…").
 ```
 
 ### Key header set by hand
@@ -2549,6 +2603,12 @@ A billed send's record would be written somewhere else than the operation's own 
 
 ```text wrap
 … … is billed, and was sent from …'s handler, which runs in no unit of work Levee records beside (a subscription's). Fix: send it from an operation's handler: a subscription reads, and a lookup it needs is an operation it sends.
+```
+
+### No unit
+
+```text wrap
+… sends or forgets a kept action outside a unit of work, which its answers' tokens are read beside and forgotten in. Fix: send it from an operation's handler, through the port its adapter implements.
 ```
 
 ### Nothing recorded

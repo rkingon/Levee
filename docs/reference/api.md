@@ -3538,6 +3538,13 @@ there to write it with.
 - `static implicit operator Levee.Http.EventRead<TEvent>(Levee.Error! error) -> Levee.Http.EventRead<TEvent>`
 - `static implicit operator Levee.Http.EventRead<TEvent>(Levee.Http.EventRead word) -> Levee.Http.EventRead<TEvent>`
 
+**`Levee.Http.Kept<T>`**: What a kept action's read answered, and how long Levee keeps it (`ProviderReply.KeepFor`, `ProviderKeeping.KeepFor`): the reply decides, since a vendor may say "not found" inside a 200. A failure, or an answer read without `KeepFor`, is answered and never kept.
+
+- `Kept() -> void`
+- `Result { get; } -> Levee.Result<T>`: What the call answers.
+- `static implicit operator Levee.Http.Kept<T>(Levee.Error! error) -> Levee.Http.Kept<T>`
+- `static implicit operator Levee.Http.Kept<T>(Levee.Result<T> result) -> Levee.Http.Kept<T>`
+
 **`Levee.Http.LeveeDeliveryServiceCollectionExtensions`**
 
 - `static AddLeveeDelivery<TClient, TBody, TAnswer>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! action, System.Func<TBody!, Levee.Http.DevDelivery!>! delivery, System.Func<TBody!, TAnswer>! answer) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!`
@@ -3559,6 +3566,9 @@ there to write it with.
 
 - `Acts { get; } -> Levee.Http.Acts`
 - `Billed { get; set; } -> bool`: The vendor charges for every send it receives (a lookup billed per call), whatever the action does. Each send is recorded before it leaves, in a transaction of its own, and its outcome after (`IBilledSends`); Levee's retries send it again only after an attempt that failed before the wire (a provider's handler), since each one handed to the wire may have been a charge.
+- `Keeps { get; set; } -> bool`: A read whose answer is kept for the time its reply decides (`ProviderReply.KeepFor`), so asking again sends nothing, whatever has been written since: looked up at the send, after the call's admission and every hold of the send's, keyed by the scope, the holder, the credential's row (never its secret), the action and the request, and kept sealed in the app's shared store. Only an `Acts.Reads` action, sent with the provider's own credential or one sealed on a row.
+- `KeepsAcrossScopes { get; set; } -> bool`: A kept answer shared by every scope sending with the same credential row (the provider's own: every scope), its holder still apart: whether the vendor's terms allow one account's answer to be handed to every tenant using it is the app's to read in its contract. Only with `ProviderActionAttribute.Keeps`.
+- `KeepsVersion { get; set; } -> int`: Moves every key the action's answers are kept under: raised when its read maps the vendor's reply differently and the record it keeps hasn't changed (a changed record or converter moves them itself). Only with `ProviderActionAttribute.Keeps`.
 - `KeyHeader { get; set; } -> string?`: The header an `Acts.ByKey` action sends its key in, when the vendor doesn't take the IETF's `Idempotency-Key`. Not for any other action, which sends none; one place of the three.
 - `KeyMember { get; set; } -> string?`: The top-level member of its body, as the wire names it, an `Acts.ByKey` action's key is in, where the vendor reads it there: the body carries the send id `ProviderRequest.WithIdempotencyKey` is handed, Levee writes the vendor's key in its place, and every attempt sends that body. One place of the three.
 - `KeyQuery { get; set; } -> string?`: The query parameter an `Acts.ByKey` action sends its key in, where the vendor reads it there: `ProviderRequest.WithIdempotencyKey` adds it, and nothing else may name it. One place of the three.
@@ -3577,9 +3587,13 @@ there to write it with.
 
 **`Levee.Http.ProviderClient<TClient>`**: What a typed provider client sends through: its vendor's base address and authentication, configured once where it's registered, its timeouts and retries, its failures as Levee's, an event and a log per attempt. Each send is made from one of `TClient`'s actions, the method marked `ProviderActionAttribute` it's called in, which says what it does at the vendor. Made only by its registration, so no other HttpClient reaches the vendor.
 
+- `ForgetAsync(Levee.Http.ProviderCredential! credential, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Forgets every answer kept under `credential`'s row (every slot on it), for this operation's scope and holder; a platform operation's forget reaches the answers shared across scopes too. Committed with the operation's write.
+- `ForgetAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Forgets every answer kept under the provider's own credential, for this operation's scope and holder; a platform operation's forget reaches the answers shared across scopes too. Committed with the operation's write.
+- `ForgetAsync(string! action, Levee.Http.ProviderRequest! request, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Forgets the answer kept for `request`, as the kept action whose method is `action` (`nameof(YourAction)`) would send it (erasure, an answer found wrong); one shared across scopes only from a platform operation. Committed with the operation's write.
 - `SendAsync<T>(System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<T>>!>! call, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<T>>!`
 - `SendAsync<T>(System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<T>>!>! call, string! key, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<Levee.Landing<T>!>>!>! landed, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<T>>!`
 - `SendAsync<T>(System.Func<string!, System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<T>>!>! call, string! key, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<T>>!`
+- `SendAsync<TResponse>(Levee.Http.ProviderRequest! request, System.Func<Levee.Http.ProviderReply!, Levee.Http.Kept<TResponse>>! read, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<TResponse>>!`
 - `SendAsync<TResponse>(Levee.Http.ProviderRequest! request, System.Func<Levee.Http.ProviderReply!, Levee.Result<TResponse>>! read, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<Levee.Landing<TResponse>!>>!>! landed, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<TResponse>>!`
 - `SendAsync<TResponse>(Levee.Http.ProviderRequest! request, System.Func<Levee.Http.ProviderReply!, Levee.Result<TResponse>>! read, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<TResponse>>!`
 - `SendAsync<TResponse>(Levee.Http.ProviderRequest! request, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<Levee.Landing<TResponse>!>>!>! landed, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<TResponse>>!`
@@ -3629,6 +3643,10 @@ there to write it with.
 - `Skip() -> Levee.Http.EventRead`: The event is passed over (a vendor's ping, metadata the action doesn't map): the stream reads on.
 - `Unexpected(string? why = null) -> Levee.Error!`: An event the action doesn't read: `LeveeErrors.ProviderUnexpectedResponse`, ending the stream.
 
+**`Levee.Http.ProviderKeeping`**: How a kept action's read keeps what it read: `reply.Read<T>().KeepFor(TimeSpan.FromDays(14))`.
+
+- `static KeepFor<T>(this Levee.Result<T> result, System.TimeSpan time) -> Levee.Http.Kept<T>`
+
 **`Levee.Http.ProviderKey`**: Where a provider's own key goes on each send that reaches its vendor, read from the provider's key record (`[Settings("Section", KeyOf = typeof(TheProvider))]`) by the members it names: Levee reads them itself, from the values the record was bound with, as the send is handed to the wire, so no code of the app's runs with the key and a send Development answers itself never has it. Handed to `AddLeveeKey`.
 
 - `static Basic<TKey>(System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! username, System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! password) -> Levee.Http.ProviderKey!`
@@ -3663,6 +3681,7 @@ there to write it with.
 - `Events<TEvent>() -> Levee.Result<Levee.Http.ProviderStream<TEvent>!>`
 - `Events<TEvent>(System.Func<Levee.Http.ProviderEvent!, Levee.Http.EventRead<TEvent>>! read, bool endsWithEvent = false) -> Levee.Result<Levee.Http.ProviderStream<TEvent>!>`
 - `Header(string! name) -> string?`: The first value of a header the vendor sent (a `Location`, its request's id), or null.
+- `KeepFor<T>(T value, System.TimeSpan time) -> Levee.Http.Kept<T>`
 - `Read<T>() -> Levee.Result<T>`
 - `Status { get; } -> System.Net.HttpStatusCode`
 - `Unexpected(string? why = null) -> Levee.Error!`: The answer isn't one the action reads (a status it doesn't expect, a record its values break): `LeveeErrors.ProviderUnexpectedResponse`, which repeating can't help.
@@ -3675,6 +3694,7 @@ there to write it with.
 - `static Delete(string! path, Levee.Http.ProviderContent! content) -> Levee.Http.ProviderRequest!`: A DELETE carrying `content`, for a vendor whose API requires a body on one.
 - `static Delete<TBody>(Levee.TenantEndpoint! endpoint, TBody body) -> Levee.Http.ProviderRequest!`
 - `static Delete<TBody>(string! path, TBody body) -> Levee.Http.ProviderRequest!`
+- `Fresh() -> Levee.Http.ProviderRequest!`: The same request asked of the vendor whatever's kept, where its action keeps its answer (`ProviderActionAttribute.Keeps`): this call skips the lookup, and an answer its read keeps replaces the one kept before, for every later call.
 - `static Get(Levee.TenantEndpoint! endpoint) -> Levee.Http.ProviderRequest!`: A GET of a tenant's endpoint, the one on the connection the operation loaded: its URL whole, opened as it's sent, through a client registered with `AddLeveeEndpointProvider`.
 - `static Get(string! path) -> Levee.Http.ProviderRequest!`: A GET of `path`, relative to the base address the provider was registered with.
 - `static Patch(Levee.TenantEndpoint! endpoint, Levee.Http.ProviderContent! content) -> Levee.Http.ProviderRequest!`: A PATCH of `content` to a tenant's endpoint.

@@ -1314,3 +1314,33 @@ This consent's begin, …, and its finish, …, …: a person's consent for a ho
 ```text wrap
 … adds an external sign-in scheme, and the Host's sign-in declares no external logins, so no page offers it and a request it's asked for would fail on its options (a client id never set): the Host refuses to start. Fix: declare them where the Host composes sign-in, builder.AddLeveeHost(host => host.Identity(o => o.SignIn.ExternalLogins(), auth => auth.…)), or take the scheme out
 ```
+
+## LEVEE290: A kept answer is a read's
+
+```text wrap
+… keeps its answer (Keeps = true) and acts as Acts.…: only a read's answer is the same when it's asked again, and a change kept would be done once and answered after as if done again. Fix: where it changes nothing at the vendor, [ProviderAction("…", Acts.Reads, Keeps = true)]; where it changes something, take Keeps = true off
+```
+
+```text wrap
+… sets … without Keeps = true, and … says only how a kept answer is kept: nothing is. Fix: add Keeps = true beside it, [ProviderAction("…", Acts.Reads, Keeps = true)], or take … off
+```
+
+## LEVEE291: A kept answer's time is its reply's
+
+```text wrap
+… keeps a reply with KeepFor outside the read of an action marked Keeps = true: nothing keeps it, and the time it names reads as if something did. Fix: read it in the kept action's own send, [ProviderAction("<your-action>", Acts.Reads, Keeps = true)] with vendor.SendAsync(<yourRequest>, static reply => reply.Read<YourRecord>().KeepFor(<yourTime>), ct); or answer without KeepFor
+```
+
+```text wrap
+… is marked Keeps = true, and no read of its says how long an answer is kept: nothing would be. Fix: read its answer with KeepFor, vendor.SendAsync(<yourRequest>, static reply => reply.Read<YourRecord>().KeepFor(<yourTime>), ct), <yourTime> as long as the vendor's answer stays true; or take Keeps = true off
+```
+
+```text wrap
+… keeps its answer, and its read isn't static: an answer kept from one call's read is every later call's, so what the read took of one caller would be answered to the next. Fix: make the read static, static reply => reply.Read<YourRecord>().KeepFor(<yourTime>), and map what's the caller's after SendAsync returns
+```
+
+## LEVEE292: A kept request carries no secret
+
+```text wrap
+… keeps its answer, and its request carries …, a secret: the answer's key would be made of it. Fix: send a secret only as the action's credential, WithCredential(ProviderCredential.Header(<yourConnection>.<YourKey>, "<Your-Key-Header>", k => k.<YourSecret>)); or take Keeps = true off
+```
