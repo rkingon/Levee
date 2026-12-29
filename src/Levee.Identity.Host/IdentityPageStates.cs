@@ -342,9 +342,20 @@ public sealed class SignedOutState
 public sealed class ConsentState
 {
     internal ConsentState(string? refused, string clientName, string clientHost, string redirectHost, bool loopback, bool registered, string resourceName,
-        IReadOnlyList<ConsentWord> words, IReadOnlyList<ConsentPartition> partitions, PostTarget? answer, string consents, bool staff = false) =>
-        (Refused, ClientName, ClientHost, RedirectHost, Loopback, Registered, ResourceName, Words, Partitions, Answer, Consents, Staff) =
-        (refused, clientName, clientHost, redirectHost, loopback, registered, resourceName, words, partitions, answer, consents, staff);
+        IReadOnlyList<ConsentWord> words, IReadOnlyList<ConsentPartition> partitions, PostTarget? answer, string consents, bool staff = false, PostTarget? select = null) =>
+        (Refused, ClientName, ClientHost, RedirectHost, Loopback, Registered, ResourceName, Words, Partitions, Answer, Consents, Staff, Select) =
+        (refused, clientName, clientHost, redirectHost, loopback, registered, resourceName, words, partitions, answer, consents, staff, select);
+
+    /// <summary>
+    /// Staff selecting without answering: a form posting the word boxes (<see cref="WordField"/>) and one <see cref="SelectField"/>
+    /// valued <c>all</c>, <c>none</c>, <c>all:</c> or <c>none:</c> and a <see cref="ConsentWord.Group"/>, or <c>count</c>; answered
+    /// with this page again, its boxes so, the consent still waiting. A write's box is kept only as this page showed it. Null for a
+    /// member, and where <see cref="Refused"/>.
+    /// </summary>
+    public PostTarget? Select { get; }
+
+    /// <summary>A selection's field.</summary>
+    public const string SelectField = ThirdParty.SelectField;
 
     /// <summary>
     /// Staff connect it, for themselves, in no partition: each word is a checkbox named <see cref="WordField"/>, valued the word,

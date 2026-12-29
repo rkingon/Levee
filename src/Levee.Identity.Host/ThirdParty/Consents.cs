@@ -34,8 +34,11 @@ internal sealed class ConsentList(IOpenIddictAuthorizationManager authorizations
         {
             return false;
         }
-        await delegates.RevokeAsync(authorization, ct);
-        await store.ForgetChoicesAsync(id.ToString(), ct);
+        await using (await StaffTurnAsync(authorization, wait: null, ct))
+        {
+            await delegates.RevokeAsync(authorization, ct);
+            await store.ForgetChoicesAsync(id.ToString(), ct);
+        }
         return true;
     }
 
@@ -51,12 +54,37 @@ internal sealed class ConsentList(IOpenIddictAuthorizationManager authorizations
         {
             return false;
         }
-        if (!await delegates.RevokeAsync(authorization, call, ct))
+        // Bounded as the revocation's own wait is: a reconnection holding the turn may be waiting on this very call.
+        await using (await StaffTurnAsync(authorization, call.SentBy is null ? TimeSpan.FromSeconds(5) : TimeSpan.Zero, ct) ?? throw Held(call, id))
         {
-            throw Held(call, id);
+            if (!await delegates.RevokeAsync(authorization, call, ct))
+            {
+                throw Held(call, id);
+            }
+            await store.ForgetChoicesAsync(id.ToString(), ct);
         }
-        await store.ForgetChoicesAsync(id.ToString(), ct);
         return true;
+    }
+
+    // A staff connection's revocation takes the turn its client's connections are made under, which a grant holds until it has
+    // remembered its choices: nothing it forgets is remembered again after it. Null where a bounded wait ran out.
+    private async Task<IAsyncDisposable?> StaffTurnAsync(object authorization, TimeSpan? wait, CancellationToken ct)
+    {
+        if (!(await authorizations.GetPropertiesAsync(authorization, ct)).ContainsKey(ThirdParty.GrantProperty)
+            || await authorizations.GetApplicationIdAsync(authorization, ct) is not { } applicationId
+            || await applications.FindByIdAsync(applicationId, ct) is not { } application || await applications.GetClientIdAsync(application, ct) is not { } clientId)
+        {
+            return NoTurn.Instance;
+        }
+        var key = ThirdPartyStore.StaffTurn(clientId);
+        return wait is { } most ? await store.TryTurnAsync(key, most, ct) : await store.TurnAsync(key, ct);
+    }
+
+    private sealed class NoTurn : IAsyncDisposable
+    {
+        public static readonly NoTurn Instance = new();
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     private static OperationRefusedException Held(OperationContext call, Guid id) =>

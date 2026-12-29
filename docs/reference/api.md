@@ -2358,6 +2358,8 @@ there to write it with.
 - `Refused { get; } -> string?`: Why there's nothing to answer; null otherwise.
 - `Registered { get; } -> bool`: It registered itself here, rather than being known by its metadata document.
 - `ResourceName { get; } -> string!`: The resource it would act on.
+- `Select { get; } -> Levee.Web.PostTarget?`: Staff selecting without answering: a form posting the word boxes (`ConsentState.WordField`) and one `ConsentState.SelectField` valued `all`, `none`, `all:` or `none:` and a `ConsentWord.Group`, or `count`; answered with this page again, its boxes so, the consent still waiting. A write's box is kept only as this page showed it. Null for a member, and where `ConsentState.Refused`.
+- `const SelectField = "levee_select" -> string!`: A selection's field.
 - `Staff { get; } -> bool`: Staff connect it, for themselves, in no partition: each word is a checkbox named `ConsentState.WordField`, valued the word, checked where `ConsentWord.Selected`; what's checked is all it's granted. `ConsentState.Partitions` is empty. A write is granted only from the page that showed it as one: `ConsentState.Answer` carries what this page shows.
 - `const WordField = "levee_word" -> string!`: A word's field, one per word staff select.
 - `Words { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ConsentWord!>!`: What it would be allowed: each access word, by its line.

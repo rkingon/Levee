@@ -172,5 +172,5 @@ internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartySt
             ? AppPages.Form(HttpContext, Action, [.. Asked.Select(a => (a.Key, (string?)a.Value)), (ThirdParty.ConsentField, Id.ToString()),
                 .. Staff ? [(ThirdParty.ShownField, (string?)Shown)] : Array.Empty<(string, string?)>()])
             : null,
-        Consents, Staff);
+        Consents, Staff, Refused is null && Staff ? AppPages.Form(HttpContext, SelectAction, (ThirdParty.ShownField, Shown)) : null);
 }

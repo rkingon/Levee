@@ -262,4 +262,36 @@ public sealed partial class IdentityHostTests
         Assert.True(string.IsNullOrEmpty(beyondRole.Challenge), beyondRole.Challenge);
         Assert.True(Failed(beyondRole.Body), beyondRole.Body.ToString());
     }
+
+    [Fact]
+    public async Task An_apps_own_consent_page_selects_through_its_state_on_a_moved_page_and_the_consent_still_waits_for_its_answer()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await ThirdPartyHostAsync(db, methods: m => Decided(m.Passwords()), clients: t => t.Staff(), staff: true, staffAccess: CredentialWords,
+            identity: o =>
+            {
+                o.Paths.Pages.Consent = "/allow";
+                o.Pages.Consent<AppConsent>();
+            });
+        using var http = Connector(app);
+        await StaffAsync(app, "kim.ops@example.test", "Correct-horse-90");
+        var flow = Start(scope: string.Join(' ', CredentialWords));
+
+        using var asked = await FreshlyAsync(http, flow.Authorize, "kim.ops@example.test", "Correct-horse-90");
+        var page = await http.GetStringAsync(asked.Headers.Location!.ToString().TrimStart('/'), Ct);
+        var select = RenderedForm(page, "id", "select");
+        using var selected = await SubmitAsync(http, select, Origin, (ConsentState.SelectField, "all:levee"));
+        var again = await selected.Content.ReadAsStringAsync(Ct);
+        var answer = RenderedForm(again, "id", "answer");
+        using var answered = await SubmitAsync(http, answer, Origin, (ConsentState.WordField, "levee.credentials.read"), (ConsentState.WordField, "levee.credentials.write"),
+            (ConsentState.DecisionField, ConsentState.Allow));
+
+        Assert.StartsWith("/allow?id=", asked.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.StartsWith("/allow?id=", select.Action, StringComparison.Ordinal);
+        Assert.Contains("handler=Select", select.Action, StringComparison.Ordinal);
+        Assert.Contains("<p data-selected>levee.credentials.read</p>", page, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, selected.StatusCode);
+        Assert.Contains("<p data-selected>levee.credentials.read levee.credentials.write</p>", again, StringComparison.Ordinal);
+        Assert.NotNull(Returned(answered)["code"]);
+    }
 }

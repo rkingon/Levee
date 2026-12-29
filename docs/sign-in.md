@@ -1881,7 +1881,8 @@ a person fills in, each named as the state's member says (`Address`, `Name`, `Pa
 its method isn't declared. A passkey's form carries its ceremony's attributes and the field its credential is written to,
 and `<PasskeyScript />` anywhere on the page runs the ceremony. A consent page of the app's own gets each word's `Group`,
 whether it `Mutates`, whether its box starts `Selected` (what a staff member granted the client last time, or the reads on a
-first connection) and whether it's `New`; its `Answer` carries what the page showed, so a write is granted from it too.
+first connection) and whether it's `New`; its `Answer` carries what the page showed, so a write is granted from it too, and
+`Select` posts a selection (every word, none, a group's, or the count) that answers nothing.
 
 <!-- snippet: identity-pages -->
 ```csharp

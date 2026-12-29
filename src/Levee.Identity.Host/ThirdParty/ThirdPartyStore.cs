@@ -348,6 +348,49 @@ internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] 
     }
 
     /// <summary>
+    /// As <see cref="TurnAsync"/>, waiting at most <paramref name="wait"/> (zero: one try): null where it ran out, nothing held,
+    /// for a caller whose turn's holder may be waiting on it.
+    /// </summary>
+    public async Task<IAsyncDisposable?> TryTurnAsync(string key, TimeSpan wait, CancellationToken ct)
+    {
+        var admitted = await held.AdmitAsync(ct);
+        NpgsqlConnection? connection = null;
+        try
+        {
+            connection = await identity.OpenConnectionAsync(ct);
+            await using var take = new NpgsqlCommand("select pg_try_advisory_lock(hashtextextended('levee_consents:' || $1, 0))", connection);
+            take.Parameters.Add(new() { Value = key });
+            var until = time.GetUtcNow() + wait;
+            while (!(bool)(await take.ExecuteScalarAsync(ct))!)
+            {
+                if (time.GetUtcNow() >= until)
+                {
+                    await connection.DisposeAsync();
+                    await admitted.DisposeAsync();
+                    return null;
+                }
+                await Task.Delay(TimeSpan.FromMilliseconds(50), ct);
+            }
+        }
+        catch
+        {
+            try
+            {
+                if (connection is not null)
+                {
+                    await connection.DisposeAsync();
+                }
+            }
+            finally
+            {
+                await admitted.DisposeAsync();
+            }
+            throw;
+        }
+        return new Turn(connection, key, admitted);
+    }
+
+    /// <summary>
     /// As <see cref="TurnAsync"/>, on <paramref name="connection"/>, which its caller already holds with its admission: the turn
     /// let go when disposed, the connection kept.
     /// </summary>

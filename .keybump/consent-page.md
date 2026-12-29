@@ -24,7 +24,7 @@ bump: minor
   script, none answering the consent ([decision](docs/decisions/a-consent-page-a-person-can-read.md)).
 - **A staff reconnection starts from what was granted last time:** same client, resource and grant; a word new since is
   marked, a write ticked only if it was one then; revoking on Connected apps forgets it. `ConsentWord.New` and
-  `ConsentWord.Group` for an app's own page ([decision](docs/decisions/a-staff-reconnection-starts-from-its-last-choices.md)).
+  `ConsentWord.Group`, and `ConsentState.Select` with `SelectField`, for an app's own page ([decision](docs/decisions/a-staff-reconnection-starts-from-its-last-choices.md)).
 - **A write is granted only from the page that showed it as one:** the consent's form carries what it showed, sealed.
 - **The consent page appends its framing policy to the Host's `Content-Security-Policy`** rather than replacing it.
 

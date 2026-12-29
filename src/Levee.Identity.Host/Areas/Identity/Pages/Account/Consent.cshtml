@@ -21,7 +21,7 @@
         .consent-group-head { justify-content: flex-end; margin: -0.25rem 0 0.25rem; }
         .consent-words { list-style: none; margin: 0; padding: 0; }
         .consent-word { display: flex; gap: 0.75rem; align-items: flex-start; padding: 0.5rem 0; border-top: 1px solid #eef0f2; }
-        .consent-word:first-child { border-top: 0; }
+        .consent-words li:first-child .consent-word { border-top: 0; }
         .consent-word input { margin: 0.3rem 0 0; padding: 0; width: 1rem; height: 1rem; flex: none; }
         .consent-word input:checked { counter-increment: chosen; }
         .consent-word input[data-changes]:checked { counter-increment: chosen changes; }
