@@ -120,4 +120,40 @@ public sealed class SharedRecordTests
             Assert.Contains("\"Acme.Address\":{\"kind\":\"record\"", (string)published.ConstructorArguments[1].Value!, StringComparison.Ordinal);
         }
     }
+
+    [Theory]
+    [InlineData("[SharedRecord] ", false)]
+    [InlineData("", true)]
+    public async Task What_a_process_keeps_may_hold_a_shared_record_no_operation_carries(string mark, bool refused)
+    {
+        var home = await HomeAsync(mark + "public sealed record Address(string City);");
+        var output = await Probe.CompileAsync("Application", """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Levee;
+            public sealed record Input(string Tenant, Acme.Address To);
+            public sealed class Run : IProcess<Input>
+            {
+                public Task RunAsync(Input input, ProcessContext context, CancellationToken ct) => Task.CompletedTask;
+            }
+            """, "App.Application", [GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration, home.Reference()]);
+
+        Assert.Equal(refused, output.Ids.Contains("LEVEE115"));
+    }
+
+    [Theory]
+    [InlineData("City", false)]
+    [InlineData("Town", true)]
+    public async Task A_required_vocabulary_describes_a_shared_record_no_operation_carries(string term, bool refused)
+    {
+        var home = await Probe.CompileAsync(new Probe.Settings("Contracts"), $$"""
+            using Levee;
+            [assembly: Vocabulary(typeof(Acme.Terms), Required = true)]
+            namespace Acme;
+            public static class Terms { public const string {{term}} = "Where it is."; }
+            [SharedRecord] public sealed record Address(string City);
+            """, "Acme.Contracts", GeneratorTests.Levee);
+
+        Assert.Equal(refused, home.Ids.Contains("LEVEE122"));
+    }
 }

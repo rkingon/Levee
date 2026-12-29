@@ -1,7 +1,7 @@
 ---
 status: built
 release: 0.30.0
-from: DealerStack
+from: a consumer
 ---
 
 # A record several modules' contracts carry (`[SharedRecord]`)
