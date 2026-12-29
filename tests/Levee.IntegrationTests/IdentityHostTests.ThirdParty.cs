@@ -321,7 +321,7 @@ public sealed partial class IdentityHostTests
         Assert.True(elsewhere.Body.GetProperty("result").GetProperty("isError").GetBoolean());
         var keys = await McpAsync(http, "tools/call", Call("identity_keys_list", new { scope = "acme" }), token);
         Assert.Equal(HttpStatusCode.Forbidden, keys.Status);
-        Assert.Contains("error=\"insufficient_scope\", scope=\"keys\"", keys.Challenge, StringComparison.Ordinal);
+        Assert.Contains("error=\"insufficient_scope\", scope=\"integration keys\"", keys.Challenge, StringComparison.Ordinal);
 
         // A token in the address is refused, whatever it is.
         var addressed = await McpAsync(http, "tools/list", new { }, token: null, path: "mcp?access_token=" + token);
@@ -718,8 +718,10 @@ public sealed partial class IdentityHostTests
         // A client known by its metadata document: its host, and that no one vouches for who runs it.
         var asked = await SignedInAsync(http, Start(scope: "integration keys").Authorize, "gus@example.test", "Correct-horse-30");
         var page = await PageAsync(asked);
-        Assert.Contains("<li><code>integration</code>: Read and touch the tenant's integration probes.</li>", page, StringComparison.Ordinal);
-        Assert.Contains("<li><code>keys</code>: Issue the tenant's keys and hand its clients over.</li>", page, StringComparison.Ordinal);
+        // Each by its line first, the word beside it, in a group of its own; a member's consent has no boxes to tick.
+        Assert.Matches("(?s)<legend>integration</legend>.*<span class=\"consent-line\">Read and touch the tenant's integration probes.</span>\\s*<span class=\"consent-meta\">\\s*<code>integration</code>", page);
+        Assert.Matches("(?s)<legend>keys</legend>.*<span class=\"consent-line\">Issue the tenant's keys and hand its clients over.</span>\\s*<span class=\"consent-meta\">\\s*<code>keys</code>", page);
+        Assert.DoesNotContain("type=\"checkbox\"", page, StringComparison.Ordinal);
         Assert.Contains("Its name is the one its own document at <code>client.example</code> gives; who runs it hasn't been verified.", page, StringComparison.Ordinal);
         Assert.DoesNotContain("It registered itself", page, StringComparison.Ordinal);
 

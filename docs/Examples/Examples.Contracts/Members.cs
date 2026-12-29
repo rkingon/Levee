@@ -29,11 +29,14 @@ public enum MemberRole
 // begin-snippet: tenant-roles-contract
 // A role the tenant defines for its own people: a name and the access words it grants, of those the app lets a tenant hand out.
 // Defined at the organization over the tenant where it has one (from its level), else at the tenant.
+// begin-snippet: hands-out-access
+// The words it hands out marked: a connected app calling it without one is asked to come back with it consented.
 [Operation("roles.define", "owner", Summary = "Defines a role of the tenant's own.", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
-public sealed record DefineRole(string Tenant, string Name, IReadOnlyList<string> Access) : IOperation<Guid>, IScopedOperation
+public sealed record DefineRole(string Tenant, string Name, [property: HandsOutAccess] IReadOnlyList<string> Access) : IOperation<Guid>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
+// end-snippet
 
 [Operation("roles.list", "member", Summary = "The roles that may be granted in the tenant.")]
 public sealed record ListRoles(string Tenant) : IOperation<IReadOnlyList<TenantRoleView>>, IScopedOperation

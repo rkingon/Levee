@@ -16,7 +16,7 @@ public sealed record KeyListed(Guid Id, string Prefix, IReadOnlyList<string> Acc
 [LeveeModuleOperation("api_access")]
 [Operation("levee.keys.issue", "levee.credentials.write", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent,
     Summary = "Asks for an API key at a scope key; the staff person takes its secret on the Host's page.")]
-public sealed record IssueKey(Guid Request, string ScopeKey, IReadOnlyList<string> Access, string? Holder = null, DateTimeOffset? ExpiresAt = null)
+public sealed record IssueKey(Guid Request, string ScopeKey, [property: HandsOutAccess] IReadOnlyList<string> Access, string? Holder = null, DateTimeOffset? ExpiresAt = null)
     : IOperation<CredentialAsked>;
 
 /// <summary>Revokes the key <c>Id</c> at <c>ScopeKey</c> (and <c>Holder</c>) at once: false where there's no such key unrevoked.</summary>
@@ -38,7 +38,7 @@ public sealed record ClientListed(Guid Id, string ClientId, IReadOnlyList<string
 [LeveeModuleOperation("api_access")]
 [Operation("levee.clients.issue", "levee.credentials.write", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent,
     Summary = "Asks for an OAuth client at a scope key or an organization; the staff person takes its secret on the Host's page.")]
-public sealed record IssueClient(Guid Request, IReadOnlyList<string> Access, string? ScopeKey = null, string? Organization = null) : IOperation<CredentialAsked>;
+public sealed record IssueClient(Guid Request, [property: HandsOutAccess] IReadOnlyList<string> Access, string? ScopeKey = null, string? Organization = null) : IOperation<CredentialAsked>;
 
 /// <summary>Revokes the client <c>Id</c> at once: no token is issued to it again, and none it holds is honored.</summary>
 [LeveeModuleOperation("api_access")]
@@ -54,7 +54,7 @@ public sealed record RevokeClient(Guid Id, string? ScopeKey = null, string? Orga
 [LeveeModuleOperation("api_access")]
 [Operation("levee.clients.change_access", "levee.credentials.write", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Destructive = true,
     Summary = "Adds and removes access words of an OAuth client at a scope key or an organization, its secret unchanged.")]
-public sealed record ChangeClientAccess(Guid Id, IReadOnlyList<string> Add, IReadOnlyList<string> Remove, string? ScopeKey = null, string? Organization = null)
+public sealed record ChangeClientAccess(Guid Id, [property: HandsOutAccess] IReadOnlyList<string> Add, IReadOnlyList<string> Remove, string? ScopeKey = null, string? Organization = null)
     : IOperation<bool>;
 
 /// <summary>A credential asked for: a receipt the staff person who asked redeems on the Host's own page, signed in.</summary>

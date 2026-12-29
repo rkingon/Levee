@@ -576,4 +576,28 @@ public sealed partial class IdentityHostTests
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(http, "identity.tenant_read", new { scope = "acme:live" }, token)).Status);
         Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(http, "identity.whoami", new { }, token)).Status);
     }
+
+    /// <summary>
+    /// levee.clients.change_access marks the words it adds as handed out: a staff connection lacking one is challenged for it, as
+    /// an issuance's is; the words it removes hand nothing out, so a narrowing is never challenged.
+    /// </summary>
+    [Fact]
+    public async Task A_change_adding_a_word_its_connection_lacks_is_challenged_for_it_and_a_removal_never_is()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await CredentialsHostAsync(db);
+        using var http = Connector(app);
+        await StaffAsync(app, "kim.ops@example.test", "Correct-horse-99");
+        string[] administration = ["levee.credentials.read", "levee.credentials.write"];
+        var (flow, _, form) = await StaffPageAsync(http, "kim.ops@example.test", "Correct-horse-99", string.Join(' ', administration));
+        var token = await AllowedAsync(http, flow, form, words: administration);
+        object Change(string[] add, string[] remove) => Call("levee_clients_change_access", new { id = Guid.NewGuid(), add, remove, scopeKey = "acme" });
+
+        var adding = await McpAsync(http, "tools/call", Change(["integration"], []), token);
+        var removing = await McpAsync(http, "tools/call", Change([], ["integration"]), token);
+
+        Assert.Equal(HttpStatusCode.Forbidden, adding.Status);
+        Assert.Contains("error=\"insufficient_scope\", scope=\"integration levee.credentials.read levee.credentials.write\"", adding.Challenge, StringComparison.Ordinal);
+        Assert.True(string.IsNullOrEmpty(removing.Challenge), removing.Challenge);
+    }
 }

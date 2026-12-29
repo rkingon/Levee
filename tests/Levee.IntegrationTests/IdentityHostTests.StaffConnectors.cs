@@ -67,6 +67,17 @@ public sealed partial class IdentityHostTests
         return (page, [.. Hidden().Matches(page).Select(m => KeyValuePair.Create(WebUtility.HtmlDecode(m.Groups[1].Value), WebUtility.HtmlDecode(m.Groups[2].Value)))]);
     }
 
+    /// <summary>The consent page's words as it shows them: each word, whether its box is ticked, and whether it's marked as changing data or new.</summary>
+    private static List<(string Word, bool Ticked, bool Changes, bool New)> Words(string page) =>
+        [.. WordRow().Matches(page).Select(m => (WebUtility.HtmlDecode(WordCode().Match(m.Value).Groups[1].Value), m.Value.Contains("checked=\"checked\"", StringComparison.Ordinal),
+            m.Value.Contains("consent-badge-changes", StringComparison.Ordinal), m.Value.Contains("consent-badge-new", StringComparison.Ordinal)))];
+
+    [System.Text.RegularExpressions.GeneratedRegex("<li>\\s*<label class=\"consent-word\">.*?</li>", System.Text.RegularExpressions.RegexOptions.Singleline)]
+    private static partial System.Text.RegularExpressions.Regex WordRow();
+
+    [System.Text.RegularExpressions.GeneratedRegex("<code>([^<]+)</code>")]
+    private static partial System.Text.RegularExpressions.Regex WordCode();
+
     /// <summary>The staff member's answer: allowed, with the words they selected.</summary>
     private static Task<HttpResponseMessage> SelectedAsync(HttpClient http, List<KeyValuePair<string, string>> form, params string[] words) =>
         http.PostAsync("connect/authorize", new FormUrlEncodedContent([.. form, KeyValuePair.Create("levee_decision", "allow"),
@@ -127,8 +138,12 @@ public sealed partial class IdentityHostTests
         // The very token the Host validated binds the record: staff, as a module's staff-only operation's gate judges them.
         Assert.Contains("\"staff\":true", Tool(look.Body), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Forbidden, change.Status);
-        Assert.Contains("error=\"insufficient_scope\", scope=\"ops.write\"", change.Challenge, StringComparison.Ordinal);
-        Assert.Equal(HttpStatusCode.Forbidden, tenant.Status);
+        // What it holds asked for again beside what it lacks: consenting again replaces the connection.
+        Assert.Contains("error=\"insufficient_scope\", scope=\"ops.read ops.write\"", change.Challenge, StringComparison.Ordinal);
+        // A member's word is none a staff connection could be granted: no challenge, the call's own refusal.
+        Assert.Equal(HttpStatusCode.OK, tenant.Status);
+        Assert.True(Failed(tenant.Body), tenant.Body.ToString());
+        Assert.True(string.IsNullOrEmpty(tenant.Challenge), tenant.Challenge);
         Assert.Equal(["identity_ops_consents", "identity_ops_look"], listed.Body.GetProperty("result").GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString())
             .Where(n => n!.StartsWith("identity_", StringComparison.Ordinal)));
     }
@@ -148,9 +163,7 @@ public sealed partial class IdentityHostTests
         var tokens = await ExchangeAsync(http, flow, Returned(await SelectedAsync(http, again, "ops.read", "ops.write"))["code"]!);
         var change = await McpAsync(http, "tools/call", Call("identity_ops_change", new { note = "n" }), tokens.GetProperty("access_token").GetString());
 
-        Assert.Contains("value=\"ops.read\" checked=\"checked\"", page, StringComparison.Ordinal);
-        Assert.Contains("value=\"ops.write\" /> <code>ops.write</code>", page, StringComparison.Ordinal);
-        Assert.Contains("(changes data)", page, StringComparison.Ordinal);
+        Assert.Equal([("ops.read", true, false, false), ("ops.write", false, true, false)], Words(page));
         Assert.Equal("invalid_scope", System.Web.HttpUtility.ParseQueryString(none.Headers.Location!.Query)["error"]);
         Assert.False(Failed(change.Body), change.Body.ToString());
         await using var owner = new NpgsqlConnection(db.Owner);
@@ -750,7 +763,7 @@ public sealed partial class IdentityHostTests
 
         Assert.Contains($$"""{"kind":"StaffConnection","subject":"{{kim}}","recorded":"operator","staff":true}""", Tool(look.Body), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Forbidden, change.Status);
-        Assert.Contains("error=\"insufficient_scope\", scope=\"ops.write\"", change.Challenge, StringComparison.Ordinal);
+        Assert.Contains("error=\"insufficient_scope\", scope=\"ops.read ops.write\"", change.Challenge, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -1110,8 +1123,7 @@ public sealed partial class IdentityHostTests
         using var stale = await http.GetAsync(signedIn.Headers.Location!.ToString().TrimStart('/'), Ct);
 
         Assert.Equal("integration keys ops.read ops.write", scope);
-        Assert.Contains("value=\"ops.read\" checked=\"checked\"", page, StringComparison.Ordinal);
-        Assert.Contains("value=\"ops.write\" /> <code>ops.write</code>", page, StringComparison.Ordinal);
+        Assert.Equal([("ops.read", true, false, false), ("ops.write", false, true, false)], Words(page));
         Assert.DoesNotContain("<code>integration</code>", page, StringComparison.Ordinal);
         Assert.StartsWith("/Identity/Account/Login", stale.Headers.Location!.AbsolutePath, StringComparison.Ordinal);
     }
@@ -1596,8 +1608,10 @@ public sealed partial class IdentityHostTests
         var revokedCalled = await McpAsync(staff, "tools/call", Call("identity_ops_look", new { }), staffToken);
 
         Assert.DoesNotContain(memberListed.Body.GetProperty("result").GetProperty("tools").EnumerateArray(), t => t.GetProperty("name").GetString()!.StartsWith("identity_ops_", StringComparison.Ordinal));
-        Assert.Equal(HttpStatusCode.Forbidden, memberCalled.Status);
-        Assert.Contains("error=\"insufficient_scope\", scope=\"ops.read\"", memberCalled.Challenge, StringComparison.Ordinal);
+        // A staff word is none a member could consent to: no challenge, the call's own refusal.
+        Assert.Equal(HttpStatusCode.OK, memberCalled.Status);
+        Assert.True(Failed(memberCalled.Body), memberCalled.Body.ToString());
+        Assert.True(string.IsNullOrEmpty(memberCalled.Challenge), memberCalled.Challenge);
         Assert.Equal(HttpStatusCode.Unauthorized, revokedListed.Status);
         Assert.Equal(HttpStatusCode.Unauthorized, revokedCalled.Status);
     }

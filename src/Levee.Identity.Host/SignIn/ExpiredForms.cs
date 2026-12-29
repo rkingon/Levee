@@ -71,6 +71,11 @@ internal sealed class ExpiredForms : IAsyncAlwaysRunResultFilter
         }
         string? Posted(string name) => form.TryGetValue(name, out var value) && value is [{ Length: > 0 } one] ? one : null;
         var url = http.RequestServices.GetRequiredService<IUrlHelperFactory>().GetUrlHelper(context);
+        // A consent's selection echoes its client's parameters, which may name anything: its consent is the address's alone.
+        if (page == "/Account/Consent")
+        {
+            return Guid.TryParse((string?)http.Request.Query["id"], out var consent) ? Shown(http, url, page, new { id = consent }) : null;
+        }
         var pages = SignInPages.Of(http);
         if (Posted(FormPage) is { } named && Addresses.Local(http, named) == named)
         {

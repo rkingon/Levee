@@ -21,7 +21,8 @@ bump: minor
 
 ## Levee.Admin.Contracts
 - **`levee.clients.change_access` (`ChangeClientAccess`):** staff change a client's words at a scope key or an organization;
-  destructive, so a person approves the very call, and it answers no receipt.
+  destructive, so a person approves the very call, and it answers no receipt. Its `Add` is marked `[HandsOutAccess]`, so a
+  staff connection lacking a word it adds is challenged for it, as the issuances are; a removal hands nothing out.
 
 ## Levee.ApiAccess
 - **API access' schema version 5:** a client's access generation, raised by each removal, and the words an adoption made it
