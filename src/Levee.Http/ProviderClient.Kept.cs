@@ -35,17 +35,13 @@ internal abstract class KeptCall
     public abstract System.Text.Json.Nodes.JsonNode? Value(JsonSerializerOptions wire);
 }
 
-internal sealed class KeptCall<T>(Func<ProviderReply, Kept<T>> read, ProviderAction action, string provider) : KeptCall
+internal sealed class KeptCall<T>(Func<ProviderReply, Kept<T>> read) : KeptCall
 {
     private T? _value;
 
     public Result<T> Read(ProviderReply reply)
     {
         var kept = read(reply);
-        if (kept.Time is not null && action.Kept is null)
-        {
-            throw new InvalidOperationException(KeptChecks.KeptKeepForUnkept.Format(provider, action.Name));
-        }
         (Time, _value) = kept.Result.IsSuccess ? (kept.Time, kept.Result.Value) : (null, default);
         return kept.Result;
     }
@@ -83,7 +79,7 @@ public sealed partial class ProviderClient<TClient>
         {
             throw new InvalidOperationException(KeptChecks.KeptReadCaptures.Format(_provider.Name, declared.Name, target.GetType().Name));
         }
-        var kept = new KeptCall<TResponse>(read, declared, _provider.Name);
+        var kept = new KeptCall<TResponse>(read);
         return SendAsync(request.Keeping(kept), declared, kept.Read, ct);
     }
 
@@ -319,7 +315,7 @@ public sealed partial class ProviderClient<TClient>
         }
         var tokens = Refreshed.TryGetValue(context, out var refreshed) && refreshed.TryGetValue(Convert.ToHexString(requestKey), out var fresh) ? fresh with { Current = read.Value.Current } : read.Value;
         var key = KeptKeys.Key(secret.Value, requestKey, KeptRecords.Of(typeof(TResponse), _provider.Wire), action.Kept, action.Billed, _dev?.Source(_provider) ?? "vendor", tokens);
-        kept.Lookup = new KeptLookup(key, accountKey, requestKey, tokens, account, population, secret.Value);
+        kept.Lookup = new KeptLookup(key, accountKey, requestKey, tokens, secret.Value);
         if (request.IsFresh)
         {
             kept.Fill = _kept.Fills.Fence(key);

@@ -451,7 +451,7 @@ public sealed partial class ProviderClient<TClient>
             }
             request = request.Had(opened.Value);
         }
-        else if (request.KeptCall is not null && request.Exchange is null && await KeptAsync<TResponse>(request, action, null, ct) is { } hit)
+        else if (request.KeptCall is not null && await KeptAsync<TResponse>(request, action, null, ct) is { } hit)
         {
             return hit;
         }

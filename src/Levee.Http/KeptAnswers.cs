@@ -18,9 +18,8 @@ namespace Levee.Http;
 /// </summary>
 internal sealed record KeptAccount(IReadOnlyList<string> Identity, IReadOnlyList<string> Row);
 
-/// <summary>A kept action's lookup in one call: the key its answer is kept under, and what made it.</summary>
-/// <param name="Population">Who shares the answer: the scope and holder, or (kept across scopes) the holder alone.</param>
-internal sealed record KeptLookup(string Key, byte[] Account, byte[] Request, KeptTokens Tokens, KeptAccount Of, IReadOnlyList<string> Population, byte[] Secret);
+/// <summary>A kept action's lookup in one call: the key its answer is kept under, and what made it, which a Fresh's key is made again from.</summary>
+internal sealed record KeptLookup(string Key, byte[] Account, byte[] Request, KeptTokens Tokens, byte[] Secret);
 
 /// <summary>
 /// The keys a kept answer is kept and forgotten under: HMAC-SHA256 under the installation's secret, derived apart from a
@@ -324,8 +323,9 @@ internal sealed class KeptFill(string key, ConcurrentDictionary<string, KeptFill
     /// <summary>Ended however its leader's call ended: nothing for its waiters, unless it handed them something already.</summary>
     public void End()
     {
-        _kept.TrySetResult(null);
+        // Gone first, so a waiter it hands nothing finds no ended fill to wait on again.
         fills.TryRemove(KeyValuePair.Create(key, this));
+        _kept.TrySetResult(null);
     }
 
     /// <summary>What it handed on; this caller's cancellation ends its wait alone, never the send.</summary>

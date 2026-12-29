@@ -22,29 +22,30 @@ internal sealed class PostgresKeptTokens : IKeptTokens
         var tx = (NpgsqlTransaction?)db.Database.CurrentTransaction?.GetDbTransaction()
             ?? throw new InvalidOperationException(KeptTokenChecks.NoUnit.Format(call.Descriptor.Name));
         // In the statement that reads the tokens, so both are of one moment whatever the transaction's isolation.
-        var current = loaded is { Slot: { } slot, Root: { } root, Ciphertext: { } ciphertext } && Row(db, root, slot) is { } row
-            ? $"coalesce((select {Identifiers.Quote(slot.Column)} = $3 from {Identifiers.Quote(slot.Schema)}.{Identifiers.Quote(slot.Table)} where {Identifiers.Quote(row)} = $4), false)"
+        var compared = loaded is { Slot: { } slot, Root: { } root, Ciphertext: not null } && Row(db, root, slot) is { } row ? (Slot: slot, Row: row) : ((SealedSlot Slot, string Row)?)null;
+        var current = compared is { } at
+            ? $"coalesce((select {Identifiers.Quote(at.Slot.Column)} = $3 from {Identifiers.Quote(at.Slot.Schema)}.{Identifiers.Quote(at.Slot.Table)} where {Identifiers.Quote(at.Row)} = $4), false)"
             : loaded is null ? "true" : "false";
         await tx.SaveAsync(Savepoint, ct);
         try
         {
-            await using var read = new NpgsqlCommand($"select {db.LeveeSchemaName()}.levee_kept_tokens($1, $2), {current}", connection, tx)
+            await using var command = new NpgsqlCommand($"select {db.LeveeSchemaName()}.levee_kept_tokens($1, $2), {current}", connection, tx)
             {
                 Parameters = { new() { Value = account }, new() { Value = request } },
             };
-            if (current.StartsWith("coalesce", StringComparison.Ordinal))
+            if (compared is not null)
             {
-                read.Parameters.Add(new() { Value = loaded!.Ciphertext });
-                read.Parameters.Add(new() { Value = loaded.Slot!.Key });
+                command.Parameters.Add(new() { Value = loaded!.Ciphertext });
+                command.Parameters.Add(new() { Value = loaded.Slot!.Key });
             }
             KeptTokens tokens;
-            await using (var answered = await read.ExecuteReaderAsync(ct))
+            await using (var answered = await command.ExecuteReaderAsync(ct))
             {
-                if (!await answered.ReadAsync(ct) || answered.GetValue(0) is not Guid[] { Length: 2 } read2)
+                if (!await answered.ReadAsync(ct) || answered.GetValue(0) is not Guid[] { Length: 2 } read)
                 {
                     throw new InvalidOperationException($"{db.LeveeSchemaName()}.levee_kept_tokens answered no tokens: run this release's LeveeSchema.Upgrade as the schema's owner.");
                 }
-                tokens = new KeptTokens(read2[0], read2[1], answered.GetBoolean(1));
+                tokens = new KeptTokens(read[0], read[1], answered.GetBoolean(1));
             }
             await tx.ReleaseAsync(Savepoint, ct);
             return tokens;
