@@ -350,6 +350,10 @@ there to write it with.
 - `Connection { get; } -> string!`: The connection it's kept under, `schema.table/key`: what a send made with it names (`ProviderCredential.Bearer(handed.Connection, ...)`).
 - `Of(System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! member) -> string!`: A member it was handed for (`c => c.Key`): one the handover selected, present and more than whitespace.
 
+**`Levee.HandsOutAccessAttribute`**: On an operation's input: the access words the operation hands out (a key's, a client's, words added to a client), a list of strings or one string. A third-party client calling it as an MCP tool, its token lacking one of them, is answered `403 insufficient_scope` naming the words it holds and those it lacks, where the person who connected it could consent to every one, so it asks them for those and calls again; otherwise the call goes on to the operation's own refusal (`access.beyond_issuer`). It only says so in HTTP's terms: what the caller may hand out is still the operation's to decide. A value the MCP server binds itself is never read. Property-only: `[property: HandsOutAccess]` on a positional record.
+
+- `HandsOutAccessAttribute() -> void`
+
 **`Levee.Holders`**: Whose held rows an operation reaches (`OperationAttribute.Holders`): its own holder's, every holder's in its scope, or, consenting, the one its input names. Shown in the catalog, and a change to it is breaking.
 
 - `Any = 1 -> Levee.Holders`: Every holder's rows in its scope: what manages each holder's rows (an admin listing or rotating each agent's connections), sent by a caller that holds none.
@@ -2354,15 +2358,19 @@ there to write it with.
 - `Refused { get; } -> string?`: Why there's nothing to answer; null otherwise.
 - `Registered { get; } -> bool`: It registered itself here, rather than being known by its metadata document.
 - `ResourceName { get; } -> string!`: The resource it would act on.
-- `Staff { get; } -> bool`: Staff connect it, for themselves, in no partition: each word is a checkbox named `ConsentState.WordField`, valued the word, checked where `ConsentWord.Selected`; what's checked is all it's granted. `ConsentState.Partitions` is empty.
+- `Select { get; } -> Levee.Web.PostTarget?`: Staff selecting without answering: a form posting the word boxes (`ConsentState.WordField`) and one `ConsentState.SelectField` valued `all`, `none`, `all:` or `none:` and a `ConsentWord.Group`, or `count`; answered with this page again, its boxes so, the consent still waiting. A write's box is kept only as this page showed it. Null for a member, and where `ConsentState.Refused`.
+- `const SelectField = "levee_select" -> string!`: A selection's field.
+- `Staff { get; } -> bool`: Staff connect it, for themselves, in no partition: each word is a checkbox named `ConsentState.WordField`, valued the word, checked where `ConsentWord.Selected`; what's checked is all it's granted. `ConsentState.Partitions` is empty. A write is granted only from the page that showed it as one: `ConsentState.Answer` carries what this page shows.
 - `const WordField = "levee_word" -> string!`: A word's field, one per word staff select.
 - `Words { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ConsentWord!>!`: What it would be allowed: each access word, by its line.
 
 **`Levee.Identity.ConsentWord`**: An access word a consent would allow, and what it lets the client do.
 
+- `Group { get; } -> string!`: Its group on the page: what's before its first dot (`orders` for `orders.read`), the word itself where there's none.
 - `Line { get; } -> string!`: What it lets a caller do, in the app's one line.
-- `Mutates { get; } -> bool`: An operation declaring it writes: a staff member selects it by hand, never by default.
-- `Selected { get; } -> bool`: Whether its checkbox starts checked, for staff: a word that only reads.
+- `Mutates { get; } -> bool`: An operation declaring it writes: shown as changing data.
+- `New { get; } -> bool`: Staff connecting the same client again: a word they didn't grant it last time (one it didn't ask for then, or one they left unticked), never selected for them. False on a first connection, and for a member.
+- `Selected { get; } -> bool`: Whether its checkbox starts checked, for staff: on a first connection, a word that only reads; connecting the same client again, a word they granted it last time, a write among them only if it was one then too. Always true for a member, whose consent grants every word.
 - `Word { get; } -> string!`: The word.
 
 **`Levee.Identity.ConsentsState`**: The signed-in member's consents to third-party clients, each revoked at once with every token issued under it.

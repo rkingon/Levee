@@ -207,3 +207,28 @@ public sealed class McpTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => echo.CallAsync(send, fromModel, new Dictionary<string, JsonElement>(), CancellationToken.None));
     }
 }
+
+internal sealed record HandsOutProbe([property: HandsOutAccess] IReadOnlyList<string> Access,
+    [property: HandsOutAccess, System.Text.Json.Serialization.JsonPropertyName("one_word")] string Word, string Other);
+
+internal sealed record HandsOutWrongly([property: HandsOutAccess] int Count);
+
+public sealed class HandedOutTests
+{
+    [Fact]
+    public void A_marked_input_is_read_by_its_wire_name_a_list_or_one_word_and_one_the_server_binds_never()
+    {
+        Assert.Equal([new HandedOut("access", Collection: true), new HandedOut("one_word", Collection: false)], HandedOut.Of(typeof(HandsOutProbe), []));
+        Assert.Equal([new HandedOut("one_word", Collection: false)], HandedOut.Of(typeof(HandsOutProbe), ["ACCESS"]));
+        Assert.Empty(HandedOut.Of(typeof(HandsOutProbe), ["access", "One_Word"]));
+    }
+
+    [Fact]
+    public void A_mark_on_anything_but_access_words_fails_as_the_tool_is_made()
+    {
+        var refused = Assert.Throws<InvalidOperationException>(() => HandedOut.Of(typeof(HandsOutWrongly), []));
+
+        Assert.StartsWith("[HandsOutAccess] marks HandsOutWrongly.Count, a Int32", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix:", refused.Message, StringComparison.Ordinal);
+    }
+}

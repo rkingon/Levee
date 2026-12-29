@@ -185,6 +185,12 @@ internal static class ThirdParty
     /// <summary>The words a staff member selected on the consent page, one field each: what their answer grants.</summary>
     public const string WordField = "levee_word";
 
+    /// <summary>The writes a staff consent's page showed, sealed to the consent (<see cref="ConsentShown"/>).</summary>
+    public const string ShownField = "levee_shown";
+
+    /// <summary>A selection on the consent page, posted to the page itself and never to the authorization endpoint: nothing is answered.</summary>
+    public const string SelectField = "levee_select";
+
     /// <summary>An authorization's properties for a staff connection: the grant, the deadline (unix seconds), each token's duration and whether it refreshes.</summary>
     public const string GrantProperty = "levee_staff";
 
@@ -206,7 +212,7 @@ internal static class ThirdParty
     /// </summary>
     public static bool Answers(HttpContext http, string field) =>
         // As a form reads a field, its name in any case: a client's own field can't be read back as the consent's answer.
-        new[] { ConsentField, DecisionField, PartitionField, WordField, http.RequestServices.GetRequiredService<IOptions<AntiforgeryOptions>>().Value.FormFieldName }
+        new[] { ConsentField, DecisionField, PartitionField, WordField, ShownField, SelectField, http.RequestServices.GetRequiredService<IOptions<AntiforgeryOptions>>().Value.FormFieldName }
             .Contains(field, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Whether <paramref name="field"/> is one the provider adds to a request it keeps, its name in any case.</summary>

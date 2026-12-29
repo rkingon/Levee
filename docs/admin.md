@@ -146,6 +146,10 @@ asks, in a scope's own write, by the platform, or adopted by the owner. A back o
 the secret itself with `IApiKeys.IssueAsync(CredentialTarget, ...)` and `IRegisteredClients.IssueAsync(CredentialTarget, ...)`
 from its own platform write.
 
+Both mark the words they hand out (`[property: HandsOutAccess]`): a connected client whose token lacks one its person could
+consent to is answered `403 insufficient_scope` naming it beside what it holds, so it asks for them and calls again, rather
+than being refused `access.beyond_issuer` ([A call handing out words its connection lacks](sign-in.md#a-call-handing-out-words-its-connection-lacks)).
+
 ## Jobs
 
 `levee.jobs.list` lists every job, newest first, a page below a job id (up to 100), by state, queue or scope: what it runs,
