@@ -1910,7 +1910,9 @@ prints, holds a credential. A signed send's `webhook-id`, `webhook-timestamp` an
 the signature by hand from them and `Bytes` as a receiver does ([Webhooks](webhooks.md#testing-it)). A billed action's send, outside any operation there, is recorded by
 `services.AddLeveeBilledSendRecorder()`, which returns the recorder: assert its `Sends`, the record the app's database
 keeps in production (`generate adapter --billed` writes it so). An `Acts.Once` action's marker, inside `AdapterOperation.Enter()`,
-is kept by `services.AddLeveeOnceRecorder()`: assert its `Marks`.
+is kept by `services.AddLeveeOnceRecorder()`: assert its `Marks`. A kept action's answers, inside
+`AdapterOperation.Enter()`, are kept in the test's memory by the wire, sealed by the key ring it registers
+(`services.AddDataProtection()`), so its second call is answered without a send and a forget holds at once.
 
 A test that proves a billed send was recorded (the lookup kept even when the change after it fails) runs the real
 adapter over a faked wire, never a stand-in: a development adapter chosen by the port's setting never reaches
