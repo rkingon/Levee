@@ -432,7 +432,7 @@ public sealed partial class IdentityHostTests
         await spending.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
         using var browser = Connector(app);
         var reconnecting = StaffConnectAsync(browser, "kim.ops@example.test", "Correct-horse-321", "ops.read ops.write", "ops.read", "ops.write");
-        await ConnectionEndWaitedAsync(db.Owner, reconnecting);
+        await LockWaitedAsync(db.Owner, "levee_staff_connection", reconnecting);
         var reconnectionWaited = !reconnecting.IsCompleted;
         spend.SetResult();
         var answered = await called.WaitAsync(TimeSpan.FromSeconds(30), Ct);
@@ -444,7 +444,10 @@ public sealed partial class IdentityHostTests
         Assert.Equal(1L, await OwnerScalarAsync(db, "select count(*) from levee_staff_approval where spent_at is not null"));
     }
 
-    /// <summary>The approvals Levee.Identity composes, each spend first passing <paramref name="spending"/>.</summary>
+    /// <summary>
+    /// The approvals Levee.Identity composes, each spend first passing <paramref name="spending"/>: a call spending an approval
+    /// already holds its connection's row.
+    /// </summary>
     private sealed class GatedSpends(IApprovals inner, Func<Task> spending) : IApprovals
     {
         public async Task<ApprovalSpend> ConsumeAsync(ApprovalAsked asked, CancellationToken ct)

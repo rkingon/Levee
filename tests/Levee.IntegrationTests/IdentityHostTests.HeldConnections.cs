@@ -235,6 +235,17 @@ public sealed partial class IdentityHostTests
         clock.Advance(TimeSpan.FromSeconds(1));
         Assert.Null(await locked.WaitAsync(TimeSpan.FromSeconds(5), Ct));
         await GivenBackAsync();
+
+        // What its admission took comes out of what's left for the lock.
+        var admission = await held.AdmitAsync(Ct);
+        var shared = store.TryTurnAsync("a consent", TimeSpan.FromSeconds(1), Ct);
+        await UntilAsync(() => Task.FromResult(held.Waiting == 1), "the turn waiting to be admitted");
+        clock.Advance(TimeSpan.FromMilliseconds(600));
+        await admission.DisposeAsync();
+        await UntilAsync(() => Task.FromResult(held.Waiting == 0), "the turn admitted");
+        clock.Advance(TimeSpan.FromMilliseconds(400));
+        Assert.Null(await shared.WaitAsync(TimeSpan.FromSeconds(5), Ct));
+        await GivenBackAsync();
     }
 
     /// <summary>
