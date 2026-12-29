@@ -49,6 +49,38 @@ internal sealed class HeldConnections
         return new Admission(_admitted);
     }
 
+    /// <summary>
+    /// As <see cref="AdmitAsync"/>, given up once <paramref name="until"/> is canceled (null then), after one try that waits on
+    /// nothing; <paramref name="ct"/> canceled is a cancellation.
+    /// </summary>
+    public async Task<IAsyncDisposable?> TryAdmitAsync(CancellationToken until, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (_admitted is null)
+        {
+            return Admission.None;
+        }
+        if (_admitted.Wait(0))
+        {
+            return new Admission(_admitted);
+        }
+        Interlocked.Increment(ref _waiting);
+        try
+        {
+            using var either = CancellationTokenSource.CreateLinkedTokenSource(until, ct);
+            await _admitted.WaitAsync(either.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return null;
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _waiting);
+        }
+        return new Admission(_admitted);
+    }
+
     private sealed class Admission(SemaphoreSlim? admitted) : IAsyncDisposable
     {
         public static Admission None { get; } = new(null);

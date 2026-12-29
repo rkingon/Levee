@@ -147,9 +147,10 @@ when the tenant writes, is often good for weeks, and is paid for per send: keep 
 `Keeps = true` with each answer's `KeepFor` ([Vendor calls](providers.md#a-vendors-answer-kept)). That one is looked up at
 the send, after the handler chose its connection, so a connection the app disabled or replaced is never answered;
 it's kept per scope and credential row (or for every scope with that row, `KeepsAcrossScopes`), sealed in the shared store
-whatever it holds, and dropped by its own time or a forget, never by a write. A read whose handler both reads the app's
-rows and asks a vendor can do both: the kept answer inside, the read's result cached outside, and a hit of the kept answer
-inside a `[Cached]` fill is told as the send it saved to each later hit of the read.
+HybridCache keeps in whatever it holds (this process's memory where it has none), and dropped by its own time or a
+forget, never by a write. A read whose handler both reads the app's rows and asks a vendor can do both: the kept answer
+inside, the read's result cached outside, and a hit of the kept answer inside a `[Cached]` fill is told as the send it
+saved to each later hit of the read.
 
 ## In development
 

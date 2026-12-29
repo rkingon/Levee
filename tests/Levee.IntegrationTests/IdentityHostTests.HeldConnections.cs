@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Time.Testing;
 using Npgsql;
 
 namespace Levee.IntegrationTests;
@@ -149,6 +150,102 @@ public sealed partial class IdentityHostTests
         Assert.Equal(0L, await OwnerScalarAsync(db, $"select count(*) from identity.\"OpenIddictTokens\" where \"Subject\" = '{subject}' and \"Status\" <> 'revoked'"));
         Assert.Equal(0L, await OwnerScalarAsync(db, $"select count(*) from identity.\"OpenIddictAuthorizations\" where \"Subject\" = '{subject}' and \"Status\" <> 'revoked'"));
         Assert.True((long)(await OwnerScalarAsync(db, $"select count(*) from identity.\"OpenIddictTokens\" where \"Subject\" = '{subject}'"))! > 0);
+    }
+
+    /// <summary>
+    /// A consent's bounded turn, with an identity pool of two: its wait covers its admission, its connection and its lock
+    /// together. Uncontended, a zero wait takes it; where any of them runs out it's null, the admission and the connection given back;
+    /// the caller's own cancellation stays a cancellation.
+    /// </summary>
+    [Fact]
+    public async Task A_bounded_consent_turn_waits_its_bound_across_admission_connection_and_lock_and_holds_nothing_once_out()
+    {
+        var db = await DatabaseAsync();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var app = await ThirdPartyHostAsync(db, services: s =>
+        {
+            PoolOfTwo(s);
+            NoHostedSweep(s);
+            s.AddSingleton<TimeProvider>(clock);
+        });
+        var held = app.Services.GetRequiredService<HeldConnections>();
+        var identity = app.Services.GetRequiredKeyedService<NpgsqlDataSource>(IdentitySchema.Login);
+        await using var scope = app.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<ThirdPartyStore>();
+        async Task GivenBackAsync()
+        {
+            await (await held.AdmitAsync(Ct).WaitAsync(TimeSpan.FromSeconds(5), Ct)).DisposeAsync();
+            await using var first = await identity.OpenConnectionAsync(Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(5), Ct);
+            await using var second = await identity.OpenConnectionAsync(Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        }
+
+        // A zero wait takes an idle connection: a new one is waited for.
+        await (await identity.OpenConnectionAsync(Ct)).DisposeAsync();
+        var uncontended = await store.TryTurnAsync("a consent", TimeSpan.Zero, Ct);
+        Assert.NotNull(uncontended);
+        await uncontended.DisposeAsync();
+
+        await using (await held.AdmitAsync(Ct))
+        {
+            Assert.Null(await store.TryTurnAsync("a consent", TimeSpan.Zero, Ct).WaitAsync(TimeSpan.FromSeconds(5), Ct));
+            var bounded = store.TryTurnAsync("a consent", TimeSpan.FromSeconds(1), Ct);
+            await UntilAsync(() => Task.FromResult(held.Waiting == 1), "the turn waiting to be admitted");
+            clock.Advance(TimeSpan.FromMilliseconds(999));
+            Assert.False(bounded.IsCompleted);
+            clock.Advance(TimeSpan.FromMilliseconds(1));
+            Assert.Null(await bounded.WaitAsync(TimeSpan.FromSeconds(5), Ct));
+            Assert.Equal(0, held.Waiting);
+            using var canceled = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+            var waiting = store.TryTurnAsync("a consent", TimeSpan.FromSeconds(30), canceled.Token);
+            await UntilAsync(() => Task.FromResult(held.Waiting == 1), "the turn waiting to be admitted");
+            await canceled.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+            Assert.Equal(0, held.Waiting);
+        }
+        await GivenBackAsync();
+
+        // Admitted, the pool's two taken.
+        var both = new[] { await identity.OpenConnectionAsync(Ct), await identity.OpenConnectionAsync(Ct) };
+        try
+        {
+            Assert.Null(await store.TryTurnAsync("a consent", TimeSpan.Zero, Ct).WaitAsync(TimeSpan.FromSeconds(5), Ct));
+            var bounded = store.TryTurnAsync("a consent", TimeSpan.FromSeconds(1), Ct);
+            clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.Null(await bounded.WaitAsync(TimeSpan.FromSeconds(5), Ct));
+        }
+        finally
+        {
+            foreach (var connection in both)
+            {
+                await connection.DisposeAsync();
+            }
+        }
+        await GivenBackAsync();
+
+        // The key's lock held elsewhere: admitted and connected, it runs out on the lock.
+        await using var locker = new NpgsqlConnection(db.Owner);
+        await locker.OpenAsync(Ct);
+        await using (var take = new NpgsqlCommand("select pg_advisory_lock(hashtextextended('levee_consents:' || $1, 0))", locker))
+        {
+            take.Parameters.Add(new() { Value = "a consent" });
+            await take.ExecuteNonQueryAsync(Ct);
+        }
+        Assert.Null(await store.TryTurnAsync("a consent", TimeSpan.Zero, Ct).WaitAsync(TimeSpan.FromSeconds(5), Ct));
+        var locked = store.TryTurnAsync("a consent", TimeSpan.FromSeconds(1), Ct);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Null(await locked.WaitAsync(TimeSpan.FromSeconds(5), Ct));
+        await GivenBackAsync();
+
+        // What its admission took comes out of what's left for the lock.
+        var admission = await held.AdmitAsync(Ct);
+        var shared = store.TryTurnAsync("a consent", TimeSpan.FromSeconds(1), Ct);
+        await UntilAsync(() => Task.FromResult(held.Waiting == 1), "the turn waiting to be admitted");
+        clock.Advance(TimeSpan.FromMilliseconds(600));
+        await admission.DisposeAsync();
+        await UntilAsync(() => Task.FromResult(held.Waiting == 0), "the turn admitted");
+        clock.Advance(TimeSpan.FromMilliseconds(400));
+        Assert.Null(await shared.WaitAsync(TimeSpan.FromSeconds(5), Ct));
+        await GivenBackAsync();
     }
 
     /// <summary>

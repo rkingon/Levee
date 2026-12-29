@@ -14,7 +14,8 @@ its time it sends nothing, whatever has been written. It's keyed (HMAC-SHA256 un
 from the idempotency keys') by scope and holder, the account (a sealed credential's row, column and selection, a
 connection's own OAuth client's row, or the provider's own credential, at its address), the action, the request but its
 credential, whether it's billed, where the answer came from, the record's shape, `KeepsVersion` and two tokens; sealed by
-the key ring in the app's `IDistributedCache` alone (this process's memory with none, or only .NET's in-memory one); expired by its time alone. A hit
+the key ring in the `IDistributedCache` HybridCache keeps in alone (the keyed one its `DistributedCacheServiceKey` names, else
+the app's unkeyed one; this process's memory where HybridCache has none, as beside only .NET's in-memory one); expired by its time alone. A hit
 on a billed action is told `saved`, naming the billed send that answered. Concurrent misses in a process make one send.
 `Fresh()` asks again and replaces it for all; `ForgetAsync` forgets by row or by request in the forgetting write's own
 transaction, by replacing a random token in Levee's schema (`levee_kept_token`) that every key holds. `KeepsAcrossScopes`

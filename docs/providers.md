@@ -937,9 +937,10 @@ answer, and one that changes it misses. A converter's or constructor's changed c
 maps the vendor's reply differently, doesn't move it: raise `KeepsVersion`.
 
 What's kept is the record the read answered, as the wire writes it, and the billed send that answered, sealed by the
-app's Data Protection key ring under the key itself, in the app's `IDistributedCache` alone where it registers one (so a
-later answer replaces it for every process), this process's memory where it registers none or only .NET's in-memory one
-(`AddDistributedMemoryCache`, which a web Host registers), for the time its reply said
+app's Data Protection key ring under the key itself, in the `IDistributedCache` HybridCache keeps in alone (the keyed one
+`HybridCacheOptions.DistributedCacheServiceKey` names, else the app's unkeyed one; a later answer replaces it for every
+process), this process's memory where HybridCache has none: no store registered, or only .NET's in-memory one
+(`AddDistributedMemoryCache`, which a web Host registers) beside .NET's own memory cache, for the time its reply said
 and nothing else: no write drops it, and no day caps it. A store that's down, an entry that's corrupt and one that doesn't
 open (a key ring lost) are each a miss, logged by its failure's type alone, never the call's failure; a failure, or a
 reply its read didn't keep, is never kept, and neither is an answer over the shared store's largest entry

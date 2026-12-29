@@ -5,6 +5,7 @@ using Levee.Oxbow;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Npgsql;
@@ -184,6 +185,103 @@ public sealed class KeptAnswerTests(OwnPostgresFixture postgres) : IClassFixture
 
         Assert.Equal(first.Value, second.Value);
         Assert.Single(_wire.Sent);
+    }
+
+    /// <summary>
+    /// The store HybridCache keeps in is the keyed one <c>DistributedCacheServiceKey</c> names, whatever's registered unkeyed (a
+    /// web Host's in-memory one): two hosts sharing it share the answer.
+    /// </summary>
+    [Fact]
+    public async Task Two_hosts_on_a_keyed_shared_store_beside_dotnets_in_memory_one_share_an_answer()
+    {
+        var store = new RecordingCache();
+        var ring = new EphemeralDataProtectionProvider();
+        void Keyed(IServiceCollection s)
+        {
+            s.AddDistributedMemoryCache();
+            s.AddKeyedSingleton<Microsoft.Extensions.Caching.Distributed.IDistributedCache>("shared", store);
+            s.Configure<Microsoft.Extensions.Caching.Hybrid.HybridCacheOptions>(o => o.DistributedCacheServiceKey = "shared");
+        }
+        using var first = Build(sharedRing: ring, more: Keyed);
+        using var second = Build(sharedRing: ring, more: Keyed);
+        var (tenant, ada) = NewTenant();
+
+        var asked = await first.Services.GetRequiredService<Dispatcher>().SendAsync(new ReadValue(tenant, "10 Main St"), ada, Ct);
+        var answered = await second.Services.GetRequiredService<Dispatcher>().SendAsync(new ReadValue(tenant, "10 Main St"), ada, Ct);
+
+        Assert.Equal(asked.Value, answered.Value);
+        Assert.Single(_wire.Sent);
+        Assert.Single(store.Entries);
+    }
+
+    /// <summary>
+    /// A key naming .NET's in-memory distributed cache leaves HybridCache no shared store, whatever's registered unkeyed: this
+    /// process's memory keeps the answer, held to no shared store's largest entry.
+    /// </summary>
+    [Fact]
+    public async Task A_key_naming_dotnets_in_memory_cache_beside_an_unkeyed_shared_store_keeps_the_answer_in_this_process()
+    {
+        var store = new RecordingCache();
+        using var host = Build(shared: store, more: s =>
+        {
+            s.AddKeyedSingleton<Microsoft.Extensions.Caching.Distributed.IDistributedCache>("local",
+                new Microsoft.Extensions.Caching.Distributed.MemoryDistributedCache(Microsoft.Extensions.Options.Options.Create(
+                    new Microsoft.Extensions.Caching.Memory.MemoryDistributedCacheOptions())));
+            s.Configure<Microsoft.Extensions.Caching.Hybrid.HybridCacheOptions>(o =>
+            {
+                o.DistributedCacheServiceKey = "local";
+                o.MaximumPayloadBytes = 64;
+            });
+        });
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+
+        var first = await dispatcher.SendAsync(new ReadValue(tenant, "11 Main St"), ada, Ct);
+        var second = await dispatcher.SendAsync(new ReadValue(tenant, "11 Main St"), ada, Ct);
+
+        Assert.Equal(first.Value, second.Value);
+        Assert.Single(_wire.Sent);
+        Assert.Empty(store.Entries);
+        Assert.DoesNotContain(_logs.Entries, e => e.Message.Contains("is over the store's largest entry", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// HybridCache passes over .NET's in-memory distributed cache only beside .NET's own memory cache: beside an app's own, it
+    /// keeps in it, so hosts handed one instance share an answer.
+    /// </summary>
+    [Fact]
+    public async Task Dotnets_in_memory_distributed_cache_beside_an_apps_own_memory_cache_is_the_store_kept_in()
+    {
+        var store = new Microsoft.Extensions.Caching.Distributed.MemoryDistributedCache(Microsoft.Extensions.Options.Options.Create(
+            new Microsoft.Extensions.Caching.Memory.MemoryDistributedCacheOptions()));
+        var ring = new EphemeralDataProtectionProvider();
+        void Own(IServiceCollection s)
+        {
+            s.AddSingleton<Microsoft.Extensions.Caching.Distributed.IDistributedCache>(store);
+            s.Replace(ServiceDescriptor.Singleton<Microsoft.Extensions.Caching.Memory.IMemoryCache>(new OwnMemoryCache()));
+        }
+        using var first = Build(sharedRing: ring, more: Own);
+        using var second = Build(sharedRing: ring, more: Own);
+        var (tenant, ada) = NewTenant();
+
+        var asked = await first.Services.GetRequiredService<Dispatcher>().SendAsync(new ReadValue(tenant, "12 Main St"), ada, Ct);
+        var answered = await second.Services.GetRequiredService<Dispatcher>().SendAsync(new ReadValue(tenant, "12 Main St"), ada, Ct);
+
+        Assert.Equal(asked.Value, answered.Value);
+        Assert.Single(_wire.Sent);
+    }
+
+    private sealed class OwnMemoryCache : Microsoft.Extensions.Caching.Memory.IMemoryCache
+    {
+        private readonly Microsoft.Extensions.Caching.Memory.MemoryCache _inner = new(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions());
+
+        public Microsoft.Extensions.Caching.Memory.ICacheEntry CreateEntry(object key) => _inner.CreateEntry(key);
+
+        public void Remove(object key) => _inner.Remove(key);
+
+        public bool TryGetValue(object key, out object? value) => _inner.TryGetValue(key, out value);
+
+        public void Dispose() => _inner.Dispose();
     }
 
     [Fact]

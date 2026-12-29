@@ -14,7 +14,7 @@ bump: minor
 ## Levee
 - **`IRegisteredClients.ChangeAccessAsync(id, add, remove, ct)` and `ChangeAccessAsync(CredentialTarget, id, add, remove, ct)`:**
   a client's access words changed in place, its secret kept. Words to add and to remove, never a whole set; only the added
-  ones are held to the caller (`access.unknown`, `access.reserved`, `access.beyond_issuer`); `invalid_input` for a change
+  ones are held to the caller (`access.unknown`, `access.reserved`, `access.beyond_issuer`); `input.invalid` for a change
   naming no word, a word both ways, or leaving none; `false` where there's no such client unrevoked. A removal stops every
   token the client holds at once (the Host, introspection, a stream at its recheck); an addition arrives with its next token
   ([A client's access changed](docs/sign-in.md#a-clients-access-changed)).

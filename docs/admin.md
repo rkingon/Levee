@@ -156,7 +156,7 @@ widen a credential whose secret is already out, so a person approves that very c
 caller (`access.unknown`, `access.reserved`, `access.beyond_issuer`); a word removed stops every token the client holds at
 once, and one added arrives with its next token. `Add` is marked as the words it hands out, so a connection lacking one is
 asked for it as the issuances' are. It's `false` where there's no such client unrevoked, and refused
-(`invalid_input`) where it would leave the client no word: revoke it instead
+(`input.invalid`) where it would leave the client no word: revoke it instead
 ([A client's access changed](sign-in.md#a-clients-access-changed)).
 
 ## Jobs

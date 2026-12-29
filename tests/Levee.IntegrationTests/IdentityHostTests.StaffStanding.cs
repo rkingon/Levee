@@ -398,6 +398,70 @@ public sealed partial class IdentityHostTests
     }
 
     /// <summary>
+    /// With an identity pool of two, a reconnection holds the one admission while it waits for the row a call holds, and that
+    /// call's handler sends the person's revocation of its own consent: refused at once, as held, never waiting on the
+    /// admission, where Postgres sees no cycle. The call commits and the reconnection goes on.
+    /// </summary>
+    [Fact]
+    public async Task A_call_sent_to_revoke_its_senders_consent_while_a_reconnection_holds_the_one_admission_is_refused_at_once()
+    {
+        var db = await DatabaseAsync();
+        var spending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var spend = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gated = false;
+        await using var app = await StaffConnectorsHostAsync(db, services: s =>
+        {
+            PoolOfTwo(s);
+            NoHostedSweep(s);
+            s.AddScoped<IApprovals>(p => new GatedSpends(ActivatorUtilities.CreateInstance<StaffApprovals>(p), async () =>
+            {
+                if (Volatile.Read(ref gated))
+                {
+                    spending.TrySetResult();
+                    await spend.Task;
+                }
+            }));
+        });
+        using var http = Connector(app);
+        var (kim, _, connection) = await StaffConnectedAsync(app, http, "kim.ops@example.test", "Correct-horse-321");
+        var consent = Guid.Parse(connection.Consent);
+        await ApprovedAsync(app, db, new OpsDropConsent(consent), Connected(kim, connection));
+
+        Volatile.Write(ref gated, true);
+        var called = app.Services.GetRequiredService<Dispatcher>().SendAsync(new OpsDropConsent(consent), Connected(kim, connection), Ct);
+        await spending.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        using var browser = Connector(app);
+        var reconnecting = StaffConnectAsync(browser, "kim.ops@example.test", "Correct-horse-321", "ops.read ops.write", "ops.read", "ops.write");
+        await LockWaitedAsync(db.Owner, "levee_staff_connection", reconnecting);
+        var reconnectionWaited = !reconnecting.IsCompleted;
+        spend.SetResult();
+        var answered = await called.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        await reconnecting.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+
+        Assert.True(reconnectionWaited);
+        Assert.True(answered.IsSuccess, answered.Error?.Message);
+        Assert.Equal(LeveeErrors.Conflict, answered.Value);
+        Assert.Equal(1L, await OwnerScalarAsync(db, "select count(*) from levee_staff_approval where spent_at is not null"));
+    }
+
+    /// <summary>
+    /// The approvals Levee.Identity composes, each spend first passing <paramref name="spending"/>: a call spending an approval
+    /// already holds its connection's row.
+    /// </summary>
+    private sealed class GatedSpends(IApprovals inner, Func<Task> spending) : IApprovals
+    {
+        public async Task<ApprovalSpend> ConsumeAsync(ApprovalAsked asked, CancellationToken ct)
+        {
+            await spending();
+            return await inner.ConsumeAsync(asked, ct);
+        }
+
+        public bool Stands(ApprovalAsked asked) => inner.Stands(asked);
+
+        public Task<ApprovalPending> PendingAsync(ApprovalAsked asked, CancellationToken ct) => inner.PendingAsync(asked, ct);
+    }
+
+    /// <summary>
     /// A call holding its connection that then waits on a row a revocation holds, the revocation waiting on the connection: one
     /// lock domain, so Postgres sees the cycle and ends one of them, rather than both waiting for good.
     /// </summary>

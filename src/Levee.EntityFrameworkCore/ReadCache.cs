@@ -1,4 +1,7 @@
+using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Caching.Hybrid;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace Levee.EntityFrameworkCore;
@@ -41,9 +44,9 @@ internal sealed partial class HybridReadCache(HybridCache cache, ILogger<HybridR
 }
 
 /// <summary>
-/// A provider action's sealed answers over .NET's <see cref="HybridCache"/>: the app's <c>IDistributedCache</c> alone where it
-/// registers one HybridCache keeps in, since a copy in each process's memory would outlive a later answer another process kept;
-/// this process's memory where it registers none, or only .NET's in-memory one.
+/// A provider action's sealed answers over .NET's <see cref="HybridCache"/>: the <c>IDistributedCache</c> HybridCache keeps in
+/// alone (its <see cref="HybridCacheOptions.DistributedCacheServiceKey"/>'s where that names one), since a copy in each
+/// process's memory would outlive a later answer another process kept; this process's memory where HybridCache has none.
 /// </summary>
 internal sealed partial class HybridKeptStore(HybridCache cache, ILogger<HybridKeptStore> log, IServiceProvider services,
     Microsoft.Extensions.Options.IOptions<HybridCacheOptions> options) : IKeptStore
@@ -56,10 +59,14 @@ internal sealed partial class HybridKeptStore(HybridCache cache, ILogger<HybridK
         Flags = HybridCacheEntryFlags.DisableLocalCacheWrite | HybridCacheEntryFlags.DisableDistributedCacheWrite,
     };
 
-    // HybridCache takes no MemoryDistributedCache of exactly that type as its second level (what a web Host registers by
-    // default): an entry kept "in the shared store alone" there would be kept nowhere.
-    private readonly Lazy<bool> _shared = new(() => services.GetService(typeof(Microsoft.Extensions.Caching.Distributed.IDistributedCache)) is { } shared
-        && shared.GetType() != typeof(Microsoft.Extensions.Caching.Distributed.MemoryDistributedCache));
+    // The store HybridCache keeps in, chosen as its constructor chooses it: an entry kept "in the shared store alone"
+    // where it has none would be kept nowhere. It passes over a MemoryDistributedCache of exactly that type beside a
+    // MemoryCache of exactly that type (a web Host's defaults), and a key with nothing registered fails it before this.
+    private readonly Lazy<bool> _shared = new(() =>
+        (options.Value.DistributedCacheServiceKey is { } key
+            ? services.GetRequiredKeyedService<IDistributedCache>(key)
+            : services.GetService<IDistributedCache>()) is { } shared
+        && !(shared.GetType() == typeof(MemoryDistributedCache) && services.GetRequiredService<IMemoryCache>().GetType() == typeof(MemoryCache)));
 
     public async ValueTask<string?> GetAsync(string key, CancellationToken ct)
     {
