@@ -369,7 +369,8 @@ public sealed class BrowserTests(BuiltSample built, Browsers browsers)
         await page.GotoAsync("/tabs");
         await Expect(page.Locator("#tall")).ToBeVisibleAsync();
         await page.Locator("#tab-billing").ScrollIntoViewIfNeededAsync();
-        var before = await page.EvaluateAsync<double>("() => window.scrollY");
+        // Where the reader was is read as the click lands: Playwright scrolls the window itself between its tries at one.
+        await page.EvaluateAsync("() => addEventListener('click', () => { window.clickedAt = scrollY; }, { capture: true, once: true })");
 
         var rendered = page.WaitForResponseAsync(r => r.Request.Method == "GET" && new Uri(r.Url).PathAndQuery == "/tabs?tab=billing");
         await page.Locator("#tab-billing").ClickAsync();
@@ -381,6 +382,7 @@ public sealed class BrowserTests(BuiltSample built, Browsers browsers)
         await Expect(page.Locator("#tab-billing")).ToHaveAttributeAsync("aria-current", "page");
         await Expect(page).ToHaveURLAsync(new Regex("/tabs\\?tab=billing$"));
         await page.WaitForTimeoutAsync(300);
+        var before = await page.EvaluateAsync<double>("() => window.clickedAt");
         Assert.True(before > 1000, $"The tabs weren't scrolled to: {before}.");
         Assert.Equal(before, await page.EvaluateAsync<double>("() => window.scrollY"));
         // Held only until the page's regions are in: the document takes its own height again.
