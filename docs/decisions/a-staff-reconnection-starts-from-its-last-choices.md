@@ -1,6 +1,6 @@
 ---
 status: built
-release: next
+release: 0.29.0
 from: the maintainer
 supersedes: staff-through-any-mcp-client
 ---
