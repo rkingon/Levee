@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.30.0 (2026-12-29)
+
+A record that several modules' contracts carry, an address, is declared once. Marked `[SharedRecord]` in a Contracts project the others reference, it's one declaration, one type in the catalog and in each generated client, and one mapper to the domain's own type, where each module declared its own before.
+
+### Levee
+- **`[SharedRecord]`:** a record (or a choice of them) in a Contracts project that operations of the Contracts projects
+  referencing it carry as their own, so an address every module's contracts write is one declaration, one type in
+  `catalog.json` and in each generated client, and one mapper to the domain's
+  ([guide](docs/value-objects.md#a-record-several-modules-carry), [decision](docs/decisions/a-record-several-contracts-carry.md)).
+
+### Levee.Analyzers
+- **LEVEE104 takes a `[SharedRecord]` of another Contracts project,** and judges each where it's declared, carried by an
+  operation there or not; every record it carries is marked too. The start check admits the same. A record unmarked, or marked
+  outside Contracts, is refused as before.
+
 ## 0.29.0 (2026-12-29)
 
 A registered client's scopes can be changed in place, its secret kept: words added arrive with its next token, and a word removed stops every token it holds at once. The consent page is grouped, with Select all, and a staff reconnection starts from what was granted last time; a call handing out words its connection lacks asks for them instead of failing. And a paid or slow vendor lookup keeps its answer for as long as its reply says, so asking again sends nothing.
@@ -93,31 +108,3 @@ A registered client's scopes can be changed in place, its secret kept: words add
 - **A staff connection's own role in an organization:** held ([decision](docs/decisions/a-staff-connections-own-role-in-an-organization.md)).
 - **Caching and Vendor calls say when to keep a read's result and when a vendor's answer**
   ([decision](docs/decisions/a-vendors-answer-kept-at-its-action.md)).
-
-## 0.28.0 (2026-12-28)
-
-A live page outlives its access token. A stream whose token ran out was ended as though its caller had signed out, so a page
-following signals or a feed showed a failure and stopped until it was reloaded; now the browser opens it again with a
-refreshed session, and the person sees nothing. What ends a stream for good is what should: a sign-out, a revoked
-credential, access lost, and a page refused as it opens its stream again now says so. Nothing to do but upgrade the Host.
-
-### Levee
-- **`LeveeErrors.CredentialExpired` (`stream.credential_expired`), transient:** the access token a stream opened with expired,
-  and nothing it was issued under ended. Open the stream again with a fresh token
-  ([the decision](docs/decisions/a-live-stream-outlives-its-token.md)).
-
-### Levee.AspNetCore
-- **A live page no longer shows a failure once its access token expires.** The recheck ended a stream whose token had only
-  run out as `unauthenticated`, for good, so a page following signals or a feed stopped updating until it was reloaded. It
-  ends with `stream.credential_expired` now, and the browser opens it again with a refreshed session. A revoked credential, an
-  ended sign-in, lost access and an expired API key still end it for good. Upgrading the Host alone mends an older web's pages.
-- A reader of its own (`LeveeClient`) that treated `unauthenticated` as its token expiring reads `stream.credential_expired`
-  instead: take a fresh token and open the stream again.
-
-### Levee.Identity.Host
-- **A staff connection that refreshes keeps its streams past each access token:** they're opened again until the
-  connection's own deadline.
-
-### Levee.Web
-- **A live page whose caller lost access while its stream was closed is told.** Opened again and refused, the stream closes
-  with the refusal, which `<levee-failure>` shows, where the page kept trying and said nothing.

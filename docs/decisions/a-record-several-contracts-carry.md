@@ -1,6 +1,6 @@
 ---
 status: built
-release: next
+release: 0.30.0
 from: DealerStack
 ---
 

@@ -2326,3 +2326,5 @@ Levee.IRegisteredClients.ChangeAccessAsync(Levee.CredentialTarget! target, Syste
 Levee.IRegisteredClients.ChangeAccessAsync(System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! add, System.Collections.Generic.IReadOnlyCollection<string!>! remove, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<bool>>!
 Levee.HandsOutAccessAttribute
 Levee.HandsOutAccessAttribute.HandsOutAccessAttribute() -> void
+Levee.SharedRecordAttribute
+Levee.SharedRecordAttribute.SharedRecordAttribute() -> void
