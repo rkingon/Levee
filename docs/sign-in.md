@@ -2449,7 +2449,7 @@ internal sealed class ChangeClientAccessHandler(IRegisteredClients clients) : IO
   Host, introspection, a stream at its next recheck), as a revoked client's is; the client's next token carries what's left.
   A word removed and added back never revives a token from before.
 - **An addition waits for the next token:** tokens already issued go on with the words they carry.
-- **Never left with none:** a change that would leave the client no word is refused (`invalid_input`): revoke it instead.
+- **Never left with none:** a change that would leave the client no word is refused (`input.invalid`): revoke it instead.
   One naming no word, or a word both ways, is refused too. `false` where the scope has no such client unrevoked, as
   `RevokeAsync` answers.
 - **A token carries only what the app admitted:** a change committed while a token request is admitted makes the request

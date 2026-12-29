@@ -348,31 +348,32 @@ internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] 
     }
 
     /// <summary>
-    /// As <see cref="TurnAsync"/>, waiting at most <paramref name="wait"/> (zero: one try): null where it ran out, nothing held,
-    /// for a caller whose turn's holder may be waiting on it.
+    /// As <see cref="TurnAsync"/>, waiting at most <paramref name="wait"/> on others, for its admission, its connection and the
+    /// turn together (zero: one try, an idle connection or none): null where it ran out, nothing held, for a caller whose turn's
+    /// holder may be waiting on it.
     /// </summary>
     public async Task<IAsyncDisposable?> TryTurnAsync(string key, TimeSpan wait, CancellationToken ct)
     {
-        var admitted = await held.AdmitAsync(ct);
+        using var limit = new CancellationTokenSource(wait, time);
+        using var bounded = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, ct);
+        if (await held.TryAdmitAsync(limit.Token, ct) is not { } admitted)
+        {
+            return null;
+        }
         NpgsqlConnection? connection = null;
         try
         {
-            connection = await identity.OpenConnectionAsync(ct);
+            // Unpooled, an open waits on no one, and a new connection is all there is.
+            connection = await identity.OpenConnectionAsync(held.Capacity is null ? ct : bounded.Token);
             await using var take = new NpgsqlCommand("select pg_try_advisory_lock(hashtextextended('levee_consents:' || $1, 0))", connection);
             take.Parameters.Add(new() { Value = key });
-            var until = time.GetUtcNow() + wait;
+            // Each try on the caller's token alone, never cut off in flight: the deadline bounds the waits between them.
             while (!(bool)(await take.ExecuteScalarAsync(ct))!)
             {
-                if (time.GetUtcNow() >= until)
-                {
-                    await connection.DisposeAsync();
-                    await admitted.DisposeAsync();
-                    return null;
-                }
-                await Task.Delay(TimeSpan.FromMilliseconds(50), ct);
+                await Task.Delay(TimeSpan.FromMilliseconds(50), bounded.Token);
             }
         }
-        catch
+        catch (Exception e)
         {
             try
             {
@@ -384,6 +385,10 @@ internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] 
             finally
             {
                 await admitted.DisposeAsync();
+            }
+            if (e is OperationCanceledException && !ct.IsCancellationRequested)
+            {
+                return null;
             }
             throw;
         }

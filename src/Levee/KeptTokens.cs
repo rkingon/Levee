@@ -53,8 +53,8 @@ internal interface IKeptStore
     ValueTask<string?> GetAsync(string key, CancellationToken ct);
 
     /// <summary>
-    /// Keeps a sealed answer for <paramref name="expiry"/>: in the app's <c>IDistributedCache</c> alone where it registers one, so
-    /// every process reads the one copy and a later answer replaces it for all; in this process's memory where it registers none.
+    /// Keeps a sealed answer for <paramref name="expiry"/>: in the shared store alone where there's one, so every process reads
+    /// the one copy and a later answer replaces it for all; in this process's memory where there's none.
     /// </summary>
     ValueTask SetAsync(string key, string sealedAnswer, TimeSpan expiry, CancellationToken ct);
 
