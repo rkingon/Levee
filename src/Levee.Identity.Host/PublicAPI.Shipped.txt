@@ -522,3 +522,7 @@ Levee.Identity.LeveeThirdPartyClients.Subscopes(params string![]! names) -> Leve
 Levee.Identity.SignInMethods.SecondFactorBy(string! tokenProvider) -> Levee.Identity.SignInMethods!
 Levee.Identity.SignInMethods.InviteOnly() -> Levee.Identity.SignInMethods!
 Levee.Identity.ExternalLoginState.Another.get -> Levee.Web.PostTarget?
+Levee.Identity.ConsentWord.Group.get -> string!
+Levee.Identity.ConsentWord.New.get -> bool
+Levee.Identity.ConsentState.Select.get -> Levee.Web.PostTarget?
+const Levee.Identity.ConsentState.SelectField = "levee_select" -> string!

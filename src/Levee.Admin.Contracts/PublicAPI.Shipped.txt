@@ -1067,3 +1067,23 @@ override Levee.Admin.TenantOrganizationRole.ToString() -> string!
 override sealed Levee.Admin.TenantOrganizationRole.Equals(Levee.Admin.OrganizationRole? other) -> bool
 static Levee.Admin.TenantOrganizationRole.operator !=(Levee.Admin.TenantOrganizationRole? left, Levee.Admin.TenantOrganizationRole? right) -> bool
 static Levee.Admin.TenantOrganizationRole.operator ==(Levee.Admin.TenantOrganizationRole? left, Levee.Admin.TenantOrganizationRole? right) -> bool
+Levee.Admin.ChangeClientAccess
+Levee.Admin.ChangeClientAccess.<Clone>$() -> Levee.Admin.ChangeClientAccess!
+Levee.Admin.ChangeClientAccess.Add.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Levee.Admin.ChangeClientAccess.Add.init -> void
+Levee.Admin.ChangeClientAccess.ChangeClientAccess(System.Guid Id, System.Collections.Generic.IReadOnlyList<string!>! Add, System.Collections.Generic.IReadOnlyList<string!>! Remove, string? ScopeKey = null, string? Organization = null) -> void
+Levee.Admin.ChangeClientAccess.Deconstruct(out System.Guid Id, out System.Collections.Generic.IReadOnlyList<string!>! Add, out System.Collections.Generic.IReadOnlyList<string!>! Remove, out string? ScopeKey, out string? Organization) -> void
+Levee.Admin.ChangeClientAccess.Equals(Levee.Admin.ChangeClientAccess? other) -> bool
+Levee.Admin.ChangeClientAccess.Id.get -> System.Guid
+Levee.Admin.ChangeClientAccess.Id.init -> void
+Levee.Admin.ChangeClientAccess.Organization.get -> string?
+Levee.Admin.ChangeClientAccess.Organization.init -> void
+Levee.Admin.ChangeClientAccess.Remove.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Levee.Admin.ChangeClientAccess.Remove.init -> void
+Levee.Admin.ChangeClientAccess.ScopeKey.get -> string?
+Levee.Admin.ChangeClientAccess.ScopeKey.init -> void
+override Levee.Admin.ChangeClientAccess.Equals(object? obj) -> bool
+override Levee.Admin.ChangeClientAccess.GetHashCode() -> int
+override Levee.Admin.ChangeClientAccess.ToString() -> string!
+static Levee.Admin.ChangeClientAccess.operator !=(Levee.Admin.ChangeClientAccess? left, Levee.Admin.ChangeClientAccess? right) -> bool
+static Levee.Admin.ChangeClientAccess.operator ==(Levee.Admin.ChangeClientAccess? left, Levee.Admin.ChangeClientAccess? right) -> bool
