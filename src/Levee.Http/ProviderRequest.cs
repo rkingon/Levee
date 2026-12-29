@@ -31,6 +31,8 @@ public sealed class ProviderRequest
     private Func<CancellationToken, Task<OAuthHanded>>? _holding;
     private long? _started;
     private SdkCall? _sdk;
+    private bool _fresh;
+    private KeptCall? _kept;
 
     private ProviderRequest(HttpMethod method, string path, object? body = null, Type? bodyType = null, bool form = false)
     {
@@ -68,6 +70,8 @@ public sealed class ProviderRequest
         _holding = _holding,
         _started = _started,
         _sdk = _sdk,
+        _fresh = _fresh,
+        _kept = _kept,
     };
 
     /// <summary>A GET of <paramref name="path"/>, relative to the base address the provider was registered with.</summary>
@@ -317,6 +321,52 @@ public sealed class ProviderRequest
     }
 
     /// <summary>
+    /// The same request asked of the vendor whatever's kept, where its action keeps its answer
+    /// (<see cref="ProviderActionAttribute.Keeps"/>): this call skips the lookup, and an answer its read keeps replaces the one
+    /// kept before, for every later call.
+    /// </summary>
+    public ProviderRequest Fresh()
+    {
+        var fresh = Copy();
+        fresh._fresh = true;
+        return fresh;
+    }
+
+    /// <summary>The same request, its answer kept as <paramref name="kept"/> decides: a kept action's send through its keeping read.</summary>
+    internal ProviderRequest Keeping(KeptCall kept)
+    {
+        var keeping = Copy();
+        keeping._kept = kept;
+        return keeping;
+    }
+
+    /// <summary>How this call's answer is kept, where it's a kept action's sent through its keeping read; null otherwise.</summary>
+    internal KeptCall? KeptCall => _kept;
+
+    /// <summary>Whether this call skips a kept answer's lookup (<see cref="Fresh"/>).</summary>
+    internal bool IsFresh => _fresh;
+
+    /// <summary>Whether it's a request taken from what isn't one (an SDK's, <see cref="TakenAsync"/>).</summary>
+    internal bool IsTaken => _taken is not null;
+
+    /// <summary>
+    /// What a kept answer's key holds of it: its method, its path as written (a credential in it still its placeholder), its
+    /// query's pairs and the headers set by hand, each counted, and <paramref name="written"/>, its body written once.
+    /// </summary>
+    internal KeptRequest Kept(ProviderBody? written) => new([
+        _method.Method, _path,
+        "query", _query.Length.ToString(System.Globalization.CultureInfo.InvariantCulture), .. _query.SelectMany(q => new[] { q.Key, q.Value }),
+        "headers", _headers.Length.ToString(System.Globalization.CultureInfo.InvariantCulture), .. _headers.SelectMany(h => new[] { h.Key.ToLowerInvariant(), h.Value }),
+        "body", written is null ? "" : written.ContentType ?? written.MediaType, written is null ? "" : Convert.ToBase64String(written.Bytes),
+    ]);
+
+    /// <summary>The body's declared type, where it's one of the vendor's records; null for none or a document's content.</summary>
+    internal Type? RecordType => _body is ProviderContent ? null : _bodyType;
+
+    /// <summary>Whether its body is a document's content (<see cref="ProviderContent"/>).</summary>
+    internal bool Content => _body is ProviderContent;
+
+    /// <summary>
     /// The same request sent under <paramref name="key"/>, its send id: what makes every send of it one act at the vendor.
     /// For an <see cref="Acts.ByKey"/> action the vendor is sent a key Levee makes of the send id and the operation's scope
     /// under the installation's secret (the send id itself under <see cref="ProviderOptions.UnscopedKeys"/>), where the action
@@ -380,14 +430,14 @@ public sealed class ProviderRequest
     internal ProviderRequest Connected(string connection) => new(_method, _path, _body, _bodyType, _form)
     {
         _written = _written, _query = _query, _headers = _headers, _key = _key, _connection = connection, _endpoint = _endpoint, _opened = _opened, _once = _once,
-        _taken = _taken, _streamed = _streamed, _seen = _seen, _holding = _holding, _started = _started, _sdk = _sdk,
+        _taken = _taken, _streamed = _streamed, _seen = _seen, _holding = _holding, _started = _started, _sdk = _sdk, _fresh = _fresh, _kept = _kept,
     };
 
     /// <summary>The request with the credential its exchange had for one send.</summary>
     internal ProviderRequest Had(ProviderCredential credential) => new(_method, _path, _body, _bodyType, _form)
     {
         _written = _written, _query = _query, _headers = _headers, _key = _key, _credential = credential, _endpoint = _endpoint, _opened = _opened, _once = _once,
-        _taken = _taken, _streamed = _streamed, _seen = _seen, _holding = _holding, _started = _started, _sdk = _sdk,
+        _taken = _taken, _streamed = _streamed, _seen = _seen, _holding = _holding, _started = _started, _sdk = _sdk, _fresh = _fresh, _kept = _kept,
     };
 
     /// <summary>

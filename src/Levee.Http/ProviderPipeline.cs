@@ -38,6 +38,10 @@ internal sealed class ProviderPipeline(IEnumerable<ProviderRegistration> provide
         {
             throw new InvalidOperationException(EndpointChecks.EndpointTransportUnheld.Format(provider.Client.Name, $"a handler of the app's, {added.GetType().Name}, would see each send"));
         }
+        if (provider.Kept.Count > 0 && builder.AdditionalHandlers.FirstOrDefault() is { } answering)
+        {
+            throw new InvalidOperationException(KeptChecks.KeptBehindHandler.Format(provider.Client.Name, string.Join(", ", provider.Kept), answering.GetType().Name));
+        }
         // A client read from a key record goes into the exchange's form or header, where a handler would see it.
         if (provider.Owner is { } owner && keyed.Any(k => k.Key is null && k.Provider.Name == owner) && builder.AdditionalHandlers.FirstOrDefault() is { } handling)
         {

@@ -80,6 +80,13 @@ public static class LeveeProviderServiceCollectionExtensions
         {
             services.AddSingleton(new KeyedActions(provider.Name, keyed));
         }
+        if (ProviderActions<TClient>.Kept() is { Count: > 0 } kept)
+        {
+            services.AddSingleton(new KeptActions(provider.Name, kept));
+            provider.Kept = kept;
+            StartChecks.Add(services, KeptAtStart.Instance);
+        }
+        services.TryAddSingleton<KeptFills>();
         // Here, not only with a capture, so a delivery declared and never mapped is refused under dev rather than sent.
         if (DeliveredActions.Of<TClient>() is { ByAction.Count: > 0 } delivered)
         {
@@ -112,7 +119,7 @@ public static class LeveeProviderServiceCollectionExtensions
                 s.GetKeyedService<ConnectionClients>(provider.ClientName), () => provider.Address?.Invoke(s), s.GetService<CredentialOpeningsTold>(),
                 ObservedEvents.In(s), once: s.GetService<IOnceLedger>(), reach: s.GetService<IJobReach>(),
                 grants: s.GetKeyedService<ProviderGrants>(provider.ClientName), keyring: s.GetService<IVendorKeyring>(),
-                dev: s.GetRequiredService<ProviderDev>());
+                dev: s.GetRequiredService<ProviderDev>(), kept: new KeptServices(s.GetService<IKeptStore>(), s.GetService<IKeptTokens>(), s.GetRequiredService<KeptFills>()));
         });
         services.TryAddTransient<TClient>();
         return services.AddHttpClient(provider.ClientName, configure).RemoveAllLoggers();

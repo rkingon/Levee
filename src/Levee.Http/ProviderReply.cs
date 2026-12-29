@@ -151,6 +151,24 @@ public sealed class ProviderReply
     }
 
     /// <summary>
+    /// <paramref name="value"/>, one of the vendor's records or null, answered and kept for <paramref name="time"/>: asked
+    /// again within it, the action sends nothing. For a "none" the vendor says in its own way (a 404, a 200 that says it found
+    /// nothing), kept for as long as it stays true. Only in a read of an action marked <c>Keeps = true</c> (LEVEE291).
+    /// </summary>
+    public Kept<T> KeepFor<T>(T value, TimeSpan time)
+    {
+        if (_call.Action.Kept is null)
+        {
+            throw new InvalidOperationException(KeptChecks.KeptKeepForUnkept.Format(_call.Provider.Name, _call.Action.Name));
+        }
+        if (value is not null)
+        {
+            VendorRecords.Hold(value.GetType());
+        }
+        return new(value, KeptTime.Held(time));
+    }
+
+    /// <summary>
     /// The answer isn't one the action reads (a status it doesn't expect, a record its values break):
     /// <see cref="LeveeErrors.ProviderUnexpectedResponse"/>, which repeating can't help.
     /// </summary>

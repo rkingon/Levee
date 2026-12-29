@@ -158,6 +158,28 @@ public sealed class ProviderActionAttribute(string name, Acts acts) : Attribute
     /// <see cref="Acts.Reads"/> ones, of the grant's own provider or one sharing it, each sent once.
     /// </summary>
     public bool ReadsWhoConsented { get; set; }
+
+    /// <summary>
+    /// A read whose answer is kept for the time its reply decides (<see cref="ProviderReply.KeepFor{T}(T, TimeSpan)"/>), so asking
+    /// again sends nothing, whatever has been written since: looked up at the send, after the call's admission and every hold of
+    /// the send's, keyed by the scope, the holder, the credential's row (never its secret), the action and the request, and kept
+    /// sealed in the app's shared store. Only an <see cref="Acts.Reads"/> action, sent with the provider's own credential or one
+    /// sealed on a row.
+    /// </summary>
+    public bool Keeps { get; set; }
+
+    /// <summary>
+    /// A kept answer shared by every scope sending with the same credential row (the provider's own: every scope), its holder
+    /// still apart: whether the vendor's terms allow one account's answer to be handed to every tenant using it is the app's
+    /// to read in its contract. Only with <see cref="Keeps"/>.
+    /// </summary>
+    public bool KeepsAcrossScopes { get; set; }
+
+    /// <summary>
+    /// Moves every key the action's answers are kept under: raised when its read maps the vendor's reply differently and the
+    /// record it keeps hasn't changed (a changed record or converter moves them itself). Only with <see cref="Keeps"/>.
+    /// </summary>
+    public int KeepsVersion { get; set; }
 }
 
 /// <summary>

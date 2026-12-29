@@ -20,7 +20,7 @@ namespace Levee.Http;
 /// within the call when it names none; an answer the action doesn't read <see cref="LeveeErrors.ProviderUnexpectedResponse"/>.
 /// The caller's cancellation is thrown, never answered.
 /// </remarks>
-public sealed class ProviderClient<TClient>
+public sealed partial class ProviderClient<TClient>
     where TClient : class
 {
     private readonly HttpClient _http;
@@ -44,14 +44,16 @@ public sealed class ProviderClient<TClient>
     private readonly ProviderGrants? _grants;
     private readonly IVendorKeyring? _keyring;
     private readonly ProviderDev? _dev;
+    private readonly KeptServices? _kept;
 
     /// <param name="caller">Who its sends are metered as where no handler runs (a token's exchange, on no caller's time); else the handler's call.</param>
     internal ProviderClient(HttpClient http, ProviderRegistration provider, ILogger log, TimeProvider time, IBilledSendLedger? ledger = null,
         Lazy<ProviderClientCredentials>? tokens = null, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null,
         ConnectionClients? connections = null, Func<Uri?>? registered = null, CredentialOpeningsTold? told = null, ObservedEvents? events = null,
         ProviderCaller? caller = null, IOnceLedger? once = null, IJobReach? reach = null, ProviderGrants? grants = null, IVendorKeyring? keyring = null,
-        ProviderDev? dev = null)
+        ProviderDev? dev = null, KeptServices? kept = null)
     {
+        _kept = kept;
         _dev = dev;
         _keyring = keyring;
         _grants = grants;
@@ -201,6 +203,11 @@ public sealed class ProviderClient<TClient>
         {
             throw new InvalidOperationException(ProviderChecks.KeyUnexpected.Format(_provider.Name, action.Name, action.Acts));
         }
+        if (action.Kept is not null)
+        {
+            throw new InvalidOperationException(KeptChecks.KeptByAnotherOverload.Format(_provider.Name, action.Name, "is made by its SDK, which reads its own answer",
+                "an action of its own over HTTP, vendor.SendAsync(<yourRequest>, static reply => reply.Read<YourRecord>().KeepFor(<yourTime>), ct)"));
+        }
         HoldFromConsenting(action, request: null);
         // Before the SDK builds anything: what Development answers in its place may refuse the call here, before it can leave.
         _dev?.Hold(_provider, action, body: null, sdk: true);
@@ -262,7 +269,7 @@ public sealed class ProviderClient<TClient>
         where TEvent : notnull
     {
         ArgumentNullException.ThrowIfNull(request);
-        var declared = Unprobed(ProviderActions<TClient>.Find(action));
+        var declared = Unstreamed(Unprobed(ProviderActions<TClient>.Find(action)));
         VendorRecords.Hold(typeof(TEvent));
         return SendAsync(request.Streamed(_provider.Options.MaxStreamBytes), declared,
             reply => (int)reply.Status is >= 200 and < 300 ? reply.Events<TEvent>() : reply.Unexpected(), ct);
@@ -279,11 +286,17 @@ public sealed class ProviderClient<TClient>
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(read);
-        return SendAsync(request.Streamed(_provider.Options.MaxStreamBytes), Unprobed(ProviderActions<TClient>.Find(action)), read, ct);
+        return SendAsync(request.Streamed(_provider.Options.MaxStreamBytes), Unstreamed(Unprobed(ProviderActions<TClient>.Find(action))), read, ct);
     }
 
     private ProviderAction Unprobed(ProviderAction action) =>
         action.Acts == Acts.Once ? throw new InvalidOperationException(ProviderChecks.OnceUnprobed.Format(_provider.Name, action.Name)) : action;
+
+    private ProviderAction Unstreamed(ProviderAction action) =>
+        action.Kept is not null
+            ? throw new InvalidOperationException(KeptChecks.KeptByAnotherOverload.Format(_provider.Name, action.Name, "is streamed, which no answer kept whole stands for",
+                "an action of its own, sent whole: vendor.SendAsync(<yourRequest>, static reply => reply.Read<YourRecord>().KeepFor(<yourTime>), ct)"))
+            : action;
 
     private ProviderAction Probed(ProviderAction action) =>
         action.Acts != Acts.Once ? throw new InvalidOperationException(ProviderChecks.ProbedNotOnce.Format(_provider.Name, action.Name, $"Acts.{action.Acts}")) : action;
@@ -330,6 +343,10 @@ public sealed class ProviderClient<TClient>
         {
             _dev?.Hold(_provider, action, request.TypedBody, sdk: false);
         }
+        if (request.KeptCall is { } kept)
+        {
+            Admit(kept, request, action);
+        }
         // A long step's billed send ends with the step, whatever token its adapter passed: its wait for a credential, its record,
         // and an answer read after it returns (a stream). Never disposed, since that answer outlives this call: the step's end
         // cancels it, which lets it go.
@@ -340,7 +357,14 @@ public sealed class ProviderClient<TClient>
         var since = DevProviderSteps.Begin();
         if (request.OnceRun is not { } once)
         {
-            return DevProviderSteps.Ended(_provider, action, since, await RoutedAsync(request, action, read, ct));
+            try
+            {
+                return DevProviderSteps.Ended(_provider, action, since, await RoutedAsync(request, action, read, ct));
+            }
+            finally
+            {
+                request.KeptCall?.Fill?.End();
+            }
         }
         var succeeded = false;
         try
@@ -417,13 +441,25 @@ public sealed class ProviderClient<TClient>
             {
                 return opened.Error;
             }
+            if (request.KeptCall is { } kept)
+            {
+                kept.Loaded = held.Source;
+                if (await KeptAsync<TResponse>(request, action, opened.Value, ct) is { } hit)
+                {
+                    return hit;
+                }
+            }
             request = request.Had(opened.Value);
+        }
+        else if (request.KeptCall is not null && request.Exchange is null && await KeptAsync<TResponse>(request, action, null, ct) is { } hit)
+        {
+            return hit;
         }
         if (request.Exchange is { } exchange)
         {
             return await ExchangedAsync(request, exchange, action, read, ct);
         }
-        return (await SendOnceAsync(request, action, read, token: null, ct)).Result;
+        return (await SendOnceAsync(request, action, read, token: null, ct, request.KeptCall?.Written)).Result;
     }
 
     /// <summary>
@@ -452,6 +488,10 @@ public sealed class ProviderClient<TClient>
             return judged.Error;
         }
         var (slot, id, secret) = judged.Value;
+        if (request.KeptCall is { } kept)
+        {
+            kept.Loaded = client.Source;
+        }
         return await TokenedAsync(request.Connected(slot.Connection), action, read, () => connections.For(slot, client.Source.Ciphertext!),
             () => new ClientCredentials(connections.TokenEndpoint, id, secret), ct, connections.Resource);
     }
@@ -464,14 +504,23 @@ public sealed class ProviderClient<TClient>
     private async Task<Result<TResponse>> TokenedAsync<TResponse>(ProviderRequest request, ProviderAction action, Func<ProviderReply, Result<TResponse>> read,
         Func<ProviderClientCredentials> held, Func<ClientCredentials>? client, CancellationToken ct, Uri? resource = null)
     {
-        if (_dev?.InProcess(_provider) == true)
+        var inProcess = _dev?.InProcess(_provider) == true;
+        // Its resource held before the lookup, as a send holds it; a hit then has no token.
+        var tokens = inProcess ? null : held();
+        if (tokens is not null)
         {
-            return (await SendOnceAsync(request, action, read, token: null, ct)).Result;
+            HoldResource(action, resource ?? tokens.Resource);
         }
-        var tokens = held();
-        HoldResource(action, resource ?? tokens.Resource);
+        if (request.KeptCall is not null && await KeptAsync<TResponse>(request, action, null, ct) is { } hit)
+        {
+            return hit;
+        }
+        if (tokens is null)
+        {
+            return (await SendOnceAsync(request, action, read, token: null, ct, request.KeptCall?.Written)).Result;
+        }
         // Written once, so the send after a 401 is the same bytes under the same key, whatever the record computes.
-        var written = request.Written(_provider.Wire);
+        var written = request.KeptCall?.Written ?? request.Written(_provider.Wire);
         ClientCredentialsToken? refused = null;
         Sent<TResponse>? first = null;
         while (true)
@@ -885,6 +934,10 @@ public sealed class ProviderClient<TClient>
                 else if (opened is null)
                 {
                     call.Ended(result);
+                }
+                if (!refused)
+                {
+                    await KeepAsync(request, action, call, result, recorded?.Id);
                 }
                 return new(result, refused, call.Id, recorded?.Id) { Send = call.Send };
             }
