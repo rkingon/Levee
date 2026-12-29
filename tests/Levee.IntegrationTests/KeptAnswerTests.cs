@@ -20,7 +20,7 @@ public sealed class KeptAnswerTests(OwnPostgresFixture postgres) : IClassFixture
 
     public void Dispose() => _wire.Dispose();
 
-    private IHost Build(bool ring = true)
+    private IHost Build(bool ring = true, RecordingCache? shared = null, IDataProtectionProvider? sharedRing = null)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = "list";
@@ -30,9 +30,17 @@ public sealed class KeptAnswerTests(OwnPostgresFixture postgres) : IClassFixture
         builder.Services.AddLeveePostgres<SampleDbContext>();
         builder.Services.AddLeveeOxbow(postgres.JobsSource);
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
-        if (ring)
+        if (sharedRing is not null)
+        {
+            builder.Services.AddSingleton(sharedRing);
+        }
+        else if (ring)
         {
             builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        }
+        if (shared is not null)
+        {
+            builder.Services.AddSingleton<Microsoft.Extensions.Caching.Distributed.IDistributedCache>(shared);
         }
         builder.Services.AddLeveeProvider<ValuerApi>(http => http.BaseAddress = new Uri("https://valuer.test/"), o => o.RetryDelay = TimeSpan.Zero)
             .ConfigurePrimaryHttpMessageHandler(() => _wire);
@@ -104,6 +112,26 @@ public sealed class KeptAnswerTests(OwnPostgresFixture postgres) : IClassFixture
     }
 
     [Fact]
+    public async Task Two_hosts_on_one_shared_store_share_an_answer_and_the_store_shows_nothing_of_it()
+    {
+        var store = new RecordingCache();
+        var ring = new EphemeralDataProtectionProvider();
+        using var first = Build(shared: store, sharedRing: ring);
+        using var second = Build(shared: store, sharedRing: ring);
+        var (tenant, ada) = NewTenant();
+
+        var asked = await first.Services.GetRequiredService<Dispatcher>().SendAsync(new ReadValue(tenant, "5 Main St"), ada, Ct);
+        var answered = await second.Services.GetRequiredService<Dispatcher>().SendAsync(new ReadValue(tenant, "5 Main St"), ada, Ct);
+
+        Assert.Equal(asked.Value, answered.Value);
+        Assert.Single(_wire.Sent);
+        var (key, value) = Assert.Single(store.Entries);
+        var written = System.Text.Encoding.UTF8.GetString(value);
+        Assert.DoesNotContain("Main", key + written, StringComparison.Ordinal);
+        Assert.DoesNotContain(tenant, key + written, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_runtime_role_reaches_the_tokens_through_their_functions_alone()
     {
         await using var app = NpgsqlDataSource.Create(postgres.App);
@@ -140,5 +168,39 @@ public sealed class KeptAnswerTests(OwnPostgresFixture postgres) : IClassFixture
         {
             await postgres.ExecuteAsync("grant execute on function levee_kept_refresh(bytea, bytea, uuid, uuid) to app");
         }
+    }
+}
+
+/// <summary>A store every process shares, as the app registers one, holding what it's handed where a test can read it.</summary>
+internal sealed class RecordingCache : Microsoft.Extensions.Caching.Distributed.IDistributedCache
+{
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte[]> _kept = new(StringComparer.Ordinal);
+
+    public IReadOnlyList<(string Key, byte[] Value)> Entries => [.. _kept.Select(e => (e.Key, e.Value))];
+
+    public byte[]? Get(string key) => _kept.GetValueOrDefault(key);
+
+    public Task<byte[]?> GetAsync(string key, CancellationToken token = default) => Task.FromResult(Get(key));
+
+    public void Refresh(string key)
+    {
+    }
+
+    public Task RefreshAsync(string key, CancellationToken token = default) => Task.CompletedTask;
+
+    public void Remove(string key) => _kept.TryRemove(key, out _);
+
+    public Task RemoveAsync(string key, CancellationToken token = default)
+    {
+        Remove(key);
+        return Task.CompletedTask;
+    }
+
+    public void Set(string key, byte[] value, Microsoft.Extensions.Caching.Distributed.DistributedCacheEntryOptions options) => _kept[key] = value;
+
+    public Task SetAsync(string key, byte[] value, Microsoft.Extensions.Caching.Distributed.DistributedCacheEntryOptions options, CancellationToken token = default)
+    {
+        Set(key, value, options);
+        return Task.CompletedTask;
     }
 }
