@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json.Nodes;
+using System.Xml.Linq;
 using Npgsql;
 
 namespace Levee.Cli.Tests;
@@ -271,7 +272,7 @@ public sealed class ScaffoldToolTests : IDisposable
 
     internal const int SignInTimeout = 45 * 60_000;
 
-    internal static Steps SignInPlan() => new(SignInTimeout, ("pack", TimeSpan.FromMinutes(4)), ("build", TimeSpan.FromMinutes(12)),
+    internal static Steps SignInPlan() => new(SignInTimeout, ("pack", TimeSpan.FromMinutes(4)), ("build", TimeSpan.FromMinutes(12)), ("email tests", TimeSpan.FromSeconds(30)),
         ("pipeline tests", TimeSpan.FromMinutes(4)), ("web tests", TimeSpan.FromMinutes(3)), ("postgres", TimeSpan.FromMinutes(2)),
         ("tool", TimeSpan.FromMinutes(2)), ("tool refused", TimeSpan.FromMinutes(2)), ("tool with the webs", TimeSpan.FromMinutes(2)), ("host", TimeSpan.FromMinutes(2)));
 
@@ -292,7 +293,7 @@ public sealed class ScaffoldToolTests : IDisposable
         var (packages, version) = await LeveePackages.PackedAsync(steps.Next("pack"), Ct);
         using (var said = new StringWriter())
         {
-            Assert.True(await global::Levee.Cli.Cli.RunAsync(["new", "Acme.Billing", "--composition", "--web", "Portal", "--package-source", packages, "--no-build", "--sign-in"],
+            Assert.True(await global::Levee.Cli.Cli.RunAsync(["new", "Acme.Billing", "--composition", "--web", "Portal", "--package-source", packages, "--no-build", "--sign-in", "--emails"],
                 said, said, _dir, ct: Ct) == 0, said.ToString());
         }
         var app = Path.Combine(_dir, "Acme.Billing");
@@ -323,6 +324,12 @@ public sealed class ScaffoldToolTests : IDisposable
         var restored = new Dictionary<string, string> { ["NUGET_PACKAGES"] = Path.Combine(_dir, "restored") };
         var build = await Processes.DotnetAsync(app, ["build", "Acme.Billing.slnx", "-c", Configuration, "-nologo", "-v:q", .. Child.NoBuildServers], steps.Next("build"), Ct, restored);
         Assert.True(build.Code == 0, build.Output);
+
+        // The sign-in code's email, as the scaffold's snapshot has it.
+        var unit = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.UnitTests", "bin", Configuration, "net10.0", "Acme.Billing.UnitTests.dll"),
+            "-class", "Acme.Billing.UnitTests.Emails.EmailTests", "-xml", Path.Combine(_dir, "emails.xml")], steps.Next("email tests"), Ct);
+        Assert.True(unit.Code == 0, unit.Output);
+        Assert.Equal("Pass", (string?)Assert.Single(XDocument.Load(Path.Combine(_dir, "emails.xml")).Descendants("test")).Attribute("result"));
 
         // The fixture's Host on Levee.Identity, its store as the Tool sets it up: sign-in's two stubs refuse, its grant holds.
         var pipeline = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.PipelineTests", "bin", Configuration, "net10.0", "Acme.Billing.PipelineTests.dll")],

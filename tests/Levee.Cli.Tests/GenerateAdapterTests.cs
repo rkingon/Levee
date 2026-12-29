@@ -520,7 +520,7 @@ public sealed class GenerateAdapterTests : IDisposable
     [InlineData("--port", "ILookups", "ILookups declares Lookup and LookupAsync, which name one action of the vendor's (lookup). Fix: ")]
     [InlineData("--port", "IFeeds", "IFeeds's set has an unnamed adapter, Bulk, and a set names every adapter or none (LEVEE108). Fix: ")]
     [InlineData("--tests", "App.Asserts", "App.Asserts.csproj isn't on xUnit v3 (it references no xunit.v3)")]
-    [InlineData("--tests", "App.Specs", "App.Specs.csproj isn't on xUnit v3 (it references no xunit.v3), which the adapter's test is written for. Fix: ")]
+    [InlineData("--tests", "App.Specs", "App.Specs.csproj isn't on xUnit v3 (it references no xunit.v3), which its test is written for. Fix: ")]
     public async Task What_it_cant_scaffold_is_refused_with_its_fix_and_nothing_written(string option, string value, string refusal)
     {
         App(Prices + """

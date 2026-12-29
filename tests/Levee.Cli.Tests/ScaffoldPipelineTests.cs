@@ -24,7 +24,7 @@ public sealed class ScaffoldPipelineTests : IDisposable
 
     // Generous for a cold runner, which restores what the machine's cache lacks; a hang fails with what was said, not a stuck job.
     internal static Steps Plan() => new(Timeout,
-        ("pack", TimeSpan.FromMinutes(4)), ("build", TimeSpan.FromMinutes(10)), ("pipeline test", TimeSpan.FromMinutes(4)), ("member test", TimeSpan.FromMinutes(4)),
+        ("pack", TimeSpan.FromMinutes(4)), ("build", TimeSpan.FromMinutes(10)), ("email tests", TimeSpan.FromMinutes(1)), ("pipeline test", TimeSpan.FromMinutes(4)), ("member test", TimeSpan.FromMinutes(4)),
         ("policy test", TimeSpan.FromMinutes(1)),
         ("rebuild", TimeSpan.FromMinutes(4)), ("pipeline test", TimeSpan.FromMinutes(4)), ("policy test", TimeSpan.FromMinutes(1)),
         ("rebuild", TimeSpan.FromMinutes(4)), ("pipeline test", TimeSpan.FromMinutes(4)));
@@ -58,6 +58,7 @@ public sealed class ScaffoldPipelineTests : IDisposable
         Assert.Equal(0, await global::Levee.Cli.Cli.RunAsync(["new", "Acme.Billing", "--tool", .. composition ? ["--composition", "--api-access"] : Array.Empty<string>(),
             "--package-source", packages, "--no-build"], said, said, _dir, ct: TestContext.Current.CancellationToken));
         var app = Path.Combine(_dir, "Acme.Billing");
+        Assert.True(await global::Levee.Cli.Cli.RunAsync(["generate", "emails"], said, said, app, ct: Ct) == 0, said.ToString());
         var scaffolded = global::Levee.Cli.Cli.Version;
         await Edit(Path.Combine(app, "Directory.Packages.props"), $"Version=\"{scaffolded}\"", $"Version=\"{version}\"");
         // Restored into the run's own folder (NUGET_PACKAGES outranks any config), everything else found where the machine's
@@ -142,6 +143,12 @@ public sealed class ScaffoldPipelineTests : IDisposable
         Assert.True(build.Code == 0, build.Output);
         Assert.True(Directory.Exists(Path.Combine(restored, "levee.testing", version)));
         Assert.False(Directory.Exists(Path.Combine(machine, "levee.testing", version)));
+
+        var emails = Path.Combine(_dir, "emails.xml");
+        var accepted = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.UnitTests", "bin", Configuration, "net10.0", "Acme.Billing.UnitTests.dll"),
+            "-class", "Acme.Billing.UnitTests.Emails.EmailTests", "-xml", emails], _steps.Next("email tests"), Ct);
+        Assert.True(accepted.Code == 0, accepted.Output);
+        Assert.Equal(["Pass", "Pass"], XDocument.Load(emails).Descendants("test").Select(t => (string?)t.Attribute("result")));
 
         var results = Path.Combine(_dir, "results.xml");
         var tests = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.PipelineTests", "bin", Configuration, "net10.0", "Acme.Billing.PipelineTests.dll"),

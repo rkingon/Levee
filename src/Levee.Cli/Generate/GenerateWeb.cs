@@ -250,7 +250,7 @@ internal static partial class GenerateWeb
         return end < 0 ? text : text.Insert(end, $"  <Folder Name=\"/tests/\">\n    <Project Path=\"{project}\" />\n  </Folder>\n");
     }
 
-    private static string AddToSolution(string text, IReadOnlyList<string> projects)
+    internal static string AddToSolution(string text, IReadOnlyList<string> projects)
     {
         foreach (var project in projects.Where(p => !text.Contains($"\"{p}\"", StringComparison.Ordinal)))
         {

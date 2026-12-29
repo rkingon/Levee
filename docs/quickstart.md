@@ -41,6 +41,7 @@ What the app is made of beyond a project per role is a flag each:
 | `--composition` | A Composition project: the registration every Host shares (`Add<Name>(services, configuration)`), the access policy in it. Without one, the Host is the root. |
 | `--tool` | A Tool project: the owner's work for a database, every deploy: its migrations, Oxbow's tables, the roles the Hosts connect as, the modules and the grants ([the Tool, whole](postgres.md#the-tool-whole)). |
 | `--sign-in` | Sign-in: people signing in through the Host (Levee.Identity), by an emailed code, its store set up by the Tool, which it adds. Its delivery and admission are stubs that refuse until the app writes them ([From the scaffold](sign-in.md#from-the-scaffold)). |
+| `--emails` | The app's emails as Razor components, with [Mailboat](https://github.com/rkingon/mailboat): `src/<Name>.Emails`, written as `dotnet levee generate emails` writes it, each email held to a snapshot by a unit test ([An email's templates](providers.md#an-emails-templates)). |
 | `--web NAME` | A web, `src/<Name>.<NAME>`, written as `dotnet levee generate web` writes one; once per web (`--web Site --web Admin`). The first also writes `src/<Name>.Web`, what the webs share, and the app's pnpm workspace (`pnpm-workspace.yaml`, and `package.json` pinning pnpm, at its root), which each web joins. A web needs Node.js 20.19 or 22.12 and later, and pnpm (or corepack), to run, not to build; where they're there, `new` installs its packages before it builds, so the build holds its scripts to the rules. |
 | `--output DIR` | Where, if not `./<Name>`: a new directory, or one in use, as a repository just made with its README, `.gitignore` and `nuget.config` is. Its `.gitignore` and `.gitattributes` gain the app's lines, its `nuget.config` the app's source and its tool manifest (`dotnet-tools.json` at the root, as `dotnet new tool-manifest` writes it, or in `.config`) the app's tools, beside its own; any other file the app writes that's already there, or another solution, is named and refused before anything is written. |
 | `--package-source SOURCE` | A feed beside nuget.org (a local one, as trials use), written to the app's `nuget.config`. |
@@ -121,6 +122,8 @@ When you need them:
 - **A vendor's adapter** starts from the port it implements, declared first in Application
   ([Vendor calls](providers.md#you-write)); then `dotnet levee generate adapter AcmeRates --port IShippingRates --transport http --acts reads`
   previews it, and `--write` writes it.
+- **Emails** people read: `dotnet levee generate emails` writes a project of them as Razor components, a first one and its
+  snapshot test ([An email's templates](providers.md#an-emails-templates)).
 - **A web** (a site, an admin): `dotnet levee generate web Site` writes one, reaching the platform only through its typed
   client, with its Vite project, its pages and their tests (`--public` for a site no one signs in to); then
   `dotnet levee dev` runs every Host and web under `dotnet watch` ([Webs](web.md)).

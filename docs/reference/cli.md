@@ -35,11 +35,11 @@ Every guide and reference page, as markdown, from the tool itself: with no page,
 ## new
 
 ```sh
-dotnet levee new <Name> [--surface http|mcp|both] [--no-jobs] [--composition] [--tool] [--api-access] [--sign-in] [--web NAME]...
+dotnet levee new <Name> [--surface http|mcp|both] [--no-jobs] [--composition] [--tool] [--api-access] [--sign-in] [--emails] [--web NAME]...
                        [--output DIR] [--package-source SOURCE] [--no-build] [--ask | --defaults]
 ```
 
-An app with a project per role, wired to Levee, its tool pinned at the version that ran, restored and built: HTTP, MCP or both, with or without jobs, a Composition project, a Tool project, API access (Levee.ApiAccess: its credential leads declared and written by the Tool after the modules; it implies --tool), sign-in (Levee.Identity: the Host signing people in by an emailed code, its store set up and each web registered as a client by the Tool, the pipeline fixture making its role; the code's delivery and who signs into which web two stubs that refuse until the app writes them; it implies --tool), and a web for each --web, each written as generate web writes it (as --public, with no sign-in, when the Host serves no HTTP). Its Host maps /health/live and /health/ready, for the orchestrator's probes. On a terminal, a missing name (or --ask) asks each choice, naming its flag, and prints the command that says it all; it never asks without one, or with --defaults.
+An app with a project per role, wired to Levee, its tool pinned at the version that ran, restored and built: HTTP, MCP or both, with or without jobs, a Composition project, a Tool project, API access (Levee.ApiAccess: its credential leads declared and written by the Tool after the modules; it implies --tool), sign-in (Levee.Identity: the Host signing people in by an emailed code, its store set up and each web registered as a client by the Tool, the pipeline fixture making its role; the code's delivery and who signs into which web two stubs that refuse until the app writes them; it implies --tool), the app's emails as Razor components (--emails, as generate emails writes them), and a web for each --web, each written as generate web writes it (as --public, with no sign-in, when the Host serves no HTTP). Its Host maps /health/live and /health/ready, for the orchestrator's probes. On a terminal, a missing name (or --ask) asks each choice, naming its flag, and prints the command that says it all; it never asks without one, or with --defaults.
 
 ## generate web
 
@@ -90,6 +90,14 @@ dotnet levee generate adapter <Vendor> --port IPORT --transport http --acts read
 ```
 
 A vendor's adapter of a port, read from its build: the typed client, the adapter, its setup and selection, and a test over a fake of the vendor's wire. An action that acts is tested inside AdapterOperation.Enter(), bykey and once keyed on the send id the port marks [SendId]. Previews the diff until --write; never overwrites.
+
+## generate emails
+
+```sh
+dotnet levee generate emails [--project ADAPTERS] [--tests UNITTESTS]
+```
+
+The app's emails as Razor components, with Mailboat: src/&lt;App>.Emails (a layout, a stylesheet and a first email, a sign-in code where a Host serves sign-in), its renderer registered by the Adapter project, a unit test holding each email's samples to accepted snapshots, and Mailboat's packages and tool pinned. The app references Mailboat and owns every file from then on. Anything already where a file goes is named, and nothing is written.
 
 ## catalog
 

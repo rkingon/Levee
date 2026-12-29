@@ -1975,6 +1975,37 @@ mapped; nothing is written until `--write` or overwritten; a `bykey` or `once` p
 refused. **You decide:** each action's request and answer, the mapping, where a key goes, the authentication if not a
 bearer key, whether it's `--billed`, and what each test holds.
 
+## An email's templates
+
+A mail port takes what an email says (who's invited, to what, until when), never its markup: Application decides that, and
+the vendor's adapter turns it into HTML. Levee renders no email. `generate emails` sets up
+[Mailboat](https://github.com/rkingon/mailboat), which writes them as Razor components and inlines what mail clients
+need, as packages and files of the app's own:
+
+```sh
+dotnet levee generate emails                            # written, or with the app: dotnet levee new <Name> --emails
+dotnet mailboat dev --project src/Acme.Billing.Emails   # each email's samples in a browser, light and dark
+MAILBOAT_ACCEPT=1 dotnet test tests/Acme.Billing.UnitTests   # a changed email accepted, once looked at
+```
+
+- **`src/<App>.Emails`**, a Razor library of the Infrastructure role: a layout, `emails.css`, and a first email, the
+  sign-in code where a Host serves sign-in ([From the scaffold](sign-in.md#from-the-scaffold)), a welcome otherwise. A
+  template is an `EmailTemplate<TTemplate, TModel>`: its `Subject`, its markup, and `Samples()` of what it's sent with.
+- **Its renderer**, `AddMailboat()`, in an `[AdapterSetup]` of the Adapter project, so an adapter there takes
+  `IEmailRenderer`: `RenderAsync(SignInCode.For(new(code)), cancellationToken: ct)` answers the `Subject`, `Html` and
+  `Text` it hands its vendor.
+- **`Emails/EmailTests`** in the UnitTest project, a test per sample, held to the HTML and text it was accepted as.
+- **The pins:** `Mailboat`, `Mailboat.Testing` and the `mailboat.cli` tool. They move on their own, not with Levee's; a
+  move that changes what an email renders to fails its test until it's accepted again.
+
+The mail port and the vendor's adapter aren't written here: the port is the app's, and `generate adapter` scaffolds the
+vendor ([Scaffolding an adapter](#scaffolding-an-adapter)). Anything already where a file goes, or Mailboat pinned at
+another version, is refused before anything is written.
+
+**Held:** each email's samples to their accepted snapshots by the unit test written with them, and a template to what mail
+clients take by Mailboat's own rules. **You decide:** every email, its look and its words, and whether to use Mailboat at
+all: Levee holds nothing about an email's HTML ([its decision](decisions/emails-scaffolded-on-mailboat.md)).
+
 ## What holds it
 
 - **What it uses in development:** a provider declares a stand-in or `Dev = DevUses.<Way>`

@@ -35,12 +35,12 @@ public sealed class NewAppTests : IDisposable
     public async Task On_a_terminal_a_missing_name_asks_each_choice_with_its_flag_then_prints_the_command_that_says_it_all()
     {
         // A name refused, then taken; a web refused, then taken; Enter for the defaults it keeps.
-        var answers = string.Join('\n', "acme", "Acme.Billing", "both", "n", "y", "", "", "", "site", "Site", "", "", "n") + "\n";
+        var answers = string.Join('\n', "acme", "Acme.Billing", "both", "n", "y", "", "", "", "", "site", "Site", "", "", "n") + "\n";
 
         var (code, output, error) = await Run(new StringReader(answers), "new");
 
         Assert.Equal((0, ""), (code, error));
-        foreach (var asked in new[] { "(<Name>)", "(--surface) [http]", "(--jobs | --no-jobs) [Y/n]", "(--composition) [y/N]", "(--api-access) [y/N]", "(--sign-in) [y/N]", "(--tool) [y/N]",
+        foreach (var asked in new[] { "(<Name>)", "(--surface) [http]", "(--jobs | --no-jobs) [Y/n]", "(--composition) [y/N]", "(--api-access) [y/N]", "(--sign-in) [y/N]", "(--emails) [y/N]", "(--tool) [y/N]",
             "(--web) [none]", "Expected none, or PascalCase names", $"(--output) [.{Path.DirectorySeparatorChar}Acme.Billing]", "(--package-source) [none]", "(--no-build skips) [Y/n]", "Expected PascalCase segments" })
         {
             Assert.Contains(asked, output, StringComparison.Ordinal);
@@ -60,7 +60,7 @@ public sealed class NewAppTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(_dir, "Ledger"), "mine", TestContext.Current.CancellationToken);
 
         // The default is a file, no directory at all, so it's asked again.
-        var (code, output, _) = await Run(new StringReader(string.Join('\n', "", "", "", "", "", "", "Elsewhere", "", "n") + "\n"),
+        var (code, output, _) = await Run(new StringReader(string.Join('\n', "", "", "", "", "", "", "", "Elsewhere", "", "n") + "\n"),
             "new", "Ledger", "--ask", "--surface", "mcp", "--tool");
 
         Assert.Equal(0, code);
@@ -336,7 +336,7 @@ public sealed class NewAppTests : IDisposable
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "POSIX shells are Unix's.");
         var feed = "/feeds/a&b feed's [x]";
-        var command = new NewAppChoices("Acme.Billing", "both", false, true, true, "build here/folder[x]", feed, false, SignIn: true).Command(powerShell: false);
+        var command = new NewAppChoices("Acme.Billing", "both", false, true, true, "build here/folder[x]", feed, false, SignIn: true, Emails: true).Command(powerShell: false);
 
         // The tool's own source before new, so the tool resolves from the feed with nothing cached.
         Assert.StartsWith($"dotnet tool exec Levee.Cli@{Version} --add-source ", command, StringComparison.Ordinal);
@@ -344,7 +344,7 @@ public sealed class NewAppTests : IDisposable
         {
             var words = await InShell(shell, "printf '%s\\n' " + command["dotnet tool exec ".Length..]);
 
-            Assert.Equal([$"Levee.Cli@{Version}", "--add-source", feed, "new", "Acme.Billing", "--surface", "both", "--no-jobs", "--composition", "--tool", "--sign-in",
+            Assert.Equal([$"Levee.Cli@{Version}", "--add-source", feed, "new", "Acme.Billing", "--surface", "both", "--no-jobs", "--composition", "--tool", "--sign-in", "--emails",
                 "--output", "build here/folder[x]", "--package-source", feed, "--no-build"], words.ReplaceLineEndings("\n").TrimEnd('\n').Split('\n'));
         }
     }

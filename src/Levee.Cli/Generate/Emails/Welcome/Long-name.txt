@@ -1,0 +1,9 @@
+Subject: Welcome to Acme.Billing, Wolfeschlegelsteinhausenbergerdorff
+
+Acme.Billing
+
+Welcome, Wolfeschlegelsteinhausenbergerdorff
+
+Your account is ready.
+
+Get started (https://app.example/start)
