@@ -21,6 +21,9 @@ bump: minor
 ## Levee.EntityFrameworkCore
 - **`levee_kept_token`:** the tokens every kept answer's key holds, read in the operation's transaction and replaced by a
   forget, through `levee_kept_tokens`, `levee_kept_forget` and `levee_kept_refresh` alone.
+- **Kept answers in the app's shared store, or this process's memory:** where the app registers no `IDistributedCache`,
+  or only .NET's in-memory one (a web Host's default), each process keeps its own; an answer over the shared store's
+  largest entry isn't kept, logged once a process.
 
 ## Levee.Testing
 - **`AddLeveeVendorWire` keeps a kept action's answers in memory:** an adapter's test sees its second call answered, and

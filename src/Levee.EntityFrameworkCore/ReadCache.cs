@@ -42,17 +42,24 @@ internal sealed partial class HybridReadCache(HybridCache cache, ILogger<HybridR
 
 /// <summary>
 /// A provider action's sealed answers over .NET's <see cref="HybridCache"/>: the app's <c>IDistributedCache</c> alone where it
-/// registers one, since a copy in each process's memory would outlive a later answer another process kept; this process's
-/// memory where it registers none.
+/// registers one HybridCache keeps in, since a copy in each process's memory would outlive a later answer another process kept;
+/// this process's memory where it registers none, or only .NET's in-memory one.
 /// </summary>
-internal sealed partial class HybridKeptStore(HybridCache cache, ILogger<HybridKeptStore> log, IServiceProvider services) : IKeptStore
+internal sealed partial class HybridKeptStore(HybridCache cache, ILogger<HybridKeptStore> log, IServiceProvider services,
+    Microsoft.Extensions.Options.IOptions<HybridCacheOptions> options) : IKeptStore
 {
+    // Logged once a process: every kept action whose answer is that large is asked of the vendor each time.
+    private int _oversizeLogged;
+
     private static readonly HybridCacheEntryOptions Lookup = new()
     {
         Flags = HybridCacheEntryFlags.DisableLocalCacheWrite | HybridCacheEntryFlags.DisableDistributedCacheWrite,
     };
 
-    private readonly Lazy<bool> _shared = new(() => services.GetService(typeof(Microsoft.Extensions.Caching.Distributed.IDistributedCache)) is not null);
+    // HybridCache takes no MemoryDistributedCache of exactly that type as its second level (what a web Host registers by
+    // default): an entry kept "in the shared store alone" there would be kept nowhere.
+    private readonly Lazy<bool> _shared = new(() => services.GetService(typeof(Microsoft.Extensions.Caching.Distributed.IDistributedCache)) is { } shared
+        && shared.GetType() != typeof(Microsoft.Extensions.Caching.Distributed.MemoryDistributedCache));
 
     public async ValueTask<string?> GetAsync(string key, CancellationToken ct)
     {
@@ -68,16 +75,30 @@ internal sealed partial class HybridKeptStore(HybridCache cache, ILogger<HybridK
         }
     }
 
-    public ValueTask SetAsync(string key, string sealedAnswer, TimeSpan expiry, CancellationToken ct) =>
-        cache.SetAsync(key, sealedAnswer, new HybridCacheEntryOptions
+    public ValueTask SetAsync(string key, string sealedAnswer, TimeSpan expiry, CancellationToken ct)
+    {
+        // HybridCache drops an entry over its largest from the shared store without a word (this process's memory keeps it).
+        if (_shared.Value && System.Text.Encoding.UTF8.GetByteCount(sealedAnswer) is var bytes && bytes > options.Value.MaximumPayloadBytes)
+        {
+            if (Interlocked.Exchange(ref _oversizeLogged, 1) == 0)
+            {
+                LogOversize(log, bytes, options.Value.MaximumPayloadBytes);
+            }
+            return ValueTask.CompletedTask;
+        }
+        return cache.SetAsync(key, sealedAnswer, new HybridCacheEntryOptions
         {
             Expiration = expiry,
             LocalCacheExpiration = expiry,
             Flags = _shared.Value ? HybridCacheEntryFlags.DisableLocalCache : HybridCacheEntryFlags.DisableDistributedCache,
         }, cancellationToken: ct);
+    }
 
     public ValueTask RemoveAsync(string key, CancellationToken ct) => cache.RemoveAsync(key, ct);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "A vendor's kept answer couldn't be looked up ({Failure}), so it was asked again")]
     private static partial void LogUnreachable(ILogger logger, string failure);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A vendor's kept answer of {Bytes} bytes sealed is over the store's largest entry (HybridCacheOptions.MaximumPayloadBytes, {Largest}), so it isn't kept and is asked of the vendor each time; told once a process")]
+    private static partial void LogOversize(ILogger logger, int bytes, long largest);
 }
