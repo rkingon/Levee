@@ -1339,8 +1339,8 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor KeptReadNotStatic = Rule(
         "LEVEE291", "A kept answer's time is its reply's",
-        "{0} keeps its answer, and its read isn't static: an answer kept from one call's read is every later call's, so what the read took of one caller would be answered to the next. "
-        + "Fix: make the read static, static reply => reply.Read<YourRecord>().KeepFor(<yourTime>), and map what's the caller's after SendAsync returns");
+        "{0} keeps its answer, and its read isn't a static lambda in its send: an answer kept from one call's read is every later call's, so what the read took of one caller would be answered to the next, and a read written elsewhere isn't the action's own. "
+        + "Fix: make the read a static lambda in the send, static reply => reply.Read<YourRecord>().KeepFor(<yourTime>), and map what's the caller's after SendAsync returns");
 
     public static readonly DiagnosticDescriptor KeptSecret = Rule(
         "LEVEE292", "A kept request carries no secret",

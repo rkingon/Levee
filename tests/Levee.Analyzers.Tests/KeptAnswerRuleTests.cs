@@ -107,7 +107,22 @@ public sealed class KeptAnswerRuleTests
                 vendor.SendAsync(ProviderRequest.Get("avm"), reply => reply.Read<Valuation>().Map(v => v with { Address = caller }).KeepFor(TimeSpan.FromDays(1)), ct);
             """);
 
-        Assert.StartsWith("DetailAsync keeps its answer, and its read isn't static", Assert.Single(raised), StringComparison.Ordinal);
+        Assert.StartsWith("DetailAsync keeps its answer, and its read isn't a static lambda in its send", Assert.Single(raised), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_kept_actions_read_written_as_a_method_is_refused_once_and_its_KeepFor_where_it_is()
+    {
+        var raised = await RaisedAsync("LEVEE291", """
+            [ProviderAction("detail", Acts.Reads, Keeps = true)]
+            public Task<Result<Valuation>> DetailAsync(CancellationToken ct) => vendor.SendAsync(ProviderRequest.Get("avm"), Read, ct);
+
+            private static Kept<Valuation> Read(ProviderReply reply) => reply.Read<Valuation>().KeepFor(TimeSpan.FromDays(1));
+            """);
+
+        Assert.Equal(2, raised.Count);
+        Assert.Contains(raised, r => r.StartsWith("DetailAsync keeps its answer, and its read isn't a static lambda in its send", StringComparison.Ordinal));
+        Assert.Contains(raised, r => r.StartsWith("Read keeps a reply with KeepFor outside the read of an action marked Keeps = true", StringComparison.Ordinal));
     }
 
     [Theory]

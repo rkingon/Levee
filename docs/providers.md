@@ -964,7 +964,7 @@ revives it, and a forget that rolls back forgets nothing. It drops the answers o
 by row, every slot on it; by request, that one, for every scope where the action keeps across scopes. Answers kept across
 scopes are forgotten by row only by a platform operation. A send in flight as a forget commits keeps its answer under
 the token it read, where nothing looks again; a write that loaded its credential before the row was replaced and
-forgotten answers its call and keeps nothing. A forgotten entry stays sealed in the store until its time passes.
+forgotten is neither answered what's kept nor keeps its own: it asks the vendor. A forgotten entry stays sealed in the store until its time passes.
 
 ### What it costs
 

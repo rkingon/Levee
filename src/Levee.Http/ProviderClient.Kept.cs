@@ -20,6 +20,9 @@ internal abstract class KeptCall
     /// <summary>The sealed credential the operation loaded, whose row's still being it lets an answer be kept.</summary>
     public ISealed? Loaded { get; set; }
 
+    /// <summary>The account it's kept under, named as it was handed, before a connection's own client's token stands in for its credential.</summary>
+    public KeptAccount? Account { get; set; }
+
     /// <summary>The body as written once, for the key and every attempt.</summary>
     public ProviderBody? Written { get; set; }
 
@@ -55,7 +58,8 @@ public sealed partial class ProviderClient<TClient>
     private static readonly ConcurrentDictionary<string, bool> LoggedLive = new(StringComparer.Ordinal);
 
     // A Fresh's new tokens, for later lookups of the same unit, whose own snapshot doesn't see them committed beside it.
-    private static readonly ConditionalWeakTable<OperationContext, ConcurrentDictionary<string, KeptTokens>> Refreshed = [];
+    // Used only while the unit still reads the tokens the Fresh replaced: a forget since, its own or one it sees committed, wins.
+    private static readonly ConditionalWeakTable<OperationContext, ConcurrentDictionary<string, (KeptTokens Seen, KeptTokens Fresh)>> Refreshed = [];
 
     /// <summary>
     /// Sends <paramref name="request"/> as the kept action it's called from (<see cref="ProviderActionAttribute.Keeps"/>), and has
@@ -256,7 +260,7 @@ public sealed partial class ProviderClient<TClient>
                 throw new InvalidOperationException(KeptChecks.KeptSecretBody.Format(_provider.Name, action.Name, body.Name, secret));
             }
         }
-        _ = KeptAccountOf(request, action, forget: false);
+        kept.Account = KeptAccountOf(request, action, forget: false);
         if (_kept?.Store is null || _kept.Tokens is null)
         {
             throw new InvalidOperationException(KeptChecks.KeptUnstored.Format(_provider.Name, action.Name, "no store of kept answers"));
@@ -302,7 +306,7 @@ public sealed partial class ProviderClient<TClient>
             kept.Off = true;
             return null;
         }
-        var account = KeptAccountOf(request, action, forget: false);
+        var account = kept.Account!;
         var population = KeptKeys.Population(context.Scope, action.Kept!.AcrossScopes);
         var accountKey = KeptKeys.Account(secret.Value, account, population);
         var requestKey = KeptKeys.Request(secret.Value, account, population, _provider.Name, action.Name, request.Kept(kept.Written));
@@ -313,7 +317,16 @@ public sealed partial class ProviderClient<TClient>
             kept.Off = true;
             return null;
         }
-        var tokens = Refreshed.TryGetValue(context, out var refreshed) && refreshed.TryGetValue(Convert.ToHexString(requestKey), out var fresh) ? fresh with { Current = read.Value.Current } : read.Value;
+        if (!read.Value.Current)
+        {
+            // Its credential is older than the row's: what's kept under the row's tokens may be its replacement's answer.
+            kept.Off = true;
+            return null;
+        }
+        var tokens = Refreshed.TryGetValue(context, out var refreshed) && refreshed.TryGetValue(Convert.ToHexString(requestKey), out var fresh)
+            && (fresh.Seen.Account, fresh.Seen.Request) == (read.Value.Account, read.Value.Request)
+                ? fresh.Fresh
+                : read.Value;
         var key = KeptKeys.Key(secret.Value, requestKey, KeptRecords.Of(typeof(TResponse), _provider.Wire), action.Kept, action.Billed, _dev?.Source(_provider) ?? "vendor", tokens);
         kept.Lookup = new KeptLookup(key, accountKey, requestKey, tokens, secret.Value);
         if (request.IsFresh)
@@ -383,7 +396,7 @@ public sealed partial class ProviderClient<TClient>
     /// status, under the lookup the call made, while its credential was still its row's; handed to the call's waiters first,
     /// whatever the store then does. A Fresh's replaces the request's token first, so every older fill is under the old one.
     /// </summary>
-    private async Task KeepAsync<TResponse>(ProviderRequest request, ProviderAction action, ProviderCall call, Result<TResponse> result, Guid? sendId)
+    private async Task KeepAsync<TResponse>(ProviderRequest request, ProviderAction action, ProviderCall call, Result<TResponse> result, Guid? sendId, CancellationToken ct)
     {
         if (request.KeptCall is not KeptCall<TResponse> { Off: false, Lookup: { } lookup, Time: { } time } kept || !result.IsSuccess
             || call.WireStatus is not { } wire || call.ReadStatus != wire || AmbientOperation.Current is not OperationContext context)
@@ -393,19 +406,15 @@ public sealed partial class ProviderClient<TClient>
         var key = lookup.Key;
         try
         {
-            if (!lookup.Tokens.Current)
-            {
-                return;
-            }
             if (request.IsFresh)
             {
-                var refreshed = await _kept!.Tokens!.RefreshAsync(context, lookup.Account, lookup.Request, lookup.Tokens, CancellationToken.None);
+                var refreshed = await _kept!.Tokens!.RefreshAsync(context, lookup.Account, lookup.Request, lookup.Tokens, ct);
                 if (!refreshed.IsSuccess || refreshed.Value is not { } fresh)
                 {
                     return;
                 }
                 var tokens = lookup.Tokens with { Request = fresh };
-                Refreshed.GetOrCreateValue(context)[Convert.ToHexString(lookup.Request)] = tokens;
+                Refreshed.GetOrCreateValue(context)[Convert.ToHexString(lookup.Request)] = (lookup.Tokens, tokens);
                 key = KeptKeys.Key(lookup.Secret, lookup.Request, KeptRecords.Of(typeof(TResponse), _provider.Wire), action.Kept!, action.Billed, _dev?.Source(_provider) ?? "vendor", tokens);
             }
             var sealedAnswer = KeptEntries.Seal(_protection!, key, kept.Value(_provider.Wire), sendId is { } id ? new SavedSend(id, _provider.Name, action.Name) : null);
@@ -419,7 +428,7 @@ public sealed partial class ProviderClient<TClient>
             }
             await _kept!.Store!.SetAsync(key, sealedAnswer, time, CancellationToken.None);
         }
-        catch (Exception e) when (e is not OutOfMemoryException)
+        catch (Exception e) when (e is not OutOfMemoryException && !(e is OperationCanceledException && ct.IsCancellationRequested))
         {
             LogKeepFailed(_log, _provider.Name, action.Name, e.GetType().Name);
         }

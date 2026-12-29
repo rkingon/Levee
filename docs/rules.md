@@ -5103,7 +5103,8 @@ public Task<Result<AvmValuation?>> ValuationAsync(string address, bool fresh, Ca
 How long a vendor's answer stays true is the reply's to say, since a vendor may say "not found" inside a 200: `KeepFor`, in
 the kept action's own read, on each answer it keeps. A `KeepFor` anywhere else keeps nothing while reading as if it did, and
 a kept action with none keeps nothing at all. The read is static: an answer kept from one call's read is every later
-call's, so what a read took of its caller (a label, a permission) would be answered to the next caller. What's the
+call's, so what a read took of its caller (a label, a permission) would be answered to the next caller; and it's a
+lambda in the send, so the read is the action's own. What's the
 caller's goes after `SendAsync` returns, which runs on every hit.
 
 Wrong: a read that writes its caller into the answer it keeps.

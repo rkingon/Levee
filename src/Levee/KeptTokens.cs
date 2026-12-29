@@ -4,7 +4,7 @@ namespace Levee;
 /// What a provider action's kept answers are under besides their request: a token per account and one per request, each
 /// replaced by a forget. Random, never a count, so a forget rolled back is never made again by a later one, and an answer kept
 /// under a token no longer read is never looked up again, whatever the store or any process's memory still holds.
-/// Levee.EntityFrameworkCore's reads them beside the operation's unit, as committed, and forgets in its transaction;
+/// Levee.EntityFrameworkCore's reads them in the operation's own transaction, forgets in it, and refreshes beside it;
 /// Levee.Http's in-memory one is a test's.
 /// </summary>
 internal interface IKeptTokens

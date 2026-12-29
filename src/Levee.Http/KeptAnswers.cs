@@ -158,7 +158,8 @@ internal static class KeptRecords
             written.Append("enum:").Append(Enum.GetUnderlyingType(type).Name).Append(';');
             foreach (var value in Enum.GetValues(type))
             {
-                written.Append(JsonSerializer.Serialize(value, type, wire)).Append('=').Append(Convert.ToInt64(value, System.Globalization.CultureInfo.InvariantCulture)).Append(';');
+                written.Append(JsonSerializer.Serialize(value, type, wire)).Append('=')
+                    .Append(((IFormattable)Convert.ChangeType(value, Enum.GetUnderlyingType(type), System.Globalization.CultureInfo.InvariantCulture)).ToString(null, System.Globalization.CultureInfo.InvariantCulture)).Append(';');
             }
         }
         switch (info.Kind)
@@ -267,23 +268,20 @@ internal sealed class KeptFills
 {
     private readonly ConcurrentDictionary<string, KeptFill> _fills = new(StringComparer.Ordinal);
 
-    // Set in a fill's leader's flow: whatever runs under it never waits, so no fill waits on itself.
-    private static readonly AsyncLocal<bool> Filling = new();
-
     /// <summary>How many callers wait on a fill now.</summary>
     public int Waiting => _fills.Values.Sum(f => f.Waiting);
 
     /// <summary>The fill this caller leads, or the one it waits on; null where it neither leads nor waits (a fill's own flow).</summary>
     public (KeptFill Fill, bool Leads)? Join(string key)
     {
-        if (Filling.Value)
+        if (KeptFlow.Current is { Leads: true })
         {
             return null;
         }
         var fill = _fills.GetOrAdd(key, static (k, fills) => new KeptFill(k, fills), _fills);
         if (fill.Lead())
         {
-            Filling.Value = true;
+            KeptFlow.Current?.Leading();
             return (fill, true);
         }
         return (fill, false);
@@ -298,8 +296,39 @@ internal sealed class KeptFills
         {
             older.Fenced = true;
         }
-        Filling.Value = true;
+        KeptFlow.Current?.Leading();
         return fresh;
+    }
+}
+
+/// <summary>
+/// A kept send's flow, entered where the send begins so everything it awaits shares it: once it leads a fill, nothing under it
+/// (a handler of its send, a send its own sends) waits on any fill, so none waits on itself.
+/// </summary>
+internal sealed class KeptFlow
+{
+    private static readonly AsyncLocal<KeptFlow?> Flowing = new();
+
+    public static KeptFlow? Current => Flowing.Value;
+
+    public bool Leads { get; private set; }
+
+    public void Leading() => Leads = true;
+
+    /// <summary>This send's flow, unless it's under one already, whose it stays.</summary>
+    public static IDisposable? Enter()
+    {
+        if (Flowing.Value is not null)
+        {
+            return null;
+        }
+        Flowing.Value = new KeptFlow();
+        return new Left();
+    }
+
+    private sealed class Left : IDisposable
+    {
+        public void Dispose() => Flowing.Value = null;
     }
 }
 

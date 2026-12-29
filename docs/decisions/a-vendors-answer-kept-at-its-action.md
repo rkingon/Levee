@@ -46,7 +46,7 @@ reply differently, don't move it: that's `KeepsVersion`, the author's to raise.
 - A once marker's landed read must be the vendor's now; it never looks up or keeps.
 - A read sees its transaction's snapshot; tokens are read in the operation's own transaction, in one statement with
   whether the credential it loaded is still its row's: a write (read committed) that saw a forget and a new credential
-  commit after loading its own answers its call and keeps nothing.
+  commit after loading its own is neither answered what's kept nor keeps, and asks the vendor.
 
 **Costs:** one round trip per kept send for its tokens; a forgotten entry stays sealed in the store until its time
 passes (no physical erasure); single flight is per process, and a fill on another host that began before a `Fresh` may

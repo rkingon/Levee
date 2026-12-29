@@ -41,8 +41,10 @@ public static partial class LeveeSchema
                 fresh uuid := gen_random_uuid();
                 zero constant uuid := '00000000-0000-0000-0000-000000000000';
               begin
-                -- The account's row, then the request's, each locked as it's read, so a forget committing meanwhile is seen or waits.
-                perform 1 from {schema}.{KeptTokenTable} where account = p_account and request in (''::bytea, p_request) for update;
+                -- Never waits on a token another transaction holds (the operation's own forget, uncommitted): it's moving, so
+                -- nothing is refreshed. The rows locked as they're read, so a forget committing meanwhile is seen or waits.
+                perform set_config('lock_timeout', '1', true);
+                perform 1 from {schema}.{KeptTokenTable} where account = p_account and request in (''::bytea, p_request) for update nowait;
                 if coalesce((select token from {schema}.{KeptTokenTable} where account = p_account and request = ''::bytea), zero) <> p_seen_account
                    or coalesce((select token from {schema}.{KeptTokenTable} where account = p_account and request = p_request), zero) <> p_seen_request then
                   return null;
@@ -54,6 +56,8 @@ public static partial class LeveeSchema
                   return null;
                 end if;
                 return fresh;
+              exception when lock_not_available then
+                return null;
               end $$;
             revoke all on function {KeptTokensFunction(schema)}, {KeptForgetFunction(schema)}, {KeptRefreshFunction(schema)} from public;
             do $levee$

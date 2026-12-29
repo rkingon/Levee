@@ -131,6 +131,23 @@ public sealed class KeptAnswerTests(OwnPostgresFixture postgres) : IClassFixture
         Assert.DoesNotContain(tenant, key + written, StringComparison.Ordinal);
     }
 
+    /// <summary>A Fresh in the write that forgot, its token row held by that write: answered at once, never waiting on its own transaction.</summary>
+    [Fact]
+    public async Task A_fresh_after_a_forget_in_the_same_write_doesnt_wait_on_it()
+    {
+        using var host = Build();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        await dispatcher.SendAsync(new ForgetValues(tenant), ada, Ct);
+        using var bounded = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        bounded.CancelAfter(TimeSpan.FromSeconds(20));
+
+        var fresh = await dispatcher.SendAsync(new ForgetThenFresh(tenant, "6 Main St"), ada, bounded.Token);
+
+        Assert.True(fresh.IsSuccess, fresh.Error?.Message);
+        Assert.Single(_wire.Sent);
+    }
+
     [Fact]
     public async Task The_runtime_role_reaches_the_tokens_through_their_functions_alone()
     {
@@ -149,7 +166,7 @@ public sealed class KeptAnswerTests(OwnPostgresFixture postgres) : IClassFixture
 
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync(Ct));
 
-        Assert.Contains("valuer keeps vendors' answers (valuer value)", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("valuer keeps vendors' answers (valuer value, valuer value.fresh)", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -162,7 +179,7 @@ public sealed class KeptAnswerTests(OwnPostgresFixture postgres) : IClassFixture
 
             var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync(Ct));
 
-            Assert.Contains("valuer value is kept, and the runtime role isn't granted", refused.Message, StringComparison.Ordinal);
+            Assert.Contains("valuer value, valuer value.fresh are kept, and the runtime role isn't granted", refused.Message, StringComparison.Ordinal);
         }
         finally
         {

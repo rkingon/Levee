@@ -13,6 +13,10 @@ internal sealed class ValuerApi(ProviderClient<ValuerApi> valuer)
     public Task<Result<Valued>> ValueAsync(string address, CancellationToken ct) =>
         valuer.SendAsync(Value(address), static reply => reply.Read<Valued>().KeepFor(TimeSpan.FromDays(7)), ct);
 
+    [ProviderAction("value.fresh", Acts.Reads, Billed = true, Keeps = true)]
+    public Task<Result<Valued>> FreshValueAsync(string address, CancellationToken ct) =>
+        valuer.SendAsync(Value(address).Fresh(), static reply => reply.Read<Valued>().KeepFor(TimeSpan.FromDays(7)), ct);
+
     public Task<Result<Unit>> ForgetAsync(string address, CancellationToken ct) => valuer.ForgetAsync(nameof(ValueAsync), Value(address), ct);
 
     public Task<Result<Unit>> ForgetAllAsync(CancellationToken ct) => valuer.ForgetAsync(ct);
@@ -113,4 +117,20 @@ public sealed record TouchPlatform : IOperation<Unit>;
 internal sealed class TouchPlatformHandler : IOperationHandler<TouchPlatform, Unit>
 {
     public Task<Result<Unit>> HandleAsync(TouchPlatform operation, OperationContext context, CancellationToken ct) => Task.FromResult(Result<Unit>.Success(Unit.Value));
+}
+
+/// <summary>Forgets the tenant's valuations, then asks one afresh, in one write: the fresh answer is answered and kept nowhere it could be read.</summary>
+[Operation("probe.value_forget_then_fresh", "member", Effects = Effects.Write, Idempotency = Idempotency.None)]
+public sealed record ForgetThenFresh(string Tenant, string Address) : IOperation<decimal>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class ForgetThenFreshHandler(ValuerApi valuer) : IOperationHandler<ForgetThenFresh, decimal>
+{
+    public async Task<Result<decimal>> HandleAsync(ForgetThenFresh operation, OperationContext context, CancellationToken ct)
+    {
+        var forgot = await valuer.ForgetAllAsync(ct);
+        return !forgot.IsSuccess ? forgot.Error : (await valuer.FreshValueAsync(operation.Address, ct)).Map(v => v.Value);
+    }
 }

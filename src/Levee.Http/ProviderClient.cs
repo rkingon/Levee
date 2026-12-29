@@ -357,6 +357,7 @@ public sealed partial class ProviderClient<TClient>
         var since = DevProviderSteps.Begin();
         if (request.OnceRun is not { } once)
         {
+            using var flow = request.KeptCall is null ? null : KeptFlow.Enter();
             try
             {
                 return DevProviderSteps.Ended(_provider, action, since, await RoutedAsync(request, action, read, ct));
@@ -937,7 +938,7 @@ public sealed partial class ProviderClient<TClient>
                 }
                 if (!refused)
                 {
-                    await KeepAsync(request, action, call, result, recorded?.Id);
+                    await KeepAsync(request, action, call, result, recorded?.Id, ct);
                 }
                 return new(result, refused, call.Id, recorded?.Id) { Send = call.Send };
             }

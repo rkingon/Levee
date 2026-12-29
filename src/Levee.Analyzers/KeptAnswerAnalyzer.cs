@@ -101,24 +101,19 @@ public sealed class KeptAnswerAnalyzer : DiagnosticAnalyzer
             return;
         }
         var location = owner!.Locations.FirstOrDefault() ?? Location.None;
-        if (keepFors.Count == 0)
+        var reads = invocations.Where(i => i.TargetMethod.Name == "SendAsync" && i.TargetMethod.Parameters.Any(p => IsKeptRead(p.Type)))
+            .Select(send => (Send: send, Read: send.Arguments.FirstOrDefault(a => a.Parameter is { } p && IsKeptRead(p.Type))?.Value)).ToList();
+        // A read written elsewhere (a method group) is refused as not the action's own: its KeepFor is reported there.
+        foreach (var (send, read) in reads)
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeptWithoutTime, location, owner.Name));
-        }
-        foreach (var send in invocations.Where(i => i.TargetMethod.Name == "SendAsync" && i.TargetMethod.Parameters.Any(p => IsKeptRead(p.Type))))
-        {
-            var read = send.Arguments.FirstOrDefault(a => a.Parameter is { } p && IsKeptRead(p.Type))?.Value;
-            var isStatic = Unwrapped(read) switch
-            {
-                IDelegateCreationOperation { Target: IAnonymousFunctionOperation function } => function.Symbol.IsStatic,
-                IDelegateCreationOperation { Target: IMethodReferenceOperation reference } => reference.Method.IsStatic,
-                IAnonymousFunctionOperation function => function.Symbol.IsStatic,
-                _ => false,
-            };
-            if (!isStatic)
+            if (Unwrapped(read) is not (IDelegateCreationOperation { Target: IAnonymousFunctionOperation { Symbol.IsStatic: true } } or IAnonymousFunctionOperation { Symbol.IsStatic: true }))
             {
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeptReadNotStatic, read?.Syntax.GetLocation() ?? send.Syntax.GetLocation(), owner.Name));
             }
+        }
+        if (keepFors.Count == 0 && !reads.Any(r => Unwrapped(r.Read) is IDelegateCreationOperation { Target: IMethodReferenceOperation }))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeptWithoutTime, location, owner.Name));
         }
     }
 

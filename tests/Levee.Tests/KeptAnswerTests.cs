@@ -66,6 +66,14 @@ internal sealed record Area(string Zip);
 
 internal sealed record Owner(string Address, [property: Personal] string Name);
 
+internal enum Grade : ulong
+{
+    Low = 1,
+    High = ulong.MaxValue,
+}
+
+internal sealed record Graded(Grade Grade);
+
 /// <summary>
 /// A provider action keeps a vendor's answer for the time its reply decides, looked up at the send after every hold, keyed by
 /// scope, holder, credential row and request, sealed in the store, forgotten by row or by request.
@@ -429,19 +437,21 @@ public sealed class KeptAnswerTests : IDisposable
     }
 
     /// <summary>
-    /// A write that loaded a credential, then saw a forget and a new credential commit on its row, answers its call and keeps
-    /// nothing under the new token: the next call, with the row's credential, asks the vendor itself.
+    /// A write that loaded a credential, then saw a forget and a new credential commit on its row, is neither answered what the
+    /// new one keeps nor keeps its own answer under the new token: it asks the vendor itself.
     /// </summary>
     [Fact]
-    public async Task A_write_whose_credential_was_replaced_and_forgotten_meanwhile_keeps_nothing_under_the_new_token()
+    public async Task A_write_whose_credential_was_replaced_and_forgotten_meanwhile_neither_hits_nor_keeps()
     {
-        _transport.Then(HttpStatusCode.OK, Found).Then(HttpStatusCode.OK, """{"address":"1 Main St","value":1}""");
+        _transport.Then(HttpStatusCode.OK, """{"address":"1 Main St","value":2}""").Then(HttpStatusCode.OK, """{"address":"1 Main St","value":1}""");
         var appraiser = Appraiser();
         var row = Guid.NewGuid();
         var stale = Writing();
         var old = Key(stale, row, key: "old-account");
         var replacing = Writing();
         await In(replacing, () => appraiser.ForgetRowAsync(Key(replacing, row, key: "new-account"), Ct));
+        var filling = Writing();
+        var replacement = await In(filling, () => appraiser.DetailAsync("1 Main St", Key(filling, row, key: "new-account"), Ct));
         _tokens.Current = loaded => !ReferenceEquals(loaded, StaleSource(old));
 
         var answered = await In(stale, () => appraiser.DetailAsync("1 Main St", old, Ct));
@@ -449,9 +459,32 @@ public sealed class KeptAnswerTests : IDisposable
         var next = Writing();
         var after = await In(next, () => appraiser.DetailAsync("1 Main St", Key(next, row, key: "new-account"), Ct));
 
-        Assert.Equal(350000, answered.Value!.Value);
-        Assert.Equal(1, after.Value!.Value);
+        Assert.Equal((2m, 1m, 2m), (replacement.Value!.Value, answered.Value!.Value, after.Value!.Value));
         Assert.Equal(2, _transport.Sent.Count);
+    }
+
+    [Fact]
+    public async Task A_forget_after_a_fresh_in_the_same_operation_wins()
+    {
+        _transport.Then(HttpStatusCode.OK, Found).Then(HttpStatusCode.OK, """{"address":"1 Main St","value":1}""").Then(HttpStatusCode.OK, """{"address":"1 Main St","value":2}""");
+        var appraiser = Appraiser();
+        var writing = Writing();
+
+        await In(writing, () => appraiser.DetailAsync("1 Main St", null, Ct));
+        var fresh = await In(writing, () => appraiser.DetailAsync("1 Main St", null, Ct, fresh: true));
+        await In(writing, () => appraiser.ForgetDetailAsync("1 Main St", null, Ct));
+        var after = await In(writing, () => appraiser.DetailAsync("1 Main St", null, Ct));
+
+        Assert.Equal((1m, 2m), (fresh.Value!.Value, after.Value!.Value));
+        Assert.Equal(3, _transport.Sent.Count);
+    }
+
+    [Fact]
+    public void A_records_shape_holds_an_unsigned_enums_every_value()
+    {
+        var shape = KeptRecords.Of(typeof(Graded), new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web) { TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver() });
+
+        Assert.NotEmpty(shape);
     }
 
     private static ISealed StaleSource(ProviderCredential credential) => credential.Source!;
