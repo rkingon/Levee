@@ -899,8 +899,8 @@ secret in a kept request but its credential ([LEVEE292](rules.md#levee292-a-kept
 made from text, an exchange, an OAuth grant, a tenant's endpoint, a signed send, a header that authenticates set by hand,
 a document's content, an SDK's call and a stream refused under `Keeps` before anything is sent; a provider with a kept
 action refuses any handler of the app's in its client; a Host with a kept action and no key ring, or an installation
-without the kept answers' tokens, doesn't start ([startup checks](reference/startup-checks.md#vendor-calls)). **You
-decide:** how long each answer stays true, whether one account's answer may be handed to every scope sending with it
+without the kept answers' tokens, doesn't start ([startup checks](reference/startup-checks.md#vendor-calls)).
+**You decide:** how long each answer stays true, whether one account's answer may be handed to every scope sending with it
 (`KeepsAcrossScopes`, a licensing decision), when to bump `KeepsVersion`, and when to ask afresh or forget.
 
 ### Where it's looked up

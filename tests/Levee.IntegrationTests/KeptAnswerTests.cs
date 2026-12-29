@@ -1,0 +1,144 @@
+using Levee.EntityFrameworkCore;
+using Levee.Generated;
+using Levee.Http;
+using Levee.Oxbow;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Npgsql;
+using Sample.Adapters;
+
+namespace Levee.IntegrationTests;
+
+/// <summary>A vendor's answer kept at its action, its tokens in Postgres, read and forgotten as the app's own role.</summary>
+public sealed class KeptAnswerTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>, IDisposable
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private readonly ValuerWire _wire = new();
+
+    public void Dispose() => _wire.Dispose();
+
+    private IHost Build(bool ring = true)
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "list";
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+        builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
+        builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
+        if (ring)
+        {
+            builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        }
+        builder.Services.AddLeveeProvider<ValuerApi>(http => http.BaseAddress = new Uri("https://valuer.test/"), o => o.RetryDelay = TimeSpan.Zero)
+            .ConfigurePrimaryHttpMessageHandler(() => _wire);
+        return builder.Build();
+    }
+
+    private static (string Tenant, Member Member) NewTenant()
+    {
+        var tenant = $"t{Guid.CreateVersion7():N}";
+        return (tenant, new Member($"ada@{tenant}", tenant));
+    }
+
+    [Fact]
+    public async Task The_tokens_are_Postgres_and_neither_a_partitions_write_nor_a_platform_write_drops_an_answer()
+    {
+        using var host = Build();
+        Assert.IsType<PostgresKeptTokens>(host.Services.GetRequiredService<IKeptTokens>());
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+
+        var first = await dispatcher.SendAsync(new ReadValue(tenant, "1 Main St"), ada, Ct);
+        Assert.True((await dispatcher.SendAsync(new TouchValues(tenant), ada, Ct)).IsSuccess);
+        var platform = await dispatcher.SendAsync(new TouchPlatform(), new SystemPrincipal("ops"), Ct);
+        Assert.True(platform.IsSuccess, platform.Error?.Message);
+        var second = await dispatcher.SendAsync(new ReadValue(tenant, "1 Main St"), ada, Ct);
+
+        Assert.Equal(first.Value, second.Value);
+        Assert.Single(_wire.Sent);
+    }
+
+    [Fact]
+    public async Task A_write_operations_second_identical_call_makes_no_send()
+    {
+        using var host = Build();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+
+        var first = await dispatcher.SendAsync(new ValueInWrite(tenant, "2 Main St"), ada, Ct);
+        var second = await dispatcher.SendAsync(new ValueInWrite(tenant, "2 Main St"), ada, Ct);
+        var read = await dispatcher.SendAsync(new ReadValue(tenant, "2 Main St"), ada, Ct);
+
+        Assert.Equal((first.Value, first.Value), (second.Value, read.Value));
+        Assert.Single(_wire.Sent);
+    }
+
+    [Fact]
+    public async Task A_forget_commits_with_its_write_and_one_rolled_back_forgets_nothing()
+    {
+        using var host = Build();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        await dispatcher.SendAsync(new ReadValue(tenant, "3 Main St"), ada, Ct);
+        await dispatcher.SendAsync(new ReadValue(tenant, "4 Main St"), ada, Ct);
+
+        var refused = await dispatcher.SendAsync(new ForgetValue(tenant, "3 Main St", Refuse: true), ada, Ct);
+        await dispatcher.SendAsync(new ReadValue(tenant, "3 Main St"), ada, Ct);
+        Assert.Equal("probe.refused", refused.Error!.Code);
+        Assert.Equal(2, _wire.Sent.Count);
+
+        Assert.True((await dispatcher.SendAsync(new ForgetValue(tenant, "3 Main St", Refuse: false), ada, Ct)).IsSuccess);
+        await dispatcher.SendAsync(new ReadValue(tenant, "3 Main St"), ada, Ct);
+        await dispatcher.SendAsync(new ReadValue(tenant, "4 Main St"), ada, Ct);
+        Assert.Equal(3, _wire.Sent.Count);
+
+        Assert.True((await dispatcher.SendAsync(new ForgetValues(tenant), ada, Ct)).IsSuccess);
+        await dispatcher.SendAsync(new ReadValue(tenant, "3 Main St"), ada, Ct);
+        await dispatcher.SendAsync(new ReadValue(tenant, "4 Main St"), ada, Ct);
+        Assert.Equal(5, _wire.Sent.Count);
+    }
+
+    [Fact]
+    public async Task The_runtime_role_reaches_the_tokens_through_their_functions_alone()
+    {
+        await using var app = NpgsqlDataSource.Create(postgres.App);
+        await using var read = app.CreateCommand("select count(*) from levee_kept_token");
+
+        var refused = await Assert.ThrowsAsync<PostgresException>(() => read.ExecuteScalarAsync(Ct));
+
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
+    }
+
+    [Fact]
+    public async Task A_host_with_a_kept_action_and_no_key_ring_doesnt_start()
+    {
+        using var host = Build(ring: false);
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync(Ct));
+
+        Assert.Contains("valuer keeps vendors' answers (valuer value)", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_host_with_a_kept_action_whose_role_isnt_granted_the_refresh_doesnt_start()
+    {
+        await postgres.ExecuteAsync("revoke execute on function levee_kept_refresh(bytea, bytea, uuid, uuid) from app");
+        try
+        {
+            using var host = Build();
+
+            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync(Ct));
+
+            Assert.Contains("valuer value is kept, and the runtime role isn't granted", refused.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await postgres.ExecuteAsync("grant execute on function levee_kept_refresh(bytea, bytea, uuid, uuid) to app");
+        }
+    }
+}
