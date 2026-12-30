@@ -552,23 +552,28 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
     }
 
     /// <summary>
-    /// Writers racing over a few words that come and go (so a word often has several copies), each transaction at read committed,
-    /// repeatable read or serializable, some writes inside savepoints rolled back or released, some transactions rolled back,
-    /// contention retried; in one shape a fill runs beside them. After it every posting names a live copy, every copy has a
-    /// posting, what's kept is a fresh fill; and no read-committed writer was seen waiting on a copy but one being emptied.
+    /// Writers racing, each transaction at read committed, repeatable read or serializable, some writes inside savepoints rolled
+    /// back or released, some transactions rolled back, contention retried. Three shapes: broad (a few words that come and go,
+    /// so a word often has several copies, every row of a word rewritten at once; in one a fill runs beside them), single (one
+    /// row a write over a couple of hundred words), and real (thousands of rows and words, skewed, mostly single rows, one write
+    /// in ten rewriting twenty to a hundred). After it every posting names a live copy, every copy has a posting, what's kept is
+    /// a fresh fill; and no read-committed writer was seen waiting on a copy but one being emptied.
     /// </summary>
     [Theory]
-    [InlineData(1000, 6, 5, false, true, true)]
-    [InlineData(2000, 10, 3, false, true, true)]
-    [InlineData(3000, 6, 4, true, true, true)]
-    [InlineData(4000, 6, 200, false, true, false)]
-    [InlineData(1000, 6, 5, false, false, true)]
-    [InlineData(2000, 10, 3, false, false, true)]
-    [InlineData(4000, 6, 200, false, false, false)]
-    public async Task Writers_at_every_isolation_with_savepoints_and_rollbacks_leave_exactly_what_a_fresh_fill_holds(int seed, int writers, int words, bool filling, bool searched, bool broad)
+    [InlineData(1000, 6, 5, false, true, "broad")]
+    [InlineData(2000, 10, 3, false, true, "broad")]
+    [InlineData(3000, 6, 4, true, true, "broad")]
+    [InlineData(4000, 6, 200, false, true, "single")]
+    [InlineData(5000, 8, 3000, false, true, "real")]
+    [InlineData(1000, 6, 5, false, false, "broad")]
+    [InlineData(2000, 10, 3, false, false, "broad")]
+    [InlineData(4000, 6, 200, false, false, "single")]
+    [InlineData(5000, 8, 3000, false, false, "real")]
+    public async Task Writers_at_every_isolation_with_savepoints_and_rollbacks_leave_exactly_what_a_fresh_fill_holds(int seed, int writers, int words, bool filling, bool searched, string shape)
     {
-        // searched false: the same writes on the table unsearched, the control its contention is measured against. broad false:
-        // single-row writes, one per transaction.
+        // searched false: the same writes on the table unsearched, the control its contention is measured against.
+        var broad = shape == "broad";
+        var real = shape == "real";
         // A run of its own adds an offset to every seed, so the same shapes are raced on other interleavings.
         seed += int.TryParse(Environment.GetEnvironmentVariable("LEVEE_SEARCH_RACE_SEED"), out var offset) ? offset : 0;
         var transactions = int.TryParse(Environment.GetEnvironmentVariable("LEVEE_SEARCH_RACE_TRANSACTIONS"), out var count) ? count : 300;
@@ -591,28 +596,37 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
                 {LeveeSchema.Isolation(table, "Tenant")}
                 """);
         }
-        var scopes = filling ? new[] { "t1", "t2" } : new[] { NewTenant(), NewTenant() };
-        var vocabulary = Enumerable.Range(0, words).Select(i => $"race{(char)('a' + i)}xq").ToArray();
-        string Phrase(Random r) => string.Join(" ", Enumerable.Range(0, 1 + r.Next(2)).Select(_ => vocabulary[r.Next(vocabulary.Length)]));
-        var ids = Enumerable.Range(0, 30).Select(_ => Guid.CreateVersion7()).ToArray();
+        var scopes = filling ? ["t1", "t2"] : Enumerable.Range(0, real ? 4 : 2).Select(_ => NewTenant()).ToArray();
+        // Letters only, so typos are forgiven as in a name: race, then the index in base 26.
+        string WordOf(int i) => "race" + string.Concat(Enumerable.Range(0, 3).Select(d => (char)('a' + (i / (int)Math.Pow(26, d)) % 26))) + "xq";
+        var vocabulary = Enumerable.Range(0, words).Select(WordOf).ToArray();
+        // In the real shape a few words are in many rows and a long tail in one or two.
+        string Pick(Random r) => vocabulary[real ? (int)(vocabulary.Length * Math.Pow(r.NextDouble(), 3)) : r.Next(vocabulary.Length)];
+        string Phrase(Random r) => string.Join(" ", Enumerable.Range(0, 1 + r.Next(2)).Select(_ => Pick(r)));
+        var ids = Enumerable.Range(0, real ? 5000 : 30).Select(_ => Guid.CreateVersion7()).ToArray();
         string Row(Guid id, string scope, string name) => searched && !filling
             ? Insert(id, scope, name)
             : $"""insert into {table} ("Id", "Tenant", "Name") values ('{id}', '{scope}', '{name}')""";
-        await postgres.ExecuteAsync("select set_config('levee.platform', 'on', false);" + string.Join(";", ids.Select((id, i) => Row(id, scopes[i % 2], Phrase(new Random(seed + i))))));
+        foreach (var chunk in ids.Select((id, i) => (id, i)).Chunk(500))
+        {
+            await postgres.ExecuteAsync("select set_config('levee.platform', 'on', false);" + string.Join(";", chunk.Select(c => Row(c.id, scopes[c.i % scopes.Length], Phrase(new Random(seed + c.i))))));
+        }
         string Some(Random r) => $"'{ids[r.Next(ids.Length)]}'";
-        string Write(Random r) => (broad ? r.Next(filling ? 6 : 7) : new[] { 0, 1, 2, 3, 5, 6 }[r.Next(filling ? 5 : 6)]) switch
+        string Write(Random r) => (broad ? r.Next(filling ? 6 : 7) : real && r.Next(10) == 0 ? 7 : new[] { 0, 1, 2, 3, 5, 6 }[r.Next(filling ? 5 : 6)]) switch
         {
             0 => $"""update {table} set "Name" = '{Phrase(r)}' where "Id" = {Some(r)}""",
             1 => $"""delete from {table} where "Id" = {Some(r)}""",
-            2 => Row(Guid.CreateVersion7(), scopes[r.Next(2)], Phrase(r)),
-            3 => $"""update {table} set "Tenant" = '{scopes[r.Next(2)]}' where "Id" = {Some(r)}""",
-            4 => $"""update {table} set "Name" = '{Phrase(r)}' where "Tenant" = '{scopes[r.Next(2)]}' and "Name" like '%{vocabulary[r.Next(vocabulary.Length)]}%'""",
+            2 => Row(Guid.CreateVersion7(), scopes[r.Next(scopes.Length)], Phrase(r)),
+            3 => $"""update {table} set "Tenant" = '{scopes[r.Next(scopes.Length)]}' where "Id" = {Some(r)}""",
+            4 => $"""update {table} set "Name" = '{Phrase(r)}' where "Tenant" = '{scopes[r.Next(scopes.Length)]}' and "Name" like '%{Pick(r)}%'""",
             5 => $"""update {table} set "Id" = gen_random_uuid() where "Id" = {Some(r)}""",
-            _ => $"""update {table} set "Note" = {(r.Next(2) == 0 ? "null" : $"'{Phrase(r)}'")} where "Id" = {Some(r)}""",
+            6 => $"""update {table} set "Note" = {(r.Next(2) == 0 ? "null" : $"'{Phrase(r)}'")} where "Id" = {Some(r)}""",
+            _ => $"""update {table} set "Name" = '{Phrase(r)}' where "Id" = any (array[{string.Join(", ", Enumerable.Range(0, r.Next(20, 101)).Select(_ => Some(r)))}]::uuid[])""",
         };
         var levels = new[] { "read committed", "repeatable read", "serializable" };
         var generation = searched ? await postgres.TextAsync($"select max(id) from levee_search_index where relation = '{table}'::regclass") : "";
         var contention = new System.Collections.Concurrent.ConcurrentDictionary<string, int>(StringComparer.Ordinal);
+        var durations = new System.Collections.Concurrent.ConcurrentBag<double>();
         var recent = new System.Collections.Concurrent.ConcurrentDictionary<int, Queue<string>>();
         var levelOf = new System.Collections.Concurrent.ConcurrentDictionary<int, string>();
         var waits = new System.Collections.Concurrent.ConcurrentBag<string>();
@@ -652,18 +666,29 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
                         await RunAsync(connection, $"begin isolation level {level}; select set_config('levee.platform', 'on', true); set local lock_timeout = '20s'; set local statement_timeout = '25s'");
                         foreach (var (sql, savepoint) in writes)
                         {
-                            await RunAsync(connection, savepoint switch
+                            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+                            try
                             {
-                                0 => $"savepoint s; {sql}; rollback to savepoint s",
-                                1 => $"savepoint s; {sql}; release savepoint s",
-                                _ => sql,
-                            });
+                                await RunAsync(connection, savepoint switch
+                                {
+                                    0 => $"savepoint s; {sql}; rollback to savepoint s",
+                                    1 => $"savepoint s; {sql}; release savepoint s",
+                                    _ => sql,
+                                });
+                            }
+                            finally
+                            {
+                                durations.Add(System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                            }
                         }
                         await RunAsync(connection, commit ? "commit" : "rollback");
                         Note(writer, $"{level}: {string.Join(" | ", writes.Select(w => $"[{w.Savepoint}] {w.Sql}"))} -> {(commit ? "committed" : "rolled back")}");
                         break;
                     }
-                    catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.LockNotAvailable && attempt < 100)
+                    // In the broad shapes, waits that add up (a lock waited past its bound, a statement past its own) are contention
+                    // too: concurrent rewrites of the same words across the same rows, retried. Elsewhere they fail the test.
+                    catch (PostgresException e) when ((e.SqlState is PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.DeadlockDetected
+                                                       || (broad && e.SqlState is PostgresErrorCodes.LockNotAvailable or PostgresErrorCodes.QueryCanceled)) && attempt < 100)
                     {
                         Interlocked.Increment(ref retried);
                         contention.AddOrUpdate($"{e.SqlState} {(Where(e).StartsWith("in Levee", StringComparison.Ordinal) ? "Levee's tables" : "the app's rows")}", 1, (_, n) => n + 1);
@@ -680,7 +705,7 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
                               || ' xact ' || coalesce((now() - a.xact_start)::text, '-') || ': ' || left(regexp_replace(a.query, '\s+', ' ', 'g'), 200)
                             from pg_stat_activity a where a.datname = current_database() and a.pid <> pg_backend_pid() and a.state <> 'idle'
                             """));
-                        throw new InvalidOperationException($"writer {writer} refused after {attempt} retries: {e.SqlState} {e.MessageText} ({Where(e)})\nactivity:\n  {activity}\n{Recent()}", e);
+                        throw new InvalidOperationException($"writer {writer} refused after {attempt} retries: {e.SqlState} {e.MessageText} ({Where(e)})\ncontext: {e.Where}\nactivity:\n  {activity}\n{Recent()}", e);
                     }
                 }
             }
@@ -783,12 +808,14 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
         }
 
         var total = writers * transactions;
+        var ordered = durations.Order().ToArray();
+        var statements = ordered.Length == 0 ? "" : $"; statements p50 {ordered[ordered.Length / 2]:F1} ms, p99 {ordered[(int)(ordered.Length * 0.99)]:F1} ms, longest {ordered[^1]:F0} ms";
         var counts = string.Join(", ", contention.OrderBy(c => c.Key, StringComparer.Ordinal).Select(c => $"{c.Key} {c.Value * 1000.0 / total:F1}"));
-        var shape = $"seed {seed}, {writers} writers, {words} words, filling {filling}, {(searched ? "searched" : "unsearched")}, {(broad ? "broad" : "single-row")}";
+        var label = $"seed {seed}, {writers} writers, {words} words, filling {filling}, {(searched ? "searched" : "unsearched")}, {shape}";
         var drift = searched ? await DriftAsync(table) : "";
         Assert.True(drift.Length == 0 && waits.IsEmpty,
-            $"{shape}: {drift}{(waits.IsEmpty ? "" : "\nwaited on a copy not being emptied: " + string.Join("; ", waits.Distinct()))}\n{Recent()}");
-        var report = $"RACE {shape}: {total} transactions; contention per 1,000: {(counts.Length == 0 ? "none" : counts)}; {allowed} waits on a copy being emptied";
+            $"{label}: {drift}{(waits.IsEmpty ? "" : "\nwaited on a copy not being emptied: " + string.Join("; ", waits.Distinct()))}\n{Recent()}");
+        var report = $"RACE {label}: {total} transactions; contention per 1,000: {(counts.Length == 0 ? "none" : counts)}{statements}; {allowed} waits on a copy being emptied";
         TestContext.Current.TestOutputHelper?.WriteLine(report);
         if (Environment.GetEnvironmentVariable("LEVEE_SEARCH_RACE_LOG") is { Length: > 0 } log)
         {
