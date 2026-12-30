@@ -57,7 +57,7 @@ public sealed partial class ReleaseUpgradeTests
             }
         }
         await WriteAsync(1);
-        await using (var fill = await HeldFill.StartAsync(app, owner, owner, keys[6500], keys[100]))
+        await using (var fill = await HeldFill.StartAsync(app, owner, owner, [keys[6500]], keys[7000]))
         {
             for (var round = 2; round < 6; round++)
             {
@@ -75,7 +75,7 @@ public sealed partial class ReleaseUpgradeTests
         await WriteAsync(6);
         // The old generation answers while the new one fills, its words kept by every write.
         Assert.Equal([inserted[6].ToString()], (await SearchProof.DirectAsync(app, "proof_rows", "t1", "roundzq6")).Select(h => h.Key));
-        await using (var fill = await HeldFill.StartAsync(app, owner, owner, keys[6500], keys[100]))
+        await using (var fill = await HeldFill.StartAsync(app, owner, owner, [keys[6500]], keys[7000]))
         {
             await WriteAsync(7);
             Assert.Equal("filling", await SearchProof.TextAsync(owner, $"select state from levee_search_index where id = {fill.Generation}"));

@@ -202,9 +202,9 @@ internal static class SearchProof
         return database;
     }
 
-    /// <summary>As the owner, in one transaction that sees every scope (as a platform write does).</summary>
+    /// <summary>As the app's role, in one platform transaction that writes every scope: its triggers run as they do for the app.</summary>
     public static Task AsPlatformAsync(ProofDatabase db, string sql) =>
-        PostgresFixture.ExecuteOnAsync(db.Owner, $"begin; select set_config('levee.platform', 'on', true);\n{sql};\ncommit;");
+        PostgresFixture.ExecuteOnAsync(db.App, $"begin; select set_config('levee.platform', 'on', true);\n{sql};\ncommit;");
 
     /// <summary>
     /// What <c>levee_search</c> answers the app's role, in a transaction whose settings are those given: a null scope sets
@@ -665,18 +665,26 @@ internal static class SearchProof
         return total;
     }
 
-    /// <summary>Every term, word and identifier of generation <paramref name="generation"/> equal to <paramref name="value"/>.</summary>
+    /// <summary>
+    /// Every copy, posting, identifier and loose entry of generation <paramref name="generation"/> holding <paramref name="value"/>:
+    /// each a table of Levee's that keeps the value itself.
+    /// </summary>
     public static Task<long> KeptInAsync(string master, string generation, string value) => ScalarAsync(master, $"""
         select (select count(*) from levee_search_{generation}_words where term = $1)
              + (select count(*) from levee_search_{generation}_terms where term = $1)
              + (select count(*) from levee_search_{generation}_keys where value = $1)
+             + (select count(*) from levee_search_{generation}_loose where term = $1)
+        """, value);
+
+    /// <summary>The postings and identifiers of generation <paramref name="generation"/> holding <paramref name="value"/>: what a search reads it by.</summary>
+    public static Task<long> PostedInAsync(string master, string generation, string value) => ScalarAsync(master, $"""
+        select (select count(*) from levee_search_{generation}_terms where term = $1) + (select count(*) from levee_search_{generation}_keys where value = $1)
         """, value);
 }
 
 /// <summary>
-/// A fill run with one row held by another writer, synchronised on what the fill has done, never on how it waits: once the row
-/// <c>filled</c> names is kept by the generation filling and the fill has reached the held row, while the held row isn't kept and
-/// the generation is still filling. Let go by
+/// A fill run with rows held by another writer, synchronised on what the fill has done: once it keeps <c>later</c>, a row past every
+/// held one, while no held row is kept and the generation still fills, it has gone by them without waiting. Let go by
 /// <see cref="ReleaseAsync"/>, after which it's awaited to its end; disposed, however the test ended, it's let go and seen out.
 /// </summary>
 internal sealed class HeldFill : IAsyncDisposable
@@ -685,52 +693,52 @@ internal sealed class HeldFill : IAsyncDisposable
 
     private readonly NpgsqlConnection _holder;
 
-    private readonly NpgsqlTransaction _hold;
+    private NpgsqlTransaction? _hold;
 
-    private readonly Task _filling;
+    private Task _filling = Task.CompletedTask;
 
     private bool _released;
 
-    private HeldFill(NpgsqlConnection holder, NpgsqlTransaction hold, Task filling, string generation)
+    private HeldFill(NpgsqlConnection holder) => _holder = holder;
+
+    public string Generation { get; private set; } = "";
+
+    public static async Task<HeldFill> StartAsync(string app, string master, string owner, string[] held, string later, string table = "proof_rows")
     {
-        (_holder, _hold, _filling, Generation) = (holder, hold, filling, generation);
+        var fill = new HeldFill(new NpgsqlConnection(app));
+        try
+        {
+            await fill._holder.OpenAsync(Ct);
+            fill._hold = await fill._holder.BeginTransactionAsync(Ct);
+            await using (var lockRows = new NpgsqlCommand($"""
+                select set_config('levee.platform', 'on', true);
+                select 1 from {table} where "Id" in ({string.Join(", ", held.Select(h => $"'{h}'"))}) for update
+                """, fill._holder, fill._hold))
+            {
+                await lockRows.ExecuteNonQueryAsync(Ct);
+            }
+            fill.Generation = await SearchProof.TextAsync(master, $"select id from levee_search_index where relation = '{table}'::regclass and state = 'filling'");
+            fill._filling = PostgresFixture.ExecuteOnAsync(owner, Levee.EntityFrameworkCore.LeveeSchema.FillSearch());
+            var until = DateTime.UtcNow.AddSeconds(60);
+            while (await SearchProof.ScalarAsync(master, $"select count(*) from levee_search_{fill.Generation}_terms where key = '{later}'") == 0)
+            {
+                Assert.True(DateTime.UtcNow < until && !fill._filling.IsCompleted,
+                    $"the fill never kept {later}, past the held rows ({(fill._filling.IsFaulted ? fill._filling.Exception!.InnerException!.Message : "still running")})");
+                await Task.Delay(25, Ct);
+            }
+            Assert.Equal(0, await SearchProof.ScalarAsync(master,
+                $"select count(*) from levee_search_{fill.Generation}_terms where key in ({string.Join(", ", held.Select(h => $"'{h}'"))})"));
+            Assert.Equal("filling", await SearchProof.TextAsync(master, $"select state from levee_search_index where id = {fill.Generation}"));
+            return fill;
+        }
+        catch
+        {
+            await fill.DisposeAsync();
+            throw;
+        }
     }
 
-    /// <summary>The generation filling.</summary>
-    public string Generation { get; }
-
-    public static async Task<HeldFill> StartAsync(string app, string master, string owner, string held, string filled, string table = "proof_rows")
-    {
-        var holder = new NpgsqlConnection(app);
-        await holder.OpenAsync(Ct);
-        var hold = await holder.BeginTransactionAsync(Ct);
-        await using (var lockRow = new NpgsqlCommand($"""select set_config('levee.platform', 'on', true); select 1 from {table} where "Id" = '{held}' for update""", holder, hold))
-        {
-            await lockRow.ExecuteNonQueryAsync(Ct);
-        }
-        var generation = await SearchProof.TextAsync(master, $"select id from levee_search_index where relation = '{table}'::regclass and state = 'filling'");
-        var fill = new HeldFill(holder, hold, PostgresFixture.ExecuteOnAsync(owner, Levee.EntityFrameworkCore.LeveeSchema.FillSearch()), generation);
-        var until = DateTime.UtcNow.AddSeconds(60);
-        while (await SearchProof.ScalarAsync(master, $"select count(*) from levee_search_{generation}_terms where key = '{filled}'") == 0)
-        {
-            Assert.True(DateTime.UtcNow < until && !fill._filling.IsCompleted, $"the fill never kept {filled} ({(fill._filling.IsFaulted ? fill._filling.Exception!.InnerException!.Message : "still running")})");
-            await Task.Delay(25, Ct);
-        }
-        // And on the held row's batch or past it, waiting on the row or gone by it, so it has met the row before it's let go.
-        while (await SearchProof.ScalarAsync(master, $"""
-            select (select count(*) from pg_stat_activity where datname = current_database() and query like '%levee_search_fill%' and wait_event_type = 'Lock')
-                 + (select count(*) from levee_search_index where id = {generation} and cursor is not null and cursor::uuid >= '{held}'::uuid)
-            """) == 0)
-        {
-            Assert.True(DateTime.UtcNow < until && !fill._filling.IsCompleted, "the fill never came to rest");
-            await Task.Delay(25, Ct);
-        }
-        Assert.Equal(0, await SearchProof.ScalarAsync(master, $"select count(*) from levee_search_{generation}_terms where key = '{held}'"));
-        Assert.Equal("filling", await SearchProof.TextAsync(master, $"select state from levee_search_index where id = {generation}"));
-        return fill;
-    }
-
-    /// <summary>The held row written by its holder (when <paramref name="sql"/> is given) and let go, then the fill awaited to its end.</summary>
+    /// <summary>The held rows written by their holder (when <paramref name="sql"/> is given) and let go, then the fill awaited to its end.</summary>
     public async Task ReleaseAsync(string? sql = null)
     {
         if (sql is not null)
@@ -739,24 +747,33 @@ internal sealed class HeldFill : IAsyncDisposable
             await write.ExecuteNonQueryAsync(Ct);
         }
         _released = true;
-        await _hold.CommitAsync(Ct);
+        await _hold!.CommitAsync(Ct);
         await _filling;
     }
 
     public async ValueTask DisposeAsync()
     {
-        if (!_released)
-        {
-            await _hold.RollbackAsync(CancellationToken.None);
-        }
         try
         {
-            await _filling;
+            if (!_released && _hold is not null)
+            {
+                await _hold.RollbackAsync(CancellationToken.None);
+            }
+            try
+            {
+                await _filling;
+            }
+            catch (PostgresException)
+            {
+            }
         }
-        catch (PostgresException)
+        finally
         {
+            if (_hold is not null)
+            {
+                await _hold.DisposeAsync();
+            }
+            await _holder.DisposeAsync();
         }
-        await _hold.DisposeAsync();
-        await _holder.DisposeAsync();
     }
 }

@@ -1,3 +1,4 @@
+using Levee.EntityFrameworkCore;
 using Npgsql;
 
 namespace Levee.IntegrationTests;
@@ -164,9 +165,10 @@ public sealed class SearchProofLockTests(PostgresFixture postgres) : IClassFixtu
 
     /// <summary>
     /// Two writers at once, each in <paramref name="isolation"/>, both snapshots taken before either writes: the first's write, then
-    /// the second's, which may wait on it, then the first commits and the second does. A write refused as contention is sent again
-    /// as a job would; one refused outright is left undone. Whatever each came to: "committed" (after contention or not), or the
-    /// refusal's state.
+    /// the second's while the first is still open, bounded so a write made to wait fails as "waited" rather than waiting, then both
+    /// commit. Only a serialization failure, which repeatable read answers a write whose rows changed since its snapshot, is sent
+    /// again as a job would, in a new transaction once the first has committed. Whatever each came to: "committed" (after a retry
+    /// or not), "waited", "deadlocked", "no row", or the refusal's state.
     /// </summary>
     private async Task<(string First, string Second)> RaceAsync(ProofDatabase db, System.Data.IsolationLevel isolation, string first, string second)
     {
@@ -174,49 +176,52 @@ public sealed class SearchProofLockTests(PostgresFixture postgres) : IClassFixtu
         {
             var connection = await OpenAsync(db);
             var tx = await connection.BeginTransactionAsync(isolation, Ct);
-            await RunAsync(connection, tx, "select set_config('levee.scope', 'acme', true); set local lock_timeout = '10s'; select count(*) from levee_audit");
+            await RunAsync(connection, tx, "select set_config('levee.scope', 'acme', true); set local lock_timeout = '3s'; select count(*) from levee_audit");
             return (connection, tx);
         }
-        async Task<string> FinishAsync(NpgsqlConnection connection, NpgsqlTransaction tx, Task<int> write, string sql)
+        async Task<string> WriteAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string sql)
         {
-            for (var attempt = 0; ; attempt++)
+            try
             {
-                try
+                return await RunAsync(connection, tx, sql) == 1 ? "written" : "no row";
+            }
+            catch (PostgresException e)
+            {
+                return e.SqlState switch
                 {
-                    if (await write != 1)
-                    {
-                        await tx.RollbackAsync(Ct);
-                        return "no row";
-                    }
-                    await tx.CommitAsync(Ct);
-                    return attempt == 0 ? "committed" : "committed after contention";
-                }
-                catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.LockNotAvailable && attempt < 5)
-                {
-                    await tx.RollbackAsync(Ct);
-                    (connection, tx) = await BeginAsync();
-                    write = RunAsync(connection, tx, sql);
-                }
-                catch (PostgresException e)
-                {
-                    await tx.RollbackAsync(Ct);
-                    return e.SqlState;
-                }
+                    PostgresErrorCodes.LockNotAvailable => "waited",
+                    PostgresErrorCodes.DeadlockDetected => "deadlocked",
+                    _ => e.SqlState,
+                };
             }
         }
         var (a, atx) = await BeginAsync();
         var (b, btx) = await BeginAsync();
-        var firstWrite = RunAsync(a, atx, first);
-        try
+        var firstWrote = await WriteAsync(a, atx, first);
+        var secondWrote = await WriteAsync(b, btx, second);
+        var firstOutcome = firstWrote == "written" ? "committed" : firstWrote;
+        if (firstWrote == "written")
         {
-            await firstWrite;
+            await atx.CommitAsync(Ct);
         }
-        catch (PostgresException)
+        else
         {
+            await atx.RollbackAsync(Ct);
         }
-        var secondWrite = RunAsync(b, btx, second);
-        await Task.WhenAny(secondWrite, Task.Delay(1000, Ct));
-        return (await FinishAsync(a, atx, firstWrite, first), await FinishAsync(b, btx, secondWrite, second));
+        for (var attempt = 0; secondWrote == PostgresErrorCodes.SerializationFailure && attempt < 5; attempt++)
+        {
+            await btx.RollbackAsync(Ct);
+            (b, btx) = await BeginAsync();
+            var again = await WriteAsync(b, btx, second);
+            secondWrote = again == "written" ? "written after a retry" : again;
+        }
+        if (secondWrote.StartsWith("written", StringComparison.Ordinal))
+        {
+            await btx.CommitAsync(Ct);
+            return (firstOutcome, secondWrote == "written" ? "committed" : "committed after a retry");
+        }
+        await btx.RollbackAsync(Ct);
+        return (firstOutcome, secondWrote);
     }
 
     /// <summary>
@@ -351,6 +356,39 @@ public sealed class SearchProofLockTests(PostgresFixture postgres) : IClassFixtu
 
         Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows", cleaned: true));
         await LaterWritesAsync(db);
+        Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows", cleaned: true));
+    }
+
+    /// <summary>
+    /// A row deleted at repeatable read leaves its word's copy with no posting, listed loose; the Tool's fill, with no write between,
+    /// drops both the copy and its entry, and no search ever answers from it.
+    /// </summary>
+    [Fact]
+    public async Task A_copy_a_repeatable_read_delete_left_loose_is_dropped_by_the_tools_fill()
+    {
+        var db = await TableAsync(searched: true);
+        await using (var connection = new NpgsqlConnection(db.App))
+        {
+            await connection.OpenAsync(Ct);
+            await using var tx = await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, Ct);
+            await RunAsync(connection, tx, "select set_config('levee.scope', 'acme', true)");
+            Assert.Equal(1, await RunAsync(connection, tx, $"""delete from proof_rows where "Id" = '{Rows[5]}'"""));
+            await tx.CommitAsync(Ct);
+        }
+        var generation = await SearchProof.TextAsync(db.Master, "select id from levee_search_index where relation = 'proof_rows'::regclass");
+        const string Lee = "select count(*) from levee_search_{0}_words w where w.scope = 'acme' and w.term = 'lee' {1}";
+        var listed = await SearchProof.ScalarAsync(db.Master, string.Format(System.Globalization.CultureInfo.InvariantCulture, Lee, generation, $"""
+            and not exists (select 1 from levee_search_{generation}_terms p where p.word = w.id)
+            and exists (select 1 from levee_search_{generation}_loose l where l.scope = w.scope and l.term = w.term and l.id = w.id)
+            """));
+        var found = await SearchProof.DirectAsync(db.App, "proof_rows", "acme", "lee");
+
+        await PostgresFixture.ExecuteOnAsync(db.Owner, LeveeSchema.FillSearch());
+
+        Assert.Equal(1, listed);
+        Assert.Empty(found);
+        Assert.Equal(0, await SearchProof.ScalarAsync(db.Master, string.Format(System.Globalization.CultureInfo.InvariantCulture, Lee, generation, "")));
+        Assert.Equal(0, await SearchProof.KeptAnywhereAsync(db.Master, "proof_rows", "lee"));
         Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows", cleaned: true));
     }
 }

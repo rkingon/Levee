@@ -197,10 +197,10 @@ public sealed class SearchProofWriteTests(PostgresFixture postgres) : IClassFixt
     }
 
     /// <summary>
-    /// A table too large to fill in its migration, filled after it while the app writes: one row held by a writer, and, once rows
-    /// before it are filled and it isn't, a filled row's words changed, a row still ahead of the fill changed, a row inserted, a filled
-    /// row deleted and another moved to another scope, each committed while the search still fills and answers nothing; then the
-    /// held row let go unwritten, so only the fill keeps it. Once ready, what's kept is a fresh fill of the rows as they are.
+    /// A table too large to fill in its migration, filled after it while the app writes: two rows held by a writer, and, once the fill
+    /// has gone by them, a filled row's words changed, a row inserted, a filled row deleted and another moved to another scope, each
+    /// committed while the search still fills and answers nothing; then one held row changed by its holder before the fill has kept
+    /// it, the other let go unwritten, so only the fill keeps that one. Once ready, what's kept is a fresh fill of the rows as they are.
     /// </summary>
     [Fact]
     public async Task Writes_committed_while_a_fill_is_held_mid_way_are_all_kept_once_it_is_ready()
@@ -211,20 +211,19 @@ public sealed class SearchProofWriteTests(PostgresFixture postgres) : IClassFixt
         var keys = await SearchProof.LinesAsync(db.Master, """select "Id"::text from proof_rows order by "Id" """);
         var (held, filled, ahead, removed, moved) = (keys[6500], keys[100], keys[9000], keys[200], keys[300]);
 
-        await using var fill = await HeldFill.StartAsync(db.App, db.Master, db.Owner, held, filled);
+        await using var fill = await HeldFill.StartAsync(db.App, db.Master, db.Owner, [held, ahead], keys[11000]);
         var inserted = Guid.NewGuid();
         await SearchProof.AsPlatformAsync(db, $"""
             update proof_rows set "Name" = 'Filledzq Changed', "Email" = 'filled@zq.test' where "Id" = '{filled}';
-            update proof_rows set "Name" = 'Aheadzq Changed', "Note" = null where "Id" = '{ahead}';
             insert into proof_rows ("Id", "Tenant", "Name", "Phone") values ('{inserted}', 'acme', 'Insertedzq Meanwhile', '555 123 4567');
             delete from proof_rows where "Id" = '{removed}';
             update proof_rows set "Tenant" = 'moved' where "Id" = '{moved}';
             """);
         var stateMeanwhile = await SearchProof.TextAsync(db.Master, "select state from levee_search_index where relation = 'proof_rows'::regclass");
         var answeredMeanwhile = await Record.ExceptionAsync(() => SearchProof.DirectAsync(db.App, "proof_rows", "acme", "insertedzq"));
-        var touched = new HashSet<string>([filled, ahead, inserted.ToString(), removed, moved], StringComparer.Ordinal);
+        var touched = new HashSet<string>([filled, inserted.ToString(), removed, moved], StringComparer.Ordinal);
         var meanwhile = await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows", filling: true, filled: touched);
-        await fill.ReleaseAsync();
+        await fill.ReleaseAsync($"""update proof_rows set "Name" = 'Aheadzq Changed', "Note" = null where "Id" = '{ahead}'""");
 
         Assert.Equal("filling", stateMeanwhile);
         Assert.Equal("LVS02", (answeredMeanwhile as PostgresException)?.SqlState);
@@ -235,6 +234,8 @@ public sealed class SearchProofWriteTests(PostgresFixture postgres) : IClassFixt
         Assert.Equal([moved], (await SearchProof.DirectAsync(db.App, "proof_rows", "moved", await NameWordAsync(db, moved))).Select(h => h.Key));
         var (heldScope, heldWord) = (await SearchProof.TextAsync(db.Master, $"""select "Tenant" from proof_rows where "Id" = '{held}'"""), await NameWordAsync(db, held));
         Assert.Contains(held, (await SearchProof.DirectAsync(db.App, "proof_rows", heldScope, heldWord)).Select(h => h.Key));
+        var aheadScope = await SearchProof.TextAsync(db.Master, $"""select "Tenant" from proof_rows where "Id" = '{ahead}'""");
+        Assert.Equal([ahead], (await SearchProof.DirectAsync(db.App, "proof_rows", aheadScope, "aheadzq")).Select(h => h.Key));
     }
 
     private static async Task<string> NameWordAsync(ProofDatabase db, string key) =>
@@ -277,7 +278,7 @@ public sealed class SearchProofWriteTests(PostgresFixture postgres) : IClassFixt
     {
         var db = await SearchProof.ManagedAsync(postgres, search: false);
         await SeedAsync(db, 11_000, new Random(4));
-        // The first keys in the key's order, so the new generation's first batch keeps them before the held row stops it.
+        // The first keys in the key's order, kept by the new generation before it reaches the held row.
         var (changed, cleared, deleted, mailed, unmailed) = (Guid.Parse("00000000-0000-4000-8000-000000000001"), Guid.Parse("00000000-0000-4000-8000-000000000002"),
             Guid.Parse("00000000-0000-4000-8000-000000000003"), Guid.Parse("00000000-0000-4000-8000-000000000004"), Guid.Parse("00000000-0000-4000-8000-000000000005"));
         await SearchProof.AsPlatformAsync(db, $"""
@@ -294,12 +295,12 @@ public sealed class SearchProofWriteTests(PostgresFixture postgres) : IClassFixt
         await PostgresFixture.ExecuteOnAsync(db.Owner, LeveeSchema.DeclaredSearch(SearchProof.ModelOf<ProofWithoutCodeDb>()));
         string[] gone = ["diagnosiszqa", "diagnosiszqb", "diagnosiszqc", "ola.private@zq.test", "eva.private@zq.test", "ivo.private@zq.test"];
 
-        await using (var fill = await HeldFill.StartAsync(db.App, db.Master, db.Owner, keys[5500], unmailed.ToString()))
+        await using (var fill = await HeldFill.StartAsync(db.App, db.Master, db.Owner, [keys[5500]], keys[6000]))
         {
             foreach (var value in gone)
             {
-                Assert.True(await SearchProof.KeptInAsync(db.Master, old, value) > 0, $"{value} not kept by the generation answering");
-                Assert.True(await SearchProof.KeptInAsync(db.Master, fill.Generation, value) > 0, $"{value} not kept by the generation filling");
+                Assert.True(await SearchProof.PostedInAsync(db.Master, old, value) > 0, $"{value} not kept by the generation answering");
+                Assert.True(await SearchProof.PostedInAsync(db.Master, fill.Generation, value) > 0, $"{value} not kept by the generation filling");
             }
             await using (var app = new NpgsqlConnection(db.App))
             {
@@ -345,8 +346,8 @@ public sealed class SearchProofWriteTests(PostgresFixture postgres) : IClassFixt
 
     /// <summary>
     /// An operation's transaction of three writes while a table's fill runs: a row inserted, a filled row renamed off a word every row
-    /// has, and a row of the batch the fill is on deleted. The fill gives way: the operation commits with no error, and once ready
-    /// what's kept is a fresh fill of the rows.
+    /// has, and a row near the one the fill is held on deleted. The fill gives way: the operation waits on nothing, commits with no
+    /// error, and once ready what's kept is a fresh fill of the rows.
     /// </summary>
     [Fact]
     public async Task An_operations_writes_while_a_fill_runs_commit_without_error_and_are_kept_once_ready()
@@ -359,8 +360,7 @@ public sealed class SearchProofWriteTests(PostgresFixture postgres) : IClassFixt
         await PostgresFixture.ExecuteOnAsync(db.Owner, LeveeSchema.DeclaredSearch(SearchProof.ModelOf<ProofDb>()));
         var keys = await SearchProof.LinesAsync(db.Master, """select "Id"::text from proof_rows order by "Id" """);
 
-        // Synchronised on the batch before the held row's, so the fill is on the held row's batch as the operation writes.
-        await using var fill = await HeldFill.StartAsync(db.App, db.Master, db.Owner, keys[5500], keys[4999]);
+        await using var fill = await HeldFill.StartAsync(db.App, db.Master, db.Owner, [keys[5500]], keys[6000]);
         await using var connection = new NpgsqlConnection(db.App);
         await connection.OpenAsync(Ct);
         await using var tx = await connection.BeginTransactionAsync(Ct);
@@ -369,21 +369,10 @@ public sealed class SearchProofWriteTests(PostgresFixture postgres) : IClassFixt
             insert into proof_rows ("Id", "Tenant", "Name", "Note") values (gen_random_uuid(), 't1', 'Meanwhilezq Writer', 'notezq99');
             update proof_rows set "Name" = 'Renamedzq Person', "Note" = null where "Id" = '{keys[100]}';
             """);
-        var deleting = RunAsync(connection, tx, $"""delete from proof_rows where "Id" = '{keys[5000]}'""");
-        // A fill that still holds the batch's rows makes the delete wait on it: let go only once it does, so the operation is the
-        // first to wait, the one a deadlock would take; a fill that holds nothing lets it through.
-        var until = DateTime.UtcNow.AddSeconds(30);
-        while (!deleting.IsCompleted && await SearchProof.ScalarAsync(db.Master, $"""
-            select count(*) from pg_stat_activity where datname = '{db.Name}' and wait_event_type = 'Lock' and query like 'delete from proof_rows%'
-            """) == 0)
-        {
-            Assert.True(DateTime.UtcNow < until, "the delete neither ran nor waited");
-            await Task.Delay(25, Ct);
-        }
-        var releasing = fill.ReleaseAsync();
-        Assert.Equal(1, await deleting);
+        // Bounded, so a write the fill made wait fails here rather than waiting it out.
+        Assert.Equal(1, await RunAsync(connection, tx, $"""set local lock_timeout = '5s'; delete from proof_rows where "Id" = '{keys[5000]}'"""));
         await tx.CommitAsync(Ct);
-        await releasing;
+        await fill.ReleaseAsync();
 
         Assert.Equal("ready", await SearchProof.TextAsync(db.Master, "select state from levee_search_index where relation = 'proof_rows'::regclass"));
         Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows"));
@@ -411,7 +400,7 @@ public sealed class SearchProofWriteTests(PostgresFixture postgres) : IClassFixt
         var keys = await SearchProof.LinesAsync(db.Master, """select "Id"::text from proof_rows order by "Id" """);
 
         var (inserted, renamed, removed) = (Guid.NewGuid(), keys[100], keys[9000]);
-        await using (var fill = await HeldFill.StartAsync(db.App, db.Master, db.Owner, keys[6500], keys[200]))
+        await using (var fill = await HeldFill.StartAsync(db.App, db.Master, db.Owner, [keys[6500]], keys[7000]))
         {
             Assert.NotEqual(old, fill.Generation);
             await SearchProof.AsPlatformAsync(db, $"""
@@ -421,7 +410,7 @@ public sealed class SearchProofWriteTests(PostgresFixture postgres) : IClassFixt
                 """);
             Assert.Equal([inserted.ToString()], (await SearchProof.DirectAsync(db.App, "proof_rows", "acme", "zebrafinch")).Select(h => h.Key));
             Assert.Equal([renamed], (await SearchProof.DirectAsync(db.App, "proof_rows", "acme", "lanternfish")).Select(h => h.Key));
-            Assert.True(await SearchProof.KeptInAsync(db.Master, old, "zebrafinch") > 0, "the generation answering doesn't keep the write");
+            Assert.True(await SearchProof.PostedInAsync(db.Master, old, "zebrafinch") > 0, "the generation answering doesn't keep the write");
             await fill.ReleaseAsync();
         }
 
