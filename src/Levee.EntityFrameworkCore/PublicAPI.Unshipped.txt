@@ -1,2 +1,1 @@
 #nullable enable
-static Levee.EntityFrameworkCore.LeveeSearchExtensions.SearchAsync<T>(this System.Linq.IQueryable<T!>! query, string! text, int take, Levee.EntityFrameworkCore.SearchTypos typos, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.SearchPage<T!>!>!

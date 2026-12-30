@@ -141,3 +141,4 @@ static Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions.EnableDeclaredS
 static Levee.EntityFrameworkCore.LeveeSchema.FillSearch(string! schema = "public") -> string!
 static Levee.EntityFrameworkCore.LeveeSearchExtensions.HasSearch<T>(this Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<T!>! entity, System.Action<Levee.EntityFrameworkCore.SearchBuilder<T!>!>! search) -> Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<T!>!
 static Levee.EntityFrameworkCore.LeveeSearchExtensions.SearchAsync<T>(this System.Linq.IQueryable<T!>! query, string! text, int take, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.SearchPage<T!>!>!
+static Levee.EntityFrameworkCore.LeveeSearchExtensions.SearchAsync<T>(this System.Linq.IQueryable<T!>! query, string! text, int take, Levee.EntityFrameworkCore.SearchTypos typos, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.SearchPage<T!>!>!
