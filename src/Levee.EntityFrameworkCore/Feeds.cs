@@ -142,9 +142,10 @@ internal static class Feeds
 
     /// <summary>
     /// The entity set <paramref name="query"/> reads, refused (by <paramref name="refuse"/>, given what's in the way) unless it's
-    /// that set with only filters on it: a feed's page and a search read each row of the set once, in an order of their own.
+    /// that set with only filters on it (and what <paramref name="alsoKept"/> names): a feed's page and a search read each row
+    /// of the set once, in an order of their own.
     /// </summary>
-    public static EntityQueryRootExpression RootOf<T>(IQueryable<T> query, Func<string, Exception> refuse)
+    public static EntityQueryRootExpression RootOf<T>(IQueryable<T> query, Func<string, Exception> refuse, IReadOnlySet<MethodInfo>? alsoKept = null)
     {
         var expression = query.Expression;
         while (expression is MethodCallExpression call)
@@ -152,7 +153,7 @@ internal static class Feeds
             var method = call.Method.IsGenericMethod ? call.Method.GetGenericMethodDefinition() : call.Method;
             var filter = method.DeclaringType == typeof(Queryable) && method.Name == nameof(Queryable.Where)
                 && call.Arguments[1] is UnaryExpression { Operand: LambdaExpression { Parameters.Count: 1 } };
-            if (!filter && !Kept.Contains(method))
+            if (!filter && !Kept.Contains(method) && alsoKept?.Contains(method) != true)
             {
                 throw refuse(call.Method.Name);
             }

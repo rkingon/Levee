@@ -398,7 +398,7 @@ public sealed class SearchTests(PostgresFixture postgres) : IClassFixture<Postgr
     }
 
     [Fact]
-    public async Task A_typed_key_and_a_query_filter_of_the_contexts_are_one_statement_tracked_or_not()
+    public async Task A_typed_key_and_a_query_filter_of_the_contexts_are_one_search_tracked_or_not()
     {
         await TablesAsync();
         var commands = new SearchCommands();

@@ -218,7 +218,9 @@ Nothing was refused.
 ## Record search
 
 What [a search](search.md) costs against what an app writes by hand, each the whole EF statement as the app's least-privilege
-role under the table's scope policy, and what it adds to a write:
+role under the table's scope policy, and what it adds to a write. Levee's figures are of the page as one statement, its rows
+read in it; a search now takes the page's keys in that statement and reads its rows (at most 100) by key in a second, not
+measured here:
 
 ```sh
 dotnet run -c Release --project benchmarks/Levee.Benchmarks -- search postgres:17-alpine   # or postgres:16-alpine
