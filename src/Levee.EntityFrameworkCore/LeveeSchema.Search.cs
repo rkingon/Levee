@@ -142,14 +142,14 @@ public static partial class LeveeSchema
           as $$
           declare v_words text[] := '{}'; v_part text; v_run text; v_word text;
           begin
-            foreach v_part in array pg_catalog.regexp_split_to_array({{schema}}.levee_search_fold(p), E'\\s+') loop
-              v_part := v_part collate pg_catalog."default";
-              v_word := pg_catalog.left(pg_catalog.regexp_replace(v_part, '[^[:alnum:]]+', '', 'g'), 64);
+            -- Every classification under the database's collation, never the column's the value came from.
+            foreach v_part in array pg_catalog.regexp_split_to_array({{schema}}.levee_search_fold(p) collate pg_catalog."default", E'\\s+') loop
+              v_word := pg_catalog.left(pg_catalog.regexp_replace(v_part collate pg_catalog."default", '[^[:alnum:]]+', '', 'g'), 64);
               if v_word <> '' and not v_word = any (v_words) then
                 v_words := v_words || v_word;
               end if;
-              if v_part ~ '[^[:alnum:]]' then
-                foreach v_run in array pg_catalog.regexp_split_to_array(v_part, '[^[:alnum:]]+') loop
+              if v_part collate pg_catalog."default" ~ '[^[:alnum:]]' then
+                foreach v_run in array pg_catalog.regexp_split_to_array(v_part collate pg_catalog."default", '[^[:alnum:]]+') loop
                   v_word := pg_catalog.left(v_run, 64);
                   if v_word <> '' and not v_word = any (v_words) then
                     v_words := v_words || v_word;
@@ -165,8 +165,8 @@ public static partial class LeveeSchema
           as $$
           declare v_tokens text[] := '{}'; v_part text; v_word text;
           begin
-            foreach v_part in array pg_catalog.regexp_split_to_array({{schema}}.levee_search_fold(p), E'\\s+') loop
-              v_word := pg_catalog.left(pg_catalog.regexp_replace(v_part, '[^[:alnum:]]+', '', 'g'), 64);
+            foreach v_part in array pg_catalog.regexp_split_to_array({{schema}}.levee_search_fold(p) collate pg_catalog."default", E'\\s+') loop
+              v_word := pg_catalog.left(pg_catalog.regexp_replace(v_part collate pg_catalog."default", '[^[:alnum:]]+', '', 'g'), 64);
               if v_word <> '' then
                 v_tokens := v_tokens || v_word;
               end if;
@@ -182,7 +182,7 @@ public static partial class LeveeSchema
           declare v text := case p_kind
               when 'email' then pg_catalog.lower(pg_catalog.btrim(p collate pg_catalog."default"))
               when 'phone' then pg_catalog.reverse(pg_catalog.regexp_replace(p, '[^0-9]', '', 'g'))
-              else pg_catalog.regexp_replace({{schema}}.levee_search_fold(p), '[^[:alnum:]]+', '', 'g') end;
+              else pg_catalog.regexp_replace({{schema}}.levee_search_fold(p) collate pg_catalog."default", '[^[:alnum:]]+', '', 'g') end;
           begin
             if v = '' then return null; end if;
             if (p_kind = 'phone' and pg_catalog.char_length(v) > 32) or pg_catalog.char_length(v) > 256 then
@@ -193,7 +193,7 @@ public static partial class LeveeSchema
 
         -- The mistakes a search's word may hold: none with a digit in it; otherwise by its length and the declared strictness.
         create or replace function {{schema}}.levee_search_allowance(p text, p_typos text) returns integer language sql immutable strict parallel safe
-          as $$ select case when p ~ '[[:digit:]]' or p_typos = 'none' then 0
+          as $$ select case when p collate pg_catalog."default" ~ '[[:digit:]]' or p_typos = 'none' then 0
                             when p_typos = 'fewer' then case when pg_catalog.char_length(p) <= 4 then 0 when pg_catalog.char_length(p) <= 8 then 1 else 2 end
                             else case when pg_catalog.char_length(p) <= 2 then 0 when pg_catalog.char_length(p) <= 5 then 1 else 2 end end $$;
 
@@ -270,9 +270,14 @@ public static partial class LeveeSchema
           declare v_snapshot pg_catalog.pg_snapshot := pg_catalog.pg_current_snapshot();
             v_next bigint := pg_catalog.pg_snapshot_xmax(pg_catalog.pg_current_snapshot())::text::bigint; v_xid bigint;
           begin
-            -- The full transaction id of the 32-bit one, in the epoch the snapshot's next one is in, or the one before.
+            -- The full transaction id of the 32-bit one: the one nearest the snapshot's next, within half the space of ids either
+            -- way, since a row's xmax is younger than every id Postgres still compares and may have begun after the snapshot.
             v_xid := ((v_next >> 32) << 32) | p_xmax::text::bigint;
-            if v_xid > v_next then v_xid := v_xid - 4294967296; end if;
+            if v_xid > v_next + 2147483648 then
+              v_xid := v_xid - 4294967296;
+            elsif v_xid <= v_next - 2147483648 then
+              v_xid := v_xid + 4294967296;
+            end if;
             if v_xid < 3 then return false; end if;
             return coalesce(pg_catalog.pg_xact_status(v_xid::text::xid8) = 'committed', false)
               and not pg_catalog.pg_visible_in_snapshot(v_xid::text::xid8, v_snapshot);
@@ -749,8 +754,8 @@ public static partial class LeveeSchema
 
         -- A table's search, as its declaration has it: refused unless the table is one scope's alone; where the generation there
         -- stores what this one would, under the same isolation, its code and its strictness brought up to this release in place;
-        -- otherwise a new generation, filling, beside the one it replaces, which answers until it's ready (its triggers dropped:
-        -- they'd keep what the declaration no longer names), filled here when the table is small.
+        -- otherwise a new generation, filling, beside the one it replaces, which answers, kept by its own triggers, until the new
+        -- one is ready, filled here when the table is small.
         create or replace function {{schema}}.levee_search_install(p_table regclass, p_definition text, p_key text, p_typos text,
             p_numbers smallint[], p_kinds text[], p_columns text[], p_probe text) returns void language plpgsql set search_path = {{schema}}, pg_temp
           as $install$
@@ -794,27 +799,27 @@ public static partial class LeveeSchema
               where a.attrelid = p_table and a.attname = p_key and not a.attisdropped;
             v_declared := v_type || v_collation;
             v_isolation := {{schema}}.levee_search_isolation(p_table);
-            select i.* into g from {{schema}}.{{SearchIndexTable}} i where i.relation = p_table::oid order by i.id desc limit 1;
-            if found and g.isolation = v_isolation and g.key_column = p_key and g.key_declared = v_declared
-               and g.scope_column = v_scope and g.numbers = p_numbers and g.kinds = p_kinds and g.columns = p_columns
-               and not exists (select 1 from {{schema}}.levee_search_unheld(g.id)) then
-              update {{schema}}.{{SearchIndexTable}} set definition = p_definition, typos = p_typos
-                where relation = p_table::oid and (definition is distinct from p_definition or typos is distinct from p_typos);
-              perform {{schema}}.levee_search_code(i.id) from {{schema}}.{{SearchIndexTable}} i where i.relation = p_table::oid;
-              return;
-            end if;
-            -- A generation answers only while it's kept: one that can't go on being kept (a trigger missing or changed, so writes
-            -- were missed; the isolation, the key or the scope column not what it was made under; a column it reads gone) is
-            -- dropped now, and a fill under way for what's replaced with it. One still kept goes on answering, and being kept,
-            -- until its replacement is ready.
+            -- A generation answers only while it's kept: every one that can't go on being kept (a trigger missing or changed, so
+            -- writes were missed; the isolation, the key or the scope column not what it was made under; a column it reads gone)
+            -- is dropped first, whichever it is.
             for g in select i.* from {{schema}}.{{SearchIndexTable}} i where i.relation = p_table::oid loop
-              if g.state = 'filling' or g.isolation <> v_isolation or g.key_declared <> v_declared or g.scope_column <> v_scope
+              if g.isolation <> v_isolation or g.key_column <> p_key or g.key_declared <> v_declared or g.scope_column <> v_scope
                  or exists (select 1 from {{schema}}.levee_search_unheld(g.id))
                  or exists (select 1 from unnest(g.columns || g.key_column || g.scope_column) c
                             where not exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = p_table and a.attname = c and not a.attisdropped)) then
                 perform {{schema}}.levee_search_drop(g.id);
               end if;
             end loop;
+            select i.* into g from {{schema}}.{{SearchIndexTable}} i where i.relation = p_table::oid order by i.id desc limit 1;
+            if found and g.numbers = p_numbers and g.kinds = p_kinds and g.columns = p_columns then
+              update {{schema}}.{{SearchIndexTable}} set definition = p_definition, typos = p_typos
+                where relation = p_table::oid and (definition is distinct from p_definition or typos is distinct from p_typos);
+              perform {{schema}}.levee_search_code(i.id) from {{schema}}.{{SearchIndexTable}} i where i.relation = p_table::oid;
+              return;
+            end if;
+            -- What's left still kept answers, and is kept, until its replacement is ready; a fill under way for what's replaced
+            -- is replaced with it.
+            perform {{schema}}.levee_search_drop(i.id) from {{schema}}.{{SearchIndexTable}} i where i.relation = p_table::oid and i.state = 'filling';
             insert into {{schema}}.{{SearchIndexTable}} (relation, definition, isolation, state, key_column, key_type, key_declared, key_collation, scope_column, typos, numbers, kinds, columns)
               values (p_table::oid, p_definition, v_isolation, 'filling', p_key, v_type, v_declared, v_collation, v_scope, p_typos, p_numbers, p_kinds, p_columns)
               returning id into v_id;

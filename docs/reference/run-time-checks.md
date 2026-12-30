@@ -1402,7 +1402,7 @@ AddLeveeDelivery names ….…, which isn't one of …'s actions marked [Deliver
 ### Search not a table
 
 ```text wrap
-… is searched, but isn't mapped to a table of its own (a view, a hierarchy, no table). Fix: search an entity mapped to its own table with e.ToTable("<your_table>").
+… is searched, but isn't mapped to a table of its own, whole (a view, an owned type, a hierarchy, a table shared with another entity, an entity split over tables, no table). Fix: search an entity mapped alone to its own table with e.ToTable("<your_table>").
 ```
 
 ### Search query shape

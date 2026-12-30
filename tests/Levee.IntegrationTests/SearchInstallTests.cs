@@ -131,6 +131,127 @@ internal sealed class CollatedDb(DbContextOptions<CollatedDb> options) : DbConte
     }
 }
 
+internal sealed class RekeyedRows(DbContextOptions<RekeyedRows> options) : RefusedDb(options, "rekeyed")
+{
+    public const string Table = "rekeyed";
+}
+
+internal sealed class OutgrownRows(DbContextOptions<OutgrownRows> options) : RefusedDb(options, "outgrown")
+{
+    public const string Table = "outgrown";
+}
+
+internal sealed class RekeyedRow
+{
+    public Guid Id { get; init; }
+
+    public Guid Other { get; init; }
+
+    public required string Tenant { get; init; }
+
+    public required string Name { get; init; }
+}
+
+/// <summary>The rekeyed table keyed by its other column.</summary>
+internal sealed class RekeyedByOtherDb(DbContextOptions<RekeyedByOtherDb> options) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddLeveeAudit();
+        modelBuilder.Entity<RekeyedRow>(e =>
+        {
+            e.ToTable("rekeyed");
+            e.HasKey(r => r.Other);
+            e.HasSearch(s => s.Words(r => r.Name));
+        });
+    }
+}
+
+/// <summary>The outgrown table searched by its holder alone.</summary>
+internal sealed class OutgrownByHolderDb(DbContextOptions<OutgrownByHolderDb> options) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddLeveeAudit();
+        modelBuilder.Entity<RefusedRow>(e =>
+        {
+            e.ToTable("outgrown");
+            e.HasKey(r => r.Id);
+            e.Ignore(r => r.Name);
+            e.HasSearch(s => s.Words(r => r.Holder));
+        });
+    }
+}
+
+/// <summary>A text key under a collation of its own, its rows found alike.</summary>
+internal sealed class OrderedDb(DbContextOptions<OrderedDb> options) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddLeveeAudit();
+        modelBuilder.Entity<CollatedRow>(e =>
+        {
+            e.ToTable("ordered");
+            e.HasKey(r => r.Id);
+            e.Property(r => r.Id).UseCollation("en-US-x-icu");
+            e.HasSearch(s => s.Words(r => r.Name));
+        });
+    }
+}
+
+internal sealed class SharedTableSearchDb(DbContextOptions<SharedTableSearchDb> options) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<RefusedRow>(e =>
+        {
+            e.ToTable("shared_rows");
+            e.HasKey(r => r.Id);
+            e.HasOne<CollatedRow>().WithOne().HasForeignKey<CollatedRow>(c => c.Id).HasPrincipalKey<RefusedRow>(r => r.Name);
+            e.HasSearch(s => s.Words(r => r.Name));
+        });
+        modelBuilder.Entity<RekeyedRow>(e =>
+        {
+            e.ToTable("shared_rows");
+            e.HasKey(r => r.Id);
+            e.HasOne<RefusedRow>().WithOne().HasForeignKey<RekeyedRow>(r => r.Id);
+            e.Ignore(r => r.Name);
+            e.Ignore(r => r.Tenant);
+            e.Ignore(r => r.Other);
+        });
+    }
+}
+
+internal sealed class SplitSearchDb(DbContextOptions<SplitSearchDb> options) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+        modelBuilder.Entity<RefusedRow>(e =>
+        {
+            e.ToTable("split_rows");
+            e.HasKey(r => r.Id);
+            e.SplitToTable("split_names", t => t.Property(r => r.Name));
+            e.HasSearch(s => s.Words(r => r.Holder));
+        });
+}
+
+internal sealed class JsonFieldSearchDb(DbContextOptions<JsonFieldSearchDb> options) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+        modelBuilder.Entity<RefusedRow>(e =>
+        {
+            e.ToTable("json_rows");
+            e.HasKey(r => r.Id);
+            e.Property(r => r.Name).HasColumnType("jsonb");
+            e.HasSearch(s => s.Words(r => r.Name));
+        });
+}
+
 internal sealed class NullableRows(DbContextOptions<NullableRows> options) : RefusedDb(options, "searched_nullable")
 {
     public const string Table = "searched_nullable";
@@ -423,7 +544,7 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
         Assert.Equal(1, await postgres.CountAsync("select count(*) from levee_search_index where relation = 'forgotten'::regclass"));
         Assert.Equal(1, await HitsAsync("forgotten", "t1", "quispe"));
         Assert.Equal(1, await postgres.CountAsync("select count(*) from levee_search_index where relation = 'contacts'::regclass"));
-        await postgres.ExecuteAsync("select levee_search_drop(id) from levee_search_index where relation = 'forgotten'::regclass");
+        await CleanAsync("select levee_search_drop(id) from levee_search_index where relation = 'forgotten'::regclass");
     }
 
     /// <summary>
@@ -466,8 +587,11 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
         return builder.Build();
     }
 
+    /// <summary>A test's cleanup, as the owner: a lock still held by the test's own reads fails it in seconds, never waits.</summary>
+    private Task CleanAsync(string sql) => postgres.ExecuteAsync($"set lock_timeout = '10s'; {sql}");
+
     /// <summary>What other tests searched beside the contacts dropped, so a Host of <see cref="ContactsDb"/> declares the whole of it.</summary>
-    private Task OnlyContactsSearchedAsync() => postgres.ExecuteAsync("""
+    private Task OnlyContactsSearchedAsync() => CleanAsync("""
         select levee_search_drop(id) from levee_search_index where relation not in ('contacts'::regclass, 'contact_cards'::regclass);
         """);
 
@@ -527,6 +651,8 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
             await set.ExecuteNonQueryAsync(Ct);
         }
 
+        // Another transaction commits between: the policy's change is then a later id than the snapshot's next.
+        await postgres.ExecuteAsync("create table if not exists between_ids (id int); insert into between_ids values (1);");
         await postgres.ExecuteAsync(LeveeSchema.Isolation("contacts", "Tenant"));
         await using var search = new NpgsqlCommand("select count(*) from levee_search('contacts', 'ilunga', 10)", app, tx);
         var refused = await Assert.ThrowsAsync<PostgresException>(() => search.ExecuteScalarAsync(Ct));
@@ -650,7 +776,7 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
         Assert.Equal(1, await HitsAsync("replaced", "t2", "moverxq"));
         Assert.Equal(0, await HitsAsync("replaced", "t1", "clearxq"));
         Assert.Equal(1, await HitsAsync("replaced", "t1", "holder11999"));
-        await postgres.ExecuteAsync("select levee_search_drop(id) from levee_search_index where relation = 'replaced'::regclass");
+        await CleanAsync("select levee_search_drop(id) from levee_search_index where relation = 'replaced'::regclass");
     }
 
     /// <summary>An upgrade run twice over a generation still filling leaves it filling where it was, then filled whole.</summary>
@@ -674,7 +800,8 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
             await postgres.TextAsync("select string_agg(id || ' ' || state || ' ' || cursor, ',') from levee_search_index where relation = 'unfinished'::regclass"));
         await postgres.ExecuteAsync(LeveeSchema.FillSearch());
         Assert.Equal(1, await HitsAsync("unfinished", "t1", "person11999"));
-        await postgres.ExecuteAsync("select levee_search_drop(id) from levee_search_index where relation = 'unfinished'::regclass");
+        Assert.Equal(12000, await postgres.CountAsync($"select count(distinct key) from levee_search_{generation}_terms"));
+        await CleanAsync("select levee_search_drop(id) from levee_search_index where relation = 'unfinished'::regclass");
     }
 
     /// <summary>
@@ -724,7 +851,7 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
         Assert.Equal(1, await HitsAsync("collated", "t1", "IZMIR"));
         Assert.Equal(1, await HitsAsync("collated", "t1", "izmir kayaoglu"));
         Assert.Equal(0, await HitsAsync("collated", "t1", "omer"));
-        await postgres.ExecuteAsync("select levee_search_drop(id) from levee_search_index where relation = 'collated'::regclass");
+        await CleanAsync("select levee_search_drop(id) from levee_search_index where relation = 'collated'::regclass");
     }
 
     /// <summary>A candidate the re-read from the table drops (kept words that no longer match a row) leaves the answer saying rows may be missing.</summary>
@@ -780,6 +907,110 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
         using var held = HostOf<ContactsDb>();
         await held.StartAsync(Ct);
         await held.StopAsync(Ct);
+    }
+
+    /// <summary>A key moved to another column, its old generation's keys name no row: it's dropped at once, never answering them.</summary>
+    [Fact]
+    public async Task A_key_moved_to_another_column_drops_the_generation_of_the_old_one_at_once()
+    {
+        await postgres.ExecuteAsync($"""
+            create table rekeyed ("Id" uuid primary key, "Other" uuid not null unique, "Tenant" text not null, "Holder" text, "Name" text not null);
+            {LeveeSchema.Isolation("rekeyed", "Tenant")}
+            insert into rekeyed select gen_random_uuid(), gen_random_uuid(), 't1', null, 'Rekeyed Person' || g from generate_series(1, 10001) g;
+            """);
+        await postgres.ExecuteAsync(SearchOf(RekeyedRows.Table, ModelOf<RekeyedRows>()));
+        await postgres.ExecuteAsync(LeveeSchema.FillSearch());
+        var old = await postgres.TextAsync("select id from levee_search_index where relation = 'rekeyed'::regclass");
+
+        await postgres.ExecuteAsync(SearchOf(RekeyedRows.Table, ModelOf<RekeyedByOtherDb>()));
+
+        Assert.Equal("filling", await postgres.TextAsync("select string_agg(state, ',') from levee_search_index where relation = 'rekeyed'::regclass"));
+        Assert.Equal(0, await postgres.CountAsync($"select count(*) from pg_class where relname like 'levee\\_search\\_{old}\\_%'"));
+        var unready = await Assert.ThrowsAsync<PostgresException>(() => HitsAsync("rekeyed", "t1", "rekeyed"));
+        Assert.Equal("LVS02", unready.SqlState);
+        await CleanAsync("select levee_search_drop(id) from levee_search_index where relation = 'rekeyed'::regclass");
+    }
+
+    /// <summary>
+    /// The declaration replayed with an older generation beside it that can no longer be kept (a column it reads dropped): that
+    /// one is dropped, and the table's writes go on.
+    /// </summary>
+    [Fact]
+    public async Task A_declaration_replayed_drops_an_older_generation_that_can_no_longer_be_kept()
+    {
+        await postgres.ExecuteAsync($"""
+            create table outgrown ("Id" uuid primary key, "Tenant" text not null, "Holder" text, "Name" text not null);
+            {LeveeSchema.Isolation("outgrown", "Tenant")}
+            insert into outgrown select gen_random_uuid(), 't1', 'holder' || g, 'Outgrown Person' || g from generate_series(1, 10001) g;
+            """);
+        await postgres.ExecuteAsync(SearchOf(OutgrownRows.Table, ModelOf<OutgrownRows>()));
+        await postgres.ExecuteAsync(LeveeSchema.FillSearch());
+        var old = await postgres.TextAsync("select id from levee_search_index where relation = 'outgrown'::regclass");
+        await postgres.ExecuteAsync(SearchOf(OutgrownRows.Table, ModelOf<OutgrownByHolderDb>()));
+
+        await postgres.ExecuteAsync("""alter table outgrown drop column "Name";""");
+        await postgres.ExecuteAsync(SearchOf(OutgrownRows.Table, ModelOf<OutgrownByHolderDb>()));
+        await postgres.ExecuteAsync("""insert into outgrown ("Id", "Tenant", "Holder") values (gen_random_uuid(), 't1', 'holderlatexq')""");
+
+        Assert.Equal(0, await postgres.CountAsync($"select count(*) from levee_search_index where id = {old}"));
+        await postgres.ExecuteAsync(LeveeSchema.FillSearch());
+        Assert.Equal(1, await HitsAsync("outgrown", "t1", "holderlatexq"));
+        await CleanAsync("select levee_search_drop(id) from levee_search_index where relation = 'outgrown'::regclass");
+    }
+
+    /// <summary>Words are split and folded under the database's collation whatever the collation of the value they're made from.</summary>
+    [Fact]
+    public async Task Words_are_classified_under_the_databases_collation_whatever_the_values()
+    {
+        await ContactsAsync();
+
+        Assert.Equal("{иван}", await postgres.TextAsync("""select levee_search_words('Иван' collate "C")::text"""));
+        Assert.Equal("{иван}", await postgres.TextAsync("select levee_search_tokens('Иван')::text"));
+        Assert.Equal("иван7", await postgres.TextAsync("""select levee_search_identifier('code', 'ИВАН-7' collate "C")"""));
+    }
+
+    /// <summary>Rows ranked alike come in the order of their key's own collation, as the candidates were capped in.</summary>
+    [Fact]
+    public async Task Rows_ranked_alike_come_in_the_order_of_their_keys_own_collation()
+    {
+        await postgres.ExecuteAsync($"""
+            create table ordered ("Id" text collate "en-US-x-icu" primary key, "Tenant" text not null, "Name" text not null);
+            {LeveeSchema.Isolation("ordered", "Tenant")}
+            {SearchOf("ordered", ModelOf<OrderedDb>())}
+            {LeveeSchema.Grants("app")}
+            insert into ordered values ('Z', 't1', 'Tied Kaya'), ('a', 't1', 'Tied Kaya');
+            """);
+        SearchPage<CollatedRow> first;
+        // Its transaction ended before the cleanup, which takes the table's lock.
+        await using (var app = new NpgsqlConnection(postgres.App))
+        {
+            await app.OpenAsync(Ct);
+            await using var tx = await app.BeginTransactionAsync(Ct);
+            await using (var set = new NpgsqlCommand("select set_config('levee.scope', 't1', true)", app, tx))
+            {
+                await set.ExecuteNonQueryAsync(Ct);
+            }
+            await using (var db = new OrderedDb(new DbContextOptionsBuilder<OrderedDb>().UseNpgsql(app).Options))
+            {
+                await db.Database.UseTransactionAsync(tx, Ct);
+                first = await db.Set<CollatedRow>().AsNoTracking().SearchAsync("kaya", 1, Ct);
+            }
+            await tx.RollbackAsync(Ct);
+        }
+
+        Assert.Equal(["a"], first.Rows.Select(r => r.Id));
+        await CleanAsync("select levee_search_drop(id) from levee_search_index where relation = 'ordered'::regclass");
+    }
+
+    /// <summary>A table shared with another entity, an entity split over tables, and a field stored as JSON are refused (an owned type can't declare one: HasSearch takes an entity's own builder).</summary>
+    [Fact]
+    public void A_shared_or_split_table_and_a_field_stored_as_another_type_are_refused()
+    {
+        foreach (var model in new[] { ModelOf<SharedTableSearchDb>(), ModelOf<SplitSearchDb>(), ModelOf<JsonFieldSearchDb>() })
+        {
+            var refused = Assert.Throws<InvalidOperationException>(() => LeveeSchema.DeclaredSearch(model));
+            Assert.Contains("Fix:", refused.Message, StringComparison.Ordinal);
+        }
     }
 
     [Fact]

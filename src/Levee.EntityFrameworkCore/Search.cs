@@ -351,7 +351,11 @@ internal static class Searches
 
     private static ResolvedSearch Resolve(IReadOnlyEntityType type, SearchDefinition definition)
     {
-        if (type.GetTableName() is not { } name || type.BaseType is not null || type.GetDirectlyDerivedTypes().Any())
+        // Its own table, whole: an owned type, a hierarchy, a table shared with another entity or an entity split over tables each
+        // hold rows or columns its key doesn't name alone.
+        if (type.GetTableName() is not { } name || type.IsOwned() || type.BaseType is not null || type.GetDirectlyDerivedTypes().Any()
+            || type.GetMappingFragments().Any()
+            || type.Model.GetEntityTypes().Any(e => e != type && e.GetTableName() == name && e.GetSchema() == type.GetSchema()))
         {
             throw new InvalidOperationException(SearchChecks.SearchNotATable.Format(type.DisplayName()));
         }
@@ -370,8 +374,16 @@ internal static class Searches
     {
         var parts = path.Split('.');
         var property = parts.Length == 1 ? type.FindProperty(parts[0]) : type.FindComplexProperty(parts[0])?.ComplexType.FindProperty(parts[1]);
-        return property?.GetColumnName(table) ?? throw new InvalidOperationException($"{type.DisplayName()} searches {path}, which it doesn't map.");
+        var column = property?.GetColumnName(table) ?? throw new InvalidOperationException($"{type.DisplayName()} searches {path}, which it doesn't map.");
+        // A string stored as text; one stored as JSON, XML or another type reads as more than its words.
+        if (property.GetColumnType(table) is { } stored && !TextStoreTypes.Any(t => stored.StartsWith(t, StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new InvalidOperationException(SearchChecks.FieldNotText.Format(type.DisplayName(), path, stored));
+        }
+        return column;
     }
+
+    private static readonly string[] TextStoreTypes = ["text", "character varying", "varchar", "character", "char", "citext"];
 
     private static async Task<SearchPage<T>> PageAsync<T, TKey, TStored>(IQueryable<T> query, IQueryable<SearchHit<TStored>> found, string key, int take, CancellationToken ct)
         where T : class
@@ -382,7 +394,8 @@ internal static class Searches
             from h in found
             join e in query on h.Key equals (TStored)(object)EF.Property<TKey>(e, key)! into kept
             from e in kept.DefaultIfEmpty()
-            orderby e == null, h.Rank, h.Key
+            // The key's own column, so ties fall in the order of its collation, as the candidates were capped in.
+            orderby e == null, h.Rank, EF.Property<TKey>(e!, key)
             select new Row<T>(e, h.Truncated))
             .Take(take)
             .ToListAsync(ct);
@@ -419,7 +432,8 @@ internal static class SearchChecks
         + "Fix: search a property stored as text (a value object converted to a string is), or leave it out.");
 
     public static readonly RunTimeCheck SearchNotATable = new(Area,
-        "{0} is searched, but isn't mapped to a table of its own (a view, a hierarchy, no table). Fix: search an entity mapped to its own table with e.ToTable(\"<your_table>\").");
+        "{0} is searched, but isn't mapped to a table of its own, whole (a view, an owned type, a hierarchy, a table shared with another entity, an entity split over tables, no table). "
+        + "Fix: search an entity mapped alone to its own table with e.ToTable(\"<your_table>\").");
 
     public static readonly RunTimeCheck SearchBeforeAudit = new(Area,
         "{0} is searched, but its search was declared before Levee's audit was mapped in {1}, so it would read Levee's search from another schema. "

@@ -273,6 +273,39 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
         Assert.Equal("New " + word, await FoundAsync(tenant, word));
     }
 
+    /// <summary>
+    /// Two writers updating rows that share words at once, one rolled back and sent again: every word kept has a posting and every
+    /// posting its word, and both rows are found as they end.
+    /// </summary>
+    [Fact]
+    public async Task Overlapping_updates_one_rolled_back_and_retried_leave_every_word_and_posting_paired()
+    {
+        await TablesAsync();
+        var tenant = NewTenant();
+        var (first, second) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        await AppAsync(tenant, Insert(first, tenant, "Overlapxq Alpha"), Insert(second, tenant, "Overlapxq Beta"));
+
+        await using var one = await OpenAsync(tenant);
+        await using var two = await OpenAsync(tenant);
+        await RunAsync(one, $"""update contacts set "Name" = 'Overlapxq Gamma' where "Id" = '{first}'""");
+        await RunAsync(two, $"""update contacts set "Name" = 'Overlapxq Delta' where "Id" = '{second}'""");
+        await RunAsync(one, "rollback");
+        await RunAsync(two, "commit");
+        await AppAsync(tenant, $"""update contacts set "Name" = 'Overlapxq Gamma' where "Id" = '{first}'""");
+
+        var generation = await GenerationAsync();
+        Assert.Equal(0, await postgres.CountAsync($"""
+            select count(*) from levee_search_{generation}_terms p
+            where not exists (select 1 from levee_search_{generation}_words w where w.scope = p.scope and w.term = p.term)
+            """));
+        Assert.Equal(0, await postgres.CountAsync($"""
+            select count(*) from levee_search_{generation}_words w
+            where not exists (select 1 from levee_search_{generation}_terms p where p.scope = w.scope and p.term = w.term)
+            """));
+        Assert.Equal(["Overlapxq Delta", "Overlapxq Gamma"], (await FoundAsync(tenant, "overlapxq")).Split(", ").Order(StringComparer.Ordinal));
+        Assert.Equal(0, await WordsAsync("alpha"));
+    }
+
     private async Task<NpgsqlConnection> OpenAsync(string tenant)
     {
         var connection = new NpgsqlConnection(postgres.App);
