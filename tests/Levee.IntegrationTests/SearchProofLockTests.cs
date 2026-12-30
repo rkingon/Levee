@@ -220,8 +220,8 @@ public sealed class SearchProofLockTests(PostgresFixture postgres) : IClassFixtu
     }
 
     /// <summary>
-    /// The last two rows using a word, each dropped by its own writer at once: once both commit, neither the word nor any posting of
-    /// it is left, and what's kept is a fresh fill of the rows. Either may wait, or be refused as contention and sent again; neither is
+    /// The last two rows using a word, each dropped by its own writer at once: once both commit, no posting of it is left and no
+    /// search finds it, what's kept is a fresh fill of the rows but for a copy of it listed loose, and later writes leave none. Either may wait, or be refused as contention and sent again; neither is
     /// refused outright, as neither would be on the table unsearched.
     /// </summary>
     [Theory]
@@ -241,12 +241,32 @@ public sealed class SearchProofLockTests(PostgresFixture postgres) : IClassFixtu
 
         Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows"));
         Assert.True(first.StartsWith("committed", StringComparison.Ordinal) && second.StartsWith("committed", StringComparison.Ordinal), $"refused: {first}, {second}");
+        Assert.Empty(await SearchProof.DirectAsync(db.App, "proof_rows", "acme", "lastzq"));
+        Assert.Empty(await SearchProof.DirectAsync(db.App, "proof_rows", "acme", "lastqz"));
+        await LaterWritesAsync(db);
+        Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows", cleaned: true));
         Assert.Equal(0, await SearchProof.KeptAnywhereAsync(db.Master, "proof_rows", "lastzq"));
     }
 
     /// <summary>
+    /// Later writes of the app's, read committed, in the scope, each on a row of its own: what clears a copy of a word an earlier
+    /// write couldn't judge without waiting.
+    /// </summary>
+    private static async Task LaterWritesAsync(ProofDatabase db)
+    {
+        for (var i = 0; i < 3; i++)
+        {
+            await using var connection = new NpgsqlConnection(db.App);
+            await connection.OpenAsync(Ct);
+            await using var tx = await connection.BeginTransactionAsync(Ct);
+            await RunAsync(connection, tx, $"""select set_config('levee.scope', 'acme', true); insert into proof_rows ("Id", "Tenant", "Name") values (gen_random_uuid(), 'acme', 'Later Writer')""");
+            await tx.CommitAsync(Ct);
+        }
+    }
+
+    /// <summary>
     /// One writer drops the last use of a word while another adds a row with it, in either order: the added row is found by the word
-    /// and by a typo of it, and what's kept is a fresh fill of the rows.
+    /// and by a typo of it, and what's kept is a fresh fill of the rows, after later writes with no loose copy left.
     /// </summary>
     [Theory]
     [InlineData(System.Data.IsolationLevel.ReadCommitted, true)]
@@ -267,11 +287,15 @@ public sealed class SearchProofLockTests(PostgresFixture postgres) : IClassFixtu
         Assert.True(first.StartsWith("committed", StringComparison.Ordinal) && second.StartsWith("committed", StringComparison.Ordinal), $"refused: {first}, {second}");
         Assert.Equal([added.ToString()], (await SearchProof.DirectAsync(db.App, "proof_rows", "acme", "lastzq")).Select(h => h.Key));
         Assert.Equal([added.ToString()], (await SearchProof.DirectAsync(db.App, "proof_rows", "acme", "lastqz")).Select(h => h.Key));
+        await LaterWritesAsync(db);
+        Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows", cleaned: true));
+        Assert.Equal([added.ToString()], (await SearchProof.DirectAsync(db.App, "proof_rows", "acme", "lastzq")).Select(h => h.Key));
     }
 
     /// <summary>
     /// A repeatable-read or serializable writer that renames a row, clears a field and deletes a row, each dropping words other rows
-    /// still use: taken, as the table unsearched takes it.
+    /// still use: taken, as the table unsearched takes it; the row deleted is found by none of its words, and later writes leave no
+    /// copy of them loose.
     /// </summary>
     [Theory]
     [InlineData(false, System.Data.IsolationLevel.RepeatableRead)]
@@ -294,6 +318,9 @@ public sealed class SearchProofLockTests(PostgresFixture postgres) : IClassFixtu
         if (searched)
         {
             Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows"));
+            Assert.Empty(await SearchProof.DirectAsync(db.App, "proof_rows", "acme", "beta"));
+            await LaterWritesAsync(db);
+            Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows", cleaned: true));
         }
     }
 }

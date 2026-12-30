@@ -498,11 +498,12 @@ internal static class SearchProof
     /// <summary>
     /// Every generation of <paramref name="table"/> that's ready (and, with <paramref name="filling"/>, every one still filling, for the
     /// rows <paramref name="filled"/> names) holds exactly what a fresh fill of its rows would: each words field's words, each
-    /// identifier normalised, and each word once per scope while a row uses it; the ready one searching exactly the fields
-    /// <paramref name="declared"/> names (<see cref="Declared"/>'s by default). Empty where it does; otherwise what differs.
+    /// identifier normalised, and each word in a scope while a row uses it; the ready one searching exactly the fields
+    /// <paramref name="declared"/> names (<see cref="Declared"/>'s by default). A copy of a word no posting names is allowed only
+    /// listed loose, and, with <paramref name="cleaned"/>, not at all. Empty where it does; otherwise what differs.
     /// </summary>
     public static async Task<string> FreshFillDiffAsync(string master, string table, bool filling = false, IReadOnlySet<string>? filled = null,
-        IReadOnlySet<string>? declared = null)
+        IReadOnlySet<string>? declared = null, bool cleaned = false)
     {
         var problems = new List<string>();
         var generations = await LinesAsync(master,
@@ -555,7 +556,50 @@ internal static class SearchProof
             var words = terms.Select(t => string.Join("|", t.Split('|')[..2])).ToHashSet(StringComparer.Ordinal);
             var actualTerms = (await LinesAsync(master, $"select scope, term, field, key::text from levee_search_{id}_terms")).ToHashSet(StringComparer.Ordinal);
             var actualKeys = (await LinesAsync(master, $"select scope, field, value, key::text from levee_search_{id}_keys")).ToHashSet(StringComparer.Ordinal);
-            var actualWords = (await LinesAsync(master, $"select scope, term from levee_search_{id}_words")).ToHashSet(StringComparer.Ordinal);
+            var copies = await ScalarAsync(master, $"""
+                select count(*) from pg_attribute where attrelid = 'levee_search_{id}_terms'::regclass and attname = 'word' and not attisdropped
+                """) > 0;
+            // A word may be kept in copies; what a fill would hold is each word a posting names. A copy no posting names may
+            // outlive a write that couldn't judge it without waiting, but only while it's listed loose, for a later write to drop.
+            var actualWords = (await LinesAsync(master, copies
+                ? $"select distinct w.scope, w.term from levee_search_{id}_words w where exists (select 1 from levee_search_{id}_terms p where p.word = w.id)"
+                : $"select scope, term from levee_search_{id}_words")).ToHashSet(StringComparer.Ordinal);
+            if (copies && state == "ready")
+            {
+                var unlisted = await LinesAsync(master, $"""
+                    select w.scope || '|' || w.term || '#' || w.id from levee_search_{id}_words w
+                    where not exists (select 1 from levee_search_{id}_terms p where p.word = w.id)
+                      and not exists (select 1 from levee_search_{id}_loose l where l.scope = w.scope and l.term = w.term and l.id = w.id)
+                    order by 1 limit 10
+                    """);
+                if (unlisted.Count > 0)
+                {
+                    problems.Add($"{table} generation {id} keeps copies no posting names and nothing lists loose: {string.Join("; ", unlisted)}");
+                }
+                var dangling = await LinesAsync(master, $"""
+                    select p.scope || '|' || p.term || '#' || p.word from levee_search_{id}_terms p
+                    where not exists (select 1 from levee_search_{id}_words w where w.scope = p.scope and w.term = p.term and w.id = p.word)
+                    order by 1 limit 10
+                    """);
+                if (dangling.Count > 0)
+                {
+                    problems.Add($"{table} generation {id} has postings naming copies that aren't there: {string.Join("; ", dangling)}");
+                }
+                if (cleaned)
+                {
+                    var loose = await LinesAsync(master, $"""
+                        select 'listed ' || l.scope || '|' || l.term || '#' || l.id from levee_search_{id}_loose l
+                        union all
+                        select 'kept ' || w.scope || '|' || w.term || '#' || w.id from levee_search_{id}_words w
+                        where not exists (select 1 from levee_search_{id}_terms p where p.word = w.id)
+                        order by 1 limit 10
+                        """);
+                    if (loose.Count > 0)
+                    {
+                        problems.Add($"{table} generation {id} still keeps loose copies once cleaned: {string.Join("; ", loose)}");
+                    }
+                }
+            }
             if (state != "ready")
             {
                 // Rows past the cursor nobody touched are rightly absent while it fills: only the rows named are judged.

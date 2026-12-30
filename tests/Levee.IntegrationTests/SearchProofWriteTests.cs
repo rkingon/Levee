@@ -162,6 +162,9 @@ public sealed class SearchProofWriteTests(PostgresFixture postgres) : IClassFixt
 
         Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows"));
         Assert.Equal("", await FoundAsTheyAreAsync(db));
+        // What contended writes left loose, the Tool's fill clears.
+        await PostgresFixture.ExecuteOnAsync(db.Owner, LeveeSchema.FillSearch());
+        Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows", cleaned: true));
         TestContext.Current.SendDiagnosticMessage($"{retried} transactions retried");
     }
 
@@ -190,7 +193,7 @@ public sealed class SearchProofWriteTests(PostgresFixture postgres) : IClassFixt
         Assert.Equal(0, await SearchProof.KeptAnywhereAsync(db.Master, "proof_rows", "gonezq"));
         Assert.Equal([kept.ToString()], (await SearchProof.DirectAsync(db.App, "proof_rows", "acme", "savepointzq")).Select(h => h.Key));
         Assert.Empty(await SearchProof.DirectAsync(db.App, "proof_rows", "globex", "savepointzq"));
-        Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows"));
+        Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows", cleaned: true));
     }
 
     /// <summary>
@@ -329,7 +332,7 @@ public sealed class SearchProofWriteTests(PostgresFixture postgres) : IClassFixt
         {
             Assert.True(await SearchProof.KeptAnywhereAsync(db.Master, "proof_rows", value) == 0, $"{value} kept once the new generation is ready");
         }
-        Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows", declared: SearchProof.Declared(code: false)));
+        Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows", declared: SearchProof.Declared(code: false), cleaned: true));
         Assert.Single(await SearchProof.DirectAsync(db.App, "proof_rows", "acme", "healedzq"));
 
         var withNote = await SearchProof.TextAsync(db.Master, "select id from levee_search_index where relation = 'proof_rows'::regclass");
@@ -337,7 +340,7 @@ public sealed class SearchProofWriteTests(PostgresFixture postgres) : IClassFixt
         Assert.Equal(0, await SearchProof.GenerationTablesAsync(db.Master, withNote));
         Assert.Equal(0, await SearchProof.KeptAnywhereAsync(db.Master, "proof_rows", "healedzq"));
         Assert.Equal(0, await SearchProof.KeptAnywhereAsync(db.Master, "proof_rows", "note"));
-        Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows", declared: SearchProof.Declared(note: false)));
+        Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows", declared: SearchProof.Declared(note: false), cleaned: true));
     }
 
     /// <summary>
