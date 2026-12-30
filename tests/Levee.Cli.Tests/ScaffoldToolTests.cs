@@ -9,9 +9,10 @@ namespace Levee.Cli.Tests;
 
 /// <summary>
 /// A scaffolded app taken to a database outside <c>dotnet levee dev</c>, as its first deploy takes it: its next migration
-/// written by its own pinned dotnet ef from the design-time factory and snapshot it ships with; its Tool run as the owner on
+/// written by its own pinned dotnet ef from the design-time factory and snapshot it ships with, a searched table of more rows
+/// than its migration fills, left filling; its Tool run as the owner on
 /// an empty database (only its owner there), making the roles the Hosts connect as and granting them, the drains' role among
-/// them once the app adds it there with the drain it composes; then its Host, composing that drain, started on those logins, as its generated pipeline fixture starts it too. A password is the role's from when the Tool made it: a
+/// them once the app adds it there with the drain it composes, and filling the search; then its Host, composing that drain, started on those logins, as its generated pipeline fixture starts it too. A password is the role's from when the Tool made it: a
 /// rerun given another changes nothing, and a run refused partway leaves no login behind. On Levee's packages packed from
 /// this build; skipped without Docker.
 /// </summary>
@@ -125,6 +126,7 @@ public sealed class ScaffoldToolTests : IDisposable
                         e.HasKey(n => n.Id);
                         e.Property(n => n.Id).ValueGeneratedNever();
                         e.HasScopeIsolation(n => n.Tenant);
+                        e.HasSearch(s => s.Words(n => n.Text));
                     });
             """);
         // The CLI's own entry is no feed's at the version the scaffold pinned; this test runs the CLI in-process.
@@ -144,13 +146,16 @@ public sealed class ScaffoldToolTests : IDisposable
         Assert.Contains("name: \"notes\"", written, StringComparison.Ordinal);
         Assert.DoesNotContain("levee_audit", written, StringComparison.Ordinal);
         Assert.DoesNotContain("AddLeveeSchema", written, StringComparison.Ordinal);
+        // More rows than a migration fills in its one transaction, written before the table's isolation holds them to a scope.
         var held = "using Levee.EntityFrameworkCore;\n" + written.Replace("""
                     }
 
                     /// <inheritdoc />
                     protected override void Down
             """.ReplaceLineEndings(), """
+                        migrationBuilder.Sql("insert into notes (\"Id\", \"Tenant\", \"Text\") select gen_random_uuid(), 'acme', 'note ' || i from generate_series(1, 12000) i");
                         migrationBuilder.EnableDeclaredIsolation(TargetModel);
+                        migrationBuilder.EnableDeclaredSearch(TargetModel);
                     }
 
                     /// <inheritdoc />
@@ -183,6 +188,8 @@ public sealed class ScaffoldToolTests : IDisposable
         Assert.StartsWith("00000000000000_Initial,", (string?)await ScalarAsync(owner, "select string_agg(\"MigrationId\", ',' order by \"MigrationId\") from \"__EFMigrationsHistory\""),
             StringComparison.Ordinal);
         Assert.Equal(true, await ScalarAsync(owner, "select has_table_privilege('drain', 'public.levee_audit', 'select') and has_table_privilege('app', 'public.notes', 'insert')"));
+        // Left filling by its migration, filled by the Tool: a Host doesn't start on a search still filling.
+        Assert.Equal("ready", await ScalarAsync(owner, "select string_agg(state, ',') from public.levee_search_index"));
 
         await HostReadyAsync(Path.Combine(src, "Acme.Billing.Host", "bin", Configuration, "net10.0"), port, _steps.Next("host"));
 
@@ -252,6 +259,8 @@ public sealed class ScaffoldToolTests : IDisposable
         var development = await RunAsync(tool, Logins(port, owner: true, AppPassword), steps.Next("tool"));
         Assert.True(development.Code == 0, development.Output);
         Assert.Contains("Migrated.", development.Output, StringComparison.Ordinal);
+        // Its fill, with no search declared, installs and fills nothing.
+        Assert.Equal(true, await ScalarAsync(owner, "select to_regprocedure('public.levee_search_fill()') is null and to_regclass('public.levee_search_index') is null"));
         await ScalarAsync(owner, "drop function public.levee_policies_read_once()");
         var unupgraded = await RunAsync(tool, Logins(port, owner: true, AppPassword), steps.Next("tool refused"));
         Assert.Equal(1, unupgraded.Code);
