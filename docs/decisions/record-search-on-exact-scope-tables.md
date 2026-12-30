@@ -1,6 +1,6 @@
 ---
 status: built
-release: next
+release: 0.32.0
 from: apps
 ---
 
