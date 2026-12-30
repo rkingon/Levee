@@ -73,6 +73,11 @@ internal sealed class OwnPolicyRows(DbContextOptions<OwnPolicyRows> options) : R
     public const string Table = "refused_own_policy";
 }
 
+internal sealed class DeferredKeyRows(DbContextOptions<DeferredKeyRows> options) : RefusedDb(options, Table)
+{
+    public const string Table = "refused_deferred_key";
+}
+
 internal sealed class PartitionedRows(DbContextOptions<PartitionedRows> options) : RefusedDb(options, "refused_partitioned")
 {
     public const string Table = "refused_partitioned";
@@ -257,6 +262,28 @@ internal sealed class NullableRows(DbContextOptions<NullableRows> options) : Ref
     public const string Table = "searched_nullable";
 }
 
+internal sealed class ReplayedRows(DbContextOptions<ReplayedRows> options) : RefusedDb(options, Table)
+{
+    public const string Table = "replayed";
+}
+
+/// <summary>The replayed table declared again, forgiving fewer typos: the same words stored, matched otherwise.</summary>
+internal sealed class ReplayedStrictRows(DbContextOptions<ReplayedStrictRows> options) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddLeveeAudit();
+        modelBuilder.Entity<RefusedRow>(e =>
+        {
+            e.ToTable(ReplayedRows.Table);
+            e.HasKey(r => r.Id);
+            e.HasSearch(s => s.Words(r => r.Name).Typos(SearchTypos.Fewer));
+        });
+    }
+}
+
 internal sealed class ForgottenRows(DbContextOptions<ForgottenRows> options) : RefusedDb(options, "forgotten")
 {
     public const string Table = "forgotten";
@@ -353,7 +380,7 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
     }
 
     [Fact]
-    public async Task Every_isolation_but_one_scopes_alone_is_refused_with_its_fix()
+    public async Task Every_isolation_but_one_scopes_alone_and_a_key_not_checked_at_once_is_refused_with_its_fix()
     {
         await postgres.ExecuteAsync($"""
             {Table(PartitionRows.Table)} {LeveeSchema.PartitionIsolation(PartitionRows.Table, "Tenant")}
@@ -367,6 +394,8 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
             alter table {OwnPolicyRows.Table} force row level security;
             create policy levee_scope on {OwnPolicyRows.Table} using ("Tenant" = current_setting('levee.scope', true));
             create table {PartitionedRows.Table} ("Id" uuid not null, "Tenant" text not null, "Holder" text, "Name" text not null, primary key ("Id", "Tenant")) partition by list ("Tenant");
+            create table {DeferredKeyRows.Table} ("Id" uuid primary key deferrable initially deferred, "Tenant" text not null, "Holder" text, "Name" text not null);
+            {LeveeSchema.Isolation(DeferredKeyRows.Table, "Tenant")}
             """);
 
         foreach (var (model, said) in new[]
@@ -379,6 +408,7 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
             (ModelOf<OpenRows>(), "one scope's alone"),
             (ModelOf<OwnPolicyRows>(), "isn't the one EnableScopeIsolation writes"),
             (ModelOf<PartitionedRows>(), "partitioned or inherited"),
+            (ModelOf<DeferredKeyRows>(), "isn't unique and checked at once"),
         })
         {
             var refused = await Assert.ThrowsAsync<PostgresException>(() => postgres.ExecuteAsync(LeveeSchema.DeclaredSearch(model)));
@@ -456,7 +486,7 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
             var refused = await Assert.ThrowsAsync<PostgresException>(() => AsAsync(postgres.App, $"select count(*) from levee_search_{generation}_{table}"));
             Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
         }
-        foreach (var function in new[] { $"levee_search_{generation}_find(true, null, '{{a}}', null, null, null, 10)", $"levee_search_{generation}_sync(array[gen_random_uuid()], false)" })
+        foreach (var function in new[] { $"levee_search_{generation}_find(true, null, '{{a}}', null, null, null, 10)", $"levee_search_{generation}_sync(array[gen_random_uuid()])" })
         {
             var refused = await Assert.ThrowsAsync<PostgresException>(() => AsAsync(postgres.App, $"select * from {function}"));
             Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
@@ -588,6 +618,32 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
     }
 
     /// <summary>A test's cleanup, as the owner: a lock still held by the test's own reads fails it in seconds, never waits.</summary>
+    /// <summary>
+    /// A declaration replayed as it was moves no kept read on; replayed with another strictness, its matching rewritten in place,
+    /// it moves every kept read on.
+    /// </summary>
+    [Fact]
+    public async Task A_replay_that_rewrites_the_matching_moves_kept_reads_on_and_one_that_changes_nothing_doesnt()
+    {
+        await postgres.ExecuteAsync($"""
+            create table {ReplayedRows.Table} ("Id" uuid primary key, "Tenant" text not null, "Name" text not null);
+            {LeveeSchema.Isolation(ReplayedRows.Table, "Tenant")}
+            """);
+        await postgres.ExecuteAsync(SearchOf(ReplayedRows.Table, ModelOf<ReplayedRows>()));
+        var generation = await postgres.TextAsync($"select id from levee_search_index where relation = '{ReplayedRows.Table}'::regclass");
+        const string writes = "select coalesce(sum(writes), 0)::bigint from levee_read_generation where partition = ''";
+        var before = await postgres.CountAsync(writes);
+
+        await postgres.ExecuteAsync(SearchOf(ReplayedRows.Table, ModelOf<ReplayedRows>()));
+        var replayed = await postgres.CountAsync(writes);
+        await postgres.ExecuteAsync(SearchOf(ReplayedRows.Table, ModelOf<ReplayedStrictRows>()));
+        var stricter = await postgres.CountAsync(writes);
+
+        Assert.Equal(before, replayed);
+        Assert.True(stricter > replayed, $"{replayed} then {stricter}");
+        Assert.Equal(generation, await postgres.TextAsync($"select id from levee_search_index where relation = '{ReplayedRows.Table}'::regclass"));
+    }
+
     private Task CleanAsync(string sql) => postgres.ExecuteAsync($"set lock_timeout = '10s'; {sql}");
 
     /// <summary>What other tests searched beside the contacts dropped, so a Host of <see cref="ContactsDb"/> declares the whole of it.</summary>
@@ -620,6 +676,12 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
         await postgres.ExecuteAsync($"update levee_search_index set state = 'filling' where id = {generation}");
         Assert.Contains("contacts: still filling", await RefusedAsync(), StringComparison.Ordinal);
         await postgres.ExecuteAsync($"update levee_search_index set state = 'ready' where id = {generation}");
+
+        // Its key swapped for one checked only at commit after install: a key used again before the old row's deleter finished
+        // could keep that row's postings for the new one.
+        await postgres.ExecuteAsync("""alter table contacts drop constraint "PK_contacts", add constraint "PK_contacts" primary key ("Id") deferrable initially deferred""");
+        Assert.Contains("contacts: its key Id isn't unique and checked at once (Fix: a primary key on it that isn't deferrable", await RefusedAsync(), StringComparison.Ordinal);
+        await postgres.ExecuteAsync("""alter table contacts drop constraint "PK_contacts", add constraint "PK_contacts" primary key ("Id")""");
 
         await postgres.ExecuteAsync(LeveeSchema.PartitionIsolation("contacts", "Tenant"));
         Assert.Contains("contacts: its isolation changed since its search was installed", await RefusedAsync(), StringComparison.Ordinal);
@@ -862,8 +924,8 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
         var tenant = NewTenant();
         var generation = await postgres.TextAsync("select id from levee_search_index where relation = 'contacts'::regclass");
         await postgres.ExecuteAsync($"""
-            insert into levee_search_{generation}_words values ('{tenant}', 'strayxq') on conflict do nothing;
-            insert into levee_search_{generation}_terms values ('{tenant}', 'strayxq', 1, gen_random_uuid());
+            with copy as (insert into levee_search_{generation}_words (scope, term) values ('{tenant}', 'strayxq') returning id)
+            insert into levee_search_{generation}_terms select '{tenant}', 'strayxq', 1, gen_random_uuid(), id from copy;
             """);
 
         await using var app = new NpgsqlConnection(postgres.App);

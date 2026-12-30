@@ -68,12 +68,15 @@ public sealed record CustomersFound(IReadOnlyList<CustomerView> Customers, bool 
 <!-- end-snippet -->
 
 A table too large to fill inside its migration's one transaction (more than 10,000 rows) is left filling by it, and filled
-by the Tool after the migrations, a batch per transaction, so the running release's writes go on between batches:
+by the Tool after the migrations, a batch per transaction, so the running release's writes go on between batches. The fill
+gives way to them: a row an open transaction holds is passed over and come back to, and while only such rows are left it
+says so in a notice (the connection's `Notice` event) and waits, holding nothing:
 
 <!-- snippet: tool-fill-search -->
 ```csharp
 // A searched table its migration left filling (one too large to fill in a migration's one transaction), filled a batch
-// at a time, each committed, so the running release's writes go on between them: nothing where every search is ready.
+// at a time, each committed, so the running release's writes go on between them; then the words a contended delete left
+// dropped: nothing where every search is ready and clean.
 await using (var fill = new NpgsqlCommand(LeveeSchema.FillSearch(), connection))
 {
     fill.CommandTimeout = 0;
@@ -99,8 +102,10 @@ search reads under, and how many rows a page shows (1 to 100).
   decomposition) with its punctuation dropped, so `F-150` is `f150` and `O'Brien` is `obrien`; a part punctuation split is
   kept whole and as each run of letters and digits (`smith-jones` is `smithjones`, `smith` and `jones`). Letters, digits and
   case are Unicode's, of any script, whatever the database's locale
-  ([why](decisions/search-classifies-by-unicode-not-the-databases-locale.md)). Every word of the search must match a word of
-  the row, in any field, in any order.
+  ([why](decisions/search-classifies-by-unicode-not-the-databases-locale.md)). A word is kept, and searched, by its first 64
+  letters: two longer words alike that far match each other, and what follows isn't found. A long reference (a tracking
+  number, a hash) belongs in a `Code`, matched whole. Every word of the search must match a word of the row, in any field,
+  in any order.
 - **How a word matches.** Exactly; as a prefix, for the last word, from two letters (`joh` finds `John`); inside a word, from
   three letters (`smith` finds `Goldsmith`); or with typos: none in a word of one or two letters, one in three to five, two
   beyond (`SearchTypos.Fewer`: none up to four, one up to eight). A swap of two neighbouring letters is one mistake
@@ -127,15 +132,18 @@ too: the reader narrows the search (another word, a longer one). `SearchAsync` t
 ## What it costs
 
 On Postgres 16 and 17, a million rows, the whole EF statement as the app's role ([benchmarks](benchmarks.md#record-search)):
-a search in a tenant of 500 rows takes 1.5 to 3 ms, and in a tenant of 500,000, 12 to 36 ms, where ILIKE by hand takes 160
-to 180 ms and `pg_trgm` by hand 400 to 540 ms. A naive search by hand in a small tenant reads the whole table (about 30 ms);
-one that names the tenant explicitly reads only its rows (under 1 ms), a little faster than Levee's search there.
+a search in a tenant of 500 rows takes 2 to 3 ms, and in a tenant of 500,000, 12 to 40 ms, where ILIKE by hand takes 165
+to 190 ms and `pg_trgm` by hand 400 to 560 ms. A tenant of 100,000 distinct words takes about 50 ms for a typo, as long as
+ILIKE by hand there. A naive search by hand in a small tenant reads the whole table (about 30 ms); one that names the
+tenant explicitly reads only its rows (under 1 ms), a little faster than Levee's search there.
 
-Every write pays for its words in its own transaction: an insert of one row about half a millisecond more than unsearched
-(1.0 ms against 0.5), and an insert of 10,000 rows in one statement about 8 to 9 times as long (470 to 490 ms against 53 to
-59). An app importing millions of rows should expect around 20,000 rows a second into a searched table, and can import into
-the table before declaring its search, letting the migration's fill (about 5,000 rows a second, between the app's writes)
-build it after. An update that changes none of the searched fields, the scope or the key rewrites nothing of them.
+Every write pays for its words in its own transaction: an insert of one row about a millisecond more than unsearched
+(1.2 ms against 0.4), and an insert of 10,000 rows of almost all new words in one statement about 14 times as long (820 to
+830 ms against 60). An app importing millions of rows should expect around 12,000 rows a second into a searched table, and
+can import into the table before declaring its search, letting the migration's fill (about 10,000 rows a second, between the
+app's writes) build it after. An update that changes none of the searched fields, the scope or the key rewrites nothing of
+them, and one that changes some rewrites only those. Writers at once wait on each other no more than unsearched; under
+repeatable read and serializable they retry more (see [benchmarks](benchmarks.md#record-search)).
 
 ## Installing and upgrading
 
@@ -172,8 +180,21 @@ generation beside the old one, which answers until it's ready, as a changed decl
   grant of Levee's reaches them, and a Host's start refuses any table the role reaches without row-level security.
 - **Its triggers.** Every insert, update, delete and truncate, set-based or raw SQL, cascades included, keeps the words in
   the writer's transaction, from the row as it's stored after the statement (an app's own trigger included); a write rolled
-  back keeps none. A word whose last use is gone is dropped in the same transaction, so a `[Personal]` value changed,
-  cleared or deleted leaves none of its words.
+  back keeps none. A row's words stop finding it the moment its write commits. A word whose last use is gone is dropped
+  in the same transaction where nothing else holds it; otherwise (another writer adding or taking it at the same moment, or
+  a write at repeatable read or serializable) it stays in Levee's owner-only tables, finding nothing, until a later read
+  committed write to the table or the Tool's `FillSearch` drops it. So a `[Personal]` value changed, cleared or deleted
+  leaves none of its words once that cleanup has run: an app writing only at repeatable read or above, or wanting a deleted
+  value's words gone at once, runs `FillSearch` as the owner (the Tool does on every deploy).
+- **Its writes wait no more than the table's own.** Search never makes one write wait on another over a word, nor deadlock
+  with it: writers of rows that share words, a common name or a word being emptied at that moment, and two writers giving a
+  scope the same new word, never meet in Levee's tables. Read committed, repeatable read and serializable writes all keep it
+  exactly; under repeatable read and serializable, a write is refused only as contention to retry (`40001`), when what it
+  changes was changed by a transaction committed since its snapshot (a copy of a word dropped by another, or a batch of a
+  fill), or, under serializable, as a read/write dependency with another write sharing its words.
+  ([Why](decisions/search-writes-never-wait-on-each-other-over-a-word.md).)
+- **A key checked at once.** A table whose key is deferrable is refused by its migration: Levee's search relies on a key
+  used again only once the old row's deleter has finished (an EF Core key always is).
 - **One scope's tables alone, for now.** A partition's, a parent's, a shared or platform-only table, a holder's, and a
   partitioned or inherited table are refused by the migration, each with its fix, until each is proven
   ([open](decisions/search-on-other-isolations.md)).
