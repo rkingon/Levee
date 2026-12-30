@@ -773,7 +773,7 @@ public static partial class LeveeSchema
               as $sync$
               declare v_scope text[]; v_term text[]; v_field smallint[]; v_key @@type@@[];
                 v_ns text[]; v_nt text[]; v_nf smallint[]; v_nk @@type@@[]; v_gs text[]; v_gt text[]; v_gid bigint[]; v_used bigint[] := '{}';
-                v_hs text[]; v_ht text[]; v_hid bigint[]; v_ls text[]; v_lt text[]; v_lid bigint[]; v_held bigint[]; v_state text;
+                v_hs text[]; v_ht text[]; v_hid bigint[]; v_ls text[]; v_lt text[]; v_lid bigint[]; v_held tid[]; v_state text;
               begin
                 if p_keys is null or pg_catalog.cardinality(p_keys) = 0 then return; end if;
                 -- A snapshot older than a batch of the fill, or than the generation itself, can't see the postings written since: its
@@ -857,16 +857,14 @@ public static partial class LeveeSchema
                                         and {{schema}}.levee_search_live(p.xmax));
                   if pg_catalog.cardinality(v_lid) > 0 then
                     if pg_catalog.current_setting('transaction_isolation') = 'read committed' then
-                      -- Each restricted to its copies' scopes and words, which the join implies, so even a plan cached while the
-                      -- table was small finds them by its index rather than scanning it, as the diff of postings above does.
-                      select coalesce(array_agg(d.id), '{}') into v_held from (
-                        select d.id from {{prefix}}_words d join unnest(v_ls, v_lt, v_lid) l(s, t, id) on d.scope = l.s collate "C" and d.term = l.t collate "C" and d.id = l.id
-                        where d.scope = any (v_ls collate "C") and d.term = any (v_lt collate "C")
-                        order by d.scope, d.term, d.id for update of d skip locked) d;
+                      -- Each copy looked up by its whole key, and those held dropped by where they are (held, so they stay there), so
+                      -- even a plan cached while the table was small reads none but these, as the diff above does.
+                      select coalesce(array_agg(h.ctid), '{}') into v_held from (
+                        select l.s, l.t, l.id from unnest(v_ls, v_lt, v_lid) l(s, t, id) order by l.s collate "C", l.t collate "C", l.id) l
+                        cross join lateral (select d.ctid from {{prefix}}_words d where d.scope = l.s collate "C" and d.term = l.t collate "C" and d.id = l.id
+                                            for update of d skip locked) h;
                       with dropped as (
-                        delete from {{prefix}}_words d using unnest(v_ls, v_lt, v_lid) l(s, t, id)
-                          where d.scope = any (v_ls collate "C") and d.term = any (v_lt collate "C")
-                            and d.scope = l.s collate "C" and d.term = l.t collate "C" and d.id = l.id and d.id = any (v_held)
+                        delete from {{prefix}}_words d where d.ctid = any (v_held)
                             and not exists (select 1 from {{prefix}}_terms p where p.scope = d.scope and p.term = d.term and p.word = d.id)
                           returning d.id)
                       insert into {{prefix}}_loose (scope, term, id)
@@ -898,11 +896,10 @@ public static partial class LeveeSchema
                         where p_before is null or (o.noted < p_before and (o.tried is null or o.tried < p_before))
                         order by o.tried nulls first limit p_limit for update skip locked) o;
                 if pg_catalog.cardinality(v_c) = 0 then return 0; end if;
-                select coalesce(array_agg(d.id), '{}') into v_held from (
-                  -- The join's scopes and words again, so even a plan cached while the table was small reads them by its index.
-                  select d.id from {{prefix}}_words d join unnest(v_s, v_t, v_id) l(s, t, id) on d.scope = l.s and d.term = l.t and d.id = l.id
-                  where d.scope = any (v_s) and d.term = any (v_t)
-                  order by d.scope, d.term, d.id for update of d skip locked) d;
+                -- Each copy looked up by its whole key, so even a plan cached while the table was small reads it by its index.
+                select coalesce(array_agg(h.id), '{}') into v_held from (
+                  select l.s, l.t, l.id from unnest(v_s, v_t, v_id) l(s, t, id) order by l.s collate "C", l.t collate "C", l.id) l
+                  cross join lateral (select d.id from {{prefix}}_words d where d.scope = l.s and d.term = l.t and d.id = l.id for update of d skip locked) h;
                 for v_i in 1 .. pg_catalog.cardinality(v_c) loop
                   if not exists (select 1 from {{prefix}}_words d where d.scope = v_s[v_i] and d.term = v_t[v_i] and d.id = v_id[v_i]) then
                     v_done := v_done || v_c[v_i];
@@ -1242,8 +1239,9 @@ public static partial class LeveeSchema
         -- A generation's tables of words analyzed where their statistics no longer describe them: while it fills, each time one
         -- has doubled; once it's filled, each holding a row, before it may answer (recorded, so its cutover tried again doesn't
         -- analyze again); once ready, any grown a tenth past them (one an earlier build filled, or written from empty). The new
-        -- statistics invalidate plans every session made for them smaller. A table holding no row is left never analyzed: the
-        -- planner takes it for ten pages, where analyzed it would plan for none while it's written from empty. The searched table
+        -- statistics invalidate plans every session made for them smaller. A table holding no row, or under ten pages, is left
+        -- never analyzed: the planner takes it for ten pages, where analyzed it would plan scans for what it holds now, and keep
+        -- them cached as it's written from small. The searched table
         -- is locked first, as its writes and a truncate take it, and nothing is waited on past a moment: false where autovacuum,
         -- another analyze or a truncate holds a table, to try again later. Its locks let every write by.
         create or replace function {{schema}}.levee_search_analyze(p_id integer) returns boolean language plpgsql
@@ -1260,7 +1258,7 @@ public static partial class LeveeSchema
                 v_table := pg_catalog.to_regclass('{{schema}}.levee_search_' || p_id || '_' || v_name);
                 continue when v_table is null;
                 execute format('select exists (select 1 from %s)', v_table) into v_rows;
-                if v_rows and (v_whole or {{schema}}.levee_search_stale(v_table, case when g.state = 'ready' then 1.1 else 2 end)) then
+                if v_rows and pg_catalog.pg_relation_size(v_table) >= 10 * pg_catalog.current_setting('block_size')::bigint and (v_whole or {{schema}}.levee_search_stale(v_table, case when g.state = 'ready' then 1.1 else 2 end)) then
                   if not pg_catalog.pg_has_role((select c.relowner from pg_catalog.pg_class c where c.oid = v_table), 'usage') then
                     raise exception '% can''t analyze %, which Levee''s search keeps its words in', current_user, v_table
                       using hint = 'Fix: run the migrations and FillSearch as the role that owns Levee''s tables.';

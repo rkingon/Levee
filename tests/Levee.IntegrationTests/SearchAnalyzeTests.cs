@@ -52,8 +52,9 @@ public sealed class SearchAnalyzeTests(OwnPostgresFixture postgres) : IClassFixt
     }
 
     /// <summary>
-    /// Each of <paramref name="table"/>'s search tables holding rows whose statistics don't match them (never analyzed, its
-    /// count off by more than a tenth, no column's statistics), as the owner reads them; empty where all do.
+    /// Each of <paramref name="table"/>'s search tables of ten pages or more whose statistics don't match them (never analyzed,
+    /// its count off by more than a tenth, no column's statistics), as the owner reads them; empty where all do. A smaller one
+    /// is left never analyzed, which the planner takes for ten pages.
     /// </summary>
     internal static async Task<string> UnanalyzedAsync(string owner, string table)
     {
@@ -66,7 +67,7 @@ public sealed class SearchAnalyzeTests(OwnPostgresFixture postgres) : IClassFixt
             join pg_class c on c.oid = to_regclass('levee_search_' || i.id || '_' || t)
             cross join lateral (select (xpath('/row/n/text()', query_to_xml(format('select count(*) as n from %s', c.oid::regclass), false, true, '')))[1]::text::bigint as rows,
                                        (select count(*) from pg_stats s where s.schemaname = 'public' and s.tablename = c.relname) as columns) n
-            where i.relation = to_regclass($1) and n.rows > 0 and (c.reltuples < 0.9 * n.rows or c.reltuples > 1.1 * n.rows or n.columns = 0)
+            where i.relation = to_regclass($1) and n.rows > 0 and pg_relation_size(c.oid) >= 10 * current_setting('block_size')::bigint and (c.reltuples < 0.9 * n.rows or c.reltuples > 1.1 * n.rows or n.columns = 0)
             """, connection);
         command.Parameters.AddWithValue(table);
         return (string)(await command.ExecuteScalarAsync(Ct))!;
@@ -232,12 +233,15 @@ public sealed class SearchAnalyzeTests(OwnPostgresFixture postgres) : IClassFixt
 
     /// <summary>
     /// A writer connected all along, whose writes while the tables were near empty left plans cached for them, finds each row's
-    /// words through the tables' indexes once the fill is done: no table of words is scanned whole.
+    /// words through the tables' indexes once they're full: no table of words is scanned whole. Filled, or loaded by the app
+    /// into a table searched from empty, with no fill to analyze it.
     /// </summary>
-    [Fact]
-    public async Task A_session_that_wrote_while_the_tables_were_small_writes_through_their_indexes_once_they_are_filled()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_session_that_wrote_while_the_tables_were_small_writes_through_their_indexes_once_they_are_full(bool loaded)
     {
-        await TableAsync(12_000);
+        await TableAsync(loaded ? 84 : 12_000);
         await postgres.ExecuteAsync(SearchOf<AnalyzedRows>());
         await QuietAsync();
         var ids = (await postgres.TextAsync($"""select string_agg("Id"::text, ',') from (select "Id" from {AnalyzedRows.Table} where "Tenant" = 't1' order by "Id" limit 12) x""")).Split(',');
@@ -283,7 +287,17 @@ public sealed class SearchAnalyzeTests(OwnPostgresFixture postgres) : IClassFixt
             await RenameAsync(ids[i], $"Early Writer{i} Nkemelu");
         }
 
-        await postgres.ExecuteAsync(LeveeSchema.FillSearch());
+        if (loaded)
+        {
+            await postgres.ExecuteAsync($"""
+                select set_config('levee.platform', 'on', false);
+                insert into {AnalyzedRows.Table} select gen_random_uuid(), 't' || (g % 7), null, 'Loaded Person' || g || ' ' || md5(g::text) from generate_series(1, 12000) g;
+                """);
+        }
+        else
+        {
+            await postgres.ExecuteAsync(LeveeSchema.FillSearch());
+        }
 
         Assert.Equal("ready", await StatesAsync());
         Assert.Equal("", await RenameAsync(ids[10], "Later Writer Abernathy"));

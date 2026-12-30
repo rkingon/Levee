@@ -11,12 +11,13 @@ has doubled since its statistics were made, and once the fill is whole, every ta
 ready, on every path that fills (the Tool's `FillSearch`, a small table's fill in its migration, a new generation filled
 beside the one it replaces, an upgrade's refill). A migration replayed, `UpgradeLeveeSchema` and every `FillSearch` also
 analyze a ready search whose tables have outgrown their statistics by a tenth or have none (one an earlier 0.32.0 build
-filled, or a table searched from empty and loaded since). Each analyze runs between batches, in a transaction of its own
-holding no row, takes the searched table's lock first and its tables' `share update exclusive` lock (which every write
-passes), and waits for nothing: where autovacuum, another analyze or a truncate holds one, it's tried again later. A table
-holding no row is left never analyzed. And a write's statements that join its few postings or copies of words to Levee's
-tables are restricted to the keys, scopes and words they join on, so a plan cached while the tables were small stays on their
-indexes.
+filled, or a table searched from empty and loaded since). The Tool's fill analyzes between batches, in a transaction of its
+own holding no row (in a batch, holding only the search's registry row, where that missed a lock or an earlier build's fill
+is calling); a migration's, in the migration's transaction. Each takes the searched table's lock first and its tables' `share
+update exclusive` lock (which every write passes), and waits for nothing: where autovacuum, another analyze or a truncate
+holds one, it's tried again later. A table holding no row, or under ten pages, is left never analyzed. And a write reads only
+the postings and copies of words it's about whatever its plans were cached for: its diff of postings is restricted to its
+keys, each copy it may drop is locked by its whole key, and those it drops are deleted where they are, held.
 
 **Why:** a fill made the tables from empty, and nothing told the planner: measured with 170,000 rows and six writers on
 connections open throughout, a write took 1.1 ms before the search, 14 to 55 ms while it filled, and 75.6 ms after, every
@@ -25,10 +26,13 @@ cached by each connection while the tables were near empty: a scan of `_terms` w
 A table searched from empty and loaded after had the same fault on connections that wrote while it was empty (1.5 ms before
 the load, 43 ms after; the same scan of `_words` where a write drops a word's copy), with no fill to analyze it. A new
 analyze changes the tables' statistics, which invalidates every session's plans for them, so open connections replan without
-reconnecting; the statements restricted to what they join on are planned on their indexes whatever was cached. An empty table
-is left as it is because the planner takes a never-analyzed table for ten pages, where an analyzed empty one is planned for
-none while it's written from empty. Analyzing needs the tables' owner, which is what the fill already runs as (on a managed
-host, the login that ran the migrations).
+reconnecting; the statements that now name exactly what they read are planned on their indexes whatever was cached (on
+Postgres 16 as on 17: 16 keeps only a leading `scope = any (...)` of two such restrictions as its index's condition). A table
+holding no row, or under ten pages, is left as it is because the planner takes a never-analyzed table for ten pages, where
+analyzed it would plan scans for what the table holds now and keep them cached as it's written from small (measured: a table
+of 84 rows filled in its migration and analyzed, then loaded by the app, had each new word's copy looked up by a scan of
+`_words` whole). Analyzing needs the tables' owner, which is what the fill already runs as (on a managed host, the login that
+ran the migrations).
 
 Not taken:
 - **Every statement of a write planned anew each time (`plan_cache_mode = force_custom_plan` on the upkeep):** it holds
