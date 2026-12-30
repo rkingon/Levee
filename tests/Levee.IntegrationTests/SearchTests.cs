@@ -310,6 +310,26 @@ public sealed class SearchTests(PostgresFixture postgres) : IClassFixture<Postgr
         await host.StopAsync(Ct);
     }
 
+    /// <summary>
+    /// A typo that keeps a word's first letter ranks above one that changes it: "jon" ranks John above Ron, though Ron's key comes
+    /// first; a word the last one typed begins ranks above both.
+    /// </summary>
+    [Fact]
+    public async Task A_typo_keeping_the_first_letter_ranks_above_one_changing_it()
+    {
+        await TablesAsync();
+        var tenant = NewTenant();
+        var ids = Enumerable.Range(0, 3).Select(_ => Guid.NewGuid()).OrderBy(id => id.ToString(), StringComparer.Ordinal).ToArray();
+        await AddAsync(tenant,
+            new Contact { Id = ids[0], Tenant = tenant, Name = "Ron Cole" },
+            new Contact { Id = ids[1], Tenant = tenant, Name = "John Park" },
+            new Contact { Id = ids[2], Tenant = tenant, Name = "Mary Ann Smith-Jones" });
+
+        var hits = await SearchProof.DirectAsync(postgres.App, "contacts", tenant, "jon");
+
+        Assert.Equal([(ids[2].ToString(), 3), (ids[1].ToString(), 5), (ids[0].ToString(), 6)], hits.Select(h => (h.Key, h.Rank ?? -1)));
+    }
+
     /// <summary>Called directly, a strictness Levee doesn't know is input it refuses (answered input.invalid); one it knows isn't.</summary>
     [Fact]
     public async Task Called_directly_a_strictness_levee_doesnt_know_is_refused_and_one_it_knows_answers()

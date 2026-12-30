@@ -428,7 +428,10 @@ internal static class SearchProof
         return d[a.Length, b.Length];
     }
 
-    /// <summary>How well one search word matches one stored word: exact 0, the last word's prefix 1, inside it 2, a typo 2 + mistakes; null for none.</summary>
+    /// <summary>
+    /// How well one search word matches one stored word: exact 0, the last word's prefix 1, inside it 2, a typo 1 + 2 per mistake,
+    /// and 1 more where its first letter isn't the word's; null for none.
+    /// </summary>
     public static int? Score(string token, bool last, string word, SearchTypos typos)
     {
         if (word == token)
@@ -450,7 +453,7 @@ internal static class SearchProof
             var mistakes = Distance(word, token);
             if (mistakes <= allowed)
             {
-                best = 2 + mistakes;
+                best = 1 + (2 * mistakes) + (word[0] == token[0] ? 0 : 1);
             }
         }
         return best;

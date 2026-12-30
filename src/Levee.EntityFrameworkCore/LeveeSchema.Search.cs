@@ -720,7 +720,9 @@ public static partial class LeveeSchema
                           select q.i, d.scope, d.term, 1 from q join {{prefix}}_words d on @@d@@ and d.term > q.tok and d.term < q.tok || pg_catalog.chr(1114111)
                             where q.last and pg_catalog.char_length(q.tok) >= 2
                           union all
-                          select q.i, d.scope, d.term, case when pg_catalog.strpos(d.term, q.tok) > 0 then 2 else 2 + {{schema}}.levee_search_distance(d.term, q.tok, q.k) end
+                          -- A typo's class: two a mistake, one more where it changes the first letter, which people seldom mistype.
+                          select q.i, d.scope, d.term, case when pg_catalog.strpos(d.term, q.tok) > 0 then 2
+                            else 1 + 2 * {{schema}}.levee_search_distance(d.term, q.tok, q.k) + (pg_catalog.left(d.term, 1) <> pg_catalog.left(q.tok, 1))::integer end
                             from q join {{prefix}}_words d on @@d@@
                             where d.term <> q.tok and ((pg_catalog.char_length(q.tok) >= 3 and pg_catalog.strpos(d.term, q.tok) > 0)
                               or (q.k > 0 and d.term collate {{SearchCollation}} !~ '[[:digit:]]' and pg_catalog.char_length(d.term) between pg_catalog.char_length(q.tok) - q.k and pg_catalog.char_length(q.tok) + q.k

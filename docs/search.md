@@ -136,7 +136,8 @@ call asks (never more), the filters a search reads under, and how many rows a pa
   that word matched exactly where it's the row's email whole (`jose j.oconnor@example.com`), though the email isn't searched as
   words.
 - **Best first.** An identifier matched whole, then a phone's end, then by how the words match, each word scored exact,
-  prefix, inside a word, then by its typos; then by key, so the order is stable.
+  prefix, inside a word, then by its typos, a typo of the first letter counting as more (`jon` ranks John above Ron); then by
+  key, so the order is stable.
 - **Text, never patterns.** `%`, `_` and `\` are punctuation, dropped like any; a search of nothing but punctuation, or blank,
   finds nothing. A search holding a NUL (which no Postgres text can), or past 256 characters or 8 words, is answered
   `input.invalid`.
