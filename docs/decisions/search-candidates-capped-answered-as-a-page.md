@@ -25,8 +25,8 @@ longer ([benchmarks](../benchmarks.md#a-filter-keeping-few-of-a-broad-search)).
 Not taken:
 - **Reading on from the last candidate seen, a (rank, key) cursor across steps**: a page pieced from two snapshots, read
   committed, can hold rows never kept together (one archived and another unarchived between the steps), and the cursor is a
-  new argument on every signature. Ranking the best N afresh costs at most a tenth more per step, and each page is one
-  statement's.
+  new argument on every signature. Ranking the best N afresh re-reads at most a tenth more candidates per step (the matching
+  is worked out again either way), and each page is one statement's.
 - **One statement that lets Postgres stop at the page**: `levee_search` is a security definer function in plpgsql, never
   inlined, so it materializes every candidate it answers, each re-read under the policy; answering every one makes the common
   case of a broad search pay what the cap is there to bound.
