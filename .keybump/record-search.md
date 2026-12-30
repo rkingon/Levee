@@ -12,10 +12,16 @@ bump: minor
   and punctuation ignored, identifiers matched whole by their own normalisation, a phone also by its end from seven digits;
   ranked, with the app's filters applied before the page, in one statement. Letters, digits and case are Unicode's, of any
   script, whatever the database's locale (folded under ICU's root collation, so the server needs ICU, as the official
-  images and managed hosts have). On a million rows, 12 to 36 ms where a search by hand takes 160 to 540 ms. A table under
+  images and managed hosts have). On a million rows, 12 to 40 ms where a search by hand takes 165 to 560 ms. A table under
   any other isolation is refused with its fix.
+- Search never makes one write wait on another over a word, nor deadlock with it: writers of rows sharing a word, a common
+  name included, and two giving a scope the same new word never meet in Levee's tables. Read committed, repeatable read and
+  serializable writes all keep the words exactly, refused only as contention to retry (`40001`) under the last two. A word a
+  contended or repeatable-read delete leaves finds nothing, and is dropped by a later read committed write or `FillSearch`.
 - **`LeveeSchema.FillSearch()`:** fills a searched table its migration left filling (more than 10,000 rows), a batch per
-  transaction; the Tool runs it after the migrations.
+  transaction; the Tool runs it after the migrations. It gives way to the app's writes, passing over a row an open
+  transaction holds and coming back to it, and says so in a notice while only those are left; and it drops every word a
+  contended delete left that it can, without waiting.
 - **`UpgradeLeveeSchema`** writes a search's code in place, safe to run again, a fill under way left where it was (unless
   folded under another ICU version, when it starts again). A changed
   declaration, or a server whose ICU folds under another version, fills a new generation while the old one answers, still

@@ -224,9 +224,10 @@ role under the table's scope policy, and what it adds to a write:
 dotnet run -c Release --project benchmarks/Levee.Benchmarks -- search postgres:17-alpine   # or postgres:16-alpine
 ```
 
-It starts Postgres in a container (`fsync=off`), makes a managed database's roles (a master, an owner that's no superuser,
-the app's role), and a million customers: a tenant of 500,000 (`big`) and a thousand of 500, named from a made-up vocabulary
-of 3,000 first names and 60,000 last names, skewed, with common real names mixed in. The same rows are searched by Levee,
+It starts Postgres in a container (`fsync=off`, 512 MB of shared memory), makes a managed database's roles (a master, an
+owner that's no superuser, the app's role), and a million customers: a tenant of 500,000 (`big`) and a thousand of 500, named
+from a made-up vocabulary of 3,000 first names and 60,000 last names, skewed, with common real names mixed in; and a tenant
+of 100,000 named from about 100,000 distinct words, so a search reads a large vocabulary. The same rows are searched by Levee,
 and by hand on a copy: `ILIKE` per word across both fields, ordered and limited, and `pg_trgm`'s `<%` over a GIN index of
 trigrams on the name; each by hand as an app writes it (the policy alone holds the tenant) and naming the tenant too, its
 column indexed. Each figure is the median of 15 runs after 2 to warm up, each image run alone. A server of the caller's own,
@@ -236,41 +237,59 @@ Apple M5 (10 cores), macOS 26.5, .NET 10.0.15, Postgres in Docker Desktop, 20 ro
 
 | Read, Postgres 17 | Levee search | ILIKE by hand | ILIKE, tenant named | trigram by hand | trigram, tenant named |
 |---|---:|---:|---:|---:|---:|
-| tenant of 500, typo `jonh smth` | 2.6 ms | 28.2 ms | 0.7 ms | 27.7 ms | 1.0 ms |
-| tenant of 500, prefix `jo` | 1.5 ms | 28.7 ms | 0.6 ms | 27.4 ms | 0.8 ms |
-| tenant of 500,000, typo `jonh smth` | 36.0 ms | 170.8 ms | 170.6 ms | 517.2 ms | 520.2 ms |
-| tenant of 500,000, common name `john smith` | 36.0 ms | 171.5 ms | 174.3 ms | 532.4 ms | 533.0 ms |
-| tenant of 500,000, two-letter prefix `jo` | 16.9 ms | 159.7 ms | 160.9 ms | 404.5 ms | 403.4 ms |
-| tenant of 500,000, one word with a typo `micheal` | 27.3 ms | 171.5 ms | 177.8 ms | 459.0 ms | 461.0 ms |
-| tenant of 500,000, `john smith`, a filter keeping 1 in 5 | 35.3 ms | 72.8 ms | 72.2 ms | 533.8 ms | 536.3 ms |
-| tenant of 500,000, phone `(555) 0001234` | 11.6 ms | 170.8 ms | 171.7 ms | 492.6 ms | 495.8 ms |
+| tenant of 500, typo `jonh smth` | 2.7 ms | 31.9 ms | 0.6 ms | 32.1 ms | 1.2 ms |
+| tenant of 500, prefix `jo` | 2.0 ms | 33.0 ms | 0.5 ms | 32.0 ms | 0.8 ms |
+| tenant of 500,000, typo `jonh smth` | 36.6 ms | 172.4 ms | 177.7 ms | 530.2 ms | 523.6 ms |
+| tenant of 500,000, common name `john smith` | 40.4 ms | 178.5 ms | 176.6 ms | 539.7 ms | 542.1 ms |
+| tenant of 500,000, two-letter prefix `jo` | 18.0 ms | 164.4 ms | 162.0 ms | 401.7 ms | 402.6 ms |
+| tenant of 500,000, one word with a typo `micheal` | 30.0 ms | 178.2 ms | 177.7 ms | 463.0 ms | 472.3 ms |
+| tenant of 500,000, `john smith`, a filter keeping 1 in 5 | 39.4 ms | 75.5 ms | 73.7 ms | 538.7 ms | 546.8 ms |
+| tenant of 500,000, phone `(555) 0001234` | 12.4 ms | 178.4 ms | 177.5 ms | 507.8 ms | 500.9 ms |
+| tenant of 100,000 words, typo `jonh smth` | 52.0 ms | 48.8 ms | 18.6 ms | 133.5 ms | 102.4 ms |
+| tenant of 100,000 words, one word with a typo `micheal` | 49.8 ms | 53.1 ms | 20.8 ms | 125.9 ms | 94.6 ms |
 
 | Read, Postgres 16 | Levee search | ILIKE by hand | ILIKE, tenant named | trigram by hand | trigram, tenant named |
 |---|---:|---:|---:|---:|---:|
-| tenant of 500, typo `jonh smth` | 2.8 ms | 30.6 ms | 0.8 ms | 30.4 ms | 1.0 ms |
-| tenant of 500, prefix `jo` | 1.9 ms | 30.6 ms | 0.6 ms | 29.3 ms | 0.8 ms |
-| tenant of 500,000, typo `jonh smth` | 32.2 ms | 178.9 ms | 178.6 ms | 534.1 ms | 543.3 ms |
-| tenant of 500,000, common name `john smith` | 35.9 ms | 180.7 ms | 179.5 ms | 541.6 ms | 544.9 ms |
-| tenant of 500,000, two-letter prefix `jo` | 18.0 ms | 167.9 ms | 166.1 ms | 413.5 ms | 415.6 ms |
-| tenant of 500,000, one word with a typo `micheal` | 27.8 ms | 182.7 ms | 180.0 ms | 471.8 ms | 473.9 ms |
-| tenant of 500,000, `john smith`, a filter keeping 1 in 5 | 35.2 ms | 75.0 ms | 73.1 ms | 545.7 ms | 542.0 ms |
-| tenant of 500,000, phone `(555) 0001234` | 11.8 ms | 174.8 ms | 177.6 ms | 505.2 ms | 510.2 ms |
+| tenant of 500, typo `jonh smth` | 2.4 ms | 35.3 ms | 0.6 ms | 34.3 ms | 0.9 ms |
+| tenant of 500, prefix `jo` | 1.8 ms | 34.5 ms | 0.5 ms | 32.6 ms | 0.9 ms |
+| tenant of 500,000, typo `jonh smth` | 36.2 ms | 179.6 ms | 182.9 ms | 536.7 ms | 530.1 ms |
+| tenant of 500,000, common name `john smith` | 39.4 ms | 181.6 ms | 178.8 ms | 565.6 ms | 544.3 ms |
+| tenant of 500,000, two-letter prefix `jo` | 18.9 ms | 167.6 ms | 166.1 ms | 417.0 ms | 416.5 ms |
+| tenant of 500,000, one word with a typo `micheal` | 29.0 ms | 188.6 ms | 185.6 ms | 635.8 ms | 499.7 ms |
+| tenant of 500,000, `john smith`, a filter keeping 1 in 5 (under load) | 56.7 ms | 85.6 ms | 81.5 ms | 573.7 ms | 613.5 ms |
+| tenant of 500,000, phone `(555) 0001234` (under load) | 14.6 ms | 210.7 ms | 238.6 ms | 534.3 ms | 585.3 ms |
+| tenant of 100,000 words, typo `jonh smth` (under load) | 77.4 ms | 55.5 ms | 20.4 ms | 140.2 ms | 109.5 ms |
+| tenant of 100,000 words, one word with a typo `micheal` (under load) | 52.7 ms | 65.8 ms | 24.8 ms | 138.0 ms | 102.8 ms |
+
+Rows marked under load were measured while another build pushed the machine's load from about 3 to 9; the same reads on
+Postgres 17 show them unloaded.
 
 | Write | searched | unsearched | unsearched, with a trigram index |
 |---|---:|---:|---:|
-| one row inserted, Postgres 17 | 1.0 ms | 0.5 ms | 0.5 ms |
-| 10,000 rows in one statement, Postgres 17 | 465.7 ms | 52.6 ms | 73.1 ms |
-| one row inserted, Postgres 16 | 1.0 ms | 0.6 ms | 0.5 ms |
-| 10,000 rows in one statement, Postgres 16 | 485.8 ms | 58.8 ms | 79.9 ms |
+| one row inserted, Postgres 17 | 1.2 ms | 0.4 ms | 0.4 ms |
+| 10,000 rows in one statement, Postgres 17 | 830.5 ms | 58.8 ms | 104.8 ms |
+| one row inserted, Postgres 16 | 1.9 ms | 0.6 ms | 0.5 ms |
+| 10,000 rows in one statement, Postgres 16 | 819.5 ms | 62.2 ms | 120.5 ms |
 
-Filling a million rows after their migration took about 4 minutes (about 5,000 rows a second), a batch per transaction.
+Filling a million rows after their migration took about 100 seconds (about 10,000 rows a second), a batch per transaction.
+
+Writers at once (the race test of `SearchWriteTests`, Postgres 16 and 17, three seeds each): a table of 5,000 rows in four
+tenants over 3,000 skewed words, 8 writers, one write in ten rewriting 20 to 100 rows. All read committed: no deadlock, no
+wait on Levee's tables, statements p50 1.8 to 2.0 ms and p99 13 to 19 ms (single rows p99 about 7 ms, the 20-to-100-row
+rewrites p99 about 27 ms), against 0.4 and 1.4 to 2.4 ms unsearched. Mixed read committed, repeatable read and serializable:
+p99 6 to 12.5 ms, no deadlock on Levee's tables, and 80 to 100 serialization failures per 1,000 transactions from Levee's
+tables (the repeatable-read and serializable writers', retried), against none from them read committed.
 
 - **A large tenant:** a search reads Levee's own tables, outside the policy, then its candidates back by key, so it costs what
-  its words match, not what the tenant holds: 5 to 15 times faster than ILIKE by hand, which reads every row of the tenant
+  its words match, not what the tenant holds: 4 to 15 times faster than ILIKE by hand, which reads every row of the tenant
   whether or not it names it, and finds no typo.
+- **A large vocabulary:** a typo or a word inside a word reads every word of the tenant, so a tenant of 100,000 distinct
+  words takes about 50 ms, as long as ILIKE by hand over its 100,000 rows; ILIKE naming the tenant is faster there, and finds
+  no typo.
 - **A small tenant:** a search by hand that leaves the tenant to the policy reads the whole table (about 30 ms here); one
   that names it reads only its rows, under a millisecond, a little faster than Levee's search (about 2 ms), which pays for
   its function and its ranking.
-- **A write** pays for its words in its own transaction: about half a millisecond for a row, and for a statement of 10,000
-  rows about 8 to 9 times what the same insert costs unsearched (about 20,000 rows a second). An update that changes no
-  searched field rewrites nothing of them.
+- **A write** pays for its words in its own transaction: about a millisecond for a row, and for a statement of 10,000 rows
+  of almost all new words about 14 times what the same insert costs unsearched (about 12,000 rows a second, some 80
+  microseconds a row). An update that changes no searched field rewrites nothing of them, and one that changes some
+  rewrites only those.
