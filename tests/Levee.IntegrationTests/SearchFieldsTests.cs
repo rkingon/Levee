@@ -15,7 +15,7 @@ internal sealed class FieldVehicle
 
     public required string Name { get; set; }
 
-    public string? Vin { get; set; }
+    public string? Serial { get; set; }
 
     public int? Year { get; set; }
 
@@ -69,7 +69,7 @@ internal sealed class FieldsDb(DbContextOptions<FieldsDb> options) : DbContext(o
             e.ToTable("field_vehicles");
             e.HasKey(v => v.Id);
             e.Property(v => v.Stock).HasConversion(s => s.Value, value => new StockNumber(value));
-            e.HasSearch(s => s.Words(v => v.Name, v => v.Vin, v => v.Year, v => v.Stock, v => v.Doors));
+            e.HasSearch(s => s.Words(v => v.Name, v => v.Serial, v => v.Year, v => v.Stock, v => v.Doors));
         });
         modelBuilder.Entity<FieldPerson>(e =>
         {
@@ -137,8 +137,8 @@ public sealed class SearchFieldsTests(PostgresFixture postgres) : IClassFixture<
         [.. (await SearchProof.DirectAsync(db.App, table, tenant, text)).Where(h => h.Key is not null).Select(h => h.Key!)];
 
     /// <summary>
-    /// A vehicle's name, VIN, model year, stock number and doors are its words: the typos people make in a make or a model are
-    /// forgiven, a word with a digit never is, a number is found by its digits however it's punctuated, a VIN by its end, and an
+    /// A vehicle's name, serial number, model year, stock number and doors are its words: the typos people make in a make or a model are
+    /// forgiven, a word with a digit never is, a number is found by its digits however it's punctuated, a serial number by its end, and an
     /// update that changes only a number moves its words.
     /// </summary>
     [Fact]
@@ -147,7 +147,7 @@ public sealed class SearchFieldsTests(PostgresFixture postgres) : IClassFixture<
         var db = await DatabaseAsync();
         var ids = Enumerable.Range(0, 10).Select(_ => Guid.CreateVersion7()).ToArray();
         await SearchProof.AsPlatformAsync(db, $"""
-            insert into field_vehicles ("Id", "Tenant", "Name", "Vin", "Year", "Stock", "Doors") values
+            insert into field_vehicles ("Id", "Tenant", "Name", "Serial", "Year", "Stock", "Doors") values
               ('{ids[0]}', 'acme', 'Toyota Camry LE', '4T1BF1FK5CU123456', 2019, 22890, 4),
               ('{ids[1]}', 'acme', 'Toyota Corolla LE', null, 2021, 31007, null),
               ('{ids[2]}', 'acme', 'Honda Civic', null, 2018, 1, null),
@@ -178,7 +178,7 @@ public sealed class SearchFieldsTests(PostgresFixture postgres) : IClassFixture<
         Assert.Equal(Of(0), await FoundAsync(db, "field_vehicles", "22890"));
         Assert.Equal(Of(0), await FoundAsync(db, "field_vehicles", "22-890"));
         Assert.Equal(Of(0), await FoundAsync(db, "field_vehicles", "camry 2019 4"));
-        // The end of a VIN, inside its word.
+        // The end of a serial number, inside its word.
         Assert.Equal(Of(0), await FoundAsync(db, "field_vehicles", "123456"));
         // A word with a digit is never guessed.
         Assert.Equal(Of(8), await FoundAsync(db, "field_vehicles", "t1234"));
