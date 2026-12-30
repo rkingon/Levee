@@ -389,6 +389,45 @@ public sealed class SearchProofWriteTests(PostgresFixture postgres) : IClassFixt
         Assert.Single(await SearchProof.DirectAsync(db.App, "proof_rows", "t1", "renamedzq"));
     }
 
+    /// <summary>
+    /// A generation recorded as folded under another version of ICU, upgraded while the app writes: the upgrade leaves a new one
+    /// filling beside it; the old one answers meanwhile, kept by every write; once the new one is ready the old one's tables are
+    /// gone and what's kept is a fresh fill of the rows.
+    /// </summary>
+    [Fact]
+    public async Task A_generation_folded_under_another_icu_answers_while_its_upgrade_fills_and_is_then_a_fresh_fill()
+    {
+        var db = await SearchProof.ManagedAsync(postgres, search: false);
+        await SeedAsync(db, 12_000, new Random(5));
+        await PostgresFixture.ExecuteOnAsync(db.Owner, LeveeSchema.DeclaredSearch(SearchProof.ModelOf<ProofDb>()) + LeveeSchema.FillSearch());
+        var old = await SearchProof.TextAsync(db.Master, "select id from levee_search_index where relation = 'proof_rows'::regclass");
+        await PostgresFixture.ExecuteOnAsync(db.Master, $"update levee_search_index set folding = '0.0' where id = {old}");
+        await PostgresFixture.ExecuteOnAsync(db.Owner, LeveeSchema.Upgrade());
+        Assert.Equal($"{old}:ready", string.Join(",", (await SearchProof.LinesAsync(db.Master,
+            "select id::text || ':' || state from levee_search_index where relation = 'proof_rows'::regclass order by id")).Take(1)));
+        var keys = await SearchProof.LinesAsync(db.Master, """select "Id"::text from proof_rows order by "Id" """);
+
+        var (inserted, renamed, removed) = (Guid.NewGuid(), keys[100], keys[9000]);
+        await using (var fill = await HeldFill.StartAsync(db.App, db.Master, db.Owner, keys[6500], keys[200]))
+        {
+            Assert.NotEqual(old, fill.Generation);
+            await SearchProof.AsPlatformAsync(db, $"""
+                insert into proof_rows ("Id", "Tenant", "Name") values ('{inserted}', 'acme', 'Zebrafinch Writer');
+                update proof_rows set "Name" = 'Lanternfish Person', "Tenant" = 'acme' where "Id" = '{renamed}';
+                delete from proof_rows where "Id" = '{removed}';
+                """);
+            Assert.Equal([inserted.ToString()], (await SearchProof.DirectAsync(db.App, "proof_rows", "acme", "zebrafinch")).Select(h => h.Key));
+            Assert.Equal([renamed], (await SearchProof.DirectAsync(db.App, "proof_rows", "acme", "lanternfish")).Select(h => h.Key));
+            Assert.True(await SearchProof.KeptInAsync(db.Master, old, "zebrafinch") > 0, "the generation answering doesn't keep the write");
+            await fill.ReleaseAsync();
+        }
+
+        Assert.Equal(0, await SearchProof.GenerationTablesAsync(db.Master, old));
+        Assert.Equal(1, await SearchProof.ScalarAsync(db.Master, "select count(*) from levee_search_index where relation = 'proof_rows'::regclass and state = 'ready'"));
+        Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows"));
+        Assert.Equal([inserted.ToString()], (await SearchProof.DirectAsync(db.App, "proof_rows", "acme", "zebrafinch")).Select(h => h.Key));
+    }
+
     private static async Task UntilAsync(ProofDatabase db, string countSql)
     {
         var until = DateTime.UtcNow.AddSeconds(60);

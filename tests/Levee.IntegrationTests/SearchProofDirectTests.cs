@@ -204,7 +204,10 @@ public sealed class SearchProofDirectTests(PostgresFixture postgres) : IClassFix
         ];
         string[] normalisers = ["levee_search_fold(text)", "levee_search_words(text)", "levee_search_tokens(text)", "levee_search_identifier(text,text)",
             "levee_search_allowance(text,text)", "levee_search_distance(text,text,integer)", "levee_search_near(text,text,integer)"];
-        Assert.Equal("", string.Join(", ", runnable.Except(allowed).Except(normalisers)));
+        // The version of ICU folding runs under: what pg_collation_actual_version tells anyone, read as the caller.
+        const string Folding = "levee_search_folding()";
+        Assert.Equal("", string.Join(", ", runnable.Except(allowed).Except(normalisers).Except([Folding])));
+        Assert.Equal(0, await SearchProof.ScalarAsync(db.Master, $"select count(*) from pg_proc where oid = '{Folding}'::regprocedure and (prosecdef or provolatile = 'v')"));
         // What PUBLIC may run reads nothing and keeps nothing: immutable and no definer.
         Assert.Empty(await SearchProof.LinesAsync(db.Master, $"""
             select p.oid::regprocedure::text from pg_proc p
@@ -240,7 +243,7 @@ public sealed class SearchProofDirectTests(PostgresFixture postgres) : IClassFix
             select p.oid::regprocedure::text from pg_proc p
             where p.pronamespace = 'public'::regnamespace and p.proname like 'levee\_search%' and has_function_privilege('drain', p.oid, 'EXECUTE')
               and p.oid::regprocedure::text not in ('levee_search_uuid(text,text,integer)', 'levee_search_text(text,text,integer)', 'levee_search_smallint(text,text,integer)',
-                'levee_search_integer(text,text,integer)', 'levee_search_bigint(text,text,integer)', 'levee_search_fold(text)', 'levee_search_words(text)', 'levee_search_tokens(text)', 'levee_search_identifier(text,text)',
+                'levee_search_integer(text,text,integer)', 'levee_search_bigint(text,text,integer)', 'levee_search_folding()', 'levee_search_fold(text)', 'levee_search_words(text)', 'levee_search_tokens(text)', 'levee_search_identifier(text,text)',
                 'levee_search_allowance(text,text)', 'levee_search_distance(text,text,integer)', 'levee_search_near(text,text,integer)')
             """));
     }
