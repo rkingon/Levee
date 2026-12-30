@@ -426,12 +426,16 @@ public sealed class NewAppTests : IDisposable
         }
         var program = Read("Ledger", "src", "Ledger.Tool", "Program.cs");
         string[] order = jobs
-            ? ["MigrateAsync()", "LeveeJobsSchema.Create()", "BeginTransactionAsync()", "LeveeSchema.Roles(", "LeveeSchema.Modules(", "LeveeSchema.Grants(app)", "LeveeJobsSchema.Grants(app, jobs)", "CommitAsync()"]
-            : ["MigrateAsync()", "BeginTransactionAsync()", "LeveeSchema.Roles(", "LeveeSchema.Modules(", "LeveeSchema.Grants(app)", "CommitAsync()"];
+            ? ["MigrateAsync()", "LeveeJobsSchema.Create()", "BeginTransactionAsync()", "LeveeSchema.Roles(", "LeveeSchema.Modules(", "LeveeSchema.Grants(app)", "LeveeJobsSchema.Grants(app, jobs)", "CommitAsync()",
+                "LeveeSchema.FillSearch()", "Migrated."]
+            : ["MigrateAsync()", "BeginTransactionAsync()", "LeveeSchema.Roles(", "LeveeSchema.Modules(", "LeveeSchema.Grants(app)", "CommitAsync()", "LeveeSchema.FillSearch()", "Migrated."];
         Assert.Equal(order, order.OrderBy(step => program.IndexOf(step, StringComparison.Ordinal)));
         Assert.All(order, step => Assert.Contains(step, program, StringComparison.Ordinal));
         Assert.Equal(jobs, program.Contains("Oxbow", StringComparison.Ordinal));
         Assert.Equal(jobs, Read("Ledger", "src", "Ledger.Tool", "Ledger.Tool.csproj").Contains("<PackageReference Include=\"Levee.Oxbow\" />", StringComparison.Ordinal));
+        // The fill commits as it goes, outside the grants' transaction, unbounded, saying why it waits.
+        Assert.Contains("new NpgsqlCommand(LeveeSchema.FillSearch(), connection) { CommandTimeout = 0 }", program, StringComparison.Ordinal);
+        Assert.Contains("connection.Notice += (_, e) => Console.WriteLine(e.Notice.MessageText);", program, StringComparison.Ordinal);
         // A password only ever as a setting the server reads: never in a statement's text.
         Assert.Contains("execute format('create role %I login password %L', current_setting('tool.role'), current_setting('tool.password'))", program, StringComparison.Ordinal);
     }

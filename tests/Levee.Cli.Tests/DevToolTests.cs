@@ -125,6 +125,8 @@ public sealed class DevToolTests : IDisposable
 
         public Task ExecuteAsync(string sql, CancellationToken ct) => Task.CompletedTask;
 
+        public Task FillSearchAsync(CancellationToken ct) => Task.CompletedTask;
+
         public Task<IReadOnlyList<string>> UnheldAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>([]);
     }
 

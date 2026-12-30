@@ -1230,6 +1230,9 @@ internal static partial class DevDatabase
 
         Task ExecuteAsync(string sql, CancellationToken ct);
 
+        /// <summary>LeveeSchema.FillSearch, alone and for as long as it takes: it commits a batch at a time.</summary>
+        Task FillSearchAsync(CancellationToken ct);
+
         /// <summary>The tables no policy of Levee's holds (isolated, shared), Levee's, Oxbow's and EF's own aside, by schema-qualified name.</summary>
         Task<IReadOnlyList<string>> UnheldAsync(CancellationToken ct);
     }
@@ -1259,6 +1262,14 @@ internal static partial class DevDatabase
         public Task<OwnerState> StateAsync(CancellationToken ct) => OwnerSetup.StateAsync(owner, Schema, ct);
 
         public Task ExecuteAsync(string sql, CancellationToken ct) => OwnerSetup.ExecuteAsync(owner, sql, ct);
+
+        public async Task FillSearchAsync(CancellationToken ct)
+        {
+            await using var connection = new NpgsqlConnection(owner);
+            await connection.OpenAsync(ct);
+            await using var fill = new NpgsqlCommand(Levee.EntityFrameworkCore.LeveeSchema.FillSearch(Schema), connection) { CommandTimeout = 0 };
+            await fill.ExecuteNonQueryAsync(ct);
+        }
 
         public async Task<IReadOnlyList<string>> UnheldAsync(CancellationToken ct)
         {
@@ -1322,10 +1333,10 @@ internal static partial class DevDatabase
 
     /// <summary>
     /// As the owner, in the order production's owner runs it: the app's role and the jobs role, Levee's schema and Oxbow's
-    /// tables (unless the app's migrations make them), the app's migrations (its Tool where it has one, else dotnet ef),
-    /// then the job table named and the roles granted (unless its Tool grants them). Each step is safe to run again, so
-    /// every run brings the database up to the app's code: what's made is kept, what's missing is made, a pending migration
-    /// is applied. A kept database granted to other roles is refused: granting these too would leave those reaching it.
+    /// tables (unless the app's migrations make them), the app's migrations (its Tool where it has one, else dotnet ef, then
+    /// the searches they left filling filled), then the job table named and the roles granted (unless its Tool grants them).
+    /// Each step is safe to run again, so every run brings the database up to the app's code: what's made is kept, what's
+    /// missing is made, a pending migration is applied. A kept database granted to other roles is refused: granting these too would leave those reaching it.
     /// </summary>
     /// <param name="toolSaid">Each line the Tool writes, shown as it runs: what it registered, or why it failed.</param>
     /// <param name="urls">Each web's and listening Host's URL, given to the Tool (<see cref="ToolStart"/>).</param>
@@ -1401,6 +1412,11 @@ internal static partial class DevDatabase
                         + $"(exit {ran.Code.ToString(CultureInfo.InvariantCulture)}):\n{ran.Said.TrimEnd()}\n{Missing(ran.Said, roles)}Fix: correct what it says, then run dotnet levee dev again.");
                 }
             }
+        }
+        // A Tool fills what its migrations leave filling; without one, dev is the owner's work, before any Host reads a search.
+        if (app.Tool is null)
+        {
+            await owner.FillSearchAsync(ct);
         }
         var migrated = await owner.StateAsync(ct);
         var applied = migrated.Applied.Count - state.Applied.Count;
