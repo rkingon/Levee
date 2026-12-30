@@ -224,6 +224,35 @@ public sealed class SearchTests(PostgresFixture postgres) : IClassFixture<Postgr
         await host.StopAsync(Ct);
     }
 
+    /// <summary>
+    /// A digit of any script is a digit, as .NET's <see cref="char.IsDigit(char)"/> has it: a word holding one is found whole and
+    /// never forgiven a mistake, whichever side holds it, and a phone is its digits of any script, full-width ones folded.
+    /// </summary>
+    [Fact]
+    public async Task A_digit_of_any_script_is_never_forgiven_and_a_phone_is_its_digits_of_any_script()
+    {
+        await TablesAsync();
+        using var host = Host();
+        await host.StartAsync(Ct);
+        var tenant = NewTenant();
+        await AddAsync(tenant,
+            Person(tenant, "Arabic ١٢٣٤"),
+            Person(tenant, "Devanagari १२३४"),
+            Person(tenant, "Mixed ab٣d"),
+            Person(tenant, "Eastern", phone: "٤١٥ ٥٥٥ ٠١٢٣"),
+            Person(tenant, "Wide", phone: "４１５ ５５５ ９８７６"));
+
+        Assert.Equal("Arabic ١٢٣٤", Names(await SearchAsync(host, tenant, "١٢٣٤")));
+        Assert.Empty((await SearchAsync(host, tenant, "١٢٣٥")).Rows);
+        Assert.Empty((await SearchAsync(host, tenant, "१२३५")).Rows);
+        Assert.Empty((await SearchAsync(host, tenant, "1234")).Rows);
+        Assert.Empty((await SearchAsync(host, tenant, "abcd")).Rows);
+        Assert.Equal("Mixed ab٣d", Names(await SearchAsync(host, tenant, "ab٣d")));
+        Assert.Equal("Eastern", Names(await SearchAsync(host, tenant, "٥٥٥ ٠١٢٣")));
+        Assert.Equal("Wide", Names(await SearchAsync(host, tenant, "(415) 555-9876")));
+        await host.StopAsync(Ct);
+    }
+
     [Fact]
     public async Task Best_first_an_identifier_then_the_exact_word_its_prefix_a_word_containing_it_and_a_typo_then_the_key()
     {
@@ -301,7 +330,7 @@ public sealed class SearchTests(PostgresFixture postgres) : IClassFixture<Postgr
     }
 
     [Fact]
-    public async Task A_search_past_its_limits_is_answered_input_invalid_through_the_dispatcher()
+    public async Task A_search_past_its_limits_or_holding_a_nul_is_answered_input_invalid_through_the_dispatcher()
     {
         await TablesAsync();
         // Not started: the catalog's other probes name roots this context doesn't map, which start would refuse.
@@ -314,10 +343,12 @@ public sealed class SearchTests(PostgresFixture postgres) : IClassFixture<Postgr
         var found = await dispatcher.SendAsync(new SearchContacts(tenant, "jonh"), member, Ct);
         var long_ = await dispatcher.SendAsync(new SearchContacts(tenant, new string('a', 257)), member, Ct);
         var many = await dispatcher.SendAsync(new SearchContacts(tenant, "a b c d e f g h i"), member, Ct);
+        var nul = await dispatcher.SendAsync(new SearchContacts(tenant, "jo\0hn"), member, Ct);
 
         Assert.Equal(["John Smith"], found.Value.Names);
         Assert.Equal(LeveeErrors.InvalidInput, long_.Error!.Code);
         Assert.Equal(LeveeErrors.InvalidInput, many.Error!.Code);
+        Assert.Equal(LeveeErrors.InvalidInput, nul.Error!.Code);
     }
 
     /// <summary>

@@ -2180,7 +2180,7 @@ there to write it with.
 - `Typos(Levee.EntityFrameworkCore.SearchTypos typos) -> Levee.EntityFrameworkCore.SearchBuilder<T!>!`: How many mistakes a word forgives: `SearchTypos.Forgiven` unless set.
 - `Words(params System.Linq.Expressions.Expression<System.Func<T!, object?>!>![]! fields) -> Levee.EntityFrameworkCore.SearchBuilder<T!>!`: Fields searched by their words: case, accents and punctuation ignored, typos forgiven, the last word a prefix.
 
-**`Levee.EntityFrameworkCore.SearchTypos`**: How many mistakes a searched word forgives. A word with a digit in it is never forgiven one.
+**`Levee.EntityFrameworkCore.SearchTypos`**: How many mistakes a searched word forgives. A word with a digit in it, of any script, is never forgiven one.
 
 - `Fewer = 1 -> Levee.EntityFrameworkCore.SearchTypos`: None up to four letters, one in five to eight, two beyond.
 - `Forgiven = 0 -> Levee.EntityFrameworkCore.SearchTypos`: None in a word of one or two letters, one in three to five, two beyond.

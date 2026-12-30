@@ -958,15 +958,42 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
         await CleanAsync("select levee_search_drop(id) from levee_search_index where relation = 'outgrown'::regclass");
     }
 
-    /// <summary>Words are split and folded under the database's collation whatever the collation of the value they're made from.</summary>
+    /// <summary>Words are split and folded under Levee's collation whatever the collation of the value they're made from.</summary>
     [Fact]
-    public async Task Words_are_classified_under_the_databases_collation_whatever_the_values()
+    public async Task Words_are_classified_under_levees_collation_whatever_the_values()
     {
         await ContactsAsync();
 
         Assert.Equal("{иван}", await postgres.TextAsync("""select levee_search_words('Иван' collate "C")::text"""));
         Assert.Equal("{иван}", await postgres.TextAsync("select levee_search_tokens('Иван')::text"));
         Assert.Equal("иван7", await postgres.TextAsync("""select levee_search_identifier('code', 'ИВАН-7' collate "C")"""));
+    }
+
+    /// <summary>
+    /// A digit to a search is a Unicode decimal digit, as .NET's <see cref="System.Text.Rune.IsDigit(System.Text.Rune)"/> has
+    /// it, in every script in use, astral ones included, whatever the database's locale; a number that isn't a decimal digit
+    /// (a circled one, a fraction, a Roman numeral) isn't one. Held to these: digits Unicode adds later come with each side's version.
+    /// </summary>
+    [Fact]
+    public async Task A_digit_to_a_search_is_a_unicode_decimal_digit_in_every_script_in_use()
+    {
+        await ContactsAsync();
+        // The zero of each: ASCII, Arabic-Indic, Persian, N'Ko, Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu,
+        // Kannada, Malayalam, Thai, Lao, Tibetan, Myanmar, Khmer, Mongolian, full-width, mathematical bold, Adlam.
+        int[] zeros = [0x30, 0x660, 0x6F0, 0x7C0, 0x966, 0x9E6, 0xA66, 0xAE6, 0xB66, 0xBE6, 0xC66, 0xCE6, 0xD66, 0xE50, 0xED0, 0xF20,
+            0x1040, 0x17E0, 0x1810, 0xFF10, 0x1D7CE, 0x1E950];
+        var digits = zeros.SelectMany(z => Enumerable.Range(z, 10)).ToArray();
+        int[] others = ['a', 'é', 'ж', 'ب', 'क', '中', 0x2460, 0xBD, 0x216B, 0xB2, 0x0BF0];
+
+        Assert.All(digits.Concat(others), cp => Assert.Equal(System.Text.Rune.IsDigit(new System.Text.Rune(cp)), digits.Contains(cp)));
+        Assert.Equal("", await postgres.TextAsync($"""
+            select coalesce(string_agg(to_hex(cp), ','), '') from unnest(array[{string.Join(",", digits)}]) cp
+            where levee_search_allowance(pg_catalog.chr(cp) || 'bcdef', 'forgiven') <> 0
+            """));
+        Assert.Equal("", await postgres.TextAsync($"""
+            select coalesce(string_agg(to_hex(cp), ','), '') from unnest(array[{string.Join(",", others)}]) cp
+            where levee_search_allowance(pg_catalog.chr(cp) || 'bcdef', 'forgiven') = 0
+            """));
     }
 
     /// <summary>Rows ranked alike come in the order of their key's own collation, as the candidates were capped in.</summary>

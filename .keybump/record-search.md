@@ -10,12 +10,15 @@ bump: minor
   `migrationBuilder.EnableDeclaredSearch(TargetModel)` in its migration, and `query.SearchAsync(text, take, ct)`: typos
   forgiven (a swap of neighbours one mistake), the last word a prefix, words in any order across fields with case, accents
   and punctuation ignored, identifiers matched whole by their own normalisation, a phone also by its end from seven digits;
-  ranked, with the app's filters applied before the page, in one statement. On a million rows, 12 to 36 ms where a search
-  by hand takes 160 to 540 ms. A table under any other isolation is refused with its fix.
+  ranked, with the app's filters applied before the page, in one statement. Letters, digits and case are Unicode's, of any
+  script, whatever the database's locale (folded under ICU's root collation, so the server needs ICU, as the official
+  images and managed hosts have). On a million rows, 12 to 36 ms where a search by hand takes 160 to 540 ms. A table under
+  any other isolation is refused with its fix.
 - **`LeveeSchema.FillSearch()`:** fills a searched table its migration left filling (more than 10,000 rows), a batch per
   transaction; the Tool runs it after the migrations.
 - **`UpgradeLeveeSchema`** writes a search's code in place, safe to run again, a fill under way left where it was. A changed
-  declaration fills a new generation while the old one answers, still kept by every write until the new one takes its place.
+  declaration, or a server whose ICU folds under another version, fills a new generation while the old one answers, still
+  kept by every write until the new one takes its place.
 - A Host doesn't start while a declared search isn't installed as declared, kept by its triggers, under the isolation it was
   installed under, or runnable by the app's role.
 
