@@ -506,7 +506,7 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
             var random = new Random(seed);
             await using var connection = new NpgsqlConnection(postgres.App);
             await connection.OpenAsync(Ct);
-            for (var t = 0; t < 120; t++)
+            for (var t = 0; t < 1000; t++)
             {
                 var level = levels[random.Next(levels.Length)];
                 var writes = Enumerable.Range(0, 1 + random.Next(3)).Select(_ => (Sql: Write(random), Savepoint: random.Next(5))).ToList();

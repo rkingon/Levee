@@ -80,7 +80,8 @@ public static class SearchBenchmark
     /// database already filled there is measured again without being made again.</param>
     public static async Task RunAsync(string image, string? at = null)
     {
-        await using var postgres = at is null ? new PostgreSqlBuilder(image).WithCommand("-c", "fsync=off", "-c", "shared_buffers=512MB").Build() : null;
+        await using var postgres = at is null ? new PostgreSqlBuilder(image).WithCommand("-c", "fsync=off", "-c", "shared_buffers=512MB")
+            .WithCreateParameterModifier(p => p.HostConfig!.ShmSize = 512L * 1024 * 1024).Build() : null;
         if (postgres is not null)
         {
             await postgres.StartAsync();

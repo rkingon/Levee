@@ -17,6 +17,12 @@ public static partial class LeveeSchema
     /// <summary>A table up to this many rows is filled inside the migration that installs its search; a larger one by <see cref="FillSearch"/>.</summary>
     internal const int SearchFillInPlace = 10_000;
 
+    /// <summary>
+    /// What every searched value and every search is classified, split and folded under: Unicode's own letters, digits and case
+    /// by ICU's root locale, alike whatever the database's locale or the server's C library.
+    /// </summary>
+    internal const string SearchCollation = "pg_catalog.\"und-x-icu\"";
+
     /// <summary>A search's input past Levee's limits: answered <c>input.invalid</c>.</summary>
     internal const string SearchInputState = "LVS01";
 
@@ -99,6 +105,10 @@ public static partial class LeveeSchema
             raise exception 'Levee''s search folds accents by Unicode normalisation, which needs a UTF8 database; this one is %', pg_catalog.getdatabaseencoding()
               using hint = 'Fix: create the app''s database with encoding ''UTF8''.';
           end if;
+          if to_regcollation('{{SearchCollation}}') is null then
+            raise exception 'Levee''s search classifies and folds letters and digits by Unicode, under ICU''s collation {{SearchCollation}}, which this server doesn''t have'
+              using hint = 'Fix: run the app''s database on a Postgres built with ICU (--with-icu), as the official images and managed hosts are.';
+          end if;
           select n.nspname into v_extension from pg_catalog.pg_extension e join pg_catalog.pg_namespace n on n.oid = e.extnamespace where e.extname = 'fuzzystrmatch';
           if v_extension is null then
             begin
@@ -138,17 +148,26 @@ public static partial class LeveeSchema
           typos text not null,
           numbers smallint[] not null,
           kinds text[] not null,
-          columns text[] not null
+          columns text[] not null,
+          folding text
         );
+        alter table {{schema}}.{{SearchIndexTable}} add column if not exists folding text;
         alter table {{schema}}.{{SearchIndexTable}} add column if not exists passed text[] not null default '{}';
         alter table {{schema}}.{{SearchIndexTable}} add column if not exists swept boolean not null default false;
         create unique index if not exists {{SearchIndexTable}}_relation on {{schema}}.{{SearchIndexTable}} (relation, state);
         revoke all on table {{schema}}.{{SearchIndexTable}} from public;
 
         -- What every searched value and every search is folded by, so a row's words and a query's are made alike: compatibility
-        -- decomposition, combining marks dropped, lower case, always under the database's own collation, never a column's.
+        -- decomposition, combining marks dropped, lower case, always under Levee's collation, never a column's or the database's.
+        -- A final sigma (962) is a sigma (963): ICU lowers a capital one by its place in the text, so a word typed so far would
+        -- be no prefix of the word stored. Named by code point, since every database is sent this text, UTF8 or not.
         create or replace function {{schema}}.levee_search_fold(p text) returns text language sql immutable strict parallel safe
-          as $$ select pg_catalog.lower(pg_catalog.regexp_replace(pg_catalog.normalize(p collate pg_catalog."default", 'NFKD'), E'[\\u0300-\\u036f]', '', 'g')) $$;
+          as $$ select pg_catalog.translate(pg_catalog.lower(pg_catalog.regexp_replace(pg_catalog.normalize(p collate {{SearchCollation}}, 'NFKD'), E'[\\u0300-\\u036f]', '', 'g')), pg_catalog.chr(962), pg_catalog.chr(963)) $$;
+
+        -- The version of what folds and classifies: words a generation made under another (ICU upgraded with the server) are
+        -- made again beside it.
+        create or replace function {{schema}}.levee_search_folding() returns text language sql stable
+          as $$ select pg_catalog.pg_collation_actual_version(to_regcollation('{{SearchCollation}}')) $$;
 
         -- A value's words: each whitespace-separated part with its punctuation dropped (F-150 is f150, O'Brien obrien), and
         -- each run of letters and digits punctuation split (smith and jones of smith-jones), at most 64 characters each. An
@@ -157,14 +176,14 @@ public static partial class LeveeSchema
           as $$
           declare v_words text[] := '{}'; v_part text; v_run text; v_word text;
           begin
-            -- Every classification under the database's collation, never the column's the value came from.
-            foreach v_part in array pg_catalog.regexp_split_to_array({{schema}}.levee_search_fold(p) collate pg_catalog."default", E'\\s+') loop
-              v_word := pg_catalog.left(pg_catalog.regexp_replace(v_part collate pg_catalog."default", '[^[:alnum:]]+', '', 'g'), 64);
+            -- Every classification under Levee's collation, never the column's the value came from or the database's.
+            foreach v_part in array pg_catalog.regexp_split_to_array({{schema}}.levee_search_fold(p) collate {{SearchCollation}}, E'\\s+') loop
+              v_word := pg_catalog.left(pg_catalog.regexp_replace(v_part collate {{SearchCollation}}, '[^[:alnum:]]+', '', 'g'), 64);
               if v_word <> '' and not v_word = any (v_words) then
                 v_words := v_words || v_word;
               end if;
-              if v_part collate pg_catalog."default" ~ '[^[:alnum:]]' then
-                foreach v_run in array pg_catalog.regexp_split_to_array(v_part collate pg_catalog."default", '[^[:alnum:]]+') loop
+              if v_part collate {{SearchCollation}} ~ '[^[:alnum:]]' then
+                foreach v_run in array pg_catalog.regexp_split_to_array(v_part collate {{SearchCollation}}, '[^[:alnum:]]+') loop
                   v_word := pg_catalog.left(v_run, 64);
                   if v_word <> '' and not v_word = any (v_words) then
                     v_words := v_words || v_word;
@@ -180,8 +199,8 @@ public static partial class LeveeSchema
           as $$
           declare v_tokens text[] := '{}'; v_part text; v_word text;
           begin
-            foreach v_part in array pg_catalog.regexp_split_to_array({{schema}}.levee_search_fold(p) collate pg_catalog."default", E'\\s+') loop
-              v_word := pg_catalog.left(pg_catalog.regexp_replace(v_part collate pg_catalog."default", '[^[:alnum:]]+', '', 'g'), 64);
+            foreach v_part in array pg_catalog.regexp_split_to_array({{schema}}.levee_search_fold(p) collate {{SearchCollation}}, E'\\s+') loop
+              v_word := pg_catalog.left(pg_catalog.regexp_replace(v_part collate {{SearchCollation}}, '[^[:alnum:]]+', '', 'g'), 64);
               if v_word <> '' then
                 v_tokens := v_tokens || v_word;
               end if;
@@ -190,14 +209,14 @@ public static partial class LeveeSchema
           end $$;
 
         -- An identifier as it's stored and matched, by its kind: an email trimmed and lower-cased whole (+ and . kept); a code
-        -- folded, letters and digits only; a phone's digits reversed, so a number's end is a prefix. A value past 256
+        -- folded, letters and digits only; a phone folded, its digits reversed, so a number's end is a prefix. A value past 256
         -- characters, or a phone past 32 digits, is its first 200 and its SHA-256, so two long ones never merge.
         create or replace function {{schema}}.levee_search_identifier(p_kind text, p text) returns text language plpgsql immutable strict parallel safe
           as $$
           declare v text := case p_kind
-              when 'email' then pg_catalog.lower(pg_catalog.btrim(p collate pg_catalog."default"))
-              when 'phone' then pg_catalog.reverse(pg_catalog.regexp_replace(p, '[^0-9]', '', 'g'))
-              else pg_catalog.regexp_replace({{schema}}.levee_search_fold(p) collate pg_catalog."default", '[^[:alnum:]]+', '', 'g') end;
+              when 'email' then pg_catalog.lower(pg_catalog.btrim(p collate {{SearchCollation}}))
+              when 'phone' then pg_catalog.reverse(pg_catalog.regexp_replace({{schema}}.levee_search_fold(p) collate {{SearchCollation}}, '[^[:digit:]]+', '', 'g'))
+              else pg_catalog.regexp_replace({{schema}}.levee_search_fold(p) collate {{SearchCollation}}, '[^[:alnum:]]+', '', 'g') end;
           begin
             if v = '' then return null; end if;
             if (p_kind = 'phone' and pg_catalog.char_length(v) > 32) or pg_catalog.char_length(v) > 256 then
@@ -206,9 +225,9 @@ public static partial class LeveeSchema
             return v;
           end $$;
 
-        -- The mistakes a search's word may hold: none with a digit in it; otherwise by its length and the declared strictness.
+        -- The mistakes a search's word may hold: none with a digit of any script in it; otherwise by its length and the declared strictness.
         create or replace function {{schema}}.levee_search_allowance(p text, p_typos text) returns integer language sql immutable strict parallel safe
-          as $$ select case when p collate pg_catalog."default" ~ '[[:digit:]]' or p_typos = 'none' then 0
+          as $$ select case when p collate {{SearchCollation}} ~ '[[:digit:]]' or p_typos = 'none' then 0
                             when p_typos = 'fewer' then case when pg_catalog.char_length(p) <= 4 then 0 when pg_catalog.char_length(p) <= 8 then 1 else 2 end
                             else case when pg_catalog.char_length(p) <= 2 then 0 when pg_catalog.char_length(p) <= 5 then 1 else 2 end end $$;
 
@@ -369,7 +388,8 @@ public static partial class LeveeSchema
             v_all := {{schema}}.levee_platform();
             v_scope := nullif({{schema}}.levee_scope(), '');
             if not v_all and v_scope is null then return; end if;
-            if p_text ~ E'^[\\s0-9+().-]+$' then
+            -- Folded first, as the value is, so a phone typed in full-width punctuation is one.
+            if {{schema}}.levee_search_fold(p_text) collate {{SearchCollation}} ~ E'^[\\s[:digit:]+().-]+$' then
               v_phone := {{schema}}.levee_search_identifier('phone', p_text);
             end if;
             return query execute format('select f.key::text, f.rank, f.more from {{schema}}.%I($1, $2, $3, $4, $5, $6, $7) f', 'levee_search_' || g.id || '_find')
@@ -559,7 +579,7 @@ public static partial class LeveeSchema
                           select q.i, d.scope, d.term, case when pg_catalog.strpos(d.term, q.tok) > 0 then 2 else 2 + {{schema}}.levee_search_distance(d.term, q.tok, q.k) end
                             from q join {{prefix}}_words d on @@d@@
                             where d.term <> q.tok and ((pg_catalog.char_length(q.tok) >= 3 and pg_catalog.strpos(d.term, q.tok) > 0)
-                              or (q.k > 0 and d.term !~ '[[:digit:]]' and pg_catalog.char_length(d.term) between pg_catalog.char_length(q.tok) - q.k and pg_catalog.char_length(q.tok) + q.k
+                              or (q.k > 0 and d.term collate {{SearchCollation}} !~ '[[:digit:]]' and pg_catalog.char_length(d.term) between pg_catalog.char_length(q.tok) - q.k and pg_catalog.char_length(q.tok) + q.k
                                   and {{schema}}.levee_search_near(d.term, q.tok, q.k) and {{schema}}.levee_search_distance(d.term, q.tok, q.k) <= q.k))
                         ) w group by w.i, w.scope, w.term
                       ) b join {{prefix}}_terms p on p.scope = b.scope and p.term = b.term
@@ -891,7 +911,7 @@ public static partial class LeveeSchema
             p_numbers smallint[], p_kinds text[], p_columns text[], p_probe text) returns void language plpgsql set search_path = {{schema}}, pg_temp
           as $install$
           declare v_kind char; v_scope text; v_policy oid; v_others integer; v_same boolean; v_type text; v_collation text; v_declared text; v_isolation text;
-            g record; v_id integer; v_rows bigint; v_done boolean;
+            g record; v_id integer;
           begin
             -- One installer of a table's search at a time: the second sees what the first left.
             perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('levee_search', p_table::oid::bigint));
@@ -942,7 +962,7 @@ public static partial class LeveeSchema
               end if;
             end loop;
             select i.* into g from {{schema}}.{{SearchIndexTable}} i where i.relation = p_table::oid order by i.id desc limit 1;
-            if found and g.numbers = p_numbers and g.kinds = p_kinds and g.columns = p_columns then
+            if found and g.numbers = p_numbers and g.kinds = p_kinds and g.columns = p_columns and g.folding is not distinct from {{schema}}.levee_search_folding() then
               update {{schema}}.{{SearchIndexTable}} set definition = p_definition, typos = p_typos
                 where relation = p_table::oid and (definition is distinct from p_definition or typos is distinct from p_typos);
               perform {{schema}}.levee_search_code(i.id) from {{schema}}.{{SearchIndexTable}} i where i.relation = p_table::oid;
@@ -951,19 +971,27 @@ public static partial class LeveeSchema
             -- What's left still kept answers, and is kept, until its replacement is ready; a fill under way for what's replaced
             -- is replaced with it.
             perform {{schema}}.levee_search_drop(i.id) from {{schema}}.{{SearchIndexTable}} i where i.relation = p_table::oid and i.state = 'filling';
-            insert into {{schema}}.{{SearchIndexTable}} (relation, definition, isolation, state, key_column, key_type, key_declared, key_collation, scope_column, typos, numbers, kinds, columns)
-              values (p_table::oid, p_definition, v_isolation, 'filling', p_key, v_type, v_declared, v_collation, v_scope, p_typos, p_numbers, p_kinds, p_columns)
+            insert into {{schema}}.{{SearchIndexTable}} (relation, definition, isolation, state, key_column, key_type, key_declared, key_collation, scope_column, typos, numbers, kinds, columns, folding)
+              values (p_table::oid, p_definition, v_isolation, 'filling', p_key, v_type, v_declared, v_collation, v_scope, p_typos, p_numbers, p_kinds, p_columns, {{schema}}.levee_search_folding())
               returning id into v_id;
-            perform {{schema}}.levee_search_make(v_id);
-            execute format('select {{schema}}.%I()', 'levee_search_' || v_id || '_count') into v_rows;
+            perform {{schema}}.levee_search_start(v_id);
+          end $install$;
+
+        -- A generation just registered: made, and filled here when its table is small.
+        create or replace function {{schema}}.levee_search_start(p_id integer) returns void language plpgsql set search_path = {{schema}}, pg_temp
+          as $start$
+          declare v_rows bigint; v_done boolean;
+          begin
+            perform {{schema}}.levee_search_make(p_id);
+            execute format('select {{schema}}.%I()', 'levee_search_' || p_id || '_count') into v_rows;
             if v_rows <= {{SearchFillInPlace}} then
               loop
-                execute format('select {{schema}}.%I()', 'levee_search_' || v_id || '_fill') into v_done;
+                execute format('select {{schema}}.%I()', 'levee_search_' || p_id || '_fill') into v_done;
                 exit when v_done;
                 if v_done is null then perform pg_catalog.pg_sleep(0.02); end if;
               end loop;
             end if;
-          end $install$;
+          end $start$;
 
         -- What isn't whole of a generation's triggers: each on, after each statement of its event, Levee's function, the
         -- transition tables it reads, and no condition, column list or argument that would let a write past it.
@@ -989,10 +1017,11 @@ public static partial class LeveeSchema
           end $unheld$;
 
         -- Every generation brought up to this release in place: its code written again, its words and its fill's progress left as
-        -- they are, so it's safe to run again. A generation of a table gone is dropped.
+        -- they are, so it's safe to run again. A generation of a table gone is dropped. A table whose newest generation was folded
+        -- under another version of Levee's collation gets a new one beside it, the old one answering until it's ready.
         create or replace function {{schema}}.levee_search_upgrade() returns void language plpgsql set search_path = {{schema}}, pg_temp
           as $upgrade$
-          declare g record;
+          declare g record; v_id integer;
           begin
             for g in select i.* from {{schema}}.{{SearchIndexTable}} i order by i.id loop
               if exists (select 1 from pg_catalog.pg_class c where c.oid = g.relation) and {{schema}}.levee_search_shaped(g.id) then
@@ -1001,9 +1030,19 @@ public static partial class LeveeSchema
                 perform {{schema}}.levee_search_drop(g.id);
               end if;
             end loop;
+            for g in select distinct on (i.relation) i.* from {{schema}}.{{SearchIndexTable}} i order by i.relation, i.id desc loop
+              if g.folding is distinct from {{schema}}.levee_search_folding() then
+                perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('levee_search', g.relation::bigint));
+                perform {{schema}}.levee_search_drop(i.id) from {{schema}}.{{SearchIndexTable}} i where i.relation = g.relation and i.state = 'filling';
+                insert into {{schema}}.{{SearchIndexTable}} (relation, definition, isolation, state, key_column, key_type, key_declared, key_collation, scope_column, typos, numbers, kinds, columns, folding)
+                  values (g.relation, g.definition, g.isolation, 'filling', g.key_column, g.key_type, g.key_declared, g.key_collation, g.scope_column, g.typos, g.numbers, g.kinds, g.columns, {{schema}}.levee_search_folding())
+                  returning id into v_id;
+                perform {{schema}}.levee_search_start(v_id);
+              end if;
+            end loop;
           end $upgrade$;
         revoke all on function {{schema}}.levee_search_code(integer), {{schema}}.levee_search_shaped(integer), {{schema}}.levee_search_make(integer), {{schema}}.levee_search_unheld(integer),
-          {{schema}}.levee_search_install(regclass, text, text, text, smallint[], text[], text[], text), {{schema}}.levee_search_upgrade() from public;
+          {{schema}}.levee_search_install(regclass, text, text, text, smallint[], text[], text[], text), {{schema}}.levee_search_start(integer), {{schema}}.levee_search_upgrade() from public;
         """;
     }
 }

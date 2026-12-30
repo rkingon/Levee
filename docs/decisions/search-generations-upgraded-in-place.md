@@ -13,7 +13,8 @@ generation still filling keeps where its fill was. A declaration the app changes
 the table's isolation, makes a new generation, filled beside the old one; the old one answers until the new one is ready, and
 is kept by its own triggers all that while, both written by every write, until the cutover drops it in the fill's last
 transaction. One that can't be kept (a trigger missing or changed, a column it reads gone, its isolation or key changed) is
-dropped at once, and the search says it isn't ready until its replacement is.
+dropped at once, and the search says it isn't ready until its replacement is. The one refill an upgrade starts is for words
+folded under another version of ICU than the server's now ([why](search-classifies-by-unicode-not-the-databases-locale.md)).
 
 **Why:** a Host refusing to start after a routine upgrade, until the app declares its searches again, would turn every
 release into a migration; and a search that stops answering while it's made again would take an app's search box away for as

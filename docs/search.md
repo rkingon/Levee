@@ -99,22 +99,26 @@ search reads under, and how many rows a page shows (1 to 100).
 
 - **Words.** A field's words are its whitespace-separated parts, each folded (lower case, accents dropped by Unicode
   decomposition) with its punctuation dropped, so `F-150` is `f150` and `O'Brien` is `obrien`; a part punctuation split is
-  kept whole and as each run of letters and digits (`smith-jones` is `smithjones`, `smith` and `jones`). A word is kept, and
-  searched, by its first 64 letters: two longer words alike that far match each other, and what follows isn't found. A long
-  reference (a tracking number, a hash) belongs in a `Code`, matched whole. Every word of the search must match a word of the
-  row, in any field, in any order.
+  kept whole and as each run of letters and digits (`smith-jones` is `smithjones`, `smith` and `jones`). Letters, digits and
+  case are Unicode's, of any script, whatever the database's locale
+  ([why](decisions/search-classifies-by-unicode-not-the-databases-locale.md)). A word is kept, and searched, by its first 64
+  letters: two longer words alike that far match each other, and what follows isn't found. A long reference (a tracking
+  number, a hash) belongs in a `Code`, matched whole. Every word of the search must match a word of the row, in any field,
+  in any order.
 - **How a word matches.** Exactly; as a prefix, for the last word, from two letters (`joh` finds `John`); inside a word, from
   three letters (`smith` finds `Goldsmith`); or with typos: none in a word of one or two letters, one in three to five, two
   beyond (`SearchTypos.Fewer`: none up to four, one up to eight). A swap of two neighbouring letters is one mistake
-  (`jhon` finds `John`). A word with a digit in it is never forgiven one.
+  (`jhon` finds `John`). A word with a digit in it, of any script (`f150`, `١٢٣٤`), is never forgiven one. Digits of two
+  scripts stay two (`١٢٣٤` isn't `1234`); full-width ones are folded to ASCII's.
 - **Identifiers.** Each matches the whole search, never fuzzily. An email is trimmed and its case folded, whole; a `+` or a
   `.` stays part of it, so `jane.doe@acme.com` and `janedoe@acme.com` stay two. A code is folded, letters and digits only
-  (`ord-0012` is `ORD0012`). A phone is its digits, whole, or, typed with 7 digits or more, as the end of the stored number
-  (`(415) 555-0123` finds `+1 415 555 0123`), ranked below a whole match.
+  (`ord-0012` is `ORD0012`). A phone is its digits, of any script, whole, or, typed with 7 digits or more, as the end of the
+  stored number (`(415) 555-0123` finds `+1 415 555 0123`), ranked below a whole match.
 - **Best first.** An identifier matched whole, then a phone's end, then by how the words match, each word scored exact,
   prefix, inside a word, then by its typos; then by key, so the order is stable.
 - **Text, never patterns.** `%`, `_` and `\` are punctuation, dropped like any; a search of nothing but punctuation, or blank,
-  finds nothing. A search past 256 characters or 8 words is answered `input.invalid`.
+  finds nothing. A search holding a NUL (which no Postgres text can), or past 256 characters or 8 words, is answered
+  `input.invalid`.
 
 ## A page, and when it's capped
 
@@ -139,10 +143,11 @@ build it after. An update that changes none of the searched fields, the scope or
 
 ## Installing and upgrading
 
-`EnableDeclaredSearch(TargetModel)` installs everything it needs where it's missing: Levee's search functions, the
-`fuzzystrmatch` extension (trusted from Postgres 13, so an owner with `CREATE` on the database makes it; an extension an
-administrator put in another schema is taken there), and each declared table's tables of words, triggers and fill. An app
-declaring no search installs nothing. It's core, not a module, so a migration never calls what a later step of the Tool
+`EnableDeclaredSearch(TargetModel)` installs everything it needs where it's missing: Levee's search functions (which fold
+under ICU's root collation, `pg_catalog."und-x-icu"`, so the server must be built with ICU, as the official images and managed
+hosts are; one that isn't is refused with its fix), the `fuzzystrmatch` extension (trusted from Postgres 13, so an owner
+with `CREATE` on the database makes it; an extension an administrator put in another schema is taken there), and each
+declared table's tables of words, triggers and fill. An app declaring no search installs nothing. It's core, not a module, so a migration never calls what a later step of the Tool
 installs ([why](decisions/search-is-levees-core-not-a-module.md)).
 
 Its migration replayed changes nothing; a declaration changed (a field added or dropped, an identifier's kind, the key), or
@@ -153,13 +158,22 @@ it isn't ready until its replacement is. A table its model maps and no longer de
 that changes a search's code writes it in place in `UpgradeLeveeSchema`, with nothing filled again
 ([decision](decisions/search-generations-upgraded-in-place.md)).
 
+A server upgrade that brings a new ICU (a new major version of the image's OS, say) can fold a few words differently from
+how they were stored. Each generation records the version it was folded under, so after one, the owner adds a migration whose
+`Up` is `migrationBuilder.UpgradeLeveeSchema()` and runs the Tool: each search folded under another version fills a new
+generation beside the old one, which answers until it's ready, as a changed declaration does.
+
 ## What holds it
 
 - **Its function.** The app's role reaches Levee's search only through `levee_search`, a function of the owner's that
   answers the rows whose stored scope is the caller's, compared as the table's policy compares it, and re-reads each answer
   from the table under its policy. It refuses a table whose isolation changed since it was installed (`LVS04`), or whose read
-  the caller was refused. Its tables are the owner's alone: no grant of Levee's reaches them, and a Host's start refuses any
-  table the role reaches without row-level security.
+  the caller was refused. One limit: a policy *added* to the table after a caller's snapshot was taken (a repeatable read
+  transaction begun before it) isn't seen by that caller's direct call until its next snapshot, so under a restrictive
+  policy `to` the app's role the call can answer the key of a row the new policy hides, and under one `to public` it can
+  answer truncated with no key. `SearchAsync` never returns that row, and no call crosses scopes
+  ([held](decisions/search-direct-call-under-a-policy-added-after-its-snapshot.md)). Its tables are the owner's alone: no
+  grant of Levee's reaches them, and a Host's start refuses any table the role reaches without row-level security.
 - **Its triggers.** Every insert, update, delete and truncate, set-based or raw SQL, cascades included, keeps the words in
   the writer's transaction, from the row as it's stored after the statement (an app's own trigger included); a write rolled
   back keeps none. A word whose last use is gone is dropped in the same transaction, so a `[Personal]` value changed,
