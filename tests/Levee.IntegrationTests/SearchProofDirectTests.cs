@@ -157,9 +157,10 @@ public sealed class SearchProofDirectTests(PostgresFixture postgres) : IClassFix
     }
 
     /// <summary>
-    /// Every table of Levee's search is beyond the app's role, through two runs of the grants and the drains' grants after; every
-    /// function of it but the search, what a Host's start asks, the typed functions and the pure normalisers is beyond it too; and
-    /// every definer of it is PUBLIC's to run never, and runs under a fixed search path.
+    /// Every table of Levee's search is beyond the app's role and the drains', through two runs of the grants and the drains' grants
+    /// after; every function of it but the search, what a Host's start asks, the typed functions and the pure normalisers is beyond
+    /// the app's role too, and all but the normalisers beyond the drains'; and every definer of it is PUBLIC's to run never, and runs
+    /// under Levee's schema and pg_temp alone.
     /// </summary>
     [Fact]
     public async Task Every_search_table_is_unreadable_and_every_other_search_function_unrunnable_by_the_apps_role()
@@ -168,13 +169,15 @@ public sealed class SearchProofDirectTests(PostgresFixture postgres) : IClassFix
         await SearchProof.AsPlatformAsync(db, Insert(Pair("acme", A1, A2)));
         await PostgresFixture.ExecuteOnAsync(db.Owner, LeveeSchema.Grants("app"));
         await PostgresFixture.ExecuteOnAsync(db.Owner, LeveeSchema.Grants("app"));
+        await PostgresFixture.ExecuteOnAsync(db.Owner, LeveeSchema.DrainGrants("drain"));
 
         var reached = await SearchProof.LinesAsync(db.Master, """
             select c.oid::regclass::text || ' (' || c.relkind::text || ')' from pg_class c
             where c.relnamespace = 'public'::regnamespace and c.relname like 'levee\_search%' and c.relkind in ('r', 'p', 'v', 'm', 'S', 'f')
-              and (case when c.relkind = 'S' then has_sequence_privilege('app', c.oid, 'USAGE, SELECT, UPDATE')
-                        else has_table_privilege('app', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
-                          or has_any_column_privilege('app', c.oid, 'SELECT, INSERT, UPDATE, REFERENCES') end)
+              and exists (select 1 from unnest(array['app', 'drain']) r(role)
+                          where case when c.relkind = 'S' then has_sequence_privilege(r.role, c.oid, 'USAGE, SELECT, UPDATE')
+                                     else has_table_privilege(r.role, c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+                                       or has_any_column_privilege(r.role, c.oid, 'SELECT, INSERT, UPDATE, REFERENCES') end)
             """);
         Assert.Empty(reached);
         var tables = await SearchProof.LinesAsync(db.Master, "select c.oid::regclass::text from pg_class c where c.relnamespace = 'public'::regnamespace and c.relname like 'levee\\_search%' and c.relkind = 'r'");
@@ -210,7 +213,7 @@ public sealed class SearchProofDirectTests(PostgresFixture postgres) : IClassFix
         Assert.Empty(await SearchProof.LinesAsync(db.Master, """
             select p.oid::regprocedure::text from pg_proc p
             where p.pronamespace = 'public'::regnamespace and p.proname like 'levee\_search%' and p.prosecdef
-              and (not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search\_path=%')
+              and (not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) c where c = 'search_path=public, pg_temp')
                    or exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) x where x.grantee = 0 and x.privilege_type = 'EXECUTE'))
             """));
         var generation = await SearchProof.TextAsync(db.Master, "select id from levee_search_index where relation = 'proof_rows'::regclass");
@@ -225,6 +228,12 @@ public sealed class SearchProofDirectTests(PostgresFixture postgres) : IClassFix
             Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
         }
         Assert.Equal(2, (await SearchProof.DirectAsync(db.App, "proof_rows", "acme", "wanda")).Count);
+        Assert.Empty(await SearchProof.LinesAsync(db.Master, """
+            select p.oid::regprocedure::text from pg_proc p
+            where p.pronamespace = 'public'::regnamespace and p.proname like 'levee\_search%' and has_function_privilege('drain', p.oid, 'EXECUTE')
+              and p.oid::regprocedure::text not in ('levee_search_fold(text)', 'levee_search_words(text)', 'levee_search_tokens(text)', 'levee_search_identifier(text,text)',
+                'levee_search_allowance(text,text)', 'levee_search_distance(text,text,integer)', 'levee_search_near(text,text,integer)')
+            """));
     }
 
     /// <summary>
@@ -256,12 +265,15 @@ public sealed class SearchProofDirectTests(PostgresFixture postgres) : IClassFix
         await PostgresFixture.ExecuteOnAsync(db.Owner, $"""create policy proof_hide on proof_rows as restrictive for select to {to} using ("Name" <> 'Hiddenzq Okoro')""");
 
         IReadOnlyList<ProofHit> direct = [];
+        // Behind a savepoint, so a refusal leaves the transaction for the app's search after it.
+        await tx.SaveAsync("direct", Ct);
         try
         {
             direct = await SearchProof.DirectAsync(app, tx, "proof_rows", "acme", "okoro");
         }
         catch (PostgresException refused) when (refused.SqlState == "LVS04")
         {
+            await tx.RollbackAsync("direct", Ct);
         }
         var others = await SearchProof.LinesAsync(db.Master, "select \"Id\"::text from proof_rows where \"Tenant\" is distinct from 'acme'");
         Assert.DoesNotContain(direct, h => h.Key is not null && others.Contains(h.Key));

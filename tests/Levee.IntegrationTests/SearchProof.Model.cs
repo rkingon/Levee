@@ -367,7 +367,7 @@ internal static class SearchProof
         }
         if ((kind == "phone" && v.Length > 32) || v.Length > 256)
         {
-            return v[..200] + "#" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(v)));
+            return v[..Math.Min(200, v.Length)] + "#" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(v)));
         }
         return v;
     }
@@ -489,12 +489,20 @@ internal static class SearchProof
     /// <summary>A row of a searched table as the owner reads it past row-level security: its key, scope and each searched column's text.</summary>
     public sealed record StoredRow(string Key, string? Scope, IReadOnlyDictionary<string, string?> Columns);
 
+    /// <summary>What a declaration of <c>proof_rows</c> searches, field by field: its kind and its column.</summary>
+    public static HashSet<string> Declared(bool note = true, bool code = true) =>
+    [
+        "words:Name", "words:Company", .. note ? new[] { "words:Note" } : [], "email:Email", "phone:Phone", .. code ? new[] { "code:Code" } : [],
+    ];
+
     /// <summary>
     /// Every generation of <paramref name="table"/> that's ready (and, with <paramref name="filling"/>, every one still filling, for the
     /// rows <paramref name="filled"/> names) holds exactly what a fresh fill of its rows would: each words field's words, each
-    /// identifier normalised, and each word once per scope while a row uses it. Empty where it does; otherwise what differs.
+    /// identifier normalised, and each word once per scope while a row uses it; the ready one searching exactly the fields
+    /// <paramref name="declared"/> names (<see cref="Declared"/>'s by default). Empty where it does; otherwise what differs.
     /// </summary>
-    public static async Task<string> FreshFillDiffAsync(string master, string table, bool filling = false, IReadOnlySet<string>? filled = null)
+    public static async Task<string> FreshFillDiffAsync(string master, string table, bool filling = false, IReadOnlySet<string>? filled = null,
+        IReadOnlySet<string>? declared = null)
     {
         var problems = new List<string>();
         var generations = await LinesAsync(master,
@@ -514,6 +522,11 @@ internal static class SearchProof
             var numbers = parts[4].Split(',');
             var kinds = parts[5].Split(',');
             var columns = parts[6].Split(',');
+            var searched = kinds.Zip(columns, (k, c) => $"{k}:{c}").ToHashSet(StringComparer.Ordinal);
+            if (state == "ready" && table == "proof_rows" && !searched.SetEquals(declared ?? Declared()))
+            {
+                problems.Add($"{table} generation {id} searches [{string.Join(", ", searched.Order(StringComparer.Ordinal))}], not what was declared");
+            }
             var rows = await RowsAsync(master, table, key, scope, columns.Distinct(StringComparer.Ordinal).ToArray());
             if (state != "ready")
             {
@@ -593,18 +606,111 @@ internal static class SearchProof
         return rows;
     }
 
+    /// <summary>The tables a generation of Levee's search keeps, by its number, as the catalog has them, registered or not.</summary>
+    public static Task<long> GenerationTablesAsync(string master, string generation) =>
+        ScalarAsync(master, $"select count(*) from pg_class where relname like 'levee\\_search\\_{generation}\\_%' and relkind = 'r'");
+
     /// <summary>Every term, word and identifier of any generation of <paramref name="table"/> equal to <paramref name="value"/>, as the owner past row-level security.</summary>
     public static async Task<long> KeptAnywhereAsync(string master, string table, string value)
     {
         var total = 0L;
         foreach (var id in await LinesAsync(master, $"select id from levee_search_index where relation = '{table}'::regclass"))
         {
-            total += await ScalarAsync(master, $"""
-                select (select count(*) from levee_search_{id}_words where term = $1)
-                     + (select count(*) from levee_search_{id}_terms where term = $1)
-                     + (select count(*) from levee_search_{id}_keys where value = $1)
-                """, value);
+            total += await KeptInAsync(master, id, value);
         }
         return total;
+    }
+
+    /// <summary>Every term, word and identifier of generation <paramref name="generation"/> equal to <paramref name="value"/>.</summary>
+    public static Task<long> KeptInAsync(string master, string generation, string value) => ScalarAsync(master, $"""
+        select (select count(*) from levee_search_{generation}_words where term = $1)
+             + (select count(*) from levee_search_{generation}_terms where term = $1)
+             + (select count(*) from levee_search_{generation}_keys where value = $1)
+        """, value);
+}
+
+/// <summary>
+/// A fill run with one row held by another writer, synchronised on what the fill has done, never on how it waits: once the row
+/// <c>filled</c> names is kept by the generation filling, while the held row isn't and the generation is still filling. Let go by
+/// <see cref="ReleaseAsync"/>, after which it's awaited to its end; disposed, however the test ended, it's let go and seen out.
+/// </summary>
+internal sealed class HeldFill : IAsyncDisposable
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private readonly NpgsqlConnection _holder;
+
+    private readonly NpgsqlTransaction _hold;
+
+    private readonly Task _filling;
+
+    private bool _released;
+
+    private HeldFill(NpgsqlConnection holder, NpgsqlTransaction hold, Task filling, string generation)
+    {
+        (_holder, _hold, _filling, Generation) = (holder, hold, filling, generation);
+    }
+
+    /// <summary>The generation filling.</summary>
+    public string Generation { get; }
+
+    /// <param name="atRest">And the fill then at rest (waiting on a lock or a sleep of its own), whichever way it waits.</param>
+    public static async Task<HeldFill> StartAsync(string app, string master, string owner, string held, string filled, bool atRest = false, string table = "proof_rows")
+    {
+        var holder = new NpgsqlConnection(app);
+        await holder.OpenAsync(Ct);
+        var hold = await holder.BeginTransactionAsync(Ct);
+        await using (var lockRow = new NpgsqlCommand($"""select set_config('levee.platform', 'on', true); select 1 from {table} where "Id" = '{held}' for update""", holder, hold))
+        {
+            await lockRow.ExecuteNonQueryAsync(Ct);
+        }
+        var generation = await SearchProof.TextAsync(master, $"select id from levee_search_index where relation = '{table}'::regclass and state = 'filling'");
+        var fill = new HeldFill(holder, hold, PostgresFixture.ExecuteOnAsync(owner, Levee.EntityFrameworkCore.LeveeSchema.FillSearch()), generation);
+        var until = DateTime.UtcNow.AddSeconds(60);
+        while (await SearchProof.ScalarAsync(master, $"select count(*) from levee_search_{generation}_terms where key = '{filled}'") == 0)
+        {
+            Assert.True(DateTime.UtcNow < until && !fill._filling.IsCompleted, $"the fill never kept {filled} ({(fill._filling.IsFaulted ? fill._filling.Exception!.InnerException!.Message : "still running")})");
+            await Task.Delay(25, Ct);
+        }
+        while (atRest && await SearchProof.ScalarAsync(master, """
+            select count(*) from pg_stat_activity where datname = current_database() and query like '%levee_search_fill%' and wait_event_type in ('Lock', 'Timeout')
+            """) == 0)
+        {
+            Assert.True(DateTime.UtcNow < until && !fill._filling.IsCompleted, "the fill never came to rest");
+            await Task.Delay(25, Ct);
+        }
+        Assert.Equal(0, await SearchProof.ScalarAsync(master, $"select count(*) from levee_search_{generation}_terms where key = '{held}'"));
+        Assert.Equal("filling", await SearchProof.TextAsync(master, $"select state from levee_search_index where id = {generation}"));
+        return fill;
+    }
+
+    /// <summary>The held row written by its holder (when <paramref name="sql"/> is given) and let go, then the fill awaited to its end.</summary>
+    public async Task ReleaseAsync(string? sql = null)
+    {
+        if (sql is not null)
+        {
+            await using var write = new NpgsqlCommand(sql, _holder, _hold);
+            await write.ExecuteNonQueryAsync(Ct);
+        }
+        _released = true;
+        await _hold.CommitAsync(Ct);
+        await _filling;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (!_released)
+        {
+            await _hold.RollbackAsync(CancellationToken.None);
+        }
+        try
+        {
+            await _filling;
+        }
+        catch (PostgresException)
+        {
+        }
+        await _hold.DisposeAsync();
+        await _holder.DisposeAsync();
     }
 }

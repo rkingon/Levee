@@ -50,26 +50,29 @@ public sealed class SearchProofInputTests(PostgresFixture postgres) : IClassFixt
             insert into proof_rows ("Id", "Tenant", "Name") values {string.Join(", ", Stored.Select((s, i) => $"('{ids[i]}', 'acme', {Literal(s)})"))};
             """);
 
+        // Compared as docs/search.md orders them, best first and ties by key, never by the numbers ranks happen to be.
+        static string Grouped(IEnumerable<(string Key, int Rank)> hits) =>
+            string.Join(" | ", hits.GroupBy(h => h.Rank).Select(g => string.Join(" ", g.Select(h => h.Key))));
         var wrong = new List<string>();
         foreach (var text in Typed)
         {
-            var expected = Stored.Select((s, i) => (Id: ids[i], Rank: SearchProof.Rank(text, SearchProof.Words(s), [], SearchTypos.Forgiven)))
-                .Where(r => r.Rank is not null).OrderBy(r => r.Rank).ThenBy(r => r.Id, Comparer<Guid>.Create(SearchProof.CompareKeys))
-                .Select(r => $"{r.Id}:{r.Rank}").ToList();
-            var found = (await SearchProof.DirectAsync(db.App, "proof_rows", "acme", text)).Select(h => $"{h.Key}:{h.Rank}").ToList();
-            if (!expected.SequenceEqual(found))
+            var expected = Grouped(Stored.Select((s, i) => (Key: ids[i].ToString(), Rank: SearchProof.Rank(text, SearchProof.Words(s), [], SearchTypos.Forgiven)))
+                .Where(r => r.Rank is not null).OrderBy(r => r.Rank).ThenBy(r => Guid.Parse(r.Key), Comparer<Guid>.Create(SearchProof.CompareKeys))
+                .Select(r => (r.Key, r.Rank!.Value)));
+            var found = Grouped((await SearchProof.DirectAsync(db.App, "proof_rows", "acme", text)).Select(h => (h.Key!, h.Rank!.Value)));
+            if (expected != found)
             {
-                wrong.Add($"'{Escape(text)}': expected [{string.Join(", ", expected.Select(Name))}], found [{string.Join(", ", found.Select(Name))}]");
+                wrong.Add($"'{Escape(text)}': expected [{Names(expected)}], found [{Names(found)}]");
             }
         }
-        string Name(string hit) => $"{Escape(Stored[Array.IndexOf(ids, Guid.Parse(hit.Split(':')[0]))])}@{hit.Split(':')[1]}";
+        string Names(string grouped) => string.Join(" ", grouped.Split(' ').Select(k => k == "|" ? "|" : Escape(Stored[Array.IndexOf(ids, Guid.Parse(k))])));
 
         Assert.True(wrong.Count == 0, string.Join("\n", wrong));
         Assert.Equal(Stored.Length, await SearchProof.ScalarAsync(db.Master, "select count(*) from proof_rows"));
         Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows"));
         // Folded alike: a decomposed accent, a composed one, and full-width letters are the letters they're written as.
         Assert.Equal(2, (await SearchProof.DirectAsync(db.App, "proof_rows", "acme", "jose")).Count);
-        Assert.Equal(2, (await SearchProof.DirectAsync(db.App, "proof_rows", "acme", "abc")).Count(h => h.Rank == 2));
+        Assert.Equal(2, (await SearchProof.DirectAsync(db.App, "proof_rows", "acme", "abc")).GroupBy(h => h.Rank).First().Count());
     }
 
     private static string Escape(string text) => string.Concat(text.Select(c => char.IsControl(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format ? $"\\u{(int)c:X4}" : c.ToString()));

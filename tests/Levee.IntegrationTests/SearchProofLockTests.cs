@@ -6,9 +6,28 @@ namespace Levee.IntegrationTests;
 /// Two writers in one scope, each on rows of its own: a searched table makes them wait on each other, or deadlock, no more than
 /// the same table unsearched does. Two connections, no load; a wait is a lock not granted within a few seconds.
 /// </summary>
-public sealed class SearchProofLockTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed class SearchProofLockTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>, IAsyncDisposable
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    /// <summary>Every connection a test opened, closed when it ends however it ends, so no open transaction outlives it.</summary>
+    private readonly List<NpgsqlConnection> _opened = [];
+
+    public async ValueTask DisposeAsync()
+    {
+        foreach (var connection in _opened)
+        {
+            await connection.DisposeAsync();
+        }
+    }
+
+    private async Task<NpgsqlConnection> OpenAsync(ProofDatabase db)
+    {
+        var connection = new NpgsqlConnection(db.App);
+        _opened.Add(connection);
+        await connection.OpenAsync(Ct);
+        return connection;
+    }
 
     private static readonly Guid[] Rows = [.. Enumerable.Range(1, 6).Select(i => Guid.Parse($"20000000-0000-7000-8000-00000000000{i}"))];
 
@@ -23,28 +42,30 @@ public sealed class SearchProofLockTests(PostgresFixture postgres) : IClassFixtu
         return db;
     }
 
-    private static async Task<(NpgsqlConnection Connection, NpgsqlTransaction Tx)> WriterAsync(ProofDatabase db)
+    private async Task<(NpgsqlConnection Connection, NpgsqlTransaction Tx)> WriterAsync(ProofDatabase db)
     {
-        var connection = new NpgsqlConnection(db.App);
-        await connection.OpenAsync(Ct);
+        var connection = await OpenAsync(db);
         var tx = await connection.BeginTransactionAsync(Ct);
         await RunAsync(connection, tx, "select set_config('levee.scope', 'acme', true); set local lock_timeout = '4s'");
         return (connection, tx);
     }
 
-    private static async Task RunAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string sql)
+    private static async Task<int> RunAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string sql)
     {
         await using var command = new NpgsqlCommand(sql, connection, tx);
-        await command.ExecuteNonQueryAsync(Ct);
+        return await command.ExecuteNonQueryAsync(Ct);
     }
 
-    /// <summary>What became of a write: done, waited past its lock's bound, or a deadlock's victim.</summary>
-    private static async Task<string> OutcomeAsync(Task write)
+    /// <summary>
+    /// What became of a write of one row: done, waited past its lock's bound, or a deadlock's victim; one that wrote no row (hidden by
+    /// the policy, its row gone) says so, so a write that took no lock never passes as one that waited on none.
+    /// </summary>
+    private static async Task<string> OutcomeAsync(Task<int> write)
     {
         try
         {
-            await write;
-            return "done";
+            var rows = await write;
+            return rows == 1 ? "done" : $"{rows} rows";
         }
         catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.LockNotAvailable)
         {
@@ -75,12 +96,10 @@ public sealed class SearchProofLockTests(PostgresFixture postgres) : IClassFixtu
         {
             var (a, atx) = await WriterAsync(db);
             var (b, btx) = await WriterAsync(db);
-            await RunAsync(a, atx, Rename(Rows[0], "Alpha"));
+            Assert.Equal(1, await RunAsync(a, atx, Rename(Rows[0], "Alpha")));
             outcomes.Add(await OutcomeAsync(RunAsync(b, btx, other)));
             await btx.RollbackAsync(Ct);
             await atx.RollbackAsync(Ct);
-            await a.DisposeAsync();
-            await b.DisposeAsync();
         }
         Assert.Equal("done, done, done", string.Join(", ", outcomes));
     }
@@ -109,8 +128,6 @@ public sealed class SearchProofLockTests(PostgresFixture postgres) : IClassFixtu
         var outcomes = string.Join(", ", steps);
         await atx.RollbackAsync(Ct);
         await btx.RollbackAsync(Ct);
-        await a.DisposeAsync();
-        await b.DisposeAsync();
 
         Assert.Equal("done, done, done, done", outcomes);
     }
@@ -127,7 +144,7 @@ public sealed class SearchProofLockTests(PostgresFixture postgres) : IClassFixtu
         var db = await TableAsync(searched);
         var (a, atx) = await WriterAsync(db);
         var (b, btx) = await WriterAsync(db);
-        await RunAsync(a, atx, Add("Zyxneworda John"));
+        Assert.Equal(1, await RunAsync(a, atx, Add("Zyxneworda John")));
         var same = await OutcomeAsync(RunAsync(b, btx, Add("Zyxneworda Ann")));
         await btx.RollbackAsync(Ct);
         await atx.RollbackAsync(Ct);
@@ -141,8 +158,6 @@ public sealed class SearchProofLockTests(PostgresFixture postgres) : IClassFixtu
         var crossed = $"{setup}, {await OutcomeAsync(first)}, {await second}";
         await atx.RollbackAsync(Ct);
         await btx.RollbackAsync(Ct);
-        await a.DisposeAsync();
-        await b.DisposeAsync();
 
         Assert.Equal("done; done, done, done, done", $"{same}; {crossed}");
     }
@@ -153,31 +168,33 @@ public sealed class SearchProofLockTests(PostgresFixture postgres) : IClassFixtu
     /// as a job would; one refused outright is left undone. Whatever each came to: "committed" (after contention or not), or the
     /// refusal's state.
     /// </summary>
-    private static async Task<(string First, string Second)> RaceAsync(ProofDatabase db, System.Data.IsolationLevel isolation, string first, string second)
+    private async Task<(string First, string Second)> RaceAsync(ProofDatabase db, System.Data.IsolationLevel isolation, string first, string second)
     {
-        async Task<(NpgsqlConnection, NpgsqlTransaction)> OpenAsync()
+        async Task<(NpgsqlConnection, NpgsqlTransaction)> BeginAsync()
         {
-            var connection = new NpgsqlConnection(db.App);
-            await connection.OpenAsync(Ct);
+            var connection = await OpenAsync(db);
             var tx = await connection.BeginTransactionAsync(isolation, Ct);
             await RunAsync(connection, tx, "select set_config('levee.scope', 'acme', true); set local lock_timeout = '10s'; select count(*) from levee_audit");
             return (connection, tx);
         }
-        async Task<string> FinishAsync(NpgsqlConnection connection, NpgsqlTransaction tx, Task write, string sql)
+        async Task<string> FinishAsync(NpgsqlConnection connection, NpgsqlTransaction tx, Task<int> write, string sql)
         {
             for (var attempt = 0; ; attempt++)
             {
                 try
                 {
-                    await write;
+                    if (await write != 1)
+                    {
+                        await tx.RollbackAsync(Ct);
+                        return "no row";
+                    }
                     await tx.CommitAsync(Ct);
                     return attempt == 0 ? "committed" : "committed after contention";
                 }
                 catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.LockNotAvailable && attempt < 5)
                 {
                     await tx.RollbackAsync(Ct);
-                    await connection.DisposeAsync();
-                    (connection, tx) = await OpenAsync();
+                    (connection, tx) = await BeginAsync();
                     write = RunAsync(connection, tx, sql);
                 }
                 catch (PostgresException e)
@@ -185,17 +202,10 @@ public sealed class SearchProofLockTests(PostgresFixture postgres) : IClassFixtu
                     await tx.RollbackAsync(Ct);
                     return e.SqlState;
                 }
-                finally
-                {
-                    if (tx.Connection is null)
-                    {
-                        await connection.DisposeAsync();
-                    }
-                }
             }
         }
-        var (a, atx) = await OpenAsync();
-        var (b, btx) = await OpenAsync();
+        var (a, atx) = await BeginAsync();
+        var (b, btx) = await BeginAsync();
         var firstWrite = RunAsync(a, atx, first);
         try
         {
@@ -206,11 +216,7 @@ public sealed class SearchProofLockTests(PostgresFixture postgres) : IClassFixtu
         }
         var secondWrite = RunAsync(b, btx, second);
         await Task.WhenAny(secondWrite, Task.Delay(1000, Ct));
-        var firstOutcome = await FinishAsync(a, atx, firstWrite, first);
-        var secondOutcome = await FinishAsync(b, btx, secondWrite, second);
-        await a.DisposeAsync();
-        await b.DisposeAsync();
-        return (firstOutcome, secondOutcome);
+        return (await FinishAsync(a, atx, firstWrite, first), await FinishAsync(b, btx, secondWrite, second));
     }
 
     /// <summary>
@@ -280,9 +286,9 @@ public sealed class SearchProofLockTests(PostgresFixture postgres) : IClassFixtu
         await using var tx = await connection.BeginTransactionAsync(isolation, Ct);
         await RunAsync(connection, tx, "select set_config('levee.scope', 'acme', true)");
 
-        await RunAsync(connection, tx, Rename(Rows[0], "Alpha"));
-        await RunAsync(connection, tx, $"""update proof_rows set "Name" = 'John' where "Id" = '{Rows[4]}'""");
-        await RunAsync(connection, tx, $"""delete from proof_rows where "Id" = '{Rows[1]}'""");
+        Assert.Equal(1, await RunAsync(connection, tx, Rename(Rows[0], "Alpha")));
+        Assert.Equal(1, await RunAsync(connection, tx, $"""update proof_rows set "Name" = 'John' where "Id" = '{Rows[4]}'"""));
+        Assert.Equal(1, await RunAsync(connection, tx, $"""delete from proof_rows where "Id" = '{Rows[1]}'"""));
         await tx.CommitAsync(Ct);
 
         if (searched)
