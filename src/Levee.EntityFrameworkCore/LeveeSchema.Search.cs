@@ -916,7 +916,8 @@ public static partial class LeveeSchema
               create table {{prefix}}_words (scope text collate "C" not null, term text collate "C" not null, id bigint generated always as identity,
                 primary key (scope, term, id));
               create table {{prefix}}_terms (scope text collate "C" not null, term text collate "C" not null, field smallint not null, key @@keydecl@@ not null,
-                word bigint not null, primary key (scope, term, field, key));
+                word bigint not null, primary key (scope, term, field, key),
+                constraint levee_search_@@id@@_terms_word foreign key (scope, term, word) references {{prefix}}_words (scope, term, id));
               create index levee_search_@@id@@_terms_key on {{prefix}}_terms (key);
               create table {{prefix}}_keys (scope text collate "C" not null, field smallint not null, value text collate "C" not null, key @@keydecl@@ not null,
                 primary key (scope, field, value, key));

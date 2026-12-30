@@ -396,6 +396,8 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
         await AppAsync(tenant, Insert(one, tenant, $"{word} One"), Insert(two, tenant, $"{word} Two"));
 
         await RaceAsync(tenant, isolation, $"""delete from contacts where "Id" = '{one}'""", $"""update contacts set "Name" = 'Two' where "Id" = '{two}'""");
+        Assert.Equal("", await DriftAsync());
+        await postgres.ExecuteAsync(LeveeSchema.FillSearch());
 
         Assert.Equal(0, await WordsAsync(word));
         Assert.Equal("", await DriftAsync());
@@ -448,6 +450,8 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
         await RunAsync(connection, $"""update contacts set "Note" = null where "Id" = '{ids[1]}'""");
         await RunAsync(connection, $"""delete from contacts where "Id" = '{ids[2]}'""");
         await RunAsync(connection, "commit");
+        Assert.Equal("", await DriftAsync());
+        await postgres.ExecuteAsync(LeveeSchema.FillSearch());
 
         Assert.Equal(0, await WordsAsync("onlyxq"));
         Assert.Equal("Keptxq Beta, Keptxq Delta", string.Join(", ", (await FoundAsync(tenant, "keptxq")).Split(", ").Order(StringComparer.Ordinal)));
@@ -546,6 +550,8 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
         await AppAsync(tenant, $"""delete from contacts where "Id" = '{second}'""");
         await RunAsync(late, $"""delete from contacts where "Id" = '{first}'""");
         await RunAsync(late, "commit");
+        Assert.Equal("", await DriftAsync());
+        await postgres.ExecuteAsync(LeveeSchema.FillSearch());
 
         Assert.Equal(0, await WordsAsync(word));
         Assert.Equal("", await DriftAsync());
@@ -626,7 +632,7 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
         var levels = Environment.GetEnvironmentVariable("LEVEE_SEARCH_RACE_LEVELS") is { Length: > 0 } only ? only.Split(',') : new[] { "read committed", "repeatable read", "serializable" };
         var generation = searched ? await postgres.TextAsync($"select max(id) from levee_search_index where relation = '{table}'::regclass") : "";
         var contention = new System.Collections.Concurrent.ConcurrentDictionary<string, int>(StringComparer.Ordinal);
-        var durations = new System.Collections.Concurrent.ConcurrentBag<(string Level, double Ms)>();
+        var durations = new System.Collections.Concurrent.ConcurrentBag<(string Level, bool Bulk, double Ms)>();
         var transactionsAt = new System.Collections.Concurrent.ConcurrentDictionary<string, int>(StringComparer.Ordinal);
         var recent = new System.Collections.Concurrent.ConcurrentDictionary<int, Queue<string>>();
         var levelOf = new System.Collections.Concurrent.ConcurrentDictionary<int, string>();
@@ -680,7 +686,7 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
                             }
                             finally
                             {
-                                durations.Add((level, System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds));
+                                durations.Add((level, sql.Contains("any (array[", StringComparison.Ordinal), System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds));
                             }
                         }
                         await RunAsync(connection, commit ? "commit" : "rollback");
@@ -825,7 +831,9 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
             var ordered = times.Order().ToArray();
             return ordered.Length == 0 ? "" : $"p50 {ordered[ordered.Length / 2]:F1} ms, p99 {ordered[(int)(ordered.Length * 0.99)]:F1} ms, longest {ordered[^1]:F0} ms";
         }
-        var statements = "; statements " + Times(durations.Select(d => d.Ms)) + string.Concat(levels.Select(l =>
+        var statements = "; statements " + Times(durations.Select(d => d.Ms))
+            + (real ? $" (single rows {Times(durations.Where(d => !d.Bulk).Select(d => d.Ms))}; rewrites of 20 to 100 rows {Times(durations.Where(d => d.Bulk).Select(d => d.Ms))})" : "")
+            + string.Concat(levels.Select(l =>
             $"\n  {l}: {transactionsAt.GetValueOrDefault(l)} transactions, statements {Times(durations.Where(d => d.Level == l).Select(d => d.Ms))}; contention per 1,000: "
             + (contention.Where(c => c.Key.StartsWith(l + "|", StringComparison.Ordinal)).OrderBy(c => c.Key, StringComparer.Ordinal)
                 .Select(c => $"{c.Key[(l.Length + 1)..]} {c.Value * 1000.0 / Math.Max(1, transactionsAt.GetValueOrDefault(l)):F1}") is var byLevel && byLevel.Any() ? string.Join(", ", byLevel) : "none")));
@@ -1193,6 +1201,11 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
             (numbers, kinds, columns) = (reader.GetFieldValue<string[]>(3), reader.GetFieldValue<string[]>(4), reader.GetFieldValue<string[]>(5));
         }
         var fields = numbers.Select((n, i) => (Number: n, Kind: kinds[i], Column: columns[i])).ToList();
+        bool loose;
+        await using (var probe = new NpgsqlCommand($"select to_regclass('levee_search_{generation}_loose') is not null", connection))
+        {
+            loose = (bool)(await probe.ExecuteScalarAsync(Ct))!;
+        }
         var words = string.Join(" union all ", fields.Where(f => f.Kind == "words").Select(f =>
             $"""select coalesce(r."{scope}"::text, '') s, t, {f.Number}::smallint f, r."{key}"::text k from {table} r cross join unnest(levee_search_words(r."{f.Column}")) t"""));
         var identifiers = string.Join(" union all ", fields.Where(f => f.Kind != "words").Select(f =>
@@ -1200,7 +1213,8 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
         var checks = new List<(string Label, string Sql)>
         {
             ("postings naming no live copy", $"select count(*) from levee_search_{generation}_terms p where not exists (select 1 from levee_search_{generation}_words w where w.scope = p.scope and w.term = p.term and w.id = p.word)"),
-            ("copies with no posting, not recorded loose", $"select count(*) from levee_search_{generation}_words w where not exists (select 1 from levee_search_{generation}_terms p where p.scope = w.scope and p.term = w.term and p.word = w.id) and (to_regclass('levee_search_{generation}_loose') is null or not exists (select 1 from levee_search_{generation}_loose o where o.id = w.id))"),
+            ("copies with no posting, not recorded loose", $"select count(*) from levee_search_{generation}_words w where not exists (select 1 from levee_search_{generation}_terms p where p.scope = w.scope and p.term = w.term and p.word = w.id)"
+                + (loose ? $" and not exists (select 1 from levee_search_{generation}_loose o where o.id = w.id)" : "")),
             ("postings other than a fresh fill's", $"select count(*) from ((select s, t, f, k from ({words}) e except select scope, term, field, key::text from levee_search_{generation}_terms) union all (select scope, term, field, key::text from levee_search_{generation}_terms except select s, t, f, k from ({words}) e)) d"),
         };
         if (identifiers.Length > 0)
