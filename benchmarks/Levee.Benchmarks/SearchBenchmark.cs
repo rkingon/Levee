@@ -43,6 +43,12 @@ public sealed class BenchPlainCustomer
     public string? Phone { get; init; }
 }
 
+/// <param name="Cap">Measure only where an app's filter keeps few or none of what a search matches.</param>
+/// <param name="Only">Of those, only the cases whose label holds this.</param>
+/// <param name="Runs">Of those, the runs after the first.</param>
+/// <param name="Vacuum">Whether a database already filled is analyzed again before it's measured.</param>
+public sealed record SearchBenchOptions(bool Cap, string? Only, int Runs, bool Vacuum);
+
 public sealed class SearchBenchDb(DbContextOptions<SearchBenchDb> options) : DbContext(options)
 {
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
@@ -78,8 +84,9 @@ public static class SearchBenchmark
     /// <param name="image">The Postgres image a container is started from for the run.</param>
     /// <param name="at">A server of the caller's own to run on instead (its master's connection string), kept between runs: a
     /// database already filled there is measured again without being made again.</param>
-    public static async Task RunAsync(string image, string? at = null)
+    public static async Task RunAsync(string image, string? at = null, SearchBenchOptions? options = null)
     {
+        options ??= new SearchBenchOptions(false, null, 7, true);
         await using var postgres = at is null ? new PostgreSqlBuilder(image).WithCommand("-c", "fsync=off", "-c", "shared_buffers=512MB")
             .WithCreateParameterModifier(p => p.HostConfig!.ShmSize = 512L * 1024 * 1024).Build() : null;
         if (postgres is not null)
@@ -117,8 +124,11 @@ public static class SearchBenchmark
                     await ExecAsync(owner, string.Join("\n", install.Operations.OfType<Microsoft.EntityFrameworkCore.Migrations.Operations.SqlOperation>().Select(o => o.Sql)));
                 }
                 await ExecAsync(owner, LeveeSchema.FillSearch());
-                await ExecAsync(master, "vacuum analyze");
-                await MeasureAsync(image, owner, app);
+                if (options.Vacuum)
+                {
+                    await ExecAsync(master, "vacuum analyze");
+                }
+                await MeasureAsync(image, owner, app, options);
                 return;
             }
         }
@@ -157,11 +167,16 @@ public static class SearchBenchmark
             await ExecAsync(owner, "create table customers_trgm (like customers_plain including all); create index on customers_trgm using gin (\"Name\" gin_trgm_ops);"
                 + LeveeSchema.Isolation("customers_trgm", "Tenant") + LeveeSchema.Grants("app"));
         }
-        await MeasureAsync(image, owner, app);
+        await MeasureAsync(image, owner, app, options);
     }
 
-    private static async Task MeasureAsync(string image, NpgsqlDataSource owner, NpgsqlDataSource app)
+    private static async Task MeasureAsync(string image, NpgsqlDataSource owner, NpgsqlDataSource app, SearchBenchOptions options)
     {
+        if (options.Cap)
+        {
+            await MeasureCapAsync(image, app, options);
+            return;
+        }
 
         var cases = new (string Label, string Tenant, string Text, bool Filtered)[]
         {
@@ -239,6 +254,71 @@ public static class SearchBenchmark
         }
         Console.WriteLine($"| one row inserted | {string.Join(" | ", single)} |");
         Console.WriteLine($"| 10,000 rows in one statement | {string.Join(" | ", bulk)} |");
+    }
+
+    /// <summary>
+    /// Levee's search alone where the app's filter keeps few or none of what it matches: the first run (a connection of its own,
+    /// nothing of it planned or cached by the search before) and the median after.
+    /// </summary>
+    private static async Task MeasureCapAsync(string image, NpgsqlDataSource app, SearchBenchOptions options)
+    {
+        var only = options.Only;
+        var cases = new (string Label, string Tenant, string Text, string Filter)[]
+        {
+            ("500k tenant, typo `jonh smth`", "big", "jonh smth", "none"),
+            ("500k tenant, 2-letter prefix `jo`", "big", "jo", "none"),
+            ("500k tenant, `jo`, a filter keeping 1%", "big", "jo", "1%"),
+            ("500k tenant, `jo`, a filter keeping none", "big", "jo", "nothing"),
+            ("100,000 matching `zulu`, a filter keeping none", "same", "zulu", "nothing"),
+            ("100,000 matching prefix `zu`, a filter keeping none", "same", "zu", "nothing"),
+            ("500,000 matching `member`, a filter keeping none", "same", "member", "nothing"),
+            ("500,000 matching prefix `me`, a filter keeping none", "same", "me", "nothing"),
+        };
+        Console.WriteLine();
+        Console.WriteLine($"| Read ({image}) | first run | warm | rows | truncated |");
+        Console.WriteLine("|---|---:|---:|---:|---|");
+        foreach (var (label, tenant, text, filter) in cases)
+        {
+            if (only is not null && !label.Contains(only, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            var truncated = false;
+            var (first, warm, rows) = await TimeFirstAsync(app, tenant, options.Runs, async db =>
+            {
+                var set = db.Set<BenchCustomer>().AsNoTracking();
+                var page = await (filter switch
+                {
+                    "1%" => set.Where(c => c.Email!.EndsWith("00@example.com")),
+                    "nothing" => set.Where(c => c.Email == "nobody"),
+                    _ => set,
+                }).SearchAsync(text, 20, CancellationToken.None);
+                truncated = page.Truncated;
+                return page.Rows.Count;
+            });
+            Console.WriteLine($"| {label} | {Ms(first)} | {Ms(warm)} | {rows} | {truncated} |");
+        }
+    }
+
+    private static async Task<(TimeSpan First, TimeSpan Median, int Rows)> TimeFirstAsync(NpgsqlDataSource app, string tenant, int runs, Func<SearchBenchDb, Task<int>> read)
+    {
+        var times = new List<TimeSpan>();
+        var rows = 0;
+        for (var i = 0; i <= runs; i++)
+        {
+            await using var db = new SearchBenchDb(new DbContextOptionsBuilder<SearchBenchDb>().UseNpgsql(app).Options);
+            using var guard = LeveeOwner.Run();
+            await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted);
+            await db.Database.ExecuteSqlRawAsync("set transaction read only");
+            await db.Database.ExecuteSqlAsync($"select set_config('levee.scope', {tenant}, true)");
+            var watch = Stopwatch.StartNew();
+            rows = await read(db);
+            watch.Stop();
+            await tx.CommitAsync();
+            times.Add(watch.Elapsed);
+        }
+        var warm = times.Skip(1).Order().ToList();
+        return (times[0], warm[warm.Count / 2], rows);
     }
 
     private static string Ms(TimeSpan t) => $"{t.TotalMilliseconds.ToString("F1", CultureInfo.InvariantCulture)} ms";
@@ -339,5 +419,10 @@ public static class SearchBenchmark
           null, 'wide' || g || '@example.com', null
         from generate_series(1, 100000) g;
         insert into customers select * from customers_plain;
+        -- Searched alone, so what's by hand reads the same table as before: a tenant of 500,000 rows sharing one word, a fifth of
+        -- them another, for a filter that keeps nothing of what a search matches.
+        insert into customers ("Id", "Tenant", "Name", "Company", "Email", "Phone")
+        select gen_random_uuid(), 'same', 'Member K' || g, case when g % 5 = 0 then 'Zulu Holdings' end, 'same' || g || '@example.com', null
+        from generate_series(1, 500000) g;
         """;
 }

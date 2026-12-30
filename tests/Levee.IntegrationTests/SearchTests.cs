@@ -255,7 +255,7 @@ public sealed class SearchTests(PostgresFixture postgres) : IClassFixture<Postgr
     }
 
     [Fact]
-    public async Task Best_first_an_identifier_then_the_exact_word_its_prefix_a_word_containing_it_and_a_typo_then_the_key()
+    public async Task Best_first_an_identifier_then_the_exact_word_its_prefix_a_word_containing_it_and_a_typo_then_the_highest_key()
     {
         await TablesAsync();
         using var host = Host();
@@ -271,7 +271,7 @@ public sealed class SearchTests(PostgresFixture postgres) : IClassFixture<Postgr
             new Contact { Id = ids[0], Tenant = tenant, Name = "Mark Exact A", Company = "Smith" },
             new Contact { Id = ids[2], Tenant = tenant, Name = "Code Holder", Code = "SMITH" });
 
-        Assert.Equal("Code Holder, Mark Exact A, Mark Exact B, Mark Prefix, Mark Inside, Mark Typo", Names(await SearchAsync(host, tenant, "smith")));
+        Assert.Equal("Code Holder, Mark Exact B, Mark Exact A, Mark Prefix, Mark Inside, Mark Typo", Names(await SearchAsync(host, tenant, "smith")));
         await host.StopAsync(Ct);
     }
 
@@ -449,8 +449,12 @@ public sealed class SearchTests(PostgresFixture postgres) : IClassFixture<Postgr
         await host.StopAsync(Ct);
     }
 
+    /// <summary>
+    /// A row kept only past the first thousand candidates is found by reading on; a page full among them is the first the filters
+    /// keep. Neither is truncated: every candidate was ranked.
+    /// </summary>
     [Fact]
-    public async Task Candidates_past_a_thousand_say_so_even_on_an_empty_page_and_a_thousand_dont()
+    public async Task Candidates_past_a_thousand_are_read_on_until_the_page_is_full_or_none_are_left()
     {
         await TablesAsync();
         using var host = Host();
@@ -461,13 +465,13 @@ public sealed class SearchTests(PostgresFixture postgres) : IClassFixture<Postgr
         await KeepAsync(capped, 1000);
         await KeepAsync(whole, 999);
 
-        var empty = await SearchAsync(host, capped, "ana reyes", 20, q => q.Where(c => c.Active));
+        var past = await SearchAsync(host, capped, "ana reyes", 20, q => q.Where(c => c.Active));
         var full = await SearchAsync(host, capped, "ana reyes", 20);
         var last = await SearchAsync(host, whole, "ana reyes", 20, q => q.Where(c => c.Active));
         var none = await SearchAsync(host, whole, "zzz", 20);
 
-        Assert.Equal((0, true), (empty.Rows.Count, empty.Truncated));
-        Assert.Equal((20, true), (full.Rows.Count, full.Truncated));
+        Assert.Equal((1, false), (past.Rows.Count, past.Truncated));
+        Assert.Equal((20, false), (full.Rows.Count, full.Truncated));
         Assert.Equal((1, false), (last.Rows.Count, last.Truncated));
         Assert.Equal((0, false), (none.Rows.Count, none.Truncated));
         await host.StopAsync(Ct);
@@ -622,9 +626,9 @@ public sealed class SearchTests(PostgresFixture postgres) : IClassFixture<Postgr
         Assert.Equal(0, await DirectAsync(tenant, "wanda", membered: true));
     }
 
-    /// <summary>Makes the tenant's row at <paramref name="offset"/> in the key's order, as Postgres orders it, the one its filter keeps.</summary>
+    /// <summary>Makes the tenant's row at <paramref name="offset"/> in the order ties fall, highest key first as Postgres orders it, the one its filter keeps.</summary>
     private async Task<Guid> KeepAsync(string tenant, int offset) => Guid.Parse(await postgres.TextAsync($"""
-        update contacts set "Active" = true where "Id" = (select "Id" from contacts where "Tenant" = $1 order by "Id" offset {offset} limit 1) returning "Id"
+        update contacts set "Active" = true where "Id" = (select "Id" from contacts where "Tenant" = $1 order by "Id" desc offset {offset} limit 1) returning "Id"
         """, tenant));
 
     /// <summary>The hits <c>levee_search</c> answers the app's role directly, in a transaction set as <paramref name="scope"/>'s.</summary>

@@ -362,8 +362,8 @@ public sealed class SearchPageTests(PostgresFixture postgres) : IClassFixture<Po
         return page!;
     }
 
-    /// <summary>Ids as Postgres orders a uuid (by its text, not as a Guid compares), so ties by key are predictable.</summary>
-    private static Guid[] Ids(int count) => [.. Enumerable.Range(0, count).Select(_ => Guid.NewGuid()).OrderBy(id => id.ToString(), StringComparer.Ordinal)];
+    /// <summary>Ids in the order ties fall, highest first as Postgres orders a uuid (by its text, not as a Guid compares).</summary>
+    private static Guid[] Ids(int count) => [.. Enumerable.Range(0, count).Select(_ => Guid.NewGuid()).OrderByDescending(id => id.ToString(), StringComparer.Ordinal)];
 
     private static PagedOrder Order(string tenant, Guid id, string title, int lines, PagedCustomer? customer = null) => new()
     {
@@ -418,12 +418,12 @@ public sealed class SearchPageTests(PostgresFixture postgres) : IClassFixture<Po
             Subject = $"{word} refund",
             Replies = [.. Enumerable.Range(0, Children[i]).Select(r => new PagedReply { Id = Guid.CreateVersion7(), Tenant = tenant, TicketId = $"ticket-{ids[i + 1]}", Body = $"reply {r}" })],
         }).ToList();
-        // A tie with the first whose key differs from it only by case: the column's collation puts -a first, ordinal -Z.
+        // A tie with the first whose key differs from it only by case: highest first, the column's collation puts -Z first, ordinal -a.
         var tie = tickets[0].Id + "-a";
         tickets[0] = new PagedTicket { Id = tickets[0].Id + "-Z", Tenant = tenant, Subject = tickets[0].Subject, Replies = [.. tickets[0].Replies.Select(r => new PagedReply { Id = r.Id, Tenant = tenant, TicketId = tickets[0].Id + "-Z", Body = r.Body })] };
         tickets.Add(new PagedTicket { Id = tie, Tenant = tenant, Subject = "Smith refund", Replies = [new() { Id = Guid.CreateVersion7(), Tenant = tenant, TicketId = tie, Body = "tied" }] });
         await AddAsync(tenant, [.. tickets]);
-        string[] tied = [tie, tickets[0].Id];
+        string[] tied = [tickets[0].Id, tie];
 
         var all = await SearchAsync(tenant, db => db.Set<PagedTicket>(), "smith");
         var three = await SearchAsync(tenant, db => db.Set<PagedTicket>(), "smith", take: 3);
@@ -436,20 +436,45 @@ public sealed class SearchPageTests(PostgresFixture postgres) : IClassFixture<Po
         Assert.False(three.Truncated);
     }
 
+    /// <summary>
+    /// Rows the filters keep only past the first thousand candidates are read on to, each with what it auto-includes and owns,
+    /// under the model's query filter and the query's tag, tracked; a page full among the first thousand is the first rows kept.
+    /// Neither says truncated.
+    /// </summary>
     [Fact]
-    public async Task Past_a_thousand_candidates_the_page_says_truncated_even_when_the_filters_keep_none_and_loads_its_children()
+    public async Task Past_a_thousand_candidates_the_rows_kept_are_read_on_to_with_their_children_tag_and_query_filter()
     {
         var tenant = NewTenant();
-        await AddAsync(tenant, [.. Enumerable.Range(0, 1001).Select(i => Order(tenant, Guid.CreateVersion7(), "Ana Reyes", i % 3))]);
+        var ids = Ids(1004);
+        var orders = ids.Select((id, i) => Order(tenant, id, "Ana Reyes", i % 3)).ToList();
+        // The three lowest keys, past the first thousand: rush, rush but archived, rush.
+        foreach (var i in new[] { 1001, 1002, 1003 })
+        {
+            orders[i].Rush = true;
+        }
+        orders[1002].Archived = true;
+        await AddAsync(tenant, [.. orders]);
+        var commands = new BetweenReads(() => Task.CompletedTask);
 
-        var none = await SearchAsync(tenant, db => db.Set<PagedOrder>().Where(o => o.Rush), "ana reyes");
+        SearchPage<PagedOrder>? rush = null;
+        var tracked = false;
+        await InScopeAsync(tenant, async db =>
+        {
+            rush = await db.Set<PagedOrder>().Where(o => o.Rush).TagWith("past the cap").SearchAsync("ana reyes", 20, Ct);
+            tracked = rush.Rows.All(o => db.Entry(o).State == EntityState.Unchanged);
+        }, commands);
         var page = await SearchAsync(tenant, db => db.Set<PagedOrder>(), "ana reyes", take: 20);
 
-        Assert.Equal((0, true), (none.Rows.Count, none.Truncated));
-        Assert.Equal((20, true), (page.Rows.Count, page.Truncated));
-        Assert.Equal(page.Rows.Select(o => o.Id).OrderBy(id => id.ToString(), StringComparer.Ordinal), page.Rows.Select(o => o.Id));
-        Assert.Contains(page.Rows, o => o.Lines.Count > 0);
-        Assert.All(page.Rows, o => Assert.Equal(o.Lines.Count, o.Notes.Count));
+        Assert.Equal([ids[1001], ids[1003]], rush!.Rows.Select(o => o.Id));
+        Assert.False(rush.Truncated);
+        Assert.Equal([2, 1], rush.Rows.Select(o => o.Lines.Count));
+        Assert.All(rush.Rows, o => Assert.Equal(o.Lines.Count, o.Notes.Count));
+        Assert.True(tracked);
+        Assert.Equal(2, commands.Commands.Count(c => c.Contains("levee_search_", StringComparison.Ordinal)));
+        Assert.Equal(3, commands.Commands.Count);
+        Assert.All(commands.Commands, c => Assert.Contains("past the cap", c, StringComparison.Ordinal));
+        Assert.Equal(ids.Take(20), page.Rows.Select(o => o.Id));
+        Assert.False(page.Truncated);
     }
 
     /// <summary>

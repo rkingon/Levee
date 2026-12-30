@@ -517,6 +517,24 @@ internal static class SearchProof
     /// <summary>Postgres's order of uuids: their bytes, which is their text's.</summary>
     public static int CompareKeys(Guid a, Guid b) => string.CompareOrdinal(a.ToString(), b.ToString());
 
+    /// <summary>The most candidates a search ranks before its page is said to be truncated.</summary>
+    public const int Ceiling = 100_000;
+
+    /// <summary>
+    /// A page as docs/search.md says it's taken: every candidate (a row <paramref name="rank"/> finds) by rank then the highest key,
+    /// the first <paramref name="take"/> of the best <see cref="Ceiling"/> that <paramref name="keeps"/> keeps, each with its place
+    /// among the candidates; truncated where they're fewer than <paramref name="take"/> and candidates were left past the ceiling.
+    /// </summary>
+    public static (List<(T Row, int Position)> Page, bool Truncated) Page<T>(IEnumerable<T> rows, Func<T, Guid> key, Func<T, int?> rank, Func<T, bool> keeps, int take)
+    {
+        var candidates = rows.Where(r => rank(r) is not null)
+            .OrderBy(rank).ThenByDescending(key, Comparer<Guid>.Create(CompareKeys))
+            .Select((r, i) => (Row: r, Position: i))
+            .ToList();
+        var page = candidates.Take(Ceiling).Where(c => keeps(c.Row)).Take(take).ToList();
+        return (page, page.Count < take && candidates.Count > Ceiling);
+    }
+
     // ---- What a fresh fill would hold. ----
 
     /// <summary>A row of a searched table as the owner reads it past row-level security: its key, scope and each searched column's text.</summary>

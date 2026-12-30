@@ -6,8 +6,8 @@ namespace Levee.IntegrationTests;
 
 /// <summary>
 /// What a page holds, held to an exhaustive reference computed here from what docs/search.md says, on rows made at random from a
-/// fixed seed: every query's page is the reference's best rows the filters keep, in its order, around and past the cap, and its
-/// Truncated says exactly whether the candidates were capped.
+/// fixed seed: every query's page is the reference's best rows the filters keep, in its order, around and past the first thousand
+/// candidates, and its Truncated says exactly whether the ceiling left out rows the filters keep.
 /// </summary>
 public sealed class SearchProofCompletenessTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
 {
@@ -124,19 +124,21 @@ public sealed class SearchProofCompletenessTests(PostgresFixture postgres) : ICl
         new("score % 3 = 0", r => r.Score % 3 == 0, q => q.Where(r => r.Score % 3 == 0)),
         new("score < 40", r => r.Score < 40, q => q.Where(r => r.Score < 40)),
         new("globex, score > 500", r => r.Company == "Globex" && r.Score > 500, q => q.Where(r => r.Company == "Globex").Where(r => r.Score > 500)),
+        // Few or none kept: a broad search's page is read past the first thousand candidates.
+        new("score > 990", r => r.Score > 990, q => q.Where(r => r.Score > 990)),
+        new("score < 0", _ => false, q => q.Where(r => r.Score < 0)),
     ];
 
-    private static (List<Guid> Page, bool Truncated) Expected(List<Made> rows, string tenant, string text, SearchTypos typos, bool identifiers, Func<Made, bool> keeps, bool queryFilter, int take)
+    /// <summary>The reference's page of <paramref name="text"/>, and how many of its rows lie past the first thousand candidates.</summary>
+    private static (List<Guid> Page, bool Truncated, int Past) Expected(List<Made> rows, string tenant, string text, SearchTypos typos, bool identifiers, Func<Made, bool> keeps, bool queryFilter, int take)
     {
         var candidates = rows.Where(r => r.Tenant == tenant)
             .Select(r => (Row: r, Rank: SearchProof.Rank(text,
                 identifiers ? [.. SearchProof.Words(r.Name), .. SearchProof.Words(r.Company), .. SearchProof.Words(r.Note)] : SearchProof.Words(r.Name),
                 identifiers ? [("email", r.Email), ("phone", r.Phone), ("code", r.Code)] : [], typos)))
-            .Where(c => c.Rank is not null)
-            .OrderBy(c => c.Rank).ThenBy(c => c.Row.Id, Comparer<Guid>.Create(SearchProof.CompareKeys))
             .ToList();
-        var page = candidates.Take(1000).Where(c => keeps(c.Row) && (!queryFilter || !c.Row.Hidden)).Take(take).Select(c => c.Row.Id).ToList();
-        return (page, candidates.Count > 1000);
+        var (page, truncated) = SearchProof.Page(candidates, c => c.Row.Id, c => c.Rank, c => keeps(c.Row) && (!queryFilter || !c.Row.Hidden), take);
+        return ([.. page.Select(p => p.Row.Row.Id)], truncated, page.Count(p => p.Position >= 1000));
     }
 
     /// <summary>
@@ -145,7 +147,7 @@ public sealed class SearchProofCompletenessTests(PostgresFixture postgres) : ICl
     /// under the stricter of the declared and the asked, and asked again, the same.
     /// </summary>
     [Fact]
-    public async Task Every_page_is_the_references_best_rows_the_filters_keep_and_truncated_says_whether_candidates_were_capped()
+    public async Task Every_page_is_the_references_best_rows_the_filters_keep_past_the_first_thousand_and_never_truncated_short_of_the_ceiling()
     {
         var random = new Random(3200);
         var rows = Rows(random, "acme", 2600).Concat(Rows(random, "globex", 600)).ToList();
@@ -154,7 +156,7 @@ public sealed class SearchProofCompletenessTests(PostgresFixture postgres) : ICl
         var queries = Queries(random, rows);
 
         var wrong = new List<string>();
-        var capped = 0;
+        var past = 0;
         await using var connection = new NpgsqlConnection(db.App);
         await connection.OpenAsync(Ct);
         await using var tx = await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, Ct);
@@ -165,20 +167,21 @@ public sealed class SearchProofCompletenessTests(PostgresFixture postgres) : ICl
         await using var context = new ProofDb(new DbContextOptionsBuilder<ProofDb>().UseNpgsql(connection).Options);
         await context.Database.UseTransactionAsync(tx, Ct);
         var takes = new[] { 1, 7, 20, 100 };
-        for (var q = 0; q < queries.Count; q++)
+        // Each query under one filter in turn; then the broadest under every filter.
+        var asked = queries.Select((text, q) => (Text: text, Filter: Filters[q % Filters.Length], Take: takes[(q / Filters.Length) % takes.Length], Q: q))
+            .Concat(new[] { "maria", "ma", "mar", "jon" }.SelectMany((text, i) => Filters.Select((filter, f) => (Text: text, Filter: filter, Take: takes[(i + f) % takes.Length], Q: queries.Count + i * Filters.Length + f))))
+            .ToList();
+        foreach (var (text, filter, take, q) in asked)
         {
-            var text = queries[q];
-            var filter = Filters[q % Filters.Length];
-            var take = takes[(q / Filters.Length) % takes.Length];
-            SearchTypos? asked = (q / 3 % 4) switch { 0 => null, 1 => SearchTypos.Forgiven, 2 => SearchTypos.Fewer, _ => SearchTypos.None };
+            SearchTypos? strictness = (q / 3 % 4) switch { 0 => null, 1 => SearchTypos.Forgiven, 2 => SearchTypos.Fewer, _ => SearchTypos.None };
             Task<SearchPage<T>> SearchAsync<T>(IQueryable<T> query)
-                where T : class => asked is { } typos ? query.SearchAsync(text, take, typos, Ct) : query.SearchAsync(text, take, Ct);
+                where T : class => strictness is { } typos ? query.SearchAsync(text, take, typos, Ct) : query.SearchAsync(text, take, Ct);
             var page = await SearchAsync(filter.Apply(context.Set<ProofRow>().AsNoTracking()));
-            var (expected, truncated) = Expected(rows, "acme", text, SearchProof.Stricter(SearchTypos.Forgiven, asked), identifiers: true, filter.Keeps, queryFilter: true, take);
-            capped += truncated ? 1 : 0;
+            var (expected, truncated, beyond) = Expected(rows, "acme", text, SearchProof.Stricter(SearchTypos.Forgiven, strictness), identifiers: true, filter.Keeps, queryFilter: true, take);
+            past += beyond;
             if (!page.Rows.Select(r => r.Id).SequenceEqual(expected) || page.Truncated != truncated)
             {
-                wrong.Add($"'{text}' [{filter.Name}, take {take}, asked {asked?.ToString() ?? "nothing"}]: expected {expected.Count} truncated {truncated} [{string.Join(", ", expected.Take(5))}], "
+                wrong.Add($"'{text}' [{filter.Name}, take {take}, asked {strictness?.ToString() ?? "nothing"}]: expected {expected.Count} truncated {truncated} [{string.Join(", ", expected.Take(5))}], "
                     + $"found {page.Rows.Count} truncated {page.Truncated} [{string.Join(", ", page.Rows.Take(5).Select(r => r.Id))}]");
             }
             var again = await SearchAsync(filter.Apply(context.Set<ProofRow>().AsNoTracking()));
@@ -189,18 +192,18 @@ public sealed class SearchProofCompletenessTests(PostgresFixture postgres) : ICl
 
             var fewer = await SearchAsync(context.Set<ProofFewerRow>().AsNoTracking().Where(r => filter.Name != "score < 40" || r.Score < 40));
             var made = rows.ToDictionary(r => r.Id);
-            var (expectedFewer, truncatedFewer) = Expected(rows, "acme", text, SearchProof.Stricter(SearchTypos.Fewer, asked), identifiers: false,
+            var (expectedFewer, truncatedFewer, _) = Expected(rows, "acme", text, SearchProof.Stricter(SearchTypos.Fewer, strictness), identifiers: false,
                 r => filter.Name != "score < 40" || r.Score < 40, queryFilter: false, take);
             if (!fewer.Rows.Select(r => r.Id).SequenceEqual(expectedFewer) || fewer.Truncated != truncatedFewer)
             {
-                wrong.Add($"fewer '{text}' take {take}, asked {asked?.ToString() ?? "nothing"}: expected {expectedFewer.Count} truncated {truncatedFewer} [{string.Join(", ", expectedFewer.Take(5).Select(id => made[id].Name))}], "
+                wrong.Add($"fewer '{text}' take {take}, asked {strictness?.ToString() ?? "nothing"}: expected {expectedFewer.Count} truncated {truncatedFewer} [{string.Join(", ", expectedFewer.Take(5).Select(id => made[id].Name))}], "
                     + $"found {fewer.Rows.Count} truncated {fewer.Truncated} [{string.Join(", ", fewer.Rows.Take(5).Select(r => r.Name))}]");
             }
         }
         await tx.RollbackAsync(Ct);
 
         Assert.True(wrong.Count == 0, string.Join("\n", wrong));
-        // The corpus does reach past the cap, so the cap's side of the reference is exercised.
-        Assert.True(capped >= 3, $"only {capped} queries were capped");
+        // Pages do hold rows past the first thousand candidates, so the steps past them are exercised.
+        Assert.True(past >= 20, $"only {past} rows were found past the first thousand candidates");
     }
 }

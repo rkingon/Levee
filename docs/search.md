@@ -14,7 +14,11 @@ as patterns.
 The fields a record is found by, on its mapping: words (typos forgiven, the last word a prefix, in any order across fields,
 case, accents and punctuation ignored; a text field, or a whole number, such as a model year or a stock number, by its digits)
 and identifiers, each matched whole by its own normalisation. A field may be words and one identifier at once (`s.Words(x =>
-x.Phone).Phone(x => x.Phone)`: the number typed whole is the phone, a part of it among a name's words is a word):
+x.Phone).Phone(x => x.Phone)`: the number typed whole is the phone, a part of it among a name's words is a word). An email
+so declared (`s.Words(x => x.Email).Email(x => x.Email)`) is found whole, by the part before the `@` as typed (`maria.garcia`
+finds `maria.garcia370@example.com`), and by each of its words, the domain's too: `example` finds everyone there. That suits
+few apps, since the last word typed is a prefix: `co` matches every .com address and `gm` every Gmail one. Words of the part
+before the `@` alone are planned for a later release.
 
 <!-- snippet: search-model -->
 ```csharp
@@ -77,7 +81,8 @@ public sealed record FindCustomers(string Tenant, string Text) : IOperation<Cust
     string IScopedOperation.ScopeKey => Tenant;
 }
 
-// Truncated: more than a thousand customers matched, so some the page could have shown were left out: type more.
+// Truncated: the search reached its ceiling before the filters filled the page, so customers it could have shown may be left
+// out: type more. A full page is the sign more may match.
 public sealed record CustomersFound(IReadOnlyList<CustomerView> Customers, bool Truncated);
 ```
 <!-- end-snippet -->
@@ -136,20 +141,37 @@ call asks (never more), the filters a search reads under, and how many rows a pa
   that word matched exactly where it's the row's email whole (`jose j.oconnor@example.com`), though the email isn't searched as
   words.
 - **Best first.** An identifier matched whole, then a phone's end, then by how the words match, each word scored exact,
-  prefix, inside a word, then by its typos, a typo of the first letter counting as more (`jon` ranks John above Ron); then by
-  key, so the order is stable.
+  prefix, inside a word, then by its typos, a typo of the first letter counting as more (`jon` ranks John above Ron); then the
+  highest key first, in the key column's own collation, so the order is stable: newest first where keys are time-ordered (a
+  UUIDv7, an identity), and a text key in reverse alphabetical order
+  ([why](decisions/search-ties-list-the-highest-key-first.md)).
 - **Text, never patterns.** `%`, `_` and `\` are punctuation, dropped like any; a search of nothing but punctuation, or blank,
   finds nothing. A search holding a NUL (which no Postgres text can), or past 256 characters or 8 words, is answered
   `input.invalid`.
 
 ## A page, and when it's capped
 
-`SearchAsync` ranks at most a thousand candidates in the caller's scope, then left joins them to the rows the query's filters
-keep, so the filters are applied before the page is taken: a common name whose first hundred candidates the filter drops
-still finds the next. Past a thousand, `Truncated` says the filters may have kept rows left out past the cap, on an empty page
-too: the reader narrows the search (another word, a longer one). `SearchAsync` takes the set with `Where` only (and
+`SearchAsync` ranks the best thousand candidates in the caller's scope, left joins them to the rows the query's filters keep,
+and takes the page from those, so the filters are applied before the page is taken: a common name whose first hundred
+candidates the filter drops still finds the next. Where the filters keep less than a page of them and more candidates are
+left, it ranks again, the best 10,000, then the best 100,000, each time taking the whole page afresh from those in one
+statement, until the page is full or every candidate is ranked. So a page is exactly the first rows the filters keep, by rank
+then the highest key, wherever they fall. A page the first thousand fills, or a search with fewer candidates, is one statement
+as before; each step after works out every match again, so a filter keeping almost nothing of a broad search costs most
+([below](#what-it-costs)).
+
+The ceiling is 100,000 candidates. `Truncated` says rows the filters keep may have been left out: the page is short of its take
+(empty, perhaps) and candidates were left past the ceiling, or, rarely, Levee's re-read of a candidate under the table's policy
+dropped one (a policy added since the caller's snapshot: [what holds it](#what-holds-it)). A full page is never truncated,
+however many candidates are behind it: it holds the first rows the filters keep. So `Truncated` asks the reader to narrow the
+search (another word, a longer one), never to loosen it, and a full page (`Rows.Count == take`) is the sign more may match: an
+app that tells its reader to narrow a broad search says so on a full page too. `SearchAsync` takes the set with `Where` only (and
 `AsNoTracking`, `AsTracking`, `IgnoreAutoIncludes`, `TagWith`); a projection, an order or a join is refused, and is the app's
 after.
+
+Read committed, each step ranks in a snapshot of its own, and the page is the last step's whole, never pieced from two: a write
+committed between two steps is seen as the later one sees it, and no row comes twice. Under repeatable read or serializable,
+every step sees one snapshot. Cancelled, a search ranks no further than the step under way.
 
 The page is read in two steps: its keys, as above, then its rows by key through the same query, so what it auto-includes
 (collections and references) and owns is loaded, its filters and the policy hold again, and it's tracked and tagged as the
@@ -167,6 +189,11 @@ a search in a tenant of 500 rows takes 2 to 3 ms, and in a tenant of 500,000, 12
 to 190 ms and `pg_trgm` by hand 400 to 560 ms. A tenant of 100,000 distinct words takes about 50 ms for a typo, as long as
 ILIKE by hand there. A naive search by hand in a small tenant reads the whole table (about 30 ms); one that names the
 tenant explicitly reads only its rows (under 1 ms), a little faster than Levee's search there.
+
+A filter keeping less than a page of the best thousand candidates costs a step more each time: in the tenant of 500,000, `jo`
+with a filter keeping 1% takes about 60 to 70 ms and with one keeping none about 190 ms, where the search that stopped at a
+thousand took 20 ms and found less; a word all 500,000 rows share, with a filter keeping none, 0.9 to 1.4 s through the
+ceiling, against 2.4 to 4.5 s ranking them all ([benchmarks](benchmarks.md#a-filter-keeping-few-of-a-broad-search)).
 
 Every write pays for its words in its own transaction: an insert of one row about a millisecond more than unsearched
 (1.2 ms against 0.4), and an insert of 10,000 rows of almost all new words in one statement about 14 times as long (820 to
