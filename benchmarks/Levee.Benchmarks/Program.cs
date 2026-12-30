@@ -14,6 +14,16 @@ using Sample.Adapters;
 using Sample.Contracts;
 using Testcontainers.PostgreSql;
 
+if (args is ["search", ..])
+{
+    // LEVEE_BENCH_CASES=cap measures only filters keeping few or none of what's matched (LEVEE_BENCH_ONLY: one case by its label;
+    // LEVEE_BENCH_RUNS: runs after the first); LEVEE_BENCH_VACUUM=off skips analyzing a database already filled.
+    await Levee.Benchmarks.SearchBenchmark.RunAsync(args.Length > 1 ? args[1] : "postgres:17-alpine", args.Length > 2 ? args[2] : null,
+        new Levee.Benchmarks.SearchBenchOptions(Environment.GetEnvironmentVariable("LEVEE_BENCH_CASES") == "cap", Environment.GetEnvironmentVariable("LEVEE_BENCH_ONLY"),
+            int.Parse(Environment.GetEnvironmentVariable("LEVEE_BENCH_RUNS") ?? "7", System.Globalization.CultureInfo.InvariantCulture),
+            Environment.GetEnvironmentVariable("LEVEE_BENCH_VACUUM") != "off"));
+    return;
+}
 BenchmarkRunner.Run<Levee.Benchmarks.PipelineBenchmarks>(args: args);
 
 namespace Levee.Benchmarks

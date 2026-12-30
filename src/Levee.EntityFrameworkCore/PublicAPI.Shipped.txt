@@ -126,3 +126,19 @@ static Levee.EntityFrameworkCore.LeveeOwner.GrantMembershipAsync(System.Data.Com
 static Levee.EntityFrameworkCore.LeveeOwner.GrantMembershipAsync(System.Data.Common.DbTransaction! transaction, string! partition, string! subject, System.Collections.Generic.IReadOnlyCollection<Levee.MembershipRole!>! roles, string! schema, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
 static Levee.EntityFrameworkCore.LeveeOwner.GrantParentMembershipAsync(System.Data.Common.DbTransaction! transaction, string! parent, string! subject, System.Collections.Generic.IReadOnlyCollection<Levee.MembershipRole!>! roles, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
 static Levee.EntityFrameworkCore.LeveeOwner.GrantParentMembershipAsync(System.Data.Common.DbTransaction! transaction, string! parent, string! subject, System.Collections.Generic.IReadOnlyCollection<Levee.MembershipRole!>! roles, string! schema, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
+Levee.EntityFrameworkCore.LeveeSearchExtensions
+Levee.EntityFrameworkCore.SearchBuilder<T>
+Levee.EntityFrameworkCore.SearchBuilder<T>.Code(System.Linq.Expressions.Expression<System.Func<T!, object?>!>! field) -> Levee.EntityFrameworkCore.SearchBuilder<T!>!
+Levee.EntityFrameworkCore.SearchBuilder<T>.Email(System.Linq.Expressions.Expression<System.Func<T!, object?>!>! field) -> Levee.EntityFrameworkCore.SearchBuilder<T!>!
+Levee.EntityFrameworkCore.SearchBuilder<T>.Phone(System.Linq.Expressions.Expression<System.Func<T!, object?>!>! field) -> Levee.EntityFrameworkCore.SearchBuilder<T!>!
+Levee.EntityFrameworkCore.SearchBuilder<T>.Typos(Levee.EntityFrameworkCore.SearchTypos typos) -> Levee.EntityFrameworkCore.SearchBuilder<T!>!
+Levee.EntityFrameworkCore.SearchBuilder<T>.Words(params System.Linq.Expressions.Expression<System.Func<T!, object?>!>![]! fields) -> Levee.EntityFrameworkCore.SearchBuilder<T!>!
+Levee.EntityFrameworkCore.SearchTypos
+Levee.EntityFrameworkCore.SearchTypos.Fewer = 1 -> Levee.EntityFrameworkCore.SearchTypos
+Levee.EntityFrameworkCore.SearchTypos.Forgiven = 0 -> Levee.EntityFrameworkCore.SearchTypos
+Levee.EntityFrameworkCore.SearchTypos.None = 2 -> Levee.EntityFrameworkCore.SearchTypos
+static Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions.EnableDeclaredSearch(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, Microsoft.EntityFrameworkCore.Metadata.IModel! targetModel, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!
+static Levee.EntityFrameworkCore.LeveeSchema.FillSearch(string! schema = "public") -> string!
+static Levee.EntityFrameworkCore.LeveeSearchExtensions.HasSearch<T>(this Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<T!>! entity, System.Action<Levee.EntityFrameworkCore.SearchBuilder<T!>!>! search) -> Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<T!>!
+static Levee.EntityFrameworkCore.LeveeSearchExtensions.SearchAsync<T>(this System.Linq.IQueryable<T!>! query, string! text, int take, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.SearchPage<T!>!>!
+static Levee.EntityFrameworkCore.LeveeSearchExtensions.SearchAsync<T>(this System.Linq.IQueryable<T!>! query, string! text, int take, Levee.EntityFrameworkCore.SearchTypos typos, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.SearchPage<T!>!>!

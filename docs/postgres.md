@@ -54,6 +54,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         });
         modelBuilder.MapTeams();
         modelBuilder.MapCampaigns();
+        modelBuilder.MapCustomers();
         modelBuilder.MapConnections();
         modelBuilder.MapSentMessages();
         modelBuilder.MapWebhookAccounts();
@@ -579,6 +580,15 @@ public static async Task RunAsync(NpgsqlDataSource owner, string app, string job
         await db.Database.MigrateAsync(ct);
     }
     await using var connection = await owner.OpenConnectionAsync(ct);
+
+    // A searched table its migration left filling (one too large to fill in a migration's one transaction), filled a batch
+    // at a time, each committed, so the running release's writes go on between them; then the words a contended delete left
+    // dropped: nothing where every search is ready and clean.
+    await using (var fill = new NpgsqlCommand(LeveeSchema.FillSearch(), connection))
+    {
+        fill.CommandTimeout = 0;
+        await fill.ExecuteNonQueryAsync(ct);
+    }
 
     // Oxbow's tables, Levee's guard on them, the job table named for processes' keys, every deploy: installed the first
     // time, and after that Oxbow's migrations past the version installed, with Levee's guard brought up to this release.

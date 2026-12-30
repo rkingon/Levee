@@ -131,30 +131,40 @@ internal static class Feeds
     /// <summary>The key of the feed <paramref name="query"/> reads, refused unless it's the set of a feed with only filters on it.</summary>
     public static IProperty Of<T>(IQueryable<T> query)
     {
-        var expression = query.Expression;
-        while (expression is MethodCallExpression call)
-        {
-            var method = call.Method.IsGenericMethod ? call.Method.GetGenericMethodDefinition() : call.Method;
-            var filter = method.DeclaringType == typeof(Queryable) && method.Name == nameof(Queryable.Where)
-                && call.Arguments[1] is UnaryExpression { Operand: LambdaExpression { Parameters.Count: 1 } };
-            if (!filter && !Kept.Contains(method))
-            {
-                throw new InvalidOperationException(FeedChecks.FeedQueryShape.Format(typeof(T).Name, call.Method.Name));
-            }
-            expression = call.Arguments[0];
-        }
-        // Exactly the set's own root: a subclass (FromSql's) reads whatever its SQL joins.
-        if (expression is not EntityQueryRootExpression root || root.GetType() != typeof(EntityQueryRootExpression) || root.EntityType.ClrType != typeof(T))
-        {
-            var what = expression.NodeType == ExpressionType.Extension ? expression.GetType().Name : expression.NodeType.ToString();
-            throw new InvalidOperationException(FeedChecks.FeedQueryShape.Format(typeof(T).Name, what));
-        }
+        var root = RootOf(query, what => new InvalidOperationException(FeedChecks.FeedQueryShape.Format(typeof(T).Name, what)));
         if (root.EntityType.FindAnnotation(Annotation) is null)
         {
             throw new InvalidOperationException(FeedChecks.NotAFeed.Format(typeof(T).Name));
         }
         var key = root.EntityType.FindPrimaryKey()!.Properties[0];
         return Keys.Contains(Stored(key)) ? key : throw new InvalidOperationException(FeedChecks.FeedUnkeyed.Format(typeof(T).Name));
+    }
+
+    /// <summary>
+    /// The entity set <paramref name="query"/> reads, refused (by <paramref name="refuse"/>, given what's in the way) unless it's
+    /// that set with only filters on it (and what <paramref name="alsoKept"/> names): a feed's page and a search read each row
+    /// of the set once, in an order of their own.
+    /// </summary>
+    public static EntityQueryRootExpression RootOf<T>(IQueryable<T> query, Func<string, Exception> refuse, IReadOnlySet<MethodInfo>? alsoKept = null)
+    {
+        var expression = query.Expression;
+        while (expression is MethodCallExpression call)
+        {
+            var method = call.Method.IsGenericMethod ? call.Method.GetGenericMethodDefinition() : call.Method;
+            var filter = method.DeclaringType == typeof(Queryable) && method.Name == nameof(Queryable.Where)
+                && call.Arguments[1] is UnaryExpression { Operand: LambdaExpression { Parameters.Count: 1 } };
+            if (!filter && !Kept.Contains(method) && alsoKept?.Contains(method) != true)
+            {
+                throw refuse(call.Method.Name);
+            }
+            expression = call.Arguments[0];
+        }
+        // Exactly the set's own root: a subclass (FromSql's) reads whatever its SQL joins.
+        if (expression is not EntityQueryRootExpression root || root.GetType() != typeof(EntityQueryRootExpression) || root.EntityType.ClrType != typeof(T))
+        {
+            throw refuse(expression.NodeType == ExpressionType.Extension ? expression.GetType().Name : expression.NodeType.ToString());
+        }
+        return root;
     }
 
     private static async Task<FeedPage<T>> PageAsync<T, TKey, TRead>(IQueryable<T> query, IProperty key, FeedCursor cursor, int take, CancellationToken ct)

@@ -23,6 +23,43 @@ namespace Examples.Adapters.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("Examples.Domain.AgentDriveConnection", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Account")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Agent")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Consent")
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("Grant")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Tenant")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("agent_drive_connections", (string)null);
+
+                    b
+                        .HasAnnotation("Levee:HolderIsolation", "Agent")
+                        .HasAnnotation("Levee:ScopeIsolation", "Tenant");
+                });
+
             modelBuilder.Entity("Examples.Domain.Bill", b =>
                 {
                     b.Property<Guid>("Id")
@@ -82,29 +119,33 @@ namespace Examples.Adapters.Migrations
                     b.HasAnnotation("Levee:Inputs:estimate", "Rate,Allowance");
                 });
 
-            modelBuilder.Entity("Examples.Domain.AgentDriveConnection", b =>
+            modelBuilder.Entity("Examples.Domain.Customer", b =>
                 {
                     b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
-                    b.Property<string>("Account")
+                    b.Property<bool>("Archived")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Company")
                         .HasColumnType("text");
 
-                    b.Property<string>("Agent")
+                    b.Property<string>("Email")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("text");
 
-                    b.Property<string>("Consent")
+                    b.Property<string>("Phone")
                         .HasColumnType("text");
-
-                    b.Property<Guid>("Grant")
-                        .HasColumnType("uuid");
 
                     b.Property<string>("Tenant")
                         .IsRequired()
                         .HasColumnType("text");
 
-                    b.Property<uint>("Version")
+                    b.Property<uint>("xmin")
                         .IsConcurrencyToken()
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("xid")
@@ -112,11 +153,9 @@ namespace Examples.Adapters.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("agent_drive_connections", (string)null);
+                    b.ToTable("customers", (string)null);
 
-                    b.HasAnnotation("Levee:HolderIsolation", "Agent");
-
-                    b.HasAnnotation("Levee:ScopeIsolation", "Tenant");
+                    b.HasAnnotation("Levee:Search", "1;forgiven;w:Name;w:Company;e:Email;p:Phone");
                 });
 
             modelBuilder.Entity("Examples.Domain.DriveConnection", b =>
@@ -726,6 +765,23 @@ namespace Examples.Adapters.Migrations
                         {
                             t.ExcludeFromMigrations();
                         });
+                });
+
+            modelBuilder.Entity("Levee.EntityFrameworkCore.SearchHit<System.Guid>", b =>
+                {
+                    b.Property<Guid>("Key")
+                        .HasColumnType("uuid")
+                        .HasColumnName("key");
+
+                    b.Property<int>("Rank")
+                        .HasColumnType("integer")
+                        .HasColumnName("rank");
+
+                    b.Property<bool>("Truncated")
+                        .HasColumnType("boolean")
+                        .HasColumnName("truncated");
+
+                    b.ToTable((string)null);
                 });
 
             modelBuilder.Entity("Examples.Domain.Member", b =>
