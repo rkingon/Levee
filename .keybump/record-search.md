@@ -16,7 +16,8 @@ bump: minor
   any other isolation is refused with its fix.
 - **`LeveeSchema.FillSearch()`:** fills a searched table its migration left filling (more than 10,000 rows), a batch per
   transaction; the Tool runs it after the migrations.
-- **`UpgradeLeveeSchema`** writes a search's code in place, safe to run again, a fill under way left where it was. A changed
+- **`UpgradeLeveeSchema`** writes a search's code in place, safe to run again, a fill under way left where it was (unless
+  folded under another ICU version, when it starts again). A changed
   declaration, or a server whose ICU folds under another version, fills a new generation while the old one answers, still
   kept by every write until the new one takes its place.
 - A Host doesn't start while a declared search isn't installed as declared, kept by its triggers, under the isolation it was

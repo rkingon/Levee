@@ -144,8 +144,9 @@ public static partial class LeveeSchema
 
         -- What every searched value and every search is folded by, so a row's words and a query's are made alike: compatibility
         -- decomposition, combining marks dropped, lower case, always under Levee's collation, never a column's or the database's.
+        -- A final sigma is a sigma: ICU lowers Σ by its place in the text, so ΟΣ typed would be no prefix of ΟΣΚΑΡ stored.
         create or replace function {{schema}}.levee_search_fold(p text) returns text language sql immutable strict parallel safe
-          as $$ select pg_catalog.lower(pg_catalog.regexp_replace(pg_catalog.normalize(p collate {{SearchCollation}}, 'NFKD'), E'[\\u0300-\\u036f]', '', 'g')) $$;
+          as $$ select pg_catalog.translate(pg_catalog.lower(pg_catalog.regexp_replace(pg_catalog.normalize(p collate {{SearchCollation}}, 'NFKD'), E'[\\u0300-\\u036f]', '', 'g')), 'ς', 'σ') $$;
 
         -- The version of what folds and classifies: words a generation made under another (ICU upgraded with the server) are
         -- made again beside it.
@@ -371,7 +372,8 @@ public static partial class LeveeSchema
             v_all := {{schema}}.levee_platform();
             v_scope := nullif({{schema}}.levee_scope(), '');
             if not v_all and v_scope is null then return; end if;
-            if p_text collate {{SearchCollation}} ~ E'^[\\s[:digit:]+().-]+$' then
+            -- Folded first, as the value is, so a phone typed in full-width punctuation is one.
+            if {{schema}}.levee_search_fold(p_text) collate {{SearchCollation}} ~ E'^[\\s[:digit:]+().-]+$' then
               v_phone := {{schema}}.levee_search_identifier('phone', p_text);
             end if;
             return query execute format('select f.key::text, f.rank, f.more from {{schema}}.%I($1, $2, $3, $4, $5, $6, $7) f', 'levee_search_' || g.id || '_find')

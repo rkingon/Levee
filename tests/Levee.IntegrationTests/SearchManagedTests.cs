@@ -148,12 +148,14 @@ public sealed class SearchManagedTests(PostgresFixture postgres) : IClassFixture
         await PostgresFixture.ExecuteOnAsync(owner, LeveeSchema.DeclaredSearch(Model()) + LeveeSchema.Grants("app"));
         await AddAsync(owner, """
             (gen_random_uuid(), 'acme', 'Иван Петров', true, null), (gen_random_uuid(), 'acme', 'Σοφία Δήμου', true, null),
-            (gen_random_uuid(), 'acme', 'Arabic ١٢٣٤', true, '٤١٥ ٥٥٥ ٠١٢٣')
+            (gen_random_uuid(), 'acme', 'Arabic ١٢٣٤', true, '٤١٥ ٥٥٥ ٠١٢٣'), (gen_random_uuid(), 'acme', 'ΟΣΚΑΡΣ', true, null)
             """);
 
         Assert.Equal(1, await HitsAsync(app, "acme", "ИВАН"));
         Assert.Equal(1, await HitsAsync(app, "acme", "иавн петров"));
         Assert.Equal(1, await HitsAsync(app, "acme", "ΣΟΦΙΑ"));
+        // A sigma typed last is the sigma inside the word stored, which ICU would otherwise lower as a final one.
+        Assert.Equal(1, await HitsAsync(app, "acme", "ΟΣ"));
         Assert.Equal(1, await HitsAsync(app, "acme", "١٢٣٤"));
         Assert.Equal(0, await HitsAsync(app, "acme", "١٢٣٥"));
         Assert.Equal(1, await HitsAsync(app, "acme", "٥٥٥ ٠١٢٣"));

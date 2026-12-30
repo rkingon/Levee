@@ -250,6 +250,7 @@ public sealed class SearchTests(PostgresFixture postgres) : IClassFixture<Postgr
         Assert.Equal("Mixed ab٣d", Names(await SearchAsync(host, tenant, "ab٣d")));
         Assert.Equal("Eastern", Names(await SearchAsync(host, tenant, "٥٥٥ ٠١٢٣")));
         Assert.Equal("Wide", Names(await SearchAsync(host, tenant, "(415) 555-9876")));
+        Assert.Equal("Wide", Names(await SearchAsync(host, tenant, "（４１５）５５５－９８７６")));
         await host.StopAsync(Ct);
     }
 

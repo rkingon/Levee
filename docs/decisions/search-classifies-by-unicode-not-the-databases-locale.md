@@ -1,7 +1,7 @@
 ---
 status: built
 release: next
-from: a proof of record search
+from: an audit
 ---
 
 # What a search counts as a letter, a digit and a case, whatever the database's locale
@@ -9,9 +9,10 @@ from: a proof of record search
 Built: every value searched and every search is split, classified and folded under one collation, ICU's root
 (`pg_catalog."und-x-icu"`), never the database's own: a letter or a digit is Unicode's, of any script, and lower case is
 Unicode's, on every image and in a database created `locale 'C'`. A word with a digit of any script in it (`١٢٣٤`, `१२३४`,
-`ab٣d`) is found whole and never forgiven a mistake; digits of two scripts stay two (`١٢٣٤` isn't `1234`), as nothing promised
-otherwise, though full-width digits fold to their ASCII ones by the compatibility decomposition every value goes through. A
-Postgres built without ICU is refused as search installs, with its fix.
+`ab٣d`) is found whole and never forgiven a mistake; digits of two scripts stay two (`١٢٣٤` isn't `1234`), as nothing
+promised otherwise, though full-width digits fold to their ASCII ones by the compatibility decomposition every value goes
+through. A final sigma is folded to a sigma: ICU lowers `Σ` by where it stands, so `ΟΣ` typed would be no prefix of `ΟΣΚΑΡ`
+stored. A Postgres built without ICU is refused as search installs, with its fix.
 
 **Why:** classified by the database's collation, a search answered by the server's C library: its `[[:digit:]]` is ASCII's
 alone on glibc and musl alike, so `١٢٣٥` found a stored `١٢٣٤` as a typo, and in a database created `locale 'C'` every letter

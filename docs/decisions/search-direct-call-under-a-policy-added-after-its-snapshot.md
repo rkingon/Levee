@@ -1,7 +1,7 @@
 ---
 status: held
 release: next
-from: a proof of record search
+from: an audit
 ---
 
 # A direct call to `levee_search` from a snapshot older than a policy added to its table
