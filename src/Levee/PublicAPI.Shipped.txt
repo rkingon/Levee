@@ -2328,3 +2328,17 @@ Levee.HandsOutAccessAttribute
 Levee.HandsOutAccessAttribute.HandsOutAccessAttribute() -> void
 Levee.SharedRecordAttribute
 Levee.SharedRecordAttribute.SharedRecordAttribute() -> void
+Levee.SearchPage<T>
+Levee.SearchPage<T>.<Clone>$() -> Levee.SearchPage<T>!
+Levee.SearchPage<T>.Deconstruct(out System.Collections.Generic.IReadOnlyList<T>! Rows, out bool Truncated) -> void
+Levee.SearchPage<T>.Equals(Levee.SearchPage<T>? other) -> bool
+Levee.SearchPage<T>.Rows.get -> System.Collections.Generic.IReadOnlyList<T>!
+Levee.SearchPage<T>.Rows.init -> void
+Levee.SearchPage<T>.SearchPage(System.Collections.Generic.IReadOnlyList<T>! Rows, bool Truncated) -> void
+Levee.SearchPage<T>.Truncated.get -> bool
+Levee.SearchPage<T>.Truncated.init -> void
+override Levee.SearchPage<T>.Equals(object? obj) -> bool
+override Levee.SearchPage<T>.GetHashCode() -> int
+override Levee.SearchPage<T>.ToString() -> string!
+static Levee.SearchPage<T>.operator !=(Levee.SearchPage<T>? left, Levee.SearchPage<T>? right) -> bool
+static Levee.SearchPage<T>.operator ==(Levee.SearchPage<T>? left, Levee.SearchPage<T>? right) -> bool
