@@ -217,15 +217,21 @@ public sealed class SearchProofDirectTests(PostgresFixture postgres) : IClassFix
                    or exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) x where x.grantee = 0 and x.privilege_type = 'EXECUTE'))
             """));
         var generation = await SearchProof.TextAsync(db.Master, "select id from levee_search_index where relation = 'proof_rows'::regclass");
-        foreach (var call in new[]
-        {
-            "call levee_search_fill()", "select levee_search_widen()", $"select levee_search_drop({generation})", $"select levee_search_code({generation})",
-            $"select levee_search_{generation}_fill()", $"select * from levee_search_{generation}_find(true, null, '{{wanda}}', null, null, null, 10)",
-            $"select levee_search_{generation}_rows(array['{A1}'::uuid], false)", "select levee_search_isolation('proof_rows')",
-        })
+        // Every one the catalog says the role can't run, called with each argument its signature has, whatever those are: refused for
+        // want of the right to run it, never for how it was called.
+        var calls = await SearchProof.LinesAsync(db.Master, """
+            select case when p.prokind = 'p' then 'call ' else 'select ' end || p.oid::regproc::text || '('
+                || coalesce((select string_agg('null::' || format_type(t, null), ', ' order by o) from unnest(p.proargtypes) with ordinality a(t, o)), '') || ')'
+            from pg_proc p
+            where p.pronamespace = 'public'::regnamespace and p.proname like 'levee\_search%' and not has_function_privilege('app', p.oid, 'EXECUTE')
+            order by 1
+            """);
+        Assert.Contains(calls, c => c.StartsWith($"select levee_search_{generation}_rows(", StringComparison.Ordinal));
+        Assert.Contains(calls, c => c.StartsWith("call levee_search_fill(", StringComparison.Ordinal));
+        foreach (var call in calls)
         {
             var refused = await Assert.ThrowsAsync<PostgresException>(() => AsAppAsync(db, call));
-            Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
+            Assert.True(refused.SqlState == PostgresErrorCodes.InsufficientPrivilege, $"{call}: {refused.SqlState} {refused.MessageText}");
         }
         Assert.Equal(2, (await SearchProof.DirectAsync(db.App, "proof_rows", "acme", "wanda")).Count);
         // The drains' role may call the typed functions, as PUBLIC may, and they call the search it may not run.
