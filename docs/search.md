@@ -104,9 +104,9 @@ await using (var fill = new NpgsqlCommand(LeveeSchema.FillSearch(), connection))
 
 **Held:** the search answers only rows the table's policy shows the caller, by the function the app's role alone may run,
 which compares each stored row's own scope byte for byte as the policy does and re-reads each answer from the table; the
-app's filter is applied before the page is taken, in one statement; a `[Secret]` or sealed field, a field neither text nor a
-whole number (an enum stored as a number among them), a whole number as an identifier, a field named twice as words or as two
-identifiers, and a key of more than one column are refused as the model is built
+app's filter is applied before the page is taken, and again as its rows are read by key; a `[Secret]` or sealed field, a
+field neither text nor a whole number (an enum stored as a number among them), a whole number as an identifier, a field named
+twice as words or as two identifiers, and a key of more than one column are refused as the model is built
 ([run-time checks](reference/run-time-checks.md#search)); a table under any isolation but one scope's alone is refused by
 its migration; a Host doesn't start while a declared search isn't installed as declared, kept by its triggers or under the
 isolation it was installed under, or while the role can't run it ([startup checks](reference/startup-checks.md#search));
@@ -148,11 +148,21 @@ call asks (never more), the filters a search reads under, and how many rows a pa
 keep, so the filters are applied before the page is taken: a common name whose first hundred candidates the filter drops
 still finds the next. Past a thousand, `Truncated` says the filters may have kept rows left out past the cap, on an empty page
 too: the reader narrows the search (another word, a longer one). `SearchAsync` takes the set with `Where` only (and
-`AsNoTracking`, `AsTracking`, `TagWith`); a projection, an order or a join is refused, and is the app's after.
+`AsNoTracking`, `AsTracking`, `IgnoreAutoIncludes`, `TagWith`); a projection, an order or a join is refused, and is the app's
+after.
+
+The page is read in two steps: its keys, as above, then its rows by key through the same query, so what it auto-includes
+(collections and references) and owns is loaded, its filters and the policy hold again, and it's tracked and tagged as the
+query says. A row deleted or no longer kept by the filters between the two (read committed, another writer's commit) is
+left out, never returned as it was, and the page isn't filled again from past its take. A row whose required principal (an
+auto-included reference on the foreign key's side) its filter or policy hides is one EF never returns, so it gives way to
+the next before the page is taken; a hidden dependent leaves its row in the page without it
+([why](decisions/search-page-reads-its-rows-by-key.md)).
 
 ## What it costs
 
-On Postgres 16 and 17, a million rows, the whole EF statement as the app's role ([benchmarks](benchmarks.md#record-search)):
+On Postgres 16 and 17, a million rows, as the app's role, measured when a page was one EF statement that read its rows too
+(the read by key that now follows it isn't measured; [benchmarks](benchmarks.md#record-search)):
 a search in a tenant of 500 rows takes 2 to 3 ms, and in a tenant of 500,000, 12 to 40 ms, where ILIKE by hand takes 165
 to 190 ms and `pg_trgm` by hand 400 to 560 ms. A tenant of 100,000 distinct words takes about 50 ms for a typo, as long as
 ILIKE by hand there. A naive search by hand in a small tenant reads the whole table (about 30 ms); one that names the

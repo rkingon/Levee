@@ -125,10 +125,12 @@ public static class LeveeSearchExtensions
     /// identifier matched whole, then a phone's end, then by how its words match (each word of the text matched exactly, as the
     /// last word's prefix, inside a word, or with a typo as its table declares, in any order and across fields), then by key; at most
     /// <paramref name="take"/> (1 to 100). Candidates are capped at a thousand, so a page may say <see cref="SearchPage{T}.Truncated"/>.
-    /// One statement: the filters are applied before the page is taken, and row-level security holds both what's found and what's
-    /// read. Refused unless <typeparamref name="T"/> <see cref="HasSearch"/> and <paramref name="query"/> is its set with only
-    /// <c>Where</c> (and <c>AsNoTracking</c>, <c>AsTracking</c> or <c>TagWith</c>) on it. A text holding a NUL, or past 256
-    /// characters or 8 words, is answered <c>input.invalid</c>.
+    /// Two reads: the page's keys, the filters applied before it's taken, then its rows by key through <paramref name="query"/>
+    /// again, so its filters, tracking, tags and includes hold on what's returned, and a row deleted or no longer kept in between
+    /// is left out, never returned as it was. Row-level security holds what's found and what's read. Refused unless
+    /// <typeparamref name="T"/> <see cref="HasSearch"/> and <paramref name="query"/> is its set with only <c>Where</c> (and
+    /// <c>AsNoTracking</c>, <c>AsTracking</c>, <c>IgnoreAutoIncludes</c> or <c>TagWith</c>) on it. A text holding a NUL, or past
+    /// 256 characters or 8 words, is answered <c>input.invalid</c>.
     /// </summary>
     public static Task<SearchPage<T>> SearchAsync<T>(this IQueryable<T> query, string text, int take, CancellationToken ct)
         where T : class =>
@@ -162,7 +164,7 @@ public static class LeveeSearchExtensions
         {
             throw new OperationRefusedException(Error.Validation(LeveeErrors.InvalidInput, "A search's text can't hold a NUL character."));
         }
-        var root = Feeds.RootOf(query, method => new InvalidOperationException(SearchChecks.SearchQueryShape.Format(typeof(T).Name, method)));
+        var root = Feeds.RootOf(query, method => new InvalidOperationException(SearchChecks.SearchQueryShape.Format(typeof(T).Name, method)), Searches.Kept);
         if (root.EntityType.FindAnnotation(Searches.Annotation) is null)
         {
             throw new InvalidOperationException(SearchChecks.NotSearched.Format(typeof(T).Name));
@@ -180,7 +182,7 @@ public static class LeveeSearchExtensions
             Expression.Constant(AuditedAggregate.RelationOf(root.EntityType)), Expression.Constant(text), Expression.Constant(Searches.Cap),
             Expression.Constant(typos?.ToString().ToLowerInvariant(), typeof(string))));
         return (Task<SearchPage<T>>)Searches.PageMethod.MakeGenericMethod(typeof(T), key.ClrType, stored)
-            .Invoke(null, [query, found, key.Name, take, ct])!;
+            .Invoke(null, [query, found, key, take, ct])!;
     }
 }
 
@@ -437,24 +439,100 @@ internal static class Searches
     /// <summary>What a words field may be stored as besides text: read as its digits, cast to text by its generation's code.</summary>
     private static readonly Type[] WholeNumbers = [typeof(short), typeof(int), typeof(long)];
 
-    private static async Task<SearchPage<T>> PageAsync<T, TKey, TStored>(IQueryable<T> query, IQueryable<SearchHit<TStored>> found, string key, int take, CancellationToken ct)
-        where T : class
+    /// <summary>What a search's query may carry beyond a feed's: its rows are read by the query itself, so whether they load what they auto-include is the app's.</summary>
+    public static readonly IReadOnlySet<MethodInfo> Kept = new HashSet<MethodInfo>
     {
+        typeof(EntityFrameworkQueryableExtensions).GetMethod(nameof(EntityFrameworkQueryableExtensions.IgnoreAutoIncludes))!,
+    };
+
+    private static async Task<SearchPage<T>> PageAsync<T, TKey, TStored>(IQueryable<T> query, IQueryable<SearchHit<TStored>> found, IProperty key, int take, CancellationToken ct)
+        where T : class
+        where TKey : notnull
+    {
+        var name = key.Name;
         // Every candidate left joined to the rows the filters keep, matched rows first in the search's order: a row the filters
         // drop leaves its candidate unmatched, so the page still says whether the candidates were capped when no row is kept.
-        var rows = await (
+        // Only keys: a row's collections can't be read through a join to the candidates, which have no key of their own.
+        var hits = await (
             from h in found
-            join e in query on h.Key equals (TStored)(object)EF.Property<TKey>(e, key)! into kept
+            join e in Loadable(query, key.DeclaringType.ContainingEntityType, Ignores(query)) on h.Key equals (TStored)(object)EF.Property<TKey>(e, name)! into kept
             from e in kept.DefaultIfEmpty()
             // The key's own column, so ties fall in the order of its collation, as the candidates were capped in.
-            orderby e == null, h.Rank, EF.Property<TKey>(e!, key)
-            select new Row<T>(e, h.Truncated))
+            orderby e == null, h.Rank, EF.Property<TKey>(e!, name)
+            select new Hit<TKey>(e == null ? null : new Match<TKey>(EF.Property<TKey>(e, name)), h.Truncated))
             .Take(take)
             .ToListAsync(ct);
-        return new SearchPage<T>([.. rows.Where(r => r.Value is not null).Select(r => r.Value!)], rows.Any(r => r.Truncated));
+        var truncated = hits.Any(h => h.Truncated);
+        var keys = hits.Where(h => h.Row is not null).Select(h => h.Row!.Key).ToList();
+        if (keys.Count == 0)
+        {
+            return new SearchPage<T>([], truncated);
+        }
+        // Read again by key through the query itself, so what it includes, tracks and tags, and its filters, hold on the rows.
+        var rows = (await query
+            .Where(e => keys.Contains(EF.Property<TKey>(e, name)))
+            .Select(e => new Loaded<T, TKey>(e, EF.Property<TKey>(e, name)))
+            .ToListAsync(ct))
+            // EF's own equality for the key, which a key of a class of the app's may be given in place of its Equals.
+            .ToDictionary(r => r.Key, r => r.Value, (IEqualityComparer<TKey>)key.GetKeyValueComparer());
+        return new SearchPage<T>([.. keys.Where(rows.ContainsKey).Select(k => rows[k])], truncated);
     }
 
-    private sealed record Row<T>(T? Value, bool Truncated);
+    /// <summary>
+    /// The rows of <paramref name="query"/> a read of its entities returns: EF reads a required principal it auto-includes by an
+    /// inner join, so a row whose principal the filters or the policy hide is never returned, and gives way to the next before the
+    /// page is taken.
+    /// </summary>
+    private static IQueryable<T> Loadable<T>(IQueryable<T> query, IReadOnlyEntityType type, bool ignored)
+    {
+        if (ignored)
+        {
+            return query;
+        }
+        var row = Expression.Parameter(typeof(T), "e");
+        var loaded = Required(row, type, new HashSet<IReadOnlyEntityType> { type }).Aggregate((Expression?)null, (all, one) => all is null ? one : Expression.AndAlso(all, one));
+        return loaded is null ? query : query.Where(Expression.Lambda<Func<T, bool>>(loaded, row));
+    }
+
+    /// <summary>Each required principal EF inner joins in reading <paramref name="type"/>'s auto-includes, through <paramref name="owner"/>, not null.</summary>
+    private static IEnumerable<Expression> Required(Expression owner, IReadOnlyEntityType type, HashSet<IReadOnlyEntityType> path)
+    {
+        foreach (var navigation in type.GetNavigations())
+        {
+            // Only from the dependent of a required key: a dependent, required or not, is left joined.
+            if (!navigation.IsEagerLoaded || navigation.IsCollection || !navigation.IsOnDependent || !navigation.ForeignKey.IsRequired
+                || navigation.TargetEntityType.IsOwned() || path.Contains(navigation.TargetEntityType))
+            {
+                continue;
+            }
+            var target = Expression.Call(typeof(EF), nameof(EF.Property), [navigation.ClrType], owner, Expression.Constant(navigation.Name));
+            yield return Expression.NotEqual(target, Expression.Constant(null, navigation.ClrType));
+            foreach (var further in Required(target, navigation.TargetEntityType, new HashSet<IReadOnlyEntityType>(path) { navigation.TargetEntityType }))
+            {
+                yield return further;
+            }
+        }
+    }
+
+    private static bool Ignores(IQueryable query)
+    {
+        var expression = query.Expression;
+        while (expression is MethodCallExpression call)
+        {
+            if (call.Method.IsGenericMethod && Kept.Contains(call.Method.GetGenericMethodDefinition()))
+            {
+                return true;
+            }
+            expression = call.Arguments[0];
+        }
+        return false;
+    }
+
+    private sealed record Hit<TKey>(Match<TKey>? Row, bool Truncated);
+
+    private sealed record Match<TKey>(TKey Key);
+
+    private sealed record Loaded<T, TKey>(T Value, TKey Key);
 }
 
 /// <summary>What a search refuses as it's declared, read and started.</summary>
