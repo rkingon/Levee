@@ -283,7 +283,7 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
         await TablesAsync();
         var tenant = NewTenant();
         var (first, second) = (Guid.CreateVersion7(), Guid.CreateVersion7());
-        await AppAsync(tenant, Insert(first, tenant, "Overlapxq Alpha"), Insert(second, tenant, "Overlapxq Beta"));
+        await AppAsync(tenant, Insert(first, tenant, "Overlapxq Alphaovxq"), Insert(second, tenant, "Overlapxq Beta"));
 
         await using var one = await OpenAsync(tenant);
         await using var two = await OpenAsync(tenant);
@@ -300,7 +300,7 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
             """, tenant));
         Assert.Equal("", await DriftAsync());
         Assert.Equal(["Overlapxq Delta", "Overlapxq Gamma"], (await FoundAsync(tenant, "overlapxq")).Split(", ").Order(StringComparer.Ordinal));
-        Assert.Equal(0, await WordsAsync("alpha"));
+        Assert.Equal(0, await WordsAsync("alphaovxq"));
     }
 
     /// <summary>
@@ -1163,7 +1163,7 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
         var drift = searched ? await DriftAsync(table) : "";
         Assert.True(drift.Length == 0 && waits.IsEmpty,
             $"{label}: {drift}{(waits.IsEmpty ? "" : "\nwaited on a copy not being emptied: " + string.Join("; ", waits.Distinct()))}\n{Recent()}");
-        var report = $"RACE {label}: {total} transactions; contention per 1,000: {(counts.Length == 0 ? "none" : counts)}{statements}; {allowed} waits on a copy being emptied, {leveeWaits.Distinct().Count()} waits seen on Levee's tables";
+        var report = $"RACE {label}: {total} transactions; contention per 1,000: {(counts.Length == 0 ? "none" : counts)}{statements}; {allowed} waits on a copy being emptied, {leveeWaits.Distinct().Count()} waits seen on Levee's tables{(leveeWaits.IsEmpty ? "" : " (" + string.Join(", ", leveeWaits.Select(w => w.Split(' ')[1]).Distinct().Order(StringComparer.Ordinal)) + ")")}";
         TestContext.Current.TestOutputHelper?.WriteLine(report);
         if (Environment.GetEnvironmentVariable("LEVEE_SEARCH_RACE_LOG") is { Length: > 0 } log)
         {

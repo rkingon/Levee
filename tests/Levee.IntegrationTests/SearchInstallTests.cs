@@ -73,6 +73,11 @@ internal sealed class OwnPolicyRows(DbContextOptions<OwnPolicyRows> options) : R
     public const string Table = "refused_own_policy";
 }
 
+internal sealed class DeferredKeyRows(DbContextOptions<DeferredKeyRows> options) : RefusedDb(options, Table)
+{
+    public const string Table = "refused_deferred_key";
+}
+
 internal sealed class PartitionedRows(DbContextOptions<PartitionedRows> options) : RefusedDb(options, "refused_partitioned")
 {
     public const string Table = "refused_partitioned";
@@ -375,7 +380,7 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
     }
 
     [Fact]
-    public async Task Every_isolation_but_one_scopes_alone_is_refused_with_its_fix()
+    public async Task Every_isolation_but_one_scopes_alone_and_a_key_not_checked_at_once_is_refused_with_its_fix()
     {
         await postgres.ExecuteAsync($"""
             {Table(PartitionRows.Table)} {LeveeSchema.PartitionIsolation(PartitionRows.Table, "Tenant")}
@@ -389,6 +394,8 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
             alter table {OwnPolicyRows.Table} force row level security;
             create policy levee_scope on {OwnPolicyRows.Table} using ("Tenant" = current_setting('levee.scope', true));
             create table {PartitionedRows.Table} ("Id" uuid not null, "Tenant" text not null, "Holder" text, "Name" text not null, primary key ("Id", "Tenant")) partition by list ("Tenant");
+            create table {DeferredKeyRows.Table} ("Id" uuid primary key deferrable initially deferred, "Tenant" text not null, "Holder" text, "Name" text not null);
+            {LeveeSchema.Isolation(DeferredKeyRows.Table, "Tenant")}
             """);
 
         foreach (var (model, said) in new[]
@@ -401,6 +408,7 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
             (ModelOf<OpenRows>(), "one scope's alone"),
             (ModelOf<OwnPolicyRows>(), "isn't the one EnableScopeIsolation writes"),
             (ModelOf<PartitionedRows>(), "partitioned or inherited"),
+            (ModelOf<DeferredKeyRows>(), "isn't unique and checked at once"),
         })
         {
             var refused = await Assert.ThrowsAsync<PostgresException>(() => postgres.ExecuteAsync(LeveeSchema.DeclaredSearch(model)));

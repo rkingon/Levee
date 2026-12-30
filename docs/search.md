@@ -190,6 +190,8 @@ generation beside the old one, which answers until it's ready, as a changed decl
   changes was changed by a transaction committed since its snapshot (a copy of a word dropped by another, or a batch of a
   fill), or, under serializable, as a read/write dependency with another write sharing its words.
   ([Why](decisions/search-writes-never-wait-on-each-other-over-a-word.md).)
+- **A key checked at once.** A table whose key is deferrable is refused by its migration: Levee's search relies on a key
+  used again only once the old row's deleter has finished (an EF Core key always is).
 - **One scope's tables alone, for now.** A partition's, a parent's, a shared or platform-only table, a holder's, and a
   partitioned or inherited table are refused by the migration, each with its fix, until each is proven
   ([open](decisions/search-on-other-isolations.md)).

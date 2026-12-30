@@ -673,7 +673,8 @@ public static partial class LeveeSchema
                   end if;
                   -- A posting of these keys the snapshot still shows, deleted since by a writer that committed (its row deleted, and
                   -- the key used again here): a serialization failure, never a posting taken as still there. Its fate is settled
-                  -- by now: a key is used again only once the old row's deleter has finished, the table's unique key waiting for it.
+                  -- by now: a key is used again only once the old row's deleter has finished, the table's unique key waiting for it
+                  -- (the installer refuses a key that isn't checked at once).
                   if exists (select 1 from {{prefix}}_terms p where p.key = any (p_keys@@keycoll@@) and not p.xmax = '0'::xid
                                and pg_catalog.pg_xact_status({{schema}}.levee_search_xid8(p.xmax)) = 'committed') then
                     raise exception using errcode = '40001', message = 'could not serialize access: a row of this key was deleted since this transaction''s snapshot';
@@ -1047,6 +1048,14 @@ public static partial class LeveeSchema
               left join pg_catalog.pg_namespace cn on cn.oid = co.collnamespace
               where a.attrelid = p_table and a.attname = p_key and not a.attisdropped;
             v_declared := v_type || v_collation;
+            -- A key used again only once the old row's deleter has finished, the unique index waiting for it, is what lets a write
+            -- take the fate of a posting it sees as settled: a deferred key wouldn't wait, so it's refused.
+            if not exists (select 1 from pg_catalog.pg_index x join pg_catalog.pg_attribute a on a.attrelid = x.indrelid and a.attnum = x.indkey[0]
+                           where x.indrelid = p_table and x.indisunique and x.indimmediate and x.indnkeyatts = 1 and x.indpred is null
+                             and a.attname = p_key) then
+              raise exception '%''s key % isn''t unique and checked at once, which Levee''s search needs to keep its words', p_table, p_key
+                using hint = 'Fix: a primary key (or unique constraint) on it that isn''t deferrable, as EF Core makes one.';
+            end if;
             v_isolation := {{schema}}.levee_search_isolation(p_table);
             -- A generation answers only while it's kept: every one that can't go on being kept (a trigger missing or changed, so
             -- writes were missed; the isolation, the key or the scope column not what it was made under; a column it reads gone)

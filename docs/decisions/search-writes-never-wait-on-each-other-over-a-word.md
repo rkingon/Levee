@@ -34,18 +34,18 @@ their postings, so a copy no posting names changes no answer.
   finds none. A copy it couldn't lock, or whose postings are still being deleted by a writer still open, is recorded loose.
   Under repeatable read and serializable, whose snapshot can't see a posting added since, it's recorded loose without being
   judged. Nothing here waits.
-- Up to four loose entries are judged again by each read committed write, those least lately tried first, and every one, once,
-  by the Tool's fill (`FillSearch`), each skipping any entry or copy another holds. An entry leaves the list only if that
-  cleanup read it, and only if its copy is gone, or in use (a posting of it live that nobody is deleting: `xmax` 0, or one a
-  key share lock can be had on at once, taken in a subtransaction let go at once, so the check holds nothing), or dropped by
-  it (held by it, and no posting names it). Any other is marked tried and stays, so entries that can't be cleared yet never
-  hide one that can.
+- Up to four loose entries are judged again by each read committed write, those least lately tried first, and every one noted
+  before it began, once, by the Tool's fill (`FillSearch`), each skipping any entry or copy another holds. An entry leaves the
+  list only if that cleanup read it, and only if its copy is gone, or in use (a posting of it live: no delete touched it, or
+  its deleter rolled back), or dropped by it (held by it, and no posting names it). Any other is marked tried and stays, so
+  entries that can't be cleared yet never hide one that can.
 - Nothing locks a posting: only its row's writer deletes it, so a posting's `xmax` is that deleter's id, never a lock or a
   multixact, and whether it's live is its deleter's fate (none, or rolled back, by savepoint or whole transaction), asked of
   Postgres. A repeatable-read or serializable writer whose snapshot still shows a posting of a key it writes that a deleter
   committed since (the row deleted, the key used again) is refused as contention (`40001`), never taken as still there; that
   fate is settled when it asks, since a key is used again only once the old row's deleter has finished, the table's unique key
-  waiting for it. Such a writer is refused too where it would add to a copy dropped since its snapshot, and, on a table still
+  waiting for it; that rests on the key being checked at once, so a table whose key is deferrable is refused at install (a read
+  committed writer's diff rests on it too). Such a writer is refused too where it would add to a copy dropped since its snapshot, and, on a table still
   filling, where a batch of the fill committed since (it holds the generation's registry row).
 
 **Why nothing is missed.** A copy dropped had no posting under its own lock, and no posting can name it after: an adder holds
