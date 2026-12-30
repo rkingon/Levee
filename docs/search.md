@@ -179,14 +179,13 @@ generation beside the old one, which answers until it's ready, as a changed decl
   back keeps none. A word whose last use is gone is dropped in the same transaction, so a `[Personal]` value changed,
   cleared or deleted leaves none of its words.
 - **Its writes wait no more than the table's own.** Writers of rows that share words, even a common name, never wait on each
-  other for them, nor deadlock, and two writers giving a scope the same new word never meet. Only a write taking a word's
-  last use in a scope (or the last any other writer hasn't touched) waits for the open writers of that word, and they for it
-  until it commits; if one of them gave the word a new use meanwhile, its writers still wait for that commit. Two such
-  writes can deadlock, one answered `40P01`, to retry. Read committed, repeatable read and serializable writes all keep it
-  exactly; under repeatable read and serializable, a write is refused only as contention to retry (`40001`), when what it
-  changes was changed by a transaction committed since its snapshot (a word's last use dropped by another, or a batch of a
-  fill), or, under serializable, as a read/write dependency with another write sharing its words.
-  ([Why](decisions/search-writes-wait-only-on-a-words-last-use.md).)
+  other for them, nor deadlock, and two writers giving a scope the same new word never meet. A write waits only on a copy of a
+  word it may be emptying, or on one being emptied: the last rows of a word in a scope (writers adding a word share its
+  lowest copy, so a word's copy is emptied only at its last rows). Two such writes can deadlock, one answered `40P01`, to retry.
+  Read committed, repeatable read and serializable writes all keep it exactly; under repeatable read and serializable, a write
+  is refused only as contention to retry (`40001`), when what it changes was changed by a transaction committed since its
+  snapshot (a copy's last use dropped by another, or a batch of a fill), or, under serializable, as a read/write dependency
+  with another write sharing its words. ([Why](decisions/search-writes-wait-only-on-a-words-last-use.md).)
 - **One scope's tables alone, for now.** A partition's, a parent's, a shared or platform-only table, a holder's, and a
   partitioned or inherited table are refused by the migration, each with its fix, until each is proven
   ([open](decisions/search-on-other-isolations.md)).

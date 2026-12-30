@@ -6,15 +6,15 @@ from: an audit
 
 # What a searched table's writes wait on
 
-A searched table's writes wait on each other, and deadlock, no more than the same table unsearched does, except where a word
-is at its last uses in a scope; at every isolation, with no write refused for its isolation.
+A searched table's writes wait on each other, and deadlock, no more than the same table unsearched does, except on a copy of a
+word at its last uses; at every isolation, with no write refused for its isolation.
 
 **Why:** a search is one line an app adds to a table's mapping, so it mustn't make the table's writes wait, deadlock or fail
 where the table alone wouldn't. Common names and words like `inc` would otherwise become a lock per scope, held for whole
 transactions.
 
 **The invariant**, once the writers commit: every committed posting (a row's use of a word, `levee_search_<n>_terms`) names a
-live copy of its word (`levee_search_<n>_words`), by a foreign key; and every word kept has a posting whose deletion hasn't
+live copy of its word (`levee_search_<n>_words`), by a foreign key; and every copy has a posting whose deletion hasn't
 committed. A search reads the copies of the scope's words for typos, prefixes and words inside words, then their postings.
 
 **How each write keeps it** (`levee_search_<n>_rows`, run by the table's statement triggers and by the fill):
@@ -23,34 +23,37 @@ committed. A search reads the copies of the scope's words for typos, prefixes an
 - A word given to a row: its lowest copy no removal holds for update is held for key share, and its new postings name that
   copy alone; a word with none free gets a copy of its own. A word has copies, not one row with a unique key, so two writers
   giving a scope the same new word never meet, and none waits: key share never waits on key share.
-- A word a row lost (and the write gave none): judged by word, all its copies at once. Where any posting of it is untouched
-  (`xmax` 0: committed, and nobody has deleted it or begun to), its copies are held for key share and that's asked again once
-  held. Otherwise its copies are locked for update, which waits for every open writer holding one, and dropped unless a
-  posting of the word is left: under read committed, as a statement begun after the lock sees them; under repeatable read and
-  serializable, whose snapshot is older than the lock, by the foreign key's own check, which reads the latest rows (Postgres
-  16 and 17: a use deleted by a transaction committed since, under a released savepoint too, lets a copy go; one whose
-  deleter rolled back, or one added since, keeps it). A copy left with no posting while its word has others on another copy
-  stays until the word's last use: it holds nothing of a value no row has.
+- A copy a row's posting named, and the write took (giving it none), judged alone: the write's own snapshot saw that posting,
+  so it sees the copy, at any isolation. Where another posting of the copy is untouched (`xmax` 0: committed, and nobody has
+  deleted it or begun to), the copy is held for key share and that's asked again once held. Otherwise the write may be
+  emptying it: it's locked for update, which waits for every open writer holding it, and dropped unless a posting names it,
+  under read committed as a statement begun after the lock sees them, under repeatable read and serializable, whose snapshot
+  is older than the lock, by the foreign key's own check, which reads the latest rows (Postgres 16 and 17: a use deleted by a
+  transaction committed since, under a released savepoint too, lets the copy go; one whose deleter rolled back, or one added
+  since, keeps it).
 - A repeatable-read or serializable writer holds its rows' postings as its snapshot shows them, and, on a table still filling,
   the generation's registry row: a posting deleted since (its row deleted, its key used again) or a batch of the fill
   committed since is a serialization failure (`40001`), never something taken as it was.
 
-**Who may wait, and why.** A write never waits on a word that had an untouched use when the removal it waits behind began.
-Only a writer that finds a word with no untouched use, or none it can see, locks its copies for update: it waits for the
-word's open writers, and until it commits, writers taking a use of that word wait for it (writers adding one take another
-copy). If one of those it waited for gave the word a new use meanwhile, it still holds the word until it commits, so writers
-of that word wait for that commit: the word had one committed use left when the removal began, the removal and the addition
-truly overlapped, and only that word's writers wait, only until the removal commits. Two such writers can deadlock (`40P01`),
-for instance each dropping one of a word's last two uses at once, or two words' last uses in crossed orders. Under repeatable
-read, "untouched" is as its snapshot sees it; under serializable, Postgres may also refuse a write sharing words with
+**Who may wait, and why.** A write waits only on a copy it may be emptying, or on one being emptied. For example, two rows
+name the only copy of `okafor`; one writer deletes the first row and stays open, holding the copy for key share (another
+posting is untouched); a second writer deletes the other row: it may be emptying the copy, so it locks it for update and
+waits for the first to commit, then drops it if no posting is left. Until it commits, a writer taking a posting of that copy
+waits for it too. If one it waited for gave the copy a new posting meanwhile, it keeps the copy but still holds it until it
+commits. Two writers emptying copies can deadlock (`40P01`), for instance each dropping one of a copy's last two postings at
+once, or two copies' last postings in crossed orders. It's rare: adders gather on a word's lowest copy and hold only it, so a
+copy is emptied only at its last rows, and a common word's copy, named by many rows, is never at its last. Under repeatable
+read, "untouched" is as the writer's snapshot sees it; under serializable, Postgres may also refuse a write sharing words with
 another as a read/write dependency (`40001`, to retry), since both read Levee's tables. A posting whose deletion was rolled
-back, or that a repeatable-read writer of its own row holds, has a nonzero `xmax`, so its word may take the locking path: at
+back, or that a repeatable-read writer of its own row holds, has a nonzero `xmax`, so its copy may take the locking path: at
 worst an extra wait, never a wrong answer.
 
-Declined: letting go of the update lock once a word turns out to have gained a use while it was waited for. That needs the
-lock taken in a subtransaction, rolled back when the word is in use: every ordinary removal of a word's last use (a unique
-surname deleted) would then pay a subtransaction, and a transaction of more than 64 such statements overflows Postgres's
-cache of them, slowing every other session's snapshots while it runs. A common cost, to cure a rare wait.
+Declined: letting go of the update lock once a copy turns out to have gained a posting while it was waited for. That needs the
+lock taken in a subtransaction, rolled back when the copy is in use: every ordinary emptying of a copy (a unique surname
+deleted) would then pay a subtransaction, and a transaction of more than 64 such statements overflows Postgres's cache of
+them, slowing every other session's snapshots while it runs. A common cost, to cure a rare wait. Declined too: judging a
+word's copies together, so a copy emptied while its word has others is left be: a repeatable-read writer can't see a copy made
+after its snapshot, so dropping a word's last use there would leave such a copy behind.
 
 **The fill gives way, by its structure.** It never waits on a lock an app's write holds while holding one that write could
 want: it takes a batch's rows for share skipping any already held (coming back to them, at most a thousand outstanding, past
@@ -62,8 +65,8 @@ include both. A lock timeout of 100 ms on each batch, undone and retried after a
 argument. It says, as a notice, when it's waiting on held rows.
 
 **What it costs:** a write's foreign-key check, about 5 microseconds a posting (see [benchmarks](../benchmarks.md#record-search)).
-Reads are unchanged. A word's last use judged needs no index beyond the postings' own: the untouched check stops at the first
-untouched posting of the word, and a copy is dropped only when the word has no posting, so the foreign key's check finds none.
+Reads are unchanged. Judging a copy needs no index beyond the postings' own: the untouched check stops at its first untouched
+posting, and the foreign key's check on a copy dropped reads the postings of its word.
 
 Not taken:
 - **No dictionary, postings alone** (nothing shared, nothing to lock): a search's typo and inside-a-word candidates then come

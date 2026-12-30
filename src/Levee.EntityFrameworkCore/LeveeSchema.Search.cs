@@ -599,15 +599,15 @@ public static partial class LeveeSchema
             v_code := replace(replace(replace(replace(replace(replace(replace($template$            -- Writes the words and identifiers of p_keys' current rows in place of what they had, read with every scope's rows
             -- visible (a write's own scope can't see a row an app's trigger moved), and keeps the copies of each word a search
             -- reads by in step. A word has copies, not one row, so two writers giving a scope the same new word never meet. Every
-            -- posting written holds the copy it names for key share, and a word a posting was taken from has its copies held too
-            -- before it's judged: only a word with no use another writer hasn't touched is locked for update, and dropped if none
-            -- is left once whoever held it has committed. A word with an untouched use is never locked but for key share.
+            -- posting written holds the copy it names for key share, and every copy a posting was taken from is held too before
+            -- it's judged: only a copy with no posting another writer hasn't touched is locked for update, and dropped if none is
+            -- left once whoever held it has committed. A write waits only on a copy it may be emptying, or on one being emptied.
             create or replace function {{prefix}}_rows(p_keys @@type@@[]) returns void language plpgsql
               set search_path = {{schema}}, pg_temp
               as $sync$
               declare v_scope text[]; v_term text[]; v_field smallint[]; v_key @@type@@[];
-                v_ns text[]; v_nt text[]; v_nf smallint[]; v_nk @@type@@[]; v_gs text[]; v_gt text[];
-                v_hs text[]; v_ht text[]; v_hid bigint[]; v_ss text[]; v_st text[]; v_ls text[]; v_lt text[]; v_d record; v_state text;
+                v_ns text[]; v_nt text[]; v_nf smallint[]; v_nk @@type@@[]; v_gs text[]; v_gt text[]; v_gid bigint[]; v_used bigint[] := '{}';
+                v_hs text[]; v_ht text[]; v_hid bigint[]; v_sid bigint[]; v_ls text[]; v_lt text[]; v_lid bigint[]; v_i integer; v_state text;
               begin
                 if p_keys is null or pg_catalog.cardinality(p_keys) = 0 then return; end if;
                 -- A snapshot older than a batch of the fill, or than the generation itself, can't see the postings written since: its
@@ -637,13 +637,13 @@ public static partial class LeveeSchema
                                from unnest(v_scope, v_term, v_field, v_key) f(s, t, fd, k)),
                 old as (select p.scope as s, p.term as t, p.field as fd, p.key as k, p.key::text collate "C" as kb from {{prefix}}_terms p where p.key = any (p_keys@@keycoll@@)),
                 gone as (delete from {{prefix}}_terms p using (select * from old except select * from fresh) g
-                         where p.scope = g.s and p.term = g.t and p.field = g.fd and p.key = g.k and p.key::text collate "C" = g.kb returning p.scope, p.term),
+                         where p.scope = g.s and p.term = g.t and p.field = g.fd and p.key = g.k and p.key::text collate "C" = g.kb returning p.scope, p.term, p.word),
                 made as (select * from fresh except select * from old)
-                select m.s, m.t, m.fd, m.k, g.s, g.t into v_ns, v_nt, v_nf, v_nk, v_gs, v_gt
+                select m.s, m.t, m.fd, m.k, g.s, g.t, g.id into v_ns, v_nt, v_nf, v_nk, v_gs, v_gt, v_gid
                   from (select coalesce(array_agg(made.s), '{}') as s, coalesce(array_agg(made.t), '{}') as t, coalesce(array_agg(made.fd), '{}') as fd,
                                coalesce(array_agg(made.k), '{}') as k from made) m,
-                       (select coalesce(array_agg(d.scope), '{}') as s, coalesce(array_agg(d.term), '{}') as t
-                          from (select distinct gone.scope, gone.term from gone) d) g;
+                       (select coalesce(array_agg(d.scope), '{}') as s, coalesce(array_agg(d.term), '{}') as t, coalesce(array_agg(d.word), '{}') as id
+                          from (select distinct gone.scope, gone.term, gone.word from gone) d) g;
                 insert into {{prefix}}_keys (scope, field, value, key)
                 select distinct coalesce(r.@@scope@@::text, ''), i.field, i.value, r.@@key@@ from @@relation@@ r
                   cross join lateral (@@identifiers_of@@) i(field, value)
@@ -661,51 +661,51 @@ public static partial class LeveeSchema
                              order by 1, 2 returning scope, term, id),
                   copy as (select c.s, c.t, min(c.id) as id from (
                              select h.s collate "C", h.t collate "C", h.id from unnest(v_hs, v_ht, v_hid) h(s, t, id)
-                             union all select copied.scope, copied.term, copied.id from copied) c(s, t, id) group by c.s, c.t)
-                  insert into {{prefix}}_terms (scope, term, field, key, word)
-                  select n.s, n.t, n.fd, n.k, copy.id from unnest(v_ns, v_nt, v_nf, v_nk) n(s, t, fd, k)
-                    join copy on copy.s = n.s collate "C" and copy.t = n.t collate "C";
+                             union all select copied.scope, copied.term, copied.id from copied) c(s, t, id) group by c.s, c.t),
+                  added as (insert into {{prefix}}_terms (scope, term, field, key, word)
+                            select n.s, n.t, n.fd, n.k, copy.id from unnest(v_ns, v_nt, v_nf, v_nk) n(s, t, fd, k)
+                              join copy on copy.s = n.s collate "C" and copy.t = n.t collate "C"
+                            returning word)
+                  select coalesce(array_agg(distinct added.word), '{}') into v_used from added;
                 end if;
-                if pg_catalog.cardinality(v_gs) = 0 then return; end if;
-                -- Judged by word, every copy of it at once: a word that lost a posting here and gained none. One with a posting
-                -- untouched (xmax 0: committed, and nobody has deleted it or begun to), on any copy, has its copies held for key
-                -- share and is asked again once they're held; the rest, and any no longer so, are at their last uses as far as this
-                -- can tell. A copy left with no posting while its word has others is left be, dropped with the word's last use.
-                select coalesce(array_agg(g.s), '{}'), coalesce(array_agg(g.t), '{}') into v_ls, v_lt
-                  from (select distinct u.s collate "C" as s, u.t collate "C" as t from unnest(v_gs, v_gt) u(s, t)
-                        except select u.s collate "C", u.t collate "C" from unnest(v_ns, v_nt) u(s, t)) g;
-                if pg_catalog.cardinality(v_lt) = 0 then return; end if;
-                select coalesce(array_agg(g.s), '{}'), coalesce(array_agg(g.t), '{}') into v_ss, v_st from unnest(v_ls, v_lt) g(s, t)
-                  where exists (select 1 from {{prefix}}_terms p where p.scope = g.s collate "C" and p.term = g.t collate "C" and p.xmax = '0'::xid);
-                perform 1 from {{prefix}}_words d join unnest(v_ss, v_st) g(s, t) on d.scope = g.s collate "C" and d.term = g.t collate "C"
-                  order by d.scope, d.term, d.id for key share of d;
-                select coalesce(array_agg(g.s), '{}'), coalesce(array_agg(g.t), '{}') into v_ls, v_lt from unnest(v_ls, v_lt) g(s, t)
-                  where not exists (select 1 from unnest(v_ss, v_st) k(s, t) where k.s = g.s and k.t = g.t)
-                     or not exists (select 1 from {{prefix}}_terms p where p.scope = g.s collate "C" and p.term = g.t collate "C" and p.xmax = '0'::xid);
-                if pg_catalog.cardinality(v_lt) = 0 then return; end if;
-                -- Every copy of each locked for update, so every writer that held one has committed, and none takes one until this
-                -- one does (an adder takes another). Then a word's copies are dropped where no posting of it is there: under read
-                -- committed, as a statement begun after the lock sees them (one a writer still open is deleting keeps them, and that
-                -- writer judges the word after this one commits); under repeatable read, whose snapshot is older than the lock, by the
-                -- foreign key's own check, which reads the latest rows, each copy alone where any is still named.
-                perform 1 from {{prefix}}_words d join unnest(v_ls, v_lt) l(s, t) on d.scope = l.s collate "C" and d.term = l.t collate "C"
+                if pg_catalog.cardinality(v_gid) = 0 then return; end if;
+                -- Each copy a posting was taken from (and none was given), judged alone: these postings named it, so this snapshot
+                -- sees it. One with another posting untouched (xmax 0: committed, and nobody has deleted it or begun to) is held
+                -- for key share and asked again once held; the rest, and any no longer so, may be being emptied.
+                select coalesce(array_agg(g.id), '{}') into v_sid from unnest(v_gs, v_gt, v_gid) g(s, t, id)
+                  where not g.id = any (v_used)
+                    and exists (select 1 from {{prefix}}_terms p where p.scope = g.s collate "C" and p.term = g.t collate "C" and p.word = g.id and p.xmax = '0'::xid);
+                perform 1 from {{prefix}}_words d join unnest(v_gs, v_gt, v_gid) g(s, t, id) on d.scope = g.s collate "C" and d.term = g.t collate "C" and d.id = g.id
+                  where g.id = any (v_sid) order by d.scope, d.term, d.id for key share of d;
+                select coalesce(array_agg(g.s), '{}'), coalesce(array_agg(g.t), '{}'), coalesce(array_agg(g.id), '{}') into v_ls, v_lt, v_lid
+                  from unnest(v_gs, v_gt, v_gid) g(s, t, id)
+                  where not g.id = any (v_used)
+                    and (not g.id = any (v_sid)
+                         or not exists (select 1 from {{prefix}}_terms p where p.scope = g.s collate "C" and p.term = g.t collate "C" and p.word = g.id and p.xmax = '0'::xid));
+                if pg_catalog.cardinality(v_lid) = 0 then return; end if;
+                -- Locked for update, so every writer that held one has committed, and none takes it until this one does (an adder
+                -- takes another). Then each is dropped unless a posting names it: under read committed, as a statement begun after
+                -- the lock sees them (one a writer still open is deleting keeps it, and that writer judges it after this one
+                -- commits); under repeatable read, whose snapshot is older than the lock, by the foreign key's own check, which
+                -- reads the latest rows, each copy alone where any is still named.
+                perform 1 from {{prefix}}_words d join unnest(v_ls, v_lt, v_lid) l(s, t, id) on d.scope = l.s collate "C" and d.term = l.t collate "C" and d.id = l.id
                   order by d.scope, d.term, d.id for update of d;
                 if pg_catalog.current_setting('transaction_isolation') = 'read committed' then
-                  delete from {{prefix}}_words d using unnest(v_ls, v_lt) l(s, t)
-                    where d.scope = l.s collate "C" and d.term = l.t collate "C"
-                      and not exists (select 1 from {{prefix}}_terms p where p.scope = d.scope and p.term = d.term);
+                  delete from {{prefix}}_words d using unnest(v_ls, v_lt, v_lid) l(s, t, id)
+                    where d.scope = l.s collate "C" and d.term = l.t collate "C" and d.id = l.id
+                      and not exists (select 1 from {{prefix}}_terms p where p.scope = d.scope and p.term = d.term and p.word = d.id);
                   return;
                 end if;
                 begin
-                  delete from {{prefix}}_words d using unnest(v_ls, v_lt) l(s, t) where d.scope = l.s collate "C" and d.term = l.t collate "C";
+                  delete from {{prefix}}_words d using unnest(v_ls, v_lt, v_lid) l(s, t, id)
+                    where d.scope = l.s collate "C" and d.term = l.t collate "C" and d.id = l.id;
                   return;
                 exception when foreign_key_violation then
                   null;
                 end;
-                for v_d in select d.scope, d.term, d.id from {{prefix}}_words d join unnest(v_ls, v_lt) l(s, t) on d.scope = l.s collate "C" and d.term = l.t collate "C"
-                           order by d.scope, d.term, d.id loop
+                for v_i in 1 .. pg_catalog.cardinality(v_lid) loop
                   begin
-                    delete from {{prefix}}_words d where d.scope = v_d.scope and d.term = v_d.term and d.id = v_d.id;
+                    delete from {{prefix}}_words d where d.scope = v_ls[v_i] collate "C" and d.term = v_lt[v_i] collate "C" and d.id = v_lid[v_i];
                   exception when foreign_key_violation then
                     null;
                   end;

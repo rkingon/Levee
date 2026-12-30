@@ -521,17 +521,54 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
     }
 
     /// <summary>
-    /// Writers racing over a few words that come and go (so a word often has several copies), each transaction at read committed,
-    /// repeatable read or serializable, some writes inside savepoints rolled back or released, some transactions rolled back,
-    /// contention retried; in one shape a fill runs beside them. After it every posting names a live copy, every word kept has a
-    /// posting, what's kept is a fresh fill; and no read-committed writer was seen waiting on a word that had an untouched use.
+    /// Two writers giving a scope a new word at once, two copies of it; a repeatable-read or serializable writer whose snapshot
+    /// sees only the first; the second copy's row deleted; then that writer drops the first copy's row: neither copy is left.
     /// </summary>
     [Theory]
-    [InlineData(1000, 6, 5, false)]
-    [InlineData(2000, 10, 3, false)]
-    [InlineData(3000, 6, 4, true)]
-    public async Task Writers_at_every_isolation_with_savepoints_and_rollbacks_leave_exactly_what_a_fresh_fill_holds(int seed, int writers, int words, bool filling)
+    [InlineData(System.Data.IsolationLevel.RepeatableRead)]
+    [InlineData(System.Data.IsolationLevel.Serializable)]
+    public async Task A_copy_made_after_a_snapshot_and_emptied_is_not_left_behind_by_that_snapshots_writer(System.Data.IsolationLevel isolation)
     {
+        await TablesAsync();
+        var tenant = NewTenant();
+        var word = $"latexq{Guid.CreateVersion7():N}"[..18];
+        var (first, second) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        await using var one = await OpenAsync(tenant);
+        await using var two = await OpenAsync(tenant);
+        await RunAsync(one, Insert(first, tenant, word));
+        await RunAsync(two, Insert(second, tenant, word));
+        await RunAsync(one, "commit");
+        await using var late = await OpenAsync(tenant, isolation);
+        await RunAsync(late, "select count(*) from contacts");
+        await RunAsync(two, "commit");
+        Assert.Equal(2, await postgres.CountAsync($"select count(*) from levee_search_{await GenerationAsync()}_words where term = $1", word));
+
+        await AppAsync(tenant, $"""delete from contacts where "Id" = '{second}'""");
+        await RunAsync(late, $"""delete from contacts where "Id" = '{first}'""");
+        await RunAsync(late, "commit");
+
+        Assert.Equal(0, await WordsAsync(word));
+        Assert.Equal("", await DriftAsync());
+    }
+
+    /// <summary>
+    /// Writers racing over a few words that come and go (so a word often has several copies), each transaction at read committed,
+    /// repeatable read or serializable, some writes inside savepoints rolled back or released, some transactions rolled back,
+    /// contention retried; in one shape a fill runs beside them. After it every posting names a live copy, every copy has a
+    /// posting, what's kept is a fresh fill; and no read-committed writer was seen waiting on a copy but one being emptied.
+    /// </summary>
+    [Theory]
+    [InlineData(1000, 6, 5, false, true, true)]
+    [InlineData(2000, 10, 3, false, true, true)]
+    [InlineData(3000, 6, 4, true, true, true)]
+    [InlineData(4000, 6, 200, false, true, false)]
+    [InlineData(1000, 6, 5, false, false, true)]
+    [InlineData(2000, 10, 3, false, false, true)]
+    [InlineData(4000, 6, 200, false, false, false)]
+    public async Task Writers_at_every_isolation_with_savepoints_and_rollbacks_leave_exactly_what_a_fresh_fill_holds(int seed, int writers, int words, bool filling, bool searched, bool broad)
+    {
+        // searched false: the same writes on the table unsearched, the control its contention is measured against. broad false:
+        // single-row writes, one per transaction.
         // A run of its own adds an offset to every seed, so the same shapes are raced on other interleavings.
         seed += int.TryParse(Environment.GetEnvironmentVariable("LEVEE_SEARCH_RACE_SEED"), out var offset) ? offset : 0;
         var transactions = int.TryParse(Environment.GetEnvironmentVariable("LEVEE_SEARCH_RACE_TRANSACTIONS"), out var count) ? count : 300;
@@ -541,21 +578,29 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
             table = seed % 2 == 0 ? FillRaceRows.Table : FillRaceOddRows.Table;
             await FillingAsync(table, seed % 2 == 0 ? Model<FillRaceRows>() : Model<FillRaceOddRows>());
         }
-        else
+        else if (searched)
         {
             await TablesAsync();
             table = "contacts";
+        }
+        else
+        {
+            table = "race_plain";
+            await postgres.ExecuteAsync($"""
+                create table if not exists {table} ("Id" uuid primary key, "Tenant" text not null, "Name" text not null, "Active" boolean not null default true, "Note" text);
+                {LeveeSchema.Isolation(table, "Tenant")}
+                """);
         }
         var scopes = filling ? new[] { "t1", "t2" } : new[] { NewTenant(), NewTenant() };
         var vocabulary = Enumerable.Range(0, words).Select(i => $"race{(char)('a' + i)}xq").ToArray();
         string Phrase(Random r) => string.Join(" ", Enumerable.Range(0, 1 + r.Next(2)).Select(_ => vocabulary[r.Next(vocabulary.Length)]));
         var ids = Enumerable.Range(0, 30).Select(_ => Guid.CreateVersion7()).ToArray();
-        string Row(Guid id, string scope, string name) => filling
-            ? $"""insert into {table} ("Id", "Tenant", "Name") values ('{id}', '{scope}', '{name}')"""
-            : Insert(id, scope, name);
+        string Row(Guid id, string scope, string name) => searched && !filling
+            ? Insert(id, scope, name)
+            : $"""insert into {table} ("Id", "Tenant", "Name") values ('{id}', '{scope}', '{name}')""";
         await postgres.ExecuteAsync("select set_config('levee.platform', 'on', false);" + string.Join(";", ids.Select((id, i) => Row(id, scopes[i % 2], Phrase(new Random(seed + i))))));
         string Some(Random r) => $"'{ids[r.Next(ids.Length)]}'";
-        string Write(Random r) => r.Next(filling ? 6 : 7) switch
+        string Write(Random r) => (broad ? r.Next(filling ? 6 : 7) : new[] { 0, 1, 2, 3, 5, 6 }[r.Next(filling ? 5 : 6)]) switch
         {
             0 => $"""update {table} set "Name" = '{Phrase(r)}' where "Id" = {Some(r)}""",
             1 => $"""delete from {table} where "Id" = {Some(r)}""",
@@ -566,7 +611,8 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
             _ => $"""update {table} set "Note" = {(r.Next(2) == 0 ? "null" : $"'{Phrase(r)}'")} where "Id" = {Some(r)}""",
         };
         var levels = new[] { "read committed", "repeatable read", "serializable" };
-        var generation = await postgres.TextAsync($"select max(id) from levee_search_index where relation = '{table}'::regclass");
+        var generation = searched ? await postgres.TextAsync($"select max(id) from levee_search_index where relation = '{table}'::regclass") : "";
+        var contention = new System.Collections.Concurrent.ConcurrentDictionary<string, int>(StringComparer.Ordinal);
         var recent = new System.Collections.Concurrent.ConcurrentDictionary<int, Queue<string>>();
         var levelOf = new System.Collections.Concurrent.ConcurrentDictionary<int, string>();
         var waits = new System.Collections.Concurrent.ConcurrentBag<string>();
@@ -596,7 +642,7 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
             for (var t = 0; t < transactions; t++)
             {
                 var level = levels[random.Next(levels.Length)];
-                var writes = Enumerable.Range(0, 1 + random.Next(3)).Select(_ => (Sql: Write(random), Savepoint: random.Next(5))).ToList();
+                var writes = Enumerable.Range(0, broad ? 1 + random.Next(3) : 1).Select(_ => (Sql: Write(random), Savepoint: random.Next(5))).ToList();
                 var commit = random.Next(6) != 0;
                 for (var attempt = 0; ; attempt++)
                 {
@@ -617,11 +663,14 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
                         Note(writer, $"{level}: {string.Join(" | ", writes.Select(w => $"[{w.Savepoint}] {w.Sql}"))} -> {(commit ? "committed" : "rolled back")}");
                         break;
                     }
-                    catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.DeadlockDetected && attempt < 100)
+                    catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.LockNotAvailable && attempt < 100)
                     {
                         Interlocked.Increment(ref retried);
+                        contention.AddOrUpdate($"{e.SqlState} {(Where(e).StartsWith("in Levee", StringComparison.Ordinal) ? "Levee's tables" : "the app's rows")}", 1, (_, n) => n + 1);
                         Note(writer, $"{level}: {string.Join(" | ", writes.Select(w => $"[{w.Savepoint}] {w.Sql}"))} -> {e.SqlState} ({Where(e)}), retried");
                         await RunAsync(connection, "rollback");
+                        // Sent again after a pause growing with each try, jittered, so writers that collided don't collide again.
+                        await Task.Delay(random.Next(5, 20 * Math.Min(attempt + 1, 10)), Ct);
                     }
                     catch (PostgresException e)
                     {
@@ -637,11 +686,10 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
             }
         }
 
-        // A writer waiting on a copy of a word with a use nobody has touched, the one wait allowed: a removal that found the word
-        // with no untouched use (the writer itself, asking for update, or the one it waits on) holds the word, and a use was
-        // committed after it began. Any other such wait, a use untouched since before that removal began, fails the test. Each
-        // judged by when the watcher first saw each use untouched, against the removal's start: the statement the writer asking
-        // for update is in, or the transaction of the one holding the word. Seen twice running, a tenth of a second apart.
+        // The only waits allowed: on a copy the writer may be emptying (it asks for update, having found no other posting of it
+        // untouched) or on one being emptied (it waits on the one that did). A wait on a copy with a posting untouched since before
+        // that emptying began fails the test; each judged by when the watcher first saw each posting untouched, against the start
+        // of the statement asking for update, or of the transaction holding it so. Seen twice running, a tenth of a second apart.
         async Task WatchAsync()
         {
             var firstSeen = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
@@ -651,20 +699,19 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
             {
                 var untouched = new Dictionary<string, List<string>>(StringComparer.Ordinal);
                 foreach (var line in await LinesOwnerAsync($"""
-                    select clock_timestamp()::text || '|' || p.scope || '|' || p.term || '|' || p.key::text || '|' || p.field || '|' || p.xmin::text
+                    select clock_timestamp()::text || '|' || p.word::text || '|' || p.scope || ' ' || p.term || '|' || p.key::text || '|' || p.field || '|' || p.xmin::text
                     from levee_search_{generation}_terms p where p.term like 'race%' and p.xmax = '0'::xid
                     """))
                 {
                     var parts = line.Split('|');
                     var posting = string.Join('|', parts[1..]);
                     firstSeen.TryAdd(posting, DateTimeOffset.Parse(parts[0], System.Globalization.CultureInfo.InvariantCulture));
-                    var word = $"{parts[1]} {parts[2]}";
-                    (untouched.TryGetValue(word, out var list) ? list : untouched[word] = []).Add(posting);
+                    (untouched.TryGetValue(parts[1], out var list) ? list : untouched[parts[1]] = []).Add(posting);
                 }
                 var now = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var line in await LinesOwnerAsync($"""
-                    select a.pid::text || '|' || l.mode || '|' || a.query_start::text || '|' || h.pid::text || '|' || h.xact_start::text || '|' || w.scope || ' ' || w.term
-                      || '|' || pg_catalog.left(pg_catalog.regexp_replace(h.query, '\s+', ' ', 'g'), 120)
+                    select a.pid::text || '|' || l.mode || '|' || a.query_start::text || '|' || h.pid::text || '|' || h.xact_start::text || '|' || w.id::text
+                      || '|' || pg_catalog.left(pg_catalog.regexp_replace(h.query, '\s+', ' ', 'g'), 120) || '|' || w.scope || ' ' || w.term
                     from pg_locks l
                     join pg_stat_activity a on a.pid = l.pid
                     join levee_search_{generation}_words w on w.ctid = format('(%s,%s)', l.page, l.tuple)::tid
@@ -684,7 +731,7 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
                     var deciding = parts[1] == "AccessExclusiveLock";
                     var began = DateTimeOffset.Parse(deciding ? parts[2] : parts[4], System.Globalization.CultureInfo.InvariantCulture);
                     var before = postings.Where(p => firstSeen[p] < began).ToList();
-                    var wait = $"pid {pid} ({(deciding ? "removing, from" : $"behind pid {parts[3]}'s removal ({parts[6]}), from")} {began:HH:mm:ss.fff}, asking {parts[1]}) on '{parts[5]}'";
+                    var wait = $"pid {pid} ({(deciding ? "emptying, from" : $"behind pid {parts[3]}'s emptying ({parts[6]}), from")} {began:HH:mm:ss.fff}, asking {parts[1]}) on copy {parts[5]} of '{parts[7]}'";
                     if (before.Count == 0)
                     {
                         counted.Add(wait);
@@ -722,7 +769,7 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
             }
         }));
 
-        var watching = Task.Run(WatchAsync, Ct);
+        var watching = searched ? Task.Run(WatchAsync, Ct) : Task.CompletedTask;
         var fill = filling ? postgres.ExecuteAsync(LeveeSchema.FillSearch()) : Task.CompletedTask;
         try
         {
@@ -735,10 +782,18 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
             await watching;
         }
 
-        var drift = await DriftAsync(table);
+        var total = writers * transactions;
+        var counts = string.Join(", ", contention.OrderBy(c => c.Key, StringComparer.Ordinal).Select(c => $"{c.Key} {c.Value * 1000.0 / total:F1}"));
+        var shape = $"seed {seed}, {writers} writers, {words} words, filling {filling}, {(searched ? "searched" : "unsearched")}, {(broad ? "broad" : "single-row")}";
+        var drift = searched ? await DriftAsync(table) : "";
         Assert.True(drift.Length == 0 && waits.IsEmpty,
-            $"seed {seed}, {writers} writers, {words} words, filling {filling}: {drift}{(waits.IsEmpty ? "" : "\nwaited on a word with an untouched use: " + string.Join("; ", waits.Distinct()))}\n{Recent()}");
-        TestContext.Current.SendDiagnosticMessage($"seed {seed}, {writers} writers, {words} words, filling {filling}: {writers * transactions} transactions, {retried} retried, {allowed} waits behind a removal that found the word with no untouched use");
+            $"{shape}: {drift}{(waits.IsEmpty ? "" : "\nwaited on a copy not being emptied: " + string.Join("; ", waits.Distinct()))}\n{Recent()}");
+        var report = $"RACE {shape}: {total} transactions; contention per 1,000: {(counts.Length == 0 ? "none" : counts)}; {allowed} waits on a copy being emptied";
+        TestContext.Current.TestOutputHelper?.WriteLine(report);
+        if (Environment.GetEnvironmentVariable("LEVEE_SEARCH_RACE_LOG") is { Length: > 0 } log)
+        {
+            await File.AppendAllTextAsync(log, report + Environment.NewLine, Ct);
+        }
     }
 
     /// <summary>
@@ -1098,7 +1153,7 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
         var checks = new List<(string Label, string Sql)>
         {
             ("postings naming no live copy", $"select count(*) from levee_search_{generation}_terms p where not exists (select 1 from levee_search_{generation}_words w where w.scope = p.scope and w.term = p.term and w.id = p.word)"),
-            ("words kept with no posting", $"select count(*) from (select distinct scope, term from levee_search_{generation}_words) w where not exists (select 1 from levee_search_{generation}_terms p where p.scope = w.scope and p.term = w.term)"),
+            ("copies with no posting", $"select count(*) from levee_search_{generation}_words w where not exists (select 1 from levee_search_{generation}_terms p where p.scope = w.scope and p.term = w.term and p.word = w.id)"),
             ("postings other than a fresh fill's", $"select count(*) from ((select s, t, f, k from ({words}) e except select scope, term, field, key::text from levee_search_{generation}_terms) union all (select scope, term, field, key::text from levee_search_{generation}_terms except select s, t, f, k from ({words}) e)) d"),
         };
         if (identifiers.Length > 0)
