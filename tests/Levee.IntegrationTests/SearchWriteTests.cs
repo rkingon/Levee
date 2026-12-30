@@ -623,15 +623,17 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
             6 => $"""update {table} set "Note" = {(r.Next(2) == 0 ? "null" : $"'{Phrase(r)}'")} where "Id" = {Some(r)}""",
             _ => $"""update {table} set "Name" = '{Phrase(r)}' where "Id" = any (array[{string.Join(", ", Enumerable.Range(0, r.Next(20, 101)).Select(_ => Some(r)))}]::uuid[])""",
         };
-        var levels = new[] { "read committed", "repeatable read", "serializable" };
+        var levels = Environment.GetEnvironmentVariable("LEVEE_SEARCH_RACE_LEVELS") is { Length: > 0 } only ? only.Split(',') : new[] { "read committed", "repeatable read", "serializable" };
         var generation = searched ? await postgres.TextAsync($"select max(id) from levee_search_index where relation = '{table}'::regclass") : "";
         var contention = new System.Collections.Concurrent.ConcurrentDictionary<string, int>(StringComparer.Ordinal);
-        var durations = new System.Collections.Concurrent.ConcurrentBag<double>();
+        var durations = new System.Collections.Concurrent.ConcurrentBag<(string Level, double Ms)>();
+        var transactionsAt = new System.Collections.Concurrent.ConcurrentDictionary<string, int>(StringComparer.Ordinal);
         var recent = new System.Collections.Concurrent.ConcurrentDictionary<int, Queue<string>>();
         var levelOf = new System.Collections.Concurrent.ConcurrentDictionary<int, string>();
         var waits = new System.Collections.Concurrent.ConcurrentBag<string>();
         var retried = 0;
         var allowed = 0;
+        var leveeWaits = new System.Collections.Concurrent.ConcurrentBag<string>();
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
 
         void Note(int writer, string line)
@@ -678,10 +680,11 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
                             }
                             finally
                             {
-                                durations.Add(System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                                durations.Add((level, System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds));
                             }
                         }
                         await RunAsync(connection, commit ? "commit" : "rollback");
+                        transactionsAt.AddOrUpdate(level, 1, (_, n) => n + 1);
                         Note(writer, $"{level}: {string.Join(" | ", writes.Select(w => $"[{w.Savepoint}] {w.Sql}"))} -> {(commit ? "committed" : "rolled back")}");
                         break;
                     }
@@ -691,7 +694,7 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
                                                        || (broad && e.SqlState is PostgresErrorCodes.LockNotAvailable or PostgresErrorCodes.QueryCanceled)) && attempt < 100)
                     {
                         Interlocked.Increment(ref retried);
-                        contention.AddOrUpdate($"{e.SqlState} {(Where(e).StartsWith("in Levee", StringComparison.Ordinal) ? "Levee's tables" : "the app's rows")}", 1, (_, n) => n + 1);
+                        contention.AddOrUpdate($"{level}|{e.SqlState} {(Where(e).StartsWith("in Levee", StringComparison.Ordinal) ? "Levee's tables" : "the app's rows")}", 1, (_, n) => n + 1);
                         Note(writer, $"{level}: {string.Join(" | ", writes.Select(w => $"[{w.Savepoint}] {w.Sql}"))} -> {e.SqlState} ({Where(e)}), retried");
                         await RunAsync(connection, "rollback");
                         // Sent again after a pause growing with each try, jittered, so writers that collided don't collide again.
@@ -771,6 +774,15 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
                 }
                 suspected = now;
                 allowed = counted.Count;
+                // Any writer waiting on a row of Levee's tables at all, whatever for.
+                foreach (var line in await LinesOwnerAsync("""
+                    select l.pid::text || ' ' || l.relation::regclass::text || ' (' || l.page || ',' || l.tuple || ') ' || l.mode
+                    from pg_locks l where l.locktype = 'tuple' and l.mode <> 'SIReadLock' and l.relation::regclass::text like 'levee\_search\_%'
+                      and exists (select 1 from pg_locks x where x.pid = l.pid and not x.granted)
+                    """))
+                {
+                    leveeWaits.Add(line);
+                }
                 try
                 {
                     await Task.Delay(100, stop.Token);
@@ -808,14 +820,22 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
         }
 
         var total = writers * transactions;
-        var ordered = durations.Order().ToArray();
-        var statements = ordered.Length == 0 ? "" : $"; statements p50 {ordered[ordered.Length / 2]:F1} ms, p99 {ordered[(int)(ordered.Length * 0.99)]:F1} ms, longest {ordered[^1]:F0} ms";
-        var counts = string.Join(", ", contention.OrderBy(c => c.Key, StringComparer.Ordinal).Select(c => $"{c.Key} {c.Value * 1000.0 / total:F1}"));
+        string Times(IEnumerable<double> times)
+        {
+            var ordered = times.Order().ToArray();
+            return ordered.Length == 0 ? "" : $"p50 {ordered[ordered.Length / 2]:F1} ms, p99 {ordered[(int)(ordered.Length * 0.99)]:F1} ms, longest {ordered[^1]:F0} ms";
+        }
+        var statements = "; statements " + Times(durations.Select(d => d.Ms)) + string.Concat(levels.Select(l =>
+            $"\n  {l}: {transactionsAt.GetValueOrDefault(l)} transactions, statements {Times(durations.Where(d => d.Level == l).Select(d => d.Ms))}; contention per 1,000: "
+            + (contention.Where(c => c.Key.StartsWith(l + "|", StringComparison.Ordinal)).OrderBy(c => c.Key, StringComparer.Ordinal)
+                .Select(c => $"{c.Key[(l.Length + 1)..]} {c.Value * 1000.0 / Math.Max(1, transactionsAt.GetValueOrDefault(l)):F1}") is var byLevel && byLevel.Any() ? string.Join(", ", byLevel) : "none")));
+        var counts = string.Join(", ", contention.GroupBy(c => c.Key[(c.Key.IndexOf('|', StringComparison.Ordinal) + 1)..]).OrderBy(g => g.Key, StringComparer.Ordinal)
+            .Select(g => $"{g.Key} {g.Sum(c => c.Value) * 1000.0 / total:F1}"));
         var label = $"seed {seed}, {writers} writers, {words} words, filling {filling}, {(searched ? "searched" : "unsearched")}, {shape}";
         var drift = searched ? await DriftAsync(table) : "";
         Assert.True(drift.Length == 0 && waits.IsEmpty,
             $"{label}: {drift}{(waits.IsEmpty ? "" : "\nwaited on a copy not being emptied: " + string.Join("; ", waits.Distinct()))}\n{Recent()}");
-        var report = $"RACE {label}: {total} transactions; contention per 1,000: {(counts.Length == 0 ? "none" : counts)}{statements}; {allowed} waits on a copy being emptied";
+        var report = $"RACE {label}: {total} transactions; contention per 1,000: {(counts.Length == 0 ? "none" : counts)}{statements}; {allowed} waits on a copy being emptied, {leveeWaits.Distinct().Count()} waits seen on Levee's tables";
         TestContext.Current.TestOutputHelper?.WriteLine(report);
         if (Environment.GetEnvironmentVariable("LEVEE_SEARCH_RACE_LOG") is { Length: > 0 } log)
         {
@@ -1180,7 +1200,7 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
         var checks = new List<(string Label, string Sql)>
         {
             ("postings naming no live copy", $"select count(*) from levee_search_{generation}_terms p where not exists (select 1 from levee_search_{generation}_words w where w.scope = p.scope and w.term = p.term and w.id = p.word)"),
-            ("copies with no posting", $"select count(*) from levee_search_{generation}_words w where not exists (select 1 from levee_search_{generation}_terms p where p.scope = w.scope and p.term = w.term and p.word = w.id)"),
+            ("copies with no posting, not recorded loose", $"select count(*) from levee_search_{generation}_words w where not exists (select 1 from levee_search_{generation}_terms p where p.scope = w.scope and p.term = w.term and p.word = w.id) and (to_regclass('levee_search_{generation}_loose') is null or not exists (select 1 from levee_search_{generation}_loose o where o.id = w.id))"),
             ("postings other than a fresh fill's", $"select count(*) from ((select s, t, f, k from ({words}) e except select scope, term, field, key::text from levee_search_{generation}_terms) union all (select scope, term, field, key::text from levee_search_{generation}_terms except select s, t, f, k from ({words}) e)) d"),
         };
         if (identifiers.Length > 0)
