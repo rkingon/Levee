@@ -1,0 +1,877 @@
+using System.Globalization;
+using System.Text;
+using Microsoft.EntityFrameworkCore.Metadata;
+
+namespace Levee.EntityFrameworkCore;
+
+public static partial class LeveeSchema
+{
+    /// <summary>The registry of each searched table's generation: owner-only, read by Levee's search functions alone.</summary>
+    internal const string SearchIndexTable = "levee_search_index";
+
+    /// <summary>The longest text a search reads, and the most words.</summary>
+    internal const int SearchTextLimit = 256;
+
+    internal const int SearchWordLimit = 8;
+
+    /// <summary>A table up to this many rows is filled inside the migration that installs its search; a larger one by <see cref="FillSearch"/>.</summary>
+    internal const int SearchFillInPlace = 10_000;
+
+    /// <summary>A search's input past Levee's limits: answered <c>input.invalid</c>.</summary>
+    internal const string SearchInputState = "LVS01";
+
+    /// <summary>A search still being filled, or rebuilt: answered <c>store.unavailable</c>.</summary>
+    internal const string SearchFillingState = "LVS02";
+
+    /// <summary>
+    /// Each owner step a table under search needs run after the migrations: the generations still filling, a batch at a time,
+    /// each its own transaction, so the app's writes go on between them. Nothing where no table is searched. Run as one
+    /// statement outside any transaction (the Tool's, after <c>MigrateAsync</c>), since it commits as it goes.
+    /// </summary>
+    public static string FillSearch(string schema = "public")
+    {
+        Identifier(schema, nameof(schema));
+        return $$"""
+            do $levee$
+            begin
+              if to_regprocedure('{{schema}}.levee_search_fill()') is not null then
+                call {{schema}}.levee_search_fill();
+              end if;
+            end $levee$;
+            """;
+    }
+
+    /// <summary>
+    /// What <see cref="LeveeMigrationBuilderExtensions.EnableDeclaredSearch"/> runs: Levee's search functions, made or brought up to
+    /// this release, then each table <paramref name="model"/> declares searched, installed where it isn't as declared (a new
+    /// generation where what it stores or its isolation changed, or its triggers aren't whole, the old one answering until the
+    /// new one is ready) and filled in place up to
+    /// <see cref="SearchFillInPlace"/> rows, and every generation of a table the model maps and no longer declares searched dropped.
+    /// </summary>
+    internal static string DeclaredSearch(IReadOnlyModel model, string schema = "public")
+    {
+        Identifier(schema, nameof(schema));
+        var searches = Searches.Of(model).ToList();
+        // A model declaring none installs nothing: it only drops what an earlier declaration left.
+        var sql = new StringBuilder(searches.Count == 0 ? "" : SearchFunctions(schema));
+        foreach (var search in searches)
+        {
+            sql.AppendLine(SearchTable(search, schema));
+        }
+        var undeclared = string.Join(", ", Searches.Unsearched(model).Select(t => $"to_regclass('{t.Replace("'", "''", StringComparison.Ordinal)}')"));
+        sql.AppendLine(CultureInfo.InvariantCulture, $$"""
+            do $levee$
+            declare g record;
+            begin
+              if to_regclass('{{schema}}.{{SearchIndexTable}}') is null then return; end if;
+              -- A table this model maps and no longer declares searched, or one gone, keeps none of its words. A table it doesn't map
+              -- is another model's (a library's own store, a second context), whose searches its own migrations keep.
+              for g in select i.id from {{schema}}.{{SearchIndexTable}} i
+                       where not exists (select 1 from pg_catalog.pg_class c where c.oid = i.relation)
+                          or i.relation in (select r::oid from unnest(array[{{(undeclared.Length == 0 ? "null" : undeclared)}}]::regclass[]) r where r is not null) loop
+                perform {{schema}}.levee_search_drop(g.id);
+              end loop;
+            end $levee$;
+            """);
+        return sql.ToString();
+    }
+
+    /// <summary>
+    /// Levee's search functions, made where they're missing and brought up to this release where they're there: the registry,
+    /// the normalisers rows and queries share, the distance, the dispatcher the app's role calls and what its start asks.
+    /// </summary>
+    private static string SearchFunctions(string schema) => $$"""
+        do $levee$
+        declare v_extension text;
+        begin
+          if pg_catalog.getdatabaseencoding() <> 'UTF8' then
+            raise exception 'Levee''s search folds accents by Unicode normalisation, which needs a UTF8 database; this one is %', pg_catalog.getdatabaseencoding()
+              using hint = 'Fix: create the app''s database with encoding ''UTF8''.';
+          end if;
+          select n.nspname into v_extension from pg_catalog.pg_extension e join pg_catalog.pg_namespace n on n.oid = e.extnamespace where e.extname = 'fuzzystrmatch';
+          if v_extension is null then
+            begin
+              execute 'create extension fuzzystrmatch schema {{schema}}';
+              v_extension := '{{schema}}';
+            exception when insufficient_privilege or feature_not_supported or undefined_file or undefined_object then
+              raise exception 'Levee''s search needs the fuzzystrmatch extension, which % can''t create here: %', current_user, sqlerrm
+                using hint = 'Fix: as a role with CREATE on the database (fuzzystrmatch is a trusted extension from Postgres 13), or as the host''s administrator: create extension fuzzystrmatch; then run the migration again.';
+            end;
+          end if;
+          if not has_schema_privilege(v_extension, 'usage')
+             or not has_function_privilege(format('%I.levenshtein_less_equal(text, text, integer)', v_extension), 'execute') then
+            raise exception 'fuzzystrmatch is in schema %, whose levenshtein_less_equal % can''t run', v_extension, current_user
+              using hint = format('Fix: as its owner, grant usage on schema %I and execute on function %I.levenshtein_less_equal(text, text, integer) to %I.', v_extension, v_extension, current_user);
+          end if;
+          -- Two Levenshtein edits per allowed one: a superset of the words within the allowance, a transposition counting two here.
+          execute format($f$create or replace function {{schema}}.levee_search_near(a text, b text, k integer) returns boolean
+            language sql immutable parallel safe as 'select %I.levenshtein_less_equal(a, b, 2 * k) <= 2 * k'$f$, v_extension);
+        end $levee$;
+
+        -- Each table's generations: the one answering, and the one filling to replace it. What makes its code is kept here, so an
+        -- upgrade writes it again with no model.
+        create table if not exists {{schema}}.{{SearchIndexTable}} (
+          id integer generated always as identity primary key,
+          relation oid not null,
+          definition text not null,
+          isolation text not null,
+          state text not null check (state in ('filling', 'ready')),
+          cursor text,
+          key_column text not null,
+          key_type text not null,
+          key_declared text not null,
+          key_collation text not null,
+          scope_column text not null,
+          typos text not null,
+          numbers smallint[] not null,
+          kinds text[] not null,
+          columns text[] not null
+        );
+        create unique index if not exists {{SearchIndexTable}}_relation on {{schema}}.{{SearchIndexTable}} (relation, state);
+        revoke all on table {{schema}}.{{SearchIndexTable}} from public;
+
+        -- What every searched value and every search is folded by, so a row's words and a query's are made alike: compatibility
+        -- decomposition, combining marks dropped, lower case, always under the database's own collation, never a column's.
+        create or replace function {{schema}}.levee_search_fold(p text) returns text language sql immutable strict parallel safe
+          as $$ select pg_catalog.lower(pg_catalog.regexp_replace(pg_catalog.normalize(p collate pg_catalog."default", 'NFKD'), E'[\\u0300-\\u036f]', '', 'g')) $$;
+
+        -- A value's words: each whitespace-separated part with its punctuation dropped (F-150 is f150, O'Brien obrien), and
+        -- each run of letters and digits punctuation split (smith and jones of smith-jones), at most 64 characters each. An
+        -- array, made in a loop: a set-returning function is planned again for every row it's called on.
+        create or replace function {{schema}}.levee_search_words(p text) returns text[] language plpgsql immutable strict parallel safe
+          as $$
+          declare v_words text[] := '{}'; v_part text; v_run text; v_word text;
+          begin
+            -- Every classification under the database's collation, never the column's the value came from.
+            foreach v_part in array pg_catalog.regexp_split_to_array({{schema}}.levee_search_fold(p) collate pg_catalog."default", E'\\s+') loop
+              v_word := pg_catalog.left(pg_catalog.regexp_replace(v_part collate pg_catalog."default", '[^[:alnum:]]+', '', 'g'), 64);
+              if v_word <> '' and not v_word = any (v_words) then
+                v_words := v_words || v_word;
+              end if;
+              if v_part collate pg_catalog."default" ~ '[^[:alnum:]]' then
+                foreach v_run in array pg_catalog.regexp_split_to_array(v_part collate pg_catalog."default", '[^[:alnum:]]+') loop
+                  v_word := pg_catalog.left(v_run, 64);
+                  if v_word <> '' and not v_word = any (v_words) then
+                    v_words := v_words || v_word;
+                  end if;
+                end loop;
+              end if;
+            end loop;
+            return v_words;
+          end $$;
+
+        -- A search's words, in the order typed: each part with its punctuation dropped, as a row's are, so %, _ and \ are never patterns.
+        create or replace function {{schema}}.levee_search_tokens(p text) returns text[] language plpgsql immutable strict parallel safe
+          as $$
+          declare v_tokens text[] := '{}'; v_part text; v_word text;
+          begin
+            foreach v_part in array pg_catalog.regexp_split_to_array({{schema}}.levee_search_fold(p) collate pg_catalog."default", E'\\s+') loop
+              v_word := pg_catalog.left(pg_catalog.regexp_replace(v_part collate pg_catalog."default", '[^[:alnum:]]+', '', 'g'), 64);
+              if v_word <> '' then
+                v_tokens := v_tokens || v_word;
+              end if;
+            end loop;
+            return v_tokens;
+          end $$;
+
+        -- An identifier as it's stored and matched, by its kind: an email trimmed and lower-cased whole (+ and . kept); a code
+        -- folded, letters and digits only; a phone's digits reversed, so a number's end is a prefix. A value past 256
+        -- characters, or a phone past 32 digits, is its first 200 and its SHA-256, so two long ones never merge.
+        create or replace function {{schema}}.levee_search_identifier(p_kind text, p text) returns text language plpgsql immutable strict parallel safe
+          as $$
+          declare v text := case p_kind
+              when 'email' then pg_catalog.lower(pg_catalog.btrim(p collate pg_catalog."default"))
+              when 'phone' then pg_catalog.reverse(pg_catalog.regexp_replace(p, '[^0-9]', '', 'g'))
+              else pg_catalog.regexp_replace({{schema}}.levee_search_fold(p) collate pg_catalog."default", '[^[:alnum:]]+', '', 'g') end;
+          begin
+            if v = '' then return null; end if;
+            if (p_kind = 'phone' and pg_catalog.char_length(v) > 32) or pg_catalog.char_length(v) > 256 then
+              return pg_catalog.left(v, 200) || '#' || pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(v, 'UTF8')), 'hex');
+            end if;
+            return v;
+          end $$;
+
+        -- The mistakes a search's word may hold: none with a digit in it; otherwise by its length and the declared strictness.
+        create or replace function {{schema}}.levee_search_allowance(p text, p_typos text) returns integer language sql immutable strict parallel safe
+          as $$ select case when p collate pg_catalog."default" ~ '[[:digit:]]' or p_typos = 'none' then 0
+                            when p_typos = 'fewer' then case when pg_catalog.char_length(p) <= 4 then 0 when pg_catalog.char_length(p) <= 8 then 1 else 2 end
+                            else case when pg_catalog.char_length(p) <= 2 then 0 when pg_catalog.char_length(p) <= 5 then 1 else 2 end end $$;
+
+        -- Optimal string alignment distance, bounded by k: insertions, deletions, substitutions and a transposition of two
+        -- adjacent characters each count one. k + 1 for anything further.
+        create or replace function {{schema}}.levee_search_distance(a text, b text, k integer) returns integer language plpgsql immutable strict parallel safe
+          as $$
+          declare la integer := pg_catalog.char_length(a); lb integer := pg_catalog.char_length(b);
+            prev2 integer[]; prev integer[]; cur integer[]; i integer; j integer; c integer; best integer; ca text; cb text;
+          begin
+            if abs(la - lb) > k then return k + 1; end if;
+            prev := array(select pg_catalog.generate_series(0, lb));
+            prev2 := prev;
+            for i in 1..la loop
+              cur := array[i] || pg_catalog.array_fill(0, array[lb]);
+              ca := pg_catalog.substr(a, i, 1);
+              best := cur[1];
+              for j in 1..lb loop
+                cb := pg_catalog.substr(b, j, 1);
+                c := least(prev[j + 1] + 1, cur[j] + 1, prev[j] + case when ca = cb then 0 else 1 end);
+                if i > 1 and j > 1 and ca = pg_catalog.substr(b, j - 1, 1) and pg_catalog.substr(a, i - 1, 1) = cb then
+                  c := least(c, prev2[j - 1] + 1);
+                end if;
+                cur[j + 1] := c;
+                best := least(best, c);
+              end loop;
+              if best > k then return k + 1; end if;
+              prev2 := prev;
+              prev := cur;
+            end loop;
+            return least(prev[lb + 1], k + 1);
+          end $$;
+
+        -- What a searched table's isolation is, as its search compares it with what it was installed under: row-level security
+        -- on and forced, and each policy whole (command, permissive, roles, expressions, and the functions and columns, with
+        -- whether each is not null, it depends on). Read under this fixed search path, so names print alike every time.
+        create or replace function {{schema}}.levee_search_isolation(p_table regclass) returns text language sql stable
+          set search_path = {{schema}}, pg_catalog
+          as $$ select c.relrowsecurity::text || '|' || c.relforcerowsecurity::text || '|' || coalesce((
+                  select string_agg(p.polname || ';' || p.polcmd::text || ';' || p.polpermissive::text || ';' || p.polroles::text || ';'
+                      || coalesce(pg_get_expr(p.polqual, p.polrelid), '') || ';' || coalesce(pg_get_expr(p.polwithcheck, p.polrelid), '') || ';'
+                      || coalesce((select string_agg(case when d.refclassid = 'pg_proc'::regclass then d.refobjid::regprocedure::text
+                                                          else (select a.attname || ':' || a.attnotnull::text from pg_attribute a
+                                                                where a.attrelid = d.refobjid and a.attnum = d.refobjsubid) end, ',' order by 1)
+                                   from pg_depend d where d.classid = 'pg_policy'::regclass and d.objid = p.oid and d.refobjsubid >= 0
+                                     and (d.refclassid = 'pg_proc'::regclass or (d.refclassid = 'pg_class'::regclass and d.refobjsubid > 0))), ''),
+                    '/' order by p.polname)
+                  from pg_policy p where p.polrelid = c.oid), '')
+                from pg_class c where c.oid = p_table $$;
+
+        -- Every scope's rows visible to what keeps a search, until narrowed again: set in the body, not as a function's SET, which
+        -- Postgres refuses a role that isn't a superuser for a setting no extension defines.
+        create or replace function {{schema}}.levee_search_widen() returns text[] language plpgsql
+          as $$
+          declare v_was text[] := array[current_setting('levee.platform', true), current_setting('levee.membered', true)];
+          begin
+            perform set_config('levee.platform', 'on', true);
+            perform set_config('levee.membered', '', true);
+            return v_was;
+          end $$;
+        create or replace function {{schema}}.levee_search_narrow(p_was text[]) returns void language plpgsql
+          as $$
+          begin
+            perform set_config('levee.platform', coalesce(p_was[1], ''), true);
+            perform set_config('levee.membered', coalesce(p_was[2], ''), true);
+          end $$;
+        revoke all on function {{schema}}.levee_search_widen(), {{schema}}.levee_search_narrow(text[]) from public;
+
+        -- Whether a catalog row's xmax is a change committed after this snapshot was taken: what the snapshot reads of it is then
+        -- no longer what holds. An updater that rolled back, one still running, and one (or a lock) committed before the snapshot
+        -- are none: the row read is still the one that holds, so it never fails a search for good.
+        create or replace function {{schema}}.levee_search_replaced(p_xmax xid) returns boolean language plpgsql stable
+          as $$
+          declare v_snapshot pg_catalog.pg_snapshot := pg_catalog.pg_current_snapshot();
+            v_next bigint := pg_catalog.pg_snapshot_xmax(pg_catalog.pg_current_snapshot())::text::bigint; v_xid bigint;
+          begin
+            -- The full transaction id of the 32-bit one: the one nearest the snapshot's next, within half the space of ids either
+            -- way, since a row's xmax is younger than every id Postgres still compares and may have begun after the snapshot.
+            v_xid := ((v_next >> 32) << 32) | p_xmax::text::bigint;
+            if v_xid > v_next + 2147483648 then
+              v_xid := v_xid - 4294967296;
+            elsif v_xid <= v_next - 2147483648 then
+              v_xid := v_xid + 4294967296;
+            end if;
+            if v_xid < 3 then return false; end if;
+            return coalesce(pg_catalog.pg_xact_status(v_xid::text::xid8) = 'committed', false)
+              and not pg_catalog.pg_visible_in_snapshot(v_xid::text::xid8, v_snapshot);
+          end $$;
+        revoke all on function {{schema}}.levee_search_replaced(xid) from public;
+
+        -- Drops a generation whole: its triggers, its tables and functions, its registry row.
+        create or replace function {{schema}}.levee_search_drop(p_id integer) returns void language plpgsql
+          set search_path = {{schema}}, pg_temp
+          as $$
+          declare v_relation oid; v_name text;
+          begin
+            select i.relation into v_relation from {{schema}}.{{SearchIndexTable}} i where i.id = p_id;
+            if v_relation is not null and exists (select 1 from pg_catalog.pg_class c where c.oid = v_relation) then
+              foreach v_name in array array['insert', 'update', 'delete', 'truncate'] loop
+                execute format('drop trigger if exists %I on %s', 'levee_search_' || p_id || '_' || v_name, v_relation::regclass);
+              end loop;
+            end if;
+            for v_name in select p.oid::regprocedure::text from pg_catalog.pg_proc p
+                          where p.pronamespace = '{{schema}}'::regnamespace and p.proname like 'levee\_search\_' || p_id || '\_%' loop
+              execute 'drop function if exists ' || v_name;
+            end loop;
+            execute format('drop table if exists {{schema}}.%I, {{schema}}.%I, {{schema}}.%I',
+              'levee_search_' || p_id || '_words', 'levee_search_' || p_id || '_terms', 'levee_search_' || p_id || '_keys');
+            delete from {{schema}}.{{SearchIndexTable}} where id = p_id;
+            -- A kept read answered from it would still show what it matched.
+            if to_regprocedure('{{schema}}.levee_read_generation_count(text)') is not null then
+              perform {{schema}}.levee_read_generation_count('');
+            end if;
+          end $$;
+
+        -- The search the app's role calls: the candidates p_text finds in p_table that the caller's own scope reaches, best first,
+        -- at most p_limit (and never more than a thousand), each saying whether more were left past the cap. A table under any
+        -- isolation but the one it was installed under answers nothing: it's refused.
+        create or replace function {{schema}}.levee_search(p_table regclass, p_text text, p_limit integer)
+          returns table(key text, rank integer, truncated boolean)
+          -- Planned as few rows, so the app's join walks the table's key from each hit; the default thousand makes it scan the
+          -- table whole, which row-level security leaves to a filter.
+          language plpgsql stable security definer set search_path = {{schema}}, pg_temp rows 20
+          as $$
+          declare g record; v_tokens text[]; v_all boolean; v_scope text; v_phone text;
+            v_limit integer := least(greatest(coalesce(p_limit, {{Searches.Cap}}), 1), {{Searches.Cap}});
+          begin
+            if p_table is null or p_text is null then return; end if;
+            if pg_catalog.char_length(p_text) > {{SearchTextLimit}} then
+              raise exception using errcode = '{{SearchInputState}}', message = 'A search is at most {{SearchTextLimit}} characters.';
+            end if;
+            v_tokens := {{schema}}.levee_search_tokens(p_text);
+            if pg_catalog.cardinality(v_tokens) > {{SearchWordLimit}} then
+              raise exception using errcode = '{{SearchInputState}}', message = 'A search is at most {{SearchWordLimit}} words.';
+            end if;
+            select i.id, i.state, i.isolation into g from {{schema}}.{{SearchIndexTable}} i where i.relation = p_table::oid
+              order by i.state = 'ready' desc, i.id desc limit 1;
+            if not found then
+              raise exception using errcode = 'LVS03', message = format('%s isn''t searched.', p_table),
+                hint = 'Fix: e.HasSearch(...) in the model, and migrationBuilder.EnableDeclaredSearch(TargetModel) in its migration.';
+            end if;
+            if g.state <> 'ready' then
+              raise exception using errcode = '{{SearchFillingState}}', message = format('%s''s search is still being filled.', p_table);
+            end if;
+            if not has_table_privilege(session_user, p_table, 'select') then
+              raise exception using errcode = '42501', message = format('permission denied for table %s', p_table);
+            end if;
+            -- Read in the caller's snapshot: a policy, or the table's row-level security, replaced since it was taken is refused,
+            -- never compared as it was.
+            if {{schema}}.levee_search_isolation(p_table) is distinct from g.isolation
+               or exists (select 1 from (select p.xmax from pg_catalog.pg_policy p where p.polrelid = p_table
+                                         union all select c.xmax from pg_catalog.pg_class c where c.oid = p_table) x
+                          where not x.xmax = '0'::xid and {{schema}}.levee_search_replaced(x.xmax)) then
+              raise exception using errcode = 'LVS04', message = format('%s''s isolation changed since its search was installed, so its search can''t say what the caller may read.', p_table),
+                hint = 'Fix: migrationBuilder.EnableDeclaredSearch(TargetModel) in a migration after the one that changed it.';
+            end if;
+            if pg_catalog.cardinality(v_tokens) = 0 then return; end if;
+            v_all := {{schema}}.levee_platform();
+            v_scope := nullif({{schema}}.levee_scope(), '');
+            if not v_all and v_scope is null then return; end if;
+            if p_text ~ E'^[\\s0-9+().-]+$' then
+              v_phone := {{schema}}.levee_search_identifier('phone', p_text);
+            end if;
+            return query execute format('select f.key::text, f.rank, f.more from {{schema}}.%I($1, $2, $3, $4, $5, $6, $7) f', 'levee_search_' || g.id || '_find')
+              using v_all, v_scope, v_tokens, {{schema}}.levee_search_identifier('email', p_text), {{schema}}.levee_search_identifier('code', p_text), v_phone, v_limit;
+          exception when undefined_table or undefined_function then
+            -- A generation dropped as a rebuild began, after this caller's snapshot named it.
+            raise exception using errcode = '{{SearchFillingState}}', message = format('%s''s search is being rebuilt.', p_table);
+          end $$;
+        revoke all on function {{schema}}.levee_search(regclass, text, integer) from public;
+
+        -- The same answer typed by the key, as the app's context reads it. Not inlined: a cast of the key in the app's join is no
+        -- leakproof function, so Postgres wouldn't take it to the table's index under row-level security, and would scan the table.
+        {{string.Join("\n", Searches.KeyTypes.Values.Select(type => $"""
+        drop function if exists {schema}.levee_search_{type}(text, text, integer);
+        create function {schema}.levee_search_{type}(p_table text, p_text text, p_limit integer)
+          returns table(key {type}, rank integer, truncated boolean) language plpgsql stable rows 20
+          as $$ begin return query select h.key::{type}, h.rank, h.truncated from {schema}.levee_search(p_table::regclass, p_text, p_limit) h; end $$;
+        """))}}
+
+        -- What a Host's start asks: for each table it declares searched (as 'relation|definition'), what isn't as its declaration
+        -- needs it; and each table it maps but doesn't declare searched that's searched here.
+        create or replace function {{schema}}.levee_search_problems(p_declared text[], p_unsearched text[]) returns setof text
+          language plpgsql stable security definer set search_path = {{schema}}, pg_temp
+          as $$
+          declare d text; v_table regclass; g record; v_op text; v_type integer;
+          begin
+            foreach d in array coalesce(p_declared, '{}') loop
+              v_table := to_regclass(split_part(d, '|', 1));
+              if v_table is null then
+                return next split_part(d, '|', 1) || ': no such table';
+                continue;
+              end if;
+              select i.id, i.definition, i.state, i.isolation into g from {{schema}}.{{SearchIndexTable}} i where i.relation = v_table::oid order by i.id desc limit 1;
+              -- A generation filling beside a ready one is answered by that one meanwhile.
+              if not found then
+                return next v_table::text || ': no search installed';
+                continue;
+              end if;
+              if g.definition <> substr(d, length(split_part(d, '|', 1)) + 2) then
+                return next v_table::text || ': installed for another declaration';
+              end if;
+              if g.state <> 'ready' and not exists (select 1 from {{schema}}.{{SearchIndexTable}} i where i.relation = v_table::oid and i.state = 'ready') then
+                return next v_table::text || ': still filling';
+              end if;
+              if {{schema}}.levee_search_isolation(v_table) is distinct from g.isolation then
+                return next v_table::text || ': its isolation changed since its search was installed';
+              end if;
+              return query select v_table::text || ': ' || u from {{schema}}.{{SearchIndexTable}} i, {{schema}}.levee_search_unheld(i.id) u
+                where i.relation = v_table::oid;
+            end loop;
+            -- Only a table the Host's model maps: one it doesn't is another model's to declare.
+            for v_table in select i.relation::regclass from {{schema}}.{{SearchIndexTable}} i
+                           where i.relation in (select to_regclass(x)::oid from unnest(coalesce(p_unsearched, '{}')) x where to_regclass(x) is not null) loop
+              return next v_table::text || ': searched, but not declared searched';
+            end loop;
+          end $$;
+        revoke all on function {{schema}}.levee_search_problems(text[], text[]) from public;
+
+        -- Fills every generation still filling, a batch per transaction: called at the top level, never inside one.
+        create or replace procedure {{schema}}.levee_search_fill() language plpgsql
+          as $$
+          declare g record; v_done boolean; v_tries integer;
+          begin
+            for g in select i.id from {{schema}}.{{SearchIndexTable}} i where i.state = 'filling' order by i.id loop
+              loop
+                v_tries := 0;
+                loop
+                  begin
+                    execute format('select {{schema}}.%I()', 'levee_search_' || g.id || '_fill') into v_done;
+                    exit;
+                  exception
+                    when undefined_function then
+                      v_done := true;
+                      exit;
+                    when serialization_failure or deadlock_detected then
+                      v_tries := v_tries + 1;
+                      if v_tries >= 3 then raise; end if;
+                  end;
+                end loop;
+                commit;
+                exit when v_done;
+              end loop;
+            end loop;
+          end $$;
+        revoke all on procedure {{schema}}.levee_search_fill() from public;
+        revoke all on function {{schema}}.levee_search_drop(integer) from public;
+        revoke all on function {{schema}}.levee_search_isolation(regclass) from public;
+        {{SearchGenerations(schema)}}
+        do $levee$
+        begin
+          if to_regprocedure('{{schema}}.levee_runtime()') is not null then
+            execute format('grant execute on function {{schema}}.levee_search(regclass, text, integer), {{schema}}.levee_search_problems(text[], text[]) to %I', {{schema}}.levee_runtime());
+          end if;
+        end $levee$;
+        """;
+
+    /// <summary>
+    /// Part of <see cref="Upgrade"/>: where a table is searched, Levee's search functions and every generation's code brought up
+    /// to this release in place, its words and a fill's progress left as they are. Nothing where nothing is searched.
+    /// </summary>
+    private static string SearchUpgrade(string schema) => $$"""
+        do $levee_search_upgrade$
+        begin
+          if to_regclass('{{schema}}.{{SearchIndexTable}}') is not null then
+            execute $levee_search_functions${{SearchFunctions(schema)}}$levee_search_functions$;
+            perform {{schema}}.levee_search_upgrade();
+          end if;
+        end $levee_search_upgrade$;
+        """;
+
+    /// <summary>
+    /// One searched table, by Levee's installer of it (<c>levee_search_install</c>): refused unless it's an ordinary table one
+    /// scope's, exactly as <see cref="Isolation"/> holds it; a new generation where its declaration's stored terms, or its
+    /// isolation, changed; its code brought up to this release where only that did.
+    /// </summary>
+    private static string SearchTable(ResolvedSearch search, string schema)
+    {
+        static string Literal(string text) => "'" + text.Replace("'", "''", StringComparison.Ordinal) + "'";
+        var relation = Relation(search.Relation, "table");
+        var probe = $"{Platform(schema)} or {Keyed("@@scope@@", $"{schema}.levee_scope()")}";
+        // A block, not a select: an idempotent script runs each migration's statements inside PL/pgSQL of its own.
+        return $"do $levee$ begin perform {schema}.levee_search_install({Literal(relation)}::regclass, {Literal(search.Definition)}, {Literal(search.Key)}, "
+            + $"{Literal(search.Typos.ToString().ToLowerInvariant())}, array[{string.Join(", ", search.Fields.Select(f => f.Number))}]::smallint[], "
+            + $"array[{string.Join(", ", search.Fields.Select(f => Literal(f.Kind.ToString().ToLowerInvariant())))}]::text[], "
+            + $"array[{string.Join(", ", search.Fields.Select(f => Literal(f.Column)))}]::text[], {Literal(probe)}); end $levee$;";
+    }
+
+    /// <summary>
+    /// What makes and keeps the generations: the installer, the maker of a generation's tables and triggers, the writer of its
+    /// code (from its registry row alone, so an upgrade brings it to this release with no model and no refill), and the
+    /// upgrade of every generation there. Part of <see cref="SearchFunctions"/>.
+    /// </summary>
+    private static string SearchGenerations(string schema)
+    {
+        var prefix = $"{schema}.levee_search_@@id@@";
+        return $$"""
+        -- A generation's code, written again from its registry row: everything but its tables and their triggers, which keep
+        -- pointing at it as it's replaced. Nothing it stores changes, so nothing is filled again.
+        create or replace function {{schema}}.levee_search_code(p_id integer) returns void language plpgsql set search_path = {{schema}}, pg_temp
+          as $code$
+          declare g record; v_words text; v_identifiers text; v_compared text; v_found text; v_code text;
+          begin
+            select i.* into g from {{schema}}.{{SearchIndexTable}} i where i.id = p_id;
+            v_words := coalesce((select string_agg(format('select t, %s::smallint from unnest({{schema}}.levee_search_words(r.%I)) t', f.n, f.c), ' union all ')
+                                 from unnest(g.numbers, g.kinds, g.columns) f(n, k, c) where f.k = 'words'), 'select null::text, null::smallint where false');
+            -- Each value normalised once: offset 0 keeps the planner from repeating the call in the filter on it.
+            v_identifiers := coalesce((select case when count(*) > 0 then format('select v.field, {{schema}}.levee_search_identifier(v.kind, v.raw) from (values %s) v(field, kind, raw) where v.raw is not null offset 0',
+                                         string_agg(format('(%s::smallint, %L, r.%I)', f.n, f.k, f.c), ', ')) end
+                                       from unnest(g.numbers, g.kinds, g.columns) f(n, k, c) where f.k <> 'words'), 'select null::smallint, null::text where false');
+            -- A row's key, scope and searched values, byte for byte: an update that changes none of them leaves its words as they are.
+            v_compared := format('x.%I::text collate "C", x.%I::text collate "C"', g.key_column, g.scope_column)
+              || coalesce((select string_agg(format(', x.%I::text collate "C"', c), '') from (select distinct c from unnest(g.columns) c) d), '');
+            v_found := concat_ws(' union all ',
+              case when 'words' = any (g.kinds) then $words$select h.key, 2 + sum(h.cls)::integer as rank from (
+                      select p.key, b.i, min(b.cls) as cls from (
+                        select w.i, w.scope, w.term, min(w.cls) as cls from (
+                          select q.i, d.scope, d.term, 0 as cls from q join {{prefix}}_words d on @@d@@ and d.term = q.tok
+                          union all
+                          select q.i, d.scope, d.term, 1 from q join {{prefix}}_words d on @@d@@ and d.term > q.tok and d.term < q.tok || pg_catalog.chr(1114111)
+                            where q.last and pg_catalog.char_length(q.tok) >= 2
+                          union all
+                          select q.i, d.scope, d.term, case when pg_catalog.strpos(d.term, q.tok) > 0 then 2 else 2 + {{schema}}.levee_search_distance(d.term, q.tok, q.k) end
+                            from q join {{prefix}}_words d on @@d@@
+                            where d.term <> q.tok and ((pg_catalog.char_length(q.tok) >= 3 and pg_catalog.strpos(d.term, q.tok) > 0)
+                              or (q.k > 0 and d.term !~ '[[:digit:]]' and pg_catalog.char_length(d.term) between pg_catalog.char_length(q.tok) - q.k and pg_catalog.char_length(q.tok) + q.k
+                                  and {{schema}}.levee_search_near(d.term, q.tok, q.k) and {{schema}}.levee_search_distance(d.term, q.tok, q.k) <= q.k))
+                        ) w group by w.i, w.scope, w.term
+                      ) b join {{prefix}}_terms p on p.scope = b.scope and p.term = b.term
+                      group by p.key, b.i
+                    ) h group by h.key having count(*) = pg_catalog.cardinality(p_tokens)$words$ end,
+              (select string_agg(format('select k.key, 0 from {{prefix}}_keys k where @@k@@ and k.field = %s and k.value = p_%s collate "C"', f.n, f.k)
+                 || case when f.k = 'phone' then format(' union all select k.key, 1 from {{prefix}}_keys k where @@k@@ and k.field = %s and pg_catalog.char_length(p_phone) between 7 and 32 and k.value > p_phone collate "C" and k.value < (p_phone || pg_catalog.chr(1114111)) collate "C"', f.n) else '' end,
+                 ' union all ')
+               from unnest(g.numbers, g.kinds, g.columns) f(n, k, c) where f.k <> 'words'));
+            v_code := replace(replace(replace(replace(replace(replace(replace($template$            -- Writes the words and identifiers of p_keys' current rows in place of what they had, read with every scope's rows
+            -- visible (a write's own scope can't see a row an app's trigger moved), and keeps the words a search reads by in step:
+            -- a new one made and held for key share, so a concurrent removal of its last use waits for this transaction; one
+            -- whose last use is gone locked, then dropped only if no posting is left once whoever held it has committed.
+            create or replace function {{prefix}}_rows(p_keys @@type@@[], p_fresh boolean) returns void language plpgsql
+              set search_path = {{schema}}, pg_temp
+              as $sync$
+              declare v_old_scope text[]; v_old_term text[]; v_new_scope text[]; v_new_term text[]; v_missing integer; v_tries integer := 0;
+              begin
+                if p_keys is null or pg_catalog.cardinality(p_keys) = 0 then return; end if;
+                -- Rows just inserted have nothing kept yet, unless a write nested in their statement (an app's trigger) kept them
+                -- already from what's there now: those are left as they are, and nothing is deleted.
+                if p_fresh then
+                  v_old_scope := '{}';
+                  v_old_term := '{}';
+                  p_keys := array(select k from unnest(p_keys) k
+                    where not exists (select 1 from {{prefix}}_terms t where t.key = k@@keycoll@@) and not exists (select 1 from {{prefix}}_keys i where i.key = k@@keycoll@@));
+                else
+                  with gone as (delete from {{prefix}}_terms p where p.key = any (p_keys@@keycoll@@) returning p.scope, p.term)
+                  select coalesce(array_agg(g.scope), '{}'), coalesce(array_agg(g.term), '{}') into v_old_scope, v_old_term
+                    from (select distinct gone.scope, gone.term from gone) g;
+                  delete from {{prefix}}_keys k where k.key = any (p_keys@@keycoll@@);
+                end if;
+                with made as (
+                  insert into {{prefix}}_terms (scope, term, field, key)
+                  select distinct coalesce(r.@@scope@@::text, ''), w.term, w.field, r.@@key@@ from @@relation@@ r
+                    cross join lateral (@@words_of@@) w(term, field)
+                    where r.@@key@@ = any (p_keys@@keycoll@@) and w.term is not null
+                  returning scope, term)
+                select coalesce(array_agg(m.scope), '{}'), coalesce(array_agg(m.term), '{}') into v_new_scope, v_new_term
+                  from (select distinct made.scope, made.term from made) m;
+                insert into {{prefix}}_keys (scope, field, value, key)
+                select distinct coalesce(r.@@scope@@::text, ''), i.field, i.value, r.@@key@@ from @@relation@@ r
+                  cross join lateral (@@identifiers_of@@) i(field, value)
+                  where r.@@key@@ = any (p_keys@@keycoll@@) and i.value is not null;
+                loop
+                  with want as (select u.s collate "C" as s, u.t collate "C" as t from unnest(v_new_scope, v_new_term) u(s, t)),
+                  made as (insert into {{prefix}}_words (scope, term) select want.s, want.t from want order by 1, 2 on conflict do nothing returning scope, term),
+                  held as (select w.scope, w.term from {{prefix}}_words w join want on w.scope = want.s and w.term = want.t
+                           order by w.scope, w.term for key share of w)
+                  select count(*) into v_missing from want
+                    where not exists (select 1 from made where made.scope = want.s and made.term = want.t)
+                      and not exists (select 1 from held where held.scope = want.s and held.term = want.t);
+                  exit when v_missing = 0;
+                  v_tries := v_tries + 1;
+                  if v_tries >= 10 then
+                    raise exception using errcode = '40001', message = 'Levee''s search couldn''t hold its words against concurrent removals; try again.';
+                  end if;
+                end loop;
+                select coalesce(array_agg(c.s), '{}'), coalesce(array_agg(c.t), '{}') into v_old_scope, v_old_term from (
+                  select u.s collate "C", u.t collate "C" from unnest(v_old_scope, v_old_term) u(s, t)
+                  except select u.s collate "C", u.t collate "C" from unnest(v_new_scope, v_new_term) u(s, t)) c;
+                if pg_catalog.cardinality(v_old_term) = 0 then return; end if;
+                if pg_catalog.current_setting('transaction_isolation') <> 'read committed' then
+                  raise exception 'A write that removes the last use of a searched word runs read committed, so it sees a concurrent write''s use of it'
+                    using errcode = '0A000', hint = 'Fix: write the table in a read committed transaction, as every operation of Levee''s does.';
+                end if;
+                perform 1 from {{prefix}}_words w join unnest(v_old_scope, v_old_term) c(s, t) on w.scope = c.s collate "C" and w.term = c.t collate "C"
+                  order by w.scope, w.term for update of w;
+                delete from {{prefix}}_words w using unnest(v_old_scope, v_old_term) c(s, t)
+                  where w.scope = c.s collate "C" and w.term = c.t collate "C"
+                    and not exists (select 1 from {{prefix}}_terms p where p.scope = w.scope and p.term = w.term);
+              end $sync$;
+            create or replace function {{prefix}}_sync(p_keys @@type@@[], p_fresh boolean) returns void language plpgsql set search_path = {{schema}}, pg_temp
+              as $sync$
+              declare v_was text[] := {{schema}}.levee_search_widen();
+              begin
+                perform {{prefix}}_rows(p_keys, p_fresh);
+                perform {{schema}}.levee_search_narrow(v_was);
+              end $sync$;
+
+            create or replace function {{prefix}}_insert() returns trigger language plpgsql security definer set search_path = {{schema}}, pg_temp
+              as $t$ begin perform {{prefix}}_sync(array(select x.@@key@@ from new_rows x), true); return null; end $t$;
+            create or replace function {{prefix}}_update() returns trigger language plpgsql security definer set search_path = {{schema}}, pg_temp
+              as $t$ begin
+                perform {{prefix}}_sync(array(
+                  select o.k from (select x.@@key@@ as k, @@compared@@ from old_rows x except select x.@@key@@, @@compared@@ from new_rows x) o
+                  union
+                  select n.k from (select x.@@key@@ as k, @@compared@@ from new_rows x except select x.@@key@@, @@compared@@ from old_rows x) n), false);
+                return null; end $t$;
+            create or replace function {{prefix}}_delete() returns trigger language plpgsql security definer set search_path = {{schema}}, pg_temp
+              as $t$ begin perform {{prefix}}_sync(array(select x.@@key@@ from old_rows x), false); return null; end $t$;
+            create or replace function {{prefix}}_truncate() returns trigger language plpgsql security definer set search_path = {{schema}}, pg_temp
+              as $t$ begin truncate {{prefix}}_words, {{prefix}}_terms, {{prefix}}_keys; return null; end $t$;
+            -- Its rows, seen as the platform sees them, so a fill and its threshold count every scope's.
+            create or replace function {{prefix}}_count() returns bigint language plpgsql set search_path = {{schema}}, pg_temp
+              as $c$
+              declare v_was text[] := {{schema}}.levee_search_widen(); v_rows bigint;
+              begin
+                select count(*) into v_rows from (select 1 from @@relation@@ limit {{SearchFillInPlace + 1}}) x;
+                perform {{schema}}.levee_search_narrow(v_was);
+                return v_rows;
+              end $c$;
+
+            -- One batch of the fill: the next keys past its cursor fixed first, their rows held for share so a concurrent write
+            -- waits and then writes its own, rewritten from what's there now; ready, and kept reads moved on, after the last.
+            create or replace function {{prefix}}_fill() returns boolean language plpgsql set search_path = {{schema}}, pg_temp
+              as $fill$
+              declare v_was text[] := {{schema}}.levee_search_widen(); v_done boolean;
+              begin
+                v_done := {{prefix}}_batch();
+                perform {{schema}}.levee_search_narrow(v_was);
+                return v_done;
+              end $fill$;
+            create or replace function {{prefix}}_batch() returns boolean language plpgsql set search_path = {{schema}}, pg_temp
+              as $fill$
+              declare v_state text; v_cursor text; v_keys @@type@@[];
+              begin
+                select i.state, i.cursor into v_state, v_cursor from {{schema}}.{{SearchIndexTable}} i where i.id = @@id@@ for update;
+                if not found or v_state = 'ready' then return true; end if;
+                if not {{schema}}.levee_platform() then
+                  raise exception 'Levee''s search fill can''t see every scope''s rows of %', '@@relation@@';
+                end if;
+                select array_agg(x.k order by x.k) into v_keys from (
+                  select r.@@key@@ as k from @@relation@@ r where v_cursor is null or r.@@key@@ > v_cursor::@@type@@@@keycoll@@ order by r.@@key@@ limit 1000) x;
+                if v_keys is not null then
+                  perform 1 from @@relation@@ r where r.@@key@@ = any (v_keys@@keycoll@@) order by r.@@key@@ for share;
+                  perform {{prefix}}_rows(v_keys, false);
+                  update {{schema}}.{{SearchIndexTable}} set cursor = v_keys[pg_catalog.cardinality(v_keys)]::text where id = @@id@@;
+                end if;
+                if v_keys is null or pg_catalog.cardinality(v_keys) < 1000 then
+                  -- The generation it replaces answered until now: dropped as this one takes its place, in this commit.
+                  perform {{schema}}.levee_search_drop(i.id) from {{schema}}.{{SearchIndexTable}} i
+                    where i.relation = (select o.relation from {{schema}}.{{SearchIndexTable}} o where o.id = @@id@@) and i.id <> @@id@@;
+                  update {{schema}}.{{SearchIndexTable}} set state = 'ready', cursor = null where id = @@id@@;
+                  if to_regprocedure('{{schema}}.levee_read_generation_count(text)') is not null then
+                    perform {{schema}}.levee_read_generation_count('');
+                  end if;
+                  return true;
+                end if;
+                return false;
+              end $fill$;
+
+            -- A search's candidates in a scope (or, for the platform, every scope): words matched exactly, as the last word's
+            -- prefix, inside a word, or within the allowance; identifiers whole; then ranked, capped and re-read.
+            create or replace function {{prefix}}_find(p_all boolean, p_scope text, p_tokens text[], p_email text, p_code text, p_phone text, p_limit integer)
+              returns table(key @@type@@, rank integer, more boolean) language plpgsql stable
+              as $find$
+              begin
+                if p_all then
+                @@find_all@@
+                else
+                @@find_scope@@
+                end if;
+              end $find$;
+
+            revoke all on function {{prefix}}_rows(@@type@@[], boolean), {{prefix}}_sync(@@type@@[], boolean), {{prefix}}_batch(), {{prefix}}_insert(), {{prefix}}_update(), {{prefix}}_delete(), {{prefix}}_truncate(),
+              {{prefix}}_count(), {{prefix}}_fill(), {{prefix}}_find(boolean, text, text[], text, text, text, integer) from public;$template$,
+              '@@find_all@@', replace(replace(replace($find$return query
+                with q as (
+                  select t.tok collate "C" as tok, t.i::integer as i, t.i = pg_catalog.cardinality(p_tokens) as last, {{schema}}.levee_search_allowance(t.tok, '@@typos@@') as k
+                  from unnest(p_tokens) with ordinality as t(tok, i)
+                ),
+                hit as (
+                  select a.key, min(a.rank) as rank from (
+                    @@found@@
+                  ) a group by a.key
+                ),
+                top as (select hit.key, hit.rank, row_number() over (order by hit.rank, hit.key) as n from hit order by hit.rank, hit.key limit p_limit + 1),
+                -- Defence in depth: each candidate re-read from the table under its own policy, in the caller's scope and snapshot.
+                kept as (select t.key, t.rank from top t where t.n <= p_limit and exists (select 1 from @@relation@@ s where s.@@key@@ = t.key)),
+                -- Past the cap, or a candidate the re-read dropped: rows a page could have shown may be missing, and it says so,
+                -- with a row of no key when none is left to say it.
+                flag as (select (select count(*) from top) > p_limit or (select count(*) from top where n <= p_limit) > (select count(*) from kept) as more)
+                select k.key, k.rank, f.more from kept k, flag f
+                union all
+                select null, null, true from flag f where f.more and not exists (select 1 from kept)
+                order by 2 nulls last, 1;$find$, '@@found@@', v_found), '@@d@@', 'true'), '@@k@@', 'true')),
+              '@@find_scope@@', replace(replace(replace($find$return query
+                with q as (
+                  select t.tok collate "C" as tok, t.i::integer as i, t.i = pg_catalog.cardinality(p_tokens) as last, {{schema}}.levee_search_allowance(t.tok, '@@typos@@') as k
+                  from unnest(p_tokens) with ordinality as t(tok, i)
+                ),
+                hit as (
+                  select a.key, min(a.rank) as rank from (
+                    @@found@@
+                  ) a group by a.key
+                ),
+                top as (select hit.key, hit.rank, row_number() over (order by hit.rank, hit.key) as n from hit order by hit.rank, hit.key limit p_limit + 1),
+                -- Defence in depth: each candidate re-read from the table under its own policy, in the caller's scope and snapshot.
+                kept as (select t.key, t.rank from top t where t.n <= p_limit and exists (select 1 from @@relation@@ s where s.@@key@@ = t.key)),
+                -- Past the cap, or a candidate the re-read dropped: rows a page could have shown may be missing, and it says so,
+                -- with a row of no key when none is left to say it.
+                flag as (select (select count(*) from top) > p_limit or (select count(*) from top where n <= p_limit) > (select count(*) from kept) as more)
+                select k.key, k.rank, f.more from kept k, flag f
+                union all
+                select null, null, true from flag f where f.more and not exists (select 1 from kept)
+                order by 2 nulls last, 1;$find$, '@@found@@', v_found), '@@d@@', 'd.scope = p_scope'), '@@k@@', 'k.scope = p_scope')),
+              '@@words_of@@', v_words), '@@identifiers_of@@', v_identifiers), '@@compared@@', v_compared), '@@typos@@', g.typos),
+              '@@key@@', quote_ident(g.key_column));
+            execute replace(replace(replace(replace(replace(v_code, '@@scope@@', quote_ident(g.scope_column)), '@@relation@@', g.relation::regclass::text),
+              '@@type@@', g.key_type), '@@id@@', p_id::text), '@@keycoll@@', g.key_collation);
+          end $code$;
+
+        -- A generation's tables, its code and the triggers that keep it.
+        create or replace function {{schema}}.levee_search_make(p_id integer) returns void language plpgsql set search_path = {{schema}}, pg_temp
+          as $make$
+          declare g record;
+          begin
+            select i.* into g from {{schema}}.{{SearchIndexTable}} i where i.id = p_id;
+            execute replace(replace($tables$
+              create table {{prefix}}_words (scope text collate "C" not null, term text collate "C" not null, primary key (scope, term));
+              create table {{prefix}}_terms (scope text collate "C" not null, term text collate "C" not null, field smallint not null, key @@keydecl@@ not null,
+                primary key (scope, term, field, key));
+              create index levee_search_@@id@@_terms_key on {{prefix}}_terms (key);
+              create table {{prefix}}_keys (scope text collate "C" not null, field smallint not null, value text collate "C" not null, key @@keydecl@@ not null,
+                primary key (scope, field, value, key));
+              create index levee_search_@@id@@_keys_key on {{prefix}}_keys (key);
+              revoke all on table {{prefix}}_words, {{prefix}}_terms, {{prefix}}_keys from public;
+              $tables$, '@@keydecl@@', g.key_declared), '@@id@@', p_id::text);
+            perform {{schema}}.levee_search_code(p_id);
+            execute replace(replace($triggers$
+            create trigger levee_search_@@id@@_insert after insert on @@relation@@ referencing new table as new_rows
+              for each statement execute function {{prefix}}_insert();
+            create trigger levee_search_@@id@@_update after update on @@relation@@ referencing old table as old_rows new table as new_rows
+              for each statement execute function {{prefix}}_update();
+            create trigger levee_search_@@id@@_delete after delete on @@relation@@ referencing old table as old_rows
+              for each statement execute function {{prefix}}_delete();
+            create trigger levee_search_@@id@@_truncate after truncate on @@relation@@
+              for each statement execute function {{prefix}}_truncate();
+              $triggers$, '@@relation@@', g.relation::regclass::text), '@@id@@', p_id::text);
+          end $make$;
+
+        -- A table's search, as its declaration has it: refused unless the table is one scope's alone; where the generation there
+        -- stores what this one would, under the same isolation, its code and its strictness brought up to this release in place;
+        -- otherwise a new generation, filling, beside the one it replaces, which answers, kept by its own triggers, until the new
+        -- one is ready, filled here when the table is small.
+        create or replace function {{schema}}.levee_search_install(p_table regclass, p_definition text, p_key text, p_typos text,
+            p_numbers smallint[], p_kinds text[], p_columns text[], p_probe text) returns void language plpgsql set search_path = {{schema}}, pg_temp
+          as $install$
+          declare v_kind char; v_scope text; v_policy oid; v_others integer; v_same boolean; v_type text; v_collation text; v_declared text; v_isolation text;
+            g record; v_id integer; v_rows bigint; v_done boolean;
+          begin
+            -- One installer of a table's search at a time: the second sees what the first left.
+            perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('levee_search', p_table::oid::bigint));
+            select c.relkind into v_kind from pg_catalog.pg_class c where c.oid = p_table;
+            if v_kind <> 'r' or exists (select 1 from pg_catalog.pg_inherits i where i.inhrelid = p_table or i.inhparent = p_table) then
+              raise exception '% is partitioned or inherited, which Levee''s search doesn''t hold', p_table
+                using hint = 'Fix: search an ordinary table, one scope''s (EnableScopeIsolation).';
+            end if;
+            select p.oid into v_policy from pg_catalog.pg_policy p where p.polrelid = p_table and p.polname = 'levee_scope';
+            select count(*) into v_others from pg_catalog.pg_policy p where p.polrelid = p_table and p.polname <> 'levee_scope';
+            select a.attname into v_scope from pg_catalog.pg_depend d
+              join pg_catalog.pg_attribute a on a.attrelid = d.refobjid and a.attnum = d.refobjsubid
+              where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = v_policy and d.refclassid = 'pg_catalog.pg_class'::regclass and d.refobjsubid > 0;
+            if v_policy is null or v_others > 0 or v_scope is null
+               or not (select c.relrowsecurity and c.relforcerowsecurity from pg_catalog.pg_class c where c.oid = p_table) then
+              raise exception '% isn''t one scope''s alone, which is the only isolation Levee''s search holds yet', p_table
+                using hint = 'Fix: EnableScopeIsolation (HasScopeIsolation) on it, with no other policy (a holder''s, a partition''s, a parent''s, a shared or platform-only table''s isn''t searched yet).';
+            end if;
+            -- Exactly Isolation's policy on that column, proven by its own text made beside it and compared as Postgres prints both.
+            execute format('create policy levee_search_probe on %s using (%s) with check (%s)', p_table,
+              replace(p_probe, '@@scope@@', quote_ident(v_scope)), replace(p_probe, '@@scope@@', quote_ident(v_scope)));
+            select a.polcmd = b.polcmd and a.polpermissive = b.polpermissive and a.polroles = b.polroles
+                   and pg_catalog.pg_get_expr(a.polqual, a.polrelid) = pg_catalog.pg_get_expr(b.polqual, b.polrelid)
+                   and pg_catalog.pg_get_expr(a.polwithcheck, a.polrelid) = pg_catalog.pg_get_expr(b.polwithcheck, b.polrelid)
+              into v_same from pg_catalog.pg_policy a, pg_catalog.pg_policy b
+              where a.oid = v_policy and b.polrelid = p_table and b.polname = 'levee_search_probe';
+            execute format('drop policy levee_search_probe on %s', p_table);
+            if not v_same then
+              raise exception '%''s levee_scope policy isn''t the one EnableScopeIsolation writes, so its search can''t say what a scope may read', p_table
+                using hint = 'Fix: EnableScopeIsolation (HasScopeIsolation) on it again, in a migration before this one.';
+            end if;
+            select pg_catalog.format_type(a.atttypid, a.atttypmod), coalesce(' collate ' || pg_catalog.quote_ident(cn.nspname) || '.' || pg_catalog.quote_ident(co.collname), '')
+              into v_type, v_collation from pg_catalog.pg_attribute a
+              left join pg_catalog.pg_collation co on co.oid = a.attcollation and a.attcollation <> 0
+              left join pg_catalog.pg_namespace cn on cn.oid = co.collnamespace
+              where a.attrelid = p_table and a.attname = p_key and not a.attisdropped;
+            v_declared := v_type || v_collation;
+            v_isolation := {{schema}}.levee_search_isolation(p_table);
+            -- A generation answers only while it's kept: every one that can't go on being kept (a trigger missing or changed, so
+            -- writes were missed; the isolation, the key or the scope column not what it was made under; a column it reads gone)
+            -- is dropped first, whichever it is.
+            for g in select i.* from {{schema}}.{{SearchIndexTable}} i where i.relation = p_table::oid loop
+              if g.isolation <> v_isolation or g.key_column <> p_key or g.key_declared <> v_declared or g.scope_column <> v_scope
+                 or exists (select 1 from {{schema}}.levee_search_unheld(g.id))
+                 or exists (select 1 from unnest(g.columns || g.key_column || g.scope_column) c
+                            where not exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = p_table and a.attname = c and not a.attisdropped)) then
+                perform {{schema}}.levee_search_drop(g.id);
+              end if;
+            end loop;
+            select i.* into g from {{schema}}.{{SearchIndexTable}} i where i.relation = p_table::oid order by i.id desc limit 1;
+            if found and g.numbers = p_numbers and g.kinds = p_kinds and g.columns = p_columns then
+              update {{schema}}.{{SearchIndexTable}} set definition = p_definition, typos = p_typos
+                where relation = p_table::oid and (definition is distinct from p_definition or typos is distinct from p_typos);
+              perform {{schema}}.levee_search_code(i.id) from {{schema}}.{{SearchIndexTable}} i where i.relation = p_table::oid;
+              return;
+            end if;
+            -- What's left still kept answers, and is kept, until its replacement is ready; a fill under way for what's replaced
+            -- is replaced with it.
+            perform {{schema}}.levee_search_drop(i.id) from {{schema}}.{{SearchIndexTable}} i where i.relation = p_table::oid and i.state = 'filling';
+            insert into {{schema}}.{{SearchIndexTable}} (relation, definition, isolation, state, key_column, key_type, key_declared, key_collation, scope_column, typos, numbers, kinds, columns)
+              values (p_table::oid, p_definition, v_isolation, 'filling', p_key, v_type, v_declared, v_collation, v_scope, p_typos, p_numbers, p_kinds, p_columns)
+              returning id into v_id;
+            perform {{schema}}.levee_search_make(v_id);
+            execute format('select {{schema}}.%I()', 'levee_search_' || v_id || '_count') into v_rows;
+            if v_rows <= {{SearchFillInPlace}} then
+              loop
+                execute format('select {{schema}}.%I()', 'levee_search_' || v_id || '_fill') into v_done;
+                exit when v_done;
+              end loop;
+            end if;
+          end $install$;
+
+        -- What isn't whole of a generation's triggers: each on, after each statement of its event, Levee's function, the
+        -- transition tables it reads, and no condition, column list or argument that would let a write past it.
+        create or replace function {{schema}}.levee_search_unheld(p_id integer) returns setof text language plpgsql stable
+          set search_path = {{schema}}, pg_temp
+          as $unheld$
+          declare v_relation oid; v_op text; v_type integer; v_old text; v_new text;
+          begin
+            select i.relation into v_relation from {{schema}}.{{SearchIndexTable}} i where i.id = p_id;
+            foreach v_op in array array['insert', 'update', 'delete', 'truncate'] loop
+              v_type := case v_op when 'insert' then 4 when 'update' then 16 when 'delete' then 8 else 32 end;
+              v_old := case when v_op in ('update', 'delete') then 'old_rows' end;
+              v_new := case when v_op in ('insert', 'update') then 'new_rows' end;
+              if not exists (select 1 from pg_catalog.pg_trigger t
+                             where t.tgrelid = v_relation and t.tgname = 'levee_search_' || p_id || '_' || v_op
+                               and t.tgenabled in ('O', 'A') and t.tgtype = v_type and not t.tgisinternal and t.tgconstraint = 0
+                               and t.tgfoid = coalesce(to_regprocedure('{{schema}}.levee_search_' || p_id || '_' || v_op || '()'), 0)
+                               and t.tgqual is null and t.tgattr::text = '' and t.tgnargs = 0
+                               and t.tgoldtable::text is not distinct from v_old and t.tgnewtable::text is not distinct from v_new) then
+                return next 'no levee_search_' || p_id || '_' || v_op || ' trigger after each ' || v_op || ' statement';
+              end if;
+            end loop;
+          end $unheld$;
+
+        -- Every generation brought up to this release in place: its code written again, its words and its fill's progress left as
+        -- they are, so it's safe to run again. A generation of a table gone is dropped.
+        create or replace function {{schema}}.levee_search_upgrade() returns void language plpgsql set search_path = {{schema}}, pg_temp
+          as $upgrade$
+          declare g record;
+          begin
+            for g in select i.* from {{schema}}.{{SearchIndexTable}} i order by i.id loop
+              if exists (select 1 from pg_catalog.pg_class c where c.oid = g.relation) then
+                perform {{schema}}.levee_search_code(g.id);
+              else
+                perform {{schema}}.levee_search_drop(g.id);
+              end if;
+            end loop;
+          end $upgrade$;
+        revoke all on function {{schema}}.levee_search_code(integer), {{schema}}.levee_search_make(integer), {{schema}}.levee_search_unheld(integer),
+          {{schema}}.levee_search_install(regclass, text, text, text, smallint[], text[], text[], text), {{schema}}.levee_search_upgrade() from public;
+        """;
+    }
+}

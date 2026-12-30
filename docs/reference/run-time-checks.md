@@ -1361,6 +1361,74 @@ AddLeveeDelivery names ….…, which isn't one of …'s actions marked [Deliver
 … … is a delivery ([Delivers]) with no capture registered, so under dotnet levee dev it's refused rather than sent. Fix: where … is registered, services.AddLeveeDelivery<…, <YourBody>>(nameof(….…), body => new DevDelivery([body.<YourRecipient>]) { Subject = body.<YourSubject>, Text = body.<YourText> }); or let … through to its vendor: dotnet levee dev --real ….
 ```
 
+## Search
+
+### Field not text
+
+```text wrap
+…'s search names …, stored as …, not text: only text has words to search, and a sealed value is never read. Fix: search a property stored as text (a value object converted to a string is), or leave it out.
+```
+
+### Field twice
+
+```text wrap
+…'s search names … twice. Fix: name each field once, as words or as one identifier.
+```
+
+### Not a field
+
+```text wrap
+…'s search names …, which isn't a property of it or of its complex value. Fix: s.Words(x => x.<YourProperty>), or x => x.<YourValue>.<YourProperty>.
+```
+
+### Not searched
+
+```text wrap
+… isn't searched, so there are no words of it to find. Fix: e.HasSearch(s => s.Words(x => x.<YourName>)) in the context's model for …, and migrationBuilder.EnableDeclaredSearch(TargetModel) in the migration EF writes for it.
+```
+
+### Nothing searched
+
+```text wrap
+… declares a search of no field. Fix: e.HasSearch(s => s.Words(x => x.<YourName>)), and an identifier with .Email, .Phone or .Code.
+```
+
+### Search before audit
+
+```text wrap
+… is searched, but its search was declared before Levee's audit was mapped in …, so it would read Levee's search from another schema. Fix: call modelBuilder.AddLeveeAudit() first in OnModelCreating, then the entity's e.HasSearch(...).
+```
+
+### Search not a table
+
+```text wrap
+… is searched, but isn't mapped to a table of its own, whole (a view, an owned type, a hierarchy, a table shared with another entity, an entity split over tables, no table). Fix: search an entity mapped alone to its own table with e.ToTable("<your_table>").
+```
+
+### Search query shape
+
+```text wrap
+A search of … was asked of a query with … on it: only the set's own rows, filtered, are found and ranked (a join can repeat a row, a projection loses its key, an order or a Take is the search's). Fix: <yourContext>.Set<…>().Where(x => <yourCondition>).SearchAsync(<yourText>, <yourTake>, ct), and map what it answers after.
+```
+
+### Search unkeyed
+
+```text wrap
+… is searched, but isn't keyed by one column of a uuid, an integer or text, so a search can't name the row it found. Fix: declare its key first, one column (e.HasKey(x => x.Id)), its conversion with it, then e.HasSearch(...).
+```
+
+### Search untargeted
+
+```text wrap
+EnableDeclaredSearch was called in a migration with no Designer, so it has no target model to read the declared searches from. Fix: add the migration with dotnet ef migrations add, which writes its Designer, and call migrationBuilder.EnableDeclaredSearch(TargetModel, schema: "…") in its Up.
+```
+
+### Secret searched
+
+```text wrap
+…'s search names …, which is [Secret]: its words would be kept in Levee's search tables, readable by its search. Fix: search the fields a person may be found by, never a secret one; a [Personal] field may be searched.
+```
+
 ## Security
 
 ### Address held as
