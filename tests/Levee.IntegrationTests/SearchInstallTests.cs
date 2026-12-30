@@ -677,6 +677,12 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
         Assert.Contains("contacts: still filling", await RefusedAsync(), StringComparison.Ordinal);
         await postgres.ExecuteAsync($"update levee_search_index set state = 'ready' where id = {generation}");
 
+        // Its key swapped for one checked only at commit after install: a key used again before the old row's deleter finished
+        // could keep that row's postings for the new one.
+        await postgres.ExecuteAsync("""alter table contacts drop constraint "PK_contacts", add constraint "PK_contacts" primary key ("Id") deferrable initially deferred""");
+        Assert.Contains("contacts: its key Id isn't unique and checked at once (Fix: a primary key on it that isn't deferrable", await RefusedAsync(), StringComparison.Ordinal);
+        await postgres.ExecuteAsync("""alter table contacts drop constraint "PK_contacts", add constraint "PK_contacts" primary key ("Id")""");
+
         await postgres.ExecuteAsync(LeveeSchema.PartitionIsolation("contacts", "Tenant"));
         Assert.Contains("contacts: its isolation changed since its search was installed", await RefusedAsync(), StringComparison.Ordinal);
         var changed = await Assert.ThrowsAsync<PostgresException>(() => HitsAsync("contacts", NewTenant(), "anyone"));

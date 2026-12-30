@@ -132,15 +132,18 @@ too: the reader narrows the search (another word, a longer one). `SearchAsync` t
 ## What it costs
 
 On Postgres 16 and 17, a million rows, the whole EF statement as the app's role ([benchmarks](benchmarks.md#record-search)):
-a search in a tenant of 500 rows takes 1.5 to 3 ms, and in a tenant of 500,000, 12 to 36 ms, where ILIKE by hand takes 160
-to 180 ms and `pg_trgm` by hand 400 to 540 ms. A naive search by hand in a small tenant reads the whole table (about 30 ms);
-one that names the tenant explicitly reads only its rows (under 1 ms), a little faster than Levee's search there.
+a search in a tenant of 500 rows takes 2 to 3 ms, and in a tenant of 500,000, 12 to 40 ms, where ILIKE by hand takes 165
+to 190 ms and `pg_trgm` by hand 400 to 560 ms. A tenant of 100,000 distinct words takes about 50 ms for a typo, as long as
+ILIKE by hand there. A naive search by hand in a small tenant reads the whole table (about 30 ms); one that names the
+tenant explicitly reads only its rows (under 1 ms), a little faster than Levee's search there.
 
-Every write pays for its words in its own transaction: an insert of one row about half a millisecond more than unsearched
-(1.0 ms against 0.5), and an insert of 10,000 rows in one statement about 8 to 9 times as long (470 to 490 ms against 53 to
-59). An app importing millions of rows should expect around 20,000 rows a second into a searched table, and can import into
-the table before declaring its search, letting the migration's fill (about 5,000 rows a second, between the app's writes)
-build it after. An update that changes none of the searched fields, the scope or the key rewrites nothing of them.
+Every write pays for its words in its own transaction: an insert of one row about a millisecond more than unsearched
+(1.2 ms against 0.4), and an insert of 10,000 rows of almost all new words in one statement about 14 times as long (820 to
+830 ms against 60). An app importing millions of rows should expect around 12,000 rows a second into a searched table, and
+can import into the table before declaring its search, letting the migration's fill (about 10,000 rows a second, between the
+app's writes) build it after. An update that changes none of the searched fields, the scope or the key rewrites nothing of
+them, and one that changes some rewrites only those. Writers at once wait on each other no more than unsearched; under
+repeatable read and serializable they retry more (see [benchmarks](benchmarks.md#record-search)).
 
 ## Installing and upgrading
 

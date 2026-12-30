@@ -12,7 +12,7 @@ bump: minor
   and punctuation ignored, identifiers matched whole by their own normalisation, a phone also by its end from seven digits;
   ranked, with the app's filters applied before the page, in one statement. Letters, digits and case are Unicode's, of any
   script, whatever the database's locale (folded under ICU's root collation, so the server needs ICU, as the official
-  images and managed hosts have). On a million rows, 12 to 36 ms where a search by hand takes 160 to 540 ms. A table under
+  images and managed hosts have). On a million rows, 12 to 40 ms where a search by hand takes 165 to 560 ms. A table under
   any other isolation is refused with its fix.
 - Search never makes one write wait on another over a word, nor deadlock with it: writers of rows sharing a word, a common
   name included, and two giving a scope the same new word never meet in Levee's tables. Read committed, repeatable read and

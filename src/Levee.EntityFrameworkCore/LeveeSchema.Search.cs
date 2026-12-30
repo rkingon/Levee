@@ -374,6 +374,16 @@ public static partial class LeveeSchema
             end if;
           end $$;
 
+        -- Whether a table's key column has a unique index checked at once, whole and in use. A key used again only once the old
+        -- row's deleter has finished, the index waiting for it, is what lets a write take the fate of a posting it sees as
+        -- settled: a deferred key wouldn't wait. The installer refuses a table without one, and a Host's start one that lost it.
+        create or replace function {{schema}}.levee_search_keyed(p_table regclass, p_key text) returns boolean language sql stable
+          set search_path = {{schema}}, pg_temp
+          as $keyed$ select exists (select 1 from pg_catalog.pg_index x join pg_catalog.pg_attribute a on a.attrelid = x.indrelid and a.attnum = x.indkey[0]
+                                    where x.indrelid = p_table and x.indisunique and x.indimmediate and x.indisvalid and x.indisready and x.indislive
+                                      and x.indnkeyatts = 1 and x.indpred is null and a.attname = p_key) $keyed$;
+        revoke all on function {{schema}}.levee_search_keyed(regclass, text) from public;
+
         -- The search the app's role calls: the candidates p_text finds in p_table that the caller's own scope reaches, best first,
         -- at most p_limit (and never more than a thousand), each saying whether more were left past the cap. A table under any
         -- isolation but the one it was installed under answers nothing: it's refused.
@@ -453,7 +463,7 @@ public static partial class LeveeSchema
                 return next split_part(d, '|', 1) || ': no such table';
                 continue;
               end if;
-              select i.id, i.definition, i.state, i.isolation into g from {{schema}}.{{SearchIndexTable}} i where i.relation = v_table::oid order by i.id desc limit 1;
+              select i.id, i.definition, i.state, i.isolation, i.key_column into g from {{schema}}.{{SearchIndexTable}} i where i.relation = v_table::oid order by i.id desc limit 1;
               -- A generation filling beside a ready one is answered by that one meanwhile.
               if not found then
                 return next v_table::text || ': no search installed';
@@ -467,6 +477,9 @@ public static partial class LeveeSchema
               end if;
               if {{schema}}.levee_search_isolation(v_table) is distinct from g.isolation then
                 return next v_table::text || ': its isolation changed since its search was installed';
+              end if;
+              if not {{schema}}.levee_search_keyed(v_table, g.key_column) then
+                return next v_table::text || ': its key ' || g.key_column || ' isn''t unique and checked at once (Fix: a primary key on it that isn''t deferrable, as EF Core makes one)';
               end if;
               return query select v_table::text || ': ' || u from {{schema}}.{{SearchIndexTable}} i, {{schema}}.levee_search_unheld(i.id) u
                 where i.relation = v_table::oid;
@@ -1048,11 +1061,7 @@ public static partial class LeveeSchema
               left join pg_catalog.pg_namespace cn on cn.oid = co.collnamespace
               where a.attrelid = p_table and a.attname = p_key and not a.attisdropped;
             v_declared := v_type || v_collation;
-            -- A key used again only once the old row's deleter has finished, the unique index waiting for it, is what lets a write
-            -- take the fate of a posting it sees as settled: a deferred key wouldn't wait, so it's refused.
-            if not exists (select 1 from pg_catalog.pg_index x join pg_catalog.pg_attribute a on a.attrelid = x.indrelid and a.attnum = x.indkey[0]
-                           where x.indrelid = p_table and x.indisunique and x.indimmediate and x.indnkeyatts = 1 and x.indpred is null
-                             and a.attname = p_key) then
+            if not {{schema}}.levee_search_keyed(p_table, p_key) then
               raise exception '%''s key % isn''t unique and checked at once, which Levee''s search needs to keep its words', p_table, p_key
                 using hint = 'Fix: a primary key (or unique constraint) on it that isn''t deferrable, as EF Core makes one.';
             end if;
