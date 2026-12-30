@@ -41,7 +41,7 @@ Record search: a search box finds a record from whatever someone half remembers.
   any other isolation is refused with its fix.
 - **`SearchAsync(text, take, SearchTypos typos, ct)`:** a call asks how many typos it forgives, and gets the stricter of that and
   the table's declared `Typos`, so `SearchTypos.None` finds a word only as typed; the usual read asks none first and forgives typos
-  only where that found nothing ([the guide](docs/search.md#you-write)). A one-letter typo that keeps the first letter ranks
+  only where that found nothing ([the guide](https://github.com/rkingon/Levee/blob/main/docs/search.md#you-write)). A one-letter typo that keeps the first letter ranks
   above one that changes it: `jon` ranks John above Ron.
 - **A whole number searched as words:** a `smallint`, `integer` or `bigint` field (nullable, or a value converted to one) is found by
   its digits. An enum stored as a number, a decimal, a date, a flag and a number as an identifier are refused with their fix.
