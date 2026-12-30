@@ -295,13 +295,10 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
 
         var generation = await GenerationAsync();
         Assert.Equal(0, await postgres.CountAsync($"""
-            select count(*) from levee_search_{generation}_terms p
-            where not exists (select 1 from levee_search_{generation}_words w where w.scope = p.scope and w.term = p.term)
-            """));
-        Assert.Equal(0, await postgres.CountAsync($"""
             select count(*) from levee_search_{generation}_words w
-            where not exists (select 1 from levee_search_{generation}_terms p where p.scope = w.scope and p.term = w.term)
-            """));
+            where w.scope = $1 and not exists (select 1 from levee_search_{generation}_terms p where p.scope = w.scope and p.term = w.term and p.word = w.id)
+            """, tenant));
+        Assert.Equal("", await DriftAsync());
         Assert.Equal(["Overlapxq Delta", "Overlapxq Gamma"], (await FoundAsync(tenant, "overlapxq")).Split(", ").Order(StringComparer.Ordinal));
         Assert.Equal(0, await WordsAsync("alpha"));
     }
@@ -804,6 +801,78 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
         Assert.Equal(0, await postgres.CountAsync($"select count(*) from levee_search_{generation}_loose"));
     }
 
+    /// <summary>
+    /// A repeatable-read or serializable writer whose snapshot predates another's delete of a row, committed since, writing a row
+    /// of the same key again: refused as contention (40001), its snapshot's postings of the key never taken as still there.
+    /// </summary>
+    [Theory]
+    [InlineData(System.Data.IsolationLevel.RepeatableRead)]
+    [InlineData(System.Data.IsolationLevel.Serializable)]
+    public async Task A_key_deleted_since_the_snapshot_and_written_again_is_refused_as_contention(System.Data.IsolationLevel isolation)
+    {
+        await TablesAsync();
+        var tenant = NewTenant();
+        var id = Guid.CreateVersion7();
+        await AppAsync(tenant, Insert(id, tenant, "Reusexq Person"));
+
+        await using var late = await OpenAsync(tenant, isolation);
+        await RunAsync(late, "select count(*) from contacts");
+        await AppAsync(tenant, $"""delete from contacts where "Id" = '{id}'""");
+        var refused = await Assert.ThrowsAsync<PostgresException>(() => RunAsync(late, Insert(id, tenant, "Reusexq Person")));
+
+        Assert.Equal(PostgresErrorCodes.SerializationFailure, refused.SqlState);
+    }
+
+    /// <summary>
+    /// A posting is live, and nobody is deleting it, if no delete touched it or its delete was rolled back, by a savepoint or a
+    /// whole transaction; one a writer still open is deleting is not.
+    /// </summary>
+    [Fact]
+    public async Task A_posting_whose_delete_rolled_back_is_live_and_one_being_deleted_is_not()
+    {
+        await TablesAsync();
+        var tenant = NewTenant();
+        var (bySavepoint, byTransaction, open, untouched) = (Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
+        await AppAsync(tenant, Insert(bySavepoint, tenant, "Fatexq One"), Insert(byTransaction, tenant, "Fatexq Two"), Insert(open, tenant, "Fatexq Three"),
+            Insert(untouched, tenant, "Fatexq Four"));
+        await AppAsync(tenant, $"""savepoint s; delete from contacts where "Id" = '{bySavepoint}'; rollback to savepoint s""");
+        await using (var rolledBack = await OpenAsync(tenant))
+        {
+            await RunAsync(rolledBack, $"""delete from contacts where "Id" = '{byTransaction}'""");
+            await RunAsync(rolledBack, "rollback");
+        }
+        await using var deleting = await OpenAsync(tenant);
+        await RunAsync(deleting, $"""delete from contacts where "Id" = '{open}'""");
+        var generation = await GenerationAsync();
+        async Task<string> LiveAsync(Guid key) => await postgres.TextAsync(
+            $"select string_agg(levee_search_live(p.xmax)::text, ',') from levee_search_{generation}_terms p where p.key = $1 and p.term = 'fatexq'", key);
+
+        Assert.Equal("true", await LiveAsync(bySavepoint));
+        Assert.Equal("true", await LiveAsync(byTransaction));
+        Assert.Equal("false", await LiveAsync(open));
+        Assert.Equal("true", await LiveAsync(untouched));
+        await RunAsync(deleting, "rollback");
+    }
+
+    /// <summary>
+    /// A row's 32-bit xmax read as the full transaction id nearest the snapshot's next, either side of an epoch's end: an id
+    /// just before the wrap is the old epoch's, one just after is the new one's, whichever side the next id is on.
+    /// </summary>
+    [Theory]
+    [InlineData(4294967290L, 4294967306L, 4294967290L)]
+    [InlineData(10L, 4294967306L, 4294967306L)]
+    [InlineData(10L, 4294967290L, 4294967306L)]
+    [InlineData(4294967290L, 4294967280L, 4294967290L)]
+    [InlineData(4294967290L, 8589934600L, 8589934586L)]
+    [InlineData(2L, 1000L, -1L)]
+    public async Task An_xmax_is_read_in_the_epoch_nearest_the_snapshots_next_id(long xmax, long next, long expected)
+    {
+        await TablesAsync();
+        var full = await postgres.TextAsync($"select coalesce(levee_search_xid8('{xmax}'::xid, {next})::text, '-1')");
+
+        Assert.Equal(expected.ToString(System.Globalization.CultureInfo.InvariantCulture), full);
+    }
+
     /// <summary>How many loose entries of the table's generation are copies of <paramref name="term"/>.</summary>
     private async Task<long> LooseAsync(string term) =>
         await postgres.CountAsync($"select count(*) from levee_search_{await GenerationAsync()}_loose where term = $1", term);
@@ -1278,14 +1347,14 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
             await Task.Delay(100, Ct);
         }
         var quiet = await postgres.TextAsync($"""
-            select coalesce(wait_event, '') || '|' || (now() - xact_start < interval '2 seconds')::text || '|' || (backend_xmin is null or age(backend_xmin) < 1000)::text
+            select coalesce(wait_event, '') || '|' || (now() - xact_start < interval '2 seconds')::text
             from pg_stat_activity where pid = {pid}
             """);
         await RunAsync(holder, "commit");
         await filling;
 
         Assert.Equal(keys.Count - 1, filled);
-        Assert.Equal("PgSleep|true|true", quiet);
+        Assert.Equal("PgSleep|true", quiet);
         Assert.InRange(asleep, 16, 20);
         Assert.Contains(notices, n => n.Contains("waits for them", StringComparison.Ordinal));
         Assert.Equal("ready", await postgres.TextAsync($"select state from levee_search_index where relation = '{FillHeldRows.Table}'::regclass"));

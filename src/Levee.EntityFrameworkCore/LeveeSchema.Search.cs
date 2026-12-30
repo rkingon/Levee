@@ -322,6 +322,33 @@ public static partial class LeveeSchema
           end $$;
         revoke all on function {{schema}}.levee_search_replaced(xid) from public;
 
+        -- The full transaction id of a row's 32-bit xmax: the one nearest the snapshot's next (or p_next), within half the space
+        -- of ids either way, since a row's xmax is younger than every id Postgres still compares and may have begun after it.
+        create or replace function {{schema}}.levee_search_xid8(p_xmax xid, p_next bigint default null) returns xid8 language plpgsql stable
+          as $$
+          declare v_next bigint := coalesce(p_next, pg_catalog.pg_snapshot_xmax(pg_catalog.pg_current_snapshot())::text::bigint); v_xid bigint;
+          begin
+            v_xid := ((v_next >> 32) << 32) | p_xmax::text::bigint;
+            if v_xid > v_next + 2147483648 then
+              v_xid := v_xid - 4294967296;
+            elsif v_xid <= v_next - 2147483648 then
+              v_xid := v_xid + 4294967296;
+            end if;
+            -- The frozen and bootstrap ids (below 3) settled long ago: no fate to ask.
+            return case when v_xid < 3 then null else v_xid::text::xid8 end;
+          end $$;
+
+        -- Whether a posting whose xmax this is is live and nobody is deleting it: none set, or its deleter rolled back. Nothing
+        -- locks a posting (only its row's writer deletes it), so a posting's xmax is that deleter's id, never a lock or a
+        -- multixact; one too old for its fate to be known is long settled, and a committed deleter's posting is gone.
+        create or replace function {{schema}}.levee_search_live(p_xmax xid) returns boolean language plpgsql stable
+          as $$
+          begin
+            if p_xmax = '0'::xid then return true; end if;
+            return coalesce(pg_catalog.pg_xact_status({{schema}}.levee_search_xid8(p_xmax)), 'aborted') = 'aborted';
+          end $$;
+        revoke all on function {{schema}}.levee_search_live(xid), {{schema}}.levee_search_xid8(xid, bigint) from public;
+
         -- Drops a generation whole: its triggers, its tables and functions, its registry row.
         create or replace function {{schema}}.levee_search_drop(p_id integer) returns void language plpgsql
           set search_path = {{schema}}, pg_temp
@@ -644,9 +671,13 @@ public static partial class LeveeSchema
                   if v_state = 'filling' then
                     perform 1 from {{schema}}.{{SearchIndexTable}} i where i.id = @@id@@ for key share;
                   end if;
-                  -- These keys' postings as the snapshot shows them, held: one deleted since (its row deleted, and the key used again
-                  -- here) is a serialization failure, never a posting taken as still there.
-                  perform 1 from {{prefix}}_terms p where p.key = any (p_keys@@keycoll@@) for key share;
+                  -- A posting of these keys the snapshot still shows, deleted since by a writer that committed (its row deleted, and
+                  -- the key used again here): a serialization failure, never a posting taken as still there. Its fate is settled
+                  -- by now: a key is used again only once the old row's deleter has finished, the table's unique key waiting for it.
+                  if exists (select 1 from {{prefix}}_terms p where p.key = any (p_keys@@keycoll@@) and not p.xmax = '0'::xid
+                               and pg_catalog.pg_xact_status({{schema}}.levee_search_xid8(p.xmax)) = 'committed') then
+                    raise exception using errcode = '40001', message = 'could not serialize access: a row of this key was deleted since this transaction''s snapshot';
+                  end if;
                 end if;
                 delete from {{prefix}}_keys k where k.key = any (p_keys@@keycoll@@);
                 select coalesce(array_agg(f.s), '{}'), coalesce(array_agg(f.t), '{}'), coalesce(array_agg(f.fd), '{}'), coalesce(array_agg(f.k), '{}')
@@ -703,7 +734,8 @@ public static partial class LeveeSchema
                   select coalesce(array_agg(g.s), '{}'), coalesce(array_agg(g.t), '{}'), coalesce(array_agg(g.id), '{}') into v_ls, v_lt, v_lid
                     from unnest(v_gs, v_gt, v_gid) g(s, t, id)
                     where not g.id = any (v_used)
-                      and not exists (select 1 from {{prefix}}_terms p where p.scope = g.s collate "C" and p.term = g.t collate "C" and p.word = g.id and p.xmax = '0'::xid);
+                      and not exists (select 1 from {{prefix}}_terms p where p.scope = g.s collate "C" and p.term = g.t collate "C" and p.word = g.id
+                                        and {{schema}}.levee_search_live(p.xmax));
                   if pg_catalog.cardinality(v_lid) > 0 then
                     if pg_catalog.current_setting('transaction_isolation') = 'read committed' then
                       select coalesce(array_agg(d.id), '{}') into v_held from (
@@ -727,21 +759,20 @@ public static partial class LeveeSchema
                   perform {{prefix}}_tidy(4, null);
                 end if;
               end $sync$;
-            -- Up to p_limit loose entries judged again (those least lately tried first, and only ones not tried since p_before
-            -- where it's given), none waited on: an entry or a copy another holds is skipped. An entry leaves the list only if this
-            -- read it, and only if its copy is gone, or in use (a posting of it live that nobody is deleting: xmax 0, or one a key
-            -- share lock can be had on at once, taken in a subtransaction let go at once, so the check holds nothing), or dropped
-            -- here (held, and no posting names it). The rest are marked tried. How many it read.
+            -- Up to p_limit loose entries judged again (those least lately tried first, and, where p_before is given, only those
+            -- noted and tried before it, so a pass ends), none waited on: an entry or a copy another holds is skipped. An entry leaves the list only if this
+            -- read it, and only if its copy is gone, or in use (a posting of it live that nobody is deleting), or dropped here (held,
+            -- and no posting names it). The rest are marked tried. How many it read. It takes no lock on a posting.
             create or replace function {{prefix}}_tidy(p_limit integer, p_before timestamptz) returns integer language plpgsql set search_path = {{schema}}, pg_temp
               as $tidy$
-              declare v_c tid[]; v_s text[]; v_t text[]; v_id bigint[]; v_held bigint[]; v_done tid[] := '{}'; v_i integer; v_live boolean;
+              declare v_c tid[]; v_s text[]; v_t text[]; v_id bigint[]; v_held bigint[]; v_done tid[] := '{}'; v_i integer;
               begin
                 -- Every write of the table holds it first, and so does this: a truncate of it waits for either, never the reverse.
                 execute 'lock table @@relation@@ in access share mode';
                 select coalesce(array_agg(o.ctid), '{}'), coalesce(array_agg(o.scope), '{}'), coalesce(array_agg(o.term), '{}'), coalesce(array_agg(o.id), '{}')
                   into v_c, v_s, v_t, v_id
                   from (select o.ctid, o.scope, o.term, o.id from {{prefix}}_loose o
-                        where p_before is null or o.tried is null or o.tried < p_before
+                        where p_before is null or (o.noted < p_before and (o.tried is null or o.tried < p_before))
                         order by o.tried nulls first limit p_limit for update skip locked) o;
                 if pg_catalog.cardinality(v_c) = 0 then return 0; end if;
                 select coalesce(array_agg(d.id), '{}') into v_held from (
@@ -752,17 +783,8 @@ public static partial class LeveeSchema
                     v_done := v_done || v_c[v_i];
                     continue;
                   end if;
-                  v_live := exists (select 1 from {{prefix}}_terms p where p.scope = v_s[v_i] and p.term = v_t[v_i] and p.word = v_id[v_i] and p.xmax = '0'::xid);
-                  if not v_live then
-                    begin
-                      perform 1 from {{prefix}}_terms p where p.scope = v_s[v_i] and p.term = v_t[v_i] and p.word = v_id[v_i] limit 1 for key share skip locked;
-                      v_live := found;
-                      raise exception using errcode = 'LVS10';
-                    exception when sqlstate 'LVS10' then
-                      null;
-                    end;
-                  end if;
-                  if v_live then
+                  if exists (select 1 from {{prefix}}_terms p where p.scope = v_s[v_i] and p.term = v_t[v_i] and p.word = v_id[v_i]
+                               and {{schema}}.levee_search_live(p.xmax)) then
                     v_done := v_done || v_c[v_i];
                   elsif v_id[v_i] = any (v_held)
                         and not exists (select 1 from {{prefix}}_terms p where p.scope = v_s[v_i] and p.term = v_t[v_i] and p.word = v_id[v_i]) then
@@ -961,7 +983,8 @@ public static partial class LeveeSchema
               create index levee_search_@@id@@_keys_key on {{prefix}}_keys (key);
               -- Copies left with no posting a write could judge without waiting: recorded, never unique, so writers never meet
               -- here, and dropped by later writes, or by the Tool's fill, that can judge them without waiting.
-              create table {{prefix}}_loose (scope text collate "C" not null, term text collate "C" not null, id bigint not null, tried timestamptz);
+              create table {{prefix}}_loose (scope text collate "C" not null, term text collate "C" not null, id bigint not null,
+                noted timestamptz not null default pg_catalog.clock_timestamp(), tried timestamptz);
               create index levee_search_@@id@@_loose_tried on {{prefix}}_loose (tried nulls first);
               revoke all on table {{prefix}}_words, {{prefix}}_terms, {{prefix}}_keys, {{prefix}}_loose from public;
               $tables$, '@@keydecl@@', g.key_declared), '@@id@@', p_id::text);

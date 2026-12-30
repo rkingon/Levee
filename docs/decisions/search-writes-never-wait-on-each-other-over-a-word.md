@@ -40,9 +40,13 @@ their postings, so a copy no posting names changes no answer.
   key share lock can be had on at once, taken in a subtransaction let go at once, so the check holds nothing), or dropped by
   it (held by it, and no posting names it). Any other is marked tried and stays, so entries that can't be cleared yet never
   hide one that can.
-- A repeatable-read or serializable writer holds its rows' postings as its snapshot shows them, and, on a table still filling,
-  the generation's registry row: a posting deleted since (its row deleted, its key used again), a copy dropped since that it
-  would add to, or a batch of the fill committed since, is a serialization failure (`40001`), never something taken as it was.
+- Nothing locks a posting: only its row's writer deletes it, so a posting's `xmax` is that deleter's id, never a lock or a
+  multixact, and whether it's live is its deleter's fate (none, or rolled back, by savepoint or whole transaction), asked of
+  Postgres. A repeatable-read or serializable writer whose snapshot still shows a posting of a key it writes that a deleter
+  committed since (the row deleted, the key used again) is refused as contention (`40001`), never taken as still there; that
+  fate is settled when it asks, since a key is used again only once the old row's deleter has finished, the table's unique key
+  waiting for it. Such a writer is refused too where it would add to a copy dropped since its snapshot, and, on a table still
+  filling, where a batch of the fill committed since (it holds the generation's registry row).
 
 **Why nothing is missed.** A copy dropped had no posting under its own lock, and no posting can name it after: an adder holds
 the copy it names, found with skip locked, from before its insert until its commit (released with its insert where a
