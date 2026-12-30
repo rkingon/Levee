@@ -354,11 +354,11 @@ public sealed class SearchPageTests(PostgresFixture postgres) : IClassFixture<Po
         return Task.CompletedTask;
     });
 
-    private async Task<SearchPage<T>> SearchAsync<T>(string tenant, Func<SearchPageDb, IQueryable<T>> query, string text, int take = 20)
+    private async Task<SearchPage<T>> SearchAsync<T>(string tenant, Func<SearchPageDb, IQueryable<T>> query, string text, int take = 20, SearchTypos? typos = null)
         where T : class
     {
         SearchPage<T>? page = null;
-        await InScopeAsync(tenant, async db => page = await query(db).SearchAsync(text, take, Ct));
+        await InScopeAsync(tenant, async db => page = await (typos is { } asked ? query(db).SearchAsync(text, take, asked, Ct) : query(db).SearchAsync(text, take, Ct)));
         return page!;
     }
 
@@ -376,6 +376,35 @@ public sealed class SearchPageTests(PostgresFixture postgres) : IClassFixture<Po
     };
 
     private static PagedCustomer Customer(string tenant, string name) => new() { Id = Guid.CreateVersion7(), Tenant = tenant, Name = name };
+
+    /// <summary>
+    /// A call asking its own strictness pages through the same two reads: as typed, the typo's row isn't on the page; forgiven, it
+    /// is, last; each row with its auto-included replies.
+    /// </summary>
+    [Fact]
+    public async Task A_call_asking_its_strictness_pages_by_key_with_each_rows_auto_included_collection()
+    {
+        var tenant = NewTenant();
+        var ids = Ids(3);
+        PagedTicket Ticket(Guid id, string subject, int replies) => new()
+        {
+            Id = $"ticket-{id}",
+            Tenant = tenant,
+            Subject = subject,
+            Replies = [.. Enumerable.Range(0, replies).Select(r => new PagedReply { Id = Guid.CreateVersion7(), Tenant = tenant, TicketId = $"ticket-{id}", Body = $"reply {r}" })],
+        };
+        var (exact, prefix, typo) = (Ticket(ids[2], "Smith refund", 2), Ticket(ids[1], "Smithers refund", 0), Ticket(ids[0], "Smiht refund", 3));
+        await AddAsync(tenant, exact, prefix, typo);
+
+        var typed = await SearchAsync(tenant, db => db.Set<PagedTicket>(), "smith", typos: SearchTypos.None);
+        var forgiven = await SearchAsync(tenant, db => db.Set<PagedTicket>(), "smith", typos: SearchTypos.Forgiven);
+
+        Assert.Equal([exact.Id, prefix.Id], typed.Rows.Select(t => t.Id));
+        Assert.Equal([2, 0], typed.Rows.Select(t => t.Replies.Count));
+        Assert.Equal([exact.Id, prefix.Id, typo.Id], forgiven.Rows.Select(t => t.Id));
+        Assert.Equal([2, 0, 3], forgiven.Rows.Select(t => t.Replies.Count));
+        Assert.All(forgiven.Rows, t => Assert.All(t.Replies, r => Assert.Equal(t.Id, r.TicketId)));
+    }
 
     [Fact]
     public async Task An_auto_included_collection_loads_with_each_row_in_the_searchs_order_none_one_or_several()

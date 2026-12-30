@@ -205,11 +205,11 @@ public sealed class SearchProofDirectTests(PostgresFixture postgres) : IClassFix
             """);
         string[] allowed =
         [
-            "levee_search(regclass,text,integer)", "levee_search_problems(text[],text[])",
-            "levee_search_uuid(text,text,integer)", "levee_search_text(text,text,integer)", "levee_search_smallint(text,text,integer)",
-            "levee_search_integer(text,text,integer)", "levee_search_bigint(text,text,integer)",
+            "levee_search(regclass,text,integer,text)", "levee_search_problems(text[],text[])",
+            "levee_search_uuid(text,text,integer,text)", "levee_search_text(text,text,integer,text)", "levee_search_smallint(text,text,integer,text)",
+            "levee_search_integer(text,text,integer,text)", "levee_search_bigint(text,text,integer,text)",
         ];
-        string[] normalisers = ["levee_search_fold(text)", "levee_search_words(text)", "levee_search_tokens(text)", "levee_search_identifier(text,text)",
+        string[] normalisers = ["levee_search_fold(text)", "levee_search_words(text)", "levee_search_tokens(text)", "levee_search_token_emails(text)", "levee_search_identifier(text,text)",
             "levee_search_allowance(text,text)", "levee_search_distance(text,text,integer)", "levee_search_near(text,text,integer)"];
         // The version of ICU folding runs under: what pg_collation_actual_version tells anyone, read as the caller.
         const string Folding = "levee_search_folding()";
@@ -245,12 +245,12 @@ public sealed class SearchProofDirectTests(PostgresFixture postgres) : IClassFix
         }
         Assert.Equal(2, (await SearchProof.DirectAsync(db.App, "proof_rows", "acme", "wanda")).Count);
         // The drains' role may call the typed functions, as PUBLIC may, and they call the search it may not run.
-        Assert.Equal(0, await SearchProof.ScalarAsync(db.Master, "select count(*) where has_function_privilege('drain', 'levee_search(regclass,text,integer)', 'EXECUTE')"));
+        Assert.Equal(0, await SearchProof.ScalarAsync(db.Master, "select count(*) where has_function_privilege('drain', 'levee_search(regclass,text,integer,text)', 'EXECUTE')"));
         Assert.Empty(await SearchProof.LinesAsync(db.Master, """
             select p.oid::regprocedure::text from pg_proc p
             where p.pronamespace = 'public'::regnamespace and p.proname like 'levee\_search%' and has_function_privilege('drain', p.oid, 'EXECUTE')
-              and p.oid::regprocedure::text not in ('levee_search_uuid(text,text,integer)', 'levee_search_text(text,text,integer)', 'levee_search_smallint(text,text,integer)',
-                'levee_search_integer(text,text,integer)', 'levee_search_bigint(text,text,integer)', 'levee_search_folding()', 'levee_search_fold(text)', 'levee_search_words(text)', 'levee_search_tokens(text)', 'levee_search_identifier(text,text)',
+              and p.oid::regprocedure::text not in ('levee_search_uuid(text,text,integer,text)', 'levee_search_text(text,text,integer,text)', 'levee_search_smallint(text,text,integer,text)',
+                'levee_search_integer(text,text,integer,text)', 'levee_search_bigint(text,text,integer,text)', 'levee_search_folding()', 'levee_search_fold(text)', 'levee_search_words(text)', 'levee_search_tokens(text)', 'levee_search_token_emails(text)', 'levee_search_identifier(text,text)',
                 'levee_search_allowance(text,text)', 'levee_search_distance(text,text,integer)', 'levee_search_near(text,text,integer)')
             """));
     }

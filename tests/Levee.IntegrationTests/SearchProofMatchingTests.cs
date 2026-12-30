@@ -39,11 +39,11 @@ public sealed class SearchProofMatchingTests(PostgresFixture postgres) : IClassF
     }
 
     /// <summary>
-    /// Forgiving, fewer and none: what each word of one to ten letters, and each variant of it, finds is the reference's, read as
-    /// a word that isn't the last (so no prefix is read).
+    /// Forgiving, fewer and none, each declared and each asked by the call: what each word of one to ten letters, and each variant
+    /// of it, finds is the reference's under the stricter of the two, read as a word that isn't the last (so no prefix is read).
     /// </summary>
     [Fact]
-    public async Task Each_strictness_forgives_by_length_as_documented_and_a_swap_is_one_mistake()
+    public async Task Each_strictness_declared_or_asked_forgives_by_length_as_documented_the_stricter_holding_and_a_swap_is_one_mistake()
     {
         var db = await SearchProof.ManagedAsync(postgres);
         var (words, queries) = Edges();
@@ -53,17 +53,22 @@ public sealed class SearchProofMatchingTests(PostgresFixture postgres) : IClassF
             """);
 
         var wrong = new List<string>();
-        async Task CheckAsync(string table, SearchTypos typos)
+        async Task CheckAsync(string table, SearchTypos declared)
         {
             var wordOf = (await SearchProof.LinesAsync(db.Master, $"""select "Id"::text, split_part("Name", ' ', 1) from {table}"""))
                 .Select(l => l.Split('|')).ToDictionary(l => l[0], l => l[1], StringComparer.Ordinal);
-            foreach (var query in queries)
+            foreach (var asked in new SearchTypos?[] { null, SearchTypos.Forgiven, SearchTypos.Fewer, SearchTypos.None })
             {
-                var expected = words.Where(w => SearchProof.Rank($"{query} zzcommon", SearchProof.Words($"{w} zzcommon"), [], typos) is not null).Order(StringComparer.Ordinal);
-                var found = (await SearchProof.DirectAsync(db.App, table, "acme", $"{query} zzcommon")).Select(h => wordOf[h.Key!]).Order(StringComparer.Ordinal);
-                if (!expected.SequenceEqual(found))
+                var typos = SearchProof.Stricter(declared, asked);
+                foreach (var query in queries)
                 {
-                    wrong.Add($"{table} ({typos}) '{query}': expected [{string.Join(",", expected)}], found [{string.Join(",", found)}]");
+                    var expected = words.Where(w => SearchProof.Rank($"{query} zzcommon", SearchProof.Words($"{w} zzcommon"), [], typos) is not null).Order(StringComparer.Ordinal);
+                    var found = (await SearchProof.DirectAsync(db.App, table, "acme", $"{query} zzcommon", typos: asked?.ToString().ToLowerInvariant()))
+                        .Select(h => wordOf[h.Key!]).Order(StringComparer.Ordinal);
+                    if (!expected.SequenceEqual(found))
+                    {
+                        wrong.Add($"{table} ({declared}, asked {asked?.ToString() ?? "nothing"}) '{query}': expected [{string.Join(",", expected)}], found [{string.Join(",", found)}]");
+                    }
                 }
             }
         }

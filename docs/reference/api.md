@@ -2161,6 +2161,7 @@ there to write it with.
 **`Levee.EntityFrameworkCore.LeveeSearchExtensions`**: Record search: what an app's search box finds a record by, from whatever someone half remembers.
 
 - `static HasSearch<T>(this Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<T!>! entity, System.Action<Levee.EntityFrameworkCore.SearchBuilder<T!>!>! search) -> Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<T!>!`
+- `static SearchAsync<T>(this System.Linq.IQueryable<T!>! query, string! text, int take, Levee.EntityFrameworkCore.SearchTypos typos, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.SearchPage<T!>!>!`
 - `static SearchAsync<T>(this System.Linq.IQueryable<T!>! query, string! text, int take, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.SearchPage<T!>!>!`
 
 **`Levee.EntityFrameworkCore.LeveeSeparateContextServiceCollectionExtensions`**
@@ -2178,7 +2179,7 @@ there to write it with.
 - `Email(System.Linq.Expressions.Expression<System.Func<T!, object?>!>! field) -> Levee.EntityFrameworkCore.SearchBuilder<T!>!`: An email address, matched whole, its case ignored; a `+` or a `.` stays part of it.
 - `Phone(System.Linq.Expressions.Expression<System.Func<T!, object?>!>! field) -> Levee.EntityFrameworkCore.SearchBuilder<T!>!`: A phone number, matched by its digits: whole, or, typed with 7 digits or more, as the end of the stored number (`(415) 555-0123` finds `+1 415 555 0123`), ranked below a whole match.
 - `Typos(Levee.EntityFrameworkCore.SearchTypos typos) -> Levee.EntityFrameworkCore.SearchBuilder<T!>!`: How many mistakes a word forgives: `SearchTypos.Forgiven` unless set.
-- `Words(params System.Linq.Expressions.Expression<System.Func<T!, object?>!>![]! fields) -> Levee.EntityFrameworkCore.SearchBuilder<T!>!`: Fields searched by their words: case, accents and punctuation ignored, typos forgiven, the last word a prefix.
+- `Words(params System.Linq.Expressions.Expression<System.Func<T!, object?>!>![]! fields) -> Levee.EntityFrameworkCore.SearchBuilder<T!>!`: Fields searched by their words: case, accents and punctuation ignored, typos forgiven, the last word a prefix. A field is text, or a whole number (a model year, a stock number) read as its digits.
 
 **`Levee.EntityFrameworkCore.SearchTypos`**: How many mistakes a searched word forgives. A word with a digit in it, of any script, is never forgiven one.
 

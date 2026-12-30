@@ -100,6 +100,8 @@ public sealed class SearchProofCompletenessTests(PostgresFixture postgres) : ICl
             if (row.Email is not null)
             {
                 queries.Add(random.Next(2) == 0 ? row.Email.ToUpperInvariant() : " " + row.Email + " ");
+                // An address among the words: the row's email stands for it.
+                queries.Add($"{row.Name.Split(' ')[0]} {row.Email}");
             }
             if (row.Phone is not null)
             {
@@ -139,7 +141,8 @@ public sealed class SearchProofCompletenessTests(PostgresFixture postgres) : ICl
 
     /// <summary>
     /// Every query, under every filter (the context's query filter always on), at several page sizes, on a table forgiving typos
-    /// and one forgiving fewer: the page and its Truncated are the reference's, and asked again, the same.
+    /// and one forgiving fewer, each call asking a strictness of its own or none: the page and its Truncated are the reference's
+    /// under the stricter of the declared and the asked, and asked again, the same.
     /// </summary>
     [Fact]
     public async Task Every_page_is_the_references_best_rows_the_filters_keep_and_truncated_says_whether_candidates_were_capped()
@@ -167,26 +170,30 @@ public sealed class SearchProofCompletenessTests(PostgresFixture postgres) : ICl
             var text = queries[q];
             var filter = Filters[q % Filters.Length];
             var take = takes[(q / Filters.Length) % takes.Length];
-            var page = await filter.Apply(context.Set<ProofRow>().AsNoTracking()).SearchAsync(text, take, Ct);
-            var (expected, truncated) = Expected(rows, "acme", text, SearchTypos.Forgiven, identifiers: true, filter.Keeps, queryFilter: true, take);
+            SearchTypos? asked = (q / 3 % 4) switch { 0 => null, 1 => SearchTypos.Forgiven, 2 => SearchTypos.Fewer, _ => SearchTypos.None };
+            Task<SearchPage<T>> SearchAsync<T>(IQueryable<T> query)
+                where T : class => asked is { } typos ? query.SearchAsync(text, take, typos, Ct) : query.SearchAsync(text, take, Ct);
+            var page = await SearchAsync(filter.Apply(context.Set<ProofRow>().AsNoTracking()));
+            var (expected, truncated) = Expected(rows, "acme", text, SearchProof.Stricter(SearchTypos.Forgiven, asked), identifiers: true, filter.Keeps, queryFilter: true, take);
             capped += truncated ? 1 : 0;
             if (!page.Rows.Select(r => r.Id).SequenceEqual(expected) || page.Truncated != truncated)
             {
-                wrong.Add($"'{text}' [{filter.Name}, take {take}]: expected {expected.Count} truncated {truncated} [{string.Join(", ", expected.Take(5))}], "
+                wrong.Add($"'{text}' [{filter.Name}, take {take}, asked {asked?.ToString() ?? "nothing"}]: expected {expected.Count} truncated {truncated} [{string.Join(", ", expected.Take(5))}], "
                     + $"found {page.Rows.Count} truncated {page.Truncated} [{string.Join(", ", page.Rows.Take(5).Select(r => r.Id))}]");
             }
-            var again = await filter.Apply(context.Set<ProofRow>().AsNoTracking()).SearchAsync(text, take, Ct);
+            var again = await SearchAsync(filter.Apply(context.Set<ProofRow>().AsNoTracking()));
             if (!again.Rows.Select(r => r.Id).SequenceEqual(page.Rows.Select(r => r.Id)))
             {
                 wrong.Add($"'{text}' [{filter.Name}, take {take}]: asked again, another order");
             }
 
-            var fewer = await context.Set<ProofFewerRow>().AsNoTracking().Where(r => filter.Name != "score < 40" || r.Score < 40).SearchAsync(text, take, Ct);
+            var fewer = await SearchAsync(context.Set<ProofFewerRow>().AsNoTracking().Where(r => filter.Name != "score < 40" || r.Score < 40));
             var made = rows.ToDictionary(r => r.Id);
-            var (expectedFewer, truncatedFewer) = Expected(rows, "acme", text, SearchTypos.Fewer, identifiers: false, r => filter.Name != "score < 40" || r.Score < 40, queryFilter: false, take);
+            var (expectedFewer, truncatedFewer) = Expected(rows, "acme", text, SearchProof.Stricter(SearchTypos.Fewer, asked), identifiers: false,
+                r => filter.Name != "score < 40" || r.Score < 40, queryFilter: false, take);
             if (!fewer.Rows.Select(r => r.Id).SequenceEqual(expectedFewer) || fewer.Truncated != truncatedFewer)
             {
-                wrong.Add($"fewer '{text}' take {take}: expected {expectedFewer.Count} truncated {truncatedFewer} [{string.Join(", ", expectedFewer.Take(5).Select(id => made[id].Name))}], "
+                wrong.Add($"fewer '{text}' take {take}, asked {asked?.ToString() ?? "nothing"}: expected {expectedFewer.Count} truncated {truncatedFewer} [{string.Join(", ", expectedFewer.Take(5).Select(id => made[id].Name))}], "
                     + $"found {fewer.Rows.Count} truncated {fewer.Truncated} [{string.Join(", ", fewer.Rows.Take(5).Select(r => r.Name))}]");
             }
         }

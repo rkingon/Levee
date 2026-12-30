@@ -373,12 +373,18 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         var declared = Searches.Of(db.Model).Select(s => $"{AuditedAggregate.RelationOf((Microsoft.EntityFrameworkCore.Metadata.IEntityType)s.Type)}|{s.Definition}").ToArray();
         var reach = await db.Database.SqlQuery<SearchReach>(System.Runtime.CompilerServices.FormattableStringFactory.Create($"""
             select to_regprocedure('{Schema}.levee_search_problems(text[], text[])') is not null as "Installed",
+              to_regprocedure('{Schema}.levee_search(regclass, text, integer, text)') is not null as "Current",
               coalesce(has_function_privilege(to_regprocedure('{Schema}.levee_search_problems(text[], text[])'), 'execute')
-                and has_function_privilege(to_regprocedure('{Schema}.levee_search(regclass, text, integer)'), 'execute'), false) as "Granted"
+                and has_function_privilege(to_regprocedure('{Schema}.levee_search(regclass, text, integer, text)'), 'execute'), false) as "Granted"
             """)).SingleAsync(ct);
         if (!reach.Installed)
         {
             return declared.Length == 0 ? [] : [SearchChecks.SearchUnheld.Format(string.Join("; ", declared.Select(d => $"{d.Split('|')[0].Replace("\"", "", StringComparison.Ordinal)}: no search installed")))];
+        }
+        // An earlier build's search, which this release's Host can't call: installed again by the migration, not granted.
+        if (!reach.Current)
+        {
+            return declared.Length == 0 ? [] : [SearchChecks.SearchUnheld.Format(string.Join("; ", declared.Select(d => $"{d.Split('|')[0].Replace("\"", "", StringComparison.Ordinal)}: installed by an earlier build of Levee")))];
         }
         if (!reach.Granted)
         {
@@ -390,7 +396,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         return problems.Count == 0 ? [] : [SearchChecks.SearchUnheld.Format(string.Join("; ", problems.Select(p => p.Replace("\"", "", StringComparison.Ordinal)).Order(StringComparer.Ordinal)))];
     }
 
-    private sealed record SearchReach(bool Installed, bool Granted);
+    private sealed record SearchReach(bool Installed, bool Current, bool Granted);
 
     private string Schema => db.LeveeSchemaName();
 

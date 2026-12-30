@@ -88,6 +88,28 @@ internal sealed class ReplacedRows(DbContextOptions<ReplacedRows> options) : Ref
     public const string Table = "replaced";
 }
 
+internal sealed class TightenedRows(DbContextOptions<TightenedRows> options) : RefusedDb(options, Table)
+{
+    public const string Table = "tightened";
+}
+
+/// <summary>The tightened table declared again, its holder searched too and no typo forgiven: a new generation, stricter.</summary>
+internal sealed class TightenedHeldRows(DbContextOptions<TightenedHeldRows> options) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddLeveeAudit();
+        modelBuilder.Entity<RefusedRow>(e =>
+        {
+            e.ToTable(TightenedRows.Table);
+            e.HasKey(r => r.Id);
+            e.HasSearch(s => s.Words(r => r.Name, r => r.Holder).Typos(SearchTypos.None));
+        });
+    }
+}
+
 internal sealed class UnfinishedRows(DbContextOptions<UnfinishedRows> options) : RefusedDb(options, "unfinished")
 {
     public const string Table = "unfinished";
@@ -486,7 +508,7 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
             var refused = await Assert.ThrowsAsync<PostgresException>(() => AsAsync(postgres.App, $"select count(*) from levee_search_{generation}_{table}"));
             Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
         }
-        foreach (var function in new[] { $"levee_search_{generation}_find(true, null, '{{a}}', null, null, null, 10)", $"levee_search_{generation}_sync(array[gen_random_uuid()])" })
+        foreach (var function in new[] { $"levee_search_{generation}_find(true, null, '{{a}}', null, null, null, null, 10, null)", $"levee_search_{generation}_sync(array[gen_random_uuid()])" })
         {
             var refused = await Assert.ThrowsAsync<PostgresException>(() => AsAsync(postgres.App, $"select * from {function}"));
             Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
@@ -787,7 +809,8 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
         var terms = await postgres.CountAsync($"select count(*) from levee_search_{generation}_terms");
         // As an earlier release left it: its search finding nothing.
         await postgres.ExecuteAsync($"""
-            create or replace function levee_search_{generation}_find(p_all boolean, p_scope text, p_tokens text[], p_email text, p_code text, p_phone text, p_limit integer)
+            create or replace function levee_search_{generation}_find(p_all boolean, p_scope text, p_tokens text[], p_emails text[], p_email text, p_code text, p_phone text,
+                p_limit integer, p_typos text)
               returns table(key uuid, rank integer, more boolean) language sql stable as $$ select null::uuid, 0, false where false $$;
             """);
         Assert.Equal(0, await HitsAsync("contacts", tenant, "mbeki"));
@@ -839,6 +862,72 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
         Assert.Equal(0, await HitsAsync("replaced", "t1", "clearxq"));
         Assert.Equal(1, await HitsAsync("replaced", "t1", "holder11999"));
         await CleanAsync("select levee_search_drop(id) from levee_search_index where relation = 'replaced'::regclass");
+    }
+
+    /// <summary>
+    /// A declaration that adds a field and forgives no typo: while its generation fills, the one it replaces answers, forgiving
+    /// none from the moment the declaration commits, asked or not, and every kept read moves on; replayed unchanged meanwhile, it
+    /// moves none.
+    /// </summary>
+    [Fact]
+    public async Task A_stricter_declaration_holds_from_its_commit_while_the_generation_it_replaces_answers()
+    {
+        await postgres.ExecuteAsync($"""
+            create table {TightenedRows.Table} ("Id" uuid primary key, "Tenant" text not null, "Holder" text, "Name" text not null);
+            {LeveeSchema.Isolation(TightenedRows.Table, "Tenant")}
+            insert into {TightenedRows.Table} select gen_random_uuid(), 't1', null, 'Tightened Person' || g from generate_series(1, 12000) g;
+            """);
+        await postgres.ExecuteAsync(SearchOf(TightenedRows.Table, ModelOf<TightenedRows>()));
+        await postgres.ExecuteAsync(LeveeSchema.FillSearch());
+        Assert.True(await HitsAsync(TightenedRows.Table, "t1", "tightend") > 0);
+        const string writes = "select coalesce(sum(writes), 0)::bigint from levee_read_generation where partition = ''";
+        var before = await postgres.CountAsync(writes);
+
+        await postgres.ExecuteAsync(SearchOf(TightenedRows.Table, ModelOf<TightenedHeldRows>()));
+        var declared = await postgres.CountAsync(writes);
+        await postgres.ExecuteAsync(SearchOf(TightenedRows.Table, ModelOf<TightenedHeldRows>()));
+
+        Assert.Equal("ready,filling", await postgres.TextAsync($"select string_agg(state, ',' order by id) from levee_search_index where relation = '{TightenedRows.Table}'::regclass"));
+        Assert.True(declared > before, $"{before} then {declared}");
+        Assert.Equal(declared, await postgres.CountAsync(writes));
+        Assert.Equal(0, await HitsAsync(TightenedRows.Table, "t1", "tightend"));
+        Assert.Equal(0, await postgres.CountAsync($"""
+            select count(*) from (select set_config('levee.scope', 't1', true)) s, levee_search('{TightenedRows.Table}', 'tightend', 1000, 'forgiven')
+            """));
+        Assert.True(await HitsAsync(TightenedRows.Table, "t1", "tightened") > 0);
+        await postgres.ExecuteAsync(LeveeSchema.FillSearch());
+        Assert.Equal(0, await HitsAsync(TightenedRows.Table, "t1", "tightend"));
+        await CleanAsync($"select levee_search_drop(id) from levee_search_index where relation = '{TightenedRows.Table}'::regclass");
+    }
+
+    /// <summary>
+    /// A generation whose search an earlier build wrote, of a table another model declares: a declaration of this model, which
+    /// installs the search the app's role calls, brings it up too, so the other table's search answers before its own migration.
+    /// </summary>
+    [Fact]
+    public async Task A_declaration_brings_up_the_search_of_another_models_table_an_earlier_build_wrote()
+    {
+        await ContactsAsync();
+        await postgres.ExecuteAsync($"""
+            create table if not exists forgotten ("Id" uuid primary key, "Tenant" text not null, "Holder" text, "Name" text not null);
+            {LeveeSchema.Isolation("forgotten", "Tenant")}
+            {SearchOf("forgotten")}
+            insert into forgotten values (gen_random_uuid(), 't1', null, 'Brought Nakamura');
+            """);
+        var generation = await postgres.TextAsync("select id from levee_search_index where relation = 'forgotten'::regclass");
+        await postgres.ExecuteAsync($"""
+            drop function levee_search_{generation}_find(boolean, text, text[], text[], text, text, text, integer, text);
+            create function levee_search_{generation}_find(p_all boolean, p_scope text, p_tokens text[], p_email text, p_code text, p_phone text, p_limit integer)
+              returns table(key uuid, rank integer, more boolean) language sql stable as $$ select null::uuid, 0, false where false $$;
+            """);
+        var stale = await Assert.ThrowsAsync<PostgresException>(() => HitsAsync("forgotten", "t1", "nakamura"));
+        Assert.Equal("LVS02", stale.SqlState);
+
+        await postgres.ExecuteAsync(LeveeSchema.DeclaredSearch(ModelOf<ContactsDb>()));
+
+        Assert.Equal(1, await HitsAsync("forgotten", "t1", "nakamura"));
+        Assert.Equal(0, await postgres.CountAsync($"select count(*) from pg_proc where proname = 'levee_search_{generation}_find' and pronargs = 7"));
+        await CleanAsync("select levee_search_drop(id) from levee_search_index where relation = 'forgotten'::regclass");
     }
 
     /// <summary>An upgrade run twice over a generation still filling leaves it filling where it was, then filled whole.</summary>
@@ -1120,12 +1209,42 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
         }
     }
 
+    /// <summary>
+    /// A whole number of each width (nullable, value-converted) is words, an enum stored by its name is text, and a field may be
+    /// words and one identifier; an enum stored as a number, a decimal, a date or a flag, a number as an identifier, a field twice
+    /// as words and one as two identifiers are each refused with its fix as the model is built.
+    /// </summary>
+    [Fact]
+    public void A_whole_number_is_words_a_field_words_and_one_identifier_and_the_rest_refused_with_its_fix()
+    {
+        var declared = Assert.Single(Searches.Of(ModelOf<WholeNumbersSearchDb>()));
+        Assert.Equal("w1=Name;w2=Stock;w3=Doors;w4=Number;w5=Interior;w6=Phone;p7=Phone", declared.Definition.Split(";key=Id;")[1]);
+        Assert.Single(Searches.Of(ModelOf<NumberSearchDb>()));
+        foreach (var (refused, said) in new (Func<IModel>, string)[]
+        {
+            (() => ModelOf<ColourSearchDb>(), "TypedRow's search names Colour, an enum stored as a number"),
+            (() => ModelOf<TrimSearchDb>(), "TypedRow's search names Trim, an enum stored as a number"),
+            (() => ModelOf<PaintSearchDb>(), "TypedRow's search names Paint, an enum stored as a number"),
+            (() => ModelOf<PricedSearchDb>(), "TypedRow's search names Price, stored as Decimal, neither text nor a whole number"),
+            (() => ModelOf<SoldSearchDb>(), "TypedRow's search names Sold, stored as DateOnly, neither text nor a whole number"),
+            (() => ModelOf<CertifiedSearchDb>(), "TypedRow's search names Certified, stored as Boolean, neither text nor a whole number"),
+            (() => ModelOf<NumberCodeSearchDb>(), "TypedRow's search names Stock, stored as Int64, as an identifier"),
+            (() => ModelOf<WordsTwiceSearchDb>(), "TypedRow's search names Name twice as words, or as two identifiers"),
+            (() => ModelOf<TwoIdentifiersSearchDb>(), "TypedRow's search names Phone twice as words, or as two identifiers"),
+        })
+        {
+            var message = Assert.Throws<InvalidOperationException>(refused).Message;
+            Assert.StartsWith(said, message, StringComparison.Ordinal);
+            Assert.Contains("Fix:", message, StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public async Task A_field_secret_sealed_not_text_or_a_key_of_two_columns_is_refused_as_the_model_is_built()
     {
         Assert.Contains("[Secret]", Assert.Throws<InvalidOperationException>(() => ModelOf<SecretSearchDb>()).Message, StringComparison.Ordinal);
         Assert.Contains("[Secret]", Assert.Throws<InvalidOperationException>(() => ModelOf<SecretValueSearchDb>()).Message, StringComparison.Ordinal);
-        Assert.Contains("not text", Assert.Throws<InvalidOperationException>(() => ModelOf<NumberSearchDb>()).Message, StringComparison.Ordinal);
+        Assert.Contains("neither text nor a whole number", Assert.Throws<InvalidOperationException>(() => ModelOf<PricedSearchDb>()).Message, StringComparison.Ordinal);
         Assert.Contains("one column", Assert.Throws<InvalidOperationException>(() => ModelOf<PairKeySearchDb>()).Message, StringComparison.Ordinal);
         Assert.Contains("no field", Assert.Throws<InvalidOperationException>(() => ModelOf<EmptySearchDb>()).Message, StringComparison.Ordinal);
     }
@@ -1190,6 +1309,79 @@ internal sealed class NumberSearchDb(DbContextOptions<NumberSearchDb> options) :
             e.HasSearch(s => s.Words(r => r.Age));
         });
 }
+
+internal enum RowColour
+{
+    Red,
+    Blue,
+}
+
+/// <summary>A row with a field of every kind a search reads or refuses.</summary>
+internal sealed class TypedRow
+{
+    public Guid Id { get; init; }
+
+    public required string Tenant { get; init; }
+
+    public required string Name { get; init; }
+
+    public string? Phone { get; init; }
+
+    public long Stock { get; init; }
+
+    public short? Doors { get; init; }
+
+    public StockNumber Number { get; init; }
+
+    public decimal Price { get; init; }
+
+    public DateOnly Sold { get; init; }
+
+    public bool Certified { get; init; }
+
+    public RowColour Colour { get; init; }
+
+    public RowColour? Trim { get; init; }
+
+    public RowColour Paint { get; init; }
+
+    public RowColour Interior { get; init; }
+}
+
+/// <summary>A search of <see cref="TypedRow"/> as <paramref name="declare"/> declares it, each model its own.</summary>
+internal abstract class TypedSearchDb(DbContextOptions options, Action<SearchBuilder<TypedRow>> declare) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+        modelBuilder.Entity<TypedRow>(e =>
+        {
+            e.HasKey(r => r.Id);
+            e.Property(r => r.Number).HasConversion(n => n.Value, value => new StockNumber(value));
+            e.Property(r => r.Paint).HasConversion<int>();
+            e.Property(r => r.Interior).HasConversion<string>();
+            e.HasSearch(declare);
+        });
+}
+
+internal sealed class WholeNumbersSearchDb(DbContextOptions<WholeNumbersSearchDb> options)
+    : TypedSearchDb(options, s => s.Words(r => r.Name, r => r.Stock, r => r.Doors, r => r.Number, r => r.Interior).Phone(r => r.Phone).Words(r => r.Phone));
+
+internal sealed class PricedSearchDb(DbContextOptions<PricedSearchDb> options) : TypedSearchDb(options, s => s.Words(r => r.Price));
+
+internal sealed class SoldSearchDb(DbContextOptions<SoldSearchDb> options) : TypedSearchDb(options, s => s.Words(r => r.Sold));
+
+internal sealed class CertifiedSearchDb(DbContextOptions<CertifiedSearchDb> options) : TypedSearchDb(options, s => s.Words(r => r.Certified));
+
+internal sealed class ColourSearchDb(DbContextOptions<ColourSearchDb> options) : TypedSearchDb(options, s => s.Words(r => r.Colour));
+
+internal sealed class TrimSearchDb(DbContextOptions<TrimSearchDb> options) : TypedSearchDb(options, s => s.Words(r => r.Trim));
+
+internal sealed class PaintSearchDb(DbContextOptions<PaintSearchDb> options) : TypedSearchDb(options, s => s.Words(r => r.Paint));
+
+internal sealed class NumberCodeSearchDb(DbContextOptions<NumberCodeSearchDb> options) : TypedSearchDb(options, s => s.Words(r => r.Name).Code(r => r.Stock));
+
+internal sealed class WordsTwiceSearchDb(DbContextOptions<WordsTwiceSearchDb> options) : TypedSearchDb(options, s => s.Words(r => r.Name).Words(r => r.Name));
+
+internal sealed class TwoIdentifiersSearchDb(DbContextOptions<TwoIdentifiersSearchDb> options) : TypedSearchDb(options, s => s.Words(r => r.Name).Phone(r => r.Phone).Code(r => r.Phone));
 
 internal sealed class PairKeySearchDb(DbContextOptions<PairKeySearchDb> options) : DbContext(options)
 {

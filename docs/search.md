@@ -12,7 +12,9 @@ as patterns.
 ## You write
 
 The fields a record is found by, on its mapping: words (typos forgiven, the last word a prefix, in any order across fields,
-case, accents and punctuation ignored) and identifiers, each matched whole by its own normalisation:
+case, accents and punctuation ignored; a text field, or a whole number, such as a model year or a stock number, by its digits)
+and identifiers, each matched whole by its own normalisation. A field may be words and one identifier at once (`s.Words(x =>
+x.Phone).Phone(x => x.Phone)`: the number typed whole is the phone, a part of it among a name's words is a word):
 
 <!-- snippet: search-model -->
 ```csharp
@@ -46,12 +48,24 @@ internal sealed class EfCustomerSearch(AppDbContext db) : ICustomerSearch
     // The set and its filters, searched, then mapped. Row-level security holds what's found and what's read to the tenant.
     public async Task<SearchPage<CustomerView>> FindAsync(string text, int take, CancellationToken ct)
     {
-        var page = await db.Set<Customer>().AsNoTracking().Where(c => !c.Archived).SearchAsync(text, take, ct);
+        var customers = db.Set<Customer>().AsNoTracking().Where(c => !c.Archived);
+        // As typed first, so a near name never crowds out the one typed; typos forgiven only where that found nothing at all.
+        var page = await customers.SearchAsync(text, take, SearchTypos.None, ct);
+        if (page.Rows.Count == 0 && !page.Truncated)
+        {
+            page = await customers.SearchAsync(text, take, SearchTypos.Forgiven, ct);
+        }
         return new SearchPage<CustomerView>([.. page.Rows.Select(c => new CustomerView(c.Id, c.Name, c.Company))], page.Truncated);
     }
 }
 ```
 <!-- end-snippet -->
+
+A call asks how many typos it forgives, `SearchAsync(text, take, SearchTypos.None, ct)`, and gets the stricter of that and the
+declared `Typos`, so a call never loosens the declaration; the call without one gets the declared. `None` finds a word only as
+it's typed (whole, as the last word's prefix, inside another), so `rob` finds Rob and Robert, never Bob, Roi or Ron. The usual
+read is the one above: none first, then typos forgiven only where that found nothing (and wasn't `Truncated`, which says to
+narrow the search, not to loosen it).
 
 behind a port the operation's handler reads, answering a contract that says when the search should be narrowed:
 
@@ -91,13 +105,14 @@ await using (var fill = new NpgsqlCommand(LeveeSchema.FillSearch(), connection))
 **Held:** the search answers only rows the table's policy shows the caller, by the function the app's role alone may run,
 which compares each stored row's own scope byte for byte as the policy does and re-reads each answer from the table; the
 app's filter is applied before the page is taken, and again as its rows are read by key; a `[Secret]` or sealed field, a
-field that isn't text, and a key of more than one column are refused as the model is built
+field neither text nor a whole number (an enum stored as a number among them), a whole number as an identifier, a field named
+twice as words or as two identifiers, and a key of more than one column are refused as the model is built
 ([run-time checks](reference/run-time-checks.md#search)); a table under any isolation but one scope's alone is refused by
 its migration; a Host doesn't start while a declared search isn't installed as declared, kept by its triggers or under the
 isolation it was installed under, or while the role can't run it ([startup checks](reference/startup-checks.md#search));
 Levee's tables of words are never the app's role's, through any number of grants. **You decide:** which fields are words and
-which are identifiers, how many typos a word forgives (`s.Typos(SearchTypos.Fewer)` or `SearchTypos.None`), the filters a
-search reads under, and how many rows a page shows (1 to 100).
+which are identifiers, how many typos a word forgives (`s.Typos(SearchTypos.Fewer)` or `SearchTypos.None`) and how many a
+call asks (never more), the filters a search reads under, and how many rows a page shows (1 to 100).
 
 ## What a search matches
 
@@ -108,7 +123,7 @@ search reads under, and how many rows a page shows (1 to 100).
   ([why](decisions/search-classifies-by-unicode-not-the-databases-locale.md)). A word is kept, and searched, by its first 64
   letters: two longer words alike that far match each other, and what follows isn't found. A long reference (a tracking
   number, a hash) belongs in a `Code`, matched whole. Every word of the search must match a word of the row, in any field,
-  in any order.
+  in any order. A whole number's words are its digits (`22890` is found by `22890` and `22-890`).
 - **How a word matches.** Exactly; as a prefix, for the last word, from two letters (`joh` finds `John`); inside a word, from
   three letters (`smith` finds `Goldsmith`); or with typos: none in a word of one or two letters, one in three to five, two
   beyond (`SearchTypos.Fewer`: none up to four, one up to eight). A swap of two neighbouring letters is one mistake
@@ -117,9 +132,12 @@ search reads under, and how many rows a page shows (1 to 100).
 - **Identifiers.** Each matches the whole search, never fuzzily. An email is trimmed and its case folded, whole; a `+` or a
   `.` stays part of it, so `jane.doe@acme.com` and `janedoe@acme.com` stay two. A code is folded, letters and digits only
   (`ord-0012` is `ORD0012`). A phone is its digits, of any script, whole, or, typed with 7 digits or more, as the end of the
-  stored number (`(415) 555-0123` finds `+1 415 555 0123`), ranked below a whole match.
+  stored number (`(415) 555-0123` finds `+1 415 555 0123`), ranked below a whole match. An address typed among other words is
+  that word matched exactly where it's the row's email whole (`jose j.oconnor@example.com`), though the email isn't searched as
+  words.
 - **Best first.** An identifier matched whole, then a phone's end, then by how the words match, each word scored exact,
-  prefix, inside a word, then by its typos; then by key, so the order is stable.
+  prefix, inside a word, then by its typos, a typo of the first letter counting as more (`jon` ranks John above Ron); then by
+  key, so the order is stable.
 - **Text, never patterns.** `%`, `_` and `\` are punctuation, dropped like any; a search of nothing but punctuation, or blank,
   finds nothing. A search holding a NUL (which no Postgres text can), or past 256 characters or 8 words, is answered
   `input.invalid`.
@@ -170,8 +188,8 @@ installs ([why](decisions/search-is-levees-core-not-a-module.md)).
 Its migration replayed changes nothing; a declaration changed (a field added or dropped, an identifier's kind, the key), or
 the table's isolation, makes a new generation of its words, filled beside the old one, which answers, and is still kept by
 every write, until the new one is ready and takes its place; a field dropped leaves none of its words once it has. A
-generation that can't be kept (a trigger missing or changed, a column it reads gone) is dropped at once, and the search says
-it isn't ready until its replacement is. A table its model maps and no longer declares searched keeps none of its words; a table it doesn't map is left to the model that does (a library's own store, a second context), as `EnableDeclaredIsolation` leaves it. A later Levee release
+generation that can't be kept (a trigger missing or changed, a column it reads gone, or changed from text to a number or back,
+which a Host's start names) is dropped at once, and the search says it isn't ready until its replacement is. A table its model maps and no longer declares searched keeps none of its words; a table it doesn't map is left to the model that does (a library's own store, a second context), as `EnableDeclaredIsolation` leaves it. A later Levee release
 that changes a search's code writes it in place in `UpgradeLeveeSchema`, with nothing filled again
 ([decision](decisions/search-generations-upgraded-in-place.md)).
 
@@ -191,6 +209,9 @@ generation beside the old one, which answers until it's ready, as a changed decl
   answer truncated with no key. `SearchAsync` never returns that row, and no call crosses scopes
   ([held](decisions/search-direct-call-under-a-policy-added-after-its-snapshot.md)). Its tables are the owner's alone: no
   grant of Levee's reaches them, and a Host's start refuses any table the role reaches without row-level security.
+- **Its tables hold personal data.** Levee's search tables (`levee_search_<id>_keys`, `_terms`, `_words` and `_loose`) hold
+  copies of the searched values, emails and phones included, so a backup, an export or an erasure treats them as the table
+  itself: a row's identifiers and postings go with it in its write's transaction, and its last copies of a word as below.
 - **Its triggers.** Every insert, update, delete and truncate, set-based or raw SQL, cascades included, keeps the words in
   the writer's transaction, from the row as it's stored after the statement (an app's own trigger included); a write rolled
   back keeps none. A row's words stop finding it the moment its write commits. A word whose last use is gone is dropped
