@@ -165,7 +165,7 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
 
         await postgres.ExecuteAsync("truncate contact_cards");
 
-        Assert.Equal(0, await postgres.CountAsync($"select (select count(*) from levee_search_{generation}_words) + (select count(*) from levee_search_{generation}_terms)"));
+        Assert.Equal(0, await postgres.CountAsync($"select (select count(*) from levee_search_{generation}_words) + (select count(*) from levee_search_{generation}_terms) + (select count(*) from levee_search_{generation}_loose)"));
     }
 
     /// <summary>An app's own trigger rewriting the row in the same statement: what's kept is what was stored, not what was sent.</summary>
@@ -558,6 +558,257 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
     }
 
     /// <summary>
+    /// A writer adding a word holds the copy its posting names until it commits; a writer emptying that copy meanwhile can't
+    /// lock it, so doesn't wait and doesn't drop it, but records it loose. Both commit: the posting names a live copy, and the
+    /// entry leaves the list once a write sees the copy in use.
+    /// </summary>
+    [Fact]
+    public async Task A_copy_an_adder_holds_is_recorded_loose_not_dropped_by_a_writer_emptying_it()
+    {
+        await TablesAsync();
+        var tenant = NewTenant();
+        var word = $"heldxq{Guid.CreateVersion7():N}"[..18];
+        var old = Guid.CreateVersion7();
+        await AppAsync(tenant, Insert(old, tenant, word));
+
+        await using var adding = await OpenAsync(tenant);
+        await RunAsync(adding, Insert(Guid.CreateVersion7(), tenant, $"{word} Added"));
+        await AppAsync(tenant, $"""delete from contacts where "Id" = '{old}'""");
+        Assert.Equal(1, await LooseAsync(word));
+        await RunAsync(adding, "commit");
+
+        Assert.Equal("", await DriftAsync());
+        await postgres.ExecuteAsync(LeveeSchema.FillSearch());
+        Assert.Equal(0, await LooseAsync(word));
+        Assert.Equal($"{word} Added", await FoundAsync(tenant, word));
+    }
+
+    /// <summary>
+    /// A writer that emptied a copy and dropped it, still open, holds it: a writer adding the word passes it over without
+    /// waiting and names a copy of its own. Both commit: no posting names the dropped copy.
+    /// </summary>
+    [Fact]
+    public async Task A_copy_being_dropped_is_passed_over_by_an_adder_which_makes_its_own()
+    {
+        await TablesAsync();
+        var tenant = NewTenant();
+        var word = $"dropxq{Guid.CreateVersion7():N}"[..18];
+        var old = Guid.CreateVersion7();
+        await AppAsync(tenant, Insert(old, tenant, word));
+
+        await using var dropping = await OpenAsync(tenant);
+        await RunAsync(dropping, $"""delete from contacts where "Id" = '{old}'""");
+        await AppAsync(tenant, Insert(Guid.CreateVersion7(), tenant, $"{word} Added"));
+        await RunAsync(dropping, "commit");
+
+        Assert.Equal(0, await LooseAsync(word));
+        Assert.Equal("", await DriftAsync());
+        Assert.Equal($"{word} Added", await FoundAsync(tenant, word));
+    }
+
+    /// <summary>
+    /// A repeatable-read or serializable writer whose snapshot still shows a copy another dropped since: adding the word to a row
+    /// is refused as contention (40001), never a posting naming a copy that's gone; sent again, it names a live one.
+    /// </summary>
+    [Theory]
+    [InlineData(System.Data.IsolationLevel.RepeatableRead)]
+    [InlineData(System.Data.IsolationLevel.Serializable)]
+    public async Task An_adder_whose_snapshot_shows_a_copy_dropped_since_is_refused_as_contention(System.Data.IsolationLevel isolation)
+    {
+        await TablesAsync();
+        var tenant = NewTenant();
+        var word = $"stalexq{Guid.CreateVersion7():N}"[..18];
+        var old = Guid.CreateVersion7();
+        await AppAsync(tenant, Insert(old, tenant, word));
+
+        await using (var stale = await OpenAsync(tenant, isolation))
+        {
+            await RunAsync(stale, "select count(*) from contacts");
+            await AppAsync(tenant, $"""delete from contacts where "Id" = '{old}'""");
+            var refused = await Assert.ThrowsAsync<PostgresException>(() => RunAsync(stale, Insert(Guid.CreateVersion7(), tenant, $"{word} Late")));
+            Assert.Equal(PostgresErrorCodes.SerializationFailure, refused.SqlState);
+            await RunAsync(stale, "rollback");
+        }
+        await using (var again = await OpenAsync(tenant, isolation))
+        {
+            await RunAsync(again, Insert(Guid.CreateVersion7(), tenant, $"{word} Late"));
+            await RunAsync(again, "commit");
+        }
+
+        Assert.Equal("", await DriftAsync());
+        Assert.Equal($"{word} Late", await FoundAsync(tenant, word));
+    }
+
+    /// <summary>
+    /// An adder's savepoint rolled back lets go of the copy with its posting, so a writer emptying it drops it at once; one
+    /// released keeps holding it, so it's recorded loose instead. Either way no posting names a copy that's gone.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_adders_savepoint_rolled_back_or_released_decides_whether_an_emptied_copy_is_dropped_or_recorded(bool rolledBack)
+    {
+        await TablesAsync();
+        var tenant = NewTenant();
+        var word = $"savexq{Guid.CreateVersion7():N}"[..18];
+        var old = Guid.CreateVersion7();
+        await AppAsync(tenant, Insert(old, tenant, word));
+
+        await using var adding = await OpenAsync(tenant);
+        await RunAsync(adding, $"savepoint s; {Insert(Guid.CreateVersion7(), tenant, $"{word} Added")}; {(rolledBack ? "rollback to" : "release")} savepoint s");
+        await AppAsync(tenant, $"""delete from contacts where "Id" = '{old}'""");
+        await RunAsync(adding, "commit");
+
+        Assert.Equal(rolledBack ? 0 : 1, await LooseAsync(word));
+        Assert.Equal(rolledBack ? 0 : 2, await WordsAsync(word));
+        Assert.Equal("", await DriftAsync());
+    }
+
+    /// <summary>
+    /// A loose copy a writer is adding to: cleanup by another write can't lock it, so leaves the entry, never waiting; once the
+    /// adder commits, the next cleanup finds the copy in use and takes it off the list.
+    /// </summary>
+    [Fact]
+    public async Task Cleanup_racing_an_adder_leaves_the_entry_until_the_copy_can_be_judged()
+    {
+        await TablesAsync();
+        var tenant = NewTenant();
+        var word = $"tidyxq{Guid.CreateVersion7():N}"[..18];
+        var old = Guid.CreateVersion7();
+        await AppAsync(tenant, Insert(old, tenant, word));
+        await using (var held = await OpenAsync(tenant))
+        {
+            await RunAsync(held, Insert(Guid.CreateVersion7(), tenant, $"{word} Held"));
+            await AppAsync(tenant, $"""delete from contacts where "Id" = '{old}'""");
+            await RunAsync(held, "rollback");
+        }
+        Assert.Equal(1, await LooseAsync(word));
+
+        await using var adding = await OpenAsync(tenant);
+        await RunAsync(adding, Insert(Guid.CreateVersion7(), tenant, $"{word} Added"));
+        await postgres.ExecuteAsync(LeveeSchema.FillSearch());
+        Assert.Equal(1, await LooseAsync(word));
+        await RunAsync(adding, "commit");
+        await postgres.ExecuteAsync(LeveeSchema.FillSearch());
+
+        Assert.Equal(0, await LooseAsync(word));
+        Assert.Equal("", await DriftAsync());
+    }
+
+    /// <summary>
+    /// Cleanup takes an entry off the list only if it read it: of two entries for a copy in use, cleanup reading one leaves the
+    /// other, so an entry recorded after cleanup looked always survives it.
+    /// </summary>
+    [Fact]
+    public async Task Cleanup_takes_off_the_list_only_the_entries_it_read()
+    {
+        await TablesAsync();
+        var tenant = NewTenant();
+        var word = $"readxq{Guid.CreateVersion7():N}"[..18];
+        await AppAsync(tenant, Insert(Guid.CreateVersion7(), tenant, word));
+        var generation = await GenerationAsync();
+        await postgres.ExecuteAsync($"""
+            delete from levee_search_{generation}_loose;
+            insert into levee_search_{generation}_loose (scope, term, id) select scope, term, id from levee_search_{generation}_words where term = '{word}';
+            insert into levee_search_{generation}_loose (scope, term, id) select scope, term, id from levee_search_{generation}_words where term = '{word}';
+            """);
+
+        Assert.Equal(1, await postgres.CountAsync($"select levee_search_{generation}_tidy(1, null)::bigint"));
+
+        Assert.Equal(1, await LooseAsync(word));
+    }
+
+    /// <summary>
+    /// A posting whose deletion a savepoint rolled back keeps a nonzero xmax for good, as does one an old lock was taken on: a
+    /// write may record its copy loose, but cleanup judges it in use, so an uncontended transaction leaves nothing listed.
+    /// </summary>
+    [Fact]
+    public async Task A_copy_whose_posting_a_rolled_back_delete_marked_is_judged_in_use_and_leaves_the_list()
+    {
+        await TablesAsync();
+        var tenant = NewTenant();
+        var (kept, gone) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        await AppAsync(tenant, Insert(gone, tenant, "Gonezq Markxq"));
+        await AppAsync(tenant,
+            Insert(kept, tenant, "Savepointzq Markxq"),
+            $"""savepoint s; update contacts set "Name" = 'Other', "Note" = 'other' where "Id" = '{kept}'; rollback to savepoint s""",
+            $"""savepoint t; delete from contacts where "Id" = '{gone}'; release savepoint t""");
+
+        Assert.Equal(0, await LooseAsync("markxq"));
+        Assert.Equal("", await DriftAsync());
+        Assert.Equal("Savepointzq Markxq", await FoundAsync(tenant, "markxq"));
+    }
+
+    /// <summary>
+    /// A thousand entries cleanup can't judge yet (their copies held by a writer still open) ahead of one it can: the Tool's
+    /// fill goes through the whole list once and drops it, and a write's few judge least-lately-tried entries first, so one
+    /// recorded after them is judged by the next write.
+    /// </summary>
+    [Fact]
+    public async Task Entries_that_cant_be_cleared_yet_never_hide_one_that_can()
+    {
+        await TablesAsync();
+        var tenant = NewTenant();
+        var ids = Enumerable.Range(0, 1000).Select(_ => Guid.CreateVersion7()).ToArray();
+        await AppAsync(tenant, [.. ids.Chunk(250).Select(chunk => string.Join(";", chunk.Select((id, i) => Insert(id, tenant, $"stuckxq{Guid.NewGuid():N}"[..20]))))]);
+        var generation = await GenerationAsync();
+        await using var holding = await OpenAsync(tenant);
+        await RunAsync(holding, $"""delete from contacts where "Tenant" = '{tenant}' and "Name" like 'stuckxq%'""");
+        await postgres.ExecuteAsync($"""
+            delete from levee_search_{generation}_loose;
+            insert into levee_search_{generation}_loose (scope, term, id) select scope, term, id from levee_search_{generation}_words where scope = '{tenant}' and term like 'stuckxq%';
+            with copy as (insert into levee_search_{generation}_words (scope, term) values ('{tenant}', 'emptyxqa') returning scope, term, id)
+            insert into levee_search_{generation}_loose (scope, term, id) select scope, term, id from copy;
+            """);
+
+        await postgres.ExecuteAsync(LeveeSchema.FillSearch());
+        Assert.Equal(0, await WordsAsync("emptyxqa"));
+        Assert.Equal(1000, await postgres.CountAsync($"select count(*) from levee_search_{generation}_loose"));
+
+        await postgres.ExecuteAsync($"""
+            with copy as (insert into levee_search_{generation}_words (scope, term) values ('{tenant}', 'emptyxqb') returning scope, term, id)
+            insert into levee_search_{generation}_loose (scope, term, id) select scope, term, id from copy;
+            """);
+        await AppAsync(tenant, Insert(Guid.CreateVersion7(), tenant, "Unrelatedxq Write"));
+        Assert.Equal(0, await WordsAsync("emptyxqb"));
+
+        await RunAsync(holding, "commit");
+        await postgres.ExecuteAsync(LeveeSchema.FillSearch());
+        Assert.Equal(0, await postgres.CountAsync($"select count(*) from levee_search_{generation}_loose"));
+        Assert.Equal("", await DriftAsync());
+    }
+
+    /// <summary>
+    /// A truncate of a searched table while cleanup of its loose copies runs: the truncate waits for the cleanup, which never
+    /// waits for it, and both finish.
+    /// </summary>
+    [Fact]
+    public async Task A_truncate_during_cleanup_waits_for_it_and_both_finish()
+    {
+        await TablesAsync();
+        var generation = await postgres.TextAsync("select id from levee_search_index where relation = 'contact_cards'::regclass");
+        await postgres.ExecuteAsync($"""
+            with copy as (insert into levee_search_{generation}_words (scope, term) values ('t', 'truncxq') returning scope, term, id)
+            insert into levee_search_{generation}_loose (scope, term, id) select scope, term, id from copy;
+            """);
+        await using var cleaning = new NpgsqlConnection(postgres.Owner);
+        await cleaning.OpenAsync(Ct);
+        await RunAsync(cleaning, $"begin; set local lock_timeout = '10s'; select levee_search_{generation}_tidy(10, null)");
+
+        var truncating = postgres.ExecuteAsync("set lock_timeout = '10s'; truncate contact_cards");
+        await Task.WhenAny(truncating, Task.Delay(500, Ct));
+        Assert.False(truncating.IsCompleted);
+        await RunAsync(cleaning, "commit");
+        await truncating;
+
+        Assert.Equal(0, await postgres.CountAsync($"select count(*) from levee_search_{generation}_loose"));
+    }
+
+    /// <summary>How many loose entries of the table's generation are copies of <paramref name="term"/>.</summary>
+    private async Task<long> LooseAsync(string term) =>
+        await postgres.CountAsync($"select count(*) from levee_search_{await GenerationAsync()}_loose where term = $1", term);
+
+    /// <summary>
     /// Writers racing, each transaction at read committed, repeatable read or serializable, some writes inside savepoints rolled
     /// back or released, some transactions rolled back, contention retried. Three shapes: broad (a few words that come and go,
     /// so a word often has several copies, every row of a word rewritten at once; in one a fill runs beside them), single (one
@@ -674,7 +925,7 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
                         await RunAsync(connection, $"begin isolation level {level}; select set_config('levee.platform', 'on', true); set local lock_timeout = '20s'; set local statement_timeout = '25s'");
                         foreach (var (sql, savepoint) in writes)
                         {
-                            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+                            var started = TimeProvider.System.GetTimestamp();
                             try
                             {
                                 await RunAsync(connection, savepoint switch
@@ -686,7 +937,7 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
                             }
                             finally
                             {
-                                durations.Add((level, sql.Contains("any (array[", StringComparison.Ordinal), System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds));
+                                durations.Add((level, sql.Contains("any (array[", StringComparison.Ordinal), TimeProvider.System.GetElapsedTime(started).TotalMilliseconds));
                             }
                         }
                         await RunAsync(connection, commit ? "commit" : "rollback");

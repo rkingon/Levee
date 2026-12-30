@@ -582,7 +582,8 @@ public static async Task RunAsync(NpgsqlDataSource owner, string app, string job
     await using var connection = await owner.OpenConnectionAsync(ct);
 
     // A searched table its migration left filling (one too large to fill in a migration's one transaction), filled a batch
-    // at a time, each committed, so the running release's writes go on between them: nothing where every search is ready.
+    // at a time, each committed, so the running release's writes go on between them; then the words a contended delete left
+    // dropped: nothing where every search is ready and clean.
     await using (var fill = new NpgsqlCommand(LeveeSchema.FillSearch(), connection))
     {
         fill.CommandTimeout = 0;

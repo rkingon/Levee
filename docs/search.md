@@ -75,7 +75,8 @@ says so in a notice (the connection's `Notice` event) and waits, holding nothing
 <!-- snippet: tool-fill-search -->
 ```csharp
 // A searched table its migration left filling (one too large to fill in a migration's one transaction), filled a batch
-// at a time, each committed, so the running release's writes go on between them: nothing where every search is ready.
+// at a time, each committed, so the running release's writes go on between them; then the words a contended delete left
+// dropped: nothing where every search is ready and clean.
 await using (var fill = new NpgsqlCommand(LeveeSchema.FillSearch(), connection))
 {
     fill.CommandTimeout = 0;
@@ -176,16 +177,19 @@ generation beside the old one, which answers until it's ready, as a changed decl
   grant of Levee's reaches them, and a Host's start refuses any table the role reaches without row-level security.
 - **Its triggers.** Every insert, update, delete and truncate, set-based or raw SQL, cascades included, keeps the words in
   the writer's transaction, from the row as it's stored after the statement (an app's own trigger included); a write rolled
-  back keeps none. A word whose last use is gone is dropped in the same transaction, so a `[Personal]` value changed,
-  cleared or deleted leaves none of its words.
-- **Its writes wait no more than the table's own.** Writers of rows that share words, even a common name, never wait on each
-  other for them, nor deadlock, and two writers giving a scope the same new word never meet. A write waits only on a copy of a
-  word it may be emptying, or on one being emptied: at that copy's last postings (writers adding a word share its lowest
-  copy, so the lowest is emptied only at the word's last rows, and any other copy has few rows to empty). Two such writes can deadlock, one answered `40P01`, to retry.
-  Read committed, repeatable read and serializable writes all keep it exactly; under repeatable read and serializable, a write
-  is refused only as contention to retry (`40001`), when what it changes was changed by a transaction committed since its
-  snapshot (a copy's last use dropped by another, or a batch of a fill), or, under serializable, as a read/write dependency
-  with another write sharing its words. ([Why](decisions/search-writes-wait-only-on-a-words-last-use.md).)
+  back keeps none. A row's words stop finding it the moment its write commits. A word whose last use is gone is dropped
+  in the same transaction where nothing else holds it; otherwise (another writer adding or taking it at the same moment, or
+  a write at repeatable read or serializable) it stays in Levee's owner-only tables, finding nothing, until a later read
+  committed write to the table or the Tool's `FillSearch` drops it. So a `[Personal]` value changed, cleared or deleted
+  leaves none of its words once that cleanup has run: an app writing only at repeatable read or above, or wanting a deleted
+  value's words gone at once, runs `FillSearch` as the owner (the Tool does on every deploy).
+- **Its writes wait no more than the table's own.** Search never makes one write wait on another over a word, nor deadlock
+  with it: writers of rows that share words, a common name or a word being emptied at that moment, and two writers giving a
+  scope the same new word, never meet in Levee's tables. Read committed, repeatable read and serializable writes all keep it
+  exactly; under repeatable read and serializable, a write is refused only as contention to retry (`40001`), when what it
+  changes was changed by a transaction committed since its snapshot (a copy of a word dropped by another, or a batch of a
+  fill), or, under serializable, as a read/write dependency with another write sharing its words.
+  ([Why](decisions/search-writes-never-wait-on-each-other-over-a-word.md).)
 - **One scope's tables alone, for now.** A partition's, a parent's, a shared or platform-only table, a holder's, and a
   partitioned or inherited table are refused by the migration, each with its fix, until each is proven
   ([open](decisions/search-on-other-isolations.md)).
