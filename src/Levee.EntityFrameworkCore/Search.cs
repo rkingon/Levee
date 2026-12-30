@@ -354,7 +354,7 @@ internal static class Searches
         }
         var stored = Nullable.GetUnderlyingType(Stored(property)) ?? Stored(property);
         // An enum with no conversion of its own is stored as a number by the provider: Stored names the enum.
-        if (stored != typeof(string) && !SealedColumns.IsSealed(property.ClrType) && (Nullable.GetUnderlyingType(property.ClrType) ?? property.ClrType).IsEnum)
+        if (stored != typeof(string) && (Nullable.GetUnderlyingType(property.ClrType) ?? property.ClrType).IsEnum)
         {
             throw new InvalidOperationException(SearchChecks.EnumSearched.Format(typeof(T).Name, path, members[^1].Name));
         }
