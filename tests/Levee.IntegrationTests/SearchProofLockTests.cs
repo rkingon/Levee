@@ -323,4 +323,34 @@ public sealed class SearchProofLockTests(PostgresFixture postgres) : IClassFixtu
             Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows", cleaned: true));
         }
     }
+
+    /// <summary>
+    /// A repeatable-read write changes a row, then, with nothing else running, a read committed write deletes another row sharing a
+    /// word with it ("john"): the delete is uncontended, so it leaves nothing loose, and later writes leave nothing loose either.
+    /// </summary>
+    [Fact]
+    public async Task An_uncontended_delete_after_a_repeatable_read_write_leaves_nothing_loose()
+    {
+        var db = await TableAsync(searched: true);
+        await using (var connection = new NpgsqlConnection(db.App))
+        {
+            await connection.OpenAsync(Ct);
+            await using var tx = await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, Ct);
+            await RunAsync(connection, tx, "select set_config('levee.scope', 'acme', true)");
+            Assert.Equal(1, await RunAsync(connection, tx, Rename(Rows[0], "John Alphb")));
+            await tx.CommitAsync(Ct);
+        }
+        await using (var connection = new NpgsqlConnection(db.App))
+        {
+            await connection.OpenAsync(Ct);
+            await using var tx = await connection.BeginTransactionAsync(Ct);
+            await RunAsync(connection, tx, "select set_config('levee.scope', 'acme', true)");
+            Assert.Equal(1, await RunAsync(connection, tx, $"""delete from proof_rows where "Id" = '{Rows[3]}'"""));
+            await tx.CommitAsync(Ct);
+        }
+
+        Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows", cleaned: true));
+        await LaterWritesAsync(db);
+        Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows", cleaned: true));
+    }
 }
