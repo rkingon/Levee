@@ -356,8 +356,8 @@ public sealed class SearchProofWriteTests(PostgresFixture postgres) : IClassFixt
         await PostgresFixture.ExecuteOnAsync(db.Owner, LeveeSchema.DeclaredSearch(SearchProof.ModelOf<ProofDb>()));
         var keys = await SearchProof.LinesAsync(db.Master, """select "Id"::text from proof_rows order by "Id" """);
 
-        // Synchronised on the batch before the held row's filled, and the fill then at rest, so it's on the held row's batch.
-        await using var fill = await HeldFill.StartAsync(db.App, db.Master, db.Owner, keys[5500], keys[4999], atRest: true);
+        // Synchronised on the batch before the held row's, so the fill is on the held row's batch as the operation writes.
+        await using var fill = await HeldFill.StartAsync(db.App, db.Master, db.Owner, keys[5500], keys[4999]);
         await using var connection = new NpgsqlConnection(db.App);
         await connection.OpenAsync(Ct);
         await using var tx = await connection.BeginTransactionAsync(Ct);

@@ -631,7 +631,8 @@ internal static class SearchProof
 
 /// <summary>
 /// A fill run with one row held by another writer, synchronised on what the fill has done, never on how it waits: once the row
-/// <c>filled</c> names is kept by the generation filling, while the held row isn't and the generation is still filling. Let go by
+/// <c>filled</c> names is kept by the generation filling and the fill has reached the held row, while the held row isn't kept and
+/// the generation is still filling. Let go by
 /// <see cref="ReleaseAsync"/>, after which it's awaited to its end; disposed, however the test ended, it's let go and seen out.
 /// </summary>
 internal sealed class HeldFill : IAsyncDisposable
@@ -654,8 +655,7 @@ internal sealed class HeldFill : IAsyncDisposable
     /// <summary>The generation filling.</summary>
     public string Generation { get; }
 
-    /// <param name="atRest">And the fill then at rest (waiting on a lock or a sleep of its own), whichever way it waits.</param>
-    public static async Task<HeldFill> StartAsync(string app, string master, string owner, string held, string filled, bool atRest = false, string table = "proof_rows")
+    public static async Task<HeldFill> StartAsync(string app, string master, string owner, string held, string filled, string table = "proof_rows")
     {
         var holder = new NpgsqlConnection(app);
         await holder.OpenAsync(Ct);
@@ -672,8 +672,10 @@ internal sealed class HeldFill : IAsyncDisposable
             Assert.True(DateTime.UtcNow < until && !fill._filling.IsCompleted, $"the fill never kept {filled} ({(fill._filling.IsFaulted ? fill._filling.Exception!.InnerException!.Message : "still running")})");
             await Task.Delay(25, Ct);
         }
-        while (atRest && await SearchProof.ScalarAsync(master, """
-            select count(*) from pg_stat_activity where datname = current_database() and query like '%levee_search_fill%' and wait_event_type in ('Lock', 'Timeout')
+        // And on the held row's batch or past it, waiting on the row or gone by it, so it has met the row before it's let go.
+        while (await SearchProof.ScalarAsync(master, $"""
+            select (select count(*) from pg_stat_activity where datname = current_database() and query like '%levee_search_fill%' and wait_event_type = 'Lock')
+                 + (select count(*) from levee_search_index where id = {generation} and cursor is not null and cursor::uuid >= '{held}'::uuid)
             """) == 0)
         {
             Assert.True(DateTime.UtcNow < until && !fill._filling.IsCompleted, "the fill never came to rest");

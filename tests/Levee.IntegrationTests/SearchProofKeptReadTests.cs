@@ -95,16 +95,21 @@ public sealed class SearchProofKeptReadTests(PostgresFixture postgres) : IClassF
             insert into contacts ("Id", "Tenant", "Name", "Active", "Note") values (gen_random_uuid(), '{tenant}', 'Kept Holm', true, 'diagnosiskq')
             """);
 
+        var kept = System.Diagnostics.Stopwatch.StartNew();
         var first = await KeptAsync(dispatcher, tenant, "diagnosiskq");
         await PostgresFixture.ExecuteOnAsync(owner, $"""
             insert into contacts ("Id", "Tenant", "Name", "Active", "Note") values (gen_random_uuid(), '{tenant}', 'Raw Holm', true, 'diagnosiskq')
             """);
-        var kept = await KeptAsync(dispatcher, tenant, "diagnosiskq");
+        var stillKept = await KeptAsync(dispatcher, tenant, "diagnosiskq");
         await PostgresFixture.ExecuteOnAsync(owner, LeveeSchema.DeclaredSearch(SearchProof.ModelOf<ContactsWithoutNoteDb>()));
+        // Well inside the kept read's 60 seconds, so what's dropped was dropped by the change, never by its time running out.
+        Assert.True(kept.Elapsed < TimeSpan.FromSeconds(40), $"took {kept.Elapsed}");
         var after = await KeptAsync(dispatcher, tenant, "diagnosiskq");
+        var unkept = await dispatcher.SendAsync(new SearchContacts(tenant, "holm"), new Member("ada", tenant), Ct);
 
+        Assert.Equal(["Kept Holm", "Raw Holm"], unkept.Value.Names.Order(StringComparer.Ordinal));
         Assert.Equal("Kept Holm", first);
-        Assert.Equal("Kept Holm", kept);
+        Assert.Equal("Kept Holm", stillKept);
         Assert.Equal("", after);
     }
 
@@ -124,19 +129,23 @@ public sealed class SearchProofKeptReadTests(PostgresFixture postgres) : IClassF
             """);
         var generation = await SearchProof.TextAsync(owner, "select id from levee_search_index where relation = 'contacts'::regclass");
 
+        var kept = System.Diagnostics.Stopwatch.StartNew();
         var first = await KeptAsync(dispatcher, tenant, "okafr");
         await PostgresFixture.ExecuteOnAsync(owner, $"""
             insert into contacts ("Id", "Tenant", "Name", "Active") values (gen_random_uuid(), '{tenant}', 'Raw Okafor', true)
             """);
-        var kept = await KeptAsync(dispatcher, tenant, "okafr");
+        var stillKept = await KeptAsync(dispatcher, tenant, "okafr");
         await PostgresFixture.ExecuteOnAsync(owner, LeveeSchema.DeclaredSearch(SearchProof.ModelOf<ContactsStrictDb>()));
+        Assert.True(kept.Elapsed < TimeSpan.FromSeconds(40), $"took {kept.Elapsed}");
         var after = await KeptAsync(dispatcher, tenant, "okafr");
         var unkept = await dispatcher.SendAsync(new SearchContacts(tenant, "okafr"), new Member("ada", tenant), Ct);
+        var exact = await dispatcher.SendAsync(new SearchContacts(tenant, "okafor"), new Member("ada", tenant), Ct);
 
         Assert.Empty(unkept.Value.Names);
+        Assert.Equal(["Raw Okafor", "Typo Okafor"], exact.Value.Names.Order(StringComparer.Ordinal));
         Assert.Equal(generation, await SearchProof.TextAsync(owner, "select id from levee_search_index where relation = 'contacts'::regclass"));
         Assert.Equal("Typo Okafor", first);
-        Assert.Equal("Typo Okafor", kept);
+        Assert.Equal("Typo Okafor", stillKept);
         Assert.Equal("", after);
     }
 }

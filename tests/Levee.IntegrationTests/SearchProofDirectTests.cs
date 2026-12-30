@@ -159,7 +159,7 @@ public sealed class SearchProofDirectTests(PostgresFixture postgres) : IClassFix
     /// <summary>
     /// Every table of Levee's search is beyond the app's role and the drains', through two runs of the grants and the drains' grants
     /// after; every function of it but the search, what a Host's start asks, the typed functions and the pure normalisers is beyond
-    /// the app's role too, and all but the normalisers beyond the drains'; and every definer of it is PUBLIC's to run never, and runs
+    /// the app's role too, and the search itself beyond the drains'; and every definer of it is PUBLIC's to run never, and runs
     /// under Levee's schema and pg_temp alone.
     /// </summary>
     [Fact]
@@ -228,10 +228,13 @@ public sealed class SearchProofDirectTests(PostgresFixture postgres) : IClassFix
             Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
         }
         Assert.Equal(2, (await SearchProof.DirectAsync(db.App, "proof_rows", "acme", "wanda")).Count);
+        // The drains' role may call the typed functions, as PUBLIC may, and they call the search it may not run.
+        Assert.Equal(0, await SearchProof.ScalarAsync(db.Master, "select count(*) where has_function_privilege('drain', 'levee_search(regclass,text,integer)', 'EXECUTE')"));
         Assert.Empty(await SearchProof.LinesAsync(db.Master, """
             select p.oid::regprocedure::text from pg_proc p
             where p.pronamespace = 'public'::regnamespace and p.proname like 'levee\_search%' and has_function_privilege('drain', p.oid, 'EXECUTE')
-              and p.oid::regprocedure::text not in ('levee_search_fold(text)', 'levee_search_words(text)', 'levee_search_tokens(text)', 'levee_search_identifier(text,text)',
+              and p.oid::regprocedure::text not in ('levee_search_uuid(text,text,integer)', 'levee_search_text(text,text,integer)', 'levee_search_smallint(text,text,integer)',
+                'levee_search_integer(text,text,integer)', 'levee_search_bigint(text,text,integer)', 'levee_search_fold(text)', 'levee_search_words(text)', 'levee_search_tokens(text)', 'levee_search_identifier(text,text)',
                 'levee_search_allowance(text,text)', 'levee_search_distance(text,text,integer)', 'levee_search_near(text,text,integer)')
             """));
     }

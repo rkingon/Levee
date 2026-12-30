@@ -8,7 +8,7 @@ namespace Levee.IntegrationTests;
 /// </summary>
 public sealed class SearchProofMatchingTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
 {
-    /// <summary>Every word of one to ten letters, and every one- and two-mistake variant of it a person might type.</summary>
+    /// <summary>Every word of one to ten letters, and its one- and two-mistake variants: each kind of mistake, and two swaps.</summary>
     private static (string[] Words, string[] Queries) Edges()
     {
         var words = Enumerable.Range(1, 10).Select(n => "abcdefghij"[..n]).ToArray();
@@ -22,6 +22,11 @@ public sealed class SearchProofMatchingTests(PostgresFixture postgres) : IClassF
                 queries.Add(substituted);
                 queries.Add(word.Remove(i, 1));
                 queries.Add(word.Insert(i, "y"));
+                if (i + 3 < word.Length)
+                {
+                    // Two swaps apart: two allowed mistakes, four substitutions to a distance that doesn't know swaps.
+                    queries.Add(word[..i] + word[i + 1] + word[i] + word[i + 3] + word[i + 2] + word[(i + 4)..]);
+                }
                 if (i + 1 < word.Length)
                 {
                     queries.Add(word[..i] + word[i + 1] + word[i] + word[(i + 2)..]);
