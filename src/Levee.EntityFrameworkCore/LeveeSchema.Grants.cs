@@ -225,7 +225,7 @@ public static partial class LeveeSchema
             {ModuleFunctionGrants(schema, role, ModuleRole.Runtime)}
               -- Record search, where a migration installed it: the search and what a Host's start asks of it, never its tables.
               if to_regprocedure('{schema}.levee_search(regclass, text, integer)') is not null then
-                execute 'grant execute on function {schema}.levee_search(regclass, text, integer), {schema}.levee_search_problems(text[]) to {role}';
+                execute 'grant execute on function {schema}.levee_search(regclass, text, integer), {schema}.levee_search_problems(text[], text[]) to {role}';
               end if;
               -- An installation from before 0.15.0 lists no credential leads until the owner upgrades it.
               if {string.Join(" and ", CredentialLeadFunctions(schema).Select(f => $"to_regprocedure('{f}') is not null"))} then

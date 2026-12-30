@@ -332,6 +332,23 @@ internal static class Searches
             .Select(e => Resolve(e, SearchDefinition.Parse((string)e.FindAnnotation(Annotation)!.Value!)))
             .OrderBy(s => s.Relation, StringComparer.Ordinal);
 
+    /// <summary>
+    /// Each table <paramref name="model"/> maps and declares no search on, quoted as SQL names it: the tables whose searches it
+    /// may remove. One it doesn't map is another model's.
+    /// </summary>
+    public static IEnumerable<string> Unsearched(IReadOnlyModel model)
+    {
+        var searched = Of(model).Select(s => s.Relation).ToHashSet(StringComparer.Ordinal);
+        return model.GetEntityTypes()
+            .Where(e => e.GetTableName() is not null)
+            .Select(e => (Bare: e.GetSchema() is { } schema ? $"{schema}.{e.GetTableName()}" : e.GetTableName()!,
+                Quoted: e.GetSchema() is { } named ? $"{Quote(named)}.{Quote(e.GetTableName()!)}" : Quote(e.GetTableName()!)))
+            .Where(t => !searched.Contains(t.Bare))
+            .Select(t => t.Quoted).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
+
+        static string Quote(string name) => $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
+    }
+
     private static ResolvedSearch Resolve(IReadOnlyEntityType type, SearchDefinition definition)
     {
         if (type.GetTableName() is not { } name || type.BaseType is not null || type.GetDirectlyDerivedTypes().Any())

@@ -398,25 +398,53 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
         await postgres.ExecuteAsync(LeveeSchema.DeclaredSearch(ModelOf<ContactsDb>()));
     }
 
+    /// <summary>
+    /// Two contexts over one database, each with its own migrations: one's declaration leaves the other's searches alone, and a
+    /// Host of one judges only the tables its model maps.
+    /// </summary>
     [Fact]
-    public async Task A_table_no_longer_declared_searched_keeps_none_of_its_words_and_a_start_refuses_a_search_it_doesnt_declare()
+    public async Task A_declaration_leaves_alone_the_searches_of_tables_its_model_doesnt_map()
     {
         await ContactsAsync();
         await postgres.ExecuteAsync($"""
-            create table forgotten ("Id" uuid primary key, "Tenant" text not null, "Holder" text, "Name" text not null);
+            create table if not exists forgotten ("Id" uuid primary key, "Tenant" text not null, "Holder" text, "Name" text not null);
             {LeveeSchema.Isolation("forgotten", "Tenant")}
+            {LeveeSchema.DeclaredSearch(ModelOf<ForgottenRows>())}
+            insert into forgotten values (gen_random_uuid(), 't1', null, 'Elsewhere Quispe');
             """);
-        await postgres.ExecuteAsync(SearchOf("forgotten"));
-        Assert.Equal(1, await postgres.CountAsync("select count(*) from levee_search_index where relation = 'forgotten'::regclass"));
 
+        await postgres.ExecuteAsync(LeveeSchema.DeclaredSearch(ModelOf<ContactsDb>()));
         using (var host = HostOf<ContactsDb>())
         {
-            var refused = await Assert.ThrowsAnyAsync<Exception>(() => host.StartAsync(Ct));
-            Assert.Contains("forgotten: searched, but not declared searched", refused.ToString(), StringComparison.Ordinal);
+            await host.StartAsync(Ct);
+            await host.StopAsync(Ct);
         }
+
+        Assert.Equal(1, await postgres.CountAsync("select count(*) from levee_search_index where relation = 'forgotten'::regclass"));
+        Assert.Equal(1, await HitsAsync("forgotten", "t1", "quispe"));
+        Assert.Equal(1, await postgres.CountAsync("select count(*) from levee_search_index where relation = 'contacts'::regclass"));
+        await postgres.ExecuteAsync("select levee_search_drop(id) from levee_search_index where relation = 'forgotten'::regclass");
+    }
+
+    /// <summary>
+    /// A table its model maps and no longer declares searched: a Host of that model refuses its search, and the model's declaration
+    /// leaves none of its words.
+    /// </summary>
+    [Fact]
+    public async Task A_table_its_model_maps_and_no_longer_declares_searched_is_refused_at_start_and_keeps_none_of_its_words()
+    {
+        await ContactsAsync();
+        using (var host = HostOf<ContactsUnsearchedDb>())
+        {
+            var refused = await Assert.ThrowsAnyAsync<Exception>(() => host.StartAsync(Ct));
+            Assert.Contains("contacts: searched, but not declared searched", refused.ToString(), StringComparison.Ordinal);
+        }
+
+        await postgres.ExecuteAsync(LeveeSchema.DeclaredSearch(ModelOf<ContactsUnsearchedDb>()));
+
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_search_index where relation in ('contacts'::regclass, 'contact_cards'::regclass)"));
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from pg_trigger where tgrelid = 'contacts'::regclass and tgname like 'levee_search%'"));
         await postgres.ExecuteAsync(LeveeSchema.DeclaredSearch(ModelOf<ContactsDb>()));
-        Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_search_index where relation = 'forgotten'::regclass"));
-        Assert.Equal(0, await postgres.CountAsync("select count(*) from pg_trigger where tgrelid = 'forgotten'::regclass"));
     }
 
     /// <summary>A table's search, as a model mapping only it would install it, the registry's other tables left as they are.</summary>

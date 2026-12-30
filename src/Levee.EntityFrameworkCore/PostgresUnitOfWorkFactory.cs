@@ -365,15 +365,15 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
 
     /// <summary>
     /// Each table the model declares searched with its search as declared, ready, under the isolation it was installed under and
-    /// kept by its triggers, and the role able to run it; and no table searched that the model doesn't declare. Asked of Levee's
+    /// kept by its triggers, and the role able to run it; and no table the model maps searched without its declaring it. Asked of Levee's
     /// own function only once the role may run it, so a missing grant is named rather than failing the check's transaction.
     /// </summary>
     private async Task<List<string>> SearchesUnheldAsync(CancellationToken ct)
     {
         var declared = Searches.Of(db.Model).Select(s => $"{AuditedAggregate.RelationOf((Microsoft.EntityFrameworkCore.Metadata.IEntityType)s.Type)}|{s.Definition}").ToArray();
         var reach = await db.Database.SqlQuery<SearchReach>(System.Runtime.CompilerServices.FormattableStringFactory.Create($"""
-            select to_regprocedure('{Schema}.levee_search_problems(text[])') is not null as "Installed",
-              coalesce(has_function_privilege(to_regprocedure('{Schema}.levee_search_problems(text[])'), 'execute')
+            select to_regprocedure('{Schema}.levee_search_problems(text[], text[])') is not null as "Installed",
+              coalesce(has_function_privilege(to_regprocedure('{Schema}.levee_search_problems(text[], text[])'), 'execute')
                 and has_function_privilege(to_regprocedure('{Schema}.levee_search(regclass, text, integer)'), 'execute'), false) as "Granted"
             """)).SingleAsync(ct);
         if (!reach.Installed)
@@ -385,7 +385,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             return [SearchChecks.SearchUngranted.Format(Schema)];
         }
         var problems = await db.Database.SqlQuery<string>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
-            $"select p as \"Value\" from {Schema}.levee_search_problems({{0}}) p", new object[] { declared })).ToListAsync(ct);
+            $"select p as \"Value\" from {Schema}.levee_search_problems({{0}}, {{1}}) p",
+            new object[] { declared, Searches.Unsearched(db.Model).ToArray() })).ToListAsync(ct);
         return problems.Count == 0 ? [] : [SearchChecks.SearchUnheld.Format(string.Join("; ", problems.Select(p => p.Replace("\"", "", StringComparison.Ordinal)).Order(StringComparer.Ordinal)))];
     }
 

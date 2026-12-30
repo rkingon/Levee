@@ -74,8 +74,8 @@ public static class LeveeMigrationBuilderExtensions
     /// Every table the migration's own target model declares searched (<see cref="LeveeSearchExtensions.HasSearch"/>), installed as
     /// declared: Levee's tables of its words and identifiers, out of the model, kept in step by triggers in every writer's
     /// transaction, filled here when the table is small (a larger one by <see cref="LeveeSchema.FillSearch"/> after the
-    /// migrations); its declaration or its isolation changed, its words made again; and every table no longer declared searched
-    /// keeping none of them. Only a table one scope's alone (<see cref="EnableScopeIsolation(MigrationBuilder, string, string, string)"/>)
+    /// migrations); its declaration or its isolation changed, its words made again; and every table the model maps and no longer
+    /// declares searched keeping none of them. A table the model doesn't map is another model's, and left as it is. Only a table one scope's alone (<see cref="EnableScopeIsolation(MigrationBuilder, string, string, string)"/>)
     /// is searched. <c>migrationBuilder.EnableDeclaredSearch(TargetModel)</c>, in the migration that adds or changes a declaration,
     /// after the table's isolation.
     /// </summary>

@@ -145,7 +145,7 @@ Its migration replayed changes nothing; a declaration changed (a field added or 
 the table's isolation, makes a new generation of its words, filled beside the old one, which answers, and is still kept by
 every write, until the new one is ready and takes its place; a field dropped leaves none of its words once it has. A
 generation that can't be kept (a trigger missing or changed, a column it reads gone) is dropped at once, and the search says
-it isn't ready until its replacement is. A table no longer declared searched keeps none of its words. A later Levee release
+it isn't ready until its replacement is. A table its model maps and no longer declares searched keeps none of its words; a table it doesn't map is left to the model that does (a library's own store, a second context), as `EnableDeclaredIsolation` leaves it. A later Levee release
 that changes a search's code writes it in place in `UpgradeLeveeSchema`, with nothing filled again
 ([decision](decisions/search-generations-upgraded-in-place.md)).
 

@@ -44,9 +44,9 @@ public static partial class LeveeSchema
     /// <summary>
     /// What <see cref="LeveeMigrationBuilderExtensions.EnableDeclaredSearch"/> runs: Levee's search functions, made or brought up to
     /// this release, then each table <paramref name="model"/> declares searched, installed where it isn't as declared (a new
-    /// generation where what it stores or its isolation changed, or its triggers aren't all on, the old one answering until the
+    /// generation where what it stores or its isolation changed, or its triggers aren't whole, the old one answering until the
     /// new one is ready) and filled in place up to
-    /// <see cref="SearchFillInPlace"/> rows, and every generation of a table the model no longer declares searched dropped.
+    /// <see cref="SearchFillInPlace"/> rows, and every generation of a table the model maps and no longer declares searched dropped.
     /// </summary>
     internal static string DeclaredSearch(IReadOnlyModel model, string schema = "public")
     {
@@ -58,15 +58,17 @@ public static partial class LeveeSchema
         {
             sql.AppendLine(SearchTable(search, schema));
         }
-        var declared = string.Join(", ", searches.Select(s => $"to_regclass('{Relation(s.Relation, "table").Replace("'", "''", StringComparison.Ordinal)}')"));
+        var undeclared = string.Join(", ", Searches.Unsearched(model).Select(t => $"to_regclass('{t.Replace("'", "''", StringComparison.Ordinal)}')"));
         sql.AppendLine(CultureInfo.InvariantCulture, $$"""
             do $levee$
             declare g record;
             begin
               if to_regclass('{{schema}}.{{SearchIndexTable}}') is null then return; end if;
-              -- A table no longer declared searched, or gone, keeps none of its words.
+              -- A table this model maps and no longer declares searched, or one gone, keeps none of its words. A table it doesn't map
+              -- is another model's (a library's own store, a second context), whose searches its own migrations keep.
               for g in select i.id from {{schema}}.{{SearchIndexTable}} i
-                       where i.relation not in (select r::oid from unnest(array[{{(declared.Length == 0 ? "null" : declared)}}]::regclass[]) r where r is not null) loop
+                       where not exists (select 1 from pg_catalog.pg_class c where c.oid = i.relation)
+                          or i.relation in (select r::oid from unnest(array[{{(undeclared.Length == 0 ? "null" : undeclared)}}]::regclass[]) r where r is not null) loop
                 perform {{schema}}.levee_search_drop(g.id);
               end loop;
             end $levee$;
@@ -368,8 +370,8 @@ public static partial class LeveeSchema
         """))}}
 
         -- What a Host's start asks: for each table it declares searched (as 'relation|definition'), what isn't as its declaration
-        -- needs it; and every table searched here that it doesn't declare.
-        create or replace function {{schema}}.levee_search_problems(p_declared text[]) returns setof text
+        -- needs it; and each table it maps but doesn't declare searched that's searched here.
+        create or replace function {{schema}}.levee_search_problems(p_declared text[], p_unsearched text[]) returns setof text
           language plpgsql stable security definer set search_path = {{schema}}, pg_temp
           as $$
           declare d text; v_table regclass; g record; v_op text; v_type integer;
@@ -398,13 +400,13 @@ public static partial class LeveeSchema
               return query select v_table::text || ': ' || u from {{schema}}.{{SearchIndexTable}} i, {{schema}}.levee_search_unheld(i.id) u
                 where i.relation = v_table::oid;
             end loop;
+            -- Only a table the Host's model maps: one it doesn't is another model's to declare.
             for v_table in select i.relation::regclass from {{schema}}.{{SearchIndexTable}} i
-                           where exists (select 1 from pg_catalog.pg_class c where c.oid = i.relation)
-                             and i.relation not in (select to_regclass(split_part(x, '|', 1))::oid from unnest(coalesce(p_declared, '{}')) x where to_regclass(split_part(x, '|', 1)) is not null) loop
+                           where i.relation in (select to_regclass(x)::oid from unnest(coalesce(p_unsearched, '{}')) x where to_regclass(x) is not null) loop
               return next v_table::text || ': searched, but not declared searched';
             end loop;
           end $$;
-        revoke all on function {{schema}}.levee_search_problems(text[]) from public;
+        revoke all on function {{schema}}.levee_search_problems(text[], text[]) from public;
 
         -- Fills every generation still filling, a batch per transaction: called at the top level, never inside one.
         create or replace procedure {{schema}}.levee_search_fill() language plpgsql
@@ -439,7 +441,7 @@ public static partial class LeveeSchema
         do $levee$
         begin
           if to_regprocedure('{{schema}}.levee_runtime()') is not null then
-            execute format('grant execute on function {{schema}}.levee_search(regclass, text, integer), {{schema}}.levee_search_problems(text[]) to %I', {{schema}}.levee_runtime());
+            execute format('grant execute on function {{schema}}.levee_search(regclass, text, integer), {{schema}}.levee_search_problems(text[], text[]) to %I', {{schema}}.levee_runtime());
           end if;
         end $levee$;
         """;
