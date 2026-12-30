@@ -211,16 +211,18 @@ internal static class SearchProof
     /// none, so the transaction starts with no scope at all.
     /// </summary>
     public static async Task<IReadOnlyList<ProofHit>> DirectAsync(string app, string table, string? scope, string text, int? limit = 1000,
-        bool platform = false, bool membered = false, string function = "levee_search", System.Data.IsolationLevel isolation = System.Data.IsolationLevel.ReadCommitted)
+        bool platform = false, bool membered = false, string function = "levee_search", System.Data.IsolationLevel isolation = System.Data.IsolationLevel.ReadCommitted,
+        string? typos = null)
     {
         await using var connection = new NpgsqlConnection(app);
         await connection.OpenAsync(Ct);
         await using var tx = await connection.BeginTransactionAsync(isolation, Ct);
-        return await DirectAsync(connection, tx, table, scope, text, limit, platform, membered, function);
+        return await DirectAsync(connection, tx, table, scope, text, limit, platform, membered, function, typos);
     }
 
+    /// <param name="typos">The strictness the call asks, as <c>levee_search</c>'s fourth argument; null asks none, so the declared one holds.</param>
     public static async Task<IReadOnlyList<ProofHit>> DirectAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string table, string? scope, string text,
-        int? limit = 1000, bool platform = false, bool membered = false, string function = "levee_search")
+        int? limit = 1000, bool platform = false, bool membered = false, string function = "levee_search", string? typos = null)
     {
         await using (var set = new NpgsqlCommand(
             "select set_config('levee.platform', $1, true), set_config('levee.membered', $2, true)" + (scope is null ? "" : ", set_config('levee.scope', $3, true)"), connection, tx))
@@ -234,10 +236,14 @@ internal static class SearchProof
             await set.ExecuteNonQueryAsync(Ct);
         }
         var regclass = function == "levee_search" ? "::regclass" : "";
-        await using var search = new NpgsqlCommand($"select key::text, rank, truncated from public.{function}($1{regclass}, $2, $3)", connection, tx);
+        await using var search = new NpgsqlCommand($"select key::text, rank, truncated from public.{function}($1{regclass}, $2, $3{(typos is null ? "" : ", $4")})", connection, tx);
         search.Parameters.AddWithValue(table);
         search.Parameters.AddWithValue(text);
         search.Parameters.Add(new NpgsqlParameter { Value = limit is null ? DBNull.Value : limit.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Integer });
+        if (typos is not null)
+        {
+            search.Parameters.AddWithValue(typos);
+        }
         var hits = new List<ProofHit>();
         await using var reader = await search.ExecuteReaderAsync(Ct);
         while (await reader.ReadAsync(Ct))
@@ -348,6 +354,24 @@ internal static class SearchProof
     public static List<string> Tokens(string text) =>
         [.. Fold(text).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select(p => Clip(Alnum(p))).Where(w => w.Length > 0)];
 
+    /// <summary>
+    /// Each of a search's words as the email its part was typed as: a part holding an @ that makes that one word, whole, as an email
+    /// is stored; null for every other.
+    /// </summary>
+    public static List<string?> TokenEmails(string text)
+    {
+        var emails = new List<string?>();
+        foreach (var part in text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var words = Tokens(part).Count;
+            emails.AddRange(Enumerable.Repeat(words == 1 && part.Contains('@', StringComparison.Ordinal) ? Identifier("email", part) : null, words));
+        }
+        return emails;
+    }
+
+    /// <summary>The stricter of what a table declares and what a call asks: a call never loosens the declaration.</summary>
+    public static SearchTypos Stricter(SearchTypos declared, SearchTypos? asked) => asked is { } a && a > declared ? a : declared;
+
     /// <summary>An identifier as matched: an email trimmed and its case folded, whole; a code folded, letters and digits only; a phone's digits.</summary>
     public static string? Identifier(string kind, string? value)
     {
@@ -434,7 +458,7 @@ internal static class SearchProof
 
     /// <summary>
     /// The rank a search gives a row, or null where it doesn't find it: an identifier whole 0, a phone's end 1, else 2 plus each word's
-    /// score at its best across every word of every words field.
+    /// score at its best across every word of every words field, a word of several typed as the row's email scoring 0.
     /// </summary>
     public static int? Rank(string text, IReadOnlyCollection<string> words, IReadOnlyList<(string Kind, string? Value)> identifiers, SearchTypos typos)
     {
@@ -445,9 +469,15 @@ internal static class SearchProof
         }
         int? rank = null;
         var sum = 2;
+        var emails = tokens.Count > 1 && text.Contains('@', StringComparison.Ordinal) ? TokenEmails(text) : null;
+        var addresses = identifiers.Where(i => i.Kind == "email").Select(i => Identifier("email", i.Value)).Where(e => e is not null).ToHashSet(StringComparer.Ordinal);
         for (var i = 0; i < tokens.Count && sum >= 0; i++)
         {
             var best = words.Select(w => Score(tokens[i], i == tokens.Count - 1, w, typos)).Where(s => s is not null).Min();
+            if (emails is not null && emails[i] is { } email && addresses.Contains(email))
+            {
+                best = 0;
+            }
             sum = best is null ? -1 : sum + best.Value;
         }
         if (sum >= 0)

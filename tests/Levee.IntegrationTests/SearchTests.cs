@@ -160,13 +160,13 @@ public sealed class SearchTests(PostgresFixture postgres) : IClassFixture<Postgr
 
     /// <summary>A search as the app's role reads it, in an operation's read-only transaction in <paramref name="tenant"/>'s scope.</summary>
     private static async Task<SearchPage<Contact>> SearchAsync(IHost host, string tenant, string text, int take = 20,
-        Func<IQueryable<Contact>, IQueryable<Contact>>? filter = null)
+        Func<IQueryable<Contact>, IQueryable<Contact>>? filter = null, SearchTypos? typos = null)
     {
         await using var scope = host.Services.CreateAsyncScope();
         await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>()
             .BeginAsync(new WorkScope(tenant, ReadOnly: true), new SystemPrincipal("test"), Unwitnessed.Instance, Ct);
-        var contacts = scope.ServiceProvider.GetRequiredService<ContactsDb>().Set<Contact>();
-        return await (filter ?? (q => q)).Invoke(contacts).SearchAsync(text, take, Ct);
+        var contacts = (filter ?? (q => q)).Invoke(scope.ServiceProvider.GetRequiredService<ContactsDb>().Set<Contact>());
+        return await (typos is { } asked ? contacts.SearchAsync(text, take, asked, Ct) : contacts.SearchAsync(text, take, Ct));
     }
 
     private static string Names(SearchPage<Contact> page) => string.Join(", ", page.Rows.Select(c => c.Name));
@@ -273,6 +273,62 @@ public sealed class SearchTests(PostgresFixture postgres) : IClassFixture<Postgr
 
         Assert.Equal("Code Holder, Mark Exact A, Mark Exact B, Mark Prefix, Mark Inside, Mark Typo", Names(await SearchAsync(host, tenant, "smith")));
         await host.StopAsync(Ct);
+    }
+
+    /// <summary>
+    /// A call asks how many typos it forgives: none finds a word only as typed (whole, the last word's prefix, inside another), so
+    /// "rob" isn't Bob, Roi or Ron; the declared strictness is what a call asking none, or a looser one, gets. The usual read asks
+    /// none first and forgives typos only where that found nothing.
+    /// </summary>
+    [Fact]
+    public async Task A_call_forgives_no_more_typos_than_it_asks_and_none_finds_only_what_was_typed()
+    {
+        await TablesAsync();
+        using var host = Host();
+        await host.StartAsync(Ct);
+        var tenant = NewTenant();
+        await AddAsync(tenant,
+            Person(tenant, "Rob Stone"), Person(tenant, "Robert Ray"), Person(tenant, "Bob Hale"), Person(tenant, "Roi Kim"), Person(tenant, "Ron Cole"),
+            Person(tenant, "John Park"));
+        static string Sorted(SearchPage<Contact> page) => string.Join(", ", page.Rows.Select(c => c.Name).Order(StringComparer.Ordinal));
+
+        Assert.Equal("Rob Stone, Robert Ray", Names(await SearchAsync(host, tenant, "rob", typos: SearchTypos.None)));
+        // Three letters forgive nothing when fewer typos are asked.
+        Assert.Equal("Rob Stone, Robert Ray", Names(await SearchAsync(host, tenant, "rob", typos: SearchTypos.Fewer)));
+        Assert.Equal("Bob Hale, Rob Stone, Robert Ray, Roi Kim, Ron Cole", Sorted(await SearchAsync(host, tenant, "rob", typos: SearchTypos.Forgiven)));
+        Assert.Equal("Bob Hale, Rob Stone, Robert Ray, Roi Kim, Ron Cole", Sorted(await SearchAsync(host, tenant, "rob")));
+        // Typed as written first, then forgiven only where that found nothing.
+        Assert.Empty((await SearchAsync(host, tenant, "jhon", typos: SearchTypos.None)).Rows);
+        Assert.Equal("John Park", Names(await SearchAsync(host, tenant, "jhon")));
+
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var contacts = scope.ServiceProvider.GetRequiredService<ContactsDb>().Set<Contact>();
+            var refused = Assert.Throws<ArgumentOutOfRangeException>(() => { _ = contacts.SearchAsync("rob", 20, (SearchTypos)7, Ct); });
+            Assert.Equal("typos", refused.ParamName);
+        }
+        await host.StopAsync(Ct);
+    }
+
+    /// <summary>Called directly, a strictness Levee doesn't know is input it refuses (answered input.invalid); one it knows isn't.</summary>
+    [Fact]
+    public async Task Called_directly_a_strictness_levee_doesnt_know_is_refused_and_one_it_knows_answers()
+    {
+        await TablesAsync();
+        var tenant = NewTenant();
+        await AddAsync(tenant, Person(tenant, "Wanda Mills"));
+
+        foreach (var typos in new[] { "forgiven", "fewer", "none" })
+        {
+            Assert.Equal(1, await DirectAsync(tenant, "wanda", typos: typos));
+        }
+        Assert.Equal(1, await DirectAsync(tenant, "wnada", typos: "forgiven"));
+        Assert.Equal(0, await DirectAsync(tenant, "wnada", typos: "none"));
+        foreach (var typos in new[] { "None", "loose", "" })
+        {
+            var refused = await Assert.ThrowsAsync<PostgresException>(() => DirectAsync(tenant, "wanda", typos: typos));
+            Assert.Equal(LeveeSchema.SearchInputState, refused.SqlState);
+        }
     }
 
     [Fact]
@@ -552,7 +608,7 @@ public sealed class SearchTests(PostgresFixture postgres) : IClassFixture<Postgr
         """, tenant));
 
     /// <summary>The hits <c>levee_search</c> answers the app's role directly, in a transaction set as <paramref name="scope"/>'s.</summary>
-    private async Task<long> DirectAsync(string scope, string text, bool platform = false, bool membered = false)
+    private async Task<long> DirectAsync(string scope, string text, bool platform = false, bool membered = false, string? typos = null)
     {
         await using var connection = new NpgsqlConnection(postgres.App);
         await connection.OpenAsync(Ct);
@@ -563,8 +619,12 @@ public sealed class SearchTests(PostgresFixture postgres) : IClassFixture<Postgr
         set.Parameters.AddWithValue(platform ? "on" : "off");
         set.Parameters.AddWithValue(membered ? "on" : "off");
         await set.ExecuteNonQueryAsync(Ct);
-        await using var search = new NpgsqlCommand("select count(*) from public.levee_search('contacts', $1, 1000)", connection, tx);
+        await using var search = new NpgsqlCommand($"select count(*) from public.levee_search('contacts', $1, 1000{(typos is null ? "" : ", $2")})", connection, tx);
         search.Parameters.AddWithValue(text);
+        if (typos is not null)
+        {
+            search.Parameters.AddWithValue(typos);
+        }
         return (long)(await search.ExecuteScalarAsync(Ct))!;
     }
 

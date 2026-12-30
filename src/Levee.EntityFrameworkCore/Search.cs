@@ -34,7 +34,10 @@ public sealed class SearchBuilder<T>
 
     internal SearchTypos Strictness { get; private set; }
 
-    /// <summary>Fields searched by their words: case, accents and punctuation ignored, typos forgiven, the last word a prefix.</summary>
+    /// <summary>
+    /// Fields searched by their words: case, accents and punctuation ignored, typos forgiven, the last word a prefix. A field is
+    /// text, or a whole number (a model year, a stock number) read as its digits.
+    /// </summary>
     public SearchBuilder<T> Words(params Expression<Func<T, object?>>[] fields)
     {
         ArgumentNullException.ThrowIfNull(fields);
@@ -71,8 +74,9 @@ public sealed class SearchBuilder<T>
     private SearchBuilder<T> Add(SearchKind kind, Expression<Func<T, object?>> field)
     {
         ArgumentNullException.ThrowIfNull(field);
-        var path = Searches.PathOf(_entity, field);
-        if (Fields.Any(f => f.Path == path))
+        var path = Searches.PathOf(_entity, field, kind);
+        // A field may be words and one identifier: each is stored and matched by its own normalisation.
+        if (Fields.Any(f => f.Path == path && (f.Kind == SearchKind.Words) == (kind == SearchKind.Words)))
         {
             throw new InvalidOperationException(SearchChecks.FieldTwice.Format(typeof(T).Name, path));
         }
@@ -83,8 +87,8 @@ public sealed class SearchBuilder<T>
 
 /// <summary>Record search: what an app's search box finds a record by, from whatever someone half remembers.</summary>
 [Brief("A search box that finds a record from what someone half remembers (a name with a typo, the start of a word, an email or phone)",
-    Shape = "e.HasSearch(s => s.Words(x => x.Name, x => x.Company).Email(x => x.Email).Phone(x => x.Phone)) in the model, on a table one scope's (HasScopeIsolation or EnableScopeIsolation); migrationBuilder.EnableDeclaredSearch(TargetModel) in the migration EF writes for it; the read: the entity's set, filtered, SearchAsync(text, take, ct), answering a SearchPage<T> best first whose Truncated says to narrow the search. Never ILIKE '%' || text || '%', pg_trgm on the table, or a normalised column of the app's own.",
-    Index = "`HasSearch(...)` on the entity, `EnableDeclaredSearch(TargetModel)`, `query.SearchAsync(text, take, ct)`",
+    Shape = "e.HasSearch(s => s.Words(x => x.Name, x => x.Company).Email(x => x.Email).Phone(x => x.Phone)) in the model, on a table one scope's (HasScopeIsolation or EnableScopeIsolation); migrationBuilder.EnableDeclaredSearch(TargetModel) in the migration EF writes for it; the read: the entity's set, filtered, SearchAsync(text, take, SearchTypos.None, ct), then SearchAsync(text, take, ct) forgiving typos only where that found nothing, answering a SearchPage<T> best first whose Truncated says to narrow the search. Never ILIKE '%' || text || '%', pg_trgm on the table, or a normalised column of the app's own.",
+    Index = "`HasSearch(...)` on the entity, `EnableDeclaredSearch(TargetModel)`, `query.SearchAsync(text, take, ct)`, or `SearchTypos.None` first",
     Doc = "docs/search.md#You write")]
 public static class LeveeSearchExtensions
 {
@@ -92,7 +96,8 @@ public static class LeveeSearchExtensions
     /// Makes the entity's table searchable: Levee keeps its words and identifiers in tables of its own, out of the model, in
     /// step with every write in the writer's transaction, installed by <see cref="LeveeMigrationBuilderExtensions.EnableDeclaredSearch"/>
     /// in the migration EF writes for it. The key, one column of a uuid, an integer or text (or a value converted to one), is
-    /// declared first. A field is stored as text; a <c>[Secret]</c> one, or a member of a <c>[Secret]</c> complex value, is refused.
+    /// declared first. A field is stored as text, or, as words, a whole number that isn't an enum's; a <c>[Secret]</c> one, or a member of a
+    /// <c>[Secret]</c> complex value, is refused.
     /// </summary>
     public static EntityTypeBuilder<T> HasSearch<T>(this EntityTypeBuilder<T> entity, Action<SearchBuilder<T>> search)
         where T : class
@@ -118,7 +123,7 @@ public static class LeveeSearchExtensions
     /// <summary>
     /// A page of the records <paramref name="text"/> finds among those <paramref name="query"/>'s filters keep, best first: an
     /// identifier matched whole, then a phone's end, then by how its words match (each word of the text matched exactly, as the
-    /// last word's prefix, inside a word, or with a typo, in any order and across fields), then by key; at most
+    /// last word's prefix, inside a word, or with a typo as its table declares, in any order and across fields), then by key; at most
     /// <paramref name="take"/> (1 to 100). Candidates are capped at a thousand, so a page may say <see cref="SearchPage{T}.Truncated"/>.
     /// One statement: the filters are applied before the page is taken, and row-level security holds both what's found and what's
     /// read. Refused unless <typeparamref name="T"/> <see cref="HasSearch"/> and <paramref name="query"/> is its set with only
@@ -126,6 +131,26 @@ public static class LeveeSearchExtensions
     /// characters or 8 words, is answered <c>input.invalid</c>.
     /// </summary>
     public static Task<SearchPage<T>> SearchAsync<T>(this IQueryable<T> query, string text, int take, CancellationToken ct)
+        where T : class =>
+        Search(query, text, take, null, ct);
+
+    /// <summary>
+    /// The same search, forgiving no more typos than <paramref name="typos"/>: the stricter of it and the table's declared
+    /// <see cref="SearchBuilder{T}.Typos"/>, so a call never loosens the declaration. <see cref="SearchTypos.None"/> finds a word
+    /// only as typed (whole, as the last word's prefix, or inside another): the usual read searches with it first, and again
+    /// forgiving typos only where that found nothing, so a near word never ranks among the words typed.
+    /// </summary>
+    public static Task<SearchPage<T>> SearchAsync<T>(this IQueryable<T> query, string text, int take, SearchTypos typos, CancellationToken ct)
+        where T : class
+    {
+        if (!Enum.IsDefined(typos))
+        {
+            throw new ArgumentOutOfRangeException(nameof(typos));
+        }
+        return Search(query, text, take, typos, ct);
+    }
+
+    private static Task<SearchPage<T>> Search<T>(IQueryable<T> query, string text, int take, SearchTypos? typos, CancellationToken ct)
         where T : class
     {
         ArgumentNullException.ThrowIfNull(query);
@@ -152,7 +177,8 @@ public static class LeveeSearchExtensions
             throw new InvalidOperationException(SearchChecks.SearchBeforeAudit.Format(typeof(T).Name, schema));
         }
         var found = query.Provider.CreateQuery(Expression.Call(Searches.Functions[stored],
-            Expression.Constant(AuditedAggregate.RelationOf(root.EntityType)), Expression.Constant(text), Expression.Constant(Searches.Cap)));
+            Expression.Constant(AuditedAggregate.RelationOf(root.EntityType)), Expression.Constant(text), Expression.Constant(Searches.Cap),
+            Expression.Constant(typos?.ToString().ToLowerInvariant(), typeof(string))));
         return (Task<SearchPage<T>>)Searches.PageMethod.MakeGenericMethod(typeof(T), key.ClrType, stored)
             .Invoke(null, [query, found, key.Name, take, ct])!;
     }
@@ -281,18 +307,21 @@ internal static class Searches
         [typeof(long)] = typeof(Searches).GetMethod(nameof(Bigint), BindingFlags.Static | BindingFlags.NonPublic)!,
     };
 
-    private static IQueryable<SearchHit<Guid>> Uuid(string relation, string text, int cap) => throw new InvalidOperationException("Only translated into SQL.");
+    private static IQueryable<SearchHit<Guid>> Uuid(string relation, string text, int cap, string? typos) => throw new InvalidOperationException("Only translated into SQL.");
 
-    private static IQueryable<SearchHit<string>> Text(string relation, string text, int cap) => throw new InvalidOperationException("Only translated into SQL.");
+    private static IQueryable<SearchHit<string>> Text(string relation, string text, int cap, string? typos) => throw new InvalidOperationException("Only translated into SQL.");
 
-    private static IQueryable<SearchHit<short>> Smallint(string relation, string text, int cap) => throw new InvalidOperationException("Only translated into SQL.");
+    private static IQueryable<SearchHit<short>> Smallint(string relation, string text, int cap, string? typos) => throw new InvalidOperationException("Only translated into SQL.");
 
-    private static IQueryable<SearchHit<int>> Integer(string relation, string text, int cap) => throw new InvalidOperationException("Only translated into SQL.");
+    private static IQueryable<SearchHit<int>> Integer(string relation, string text, int cap, string? typos) => throw new InvalidOperationException("Only translated into SQL.");
 
-    private static IQueryable<SearchHit<long>> Bigint(string relation, string text, int cap) => throw new InvalidOperationException("Only translated into SQL.");
+    private static IQueryable<SearchHit<long>> Bigint(string relation, string text, int cap, string? typos) => throw new InvalidOperationException("Only translated into SQL.");
 
-    /// <summary>The property a field names (a scalar of the entity's own, or one of its complex value's), refused unless stored as text and not secret.</summary>
-    public static string PathOf<T>(EntityTypeBuilder<T> entity, Expression<Func<T, object?>> field)
+    /// <summary>
+    /// The property a field names (a scalar of the entity's own, or one of its complex value's), refused if secret or sealed, and
+    /// unless stored as text or, as words, as a whole number that isn't an enum's.
+    /// </summary>
+    public static string PathOf<T>(EntityTypeBuilder<T> entity, Expression<Func<T, object?>> field, SearchKind kind)
         where T : class
     {
         var body = field.Body is UnaryExpression { NodeType: ExpressionType.Convert } convert ? convert.Operand : field.Body;
@@ -323,9 +352,19 @@ internal static class Searches
             property = complex.ComplexType.FindProperty(members[1].Name)
                 ?? throw new ArgumentException(SearchChecks.NotAField.Format(typeof(T).Name, field), nameof(field));
         }
-        if (SealedColumns.IsSealed(property.ClrType) || Stored(property) != typeof(string))
+        var stored = Nullable.GetUnderlyingType(Stored(property)) ?? Stored(property);
+        // An enum with no conversion of its own is stored as a number by the provider: Stored names the enum.
+        if (stored != typeof(string) && !SealedColumns.IsSealed(property.ClrType) && (Nullable.GetUnderlyingType(property.ClrType) ?? property.ClrType).IsEnum)
         {
-            throw new InvalidOperationException(SearchChecks.FieldNotText.Format(typeof(T).Name, path, Stored(property).Name));
+            throw new InvalidOperationException(SearchChecks.EnumSearched.Format(typeof(T).Name, path, members[^1].Name));
+        }
+        if (SealedColumns.IsSealed(property.ClrType) || (stored != typeof(string) && !WholeNumbers.Contains(stored)))
+        {
+            throw new InvalidOperationException(SearchChecks.FieldNotText.Format(typeof(T).Name, path, stored.Name));
+        }
+        if (stored != typeof(string) && kind != SearchKind.Words)
+        {
+            throw new InvalidOperationException(SearchChecks.NumberIdentified.Format(typeof(T).Name, path, stored.Name));
         }
         return path;
     }
@@ -370,18 +409,21 @@ internal static class Searches
         var number = 0;
         var fields = definition.Fields
             .OrderBy(f => f.Kind == SearchKind.Words ? 0 : 1)
-            .Select(f => (f.Kind, Column(type, table, f.Path), ++number))
+            .Select(f => (f.Kind, Column(type, table, f), ++number))
             .ToList();
         return new(type, relation, key, definition.Typos, fields);
     }
 
-    private static string Column(IReadOnlyEntityType type, StoreObjectIdentifier table, string path)
+    private static string Column(IReadOnlyEntityType type, StoreObjectIdentifier table, SearchField field)
     {
+        var path = field.Path;
         var parts = path.Split('.');
         var property = parts.Length == 1 ? type.FindProperty(parts[0]) : type.FindComplexProperty(parts[0])?.ComplexType.FindProperty(parts[1]);
         var column = property?.GetColumnName(table) ?? throw new InvalidOperationException($"{type.DisplayName()} searches {path}, which it doesn't map.");
-        // A string stored as text; one stored as JSON, XML or another type reads as more than its words.
-        if (property.GetColumnType(table) is { } stored && !TextStoreTypes.Any(t => stored.StartsWith(t, StringComparison.OrdinalIgnoreCase)))
+        // A string stored as text, or a words field's whole number as one; one stored as JSON, XML or another type reads as
+        // more than its words.
+        if (property.GetColumnType(table) is { } stored && !TextStoreTypes.Any(t => stored.StartsWith(t, StringComparison.OrdinalIgnoreCase))
+            && !(field.Kind == SearchKind.Words && WholeNumberStoreTypes.Contains(stored, StringComparer.OrdinalIgnoreCase)))
         {
             throw new InvalidOperationException(SearchChecks.FieldNotText.Format(type.DisplayName(), path, stored));
         }
@@ -389,6 +431,11 @@ internal static class Searches
     }
 
     private static readonly string[] TextStoreTypes = ["text", "character varying", "varchar", "character", "char", "citext"];
+
+    private static readonly string[] WholeNumberStoreTypes = ["smallint", "integer", "bigint", "int2", "int4", "int8", "int"];
+
+    /// <summary>What a words field may be stored as besides text: read as its digits, cast to text by its generation's code.</summary>
+    private static readonly Type[] WholeNumbers = [typeof(short), typeof(int), typeof(long)];
 
     private static async Task<SearchPage<T>> PageAsync<T, TKey, TStored>(IQueryable<T> query, IQueryable<SearchHit<TStored>> found, string key, int take, CancellationToken ct)
         where T : class
@@ -426,15 +473,24 @@ internal static class SearchChecks
         "{0}'s search names {1}, which isn't a property of it or of its complex value. Fix: s.Words(x => x.<YourProperty>), or x => x.<YourValue>.<YourProperty>.");
 
     public static readonly RunTimeCheck FieldTwice = new(Area,
-        "{0}'s search names {1} twice. Fix: name each field once, as words or as one identifier.");
+        "{0}'s search names {1} twice as words, or as two identifiers. Fix: name a field at most once as words and once as one identifier: "
+        + "s.Words(x => x.{1}) and one of .Email(x => x.{1}), .Phone(x => x.{1}) or .Code(x => x.{1}).");
 
     public static readonly RunTimeCheck SecretSearched = new(Area,
         "{0}'s search names {1}, which is [Secret]: its words would be kept in Levee's search tables, readable by its search. "
         + "Fix: search the fields a person may be found by, never a secret one; a [Personal] field may be searched.");
 
     public static readonly RunTimeCheck FieldNotText = new(Area,
-        "{0}'s search names {1}, stored as {2}, not text: only text has words to search, and a sealed value is never read. "
-        + "Fix: search a property stored as text (a value object converted to a string is), or leave it out.");
+        "{0}'s search names {1}, stored as {2}, neither text nor a whole number: it has no words a person types, and a sealed value is never read. "
+        + "Fix: search a property stored as text or a whole number (a value object converted to either is), or leave it out.");
+
+    public static readonly RunTimeCheck NumberIdentified = new(Area,
+        "{0}'s search names {1}, stored as {2}, as an identifier, which is matched as text. "
+        + "Fix: search the number by its words, s.Words(x => x.{1}), or name a property stored as text as the identifier.");
+
+    public static readonly RunTimeCheck EnumSearched = new(Area,
+        "{0}'s search names {1}, an enum stored as a number: its words would be digits no one types. "
+        + "Fix: store it by its name, e.Property(x => x.{2}).HasConversion<string>(), to search it as words, or leave it out.");
 
     public static readonly RunTimeCheck SearchNotATable = new(Area,
         "{0} is searched, but isn't mapped to a table of its own, whole (a view, an owned type, a hierarchy, a table shared with another entity, an entity split over tables, no table). "

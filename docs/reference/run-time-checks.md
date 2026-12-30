@@ -1363,16 +1363,22 @@ AddLeveeDelivery names ….…, which isn't one of …'s actions marked [Deliver
 
 ## Search
 
+### Enum searched
+
+```text wrap
+…'s search names …, an enum stored as a number: its words would be digits no one types. Fix: store it by its name, e.Property(x => x.…).HasConversion<string>(), to search it as words, or leave it out.
+```
+
 ### Field not text
 
 ```text wrap
-…'s search names …, stored as …, not text: only text has words to search, and a sealed value is never read. Fix: search a property stored as text (a value object converted to a string is), or leave it out.
+…'s search names …, stored as …, neither text nor a whole number: it has no words a person types, and a sealed value is never read. Fix: search a property stored as text or a whole number (a value object converted to either is), or leave it out.
 ```
 
 ### Field twice
 
 ```text wrap
-…'s search names … twice. Fix: name each field once, as words or as one identifier.
+…'s search names … twice as words, or as two identifiers. Fix: name a field at most once as words and once as one identifier: s.Words(x => x.…) and one of .Email(x => x.…), .Phone(x => x.…) or .Code(x => x.…).
 ```
 
 ### Not a field
@@ -1391,6 +1397,12 @@ AddLeveeDelivery names ….…, which isn't one of …'s actions marked [Deliver
 
 ```text wrap
 … declares a search of no field. Fix: e.HasSearch(s => s.Words(x => x.<YourName>)), and an identifier with .Email, .Phone or .Code.
+```
+
+### Number identified
+
+```text wrap
+…'s search names …, stored as …, as an identifier, which is matched as text. Fix: search the number by its words, s.Words(x => x.…), or name a property stored as text as the identifier.
 ```
 
 ### Search before audit

@@ -29,7 +29,13 @@ internal sealed class EfCustomerSearch(AppDbContext db) : ICustomerSearch
     // The set and its filters, searched, then mapped. Row-level security holds what's found and what's read to the tenant.
     public async Task<SearchPage<CustomerView>> FindAsync(string text, int take, CancellationToken ct)
     {
-        var page = await db.Set<Customer>().AsNoTracking().Where(c => !c.Archived).SearchAsync(text, take, ct);
+        var customers = db.Set<Customer>().AsNoTracking().Where(c => !c.Archived);
+        // As typed first, so a near name never crowds out the one typed; typos forgiven only where that found nothing at all.
+        var page = await customers.SearchAsync(text, take, SearchTypos.None, ct);
+        if (page.Rows.Count == 0 && !page.Truncated)
+        {
+            page = await customers.SearchAsync(text, take, SearchTypos.Forgiven, ct);
+        }
         return new SearchPage<CustomerView>([.. page.Rows.Select(c => new CustomerView(c.Id, c.Name, c.Company))], page.Truncated);
     }
 }
