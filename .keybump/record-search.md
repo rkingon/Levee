@@ -14,8 +14,8 @@ bump: minor
   by hand takes 160 to 540 ms. A table under any other isolation is refused with its fix.
 - **`LeveeSchema.FillSearch()`:** fills a searched table its migration left filling (more than 10,000 rows), a batch per
   transaction; the Tool runs it after the migrations.
-- **`UpgradeLeveeSchema`** writes a search's code in place where a later release changes only that, and fills a new
-  generation, the old one answering meanwhile, where it changes how words are stored.
+- **`UpgradeLeveeSchema`** writes a search's code in place, safe to run again, a fill under way left where it was. A changed
+  declaration fills a new generation while the old one answers, still kept by every write until the new one takes its place.
 - A Host doesn't start while a declared search isn't installed as declared, kept by its triggers, under the isolation it was
   installed under, or runnable by the app's role.
 

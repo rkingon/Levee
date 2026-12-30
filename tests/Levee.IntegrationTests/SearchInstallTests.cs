@@ -78,9 +78,57 @@ internal sealed class PartitionedRows(DbContextOptions<PartitionedRows> options)
     public const string Table = "refused_partitioned";
 }
 
-internal sealed class RestoredRows(DbContextOptions<RestoredRows> options) : RefusedDb(options, "restored")
+internal sealed class ReplacedRows(DbContextOptions<ReplacedRows> options) : RefusedDb(options, "replaced")
 {
-    public const string Table = "restored";
+    public const string Table = "replaced";
+}
+
+internal sealed class UnfinishedRows(DbContextOptions<UnfinishedRows> options) : RefusedDb(options, "unfinished")
+{
+    public const string Table = "unfinished";
+}
+
+/// <summary>The replaced table declared again, its holder searched too: what stores other words, so a new generation.</summary>
+internal sealed class ReplacedHeldRows(DbContextOptions<ReplacedHeldRows> options) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddLeveeAudit();
+        modelBuilder.Entity<RefusedRow>(e =>
+        {
+            e.ToTable("replaced");
+            e.HasKey(r => r.Id);
+            e.HasSearch(s => s.Words(r => r.Name, r => r.Holder));
+        });
+    }
+}
+
+internal sealed class CollatedRow
+{
+    public required string Id { get; init; }
+
+    public required string Tenant { get; init; }
+
+    public required string Name { get; init; }
+}
+
+/// <summary>A text key, its words matched as written: no typo hides a fold that differs.</summary>
+internal sealed class CollatedDb(DbContextOptions<CollatedDb> options) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddLeveeAudit();
+        modelBuilder.Entity<CollatedRow>(e =>
+        {
+            e.ToTable("collated");
+            e.HasKey(r => r.Id);
+            e.HasSearch(s => s.Words(r => r.Name).Typos(SearchTypos.None));
+        });
+    }
 }
 
 internal sealed class NullableRows(DbContextOptions<NullableRows> options) : RefusedDb(options, "searched_nullable")
@@ -227,7 +275,7 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
         await postgres.ExecuteAsync($"""
             create table {NullableRows.Table} ("Id" uuid primary key, "Tenant" text, "Holder" text, "Name" text not null);
             {LeveeSchema.Isolation(NullableRows.Table, "Tenant")}
-            {LeveeSchema.DeclaredSearch(ModelOf<NullableRows>())}
+            {SearchOf(NullableRows.Table, ModelOf<NullableRows>())}
             {LeveeSchema.Grants("app")}
             """);
         var id = Guid.CreateVersion7();
@@ -537,40 +585,173 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
     }
 
     /// <summary>
-    /// Words an earlier release made otherwise are made again by the upgrade, in a generation beside the old one, which answers
-    /// until the new one is filled and takes its place.
+    /// While a new generation fills, the one it replaces answers and is still kept by its triggers: a row moved to another scope
+    /// or a personal word cleared meanwhile is never answered from what it was, and a row written meanwhile is found.
     /// </summary>
     [Fact]
-    public async Task An_upgrade_that_makes_words_otherwise_fills_a_new_generation_while_the_old_one_answers()
+    public async Task The_generation_a_new_one_replaces_is_kept_until_it_takes_its_place_never_answering_what_was()
     {
         await postgres.ExecuteAsync($"""
-            create table restored ("Id" uuid primary key, "Tenant" text not null, "Holder" text, "Name" text not null);
-            {LeveeSchema.Isolation("restored", "Tenant")}
-            insert into restored select gen_random_uuid(), 't1', null, 'Restored Person' || g from generate_series(1, 12000) g;
+            create table replaced ("Id" uuid primary key, "Tenant" text not null, "Holder" text, "Name" text not null);
+            {LeveeSchema.Isolation("replaced", "Tenant")}
+            insert into replaced select gen_random_uuid(), 't1', 'holder' || g, 'Replaced Person' || g from generate_series(1, 12000) g;
+            update replaced set "Name" = 'Moverxq Okonkwo' where "Name" = 'Replaced Person7';
+            update replaced set "Name" = 'Clearxq Abe' where "Name" = 'Replaced Person8';
             """);
-        await postgres.ExecuteAsync(SearchOf(RestoredRows.Table, ModelOf<RestoredRows>()));
+        await postgres.ExecuteAsync(SearchOf(ReplacedRows.Table, ModelOf<ReplacedRows>()));
         await postgres.ExecuteAsync(LeveeSchema.FillSearch());
-        var old = await postgres.TextAsync("select id from levee_search_index where relation = 'restored'::regclass");
-        await postgres.ExecuteAsync($"update levee_search_index set storage = 0 where id = {old}");
+        var old = await postgres.TextAsync("select id from levee_search_index where relation = 'replaced'::regclass");
+        var moved = await postgres.TextAsync("""select "Id" from replaced where "Name" = 'Moverxq Okonkwo'""");
+
+        await postgres.ExecuteAsync(SearchOf(ReplacedRows.Table, ModelOf<ReplacedHeldRows>()));
+        Assert.Equal($"{old} ready,{long.Parse(old, System.Globalization.CultureInfo.InvariantCulture) + 1} filling",
+            await postgres.TextAsync("select string_agg(id || ' ' || state, ',' order by id) from levee_search_index where relation = 'replaced'::regclass"));
+        await postgres.ExecuteAsync($"""
+            update replaced set "Tenant" = 't2' where "Id" = '{moved}';
+            update replaced set "Name" = 'Zed Moe' where "Name" = 'Clearxq Abe';
+            insert into replaced values (gen_random_uuid(), 't1', null, 'Meanwhile Person');
+            """);
+
+        Assert.Equal(0, await HitsAsync("replaced", "t1", "moverxq"));
+        Assert.Equal(1, await HitsAsync("replaced", "t2", "moverxq"));
+        Assert.Equal(0, await HitsAsync("replaced", "t1", "clearxq"));
+        Assert.Equal(1, await HitsAsync("replaced", "t1", "meanwhile"));
+        await postgres.ExecuteAsync(LeveeSchema.FillSearch());
+        Assert.Equal($"{long.Parse(old, System.Globalization.CultureInfo.InvariantCulture) + 1} ready",
+            await postgres.TextAsync("select string_agg(id || ' ' || state, ',' order by id) from levee_search_index where relation = 'replaced'::regclass"));
+        Assert.Equal(1, await HitsAsync("replaced", "t2", "moverxq"));
+        Assert.Equal(0, await HitsAsync("replaced", "t1", "clearxq"));
+        Assert.Equal(1, await HitsAsync("replaced", "t1", "holder11999"));
+        await postgres.ExecuteAsync("select levee_search_drop(id) from levee_search_index where relation = 'replaced'::regclass");
+    }
+
+    /// <summary>An upgrade run twice over a generation still filling leaves it filling where it was, then filled whole.</summary>
+    [Fact]
+    public async Task An_upgrade_run_twice_leaves_a_fill_under_way_where_it_was()
+    {
+        await postgres.ExecuteAsync($"""
+            create table unfinished ("Id" uuid primary key, "Tenant" text not null, "Holder" text, "Name" text not null);
+            {LeveeSchema.Isolation("unfinished", "Tenant")}
+            insert into unfinished select gen_random_uuid(), 't1', null, 'Unfinished Person' || g from generate_series(1, 12000) g;
+            """);
+        await postgres.ExecuteAsync(SearchOf(UnfinishedRows.Table, ModelOf<UnfinishedRows>()));
+        var generation = await postgres.TextAsync("select id from levee_search_index where relation = 'unfinished'::regclass");
+        await postgres.TextAsync($"select levee_search_{generation}_fill()::text");
+        var cursor = await postgres.TextAsync("select cursor from levee_search_index where relation = 'unfinished'::regclass");
 
         await postgres.ExecuteAsync(LeveeSchema.Upgrade());
+        await postgres.ExecuteAsync(LeveeSchema.Upgrade());
 
-        Assert.Equal($"{old} ready,{int.Parse(old, System.Globalization.CultureInfo.InvariantCulture) + 1} filling",
-            await postgres.TextAsync("select string_agg(id || ' ' || state, ',' order by id) from levee_search_index where relation = 'restored'::regclass"));
-        Assert.Equal(1, await HitsAsync("restored", "t1", "person11999"));
-        await postgres.ExecuteAsync("select levee_search_drop(id) from levee_search_index where relation not in ('contacts'::regclass, 'contact_cards'::regclass, 'restored'::regclass)");
+        Assert.Equal($"{generation} filling {cursor}",
+            await postgres.TextAsync("select string_agg(id || ' ' || state || ' ' || cursor, ',') from levee_search_index where relation = 'unfinished'::regclass"));
+        await postgres.ExecuteAsync(LeveeSchema.FillSearch());
+        Assert.Equal(1, await HitsAsync("unfinished", "t1", "person11999"));
+        await postgres.ExecuteAsync("select levee_search_drop(id) from levee_search_index where relation = 'unfinished'::regclass");
+    }
+
+    /// <summary>
+    /// A change to the table rolled back, and a lock on its catalog row, leave the row read as the one that holds: neither fails a
+    /// search, then or after.
+    /// </summary>
+    [Fact]
+    public async Task A_change_rolled_back_or_a_lock_on_the_tables_catalog_row_never_fails_a_search()
+    {
+        await ContactsAsync();
+        var tenant = NewTenant();
+        await postgres.ExecuteAsync($"""insert into contacts ("Id", "Tenant", "Name", "Active") values (gen_random_uuid(), '{tenant}', 'Rolled Nakamura', true)""");
+
+        await postgres.ExecuteAsync("""
+            begin;
+            savepoint undone;
+            alter table contacts add column undone text;
+            drop policy levee_scope on contacts;
+            rollback to savepoint undone;
+            commit;
+            begin;
+            select 1 from pg_class where oid = 'contacts'::regclass for update;
+            select 1 from pg_policy where polrelid = 'contacts'::regclass for update;
+            commit;
+            """);
+
+        Assert.Equal(1, await HitsAsync("contacts", tenant, "nakamura"));
+        Assert.Equal(1, await HitsAsync("contacts", tenant, "nakamura"));
+    }
+
+    /// <summary>
+    /// A text key and a searched column each under a collation of their own: written, searched and removed alike, and folded
+    /// under the database's one collation, so a row's words and a search's are the same.
+    /// </summary>
+    [Fact]
+    public async Task A_key_and_a_field_under_collations_of_their_own_are_written_and_searched_folded_alike()
+    {
+        await postgres.ExecuteAsync($"""
+            create table collated ("Id" text collate "en-US-x-icu" primary key, "Tenant" text not null, "Name" text collate "tr-x-icu" not null);
+            {LeveeSchema.Isolation("collated", "Tenant")}
+            {SearchOf("collated", ModelOf<CollatedDb>())}
+            insert into collated values ('B-1', 't1', 'IZMIR Kaya'), ('a-2', 't1', 'Ömer Kaya');
+            update collated set "Name" = 'IZMIR Kayaoglu' where "Id" = 'B-1';
+            delete from collated where "Id" = 'a-2';
+            """);
+
+        Assert.Equal(1, await HitsAsync("collated", "t1", "IZMIR"));
+        Assert.Equal(1, await HitsAsync("collated", "t1", "izmir kayaoglu"));
+        Assert.Equal(0, await HitsAsync("collated", "t1", "omer"));
+        await postgres.ExecuteAsync("select levee_search_drop(id) from levee_search_index where relation = 'collated'::regclass");
+    }
+
+    /// <summary>A candidate the re-read from the table drops (kept words that no longer match a row) leaves the answer saying rows may be missing.</summary>
+    [Fact]
+    public async Task A_candidate_the_re_read_drops_leaves_the_answer_saying_rows_may_be_missing()
+    {
+        await ContactsAsync();
+        var tenant = NewTenant();
+        var generation = await postgres.TextAsync("select id from levee_search_index where relation = 'contacts'::regclass");
+        await postgres.ExecuteAsync($"""
+            insert into levee_search_{generation}_words values ('{tenant}', 'strayxq') on conflict do nothing;
+            insert into levee_search_{generation}_terms values ('{tenant}', 'strayxq', 1, gen_random_uuid());
+            """);
+
+        await using var app = new NpgsqlConnection(postgres.App);
+        await app.OpenAsync(Ct);
+        await using var tx = await app.BeginTransactionAsync(Ct);
+        await using (var set = new NpgsqlCommand($"select set_config('levee.scope', '{tenant}', true)", app, tx))
+        {
+            await set.ExecuteNonQueryAsync(Ct);
+        }
+        await using var search = new NpgsqlCommand("select coalesce(key, 'none') || ' ' || truncated::text from levee_search('contacts', 'strayxq', 10)", app, tx);
+        Assert.Equal("none true", (string)(await search.ExecuteScalarAsync(Ct))!);
+    }
+
+    /// <summary>
+    /// A trigger of the search's name and function whose definition isn't Levee's (a condition that lets every write past it) is
+    /// refused by a start, and the migration again makes the search again, its writes kept once more.
+    /// </summary>
+    [Fact]
+    public async Task A_trigger_whose_definition_isnt_levees_is_refused_and_the_migration_again_makes_its_search_again()
+    {
+        await ContactsAsync();
+        await OnlyContactsSearchedAsync();
+        var generation = await postgres.TextAsync("select id from levee_search_index where relation = 'contacts'::regclass");
+        await postgres.ExecuteAsync($"""
+            drop trigger levee_search_{generation}_insert on contacts;
+            create trigger levee_search_{generation}_insert after insert on contacts referencing new table as new_rows
+              for each statement when (false) execute function levee_search_{generation}_insert();
+            """);
         using (var host = HostOf<ContactsDb>())
         {
-            // Answered by the old generation meanwhile, so nothing keeps a Host from starting on account of this one.
-            var refused = await Record.ExceptionAsync(() => host.StartAsync(Ct));
-            Assert.DoesNotContain("restored: still filling", refused?.ToString() ?? "", StringComparison.Ordinal);
+            var refused = await Assert.ThrowsAnyAsync<Exception>(() => host.StartAsync(Ct));
+            Assert.Contains($"no levee_search_{generation}_insert trigger", refused.ToString(), StringComparison.Ordinal);
         }
-        await postgres.ExecuteAsync(LeveeSchema.FillSearch());
 
-        Assert.Equal($"{int.Parse(old, System.Globalization.CultureInfo.InvariantCulture) + 1} ready",
-            await postgres.TextAsync("select string_agg(id || ' ' || state, ',' order by id) from levee_search_index where relation = 'restored'::regclass"));
-        Assert.Equal(0, await postgres.CountAsync($"select count(*) from pg_class where relname like 'levee\\_search\\_{old}\\_%'"));
-        Assert.Equal(1, await HitsAsync("restored", "t1", "person11999"));
+        await postgres.ExecuteAsync(LeveeSchema.DeclaredSearch(ModelOf<ContactsDb>()));
+        var tenant = NewTenant();
+        await postgres.ExecuteAsync($"""insert into contacts ("Id", "Tenant", "Name", "Active") values (gen_random_uuid(), '{tenant}', 'Repaired Odhiambo', true)""");
+
+        Assert.NotEqual(generation, await postgres.TextAsync("select id from levee_search_index where relation = 'contacts'::regclass"));
+        Assert.Equal(1, await HitsAsync("contacts", tenant, "odhiambo"));
+        using var held = HostOf<ContactsDb>();
+        await held.StartAsync(Ct);
+        await held.StopAsync(Ct);
     }
 
     [Fact]
