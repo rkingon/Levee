@@ -150,7 +150,8 @@ public sealed class SearchProofLockTests(PostgresFixture postgres) : IClassFixtu
     /// <summary>
     /// Two writers at once, each in <paramref name="isolation"/>, both snapshots taken before either writes: the first's write, then
     /// the second's, which may wait on it, then the first commits and the second does. A write refused as contention is sent again
-    /// as a job would; one refused outright is left undone. Whatever each came to, as "committed", "contention" or the refusal's state.
+    /// as a job would; one refused outright is left undone. Whatever each came to: "committed" (after contention or not), or the
+    /// refusal's state.
     /// </summary>
     private static async Task<(string First, string Second)> RaceAsync(ProofDatabase db, System.Data.IsolationLevel isolation, string first, string second)
     {
@@ -214,7 +215,8 @@ public sealed class SearchProofLockTests(PostgresFixture postgres) : IClassFixtu
 
     /// <summary>
     /// The last two rows using a word, each dropped by its own writer at once: once both commit, neither the word nor any posting of
-    /// it is left, and what's kept is a fresh fill of the rows. Either may wait or be refused as contention, never leave a wrong index.
+    /// it is left, and what's kept is a fresh fill of the rows. Either may wait, or be refused as contention and sent again; neither is
+    /// refused outright, as neither would be on the table unsearched.
     /// </summary>
     [Theory]
     [InlineData(System.Data.IsolationLevel.ReadCommitted, true)]
@@ -232,10 +234,8 @@ public sealed class SearchProofLockTests(PostgresFixture postgres) : IClassFixtu
             Rename(two, "Two"));
 
         Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows"));
-        if (first.StartsWith("committed", StringComparison.Ordinal) && second.StartsWith("committed", StringComparison.Ordinal))
-        {
-            Assert.Equal(0, await SearchProof.KeptAnywhereAsync(db.Master, "proof_rows", "lastzq"));
-        }
+        Assert.True(first.StartsWith("committed", StringComparison.Ordinal) && second.StartsWith("committed", StringComparison.Ordinal), $"refused: {first}, {second}");
+        Assert.Equal(0, await SearchProof.KeptAnywhereAsync(db.Master, "proof_rows", "lastzq"));
     }
 
     /// <summary>
@@ -258,14 +258,36 @@ public sealed class SearchProofLockTests(PostgresFixture postgres) : IClassFixtu
         var (first, second) = await RaceAsync(db, isolation, dropFirst ? drop : add, dropFirst ? add : drop);
 
         Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows"));
-        var (dropped, adding) = dropFirst ? (first, second) : (second, first);
-        if (adding.StartsWith("committed", StringComparison.Ordinal))
+        Assert.True(first.StartsWith("committed", StringComparison.Ordinal) && second.StartsWith("committed", StringComparison.Ordinal), $"refused: {first}, {second}");
+        Assert.Equal([added.ToString()], (await SearchProof.DirectAsync(db.App, "proof_rows", "acme", "lastzq")).Select(h => h.Key));
+        Assert.Equal([added.ToString()], (await SearchProof.DirectAsync(db.App, "proof_rows", "acme", "lastqz")).Select(h => h.Key));
+    }
+
+    /// <summary>
+    /// A repeatable-read or serializable writer that renames a row, clears a field and deletes a row, each dropping words other rows
+    /// still use: taken, as the table unsearched takes it.
+    /// </summary>
+    [Theory]
+    [InlineData(false, System.Data.IsolationLevel.RepeatableRead)]
+    [InlineData(true, System.Data.IsolationLevel.RepeatableRead)]
+    [InlineData(false, System.Data.IsolationLevel.Serializable)]
+    [InlineData(true, System.Data.IsolationLevel.Serializable)]
+    public async Task A_repeatable_read_or_serializable_write_dropping_words_is_taken_as_the_unsearched_table_takes_it(bool searched, System.Data.IsolationLevel isolation)
+    {
+        var db = await TableAsync(searched);
+        await using var connection = new NpgsqlConnection(db.App);
+        await connection.OpenAsync(Ct);
+        await using var tx = await connection.BeginTransactionAsync(isolation, Ct);
+        await RunAsync(connection, tx, "select set_config('levee.scope', 'acme', true)");
+
+        await RunAsync(connection, tx, Rename(Rows[0], "Alpha"));
+        await RunAsync(connection, tx, $"""update proof_rows set "Name" = 'John' where "Id" = '{Rows[4]}'""");
+        await RunAsync(connection, tx, $"""delete from proof_rows where "Id" = '{Rows[1]}'""");
+        await tx.CommitAsync(Ct);
+
+        if (searched)
         {
-            // A drop refused leaves its row with the word too.
-            var expected = dropped.StartsWith("committed", StringComparison.Ordinal) ? new[] { added.ToString() } : [added.ToString(), gone.ToString()];
-            Assert.Equal(expected.Order(StringComparer.Ordinal), (await SearchProof.DirectAsync(db.App, "proof_rows", "acme", "lastzq")).Select(h => h.Key!).Order(StringComparer.Ordinal));
-            Assert.Equal(expected.Order(StringComparer.Ordinal), (await SearchProof.DirectAsync(db.App, "proof_rows", "acme", "lastqz")).Select(h => h.Key!).Order(StringComparer.Ordinal));
+            Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows"));
         }
-        Assert.True(adding.StartsWith("committed", StringComparison.Ordinal), $"the row adding the word was refused: {adding}");
     }
 }
