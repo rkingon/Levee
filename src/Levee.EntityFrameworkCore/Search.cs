@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace Levee.EntityFrameworkCore;
 
-/// <summary>How many mistakes a searched word forgives. A word with a digit in it is never forgiven one.</summary>
+/// <summary>How many mistakes a searched word forgives. A word with a digit in it, of any script, is never forgiven one.</summary>
 public enum SearchTypos
 {
     /// <summary>None in a word of one or two letters, one in three to five, two beyond.</summary>
@@ -122,8 +122,8 @@ public static class LeveeSearchExtensions
     /// <paramref name="take"/> (1 to 100). Candidates are capped at a thousand, so a page may say <see cref="SearchPage{T}.Truncated"/>.
     /// One statement: the filters are applied before the page is taken, and row-level security holds both what's found and what's
     /// read. Refused unless <typeparamref name="T"/> <see cref="HasSearch"/> and <paramref name="query"/> is its set with only
-    /// <c>Where</c> (and <c>AsNoTracking</c>, <c>AsTracking</c> or <c>TagWith</c>) on it. A text past 256 characters or 8 words is
-    /// answered <c>input.invalid</c>.
+    /// <c>Where</c> (and <c>AsNoTracking</c>, <c>AsTracking</c> or <c>TagWith</c>) on it. A text holding a NUL, or past 256
+    /// characters or 8 words, is answered <c>input.invalid</c>.
     /// </summary>
     public static Task<SearchPage<T>> SearchAsync<T>(this IQueryable<T> query, string text, int take, CancellationToken ct)
         where T : class
@@ -132,6 +132,11 @@ public static class LeveeSearchExtensions
         ArgumentNullException.ThrowIfNull(text);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(take);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(take, Searches.TakeLimit);
+        // Postgres's text can't hold one, so its refusal would otherwise come from binding the parameter, as a stored value's would.
+        if (text.Contains('\0', StringComparison.Ordinal))
+        {
+            throw new OperationRefusedException(Error.Validation(LeveeErrors.InvalidInput, "A search's text can't hold a NUL character."));
+        }
         var root = Feeds.RootOf(query, method => new InvalidOperationException(SearchChecks.SearchQueryShape.Format(typeof(T).Name, method)));
         if (root.EntityType.FindAnnotation(Searches.Annotation) is null)
         {
