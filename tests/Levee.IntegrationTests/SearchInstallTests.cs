@@ -1029,6 +1029,24 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
         await CleanAsync("select levee_search_drop(id) from levee_search_index where relation = 'ordered'::regclass");
     }
 
+    /// <summary>
+    /// Every statement Levee sends for search is ASCII, comments included: it reaches databases that aren't UTF8, where a
+    /// character past ASCII the database's encoding can't hold fails the whole statement, search declared or not.
+    /// </summary>
+    [Fact]
+    public void Every_statement_levee_sends_for_search_is_ascii()
+    {
+        foreach (var (name, sql) in new[]
+        {
+            ("Create", LeveeSchema.Create()), ("Upgrade", LeveeSchema.Upgrade()), ("FillSearch", LeveeSchema.FillSearch()),
+            ("DeclaredSearch", LeveeSchema.DeclaredSearch(ModelOf<ContactsDb>())), ("none declared", LeveeSchema.DeclaredSearch(ModelOf<ContactsUnsearchedDb>())),
+        })
+        {
+            var past = sql.Select((c, i) => (c, i)).FirstOrDefault(x => x.c > 127);
+            Assert.True(past == default, $"{name}: U+{(int)past.c:X4} at {past.i}: ...{sql[Math.Max(0, past.i - 60)..Math.Min(sql.Length, past.i + 20)]}...");
+        }
+    }
+
     /// <summary>A table shared with another entity, an entity split over tables, and a field stored as JSON are refused (an owned type can't declare one: HasSearch takes an entity's own builder).</summary>
     [Fact]
     public void A_shared_or_split_table_and_a_field_stored_as_another_type_are_refused()

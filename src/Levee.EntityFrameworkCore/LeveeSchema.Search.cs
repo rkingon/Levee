@@ -144,9 +144,10 @@ public static partial class LeveeSchema
 
         -- What every searched value and every search is folded by, so a row's words and a query's are made alike: compatibility
         -- decomposition, combining marks dropped, lower case, always under Levee's collation, never a column's or the database's.
-        -- A final sigma is a sigma: ICU lowers Σ by its place in the text, so ΟΣ typed would be no prefix of ΟΣΚΑΡ stored.
+        -- A final sigma (962) is a sigma (963): ICU lowers a capital one by its place in the text, so a word typed so far would
+        -- be no prefix of the word stored. Named by code point, since every database is sent this text, UTF8 or not.
         create or replace function {{schema}}.levee_search_fold(p text) returns text language sql immutable strict parallel safe
-          as $$ select pg_catalog.translate(pg_catalog.lower(pg_catalog.regexp_replace(pg_catalog.normalize(p collate {{SearchCollation}}, 'NFKD'), E'[\\u0300-\\u036f]', '', 'g')), 'ς', 'σ') $$;
+          as $$ select pg_catalog.translate(pg_catalog.lower(pg_catalog.regexp_replace(pg_catalog.normalize(p collate {{SearchCollation}}, 'NFKD'), E'[\\u0300-\\u036f]', '', 'g')), pg_catalog.chr(962), pg_catalog.chr(963)) $$;
 
         -- The version of what folds and classifies: words a generation made under another (ICU upgraded with the server) are
         -- made again beside it.

@@ -31,11 +31,11 @@ public sealed class SearchManagedTests(PostgresFixture postgres) : IClassFixture
     }
 
     /// <summary>A database of its own, its schema's owner a role that's no superuser: the owner's connection string and the app's.</summary>
-    private async Task<(string Owner, string App, string Master, string Role)> ManagedAsync(bool owns = true, string? locale = null)
+    private async Task<(string Owner, string App, string Master, string Role)> ManagedAsync(bool owns = true, string encoding = "UTF8", string? locale = null)
     {
         var (name, role) = ($"search_{Guid.CreateVersion7():N}", $"owner_{Guid.CreateVersion7():N}"[..30]);
         await postgres.ExecuteAsync($"create role {role} login password 'owner' nosuperuser nobypassrls nocreaterole nocreatedb");
-        var options = locale is null ? "" : $" template template0 encoding 'UTF8' locale '{locale}'";
+        var options = locale is null ? "" : $" template template0 encoding '{encoding}' locale '{locale}'";
         await postgres.ExecuteAsync(owns ? $"create database {name} owner {role}{options}" : $"create database {name}{options}");
         var master = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name }.ConnectionString;
         if (!owns)
@@ -194,5 +194,21 @@ public sealed class SearchManagedTests(PostgresFixture postgres) : IClassFixture
         Assert.Equal(1, await ScalarAsync(owner, "select count(*) from levee_search_index where relation = 'contacts'::regclass"));
         Assert.Equal(after, await ScalarAsync(owner, "select id from levee_search_index where relation = 'contacts'::regclass"));
         Assert.Equal(1, await HitsAsync(app, "acme", "okonkow"));
+    }
+
+    /// <summary>
+    /// Levee's text reaches every database, its search's included where none is declared: a LATIN1 one takes the schema and
+    /// its upgrade, twice, and refuses a search declared in it with its fix rather than with a character it can't hold.
+    /// </summary>
+    [Fact]
+    public async Task A_latin1_database_takes_levees_schema_and_upgrade_and_refuses_a_search_with_its_fix()
+    {
+        var (owner, _, _, _) = await ManagedAsync(encoding: "LATIN1", locale: "C");
+
+        await PostgresFixture.ExecuteOnAsync(owner, LeveeSchema.Upgrade() + LeveeSchema.Upgrade());
+        var refused = await Assert.ThrowsAsync<PostgresException>(() => PostgresFixture.ExecuteOnAsync(owner, LeveeSchema.DeclaredSearch(Model())));
+
+        Assert.Contains("UTF8", refused.MessageText, StringComparison.Ordinal);
+        Assert.StartsWith("Fix:", refused.Hint, StringComparison.Ordinal);
     }
 }
