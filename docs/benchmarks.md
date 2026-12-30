@@ -214,3 +214,63 @@ Nothing was refused.
 - **Sign-in:** hundreds of tokens a second in process. On macOS, a certificate's key (Development's own, loaded from a
   PFX) signed about a hundred times a second for the whole process on this machine, however many asked, so a dev Host's
   sign-in tops out there; the run held its keys in memory to measure sign-in itself.
+
+## Record search
+
+What [a search](search.md) costs against what an app writes by hand, each the whole EF statement as the app's least-privilege
+role under the table's scope policy, and what it adds to a write:
+
+```sh
+dotnet run -c Release --project benchmarks/Levee.Benchmarks -- search postgres:17-alpine   # or postgres:16-alpine
+```
+
+It starts Postgres in a container (`fsync=off`), makes a managed database's roles (a master, an owner that's no superuser,
+the app's role), and a million customers: a tenant of 500,000 (`big`) and a thousand of 500, named from a made-up vocabulary
+of 3,000 first names and 60,000 last names, skewed, with common real names mixed in. The same rows are searched by Levee,
+and by hand on a copy: `ILIKE` per word across both fields, ordered and limited, and `pg_trgm`'s `<%` over a GIN index of
+trigrams on the name; each by hand as an app writes it (the policy alone holds the tenant) and naming the tenant too, its
+column indexed. Each figure is the median of 15 runs after 2 to warm up, each image run alone. A server of the caller's own,
+passed as a third argument, is filled once and measured again.
+
+Apple M5 (10 cores), macOS 26.5, .NET 10.0.15, Postgres in Docker Desktop, 20 rows a page.
+
+| Read, Postgres 17 | Levee search | ILIKE by hand | ILIKE, tenant named | trigram by hand | trigram, tenant named |
+|---|---:|---:|---:|---:|---:|
+| tenant of 500, typo `jonh smth` | 2.6 ms | 28.2 ms | 0.7 ms | 27.7 ms | 1.0 ms |
+| tenant of 500, prefix `jo` | 1.5 ms | 28.7 ms | 0.6 ms | 27.4 ms | 0.8 ms |
+| tenant of 500,000, typo `jonh smth` | 36.0 ms | 170.8 ms | 170.6 ms | 517.2 ms | 520.2 ms |
+| tenant of 500,000, common name `john smith` | 36.0 ms | 171.5 ms | 174.3 ms | 532.4 ms | 533.0 ms |
+| tenant of 500,000, two-letter prefix `jo` | 16.9 ms | 159.7 ms | 160.9 ms | 404.5 ms | 403.4 ms |
+| tenant of 500,000, one word with a typo `micheal` | 27.3 ms | 171.5 ms | 177.8 ms | 459.0 ms | 461.0 ms |
+| tenant of 500,000, `john smith`, a filter keeping 1 in 5 | 35.3 ms | 72.8 ms | 72.2 ms | 533.8 ms | 536.3 ms |
+| tenant of 500,000, phone `(555) 0001234` | 11.6 ms | 170.8 ms | 171.7 ms | 492.6 ms | 495.8 ms |
+
+| Read, Postgres 16 | Levee search | ILIKE by hand | ILIKE, tenant named | trigram by hand | trigram, tenant named |
+|---|---:|---:|---:|---:|---:|
+| tenant of 500, typo `jonh smth` | 2.8 ms | 30.6 ms | 0.8 ms | 30.4 ms | 1.0 ms |
+| tenant of 500, prefix `jo` | 1.9 ms | 30.6 ms | 0.6 ms | 29.3 ms | 0.8 ms |
+| tenant of 500,000, typo `jonh smth` | 32.2 ms | 178.9 ms | 178.6 ms | 534.1 ms | 543.3 ms |
+| tenant of 500,000, common name `john smith` | 35.9 ms | 180.7 ms | 179.5 ms | 541.6 ms | 544.9 ms |
+| tenant of 500,000, two-letter prefix `jo` | 18.0 ms | 167.9 ms | 166.1 ms | 413.5 ms | 415.6 ms |
+| tenant of 500,000, one word with a typo `micheal` | 27.8 ms | 182.7 ms | 180.0 ms | 471.8 ms | 473.9 ms |
+| tenant of 500,000, `john smith`, a filter keeping 1 in 5 | 35.2 ms | 75.0 ms | 73.1 ms | 545.7 ms | 542.0 ms |
+| tenant of 500,000, phone `(555) 0001234` | 11.8 ms | 174.8 ms | 177.6 ms | 505.2 ms | 510.2 ms |
+
+| Write | searched | unsearched | unsearched, with a trigram index |
+|---|---:|---:|---:|
+| one row inserted, Postgres 17 | 1.0 ms | 0.5 ms | 0.5 ms |
+| 10,000 rows in one statement, Postgres 17 | 465.7 ms | 52.6 ms | 73.1 ms |
+| one row inserted, Postgres 16 | 1.0 ms | 0.6 ms | 0.5 ms |
+| 10,000 rows in one statement, Postgres 16 | 485.8 ms | 58.8 ms | 79.9 ms |
+
+Filling a million rows after their migration took about 4 minutes (about 5,000 rows a second), a batch per transaction.
+
+- **A large tenant:** a search reads Levee's own tables, outside the policy, then its candidates back by key, so it costs what
+  its words match, not what the tenant holds: 5 to 15 times faster than ILIKE by hand, which reads every row of the tenant
+  whether or not it names it, and finds no typo.
+- **A small tenant:** a search by hand that leaves the tenant to the policy reads the whole table (about 30 ms here); one
+  that names it reads only its rows, under a millisecond, a little faster than Levee's search (about 2 ms), which pays for
+  its function and its ranking.
+- **A write** pays for its words in its own transaction: about half a millisecond for a row, and for a statement of 10,000
+  rows about 8 to 9 times what the same insert costs unsearched (about 20,000 rows a second). An update that changes no
+  searched field rewrites nothing of them.

@@ -1251,6 +1251,20 @@ The drain … couldn't connect to the database as its role: … Fix: set the dra
 The drain … wakes on commit, and this process works its queue on a jobs data source that pools … connections: Oxbow's LISTEN and the drains' wakes each hold one for as long as the Host runs, leaving too few to fetch, complete and enqueue jobs with. Fix: let the jobs login pool … or more, Postgres:Logins:<YourJobsLogin>:MaxConnections at least … (one is kept beside), or a Maximum Pool Size of … or more on the data source AddLeveeOxbow is handed.
 ```
 
+## Search
+
+### Search ungranted
+
+```text wrap
+The app's role can't run Levee's search (…), so every search would fail. Fix: run Levee's grants again as the owner, after the migration that installed it (LeveeSchema.Grants("<your_app_role>")).
+```
+
+### Search unheld
+
+```text wrap
+A searched table isn't held as Levee holds it, so a search could miss a row or answer an old one: …. Fix: migrationBuilder.EnableDeclaredSearch(TargetModel) in a migration after the change; a table still filling is filled by LeveeSchema.FillSearch() run as the owner after the migrations, as the Tool runs it.
+```
+
 ## Security
 
 ### Assignable undeclared

@@ -262,6 +262,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         {
             refusals.Add(FeedChecks.FeedUnheld.Format(string.Join("; ", feeds.Order(StringComparer.Ordinal))));
         }
+        refusals.AddRange(await SearchesUnheldAsync(ct));
         foreach (var module in modules ?? [])
         {
             refusals.AddRange(await module.IsolationAsync(db, ct));
@@ -361,6 +362,34 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         }
         return unheld;
     }
+
+    /// <summary>
+    /// Each table the model declares searched with its search as declared, ready, under the isolation it was installed under and
+    /// kept by its triggers, and the role able to run it; and no table searched that the model doesn't declare. Asked of Levee's
+    /// own function only once the role may run it, so a missing grant is named rather than failing the check's transaction.
+    /// </summary>
+    private async Task<List<string>> SearchesUnheldAsync(CancellationToken ct)
+    {
+        var declared = Searches.Of(db.Model).Select(s => $"{AuditedAggregate.RelationOf((Microsoft.EntityFrameworkCore.Metadata.IEntityType)s.Type)}|{s.Definition}").ToArray();
+        var reach = await db.Database.SqlQuery<SearchReach>(System.Runtime.CompilerServices.FormattableStringFactory.Create($"""
+            select to_regprocedure('{Schema}.levee_search_problems(text[])') is not null as "Installed",
+              coalesce(has_function_privilege(to_regprocedure('{Schema}.levee_search_problems(text[])'), 'execute')
+                and has_function_privilege(to_regprocedure('{Schema}.levee_search(regclass, text, integer)'), 'execute'), false) as "Granted"
+            """)).SingleAsync(ct);
+        if (!reach.Installed)
+        {
+            return declared.Length == 0 ? [] : [SearchChecks.SearchUnheld.Format(string.Join("; ", declared.Select(d => $"{d.Split('|')[0].Replace("\"", "", StringComparison.Ordinal)}: no search installed")))];
+        }
+        if (!reach.Granted)
+        {
+            return [SearchChecks.SearchUngranted.Format(Schema)];
+        }
+        var problems = await db.Database.SqlQuery<string>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+            $"select p as \"Value\" from {Schema}.levee_search_problems({{0}}) p", new object[] { declared })).ToListAsync(ct);
+        return problems.Count == 0 ? [] : [SearchChecks.SearchUnheld.Format(string.Join("; ", problems.Select(p => p.Replace("\"", "", StringComparison.Ordinal)).Order(StringComparer.Ordinal)))];
+    }
+
+    private sealed record SearchReach(bool Installed, bool Granted);
 
     private string Schema => db.LeveeSchemaName();
 
@@ -788,6 +817,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                         // Any other integrity rule, or a trigger's refusal, at a statement or at COMMIT (deferred): not transient.
                         _ when pg.SqlState.StartsWith("23", StringComparison.Ordinal) || pg.SqlState == PostgresErrorCodes.RaiseException =>
                             Error.Conflict(LeveeErrors.ConstraintViolation, $"The database refused it ({pg.ConstraintName ?? pg.MessageText})."),
+                        LeveeSchema.SearchInputState => Error.Validation(LeveeErrors.InvalidInput, pg.MessageText),
+                        LeveeSchema.SearchFillingState => Error.Unavailable(LeveeErrors.StoreUnavailable, "The search is still being built; try again."),
                         // A value its column's type refuses, such as a scope key that isn't the policy's uuid. The rest of class 22
                         // (division by zero, a bad regex) is the SQL's own bug.
                         "22P02" or "22003" or "22001" or "22007" or "22008" or "22021" or "22P05" =>

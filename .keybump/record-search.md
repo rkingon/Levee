@@ -1,0 +1,26 @@
+---
+bump: minor
+---
+
+## Levee
+- **`SearchPage<T>`:** a page of a record search, best first, and whether its candidates were capped (`Truncated`).
+
+## Levee.EntityFrameworkCore
+- **Record search:** `e.HasSearch(s => s.Words(...).Email(...).Phone(...).Code(...))` on a table one scope's,
+  `migrationBuilder.EnableDeclaredSearch(TargetModel)` in its migration, and `query.SearchAsync(text, take, ct)`: typos
+  forgiven (a swap of neighbours one mistake), the last word a prefix, words in any order across fields with case, accents
+  and punctuation ignored, identifiers matched whole by their own normalisation, a phone also by its end from seven digits;
+  ranked, with the app's filters applied before the page, in one statement. On a million rows, 12 to 36 ms where a search
+  by hand takes 160 to 540 ms. A table under any other isolation is refused with its fix.
+- **`LeveeSchema.FillSearch()`:** fills a searched table its migration left filling (more than 10,000 rows), a batch per
+  transaction; the Tool runs it after the migrations.
+- **`UpgradeLeveeSchema`** writes a search's code in place where a later release changes only that, and fills a new
+  generation, the old one answering meanwhile, where it changes how words are stored.
+- A Host doesn't start while a declared search isn't installed as declared, kept by its triggers, under the isolation it was
+  installed under, or runnable by the app's role.
+
+## Levee.Testing
+- `LeveePostgres` fills a searched table its migrations left filling, as the Tool does.
+
+## Docs
+- [Record search](https://github.com/rkingon/Levee/blob/main/docs/search.md), its benchmarks, and the Tool's fill step.

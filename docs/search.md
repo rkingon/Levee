@@ -1,0 +1,177 @@
+# Record search
+
+## Levee decides
+
+A search box finds a record from whatever someone half remembers, so Levee keeps a table's words and identifiers in tables
+of its own, in step with every write in the writer's transaction, and answers a search from them through one function that
+holds the caller to the table's own policy. A search written by hand (`ILIKE '%' || text || '%'`, `pg_trgm` on the table, a
+normalised column of the app's own) reads every row of the table: row-level security keeps Postgres from using a trigram or
+pattern index under the policy, and the hand-written versions drift in how they fold case and accents, and treat `%` and `_`
+as patterns.
+
+## You write
+
+The fields a record is found by, on its mapping: words (typos forgiven, the last word a prefix, in any order across fields,
+case, accents and punctuation ignored) and identifiers, each matched whole by its own normalisation:
+
+<!-- snippet: search-model -->
+```csharp
+public static void MapCustomers(this ModelBuilder modelBuilder) =>
+    modelBuilder.Entity<Customer>(e =>
+    {
+        e.ToTable(CustomersTable);
+        e.HasKey(c => c.Id);
+        // Found by their words, typos forgiven, in any order across both fields, and by their email or phone whole.
+        e.HasSearch(s => s.Words(c => c.Name, c => c.Company).Email(c => c.Email).Phone(c => c.Phone));
+    });
+```
+<!-- end-snippet -->
+
+The migration EF writes for it installs it, after the table's isolation:
+
+<!-- snippet: search-migration -->
+```csharp
+migrationBuilder.EnableScopeIsolation("customers", "Tenant"); // one tenant's rows: the only isolation a search holds yet
+migrationBuilder.EnableDeclaredSearch(TargetModel); // each table's search as its mapping declared it when this was written
+```
+<!-- end-snippet -->
+
+The read, in the Adapters: the entity's set and its filters, searched, then mapped:
+
+<!-- snippet: search-read -->
+```csharp
+internal sealed class EfCustomerSearch(AppDbContext db) : ICustomerSearch
+{
+    // The set and its filters, searched, then mapped. Row-level security holds what's found and what's read to the tenant.
+    public async Task<SearchPage<CustomerView>> FindAsync(string text, int take, CancellationToken ct)
+    {
+        var page = await db.Set<Customer>().AsNoTracking().Where(c => !c.Archived).SearchAsync(text, take, ct);
+        return new SearchPage<CustomerView>([.. page.Rows.Select(c => new CustomerView(c.Id, c.Name, c.Company))], page.Truncated);
+    }
+}
+```
+<!-- end-snippet -->
+
+behind a port the operation's handler reads, answering a contract that says when the search should be narrowed:
+
+<!-- snippet: search-contract -->
+```csharp
+[Operation("customers.find", "member", Summary = "The tenant's customers a search box's text finds, best first.")]
+public sealed record FindCustomers(string Tenant, string Text) : IOperation<CustomersFound>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+// Truncated: more than a thousand customers matched, so some the page could have shown were left out: type more.
+public sealed record CustomersFound(IReadOnlyList<CustomerView> Customers, bool Truncated);
+```
+<!-- end-snippet -->
+
+A table too large to fill inside its migration's one transaction (more than 10,000 rows) is left filling by it, and filled
+by the Tool after the migrations, a batch per transaction, so the running release's writes go on between batches:
+
+<!-- snippet: tool-fill-search -->
+```csharp
+// A searched table its migration left filling (one too large to fill in a migration's one transaction), filled a batch
+// at a time, each committed, so the running release's writes go on between them: nothing where every search is ready.
+await using (var fill = new NpgsqlCommand(LeveeSchema.FillSearch(), connection))
+{
+    fill.CommandTimeout = 0;
+    await fill.ExecuteNonQueryAsync(ct);
+}
+```
+<!-- end-snippet -->
+
+**Held:** the search answers only rows the table's policy shows the caller, by the function the app's role alone may run,
+which compares each stored row's own scope byte for byte as the policy does and re-reads each answer from the table; the
+app's filter is applied before the page is taken, in one statement; a `[Secret]` or sealed field, a field that isn't text,
+and a key of more than one column are refused as the model is built
+([run-time checks](reference/run-time-checks.md#search)); a table under any isolation but one scope's alone is refused by
+its migration; a Host doesn't start while a declared search isn't installed as declared, kept by its triggers or under the
+isolation it was installed under, or while the role can't run it ([startup checks](reference/startup-checks.md#search));
+Levee's tables of words are never the app's role's, through any number of grants. **You decide:** which fields are words and
+which are identifiers, how many typos a word forgives (`s.Typos(SearchTypos.Fewer)` or `SearchTypos.None`), the filters a
+search reads under, and how many rows a page shows (1 to 100).
+
+## What a search matches
+
+- **Words.** A field's words are its whitespace-separated parts, each folded (lower case, accents dropped by Unicode
+  decomposition) with its punctuation dropped, so `F-150` is `f150` and `O'Brien` is `obrien`; a part punctuation split is
+  kept whole and as each run of letters and digits (`smith-jones` is `smithjones`, `smith` and `jones`). Every word of the
+  search must match a word of the row, in any field, in any order.
+- **How a word matches.** Exactly; as a prefix, for the last word, from two letters (`joh` finds `John`); inside a word, from
+  three letters (`smith` finds `Goldsmith`); or with typos: none in a word of one or two letters, one in three to five, two
+  beyond (`SearchTypos.Fewer`: none up to four, one up to eight). A swap of two neighbouring letters is one mistake
+  (`jhon` finds `John`). A word with a digit in it is never forgiven one.
+- **Identifiers.** Each matches the whole search, never fuzzily. An email is trimmed and its case folded, whole; a `+` or a
+  `.` stays part of it, so `jane.doe@acme.com` and `janedoe@acme.com` stay two. A code is folded, letters and digits only
+  (`ord-0012` is `ORD0012`). A phone is its digits, whole, or, typed with 7 digits or more, as the end of the stored number
+  (`(415) 555-0123` finds `+1 415 555 0123`), ranked below a whole match.
+- **Best first.** An identifier matched whole, then a phone's end, then by how the words match, each word scored exact,
+  prefix, inside a word, then by its typos; then by key, so the order is stable.
+- **Text, never patterns.** `%`, `_` and `\` are punctuation, dropped like any; a search of nothing but punctuation, or blank,
+  finds nothing. A search past 256 characters or 8 words is answered `input.invalid`.
+
+## A page, and when it's capped
+
+`SearchAsync` ranks at most a thousand candidates in the caller's scope, then left joins them to the rows the query's filters
+keep, so the filters are applied before the page is taken: a common name whose first hundred candidates the filter drops
+still finds the next. Past a thousand, `Truncated` says the filters may have kept rows left out past the cap, on an empty page
+too: the reader narrows the search (another word, a longer one). `SearchAsync` takes the set with `Where` only (and
+`AsNoTracking`, `AsTracking`, `TagWith`); a projection, an order or a join is refused, and is the app's after.
+
+## What it costs
+
+On Postgres 16 and 17, a million rows, the whole EF statement as the app's role ([benchmarks](benchmarks.md#record-search)):
+a search in a tenant of 500 rows takes 1.5 to 3 ms, and in a tenant of 500,000, 12 to 36 ms, where ILIKE by hand takes 160
+to 180 ms and `pg_trgm` by hand 400 to 540 ms. A naive search by hand in a small tenant reads the whole table (about 30 ms);
+one that names the tenant explicitly reads only its rows (under 1 ms), a little faster than Levee's search there.
+
+Every write pays for its words in its own transaction: an insert of one row about half a millisecond more than unsearched
+(1.0 ms against 0.5), and an insert of 10,000 rows in one statement about 8 to 9 times as long (470 to 490 ms against 53 to
+59). An app importing millions of rows should expect around 20,000 rows a second into a searched table, and can import into
+the table before declaring its search, letting the migration's fill (about 5,000 rows a second, between the app's writes)
+build it after. An update that changes none of the searched fields, the scope or the key rewrites nothing of them.
+
+## Installing and upgrading
+
+`EnableDeclaredSearch(TargetModel)` installs everything it needs where it's missing: Levee's search functions, the
+`fuzzystrmatch` extension (trusted from Postgres 13, so an owner with `CREATE` on the database makes it; an extension an
+administrator put in another schema is taken there), and each declared table's tables of words, triggers and fill. An app
+declaring no search installs nothing. It's core, not a module, so a migration never calls what a later step of the Tool
+installs ([why](decisions/search-is-levees-core-not-a-module.md)).
+
+Its migration replayed changes nothing; a declaration changed (a field added or dropped, an identifier's kind, the key), or
+the table's isolation, makes a new generation of its words, filled beside the old one, which answers until it's ready; a
+field dropped leaves none of its words once it is. A table no longer declared searched keeps none of them. A later Levee
+release that changes only the code of a generation writes it in place in `UpgradeLeveeSchema`, with nothing filled again; one
+that changes how words are made fills a new generation the same way
+([decision](decisions/search-generations-upgraded-in-place.md)).
+
+## What holds it
+
+- **Its function.** The app's role reaches Levee's search only through `levee_search`, a function of the owner's that
+  answers the rows whose stored scope is the caller's, compared as the table's policy compares it, and re-reads each answer
+  from the table under its policy. It refuses a table whose isolation changed since it was installed (`LVS04`), or whose read
+  the caller was refused. Its tables are the owner's alone: no grant of Levee's reaches them, and a Host's start refuses any
+  table the role reaches without row-level security.
+- **Its triggers.** Every insert, update, delete and truncate, set-based or raw SQL, cascades included, keeps the words in
+  the writer's transaction, from the row as it's stored after the statement (an app's own trigger included); a write rolled
+  back keeps none. A word whose last use is gone is dropped in the same transaction, so a `[Personal]` value changed,
+  cleared or deleted leaves none of its words.
+- **One scope's tables alone, for now.** A partition's, a parent's, a shared or platform-only table, a holder's, and a
+  partitioned or inherited table are refused by the migration, each with its fix, until each is proven
+  ([open](decisions/search-on-other-isolations.md)).
+- **Its checks.** As the model is built ([run-time checks](reference/run-time-checks.md#search)); as its migration runs
+  (an isolation other than one scope's alone, a partitioned or inherited table, an extension it can't make or reach, each
+  named with its fix); and as a Host starts ([startup checks](reference/startup-checks.md#search)).
+
+## Your choice
+
+Which fields are words and which identifiers, the strictness of typos, the filters and the page's size. None of how a word
+is folded or ranked, on purpose: one normalisation for every table and every app is what keeps a row's words and a query's
+the same.
+
+## Not here
+
+None yet.

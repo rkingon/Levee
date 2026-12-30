@@ -54,6 +54,16 @@ public static class OwnerWork
         }
         await using var connection = await owner.OpenConnectionAsync(ct);
 
+        // begin-snippet: tool-fill-search
+        // A searched table its migration left filling (one too large to fill in a migration's one transaction), filled a batch
+        // at a time, each committed, so the running release's writes go on between them: nothing where every search is ready.
+        await using (var fill = new NpgsqlCommand(LeveeSchema.FillSearch(), connection))
+        {
+            fill.CommandTimeout = 0;
+            await fill.ExecuteNonQueryAsync(ct);
+        }
+        // end-snippet
+
         // begin-snippet: tool-jobs-schema
         // Oxbow's tables, Levee's guard on them, the job table named for processes' keys, every deploy: installed the first
         // time, and after that Oxbow's migrations past the version installed, with Levee's guard brought up to this release.

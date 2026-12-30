@@ -14,6 +14,11 @@ using Sample.Adapters;
 using Sample.Contracts;
 using Testcontainers.PostgreSql;
 
+if (args is ["search", ..])
+{
+    await Levee.Benchmarks.SearchBenchmark.RunAsync(args.Length > 1 ? args[1] : "postgres:17-alpine", args.Length > 2 ? args[2] : null);
+    return;
+}
 BenchmarkRunner.Run<Levee.Benchmarks.PipelineBenchmarks>(args: args);
 
 namespace Levee.Benchmarks

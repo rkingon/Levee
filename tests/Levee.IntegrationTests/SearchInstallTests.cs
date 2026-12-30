@@ -1,0 +1,659 @@
+using Levee.EntityFrameworkCore;
+using Levee.Generated;
+using Levee.Oxbow;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Npgsql;
+
+namespace Levee.IntegrationTests;
+
+internal sealed class RefusedRow
+{
+    public Guid Id { get; init; }
+
+    public required string Tenant { get; init; }
+
+    public string? Holder { get; init; }
+
+    public required string Name { get; init; }
+}
+
+/// <summary>One searched table, a model of its own per table: each isolation a search refuses, and those it fills.</summary>
+internal abstract class RefusedDb(DbContextOptions options, string table) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddLeveeAudit();
+        modelBuilder.Entity<RefusedRow>(e =>
+        {
+            e.ToTable(table);
+            e.HasKey(r => r.Id);
+            e.HasSearch(s => s.Words(r => r.Name));
+        });
+    }
+}
+
+internal sealed class PartitionRows(DbContextOptions<PartitionRows> options) : RefusedDb(options, "refused_partition")
+{
+    public const string Table = "refused_partition";
+}
+
+internal sealed class PartitionReadRows(DbContextOptions<PartitionReadRows> options) : RefusedDb(options, "refused_partition_read")
+{
+    public const string Table = "refused_partition_read";
+}
+
+internal sealed class SharedRows(DbContextOptions<SharedRows> options) : RefusedDb(options, "refused_shared")
+{
+    public const string Table = "refused_shared";
+}
+
+internal sealed class PlatformRows(DbContextOptions<PlatformRows> options) : RefusedDb(options, "refused_platform")
+{
+    public const string Table = "refused_platform";
+}
+
+internal sealed class HeldRows(DbContextOptions<HeldRows> options) : RefusedDb(options, "refused_held")
+{
+    public const string Table = "refused_held";
+}
+
+internal sealed class OpenRows(DbContextOptions<OpenRows> options) : RefusedDb(options, "refused_open")
+{
+    public const string Table = "refused_open";
+}
+
+internal sealed class OwnPolicyRows(DbContextOptions<OwnPolicyRows> options) : RefusedDb(options, "refused_own_policy")
+{
+    public const string Table = "refused_own_policy";
+}
+
+internal sealed class PartitionedRows(DbContextOptions<PartitionedRows> options) : RefusedDb(options, "refused_partitioned")
+{
+    public const string Table = "refused_partitioned";
+}
+
+internal sealed class RestoredRows(DbContextOptions<RestoredRows> options) : RefusedDb(options, "restored")
+{
+    public const string Table = "restored";
+}
+
+internal sealed class NullableRows(DbContextOptions<NullableRows> options) : RefusedDb(options, "searched_nullable")
+{
+    public const string Table = "searched_nullable";
+}
+
+internal sealed class ForgottenRows(DbContextOptions<ForgottenRows> options) : RefusedDb(options, "forgotten")
+{
+    public const string Table = "forgotten";
+}
+
+internal sealed class PopulatedRows(DbContextOptions<PopulatedRows> options) : RefusedDb(options, "populated")
+{
+    public const string Table = "populated";
+}
+
+/// <summary>Contacts as an earlier declaration had them: the note searched no more.</summary>
+internal sealed class ContactsWithoutNoteDb(DbContextOptions<ContactsWithoutNoteDb> options) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddLeveeAudit();
+        modelBuilder.Entity<Contact>(e =>
+        {
+            e.ToTable("contacts");
+            e.HasKey(c => c.Id);
+            e.HasSearch(s => s.Words(c => c.Name, c => c.Company).Email(c => c.Email).Phone(c => c.Phone).Code(c => c.Code));
+        });
+        modelBuilder.Entity<ContactCard>(e =>
+        {
+            e.ToTable("contact_cards");
+            e.Property(c => c.Id).HasConversion(id => id.Value, value => new ContactCardId(value));
+            e.HasKey(c => c.Id);
+            e.HasSearch(s => s.Words(c => c.Name));
+        });
+    }
+}
+
+/// <summary>The same tables, searched no more.</summary>
+internal sealed class ContactsUnsearchedDb(DbContextOptions<ContactsUnsearchedDb> options) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddLeveeAudit();
+        modelBuilder.Entity<Contact>(e =>
+        {
+            e.ToTable("contacts");
+            e.HasKey(c => c.Id);
+        });
+        modelBuilder.Entity<ContactCard>(e =>
+        {
+            e.ToTable("contact_cards");
+            e.Property(c => c.Id).HasConversion(id => id.Value, value => new ContactCardId(value));
+            e.HasKey(c => c.Id);
+        });
+    }
+}
+
+/// <summary>Installing a search: what it refuses, what it grants, what a Host's start holds, and how a table is filled.</summary>
+public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static IModel ModelOf<TContext>()
+        where TContext : DbContext
+    {
+        using var db = (TContext)Activator.CreateInstance(typeof(TContext), new DbContextOptionsBuilder<TContext>().UseNpgsql("Host=localhost").Options)!;
+        return db.GetService<IDesignTimeModel>().Model;
+    }
+
+    private static string Table(string name) =>
+        $"""create table if not exists {name} ("Id" uuid primary key, "Tenant" text not null, "Holder" text, "Name" text not null);""";
+
+    private static string NewTenant() => $"t{Guid.CreateVersion7():N}";
+
+    [Fact]
+    public async Task An_app_that_declares_no_search_installs_nothing()
+    {
+        var name = $"nosearch_{Guid.CreateVersion7():N}";
+        await postgres.DatabaseAsync(name);
+        var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name }.ConnectionString;
+        async Task<long> CountAsync(string sql)
+        {
+            await using var connection = new NpgsqlConnection(owner);
+            await connection.OpenAsync(Ct);
+            await using var command = new NpgsqlCommand(sql, connection);
+            return (long)(await command.ExecuteScalarAsync(Ct))!;
+        }
+
+        Assert.Equal(0, await CountAsync("select count(*) from pg_extension where extname = 'fuzzystrmatch'"));
+        Assert.Equal(0, await CountAsync("select count(*) from pg_class where relname like 'levee_search%'"));
+        Assert.Equal(0, await CountAsync("select count(*) from pg_proc where proname like 'levee_search%'"));
+        // A model declaring none, with nothing installed, still runs clean, and installs nothing either.
+        await PostgresFixture.ExecuteOnAsync(owner, LeveeSchema.DeclaredSearch(ModelOf<ContactsUnsearchedDb>()) + LeveeSchema.FillSearch());
+        Assert.Equal(0, await CountAsync("select count(*) from pg_proc where proname like 'levee_search%'"));
+    }
+
+    [Fact]
+    public async Task Every_isolation_but_one_scopes_alone_is_refused_with_its_fix()
+    {
+        await postgres.ExecuteAsync($"""
+            {Table(PartitionRows.Table)} {LeveeSchema.PartitionIsolation(PartitionRows.Table, "Tenant")}
+            {Table(PartitionReadRows.Table)} {LeveeSchema.PartitionReadOnly(PartitionReadRows.Table, "Tenant")}
+            {Table(SharedRows.Table)} {LeveeSchema.Shared(SharedRows.Table)}
+            {Table(PlatformRows.Table)} {LeveeSchema.PlatformOnly(PlatformRows.Table)}
+            {Table(HeldRows.Table)} {LeveeSchema.Isolation(HeldRows.Table, "Tenant")} {LeveeSchema.HolderIsolation(HeldRows.Table, "Holder")}
+            {Table(OpenRows.Table)}
+            {Table(OwnPolicyRows.Table)}
+            alter table {OwnPolicyRows.Table} enable row level security;
+            alter table {OwnPolicyRows.Table} force row level security;
+            create policy levee_scope on {OwnPolicyRows.Table} using ("Tenant" = current_setting('levee.scope', true));
+            create table {PartitionedRows.Table} ("Id" uuid not null, "Tenant" text not null, "Holder" text, "Name" text not null, primary key ("Id", "Tenant")) partition by list ("Tenant");
+            """);
+
+        foreach (var (model, said) in new[]
+        {
+            (ModelOf<PartitionRows>(), "isn't the one EnableScopeIsolation writes"),
+            (ModelOf<PartitionReadRows>(), "one scope's alone"),
+            (ModelOf<SharedRows>(), "one scope's alone"),
+            (ModelOf<PlatformRows>(), "one scope's alone"),
+            (ModelOf<HeldRows>(), "one scope's alone"),
+            (ModelOf<OpenRows>(), "one scope's alone"),
+            (ModelOf<OwnPolicyRows>(), "isn't the one EnableScopeIsolation writes"),
+            (ModelOf<PartitionedRows>(), "partitioned or inherited"),
+        })
+        {
+            var refused = await Assert.ThrowsAsync<PostgresException>(() => postgres.ExecuteAsync(LeveeSchema.DeclaredSearch(model)));
+            Assert.Contains(said, refused.MessageText, StringComparison.Ordinal);
+            Assert.StartsWith("Fix:", refused.Hint, StringComparison.Ordinal);
+        }
+        Assert.Equal(0, await postgres.CountAsync("""
+            select count(*) from pg_trigger where tgname like 'levee_search%' and tgrelid::regclass::text like 'refused%'
+            """));
+    }
+
+    [Fact]
+    public async Task A_nullable_scope_is_searched_by_the_platform_alone_and_its_words_go_with_its_last_row()
+    {
+        await postgres.ExecuteAsync($"""
+            create table {NullableRows.Table} ("Id" uuid primary key, "Tenant" text, "Holder" text, "Name" text not null);
+            {LeveeSchema.Isolation(NullableRows.Table, "Tenant")}
+            {LeveeSchema.DeclaredSearch(ModelOf<NullableRows>())}
+            {LeveeSchema.Grants("app")}
+            """);
+        var id = Guid.CreateVersion7();
+        await postgres.ExecuteAsync($"""insert into {NullableRows.Table} values ('{id}', null, null, 'Orphanxq Row')""");
+
+        Assert.Equal(1, await HitsAsync(NullableRows.Table, "", "orphanxq", platform: true));
+        Assert.Equal(0, await HitsAsync(NullableRows.Table, "", "orphanxq"));
+        Assert.Equal(0, await HitsAsync(NullableRows.Table, "''", "orphanxq"));
+        await postgres.ExecuteAsync($"""delete from {NullableRows.Table} where "Id" = '{id}'""");
+        var generation = await postgres.TextAsync($"select id from levee_search_index where relation = '{NullableRows.Table}'::regclass");
+        Assert.Equal(0, await postgres.CountAsync($"select count(*) from levee_search_{generation}_words where term = 'orphanxq'"));
+    }
+
+    /// <summary>How many hits <c>levee_search</c> answers the app's role in <paramref name="scope"/>.</summary>
+    private async Task<long> HitsAsync(string table, string scope, string text, bool platform = false, string? connection = null)
+    {
+        await using var app = new NpgsqlConnection(connection ?? postgres.App);
+        await app.OpenAsync(Ct);
+        await using var tx = await app.BeginTransactionAsync(Ct);
+        await using var set = new NpgsqlCommand("select set_config('levee.scope', $1, true), set_config('levee.platform', $2, true)", app, tx);
+        set.Parameters.AddWithValue(scope);
+        set.Parameters.AddWithValue(platform ? "on" : "off");
+        await set.ExecuteNonQueryAsync(Ct);
+        await using var search = new NpgsqlCommand($"select count(*) from public.levee_search('{table}', $1, 1000)", app, tx);
+        search.Parameters.AddWithValue(text);
+        return (long)(await search.ExecuteScalarAsync(Ct))!;
+    }
+
+    private async Task ContactsAsync()
+    {
+        if (await postgres.CountAsync("select count(*) from pg_class where relname = 'contacts'") == 0)
+        {
+            await using var db = new ContactsDb(new DbContextOptionsBuilder<ContactsDb>().UseNpgsql(postgres.Owner).Options);
+            await postgres.ExecuteAsync($"""
+                {SearchTests.Migration(null, db)}
+                {LeveeSchema.Isolation("contacts", "Tenant")}
+                {LeveeSchema.Isolation("contact_cards", "Tenant")}
+                {LeveeSchema.DeclaredSearch(ModelOf<ContactsDb>())}
+                """);
+        }
+    }
+
+    [Fact]
+    public async Task Levees_tables_of_words_are_never_the_apps_roles_through_two_grants_and_the_drains_role_cant_search()
+    {
+        await ContactsAsync();
+        var generation = await postgres.TextAsync("select id from levee_search_index where relation = 'contacts'::regclass");
+        await postgres.ExecuteAsync(LeveeSchema.Grants("app"));
+        await postgres.ExecuteAsync(LeveeSchema.Grants("app"));
+        await postgres.ExecuteAsync(LeveeSchema.DrainGrants("drain"));
+        var tenant = NewTenant();
+        await postgres.ExecuteAsync($"""insert into contacts ("Id", "Tenant", "Name", "Active") values (gen_random_uuid(), '{tenant}', 'Granted Okafor', true)""");
+
+        Assert.Equal(1, await HitsAsync("contacts", tenant, "okafor"));
+        foreach (var table in new[] { "words", "terms", "keys" })
+        {
+            var refused = await Assert.ThrowsAsync<PostgresException>(() => AsAsync(postgres.App, $"select count(*) from levee_search_{generation}_{table}"));
+            Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
+        }
+        foreach (var function in new[] { $"levee_search_{generation}_find(true, null, '{{a}}', null, null, null, 10)", $"levee_search_{generation}_sync(array[gen_random_uuid()], false)" })
+        {
+            var refused = await Assert.ThrowsAsync<PostgresException>(() => AsAsync(postgres.App, $"select * from {function}"));
+            Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
+        }
+        var drained = await Assert.ThrowsAsync<PostgresException>(() => AsAsync(postgres.Drain, "select * from levee_search('contacts', 'okafor', 10)"));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, drained.SqlState);
+        // No definer of search's is PUBLIC's to run.
+        Assert.Equal(0, await postgres.CountAsync("""
+            select count(*) from pg_proc p cross join lateral aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) x
+            where p.proname like 'levee_search%' and p.prosecdef and x.grantee = 0
+            """));
+    }
+
+    private static async Task AsAsync(string login, string sql)
+    {
+        await using var connection = new NpgsqlConnection(login);
+        await connection.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync(Ct);
+    }
+
+    [Fact]
+    public async Task A_role_whose_read_of_the_table_was_revoked_is_refused_its_search_too()
+    {
+        await ContactsAsync();
+        var tenant = NewTenant();
+        await postgres.ExecuteAsync($"""insert into contacts ("Id", "Tenant", "Name", "Active") values (gen_random_uuid(), '{tenant}', 'Revoked Amari', true)""");
+        try
+        {
+            await postgres.ExecuteAsync("revoke select on contacts from app");
+            var refused = await Assert.ThrowsAsync<PostgresException>(() => HitsAsync("contacts", tenant, "amari"));
+            Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
+        }
+        finally
+        {
+            await postgres.ExecuteAsync(LeveeSchema.Grants("app"));
+        }
+    }
+
+    [Fact]
+    public async Task Running_it_again_changes_nothing_and_a_field_dropped_from_the_declaration_leaves_none_of_its_words()
+    {
+        await ContactsAsync();
+        var tenant = NewTenant();
+        await postgres.ExecuteAsync($"""insert into contacts ("Id", "Tenant", "Name", "Active", "Note") values (gen_random_uuid(), '{tenant}', 'Dropped Field', true, 'secretnotexq')""");
+        var before = await postgres.TextAsync("select id from levee_search_index where relation = 'contacts'::regclass");
+
+        await postgres.ExecuteAsync(LeveeSchema.DeclaredSearch(ModelOf<ContactsDb>()));
+        Assert.Equal(before, await postgres.TextAsync("select id from levee_search_index where relation = 'contacts'::regclass"));
+        Assert.Equal(1, await HitsAsync("contacts", tenant, "secretnotexq"));
+
+        await postgres.ExecuteAsync(LeveeSchema.DeclaredSearch(ModelOf<ContactsWithoutNoteDb>()));
+        var after = await postgres.TextAsync("select id from levee_search_index where relation = 'contacts'::regclass");
+        Assert.NotEqual(before, after);
+        Assert.Equal(0, await postgres.CountAsync($"select count(*) from pg_class where relname like 'levee\\_search\\_{before}\\_%'"));
+        Assert.Equal(0, await postgres.CountAsync($"select count(*) from levee_search_{after}_words where term = 'secretnotexq'"));
+        Assert.Equal(0, await HitsAsync("contacts", tenant, "secretnotexq"));
+        Assert.Equal(1, await HitsAsync("contacts", tenant, "dropped"));
+
+        await postgres.ExecuteAsync(LeveeSchema.DeclaredSearch(ModelOf<ContactsDb>()));
+    }
+
+    [Fact]
+    public async Task A_table_no_longer_declared_searched_keeps_none_of_its_words_and_a_start_refuses_a_search_it_doesnt_declare()
+    {
+        await ContactsAsync();
+        await postgres.ExecuteAsync($"""
+            create table forgotten ("Id" uuid primary key, "Tenant" text not null, "Holder" text, "Name" text not null);
+            {LeveeSchema.Isolation("forgotten", "Tenant")}
+            """);
+        await postgres.ExecuteAsync(SearchOf("forgotten"));
+        Assert.Equal(1, await postgres.CountAsync("select count(*) from levee_search_index where relation = 'forgotten'::regclass"));
+
+        using (var host = HostOf<ContactsDb>())
+        {
+            var refused = await Assert.ThrowsAnyAsync<Exception>(() => host.StartAsync(Ct));
+            Assert.Contains("forgotten: searched, but not declared searched", refused.ToString(), StringComparison.Ordinal);
+        }
+        await postgres.ExecuteAsync(LeveeSchema.DeclaredSearch(ModelOf<ContactsDb>()));
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_search_index where relation = 'forgotten'::regclass"));
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from pg_trigger where tgrelid = 'forgotten'::regclass"));
+    }
+
+    /// <summary>A table's search, as a model mapping only it would install it, the registry's other tables left as they are.</summary>
+    private static string SearchOf(string table, IModel? model = null)
+    {
+        model ??= ModelOf<ForgottenRows>();
+        var sql = LeveeSchema.DeclaredSearch(model);
+        // Only the install: the reconciliation after it would drop every table this model doesn't declare.
+        return sql[..sql.LastIndexOf("do $levee$", StringComparison.Ordinal)];
+    }
+
+    private IHost HostOf<TContext>()
+        where TContext : DbContext
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddDbContext<TContext>(o => o.UseNpgsql(postgres.App));
+        builder.Services.AddLeveePostgres<TContext>();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
+        return builder.Build();
+    }
+
+    /// <summary>What other tests searched beside the contacts dropped, so a Host of <see cref="ContactsDb"/> declares the whole of it.</summary>
+    private Task OnlyContactsSearchedAsync() => postgres.ExecuteAsync("""
+        select levee_search_drop(id) from levee_search_index where relation not in ('contacts'::regclass, 'contact_cards'::regclass);
+        """);
+
+    [Fact]
+    public async Task A_start_refuses_a_disabled_trigger_a_changed_isolation_and_a_search_still_filling_and_starts_once_held()
+    {
+        await ContactsAsync();
+        await OnlyContactsSearchedAsync();
+        var generation = await postgres.TextAsync("select id from levee_search_index where relation = 'contacts'::regclass");
+        async Task<string> RefusedAsync()
+        {
+            using var host = HostOf<ContactsDb>();
+            return (await Assert.ThrowsAnyAsync<Exception>(() => host.StartAsync(Ct))).ToString();
+        }
+
+        await postgres.ExecuteAsync($"alter table contacts disable trigger levee_search_{generation}_update");
+        Assert.Contains($"contacts: no levee_search_{generation}_update trigger after each update statement", await RefusedAsync(), StringComparison.Ordinal);
+        await postgres.ExecuteAsync($"alter table contacts enable trigger levee_search_{generation}_update");
+
+        await postgres.ExecuteAsync($"update levee_search_index set state = 'filling' where id = {generation}");
+        Assert.Contains("contacts: still filling", await RefusedAsync(), StringComparison.Ordinal);
+        await postgres.ExecuteAsync($"update levee_search_index set state = 'ready' where id = {generation}");
+
+        await postgres.ExecuteAsync(LeveeSchema.PartitionIsolation("contacts", "Tenant"));
+        Assert.Contains("contacts: its isolation changed since its search was installed", await RefusedAsync(), StringComparison.Ordinal);
+        var changed = await Assert.ThrowsAsync<PostgresException>(() => HitsAsync("contacts", NewTenant(), "anyone"));
+        Assert.Equal("LVS04", changed.SqlState);
+        await postgres.ExecuteAsync(LeveeSchema.Isolation("contacts", "Tenant"));
+
+        using var held = HostOf<ContactsDb>();
+        await held.StartAsync(Ct);
+        await held.StopAsync(Ct);
+    }
+
+    /// <summary>
+    /// A repeatable-read caller whose snapshot was taken before the table's policy was replaced reads the old policy's rows of the
+    /// catalog: its search is refused rather than answered under what it can no longer prove.
+    /// </summary>
+    [Fact]
+    public async Task A_caller_whose_snapshot_predates_a_replaced_policy_is_refused_not_answered_by_the_old_one()
+    {
+        await ContactsAsync();
+        var tenant = NewTenant();
+        await postgres.ExecuteAsync($"""insert into contacts ("Id", "Tenant", "Name", "Active") values (gen_random_uuid(), '{tenant}', 'Snapshot Ilunga', true)""");
+        await using var app = new NpgsqlConnection(postgres.App);
+        await app.OpenAsync(Ct);
+        await using var tx = await app.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, Ct);
+        // Its snapshot taken by a read of another table: a read of this one would hold back the policy's change until it ends.
+        await using (var set = new NpgsqlCommand($"select set_config('levee.scope', '{tenant}', true), count(*) from levee_audit", app, tx))
+        {
+            await set.ExecuteNonQueryAsync(Ct);
+        }
+
+        await postgres.ExecuteAsync(LeveeSchema.Isolation("contacts", "Tenant"));
+        await using var search = new NpgsqlCommand("select count(*) from levee_search('contacts', 'ilunga', 10)", app, tx);
+        var refused = await Assert.ThrowsAsync<PostgresException>(() => search.ExecuteScalarAsync(Ct));
+
+        Assert.Equal("LVS04", refused.SqlState);
+        await tx.RollbackAsync(Ct);
+        Assert.Equal(1, await HitsAsync("contacts", tenant, "ilunga"));
+    }
+
+    /// <summary>
+    /// A populated table is left filling by its migration and filled after it, a batch at a time: an ordinary write commits while
+    /// the fill runs, and once ready every row, that one included, is found.
+    /// </summary>
+    [Fact]
+    public async Task A_large_table_is_filled_after_its_migration_with_the_apps_writes_committing_meanwhile_and_found_whole_when_ready()
+    {
+        await postgres.ExecuteAsync($"""
+            create table populated ("Id" uuid primary key, "Tenant" text not null, "Holder" text, "Name" text not null);
+            {LeveeSchema.Isolation("populated", "Tenant")}
+            insert into populated select gen_random_uuid(), 't' || (g % 7), null, 'Filled Person' || g from generate_series(1, 30000) g;
+            """);
+        await postgres.ExecuteAsync(SearchOfPopulated());
+        Assert.Equal("filling", await postgres.TextAsync("select state from levee_search_index where relation = 'populated'::regclass"));
+        var unready = await Assert.ThrowsAsync<PostgresException>(() => HitsAsync("populated", "t1", "filled"));
+        Assert.Equal("LVS02", unready.SqlState);
+
+        var filling = postgres.ExecuteAsync(LeveeSchema.FillSearch());
+        while (await postgres.TextAsync("select coalesce(cursor, '') from levee_search_index where relation = 'populated'::regclass") == "")
+        {
+            await Task.Delay(20, Ct);
+        }
+        var written = Guid.CreateVersion7();
+        await using (var app = new NpgsqlConnection(postgres.App))
+        {
+            await app.OpenAsync(Ct);
+            await using var tx = await app.BeginTransactionAsync(Ct);
+            await using var insert = new NpgsqlCommand($"""
+                select set_config('levee.scope', 't3', true);
+                insert into populated values ('{written}', 't3', null, 'Meanwhile Writer');
+                """, app, tx);
+            await insert.ExecuteNonQueryAsync(Ct);
+            await tx.CommitAsync(Ct);
+        }
+        var stateAtCommit = await postgres.TextAsync("select state from levee_search_index where relation = 'populated'::regclass");
+        await filling;
+
+        Assert.Equal("filling", stateAtCommit);
+        Assert.Equal("ready", await postgres.TextAsync("select state from levee_search_index where relation = 'populated'::regclass"));
+        Assert.Equal(1, await HitsAsync("populated", "t3", "meanwhile"));
+        Assert.Equal(30001, await postgres.CountAsync($"select count(distinct key) from levee_search_{await postgres.TextAsync("select id from levee_search_index where relation = 'populated'::regclass")}_terms"));
+    }
+
+    private static string SearchOfPopulated()
+    {
+        var sql = LeveeSchema.DeclaredSearch(ModelOf<PopulatedRows>());
+        return sql[..sql.LastIndexOf("do $levee$", StringComparison.Ordinal)];
+    }
+
+    /// <summary>
+    /// A later release's code for a generation (its triggers' functions, its search) is written in place by the upgrade: the same
+    /// generation, nothing filled again, its words as they were and found.
+    /// </summary>
+    [Fact]
+    public async Task An_upgrade_writes_a_generations_code_again_in_place_and_finds_its_words_as_they_were()
+    {
+        await ContactsAsync();
+        var tenant = NewTenant();
+        await postgres.ExecuteAsync($"""insert into contacts ("Id", "Tenant", "Name", "Active") values (gen_random_uuid(), '{tenant}', 'Inplace Mbeki', true)""");
+        var generation = await postgres.TextAsync("select id from levee_search_index where relation = 'contacts'::regclass");
+        var terms = await postgres.CountAsync($"select count(*) from levee_search_{generation}_terms");
+        // As an earlier release left it: its search finding nothing.
+        await postgres.ExecuteAsync($"""
+            create or replace function levee_search_{generation}_find(p_all boolean, p_scope text, p_tokens text[], p_email text, p_code text, p_phone text, p_limit integer)
+              returns table(key uuid, rank integer, more boolean) language sql stable as $$ select null::uuid, 0, false where false $$;
+            """);
+        Assert.Equal(0, await HitsAsync("contacts", tenant, "mbeki"));
+
+        await postgres.ExecuteAsync(LeveeSchema.Upgrade());
+
+        Assert.Equal(generation, await postgres.TextAsync("select id from levee_search_index where relation = 'contacts'::regclass"));
+        Assert.Equal("ready", await postgres.TextAsync($"select state from levee_search_index where id = {generation}"));
+        Assert.Equal(terms, await postgres.CountAsync($"select count(*) from levee_search_{generation}_terms"));
+        Assert.Equal(1, await HitsAsync("contacts", tenant, "mbeki"));
+    }
+
+    /// <summary>
+    /// Words an earlier release made otherwise are made again by the upgrade, in a generation beside the old one, which answers
+    /// until the new one is filled and takes its place.
+    /// </summary>
+    [Fact]
+    public async Task An_upgrade_that_makes_words_otherwise_fills_a_new_generation_while_the_old_one_answers()
+    {
+        await postgres.ExecuteAsync($"""
+            create table restored ("Id" uuid primary key, "Tenant" text not null, "Holder" text, "Name" text not null);
+            {LeveeSchema.Isolation("restored", "Tenant")}
+            insert into restored select gen_random_uuid(), 't1', null, 'Restored Person' || g from generate_series(1, 12000) g;
+            """);
+        await postgres.ExecuteAsync(SearchOf(RestoredRows.Table, ModelOf<RestoredRows>()));
+        await postgres.ExecuteAsync(LeveeSchema.FillSearch());
+        var old = await postgres.TextAsync("select id from levee_search_index where relation = 'restored'::regclass");
+        await postgres.ExecuteAsync($"update levee_search_index set storage = 0 where id = {old}");
+
+        await postgres.ExecuteAsync(LeveeSchema.Upgrade());
+
+        Assert.Equal($"{old} ready,{int.Parse(old, System.Globalization.CultureInfo.InvariantCulture) + 1} filling",
+            await postgres.TextAsync("select string_agg(id || ' ' || state, ',' order by id) from levee_search_index where relation = 'restored'::regclass"));
+        Assert.Equal(1, await HitsAsync("restored", "t1", "person11999"));
+        await postgres.ExecuteAsync("select levee_search_drop(id) from levee_search_index where relation not in ('contacts'::regclass, 'contact_cards'::regclass, 'restored'::regclass)");
+        using (var host = HostOf<ContactsDb>())
+        {
+            // Answered by the old generation meanwhile, so nothing keeps a Host from starting on account of this one.
+            var refused = await Record.ExceptionAsync(() => host.StartAsync(Ct));
+            Assert.DoesNotContain("restored: still filling", refused?.ToString() ?? "", StringComparison.Ordinal);
+        }
+        await postgres.ExecuteAsync(LeveeSchema.FillSearch());
+
+        Assert.Equal($"{int.Parse(old, System.Globalization.CultureInfo.InvariantCulture) + 1} ready",
+            await postgres.TextAsync("select string_agg(id || ' ' || state, ',' order by id) from levee_search_index where relation = 'restored'::regclass"));
+        Assert.Equal(0, await postgres.CountAsync($"select count(*) from pg_class where relname like 'levee\\_search\\_{old}\\_%'"));
+        Assert.Equal(1, await HitsAsync("restored", "t1", "person11999"));
+    }
+
+    [Fact]
+    public async Task A_field_secret_sealed_not_text_or_a_key_of_two_columns_is_refused_as_the_model_is_built()
+    {
+        Assert.Contains("[Secret]", Assert.Throws<InvalidOperationException>(() => ModelOf<SecretSearchDb>()).Message, StringComparison.Ordinal);
+        Assert.Contains("[Secret]", Assert.Throws<InvalidOperationException>(() => ModelOf<SecretValueSearchDb>()).Message, StringComparison.Ordinal);
+        Assert.Contains("not text", Assert.Throws<InvalidOperationException>(() => ModelOf<NumberSearchDb>()).Message, StringComparison.Ordinal);
+        Assert.Contains("one column", Assert.Throws<InvalidOperationException>(() => ModelOf<PairKeySearchDb>()).Message, StringComparison.Ordinal);
+        Assert.Contains("no field", Assert.Throws<InvalidOperationException>(() => ModelOf<EmptySearchDb>()).Message, StringComparison.Ordinal);
+    }
+}
+
+internal sealed class SecretRow
+{
+    public Guid Id { get; init; }
+
+    public required string Tenant { get; init; }
+
+    [Secret]
+    public required string TaxId { get; init; }
+
+    public required Identity Identity { get; init; }
+
+    public int Age { get; init; }
+}
+
+internal sealed record Identity(string Passport);
+
+internal sealed class SecretSearchDb(DbContextOptions<SecretSearchDb> options) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+        modelBuilder.Entity<SecretRow>(e =>
+        {
+            e.HasKey(r => r.Id);
+            e.ComplexProperty(r => r.Identity);
+            e.HasSearch(s => s.Words(r => r.TaxId));
+        });
+}
+
+internal sealed class SecretValueRow
+{
+    public Guid Id { get; init; }
+
+    public required string Tenant { get; init; }
+
+    [Secret]
+    public required Identity Identity { get; init; }
+}
+
+internal sealed class SecretValueSearchDb(DbContextOptions<SecretValueSearchDb> options) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+        modelBuilder.Entity<SecretValueRow>(e =>
+        {
+            e.HasKey(r => r.Id);
+            e.ComplexProperty(r => r.Identity);
+            e.HasSearch(s => s.Code(r => r.Identity.Passport));
+        });
+}
+
+internal sealed class NumberSearchDb(DbContextOptions<NumberSearchDb> options) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+        modelBuilder.Entity<SecretRow>(e =>
+        {
+            e.HasKey(r => r.Id);
+            e.Ignore(r => r.TaxId);
+            e.ComplexProperty(r => r.Identity);
+            e.HasSearch(s => s.Words(r => r.Age));
+        });
+}
+
+internal sealed class PairKeySearchDb(DbContextOptions<PairKeySearchDb> options) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+        modelBuilder.Entity<RefusedRow>(e =>
+        {
+            e.HasKey(r => new { r.Id, r.Tenant });
+            e.HasSearch(s => s.Words(r => r.Name));
+        });
+}
+
+internal sealed class EmptySearchDb(DbContextOptions<EmptySearchDb> options) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+        modelBuilder.Entity<RefusedRow>(e =>
+        {
+            e.HasKey(r => r.Id);
+            e.HasSearch(_ => { });
+        });
+}
