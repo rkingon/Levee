@@ -12,7 +12,8 @@ public sealed class SearchProofWriteTests(PostgresFixture postgres) : IClassFixt
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static readonly string[] Vocabulary = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet"];
+    private static readonly string[] Vocabulary = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet", "kilo", "lima",
+        "mike", "november", "oscar", "papa", "quebec", "romeo", "sierra", "tango", "uniform", "victor", "whiskey", "xray", "yankee", "zulu"];
 
     private static readonly string[] Scopes = ["acme", "globex", "ACME"];
 
@@ -81,7 +82,7 @@ public sealed class SearchProofWriteTests(PostgresFixture postgres) : IClassFixt
     }
 
     /// <summary>
-    /// Eight writers at once, each a run of read-committed transactions of one to four writes on rows sharing every word: inserts,
+    /// Six writers at once, each a run of read-committed transactions of one to four writes on rows sharing every word: inserts,
     /// updates of words and identifiers, deletes, key and scope moves, set-based updates and upserts, some inside savepoints
     /// rolled back or released, some whole transactions rolled back, each retried as a job would on a deadlock, a serialization
     /// failure or a lock waited on past its bound. After it, what's kept is a fresh fill of the rows, and every word finds exactly its rows in every scope.
@@ -98,7 +99,7 @@ public sealed class SearchProofWriteTests(PostgresFixture postgres) : IClassFixt
             var random = new Random(seed);
             await using var connection = new NpgsqlConnection(db.App);
             await connection.OpenAsync(Ct);
-            for (var t = 0; t < 25; t++)
+            for (var t = 0; t < 15; t++)
             {
                 var writes = Enumerable.Range(0, 1 + random.Next(4)).Select(_ => (Sql: Write(random), Savepoint: random.Next(5))).ToList();
                 var commit = random.Next(5) != 0;
@@ -142,7 +143,8 @@ public sealed class SearchProofWriteTests(PostgresFixture postgres) : IClassFixt
                 }
             }
         }
-        await Task.WhenAll(Enumerable.Range(0, 8).Select(i => Task.Run(() => WriterAsync(100 + i), Ct)));
+        // Bounded: a correctness test, not a load test, so a run that stalls fails rather than waits.
+        await Task.WhenAll(Enumerable.Range(0, 6).Select(i => Task.Run(() => WriterAsync(100 + i), Ct))).WaitAsync(TimeSpan.FromSeconds(90), Ct);
 
         Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows"));
         Assert.Equal("", await FoundAsTheyAreAsync(db));

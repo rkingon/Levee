@@ -146,4 +146,126 @@ public sealed class SearchProofLockTests(PostgresFixture postgres) : IClassFixtu
 
         Assert.Equal("done; done, done, done, done", $"{same}; {crossed}");
     }
+
+    /// <summary>
+    /// Two writers at once, each in <paramref name="isolation"/>, both snapshots taken before either writes: the first's write, then
+    /// the second's, which may wait on it, then the first commits and the second does. A write refused as contention is sent again
+    /// as a job would; one refused outright is left undone. Whatever each came to, as "committed", "contention" or the refusal's state.
+    /// </summary>
+    private static async Task<(string First, string Second)> RaceAsync(ProofDatabase db, System.Data.IsolationLevel isolation, string first, string second)
+    {
+        async Task<(NpgsqlConnection, NpgsqlTransaction)> OpenAsync()
+        {
+            var connection = new NpgsqlConnection(db.App);
+            await connection.OpenAsync(Ct);
+            var tx = await connection.BeginTransactionAsync(isolation, Ct);
+            await RunAsync(connection, tx, "select set_config('levee.scope', 'acme', true); set local lock_timeout = '10s'; select count(*) from levee_audit");
+            return (connection, tx);
+        }
+        async Task<string> FinishAsync(NpgsqlConnection connection, NpgsqlTransaction tx, Task write, string sql)
+        {
+            for (var attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    await write;
+                    await tx.CommitAsync(Ct);
+                    return attempt == 0 ? "committed" : "committed after contention";
+                }
+                catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.LockNotAvailable && attempt < 5)
+                {
+                    await tx.RollbackAsync(Ct);
+                    await connection.DisposeAsync();
+                    (connection, tx) = await OpenAsync();
+                    write = RunAsync(connection, tx, sql);
+                }
+                catch (PostgresException e)
+                {
+                    await tx.RollbackAsync(Ct);
+                    return e.SqlState;
+                }
+                finally
+                {
+                    if (tx.Connection is null)
+                    {
+                        await connection.DisposeAsync();
+                    }
+                }
+            }
+        }
+        var (a, atx) = await OpenAsync();
+        var (b, btx) = await OpenAsync();
+        var firstWrite = RunAsync(a, atx, first);
+        try
+        {
+            await firstWrite;
+        }
+        catch (PostgresException)
+        {
+        }
+        var secondWrite = RunAsync(b, btx, second);
+        await Task.WhenAny(secondWrite, Task.Delay(1000, Ct));
+        var firstOutcome = await FinishAsync(a, atx, firstWrite, first);
+        var secondOutcome = await FinishAsync(b, btx, secondWrite, second);
+        await a.DisposeAsync();
+        await b.DisposeAsync();
+        return (firstOutcome, secondOutcome);
+    }
+
+    /// <summary>
+    /// The last two rows using a word, each dropped by its own writer at once: once both commit, neither the word nor any posting of
+    /// it is left, and what's kept is a fresh fill of the rows. Either may wait or be refused as contention, never leave a wrong index.
+    /// </summary>
+    [Theory]
+    [InlineData(System.Data.IsolationLevel.ReadCommitted, true)]
+    [InlineData(System.Data.IsolationLevel.ReadCommitted, false)]
+    [InlineData(System.Data.IsolationLevel.RepeatableRead, true)]
+    [InlineData(System.Data.IsolationLevel.RepeatableRead, false)]
+    public async Task The_last_two_uses_of_a_word_dropped_at_once_leave_neither_the_word_nor_a_posting(System.Data.IsolationLevel isolation, bool deleted)
+    {
+        var db = await TableAsync(searched: true);
+        var (one, two) = (Guid.NewGuid(), Guid.NewGuid());
+        await SearchProof.AsPlatformAsync(db, $"""insert into proof_rows ("Id", "Tenant", "Name") values ('{one}', 'acme', 'Lastzq One'), ('{two}', 'acme', 'Lastzq Two')""");
+
+        var (first, second) = await RaceAsync(db, isolation,
+            deleted ? $"""delete from proof_rows where "Id" = '{one}'""" : Rename(one, "One"),
+            Rename(two, "Two"));
+
+        Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows"));
+        if (first.StartsWith("committed", StringComparison.Ordinal) && second.StartsWith("committed", StringComparison.Ordinal))
+        {
+            Assert.Equal(0, await SearchProof.KeptAnywhereAsync(db.Master, "proof_rows", "lastzq"));
+        }
+    }
+
+    /// <summary>
+    /// One writer drops the last use of a word while another adds a row with it, in either order: the added row is found by the word
+    /// and by a typo of it, and what's kept is a fresh fill of the rows.
+    /// </summary>
+    [Theory]
+    [InlineData(System.Data.IsolationLevel.ReadCommitted, true)]
+    [InlineData(System.Data.IsolationLevel.ReadCommitted, false)]
+    [InlineData(System.Data.IsolationLevel.RepeatableRead, true)]
+    [InlineData(System.Data.IsolationLevel.RepeatableRead, false)]
+    public async Task A_words_last_use_dropped_while_another_writer_adds_it_leaves_the_added_row_found_exactly_and_by_a_typo(System.Data.IsolationLevel isolation, bool dropFirst)
+    {
+        var db = await TableAsync(searched: true);
+        var (gone, added) = (Guid.NewGuid(), Guid.NewGuid());
+        await SearchProof.AsPlatformAsync(db, $"""insert into proof_rows ("Id", "Tenant", "Name") values ('{gone}', 'acme', 'Lastzq Gone')""");
+        var drop = Rename(gone, "Gone");
+        var add = $"""insert into proof_rows ("Id", "Tenant", "Name") values ('{added}', 'acme', 'Lastzq Added')""";
+
+        var (first, second) = await RaceAsync(db, isolation, dropFirst ? drop : add, dropFirst ? add : drop);
+
+        Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows"));
+        var (dropped, adding) = dropFirst ? (first, second) : (second, first);
+        if (adding.StartsWith("committed", StringComparison.Ordinal))
+        {
+            // A drop refused leaves its row with the word too.
+            var expected = dropped.StartsWith("committed", StringComparison.Ordinal) ? new[] { added.ToString() } : [added.ToString(), gone.ToString()];
+            Assert.Equal(expected.Order(StringComparer.Ordinal), (await SearchProof.DirectAsync(db.App, "proof_rows", "acme", "lastzq")).Select(h => h.Key!).Order(StringComparer.Ordinal));
+            Assert.Equal(expected.Order(StringComparer.Ordinal), (await SearchProof.DirectAsync(db.App, "proof_rows", "acme", "lastqz")).Select(h => h.Key!).Order(StringComparer.Ordinal));
+        }
+        Assert.True(adding.StartsWith("committed", StringComparison.Ordinal), $"the row adding the word was refused: {adding}");
+    }
 }
