@@ -522,7 +522,7 @@ public static partial class LeveeSchema
     /// release's matching) is told from a replay that changed nothing.
     /// </summary>
     private static string SearchCode(string schema) =>
-        $"coalesce((select pg_catalog.md5(pg_catalog.string_agg(p.oid::pg_catalog.regprocedure::text || p.prosrc, '' order by p.oid::pg_catalog.regprocedure::text)) "
+        "coalesce((select pg_catalog.md5(pg_catalog.string_agg(p.oid::pg_catalog.regprocedure::text || p.prosrc, '' order by p.oid::pg_catalog.regprocedure::text)) "
         + $"from pg_catalog.pg_proc p where p.pronamespace = '{schema}'::pg_catalog.regnamespace and p.proname like 'levee\\_search%'), '')";
 
     /// <summary>
@@ -594,7 +594,7 @@ public static partial class LeveeSchema
             -- reads by in step. A word has copies, not one row, so two writers giving a scope the same new word never meet. Every
             -- posting written holds its copy for key share, and every copy a posting was taken from is held too, before it's
             -- judged: only a copy with no other posting nobody is deleting is locked for update, and dropped if none is left once
-            -- whoever held it has committed. A word other rows still use is never locked but for key share, which no writer waits on.
+            -- whoever held it has committed. A word with a use no writer has touched is never locked but for key share, which none waits on.
             create or replace function {{prefix}}_rows(p_keys @@type@@[]) returns void language plpgsql
               set search_path = {{schema}}, pg_temp
               as $sync$
