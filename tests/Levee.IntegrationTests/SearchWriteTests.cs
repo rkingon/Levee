@@ -589,9 +589,13 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
         await Task.Delay(3000, Ct);
         var generation = await postgres.TextAsync($"select id from levee_search_index where relation = '{FillHeldRows.Table}'::regclass");
         var filled = await postgres.CountAsync($"select count(distinct key) from levee_search_{generation}_terms");
-        var commits = await postgres.CountAsync("select xact_commit from pg_stat_database where datname = current_database()");
-        await Task.Delay(2000, Ct);
-        var since = await postgres.CountAsync("select xact_commit from pg_stat_database where datname = current_database()") - commits;
+        // Asleep nearly every time it's looked at: it waits by pausing, not by trying again and again.
+        var asleep = 0;
+        for (var look = 0; look < 20; look++)
+        {
+            asleep += (int)await postgres.CountAsync($"select count(*) from pg_stat_activity where pid = {pid} and wait_event = 'PgSleep'");
+            await Task.Delay(100, Ct);
+        }
         var quiet = await postgres.TextAsync($"""
             select coalesce(wait_event, '') || '|' || (now() - xact_start < interval '2 seconds')::text || '|' || (backend_xmin is null or age(backend_xmin) < 1000)::text
             from pg_stat_activity where pid = {pid}
@@ -601,7 +605,7 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
 
         Assert.Equal(keys.Count - 1, filled);
         Assert.Equal("PgSleep|true|true", quiet);
-        Assert.InRange(since, 0, 40);
+        Assert.InRange(asleep, 16, 20);
         Assert.Contains(notices, n => n.Contains("waits for them", StringComparison.Ordinal));
         Assert.Equal("ready", await postgres.TextAsync($"select state from levee_search_index where relation = '{FillHeldRows.Table}'::regclass"));
         Assert.Equal("", await DriftAsync(FillHeldRows.Table));

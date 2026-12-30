@@ -9,6 +9,10 @@ from: an audit
 A searched table's writes wait on each other, and deadlock, no more than the same table unsearched does, except where a word
 is at its last uses in a scope; at every isolation, with no write refused for its isolation.
 
+**Why:** a search is one line an app adds to a table's mapping, so it mustn't make the table's writes wait, deadlock or fail
+where the table alone wouldn't. Common names and words like `inc` would otherwise become a lock per scope, held for whole
+transactions.
+
 **The invariant**, once the writers commit: every committed posting (a row's use of a word, `levee_search_<n>_terms`) names a
 live copy of its word (`levee_search_<n>_words`), by a foreign key; and every copy has a posting whose deletion hasn't
 committed. A search reads the copies of the scope's words for typos, prefixes and words inside words, then their postings.
