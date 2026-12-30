@@ -308,6 +308,57 @@ public sealed class SearchProofWriteTests(PostgresFixture postgres) : IClassFixt
         Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows"));
     }
 
+    /// <summary>
+    /// An operation's transaction of three writes (an insert, a rename that drops a word every row has, a delete of a row the fill's
+    /// batch holds) while a table's fill runs: the fill gives way, the operation commits with no error, and once ready what's kept
+    /// is a fresh fill of the rows.
+    /// </summary>
+    [Fact]
+    public async Task An_operations_writes_while_a_fill_runs_commit_without_error_and_are_kept_once_ready()
+    {
+        var db = await SearchProof.ManagedAsync(postgres, search: false);
+        await SearchProof.AsPlatformAsync(db, """
+            insert into proof_rows ("Id", "Tenant", "Name", "Note")
+              select gen_random_uuid(), 't1', 'Upgraded Person' || (g % 500), 'notezq' || (g % 40) from generate_series(1, 12000) g
+            """);
+        await PostgresFixture.ExecuteOnAsync(db.Owner, LeveeSchema.DeclaredSearch(SearchProof.ModelOf<ProofDb>()));
+        var keys = await SearchProof.LinesAsync(db.Master, """select "Id"::text from proof_rows order by "Id" """);
+
+        // The fill held part way through its sixth batch by another writer's row, the batches before it filled.
+        await using var holder = new NpgsqlConnection(db.App);
+        await holder.OpenAsync(Ct);
+        await using var hold = await holder.BeginTransactionAsync(Ct);
+        await RunAsync(holder, hold, $"""select set_config('levee.scope', 't1', true); select 1 from proof_rows where "Id" = '{keys[5500]}' for update""");
+        var filling = PostgresFixture.ExecuteOnAsync(db.Owner, LeveeSchema.FillSearch());
+        await UntilAsync(db, $"""
+            select count(*) from pg_stat_activity where datname = '{db.Name}' and wait_event_type = 'Lock' and query like '%levee_search_fill%'
+            """);
+
+        // The operation: a row inserted, a filled row renamed off a word every row has, and a row of the held batch deleted, which
+        // waits on the batch; then the batch is let go on.
+        await using var connection = new NpgsqlConnection(db.App);
+        await connection.OpenAsync(Ct);
+        await using var tx = await connection.BeginTransactionAsync(Ct);
+        await RunAsync(connection, tx, $"""
+            select set_config('levee.scope', 't1', true);
+            insert into proof_rows ("Id", "Tenant", "Name", "Note") values (gen_random_uuid(), 't1', 'Meanwhilezq Writer', 'notezq99');
+            update proof_rows set "Name" = 'Renamedzq Person', "Note" = null where "Id" = '{keys[100]}';
+            """);
+        var deleting = RunAsync(connection, tx, $"""delete from proof_rows where "Id" = '{keys[5000]}'""");
+        await UntilAsync(db, $"""
+            select count(*) from pg_stat_activity where datname = '{db.Name}' and wait_event_type = 'Lock' and query like 'delete from proof_rows%'
+            """);
+        await hold.CommitAsync(Ct);
+        await deleting;
+        await tx.CommitAsync(Ct);
+        await filling;
+
+        Assert.Equal("ready", await SearchProof.TextAsync(db.Master, "select state from levee_search_index where relation = 'proof_rows'::regclass"));
+        Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "proof_rows"));
+        Assert.Single(await SearchProof.DirectAsync(db.App, "proof_rows", "t1", "meanwhilezq"));
+        Assert.Single(await SearchProof.DirectAsync(db.App, "proof_rows", "t1", "renamedzq"));
+    }
+
     private static async Task UntilAsync(ProofDatabase db, string countSql)
     {
         var until = DateTime.UtcNow.AddSeconds(60);
