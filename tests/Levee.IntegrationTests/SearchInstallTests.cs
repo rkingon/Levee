@@ -409,7 +409,13 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
 
         await postgres.ExecuteAsync($"alter table contacts disable trigger levee_search_{generation}_update");
         Assert.Contains($"contacts: no levee_search_{generation}_update trigger after each update statement", await RefusedAsync(), StringComparison.Ordinal);
+        // Switched on again it can't be trusted, having missed writes: the migration again makes its words again.
         await postgres.ExecuteAsync($"alter table contacts enable trigger levee_search_{generation}_update");
+        await postgres.ExecuteAsync($"alter table contacts disable trigger levee_search_{generation}_update");
+        await postgres.ExecuteAsync(LeveeSchema.DeclaredSearch(ModelOf<ContactsDb>()));
+        var rebuilt = await postgres.TextAsync("select id from levee_search_index where relation = 'contacts'::regclass");
+        Assert.NotEqual(generation, rebuilt);
+        generation = rebuilt;
 
         await postgres.ExecuteAsync($"update levee_search_index set state = 'filling' where id = {generation}");
         Assert.Contains("contacts: still filling", await RefusedAsync(), StringComparison.Ordinal);

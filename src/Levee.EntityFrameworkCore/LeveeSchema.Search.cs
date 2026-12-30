@@ -51,7 +51,8 @@ public static partial class LeveeSchema
     /// <summary>
     /// What <see cref="LeveeMigrationBuilderExtensions.EnableDeclaredSearch"/> runs: Levee's search functions, made or brought up to
     /// this release, then each table <paramref name="model"/> declares searched, installed where it isn't as declared (a new
-    /// generation where its declaration or its isolation changed, the old one dropped with it) and filled in place up to
+    /// generation where what it stores or its isolation changed, or its triggers aren't all on, the old one answering until the
+    /// new one is ready) and filled in place up to
     /// <see cref="SearchFillInPlace"/> rows, and every generation of a table the model no longer declares searched dropped.
     /// </summary>
     internal static string DeclaredSearch(IReadOnlyModel model, string schema = "public")
@@ -778,7 +779,11 @@ public static partial class LeveeSchema
             v_isolation := {{schema}}.levee_search_isolation(p_table);
             select i.* into g from {{schema}}.{{SearchIndexTable}} i where i.relation = p_table::oid order by i.id desc limit 1;
             if found and g.storage = {{SearchStorageVersion}} and g.isolation = v_isolation and g.key_column = p_key and g.key_declared = v_declared
-               and g.scope_column = v_scope and g.numbers = p_numbers and g.kinds = p_kinds and g.columns = p_columns then
+               and g.scope_column = v_scope and g.numbers = p_numbers and g.kinds = p_kinds and g.columns = p_columns
+               -- A trigger dropped or switched off missed writes: only words made again can be trusted.
+               and (select count(*) from pg_catalog.pg_trigger t where t.tgrelid = p_table and t.tgenabled in ('O', 'A')
+                    and t.tgname in ('levee_search_' || g.id || '_insert', 'levee_search_' || g.id || '_update',
+                                     'levee_search_' || g.id || '_delete', 'levee_search_' || g.id || '_truncate')) = 4 then
               update {{schema}}.{{SearchIndexTable}} set definition = p_definition, typos = p_typos
                 where relation = p_table::oid and (definition is distinct from p_definition or typos is distinct from p_typos);
               perform {{schema}}.levee_search_code(i.id) from {{schema}}.{{SearchIndexTable}} i where i.relation = p_table::oid;
