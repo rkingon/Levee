@@ -72,8 +72,8 @@ A table too large to fill inside its migration's one transaction (more than 10,0
 by the Tool after the migrations, a batch per transaction, so the running release's writes go on between batches. The fill
 gives way to them: a row an open transaction holds is passed over and come back to, and while only such rows are left it
 says so in a notice (the connection's `Notice` event) and waits, holding nothing. The scaffold's Tool (`dotnet levee new
---tool`) runs it last, once the grants are committed, and writes each notice; a Tool of the app's own runs it the same way,
-as the owner, outside any transaction of its own, with no command timeout:
+--tool`) runs it last, once the grants are committed, and writes each notice; a Tool of the app's own runs it as the owner,
+outside any transaction of its own, with no command timeout:
 
 <!-- snippet: tool-fill-search -->
 ```csharp
