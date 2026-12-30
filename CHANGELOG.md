@@ -23,7 +23,9 @@ Record search: a search box finds a record from whatever someone half remembers.
   isolation.
 
 ### Levee
-- **`SearchPage<T>`:** a page of a record search, best first, and whether its candidates were capped (`Truncated`).
+- **`SearchPage<T>`:** a page of a record search, best first, and whether rows the query's filters keep may have been left out
+  (`Truncated`: the page is short past the ceiling of 100,000 candidates). A full page is never truncated: `Rows.Count == take`
+  is the sign more may match.
 
 ### Levee.Cli
 - **The Tool `dotnet levee new --tool` writes runs `LeveeSchema.FillSearch()`** last, once the grants are committed,
@@ -47,6 +49,11 @@ Record search: a search box finds a record from whatever someone half remembers.
   its digits. An enum stored as a number, a decimal, a date, a flag and a number as an identifier are refused with their fix.
 - **A field as words and one identifier:** `s.Words(x => x.Phone).Phone(x => x.Phone)`; an address typed among other words is that
   word matched where it's the row's email whole.
+- **A filtered search reads past its best thousand candidates:** where the query's filters keep less than a page of them,
+  `SearchAsync` ranks the best 10,000, then the best 100,000, until the page is full or every candidate is ranked. A page the
+  first thousand fills is one ranking ([the guide](https://github.com/rkingon/Levee/blob/main/docs/search.md#a-page-and-when-its-capped)).
+- Ties fall by the highest key first, in the key column's own collation: newest first where keys are time-ordered, a text key in
+  reverse alphabetical order.
 - A search reads its page's keys, then its rows by key through the same query, in the search's order: what a row
   auto-includes or owns is loaded, the query's filters, tracking and tags are kept, and the policy holds on both reads. A row
   deleted or no longer kept between the two is left out.
@@ -57,7 +64,9 @@ Record search: a search box finds a record from whatever someone half remembers.
 - **`LeveeSchema.FillSearch()`:** fills a searched table its migration left filling (more than 10,000 rows), a batch per
   transaction; the Tool runs it after the migrations (see Upgrading for one written before 0.32.0). It gives way to the
   app's writes, passing over a row an open transaction holds and coming back to it, and says so in a notice while only
-  those are left; and it drops every word a contended delete left that it can, without waiting.
+  those are left; and it drops every word a contended delete left that it can, without waiting. Every fill, a migration's
+  included, analyzes the tables it fills as they grow and before the search is ready, waiting for no lock, and a write's
+  statements stay on their indexes whatever the statistics say, so writes stay fast after a fill or a bulk load.
 - **`UpgradeLeveeSchema`** writes a search's code in place, safe to run again, a fill under way left where it was (unless
   folded under another ICU version, when it starts again). A changed
   declaration, or a server whose ICU folds under another version, fills a new generation while the old one answers, still
