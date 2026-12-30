@@ -540,6 +540,14 @@ public sealed class DevDatabaseTests : IDisposable
             return Task.CompletedTask;
         }
 
+        public int Filled { get; private set; }
+
+        public Task FillSearchAsync(CancellationToken ct)
+        {
+            Filled++;
+            return Task.CompletedTask;
+        }
+
         public Task<IReadOnlyList<string>> UnheldAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>(unheld);
     }
 
@@ -582,6 +590,8 @@ public sealed class DevDatabaseTests : IDisposable
         Assert.Contains("insert into public.levee_process_job_table", owner.Ran[1], StringComparison.Ordinal);
         Assert.Contains("'app'", owner.Ran[1], StringComparison.Ordinal);
         Assert.Equal(["Levee's schema made", "Oxbow's tables installed", "1 migration applied", "app and jobs granted"], provisioned.Did);
+        // The Tool fills what its migrations leave filling.
+        Assert.Equal(0, owner.Filled);
     }
 
     [Fact]
@@ -810,6 +820,8 @@ public sealed class DevDatabaseTests : IDisposable
 
         Assert.DoesNotContain("levee_audit", owner.Ran[0], StringComparison.Ordinal);
         Assert.DoesNotContain("Oxbow schema version", owner.Ran[0], StringComparison.Ordinal);
+        // No Tool to fill a search dotnet ef's migrations leave filling: dev does, as the owner.
+        Assert.Equal(1, owner.Filled);
         // dev made both before the app had a migration: AddLeveeSchema and LeveeJobsSchema.Create make them again harmlessly.
         var made = new Owner(OwnerState.Empty with { LeveeSchema = true, JobsVersion = Oxbow.OxbowSchema.LatestVersion, JobsGuard = true });
         var ran = new List<ProcessStartInfo>();

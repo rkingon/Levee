@@ -185,8 +185,9 @@ internal static partial class NewApp
     private static string Register(string name) => $"Add{name.Replace(".", "", StringComparison.Ordinal)}";
 
     /// <summary>
-    /// The owner's work, every deploy, in the order docs/postgres.md's Tool runs it: the migrations, Oxbow's tables, the roles the
-    /// Hosts connect as, then the modules, the leads and every role's grants in one transaction.
+    /// The owner's work, every deploy, as docs/postgres.md's Tool runs it: the migrations, Oxbow's tables, the roles the Hosts
+    /// connect as, then the modules, the leads and every role's grants in one transaction; the searches' fill last, so no other
+    /// step waits on it.
     /// </summary>
     private static string Tool(string name, NewAppShape shape)
     {
@@ -329,6 +330,15 @@ internal static partial class NewApp
                     CancellationToken.None);
             }
             """ : "")}}
+
+            // A search its migration left filling (over 10,000 rows), filled a batch committed at a time so the running release's
+            // writes go on between them: outside any transaction, unbounded, saying why it waits on rows a transaction holds.
+            // Nothing where no search is declared. Last, so no step above waits on it.
+            connection.Notice += (_, e) => Console.WriteLine(e.Notice.MessageText);
+            await using (var fill = new NpgsqlCommand(LeveeSchema.FillSearch(), connection) { CommandTimeout = 0 })
+            {
+                await fill.ExecuteNonQueryAsync();
+            }
             Console.WriteLine("Migrated.");
 
             """";

@@ -2,6 +2,23 @@
 bump: minor
 ---
 
+## Upgrading
+- **A Tool written before 0.32.0 adds `LeveeSchema.FillSearch()`, or a search on a table of more than 10,000 rows never
+  becomes ready:** its migration leaves it filling, and a Host doesn't start on it (`customers: still filling`). Add, as
+  the owner, after the migrations and outside any transaction of the Tool's own (the scaffold's runs it last, once the
+  grants are committed, on the same `connection`):
+  ```csharp
+  connection.Notice += (_, e) => Console.WriteLine(e.Notice.MessageText);
+  await using (var fill = new NpgsqlCommand(LeveeSchema.FillSearch(), connection) { CommandTimeout = 0 })
+  {
+      await fill.ExecuteNonQueryAsync();
+  }
+  ```
+  It does nothing in an app declaring no search, so it's safe to add before any. An app's first search needs no
+  `UpgradeLeveeSchema()`: its migration's `EnableDeclaredSearch(TargetModel)` installs everything it needs on a 0.31.0
+  schema. EF writes the migration empty (a search is no column); its `Up` gets that line by hand, after the table's
+  isolation.
+
 ## Levee
 - **`SearchPage<T>`:** a page of a record search, best first, and whether its candidates were capped (`Truncated`).
 
@@ -19,15 +36,20 @@ bump: minor
   serializable writes all keep the words exactly, refused only as contention to retry (`40001`) under the last two. A word a
   contended or repeatable-read delete leaves finds nothing, and is dropped by a later read committed write or `FillSearch`.
 - **`LeveeSchema.FillSearch()`:** fills a searched table its migration left filling (more than 10,000 rows), a batch per
-  transaction; the Tool runs it after the migrations. It gives way to the app's writes, passing over a row an open
-  transaction holds and coming back to it, and says so in a notice while only those are left; and it drops every word a
-  contended delete left that it can, without waiting.
+  transaction; the Tool runs it after the migrations (see Upgrading for one written before 0.32.0). It gives way to the
+  app's writes, passing over a row an open transaction holds and coming back to it, and says so in a notice while only
+  those are left; and it drops every word a contended delete left that it can, without waiting.
 - **`UpgradeLeveeSchema`** writes a search's code in place, safe to run again, a fill under way left where it was (unless
   folded under another ICU version, when it starts again). A changed
   declaration, or a server whose ICU folds under another version, fills a new generation while the old one answers, still
   kept by every write until the new one takes its place.
 - A Host doesn't start while a declared search isn't installed as declared, kept by its triggers, under the isolation it was
   installed under, or runnable by the app's role.
+
+## Levee.Cli
+- **The Tool `dotnet levee new --tool` writes runs `LeveeSchema.FillSearch()`** last, once the grants are committed,
+  writing each notice, so a search its migration left filling is ready before a Host starts. `dotnet levee dev` fills one
+  itself for an app with no Tool, after `dotnet ef database update`.
 
 ## Levee.Testing
 - `LeveePostgres` fills a searched table its migrations left filling, as the Tool does.
