@@ -11,3 +11,9 @@ section leaves once it ships: what shipped is in [the changelog](../CHANGELOG.md
   through the pipeline, and a write and a read name one lock (`[OneAtATime]`), the read waiting for the write in flight
   before its snapshot: [a read that records a write of its own](decisions/a-read-that-records-a-write-of-its-own.md),
   [a read that waits on a lock](decisions/a-read-that-waits-on-a-lock-sees-what-committed.md).
+
+## Later
+
+- **A staff connection's length chosen on the consent page:** the app offers several lengths and a default
+  (`s.Refreshes(offers, byDefault)`), and the staff member picks one as they connect a client:
+  [a staff connection's length chosen as it's granted](decisions/a-staff-connections-length-chosen-as-its-granted.md).
