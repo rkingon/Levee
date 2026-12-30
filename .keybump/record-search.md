@@ -12,8 +12,13 @@ bump: minor
   and punctuation ignored, identifiers matched whole by their own normalisation, a phone also by its end from seven digits;
   ranked, with the app's filters applied before the page, in one statement. On a million rows, 12 to 36 ms where a search
   by hand takes 160 to 540 ms. A table under any other isolation is refused with its fix.
+- A searched table's writes wait on each other no more than the table's own do: writers of rows sharing a word, a common
+  name included, never wait or deadlock over it, and two giving a scope the same new word never meet; only a write taking a
+  word's last use waits on that word's open writers. Read committed, repeatable read and serializable writes all keep the
+  words exactly, refused only as contention to retry (`40001`) under the last two.
 - **`LeveeSchema.FillSearch()`:** fills a searched table its migration left filling (more than 10,000 rows), a batch per
-  transaction; the Tool runs it after the migrations.
+  transaction; the Tool runs it after the migrations. It gives way to the app's writes, passing over a row an open
+  transaction holds and coming back to it, and says so in a notice while only those are left.
 - **`UpgradeLeveeSchema`** writes a search's code in place, safe to run again, a fill under way left where it was. A changed
   declaration fills a new generation while the old one answers, still kept by every write until the new one takes its place.
 - A Host doesn't start while a declared search isn't installed as declared, kept by its triggers, under the isolation it was

@@ -1,0 +1,63 @@
+---
+status: built
+release: next
+from: an audit
+---
+
+# What a searched table's writes wait on
+
+A searched table's writes wait on each other, and deadlock, no more than the same table unsearched does, except where a word
+is at its last uses in a scope; at every isolation, with no write refused for its isolation.
+
+**The invariant**, once the writers commit: every committed posting (a row's use of a word, `levee_search_<n>_terms`) names a
+live copy of its word (`levee_search_<n>_words`), by a foreign key; and every copy has a posting whose deletion hasn't
+committed. A search reads the copies of the scope's words for typos, prefixes and words inside words, then their postings.
+
+**How each write keeps it** (`levee_search_<n>_rows`, run by the table's statement triggers and by the fill):
+
+- A write stores only the postings that changed: a posting a row keeps is never rewritten.
+- A word given to a row: each of its copies is held for key share, passing over one a removal holds for update; a word left
+  with none gets a copy of its own. A word has copies, not one row with a unique key, so two writers giving a scope the same
+  new word never meet. Key share never waits on key share.
+- A posting taken from a row: where its copy has another posting untouched (`xmax` 0: committed, and nobody has deleted it or
+  begun to), the copy is held for key share and that's asked again once held. Otherwise the copy is locked for update, which
+  waits for every open writer holding it, and dropped unless a posting of it is left: under read committed, as a statement
+  begun after the lock sees them; under repeatable read and serializable, whose snapshot is older than the lock, by the
+  foreign key's own check, which reads the latest rows (Postgres 16 and 17: a use deleted by a transaction committed since,
+  under a released savepoint too, lets the copy go; one whose deleter rolled back, or one added since, keeps it).
+- A repeatable-read or serializable writer holds its rows' postings as its snapshot shows them, and, on a table still filling,
+  the generation's registry row: a posting deleted since (its row deleted, its key used again) or a batch of the fill
+  committed since is a serialization failure (`40001`), never something taken as it was.
+
+**Who may wait, and why.** Only a writer that takes a word's last untouched use, or what it can see of it, locks the copy for
+update: it waits for open writers of that copy, and until it commits, writers taking a posting of that copy wait for it
+(writers adding one take another copy). Two such writers can deadlock (`40P01`), for instance each dropping one of a word's
+last two uses at once, or two words' last uses in crossed orders. Under repeatable read, "untouched" is as its snapshot
+sees it. A word with an untouched use is never locked but for key share. A posting whose deletion was rolled back, or that a
+repeatable-read writer of its own row holds, has a nonzero `xmax`, so its word may take the locking path: at worst an extra
+wait, never a wrong answer.
+
+**The fill gives way.** It holds each batch's rows for share, passing over a row an open transaction holds and coming back to
+it (at most a thousand outstanding, past which it goes no further until some are let go); any lock it would wait on past
+100 ms ends the batch, undone, retried after a pause that holds no lock and no old snapshot; and it drops the generation it
+replaces in a batch holding no row, only if the table's lock is free at once. It says, as a notice, when only held rows are left.
+
+**What it costs:** a write's foreign-key check, about 5 microseconds a posting (see [benchmarks](../benchmarks.md#record-search)).
+Reads are unchanged.
+
+Not taken:
+- **No dictionary, postings alone** (nothing shared, nothing to lock): a search's typo and inside-a-word candidates then come
+  from the scope's distinct words read off the postings' index, by a loose index scan at about 2.3 microseconds a word. One
+  typo word's candidates on Postgres 17: in a tenant of 65,720 words 152 ms against 5.5 ms; of 196,437 words 445 ms against
+  10 ms; of 1,322 words 3.0 ms against 0.26 ms. A whole typo or common-name search of the 500,000-row tenant would take about
+  200 ms (500 ms at 200,000 words), slower than `ILIKE` by hand (170 ms). Bounding the scan by length helps only words of up
+  to five letters (two typos span most lengths) and gives up words found inside words.
+- **One row per word, settled at commit** (statement triggers note words gained and lost; a deferred trigger settles them in
+  one sorted pass, so locks last only for the commit): a repeatable-read remover still judges on an old snapshot, so it needs
+  this foreign key, or every settler updating the word's row, which fails repeatable-read writers of a busy word whenever
+  another touched it since their snapshot. `SET CONSTRAINTS ALL IMMEDIATE` would bring back in-statement locks, and a
+  transaction's own typo search wouldn't find its new words until commit.
+- **One word row with a unique key, every writer holding it for key share and a removal locking it for update** (as first
+  built): any write that dropped a word other rows still used locked it for update until commit, making every writer of a
+  common name wait, and crossing writers deadlock; two writers giving a scope the same new word met on its unique index;
+  and repeatable read couldn't see a concurrent use, so any write dropping a word was refused there.

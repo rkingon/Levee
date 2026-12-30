@@ -68,7 +68,9 @@ public sealed record CustomersFound(IReadOnlyList<CustomerView> Customers, bool 
 <!-- end-snippet -->
 
 A table too large to fill inside its migration's one transaction (more than 10,000 rows) is left filling by it, and filled
-by the Tool after the migrations, a batch per transaction, so the running release's writes go on between batches:
+by the Tool after the migrations, a batch per transaction, so the running release's writes go on between batches. The fill
+gives way to them: a row an open transaction holds is passed over and come back to, and while only such rows are left it
+says so in a notice (the connection's `Notice` event) and waits, holding nothing:
 
 <!-- snippet: tool-fill-search -->
 ```csharp
@@ -97,8 +99,10 @@ search reads under, and how many rows a page shows (1 to 100).
 
 - **Words.** A field's words are its whitespace-separated parts, each folded (lower case, accents dropped by Unicode
   decomposition) with its punctuation dropped, so `F-150` is `f150` and `O'Brien` is `obrien`; a part punctuation split is
-  kept whole and as each run of letters and digits (`smith-jones` is `smithjones`, `smith` and `jones`). Every word of the
-  search must match a word of the row, in any field, in any order.
+  kept whole and as each run of letters and digits (`smith-jones` is `smithjones`, `smith` and `jones`). A word is kept, and
+  searched, by its first 64 letters: two longer words alike that far match each other, and what follows isn't found. A long
+  reference (a tracking number, a hash) belongs in a `Code`, matched whole. Every word of the search must match a word of the
+  row, in any field, in any order.
 - **How a word matches.** Exactly; as a prefix, for the last word, from two letters (`joh` finds `John`); inside a word, from
   three letters (`smith` finds `Goldsmith`); or with typos: none in a word of one or two letters, one in three to five, two
   beyond (`SearchTypos.Fewer`: none up to four, one up to eight). A swap of two neighbouring letters is one mistake
@@ -160,6 +164,13 @@ that changes a search's code writes it in place in `UpgradeLeveeSchema`, with no
   the writer's transaction, from the row as it's stored after the statement (an app's own trigger included); a write rolled
   back keeps none. A word whose last use is gone is dropped in the same transaction, so a `[Personal]` value changed,
   cleared or deleted leaves none of its words.
+- **Its writes wait no more than the table's own.** Writers of rows that share words, even a common name, never wait on each
+  other for them, nor deadlock, and two writers giving a scope the same new word never meet. Only a write taking a word's
+  last use in a scope (or the last any other writer hasn't touched) waits for the open writers of that word, and they for it
+  until it commits; two such writes can deadlock, one answered `40P01`, to retry. Read committed, repeatable read and
+  serializable writes all keep it exactly; under repeatable read and serializable, a write is refused only as contention to
+  retry (`40001`), when what it changes was changed by a transaction committed since its snapshot: a word's last use dropped
+  by another, or a batch of a fill. ([Why](decisions/search-writes-wait-only-on-a-words-last-use.md).)
 - **One scope's tables alone, for now.** A partition's, a parent's, a shared or platform-only table, a holder's, and a
   partitioned or inherited table are refused by the migration, each with its fix, until each is proven
   ([open](decisions/search-on-other-isolations.md)).

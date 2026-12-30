@@ -52,8 +52,9 @@ public static partial class LeveeSchema
     {
         Identifier(schema, nameof(schema));
         var searches = Searches.Of(model).ToList();
+        var sql = new StringBuilder("do $levee$ begin perform pg_catalog.set_config('levee.search_code', " + SearchCode(schema) + ", false); end $levee$;\n");
         // A model declaring none installs nothing: it only drops what an earlier declaration left.
-        var sql = new StringBuilder(searches.Count == 0 ? "" : SearchFunctions(schema));
+        sql.Append(searches.Count == 0 ? "" : SearchFunctions(schema));
         foreach (var search in searches)
         {
             sql.AppendLine(SearchTable(search, schema));
@@ -71,6 +72,16 @@ public static partial class LeveeSchema
                           or i.relation in (select r::oid from unnest(array[{{(undeclared.Length == 0 ? "null" : undeclared)}}]::regclass[]) r where r is not null) loop
                 perform {{schema}}.levee_search_drop(g.id);
               end loop;
+            end $levee$;
+            -- A search's matching rewritten in place (another strictness, another release's code): a kept read answered by the old
+            -- one would go on showing what it matched.
+            do $levee$
+            begin
+              if pg_catalog.current_setting('levee.search_code', true) is distinct from {{SearchCode(schema)}}
+                 and to_regprocedure('{{schema}}.levee_read_generation_count(text)') is not null then
+                perform {{schema}}.levee_read_generation_count('');
+              end if;
+              perform pg_catalog.set_config('levee.search_code', '', false);
             end $levee$;
             """);
         return sql.ToString();
@@ -117,6 +128,8 @@ public static partial class LeveeSchema
           isolation text not null,
           state text not null check (state in ('filling', 'ready')),
           cursor text,
+          passed text[] not null default '{}',
+          swept boolean not null default false,
           key_column text not null,
           key_type text not null,
           key_declared text not null,
@@ -127,6 +140,8 @@ public static partial class LeveeSchema
           kinds text[] not null,
           columns text[] not null
         );
+        alter table {{schema}}.{{SearchIndexTable}} add column if not exists passed text[] not null default '{}';
+        alter table {{schema}}.{{SearchIndexTable}} add column if not exists swept boolean not null default false;
         create unique index if not exists {{SearchIndexTable}}_relation on {{schema}}.{{SearchIndexTable}} (relation, state);
         revoke all on table {{schema}}.{{SearchIndexTable}} from public;
 
@@ -416,26 +431,38 @@ public static partial class LeveeSchema
         -- Fills every generation still filling, a batch per transaction: called at the top level, never inside one.
         create or replace procedure {{schema}}.levee_search_fill() language plpgsql
           as $$
-          declare g record; v_done boolean; v_tries integer;
+          declare g record; v_done boolean; v_waits integer;
           begin
             for g in select i.id from {{schema}}.{{SearchIndexTable}} i where i.state = 'filling' order by i.id loop
+              v_waits := 0;
               loop
-                v_tries := 0;
-                loop
-                  begin
-                    execute format('select {{schema}}.%I()', 'levee_search_' || g.id || '_fill') into v_done;
-                    exit;
-                  exception
-                    when undefined_function then
-                      v_done := true;
-                      exit;
-                    when serialization_failure or deadlock_detected then
-                      v_tries := v_tries + 1;
-                      if v_tries >= 3 then raise; end if;
-                  end;
-                end loop;
+                -- The fill gives way to the app's writes: a lock it would wait on past a moment ends the batch, undone, to be done
+                -- again after a pause, so it's never the one an app's transaction waits behind, nor a deadlock's survivor.
+                begin
+                  perform pg_catalog.set_config('lock_timeout', '100ms', true);
+                  execute format('select {{schema}}.%I()', 'levee_search_' || g.id || '_fill') into v_done;
+                exception
+                  when undefined_function then
+                    -- Its generation dropped meanwhile (a later declaration replaced it); anything else missing is an error.
+                    if exists (select 1 from {{schema}}.{{SearchIndexTable}} i where i.id = g.id) then raise; end if;
+                    v_done := true;
+                  when lock_not_available or deadlock_detected or serialization_failure then
+                    v_done := null;
+                end;
                 commit;
                 exit when v_done;
+                if v_done is null then
+                  v_waits := v_waits + 1;
+                  if v_waits = 1 then
+                    raise notice '%', (select format('Levee''s search of %s is filled but for %s rows open transactions hold; it waits for them, holding nothing.',
+                                                     i.relation::regclass, pg_catalog.cardinality(i.passed))
+                                       from {{schema}}.{{SearchIndexTable}} i where i.id = g.id);
+                  end if;
+                  -- Committed first, so the pause holds no lock and no snapshot older than itself.
+                  perform pg_catalog.pg_sleep(least(0.02 * v_waits, 1));
+                else
+                  v_waits := 0;
+                end if;
               end loop;
             end loop;
           end $$;
@@ -457,13 +484,26 @@ public static partial class LeveeSchema
     /// </summary>
     private static string SearchUpgrade(string schema) => $$"""
         do $levee_search_upgrade$
+        declare v_was text;
         begin
           if to_regclass('{{schema}}.{{SearchIndexTable}}') is not null then
+            v_was := {{SearchCode(schema)}};
             execute $levee_search_functions${{SearchFunctions(schema)}}$levee_search_functions$;
             perform {{schema}}.levee_search_upgrade();
+            if {{SearchCode(schema)}} is distinct from v_was and to_regprocedure('{{schema}}.levee_read_generation_count(text)') is not null then
+              perform {{schema}}.levee_read_generation_count('');
+            end if;
           end if;
         end $levee_search_upgrade$;
         """;
+
+    /// <summary>
+    /// The text of every search function there, so a declaration or an upgrade that rewrote one (another strictness, another
+    /// release's matching) is told from a replay that changed nothing.
+    /// </summary>
+    private static string SearchCode(string schema) =>
+        $"coalesce((select pg_catalog.md5(pg_catalog.string_agg(p.oid::pg_catalog.regprocedure::text || p.prosrc, '' order by p.oid::pg_catalog.regprocedure::text)) "
+        + $"from pg_catalog.pg_proc p where p.pronamespace = '{schema}'::pg_catalog.regnamespace and p.proname like 'levee\\_search%'), '')";
 
     /// <summary>
     /// One searched table, by Levee's installer of it (<c>levee_search_install</c>): refused unless it's an ordinary table one
@@ -498,15 +538,15 @@ public static partial class LeveeSchema
           declare g record; v_words text; v_identifiers text; v_compared text; v_found text; v_code text;
           begin
             select i.* into g from {{schema}}.{{SearchIndexTable}} i where i.id = p_id;
-            v_words := coalesce((select string_agg(format('select t, %s::smallint from unnest({{schema}}.levee_search_words(r.%I)) t', f.n, f.c), ' union all ')
-                                 from unnest(g.numbers, g.kinds, g.columns) f(n, k, c) where f.k = 'words'), 'select null::text, null::smallint where false');
+            v_words := coalesce((select string_agg(format('select t, %s::smallint from unnest({{schema}}.levee_search_words(r.%I)) t', f.n, f.c), ' union all ' order by f.o)
+                                 from unnest(g.numbers, g.kinds, g.columns) with ordinality f(n, k, c, o) where f.k = 'words'), 'select null::text, null::smallint where false');
             -- Each value normalised once: offset 0 keeps the planner from repeating the call in the filter on it.
             v_identifiers := coalesce((select case when count(*) > 0 then format('select v.field, {{schema}}.levee_search_identifier(v.kind, v.raw) from (values %s) v(field, kind, raw) where v.raw is not null offset 0',
-                                         string_agg(format('(%s::smallint, %L, r.%I)', f.n, f.k, f.c), ', ')) end
-                                       from unnest(g.numbers, g.kinds, g.columns) f(n, k, c) where f.k <> 'words'), 'select null::smallint, null::text where false');
+                                         string_agg(format('(%s::smallint, %L, r.%I)', f.n, f.k, f.c), ', ' order by f.o)) end
+                                       from unnest(g.numbers, g.kinds, g.columns) with ordinality f(n, k, c, o) where f.k <> 'words'), 'select null::smallint, null::text where false');
             -- A row's key, scope and searched values, byte for byte: an update that changes none of them leaves its words as they are.
             v_compared := format('x.%I::text collate "C", x.%I::text collate "C"', g.key_column, g.scope_column)
-              || coalesce((select string_agg(format(', x.%I::text collate "C"', c), '') from (select distinct c from unnest(g.columns) c) d), '');
+              || coalesce((select string_agg(format(', x.%I::text collate "C"', c), '' order by c) from (select distinct c from unnest(g.columns) c) d), '');
             v_found := concat_ws(' union all ',
               case when 'words' = any (g.kinds) then $words$select h.key, 2 + sum(h.cls)::integer as rank from (
                       select p.key, b.i, min(b.cls) as cls from (
@@ -527,90 +567,144 @@ public static partial class LeveeSchema
                     ) h group by h.key having count(*) = pg_catalog.cardinality(p_tokens)$words$ end,
               (select string_agg(format('select k.key, 0 from {{prefix}}_keys k where @@k@@ and k.field = %s and k.value = p_%s collate "C"', f.n, f.k)
                  || case when f.k = 'phone' then format(' union all select k.key, 1 from {{prefix}}_keys k where @@k@@ and k.field = %s and pg_catalog.char_length(p_phone) between 7 and 32 and k.value > p_phone collate "C" and k.value < (p_phone || pg_catalog.chr(1114111)) collate "C"', f.n) else '' end,
-                 ' union all ')
-               from unnest(g.numbers, g.kinds, g.columns) f(n, k, c) where f.k <> 'words'));
+                 ' union all ' order by f.o)
+               from unnest(g.numbers, g.kinds, g.columns) with ordinality f(n, k, c, o) where f.k <> 'words'));
             v_code := replace(replace(replace(replace(replace(replace(replace($template$            -- Writes the words and identifiers of p_keys' current rows in place of what they had, read with every scope's rows
-            -- visible (a write's own scope can't see a row an app's trigger moved), and keeps the words a search reads by in step:
-            -- a new one made and held for key share, so a concurrent removal of its last use waits for this transaction; one
-            -- whose last use is gone locked, then dropped only if no posting is left once whoever held it has committed.
-            create or replace function {{prefix}}_rows(p_keys @@type@@[], p_fresh boolean) returns void language plpgsql
+            -- visible (a write's own scope can't see a row an app's trigger moved), and keeps the copies of each word a search
+            -- reads by in step. A word has copies, not one row, so two writers giving a scope the same new word never meet. Every
+            -- posting written holds its copy for key share, and every copy a posting was taken from is held too, before it's
+            -- judged: only a copy with no other posting nobody is deleting is locked for update, and dropped if none is left once
+            -- whoever held it has committed. A word other rows still use is never locked but for key share, which no writer waits on.
+            create or replace function {{prefix}}_rows(p_keys @@type@@[]) returns void language plpgsql
               set search_path = {{schema}}, pg_temp
               as $sync$
-              declare v_old_scope text[]; v_old_term text[]; v_new_scope text[]; v_new_term text[]; v_missing integer; v_tries integer := 0;
+              declare v_scope text[]; v_term text[]; v_field smallint[]; v_key @@type@@[];
+                v_ns text[]; v_nt text[]; v_nf smallint[]; v_nk @@type@@[]; v_gs text[]; v_gt text[]; v_gid bigint[];
+                v_hs text[]; v_ht text[]; v_hid bigint[]; v_used bigint[]; v_sid bigint[]; v_ls text[]; v_lt text[]; v_lid bigint[]; v_i integer; v_state text;
               begin
                 if p_keys is null or pg_catalog.cardinality(p_keys) = 0 then return; end if;
-                -- Rows just inserted have nothing kept yet, unless a write nested in their statement (an app's trigger) kept them
-                -- already from what's there now: those are left as they are, and nothing is deleted.
-                if p_fresh then
-                  v_old_scope := '{}';
-                  v_old_term := '{}';
-                  p_keys := array(select k from unnest(p_keys) k
-                    where not exists (select 1 from {{prefix}}_terms t where t.key = k@@keycoll@@) and not exists (select 1 from {{prefix}}_keys i where i.key = k@@keycoll@@));
-                else
-                  with gone as (delete from {{prefix}}_terms p where p.key = any (p_keys@@keycoll@@) returning p.scope, p.term)
-                  select coalesce(array_agg(g.scope), '{}'), coalesce(array_agg(g.term), '{}') into v_old_scope, v_old_term
-                    from (select distinct gone.scope, gone.term from gone) g;
-                  delete from {{prefix}}_keys k where k.key = any (p_keys@@keycoll@@);
+                -- A snapshot older than a batch of the fill, or than the generation itself, can't see the postings written since: its
+                -- write would leave them. Contention, retried with a newer snapshot; the fill gives way to whoever holds the row.
+                if pg_catalog.current_setting('transaction_isolation') <> 'read committed' then
+                  select i.state into v_state from {{schema}}.{{SearchIndexTable}} i where i.id = @@id@@;
+                  if not found then
+                    raise exception using errcode = '40001', message = 'could not serialize access: the table''s search was made since this transaction''s snapshot';
+                  end if;
+                  if v_state = 'filling' then
+                    perform 1 from {{schema}}.{{SearchIndexTable}} i where i.id = @@id@@ for key share;
+                  end if;
+                  -- These keys' postings as the snapshot shows them, held: one deleted since (its row deleted, and the key used again
+                  -- here) is a serialization failure, never a posting taken as still there.
+                  perform 1 from {{prefix}}_terms p where p.key = any (p_keys@@keycoll@@) for key share;
                 end if;
-                with made as (
-                  insert into {{prefix}}_terms (scope, term, field, key)
-                  select distinct coalesce(r.@@scope@@::text, ''), w.term, w.field, r.@@key@@ from @@relation@@ r
-                    cross join lateral (@@words_of@@) w(term, field)
-                    where r.@@key@@ = any (p_keys@@keycoll@@) and w.term is not null
-                  returning scope, term)
-                select coalesce(array_agg(m.scope), '{}'), coalesce(array_agg(m.term), '{}') into v_new_scope, v_new_term
-                  from (select distinct made.scope, made.term from made) m;
+                delete from {{prefix}}_keys k where k.key = any (p_keys@@keycoll@@);
+                select coalesce(array_agg(f.s), '{}'), coalesce(array_agg(f.t), '{}'), coalesce(array_agg(f.fd), '{}'), coalesce(array_agg(f.k), '{}')
+                  into v_scope, v_term, v_field, v_key
+                  from (select distinct coalesce(r.@@scope@@::text, '') as s, w.term as t, w.field as fd, r.@@key@@ as k from @@relation@@ r
+                        cross join lateral (@@words_of@@) w(term, field)
+                        where r.@@key@@ = any (p_keys@@keycoll@@) and w.term is not null) f;
+                -- Only what changed is written (a key compared byte for byte too, as it's answered): a posting kept is left untouched,
+                -- so it still tells another writer its word is in use. Rows just inserted are diffed alike, which also leaves alone
+                -- what a write nested in their statement (an app's trigger) kept already.
+                with fresh as (select f.s collate "C" as s, f.t collate "C" as t, f.fd, f.k@@keycoll@@ as k, f.k::text collate "C" as kb
+                               from unnest(v_scope, v_term, v_field, v_key) f(s, t, fd, k)),
+                old as (select p.scope as s, p.term as t, p.field as fd, p.key as k, p.key::text collate "C" as kb from {{prefix}}_terms p where p.key = any (p_keys@@keycoll@@)),
+                gone as (delete from {{prefix}}_terms p using (select * from old except select * from fresh) g
+                         where p.scope = g.s and p.term = g.t and p.field = g.fd and p.key = g.k and p.key::text collate "C" = g.kb returning p.scope, p.term, p.word),
+                made as (select * from fresh except select * from old)
+                select m.s, m.t, m.fd, m.k, g.s, g.t, g.id into v_ns, v_nt, v_nf, v_nk, v_gs, v_gt, v_gid
+                  from (select coalesce(array_agg(made.s), '{}') as s, coalesce(array_agg(made.t), '{}') as t, coalesce(array_agg(made.fd), '{}') as fd,
+                               coalesce(array_agg(made.k), '{}') as k from made) m,
+                       (select coalesce(array_agg(d.scope), '{}') as s, coalesce(array_agg(d.term), '{}') as t, coalesce(array_agg(d.word), '{}') as id
+                          from (select distinct gone.scope, gone.term, gone.word from gone) d) g;
                 insert into {{prefix}}_keys (scope, field, value, key)
                 select distinct coalesce(r.@@scope@@::text, ''), i.field, i.value, r.@@key@@ from @@relation@@ r
                   cross join lateral (@@identifiers_of@@) i(field, value)
                   where r.@@key@@ = any (p_keys@@keycoll@@) and i.value is not null;
-                loop
-                  with want as (select u.s collate "C" as s, u.t collate "C" as t from unnest(v_new_scope, v_new_term) u(s, t)),
-                  made as (insert into {{prefix}}_words (scope, term) select want.s, want.t from want order by 1, 2 on conflict do nothing returning scope, term),
-                  held as (select w.scope, w.term from {{prefix}}_words w join want on w.scope = want.s and w.term = want.t
-                           order by w.scope, w.term for key share of w)
-                  select count(*) into v_missing from want
-                    where not exists (select 1 from made where made.scope = want.s and made.term = want.t)
-                      and not exists (select 1 from held where held.scope = want.s and held.term = want.t);
-                  exit when v_missing = 0;
-                  v_tries := v_tries + 1;
-                  if v_tries >= 10 then
-                    raise exception using errcode = '40001', message = 'Levee''s search couldn''t hold its words against concurrent removals; try again.';
-                  end if;
-                end loop;
-                select coalesce(array_agg(c.s), '{}'), coalesce(array_agg(c.t), '{}') into v_old_scope, v_old_term from (
-                  select u.s collate "C", u.t collate "C" from unnest(v_old_scope, v_old_term) u(s, t)
-                  except select u.s collate "C", u.t collate "C" from unnest(v_new_scope, v_new_term) u(s, t)) c;
-                if pg_catalog.cardinality(v_old_term) = 0 then return; end if;
-                if pg_catalog.current_setting('transaction_isolation') <> 'read committed' then
-                  raise exception 'A write that removes the last use of a searched word runs read committed, so it sees a concurrent write''s use of it'
-                    using errcode = '0A000', hint = 'Fix: write the table in a read committed transaction, as every operation of Levee''s does.';
+                if pg_catalog.cardinality(v_nt) > 0 then
+                  -- The copies of each word a new posting needs, held for key share; one a removal is deciding (locked for update) is
+                  -- passed over, never waited on, and a word left with none gets a copy of its own.
+                  select coalesce(array_agg(h.scope), '{}'), coalesce(array_agg(h.term), '{}'), coalesce(array_agg(h.id), '{}') into v_hs, v_ht, v_hid
+                    from (select d.scope, d.term, d.id from {{prefix}}_words d
+                          join (select distinct u.s collate "C" as s, u.t collate "C" as t from unnest(v_ns, v_nt) u(s, t)) w on d.scope = w.s and d.term = w.t
+                          order by d.scope, d.term, d.id for key share of d skip locked) h;
+                  with want as (select u.s collate "C" as s, u.t collate "C" as t from unnest(v_ns, v_nt) u(s, t)),
+                  copied as (insert into {{prefix}}_words (scope, term)
+                             select n.s, n.t from (select want.s, want.t from want except select h.s collate "C", h.t collate "C" from unnest(v_hs, v_ht) h(s, t)) n
+                             order by 1, 2 returning scope, term, id),
+                  copy as (select c.s, c.t, min(c.id) as id from (
+                             select h.s collate "C", h.t collate "C", h.id from unnest(v_hs, v_ht, v_hid) h(s, t, id)
+                             union all select copied.scope, copied.term, copied.id from copied) c(s, t, id) group by c.s, c.t),
+                  added as (insert into {{prefix}}_terms (scope, term, field, key, word)
+                            select n.s, n.t, n.fd, n.k, copy.id from unnest(v_ns, v_nt, v_nf, v_nk) n(s, t, fd, k)
+                              join copy on copy.s = n.s collate "C" and copy.t = n.t collate "C"
+                            returning word)
+                  select coalesce(array_agg(distinct added.word), '{}') into v_used from added;
+                else
+                  v_used := '{}';
                 end if;
-                perform 1 from {{prefix}}_words w join unnest(v_old_scope, v_old_term) c(s, t) on w.scope = c.s collate "C" and w.term = c.t collate "C"
-                  order by w.scope, w.term for update of w;
-                delete from {{prefix}}_words w using unnest(v_old_scope, v_old_term) c(s, t)
-                  where w.scope = c.s collate "C" and w.term = c.t collate "C"
-                    and not exists (select 1 from {{prefix}}_terms p where p.scope = w.scope and p.term = w.term);
+                if pg_catalog.cardinality(v_gid) = 0 then return; end if;
+                -- Each copy a posting was taken from (and none was given): one with another posting untouched (xmax 0: committed,
+                -- and nobody has deleted it or begun to) is held for key share and asked again once held; the rest, and any no longer
+                -- so, go on to be judged.
+                select coalesce(array_agg(g.id), '{}') into v_sid from unnest(v_gs, v_gt, v_gid) g(s, t, id)
+                  where not g.id = any (v_used)
+                    and exists (select 1 from {{prefix}}_terms p where p.scope = g.s collate "C" and p.term = g.t collate "C" and p.word = g.id and p.xmax = '0'::xid);
+                perform 1 from {{prefix}}_words d join unnest(v_gs, v_gt, v_gid) g(s, t, id) on d.scope = g.s collate "C" and d.term = g.t collate "C" and d.id = g.id
+                  where g.id = any (v_sid) order by d.scope, d.term, d.id for key share of d;
+                select coalesce(array_agg(g.s), '{}'), coalesce(array_agg(g.t), '{}'), coalesce(array_agg(g.id), '{}') into v_ls, v_lt, v_lid
+                  from unnest(v_gs, v_gt, v_gid) g(s, t, id)
+                  where not g.id = any (v_used)
+                    and (not g.id = any (v_sid)
+                         or not exists (select 1 from {{prefix}}_terms p where p.scope = g.s collate "C" and p.term = g.t collate "C" and p.word = g.id and p.xmax = '0'::xid));
+                if pg_catalog.cardinality(v_lid) = 0 then return; end if;
+                -- Locked for update, so every writer that held one has committed, and none takes it until this one does. Then each is
+                -- dropped unless a posting of it is there: under read committed, as a statement begun after the lock sees them (one a
+                -- writer still open is deleting keeps it, and that writer judges it after this one commits); under repeatable read,
+                -- whose snapshot is older than the lock, by the foreign key's own check, which reads the latest rows.
+                perform 1 from {{prefix}}_words d join unnest(v_ls, v_lt, v_lid) l(s, t, id) on d.scope = l.s collate "C" and d.term = l.t collate "C" and d.id = l.id
+                  order by d.scope, d.term, d.id for update of d;
+                if pg_catalog.current_setting('transaction_isolation') = 'read committed' then
+                  delete from {{prefix}}_words d using unnest(v_ls, v_lt, v_lid) l(s, t, id)
+                    where d.scope = l.s collate "C" and d.term = l.t collate "C" and d.id = l.id
+                      and not exists (select 1 from {{prefix}}_terms p where p.scope = d.scope and p.term = d.term and p.word = d.id);
+                  return;
+                end if;
+                begin
+                  delete from {{prefix}}_words d using unnest(v_ls, v_lt, v_lid) l(s, t, id)
+                    where d.scope = l.s collate "C" and d.term = l.t collate "C" and d.id = l.id;
+                  return;
+                exception when foreign_key_violation then
+                  -- A posting still there: each copy asked alone, the ones in use kept.
+                  null;
+                end;
+                for v_i in 1 .. pg_catalog.cardinality(v_lid) loop
+                  begin
+                    delete from {{prefix}}_words d where d.scope = v_ls[v_i] collate "C" and d.term = v_lt[v_i] collate "C" and d.id = v_lid[v_i];
+                  exception when foreign_key_violation then
+                    null;
+                  end;
+                end loop;
               end $sync$;
-            create or replace function {{prefix}}_sync(p_keys @@type@@[], p_fresh boolean) returns void language plpgsql set search_path = {{schema}}, pg_temp
+            create or replace function {{prefix}}_sync(p_keys @@type@@[]) returns void language plpgsql set search_path = {{schema}}, pg_temp
               as $sync$
               declare v_was text[] := {{schema}}.levee_search_widen();
               begin
-                perform {{prefix}}_rows(p_keys, p_fresh);
+                perform {{prefix}}_rows(p_keys);
                 perform {{schema}}.levee_search_narrow(v_was);
               end $sync$;
 
             create or replace function {{prefix}}_insert() returns trigger language plpgsql security definer set search_path = {{schema}}, pg_temp
-              as $t$ begin perform {{prefix}}_sync(array(select x.@@key@@ from new_rows x), true); return null; end $t$;
+              as $t$ begin perform {{prefix}}_sync(array(select x.@@key@@ from new_rows x)); return null; end $t$;
             create or replace function {{prefix}}_update() returns trigger language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $t$ begin
                 perform {{prefix}}_sync(array(
                   select o.k from (select x.@@key@@ as k, @@compared@@ from old_rows x except select x.@@key@@, @@compared@@ from new_rows x) o
                   union
-                  select n.k from (select x.@@key@@ as k, @@compared@@ from new_rows x except select x.@@key@@, @@compared@@ from old_rows x) n), false);
+                  select n.k from (select x.@@key@@ as k, @@compared@@ from new_rows x except select x.@@key@@, @@compared@@ from old_rows x) n));
                 return null; end $t$;
             create or replace function {{prefix}}_delete() returns trigger language plpgsql security definer set search_path = {{schema}}, pg_temp
-              as $t$ begin perform {{prefix}}_sync(array(select x.@@key@@ from old_rows x), false); return null; end $t$;
+              as $t$ begin perform {{prefix}}_sync(array(select x.@@key@@ from old_rows x)); return null; end $t$;
             create or replace function {{prefix}}_truncate() returns trigger language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $t$ begin truncate {{prefix}}_words, {{prefix}}_terms, {{prefix}}_keys; return null; end $t$;
             -- Its rows, seen as the platform sees them, so a fill and its threshold count every scope's.
@@ -623,8 +717,10 @@ public static partial class LeveeSchema
                 return v_rows;
               end $c$;
 
-            -- One batch of the fill: the next keys past its cursor fixed first, their rows held for share so a concurrent write
-            -- waits and then writes its own, rewritten from what's there now; ready, and kept reads moved on, after the last.
+            -- One batch of the fill: the next keys past its cursor, each row held for share so a write waits for the batch and then
+            -- writes its own, rewritten from what's there now. A row an open transaction holds is passed over, never waited on,
+            -- kept in the registry and tried again once the pass reaches the end, with the rest. True once ready (kept reads moved
+            -- on), false with more to do, null when only rows still held are left.
             create or replace function {{prefix}}_fill() returns boolean language plpgsql set search_path = {{schema}}, pg_temp
               as $fill$
               declare v_was text[] := {{schema}}.levee_search_widen(); v_done boolean;
@@ -635,31 +731,58 @@ public static partial class LeveeSchema
               end $fill$;
             create or replace function {{prefix}}_batch() returns boolean language plpgsql set search_path = {{schema}}, pg_temp
               as $fill$
-              declare v_state text; v_cursor text; v_keys @@type@@[];
+              declare v_state text; v_cursor text; v_passed text[]; v_swept boolean; v_room integer; v_next @@type@@[] := '{}';
+                v_keys @@type@@[]; v_got @@type@@[];
               begin
-                select i.state, i.cursor into v_state, v_cursor from {{schema}}.{{SearchIndexTable}} i where i.id = @@id@@ for update;
+                select i.state, i.cursor, i.passed, i.swept into v_state, v_cursor, v_passed, v_swept
+                  from {{schema}}.{{SearchIndexTable}} i where i.id = @@id@@ for update;
                 if not found or v_state = 'ready' then return true; end if;
                 if not {{schema}}.levee_platform() then
                   raise exception 'Levee''s search fill can''t see every scope''s rows of %', '@@relation@@';
                 end if;
-                select array_agg(x.k order by x.k) into v_keys from (
-                  select r.@@key@@ as k from @@relation@@ r where v_cursor is null or r.@@key@@ > v_cursor::@@type@@@@keycoll@@ order by r.@@key@@ limit 1000) x;
-                if v_keys is not null then
-                  perform 1 from @@relation@@ r where r.@@key@@ = any (v_keys@@keycoll@@) order by r.@@key@@ for share;
-                  perform {{prefix}}_rows(v_keys, false);
-                  update {{schema}}.{{SearchIndexTable}} set cursor = v_keys[pg_catalog.cardinality(v_keys)]::text where id = @@id@@;
+                -- At most a thousand passed over at once: the pass reads only as far as there's room, and no further until some are
+                -- let go. Once it has reached the end, every row past it was written since by a trigger, which kept it.
+                v_room := 1000 - pg_catalog.cardinality(v_passed);
+                if not v_swept and v_room > 0 then
+                  select coalesce(array_agg(x.k order by x.k), '{}') into v_next from (
+                    select r.@@key@@ as k from @@relation@@ r where v_cursor is null or r.@@key@@ > v_cursor::@@type@@@@keycoll@@ order by r.@@key@@ limit v_room) x;
+                  v_swept := pg_catalog.cardinality(v_next) < v_room;
                 end if;
-                if v_keys is null or pg_catalog.cardinality(v_keys) < 1000 then
-                  -- The generation it replaces answered until now: dropped as this one takes its place, in this commit.
-                  perform {{schema}}.levee_search_drop(i.id) from {{schema}}.{{SearchIndexTable}} i
-                    where i.relation = (select o.relation from {{schema}}.{{SearchIndexTable}} o where o.id = @@id@@) and i.id <> @@id@@;
-                  update {{schema}}.{{SearchIndexTable}} set state = 'ready', cursor = null where id = @@id@@;
-                  if to_regprocedure('{{schema}}.levee_read_generation_count(text)') is not null then
-                    perform {{schema}}.levee_read_generation_count('');
-                  end if;
-                  return true;
+                -- Those passed over are tried again once the pass has reached the end, or once there's no room to pass more.
+                v_keys := v_next || case when v_swept or v_room <= 0 then array(select p::@@type@@ from unnest(v_passed) p) else '{}' end;
+                select coalesce(array_agg(x.k order by x.k), '{}') into v_got from (
+                  select r.@@key@@ as k from @@relation@@ r where r.@@key@@ = any (v_keys@@keycoll@@) order by r.@@key@@ for share skip locked) x;
+                perform {{prefix}}_rows(v_got);
+                -- Still passed over: each key tried here and not held whose row is still there (one deleted since needs nothing),
+                -- and those passed over before that weren't tried.
+                v_passed := array(select distinct u.k::text from unnest(v_keys) u(k)
+                                  where not u.k = any (v_got@@keycoll@@) and exists (select 1 from @@relation@@ r where r.@@key@@ = u.k@@keycoll@@))
+                  || case when v_swept or v_room <= 0 then '{}' else v_passed end;
+                update {{schema}}.{{SearchIndexTable}} set passed = v_passed, swept = v_swept,
+                    cursor = coalesce(v_next[pg_catalog.cardinality(v_next)]::text, cursor)
+                  where id = @@id@@;
+                if not v_swept or pg_catalog.cardinality(v_passed) > 0 then
+                  return case when pg_catalog.cardinality(v_got) = 0 then null else false end;
                 end if;
-                return false;
+                -- The cutover drops the old generation's triggers, which locks the table: done in a batch holding no row, and only
+                -- if the table's lock is free now, so no write waiting on this batch is waited on by it as well.
+                if pg_catalog.cardinality(v_got) > 0 then return false; end if;
+                if exists (select 1 from {{schema}}.{{SearchIndexTable}} i
+                           where i.relation = (select o.relation from {{schema}}.{{SearchIndexTable}} o where o.id = @@id@@) and i.id <> @@id@@) then
+                  begin
+                    execute 'lock table @@relation@@ in access exclusive mode nowait';
+                  exception when lock_not_available then
+                    return null;
+                  end;
+                end if;
+                -- The generation it replaces answered until now: dropped as this one takes its place, in this commit.
+                perform {{schema}}.levee_search_drop(i.id) from {{schema}}.{{SearchIndexTable}} i
+                  where i.relation = (select o.relation from {{schema}}.{{SearchIndexTable}} o where o.id = @@id@@) and i.id <> @@id@@;
+                update {{schema}}.{{SearchIndexTable}} set state = 'ready', cursor = null, swept = false where id = @@id@@;
+                if to_regprocedure('{{schema}}.levee_read_generation_count(text)') is not null then
+                  perform {{schema}}.levee_read_generation_count('');
+                end if;
+                return true;
               end $fill$;
 
             -- A search's candidates in a scope (or, for the platform, every scope): words matched exactly, as the last word's
@@ -675,7 +798,7 @@ public static partial class LeveeSchema
                 end if;
               end $find$;
 
-            revoke all on function {{prefix}}_rows(@@type@@[], boolean), {{prefix}}_sync(@@type@@[], boolean), {{prefix}}_batch(), {{prefix}}_insert(), {{prefix}}_update(), {{prefix}}_delete(), {{prefix}}_truncate(),
+            revoke all on function {{prefix}}_rows(@@type@@[]), {{prefix}}_sync(@@type@@[]), {{prefix}}_batch(), {{prefix}}_insert(), {{prefix}}_update(), {{prefix}}_delete(), {{prefix}}_truncate(),
               {{prefix}}_count(), {{prefix}}_fill(), {{prefix}}_find(boolean, text, text[], text, text, text, integer) from public;$template$,
               '@@find_all@@', replace(replace(replace($find$return query
                 with q as (
@@ -723,6 +846,12 @@ public static partial class LeveeSchema
               '@@type@@', g.key_type), '@@id@@', p_id::text), '@@keycoll@@', g.key_collation);
           end $code$;
 
+        -- Whether a generation's tables are this release's: its words in copies, each posting naming its copy. One made before
+        -- can't be kept by this code, so it's dropped (and replaced as its table's declaration is replayed).
+        create or replace function {{schema}}.levee_search_shaped(p_id integer) returns boolean language sql stable set search_path = {{schema}}, pg_temp
+          as $shaped$ select exists (select 1 from pg_catalog.pg_attribute a
+                                     where a.attrelid = pg_catalog.to_regclass('{{schema}}.levee_search_' || p_id || '_terms') and a.attname = 'word' and not a.attisdropped) $shaped$;
+
         -- A generation's tables, its code and the triggers that keep it.
         create or replace function {{schema}}.levee_search_make(p_id integer) returns void language plpgsql set search_path = {{schema}}, pg_temp
           as $make$
@@ -730,9 +859,11 @@ public static partial class LeveeSchema
           begin
             select i.* into g from {{schema}}.{{SearchIndexTable}} i where i.id = p_id;
             execute replace(replace($tables$
-              create table {{prefix}}_words (scope text collate "C" not null, term text collate "C" not null, primary key (scope, term));
+              create table {{prefix}}_words (scope text collate "C" not null, term text collate "C" not null, id bigint generated always as identity,
+                primary key (scope, term, id));
               create table {{prefix}}_terms (scope text collate "C" not null, term text collate "C" not null, field smallint not null, key @@keydecl@@ not null,
-                primary key (scope, term, field, key));
+                word bigint not null, primary key (scope, term, field, key),
+                constraint levee_search_@@id@@_terms_word foreign key (scope, term, word) references {{prefix}}_words (scope, term, id));
               create index levee_search_@@id@@_terms_key on {{prefix}}_terms (key);
               create table {{prefix}}_keys (scope text collate "C" not null, field smallint not null, value text collate "C" not null, key @@keydecl@@ not null,
                 primary key (scope, field, value, key));
@@ -804,7 +935,7 @@ public static partial class LeveeSchema
             -- is dropped first, whichever it is.
             for g in select i.* from {{schema}}.{{SearchIndexTable}} i where i.relation = p_table::oid loop
               if g.isolation <> v_isolation or g.key_column <> p_key or g.key_declared <> v_declared or g.scope_column <> v_scope
-                 or exists (select 1 from {{schema}}.levee_search_unheld(g.id))
+                 or exists (select 1 from {{schema}}.levee_search_unheld(g.id)) or not {{schema}}.levee_search_shaped(g.id)
                  or exists (select 1 from unnest(g.columns || g.key_column || g.scope_column) c
                             where not exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = p_table and a.attname = c and not a.attisdropped)) then
                 perform {{schema}}.levee_search_drop(g.id);
@@ -829,6 +960,7 @@ public static partial class LeveeSchema
               loop
                 execute format('select {{schema}}.%I()', 'levee_search_' || v_id || '_fill') into v_done;
                 exit when v_done;
+                if v_done is null then perform pg_catalog.pg_sleep(0.02); end if;
               end loop;
             end if;
           end $install$;
@@ -863,14 +995,14 @@ public static partial class LeveeSchema
           declare g record;
           begin
             for g in select i.* from {{schema}}.{{SearchIndexTable}} i order by i.id loop
-              if exists (select 1 from pg_catalog.pg_class c where c.oid = g.relation) then
+              if exists (select 1 from pg_catalog.pg_class c where c.oid = g.relation) and {{schema}}.levee_search_shaped(g.id) then
                 perform {{schema}}.levee_search_code(g.id);
               else
                 perform {{schema}}.levee_search_drop(g.id);
               end if;
             end loop;
           end $upgrade$;
-        revoke all on function {{schema}}.levee_search_code(integer), {{schema}}.levee_search_make(integer), {{schema}}.levee_search_unheld(integer),
+        revoke all on function {{schema}}.levee_search_code(integer), {{schema}}.levee_search_shaped(integer), {{schema}}.levee_search_make(integer), {{schema}}.levee_search_unheld(integer),
           {{schema}}.levee_search_install(regclass, text, text, text, smallint[], text[], text[], text), {{schema}}.levee_search_upgrade() from public;
         """;
     }

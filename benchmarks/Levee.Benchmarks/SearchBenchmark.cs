@@ -172,6 +172,8 @@ public static class SearchBenchmark
             ("500k tenant, one word typo `micheal`", "big", "micheal", false),
             ("500k tenant, `john smith`, selective app filter", "big", "john smith", true),
             ("500k tenant, phone `(555) 0001234`", "big", "(555) 0001234", false),
+            ("100k-word tenant, typo `jonh smth`", "wide", "jonh smth", false),
+            ("100k-word tenant, one word typo `micheal`", "wide", "micheal", false),
         };
         Console.WriteLine();
         Console.WriteLine($"| Read ({image}) | Levee search | rows | ILIKE by hand | ILIKE, tenant named | trigram by hand | trigram, tenant named |");
@@ -302,7 +304,8 @@ public static class SearchBenchmark
 
     /// <summary>
     /// A million people: a tenant of 500,000 (<c>big</c>) and a thousand of 500 (<c>t0</c>..<c>t999</c>), named from a made-up
-    /// vocabulary of 3,000 first names and 60,000 last names, skewed so some are common, with real common names mixed in.
+    /// vocabulary of 3,000 first names and 60,000 last names, skewed so some are common, with real common names mixed in; and a
+    /// tenant of 100,000 (<c>wide</c>) named from about 100,000 distinct words.
     /// </summary>
     private const string Rows = """
         set levee.platform = 'on';
@@ -327,6 +330,13 @@ public static class SearchBenchmark
         from (select g, 1 + floor(power(random(), 2.2) * 2999)::int fn, 1 + floor(power(random(), 1.6) * 59999)::int ln, 1 + floor(random() * 2900)::int cn
               from generate_series(1, 1000000) g) g
         join firsts f on f.n = g.fn join lasts l on l.n = g.ln join comps c on c.n = g.cn;
+        -- A tenant of 100,000 rows whose names draw on about 100,000 distinct words, so a search reads a large vocabulary.
+        insert into customers_plain ("Id", "Tenant", "Name", "Company", "Email", "Phone")
+        select gen_random_uuid(), 'wide',
+          initcap(translate(substr(md5('w' || (g % 100000)), 1, 5 + g % 4), '0123456789', 'aeioubkmrt')) || ' '
+            || initcap(translate(substr(md5('w' || ((g * 7919) % 100000)), 1, 5 + (g * 7919) % 4), '0123456789', 'aeioubkmrt')),
+          null, 'wide' || g || '@example.com', null
+        from generate_series(1, 100000) g;
         insert into customers select * from customers_plain;
         """;
 }

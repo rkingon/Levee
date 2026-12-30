@@ -456,7 +456,7 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
             var refused = await Assert.ThrowsAsync<PostgresException>(() => AsAsync(postgres.App, $"select count(*) from levee_search_{generation}_{table}"));
             Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
         }
-        foreach (var function in new[] { $"levee_search_{generation}_find(true, null, '{{a}}', null, null, null, 10)", $"levee_search_{generation}_sync(array[gen_random_uuid()], false)" })
+        foreach (var function in new[] { $"levee_search_{generation}_find(true, null, '{{a}}', null, null, null, 10)", $"levee_search_{generation}_sync(array[gen_random_uuid()])" })
         {
             var refused = await Assert.ThrowsAsync<PostgresException>(() => AsAsync(postgres.App, $"select * from {function}"));
             Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
@@ -862,8 +862,8 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
         var tenant = NewTenant();
         var generation = await postgres.TextAsync("select id from levee_search_index where relation = 'contacts'::regclass");
         await postgres.ExecuteAsync($"""
-            insert into levee_search_{generation}_words values ('{tenant}', 'strayxq') on conflict do nothing;
-            insert into levee_search_{generation}_terms values ('{tenant}', 'strayxq', 1, gen_random_uuid());
+            with copy as (insert into levee_search_{generation}_words (scope, term) values ('{tenant}', 'strayxq') returning id)
+            insert into levee_search_{generation}_terms select '{tenant}', 'strayxq', 1, gen_random_uuid(), id from copy;
             """);
 
         await using var app = new NpgsqlConnection(postgres.App);
