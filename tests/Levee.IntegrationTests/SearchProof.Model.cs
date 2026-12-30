@@ -204,7 +204,7 @@ internal static class SearchProof
 
     /// <summary>As the owner, in one transaction that sees every scope (as a platform write does).</summary>
     public static Task AsPlatformAsync(ProofDatabase db, string sql) =>
-        PostgresFixture.ExecuteOnAsync(db.Owner, $"begin; select set_config('levee.platform', 'on', true);\n{sql}\ncommit;");
+        PostgresFixture.ExecuteOnAsync(db.Owner, $"begin; select set_config('levee.platform', 'on', true);\n{sql};\ncommit;");
 
     /// <summary>
     /// What <c>levee_search</c> answers the app's role, in a transaction whose settings are those given: a null scope sets
