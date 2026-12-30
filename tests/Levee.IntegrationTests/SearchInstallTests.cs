@@ -1147,9 +1147,12 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
             """));
     }
 
-    /// <summary>Rows ranked alike come in the order of their key's own collation, as the candidates were capped in.</summary>
+    /// <summary>
+    /// Rows ranked alike come highest key first in their key's own collation, as the candidates were capped in: there Z follows a,
+    /// where ordinal puts it first.
+    /// </summary>
     [Fact]
-    public async Task Rows_ranked_alike_come_in_the_order_of_their_keys_own_collation()
+    public async Task Rows_ranked_alike_come_highest_key_first_in_their_keys_own_collation()
     {
         await postgres.ExecuteAsync($"""
             create table ordered ("Id" text collate "en-US-x-icu" primary key, "Tenant" text not null, "Name" text not null);
@@ -1176,7 +1179,7 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
             await tx.RollbackAsync(Ct);
         }
 
-        Assert.Equal(["a"], first.Rows.Select(r => r.Id));
+        Assert.Equal(["Z"], first.Rows.Select(r => r.Id));
         await CleanAsync("select levee_search_drop(id) from levee_search_index where relation = 'ordered'::regclass");
     }
 

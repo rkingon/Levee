@@ -38,6 +38,16 @@ internal sealed class FieldPerson
     public string? Phone { get; set; }
 }
 
+/// <summary>A contact found by their email's words and by their email whole.</summary>
+internal sealed class FieldContact
+{
+    public Guid Id { get; init; }
+
+    public required string Tenant { get; init; }
+
+    public string? Email { get; set; }
+}
+
 /// <summary>A reference searched by its words, kept as text by one declaration and as a number by the next.</summary>
 internal sealed class FieldReference
 {
@@ -83,6 +93,12 @@ internal sealed class FieldsDb(DbContextOptions<FieldsDb> options) : DbContext(o
             e.HasKey(r => r.Id);
             e.HasSearch(s => s.Words(r => r.Ref));
         });
+        modelBuilder.Entity<FieldContact>(e =>
+        {
+            e.ToTable("field_contacts");
+            e.HasKey(c => c.Id);
+            e.HasSearch(s => s.Words(c => c.Email).Email(c => c.Email));
+        });
     }
 }
 
@@ -127,6 +143,7 @@ public sealed class SearchFieldsTests(PostgresFixture postgres) : IClassFixture<
             {LeveeSchema.Isolation("field_vehicles", "Tenant")}
             {LeveeSchema.Isolation("field_people", "Tenant")}
             {LeveeSchema.Isolation("field_references", "Tenant")}
+            {LeveeSchema.Isolation("field_contacts", "Tenant")}
             {LeveeSchema.DeclaredSearch(SearchProof.ModelOf<FieldsDb>())}
             {LeveeSchema.Grants("app")}
             """);
@@ -235,6 +252,28 @@ public sealed class SearchFieldsTests(PostgresFixture postgres) : IClassFixture<
         Assert.Equal(before, await SearchProof.DirectAsync(db.App, "field_people", "acme", "jose j.oconnor@example.com"));
         Assert.Equal([other.ToString()], await FoundAsync(db, "field_people", "jose j.oconnor@example.com", "globex"));
         Assert.Equal("", await SearchProof.FreshFillDiffAsync(db.Master, "field_people"));
+    }
+
+    /// <summary>
+    /// An email searched as words and as an email: found whole, first, by the part before the @ as typed, and by any of its words, the
+    /// domain's too, the last word typed a prefix.
+    /// </summary>
+    [Fact]
+    public async Task An_email_as_words_and_an_email_is_found_whole_by_its_local_part_and_by_each_word_the_domains_too()
+    {
+        var db = await DatabaseAsync();
+        var (maria, ana) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        await SearchProof.AsPlatformAsync(db, $"""
+            insert into field_contacts ("Id", "Tenant", "Email") values ('{maria}', 'acme', 'maria.garcia370@example.com'), ('{ana}', 'acme', 'ana@example.org')
+            """);
+
+        var whole = await SearchProof.DirectAsync(db.App, "field_contacts", "acme", "maria.garcia370@example.com");
+        Assert.Equal((maria.ToString(), 0), (whole[0].Key, whole[0].Rank));
+        Assert.Equal([maria.ToString()], await FoundAsync(db, "field_contacts", "maria.garcia"));
+        Assert.Equal([maria.ToString()], await FoundAsync(db, "field_contacts", "maria"));
+        Assert.Equal([maria.ToString()], await FoundAsync(db, "field_contacts", "garcia"));
+        Assert.Equal(new[] { ana.ToString(), maria.ToString() }.Order(StringComparer.Ordinal), (await FoundAsync(db, "field_contacts", "example")).Order(StringComparer.Ordinal));
+        Assert.Equal([maria.ToString()], await FoundAsync(db, "field_contacts", "co"));
     }
 
     /// <summary>

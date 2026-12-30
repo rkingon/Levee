@@ -7,8 +7,9 @@ from: a trial
 # A search's page: one statement, or its keys and then its rows?
 
 Its keys, then its rows: `SearchAsync` takes the page's keys in one statement (the candidates left joined to the keys the
-query's filters keep, ranked, `Take`n, with whether they were capped), then reads those rows by key through the same query,
-and puts them back in the search's order. So a row loads what it auto-includes and owns, the query's filters and the
+query's filters keep, ranked, `Take`n, with whether they were capped; again from more candidates where that left the page
+short: [decision](search-candidates-capped-answered-as-a-page.md)), then reads those rows by key through the same query, and
+puts them back in the search's order. So a row loads what it auto-includes and owns, the query's filters and the
 table's policy hold on the second read too, and it's tracked and tagged as the query says. `IgnoreAutoIncludes` is taken,
 as `AsNoTracking` is.
 

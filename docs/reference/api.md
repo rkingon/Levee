@@ -1751,7 +1751,7 @@ there to write it with.
 
 **`Levee.Sealed<TCredential>`**: A vendor credential an entity keeps, sealed at rest: encrypted as the unit of work saves it, under the app's Data Protection key ring, bound to the row and column it's saved in, so a copy in another row doesn't open. Nothing of the app's reads it: an adapter sends it, as a `ProviderCredential` made from it, in the operation that loaded it, and the send names the row it came from.
 
-**`Levee.SearchPage<T>`**: A page of a record search: the rows the query's filters keep, best first (rank, then key). `SearchPage.Truncated` says the search's candidates were capped, so rows the filters would keep may have been left out past the cap, on an empty page too: the reader narrows the search (another word, a longer one) rather than asks for more.
+**`Levee.SearchPage<T>`**: A page of a record search: the first rows the query's filters keep, best first (rank, then the highest key). `SearchPage.Truncated` says rows the filters keep may have been left out: the page is short of its take, on an empty page too, and candidates were left past the most a search ranks; the reader narrows the search (another word, a longer one) rather than loosens it. A full page is never truncated, and is the sign more may match.
 
 - `Rows { get; init; } -> System.Collections.Generic.IReadOnlyList<T>!`
 - `SearchPage(System.Collections.Generic.IReadOnlyList<T>! Rows, bool Truncated) -> void`

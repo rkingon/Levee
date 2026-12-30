@@ -275,6 +275,34 @@ Postgres 17 show them unloaded.
 
 Filling a million rows after their migration took about 100 seconds (about 10,000 rows a second), a batch per transaction.
 
+### A filter keeping few of a broad search
+
+Where the app's filter keeps less than a page of the best thousand candidates, a search ranks the best 10,000, then the best
+100,000 ([why](decisions/search-candidates-capped-answered-as-a-page.md)). Measured whole (every step and the read by key), read
+committed, as the app's role, against the build that stopped at a thousand, the two run in turn on one server (two databases,
+one a copy of the other), and a tenant of 500,000 rows (`same`, searched alone) sharing the word `member`, a fifth of them `zulu`:
+
+```sh
+LEVEE_BENCH_CASES=cap dotnet run -c Release --project benchmarks/Levee.Benchmarks -- search postgres:17-alpine "<a server's connection string>"
+```
+
+Postgres 17, the machine's load 5 to 12 from another build; the median of 9 runs after the first, the first in brackets.
+
+| Read, Postgres 17 | a thousand, then stopped | read on to 100,000 | rows, then and now |
+|---|---:|---:|---|
+| tenant of 500,000, typo `jonh smth` | 37.8 ms | 36.3 to 41.4 ms | 20, 20 |
+| tenant of 500,000, two-letter prefix `jo` | 19.0 to 20.0 ms | 19.3 to 19.9 ms | 20 truncated, 20 |
+| `jo`, a filter keeping 1% | 19.2 to 19.6 ms | 61.8 to 70.7 ms (102 to 211) | 13 truncated, 20 |
+| `jo`, a filter keeping none | 18.9 to 19.3 ms | 180 to 195 ms (275 to 603) | 0 truncated, 0 |
+| 100,000 matching `zulu`, a filter keeping none | 164 to 173 ms | 796 to 827 ms (851 to 1,172) | 0 truncated, 0 |
+| 100,000 matching prefix `zu`, a filter keeping none | 45 to 48 ms | 427 to 444 ms (439 to 440) | 0 truncated, 0 |
+| 500,000 matching `member`, a filter keeping none | 322 to 337 ms | 1,298 to 1,346 ms (1,384 to 1,479) | 0 truncated, 0 truncated |
+| 500,000 matching prefix `me`, a filter keeping none | 203 to 215 ms | 918 to 937 ms (915 to 950) | 0 truncated, 0 truncated |
+
+Ranking every candidate, with no ceiling (steps on to 1,000,000), the last two took 4.0 to 4.5 s and 2.4 to 2.7 s: a search box
+holding a connection that long is why the ceiling is 100,000. A whole word of five letters or more costs more than its prefix
+here because a typo's allowance reads every word of the tenant, 500,000 distinct ones.
+
 Writers at once (the race test of `SearchWriteTests`, Postgres 16 and 17, three seeds each): a table of 5,000 rows in four
 tenants over 3,000 skewed words, 8 writers, one write in ten rewriting 20 to 100 rows. All read committed: no deadlock, no
 wait on Levee's tables, statements p50 1.8 to 2.0 ms and p99 13 to 19 ms (single rows p99 about 7 ms, the 20-to-100-row

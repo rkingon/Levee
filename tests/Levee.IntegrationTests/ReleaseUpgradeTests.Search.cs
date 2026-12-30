@@ -127,11 +127,13 @@ public sealed partial class ReleaseUpgradeTests
                 select set_config('levee.scope', 't1', true),
                   (select count(*) from levee_search('contacts', 'earlier', 1000)),
                   (select count(*) from levee_search('contacts', 'earlir', 1000, 'none')),
-                  (select count(*) from levee_search_uuid('contacts', 'earlir', 1000, 'forgiven'))
+                  (select count(*) from levee_search_uuid('contacts', 'earlir', 1000, 'forgiven')),
+                  -- This release's code: ties by the highest key first.
+                  (select key from levee_search_uuid('contacts', 'earlier', 1) where key is not null) = (select "Id" from contacts order by "Id" desc limit 1)
                 """, connection, tx);
             await using var reader = await search.ExecuteReaderAsync(Ct);
             Assert.True(await reader.ReadAsync(Ct));
-            Assert.Equal((100L, 0L, 100L), (reader.GetInt64(1), reader.GetInt64(2), reader.GetInt64(3)));
+            Assert.Equal((100L, 0L, 100L, true), (reader.GetInt64(1), reader.GetInt64(2), reader.GetInt64(3), reader.GetBoolean(4)));
         }
         // A Host of this release names what its migration must install, not a grant it lacks.
         var unheld = Assert.Single(await ContactsProblemsAsync(app), p => p.Contains("search", StringComparison.OrdinalIgnoreCase));
@@ -156,6 +158,63 @@ public sealed partial class ReleaseUpgradeTests
         Assert.Equal("", string.Join("\n", made.Except(brought)));
         Assert.Equal("", string.Join("\n", brought.Except(made)));
         Assert.True(once.SetEquals(await CatalogAsync(installed)), "the replay changed the catalog");
+    }
+
+    /// <summary>
+    /// A database holding search as the build before this one installed it (<c>Upgrades/0.32.0-dev/search-capped.sql</c>: the same
+    /// signatures, a thousand candidates at most, ties by the lowest key), with more tied rows than a migration fills: its
+    /// declaration changed and replayed, the generation that answers while its replacement fills ranks as this release does, ties
+    /// by the highest key and past a thousand; as it does once the schema is upgraded.
+    /// </summary>
+    [Theory]
+    [InlineData("redeclared")]
+    [InlineData("upgraded")]
+    public async Task A_database_holding_the_capped_0_32_0_build_answers_as_this_release_while_a_replacement_fills_or_once_upgraded(string by)
+    {
+        string Tables()
+        {
+            using var db = new ContactsDb(new DbContextOptionsBuilder<ContactsDb>().UseNpgsql("Host=localhost").Options);
+            return $"""
+                {SearchTests.Migration(null, db)}
+                {LeveeSchema.Isolation("contacts", "Tenant")}
+                {LeveeSchema.Isolation("contact_cards", "Tenant")}
+                """;
+        }
+        const string Rows = """
+            begin;
+            select set_config('levee.platform', 'on', true);
+            insert into contacts ("Id", "Tenant", "Name", "Active") select gen_random_uuid(), 't1', 'Tied Person', true from generate_series(1, 10500) g;
+            commit;
+            """;
+        var capped = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Upgrades", "0.32.0-dev", "search-capped.sql"), Ct);
+        var installed = await InstalledAsync("searchcapped", LeveeSchema.Create("public") + "\n" + OxbowSql.Create("public"), PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
+        await OwnerAsync(installed, Tables() + PostgresFixture.Grants + capped + Rows);
+        var app = new NpgsqlConnectionStringBuilder(postgres.App) { Database = new NpgsqlConnectionStringBuilder(installed).Database }.ConnectionString;
+        async Task<(bool Highest, long Answered)> SearchAsync()
+        {
+            await using var connection = new NpgsqlConnection(app);
+            await connection.OpenAsync(Ct);
+            await using var tx = await connection.BeginTransactionAsync(Ct);
+            await using var search = new NpgsqlCommand("""
+                select set_config('levee.scope', 't1', true),
+                  (select key from levee_search_uuid('contacts', 'tied', 1) where key is not null) = (select "Id" from contacts order by "Id" desc limit 1),
+                  (select count(*) from levee_search('contacts', 'tied', 5000) where key is not null)
+                """, connection, tx);
+            await using var reader = await search.ExecuteReaderAsync(Ct);
+            Assert.True(await reader.ReadAsync(Ct));
+            return (reader.GetBoolean(1), reader.GetInt64(2));
+        }
+        Assert.Equal((false, 1000L), await SearchAsync());
+
+        IModel redeclared;
+        using (var db = new ContactsWithoutNoteDb(new DbContextOptionsBuilder<ContactsWithoutNoteDb>().UseNpgsql("Host=localhost").Options))
+        {
+            redeclared = db.GetService<IDesignTimeModel>().Model;
+        }
+        await OwnerAsync(installed, by == "redeclared" ? LeveeSchema.DeclaredSearch(redeclared) : PostgresFixture.SchemaUpgrade);
+
+        Assert.Equal(by == "redeclared" ? 1L : 0L, await ScalarAsync(installed, "select count(*) from levee_search_index where relation = 'contacts'::regclass and state = 'filling'"));
+        Assert.Equal((true, 5000L), await SearchAsync());
     }
 
     /// <summary>

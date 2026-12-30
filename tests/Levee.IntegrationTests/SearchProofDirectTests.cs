@@ -106,13 +106,12 @@ public sealed class SearchProofDirectTests(PostgresFixture postgres) : IClassFix
         var other = await SearchProof.DirectAsync(db.App, "proof_rows", "globex", "wanda");
         Assert.Equal(1000, other.Count);
         Assert.All(other, h => Assert.True(h.Truncated));
-        // Never more than the cap, however many are asked for, or none at all.
-        foreach (var limit in new int?[] { 5000, null })
-        {
-            var asked = await SearchProof.DirectAsync(db.App, "proof_rows", "globex", "wanda", limit);
-            Assert.Equal(other.Select(h => h.Key), asked.Select(h => h.Key));
-            Assert.All(asked, h => Assert.True(h.Truncated));
-        }
+        Assert.Equal(other, await SearchProof.DirectAsync(db.App, "proof_rows", "globex", "wanda", null));
+        // A limit past a thousand reads on, up to the ceiling: every one of them, the first thousand as before, none truncated.
+        var asked = await SearchProof.DirectAsync(db.App, "proof_rows", "globex", "wanda", 5000);
+        Assert.Equal(1202, asked.Count);
+        Assert.Equal(other.Select(h => h.Key), asked.Take(1000).Select(h => h.Key));
+        Assert.All(asked, h => Assert.False(h.Truncated));
         Assert.DoesNotContain(other, h => h.Key == A1.ToString() || h.Key == A2.ToString());
         Assert.Contains(upper.ToString(), (await SearchProof.DirectAsync(db.App, "proof_rows", "ACME", "wnada")).Select(h => h.Key));
         Assert.Equal([upper.ToString()], (await SearchProof.DirectAsync(db.App, "proof_rows", "ACME", "wnada")).Select(h => h.Key));

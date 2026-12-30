@@ -425,10 +425,10 @@ public static partial class LeveeSchema
         -- The search an earlier build installed, which took no strictness: left beside this one, a call would be ambiguous.
         drop function if exists {{schema}}.levee_search(regclass, text, integer);
 
-        -- The search the app's role calls: the candidates p_text finds in p_table that the caller's own scope reaches, best first,
-        -- at most p_limit (and never more than a thousand), each saying whether more were left past the cap, forgiving the typos
-        -- p_typos asks or the table declares, whichever is stricter (none asked: the declared). A table under any isolation but
-        -- the one it was installed under answers nothing: it's refused.
+        -- The search the app's role calls: the candidates p_text finds in p_table that the caller's own scope reaches, best first
+        -- (ties by the highest key), at most p_limit (none asked: a thousand; never more than {{Searches.Ceiling}}), each saying
+        -- whether more were left past the cap, forgiving the typos p_typos asks or the table declares, whichever is stricter (none
+        -- asked: the declared). A table under any isolation but the one it was installed under answers nothing: it's refused.
         create or replace function {{schema}}.levee_search(p_table regclass, p_text text, p_limit integer, p_typos text default null)
           returns table(key text, rank integer, truncated boolean)
           -- Planned as few rows, so the app's join walks the table's key from each hit; the default thousand makes it scan the
@@ -436,7 +436,7 @@ public static partial class LeveeSchema
           language plpgsql stable security definer set search_path = {{schema}}, pg_temp rows 20
           as $$
           declare g record; v_tokens text[]; v_emails text[]; v_all boolean; v_scope text; v_phone text; v_typos text;
-            v_limit integer := least(greatest(coalesce(p_limit, {{Searches.Cap}}), 1), {{Searches.Cap}});
+            v_limit integer := least(greatest(coalesce(p_limit, {{Searches.Cap}}), 1), {{Searches.Ceiling}});
             v_strictness constant text[] := array['forgiven', 'fewer', 'none'];
           begin
             if p_typos is not null and not p_typos = any (v_strictness) then
@@ -644,16 +644,14 @@ public static partial class LeveeSchema
         revoke all on function {{schema}}.levee_search_drop(integer) from public;
         revoke all on function {{schema}}.levee_search_isolation(regclass) from public;
         {{SearchGenerations(schema)}}
-        -- A generation an earlier build's code keeps, whichever model declares it, brought up to this one: one whose search this
-        -- dispatcher can't call, or whose fill would mark it ready unanalyzed, called by this release's fill.
+        -- Every generation's code brought up to this release, whichever model declares it: one an earlier build wrote, still
+        -- answering while its replacement fills or of a table this migration doesn't declare, would rank as that build did, and
+        -- its fill would mark it ready unanalyzed.
         do $levee$
         declare g record;
         begin
           for g in select i.id from {{schema}}.{{SearchIndexTable}} i
                    where exists (select 1 from pg_catalog.pg_class c where c.oid = i.relation) and {{schema}}.levee_search_shaped(i.id)
-                     and (to_regprocedure('{{schema}}.levee_search_' || i.id || '_find(boolean, text, text[], text[], text, text, text, integer, text)') is null
-                          or not exists (select 1 from pg_catalog.pg_proc p where p.oid = to_regprocedure('{{schema}}.levee_search_' || i.id || '_batch()')
-                                           and pg_catalog.strpos(p.prosrc, 'v_analyzed') > 0))
                    order by i.id loop
             perform {{schema}}.levee_search_code(g.id);
           end loop;
@@ -740,7 +738,7 @@ public static partial class LeveeSchema
             v_emailed := coalesce((select string_agg(format(' union all select k.key, q.i, 0 from q join {{prefix}}_keys k on @@k@@ and k.field = %s and k.value = q.email', f.n), '' order by f.o)
                                    from unnest(g.numbers, g.kinds, g.columns) with ordinality f(n, k, c, o) where f.k = 'email'), '');
             v_found := concat_ws(' union all ',
-              case when 'words' = any (g.kinds) then replace($words$select h.key, 2 + sum(h.cls)::integer as rank from (
+              case when 'words' = any (g.kinds) then replace($words$(select h.key, 2 + sum(h.cls)::integer as rank from (
                       select m.key, m.i, min(m.cls) as cls from (select p.key, b.i, b.cls from (
                         select w.i, w.scope, w.term, min(w.cls) as cls from (
                           select q.i, d.scope, d.term, 0 as cls from q join {{prefix}}_words d on @@d@@ and d.term = q.tok
@@ -757,8 +755,8 @@ public static partial class LeveeSchema
                                   and {{schema}}.levee_search_near(d.term, q.tok, q.k) and {{schema}}.levee_search_distance(d.term, q.tok, q.k) <= q.k))
                         ) w group by w.i, w.scope, w.term
                       ) b join {{prefix}}_terms p on p.scope = b.scope and p.term = b.term@@emailed@@) m
-                      group by m.key, m.i
-                    ) h group by h.key having count(*) = pg_catalog.cardinality(p_tokens)$words$, '@@emailed@@', v_emailed) end,
+                      group by m.key, m.i order by m.key desc, m.i
+                    ) h group by h.key having count(*) = pg_catalog.cardinality(p_tokens) order by h.key desc)$words$, '@@emailed@@', v_emailed) end,
               (select string_agg(format('select k.key, 0 from {{prefix}}_keys k where @@k@@ and k.field = %s and k.value = p_%s collate "C"', f.n, f.k)
                  || case when f.k = 'phone' then format(' union all select k.key, 1 from {{prefix}}_keys k where @@k@@ and k.field = %s and pg_catalog.char_length(p_phone) between 7 and 32 and k.value > p_phone collate "C" and k.value < (p_phone || pg_catalog.chr(1114111)) collate "C"', f.n) else '' end,
                  ' union all ' order by f.o)
@@ -1053,18 +1051,22 @@ public static partial class LeveeSchema
                 hit as (
                   select a.key, min(a.rank) as rank from (
                     @@found@@
-                  ) a group by a.key
+                  ) a group by a.key order by a.key desc
                 ),
-                top as (select hit.key, hit.rank, row_number() over (order by hit.rank, hit.key) as n from hit order by hit.rank, hit.key limit p_limit + 1),
+                -- Ties by the highest key first, in the key column's own collation, which the key's copies here are declared in. A
+                -- bounded sort keeps only the best, the one past them saying there were more; every grouping above is ordered by the
+                -- key descending, so Postgres sorts once and the bounded sort meets ties in order.
+                top as (select hit.key, hit.rank from hit order by hit.rank, hit.key desc limit p_limit + 1),
+                win as (select t.key, t.rank from (select t.key, t.rank, row_number() over (order by t.rank, t.key desc) as n from top t) t where t.n <= p_limit),
                 -- Defence in depth: each candidate re-read from the table under its own policy, in the caller's scope and snapshot.
-                kept as (select t.key, t.rank from top t where t.n <= p_limit and exists (select 1 from @@relation@@ s where s.@@key@@ = t.key)),
+                kept as (select w.key, w.rank from win w where exists (select 1 from @@relation@@ s where s.@@key@@ = w.key)),
                 -- Past the cap, or a candidate the re-read dropped: rows a page could have shown may be missing, and it says so,
                 -- with a row of no key when none is left to say it.
-                flag as (select (select count(*) from top) > p_limit or (select count(*) from top where n <= p_limit) > (select count(*) from kept) as more)
+                flag as (select (select count(*) from top) > p_limit or (select count(*) from win) > (select count(*) from kept) as more)
                 select k.key, k.rank, f.more from kept k, flag f
                 union all
                 select null, null, true from flag f where f.more and not exists (select 1 from kept)
-                order by 2 nulls last, 1;$find$, '@@found@@', v_found), '@@d@@', 'true'), '@@k@@', 'true')),
+                order by 2 nulls last, 1 desc;$find$, '@@found@@', v_found), '@@d@@', 'true'), '@@k@@', 'true')),
               '@@find_scope@@', replace(replace(replace($find$return query
                 with q as (
                   select t.tok collate "C" as tok, t.i::integer as i, t.i = pg_catalog.cardinality(p_tokens) as last, {{schema}}.levee_search_allowance(t.tok, p_typos) as k,
@@ -1074,18 +1076,22 @@ public static partial class LeveeSchema
                 hit as (
                   select a.key, min(a.rank) as rank from (
                     @@found@@
-                  ) a group by a.key
+                  ) a group by a.key order by a.key desc
                 ),
-                top as (select hit.key, hit.rank, row_number() over (order by hit.rank, hit.key) as n from hit order by hit.rank, hit.key limit p_limit + 1),
+                -- Ties by the highest key first, in the key column's own collation, which the key's copies here are declared in. A
+                -- bounded sort keeps only the best, the one past them saying there were more; every grouping above is ordered by the
+                -- key descending, so Postgres sorts once and the bounded sort meets ties in order.
+                top as (select hit.key, hit.rank from hit order by hit.rank, hit.key desc limit p_limit + 1),
+                win as (select t.key, t.rank from (select t.key, t.rank, row_number() over (order by t.rank, t.key desc) as n from top t) t where t.n <= p_limit),
                 -- Defence in depth: each candidate re-read from the table under its own policy, in the caller's scope and snapshot.
-                kept as (select t.key, t.rank from top t where t.n <= p_limit and exists (select 1 from @@relation@@ s where s.@@key@@ = t.key)),
+                kept as (select w.key, w.rank from win w where exists (select 1 from @@relation@@ s where s.@@key@@ = w.key)),
                 -- Past the cap, or a candidate the re-read dropped: rows a page could have shown may be missing, and it says so,
                 -- with a row of no key when none is left to say it.
-                flag as (select (select count(*) from top) > p_limit or (select count(*) from top where n <= p_limit) > (select count(*) from kept) as more)
+                flag as (select (select count(*) from top) > p_limit or (select count(*) from win) > (select count(*) from kept) as more)
                 select k.key, k.rank, f.more from kept k, flag f
                 union all
                 select null, null, true from flag f where f.more and not exists (select 1 from kept)
-                order by 2 nulls last, 1;$find$, '@@found@@', v_found), '@@d@@', 'd.scope = p_scope'), '@@k@@', 'k.scope = p_scope')),
+                order by 2 nulls last, 1 desc;$find$, '@@found@@', v_found), '@@d@@', 'd.scope = p_scope'), '@@k@@', 'k.scope = p_scope')),
               '@@words_of@@', v_words), '@@identifiers_of@@', v_identifiers), '@@compared@@', v_compared),
               '@@key@@', quote_ident(g.key_column));
             execute replace(replace(replace(replace(replace(v_code, '@@scope@@', quote_ident(g.scope_column)), '@@relation@@', g.relation::regclass::text),

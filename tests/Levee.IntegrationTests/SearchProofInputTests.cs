@@ -50,14 +50,14 @@ public sealed class SearchProofInputTests(PostgresFixture postgres) : IClassFixt
             insert into proof_rows ("Id", "Tenant", "Name") values {string.Join(", ", Stored.Select((s, i) => $"('{ids[i]}', 'acme', {Literal(s)})"))};
             """);
 
-        // Compared as docs/search.md orders them, best first and ties by key, never by the numbers ranks happen to be.
+        // Compared as docs/search.md orders them, best first and ties by the highest key, never by the numbers ranks happen to be.
         static string Grouped(IEnumerable<(string Key, int Rank)> hits) =>
             string.Join(" | ", hits.GroupBy(h => h.Rank).Select(g => string.Join(" ", g.Select(h => h.Key))));
         var wrong = new List<string>();
         foreach (var text in Typed)
         {
             var expected = Grouped(Stored.Select((s, i) => (Key: ids[i].ToString(), Rank: SearchProof.Rank(text, SearchProof.Words(s), [], SearchTypos.Forgiven)))
-                .Where(r => r.Rank is not null).OrderBy(r => r.Rank).ThenBy(r => Guid.Parse(r.Key), Comparer<Guid>.Create(SearchProof.CompareKeys))
+                .Where(r => r.Rank is not null).OrderBy(r => r.Rank).ThenByDescending(r => Guid.Parse(r.Key), Comparer<Guid>.Create(SearchProof.CompareKeys))
                 .Select(r => (r.Key, r.Rank!.Value)));
             var found = Grouped((await SearchProof.DirectAsync(db.App, "proof_rows", "acme", text)).Select(h => (h.Key!, h.Rank!.Value)));
             if (expected != found)

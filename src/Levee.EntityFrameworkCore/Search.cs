@@ -123,11 +123,13 @@ public static class LeveeSearchExtensions
     /// <summary>
     /// A page of the records <paramref name="text"/> finds among those <paramref name="query"/>'s filters keep, best first: an
     /// identifier matched whole, then a phone's end, then by how its words match (each word of the text matched exactly, as the
-    /// last word's prefix, inside a word, or with a typo as its table declares, in any order and across fields), then by key; at most
-    /// <paramref name="take"/> (1 to 100). Candidates are capped at a thousand, so a page may say <see cref="SearchPage{T}.Truncated"/>.
-    /// Two reads: the page's keys, the filters applied before it's taken, then its rows by key through <paramref name="query"/>
-    /// again, so its filters, tracking, tags and includes hold on what's returned, and a row deleted or no longer kept in between
-    /// is left out, never returned as it was. Row-level security holds what's found and what's read. Refused unless
+    /// last word's prefix, inside a word, or with a typo as its table declares, in any order and across fields), then the highest key
+    /// first in its column's own collation (newest first where keys are time-ordered); at most <paramref name="take"/> (1 to 100).
+    /// The best thousand candidates are ranked, then, while the filters keep less than a page of them and more are left, the best
+    /// 10,000 and the best 100,000, the page taken afresh from each in one statement; a page short of its take past those says
+    /// <see cref="SearchPage{T}.Truncated"/>, and a full page never does. Then its rows are read by key through
+    /// <paramref name="query"/> again, so its filters, tracking, tags and includes hold on what's returned, and a row deleted or no
+    /// longer kept in between is left out, never returned as it was. Row-level security holds what's found and what's read. Refused unless
     /// <typeparamref name="T"/> <see cref="HasSearch"/> and <paramref name="query"/> is its set with only <c>Where</c> (and
     /// <c>AsNoTracking</c>, <c>AsTracking</c>, <c>IgnoreAutoIncludes</c> or <c>TagWith</c>) on it. A text holding a NUL, or past
     /// 256 characters or 8 words, is answered <c>input.invalid</c>.
@@ -178,9 +180,10 @@ public static class LeveeSearchExtensions
         {
             throw new InvalidOperationException(SearchChecks.SearchBeforeAudit.Format(typeof(T).Name, schema));
         }
-        var found = query.Provider.CreateQuery(Expression.Call(Searches.Functions[stored],
-            Expression.Constant(AuditedAggregate.RelationOf(root.EntityType)), Expression.Constant(text), Expression.Constant(Searches.Cap),
-            Expression.Constant(typos?.ToString().ToLowerInvariant(), typeof(string))));
+        var relation = AuditedAggregate.RelationOf(root.EntityType);
+        var asked = typos?.ToString().ToLowerInvariant();
+        Func<int, IQueryable> found = cap => query.Provider.CreateQuery(Expression.Call(Searches.Functions[stored],
+            Expression.Constant(relation), Expression.Constant(text), Expression.Constant(cap), Expression.Constant(asked, typeof(string))));
         return (Task<SearchPage<T>>)Searches.PageMethod.MakeGenericMethod(typeof(T), key.ClrType, stored)
             .Invoke(null, [query, found, key, take, ct])!;
     }
@@ -255,8 +258,17 @@ internal static class Searches
 {
     public const string Annotation = "Levee:Search";
 
-    /// <summary>The candidates a search ranks before the app's filters keep a page of them.</summary>
+    /// <summary>The candidates a search ranks first before the app's filters keep a page of them.</summary>
     public const int Cap = 1000;
+
+    /// <summary>The most candidates a search ranks, past the first thousand, while the app's filters haven't filled its page.</summary>
+    public const int Ceiling = 100_000;
+
+    /// <summary>
+    /// How many of the best candidates each step ranks: every step works out every match again, so each reads ten times as far
+    /// as the last, and a page the first thousand fills costs one.
+    /// </summary>
+    public static readonly int[] Steps = [Cap, 10 * Cap, Ceiling];
 
     public const int TakeLimit = 100;
 
@@ -445,25 +457,39 @@ internal static class Searches
         typeof(EntityFrameworkQueryableExtensions).GetMethod(nameof(EntityFrameworkQueryableExtensions.IgnoreAutoIncludes))!,
     };
 
-    private static async Task<SearchPage<T>> PageAsync<T, TKey, TStored>(IQueryable<T> query, IQueryable<SearchHit<TStored>> found, IProperty key, int take, CancellationToken ct)
+    private static async Task<SearchPage<T>> PageAsync<T, TKey, TStored>(IQueryable<T> query, Func<int, IQueryable> found, IProperty key, int take, CancellationToken ct)
         where T : class
         where TKey : notnull
     {
         var name = key.Name;
-        // Every candidate left joined to the rows the filters keep, matched rows first in the search's order: a row the filters
-        // drop leaves its candidate unmatched, so the page still says whether the candidates were capped when no row is kept.
-        // Only keys: a row's collections can't be read through a join to the candidates, which have no key of their own.
-        var hits = await (
-            from h in found
-            join e in Loadable(query, key.DeclaringType.ContainingEntityType, Ignores(query)) on h.Key equals (TStored)(object)EF.Property<TKey>(e, name)! into kept
-            from e in kept.DefaultIfEmpty()
-            // The key's own column, so ties fall in the order of its collation, as the candidates were capped in.
-            orderby e == null, h.Rank, EF.Property<TKey>(e!, name)
-            select new Hit<TKey>(e == null ? null : new Match<TKey>(EF.Property<TKey>(e, name)), h.Truncated))
-            .Take(take)
-            .ToListAsync(ct);
-        var truncated = hits.Any(h => h.Truncated);
-        var keys = hits.Where(h => h.Row is not null).Select(h => h.Row!.Key).ToList();
+        var loadable = Loadable(query, key.DeclaringType.ContainingEntityType, Ignores(query));
+        List<TKey> keys = [];
+        var truncated = false;
+        // Each step ranks the best candidates afresh, further than the last, and takes the page from them in one statement: a
+        // page is never pieced together from two snapshots.
+        foreach (var cap in Steps)
+        {
+            ct.ThrowIfCancellationRequested();
+            // Every candidate left joined to the rows the filters keep, matched rows first in the search's order: a row the filters
+            // drop leaves its candidate unmatched, so the page still says whether the candidates were capped when no row is kept.
+            // Only keys: a row's collections can't be read through a join to the candidates, which have no key of their own.
+            var hits = await (
+                from h in (IQueryable<SearchHit<TStored>>)found(cap)
+                join e in loadable on h.Key equals (TStored)(object)EF.Property<TKey>(e, name)! into kept
+                from e in kept.DefaultIfEmpty()
+                // The key's own column, so ties fall in the order of its collation, as the candidates were capped in.
+                orderby e == null, h.Rank, EF.Property<TKey>(e!, name) descending
+                select new Hit<TKey>(e == null ? null : new Match<TKey>(EF.Property<TKey>(e, name)), h.Truncated))
+                .Take(take)
+                .ToListAsync(ct);
+            keys = [.. hits.Where(h => h.Row is not null).Select(h => h.Row!.Key)];
+            // A full page is the first rows the filters keep, however many candidates are left past the cap.
+            truncated = keys.Count < take && hits.Any(h => h.Truncated);
+            if (!truncated)
+            {
+                break;
+            }
+        }
         if (keys.Count == 0)
         {
             return new SearchPage<T>([], truncated);

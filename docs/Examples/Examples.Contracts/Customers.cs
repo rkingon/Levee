@@ -9,7 +9,8 @@ public sealed record FindCustomers(string Tenant, string Text) : IOperation<Cust
     string IScopedOperation.ScopeKey => Tenant;
 }
 
-// Truncated: more than a thousand customers matched, so some the page could have shown were left out: type more.
+// Truncated: the search reached its ceiling before the filters filled the page, so customers it could have shown may be left
+// out: type more. A full page is the sign more may match.
 public sealed record CustomersFound(IReadOnlyList<CustomerView> Customers, bool Truncated);
 // end-snippet
 
