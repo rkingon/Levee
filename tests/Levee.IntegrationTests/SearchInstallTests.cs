@@ -257,6 +257,28 @@ internal sealed class NullableRows(DbContextOptions<NullableRows> options) : Ref
     public const string Table = "searched_nullable";
 }
 
+internal sealed class ReplayedRows(DbContextOptions<ReplayedRows> options) : RefusedDb(options, Table)
+{
+    public const string Table = "replayed";
+}
+
+/// <summary>The replayed table declared again, forgiving fewer typos: the same words stored, matched otherwise.</summary>
+internal sealed class ReplayedStrictRows(DbContextOptions<ReplayedStrictRows> options) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddLeveeAudit();
+        modelBuilder.Entity<RefusedRow>(e =>
+        {
+            e.ToTable(ReplayedRows.Table);
+            e.HasKey(r => r.Id);
+            e.HasSearch(s => s.Words(r => r.Name).Typos(SearchTypos.Fewer));
+        });
+    }
+}
+
 internal sealed class ForgottenRows(DbContextOptions<ForgottenRows> options) : RefusedDb(options, "forgotten")
 {
     public const string Table = "forgotten";
@@ -588,6 +610,32 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
     }
 
     /// <summary>A test's cleanup, as the owner: a lock still held by the test's own reads fails it in seconds, never waits.</summary>
+    /// <summary>
+    /// A declaration replayed as it was moves no kept read on; replayed with another strictness, its matching rewritten in place,
+    /// it moves every kept read on.
+    /// </summary>
+    [Fact]
+    public async Task A_replay_that_rewrites_the_matching_moves_kept_reads_on_and_one_that_changes_nothing_doesnt()
+    {
+        await postgres.ExecuteAsync($"""
+            create table {ReplayedRows.Table} ("Id" uuid primary key, "Tenant" text not null, "Name" text not null);
+            {LeveeSchema.Isolation(ReplayedRows.Table, "Tenant")}
+            """);
+        await postgres.ExecuteAsync(SearchOf(ReplayedRows.Table, ModelOf<ReplayedRows>()));
+        var generation = await postgres.TextAsync($"select id from levee_search_index where relation = '{ReplayedRows.Table}'::regclass");
+        const string writes = "select coalesce(sum(writes), 0)::bigint from levee_read_generation where partition = ''";
+        var before = await postgres.CountAsync(writes);
+
+        await postgres.ExecuteAsync(SearchOf(ReplayedRows.Table, ModelOf<ReplayedRows>()));
+        var replayed = await postgres.CountAsync(writes);
+        await postgres.ExecuteAsync(SearchOf(ReplayedRows.Table, ModelOf<ReplayedStrictRows>()));
+        var stricter = await postgres.CountAsync(writes);
+
+        Assert.Equal(before, replayed);
+        Assert.True(stricter > replayed, $"{replayed} then {stricter}");
+        Assert.Equal(generation, await postgres.TextAsync($"select id from levee_search_index where relation = '{ReplayedRows.Table}'::regclass"));
+    }
+
     private Task CleanAsync(string sql) => postgres.ExecuteAsync($"set lock_timeout = '10s'; {sql}");
 
     /// <summary>What other tests searched beside the contacts dropped, so a Host of <see cref="ContactsDb"/> declares the whole of it.</summary>

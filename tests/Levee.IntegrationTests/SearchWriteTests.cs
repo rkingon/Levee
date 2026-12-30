@@ -475,47 +475,135 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
     }
 
     /// <summary>
-    /// Several writers at once over a vocabulary of a few words, each transaction at read committed, repeatable read or serializable,
-    /// some writes inside savepoints rolled back or released, some transactions rolled back, contention retried. After it every
-    /// posting names a live copy, every copy has a posting, and what's kept is what a fresh fill of the rows would hold.
+    /// Two copies of a word, each with an untouched use, made by two writers giving the scope the word at once. A writer adds the
+    /// word to a row, its transaction open; another drops the use of the copy the first doesn't name: it waits for nothing, at every
+    /// isolation.
     /// </summary>
-    [Fact]
-    public async Task Writers_at_every_isolation_with_savepoints_and_rollbacks_leave_exactly_what_a_fresh_fill_holds()
+    [Theory]
+    [InlineData(System.Data.IsolationLevel.ReadCommitted)]
+    [InlineData(System.Data.IsolationLevel.RepeatableRead)]
+    [InlineData(System.Data.IsolationLevel.Serializable)]
+    public async Task Dropping_one_copys_last_use_waits_for_no_writer_while_the_word_has_untouched_uses(System.Data.IsolationLevel isolation)
     {
         await TablesAsync();
-        var scopes = new[] { NewTenant(), NewTenant() };
-        string[] vocabulary = ["ankaxq", "bolixq", "cerexq", "dunoxq", "elmaxq"];
-        string Phrase(Random r) => string.Join(" ", Enumerable.Range(0, 1 + r.Next(2)).Select(_ => vocabulary[r.Next(vocabulary.Length)]));
-        var ids = Enumerable.Range(0, 40).Select(_ => Guid.CreateVersion7()).ToArray();
-        await postgres.ExecuteAsync("select set_config('levee.platform', 'on', false);" + string.Join(";", ids.Select((id, i) => Insert(id, scopes[i % 2], Phrase(new Random(i)), note: i % 3 == 0 ? "notexq" : null))));
-        string Some(Random r) => $"'{ids[r.Next(ids.Length)]}'";
-        string Write(Random r) => r.Next(7) switch
+        var tenant = NewTenant();
+        var word = $"copyxq{Guid.CreateVersion7():N}"[..18];
+        var (_, other) = await TwoCopiesAsync(tenant, word);
+
+        await InterleavedAsync(tenant, isolation,
+            [Insert(Guid.CreateVersion7(), tenant, $"{word} Added")],
+            [$"""delete from contacts where "Id" = '{other}'"""]);
+
+        Assert.Equal("", await DriftAsync());
+    }
+
+    /// <summary>
+    /// Two words each with two copies, every copy with an untouched use. One writer adds the first word and drops the use of the
+    /// second's copy the other writer's addition doesn't name; the other the reverse, crossed: neither waits, neither deadlocks.
+    /// </summary>
+    [Theory]
+    [InlineData(System.Data.IsolationLevel.ReadCommitted)]
+    [InlineData(System.Data.IsolationLevel.RepeatableRead)]
+    [InlineData(System.Data.IsolationLevel.Serializable)]
+    public async Task Writers_crossing_two_words_copies_never_wait_or_deadlock_while_each_word_has_untouched_uses(System.Data.IsolationLevel isolation)
+    {
+        await TablesAsync();
+        var tenant = NewTenant();
+        var (alpha, beta) = ($"crossaxq{Guid.CreateVersion7():N}"[..18], $"crossbxq{Guid.CreateVersion7():N}"[..18]);
+        var (_, alphaOther) = await TwoCopiesAsync(tenant, alpha);
+        var (_, betaOther) = await TwoCopiesAsync(tenant, beta);
+
+        await InterleavedAsync(tenant, isolation,
+            [Insert(Guid.CreateVersion7(), tenant, $"{alpha} Added"), $"""delete from contacts where "Id" = '{betaOther}'"""],
+            [Insert(Guid.CreateVersion7(), tenant, $"{beta} Added"), $"""delete from contacts where "Id" = '{alphaOther}'"""]);
+
+        Assert.Equal("", await DriftAsync());
+    }
+
+    /// <summary>
+    /// Writers racing over a few words that come and go (so a word often has several copies), each transaction at read committed,
+    /// repeatable read or serializable, some writes inside savepoints rolled back or released, some transactions rolled back,
+    /// contention retried; in one shape a fill runs beside them. After it every posting names a live copy, every word kept has a
+    /// posting, what's kept is a fresh fill; and no read-committed writer was seen waiting on a word that had an untouched use.
+    /// </summary>
+    [Theory]
+    [InlineData(1000, 6, 5, false)]
+    [InlineData(2000, 10, 3, false)]
+    [InlineData(3000, 6, 4, true)]
+    public async Task Writers_at_every_isolation_with_savepoints_and_rollbacks_leave_exactly_what_a_fresh_fill_holds(int seed, int writers, int words, bool filling)
+    {
+        // A run of its own adds an offset to every seed, so the same shapes are raced on other interleavings.
+        seed += int.TryParse(Environment.GetEnvironmentVariable("LEVEE_SEARCH_RACE_SEED"), out var offset) ? offset : 0;
+        var transactions = int.TryParse(Environment.GetEnvironmentVariable("LEVEE_SEARCH_RACE_TRANSACTIONS"), out var count) ? count : 300;
+        string table;
+        if (filling)
         {
-            0 => $"""update contacts set "Name" = '{Phrase(r)}' where "Id" = {Some(r)}""",
-            1 => $"""update contacts set "Note" = {(r.Next(2) == 0 ? "null" : $"'{Phrase(r)}'")} where "Id" = {Some(r)}""",
-            2 => $"""delete from contacts where "Id" = {Some(r)}""",
-            3 => Insert(Guid.CreateVersion7(), scopes[r.Next(2)], Phrase(r)),
-            4 => $"""update contacts set "Tenant" = '{scopes[r.Next(2)]}' where "Id" = {Some(r)}""",
-            5 => $"""update contacts set "Name" = '{Phrase(r)}' where "Tenant" = '{scopes[r.Next(2)]}' and "Name" like '%{vocabulary[r.Next(vocabulary.Length)]}%'""",
-            _ => $"""update contacts set "Id" = gen_random_uuid() where "Id" = {Some(r)}""",
+            table = seed % 2 == 0 ? FillRaceRows.Table : FillRaceOddRows.Table;
+            await FillingAsync(table, seed % 2 == 0 ? Model<FillRaceRows>() : Model<FillRaceOddRows>());
+        }
+        else
+        {
+            await TablesAsync();
+            table = "contacts";
+        }
+        var scopes = filling ? new[] { "t1", "t2" } : new[] { NewTenant(), NewTenant() };
+        var vocabulary = Enumerable.Range(0, words).Select(i => $"race{(char)('a' + i)}xq").ToArray();
+        string Phrase(Random r) => string.Join(" ", Enumerable.Range(0, 1 + r.Next(2)).Select(_ => vocabulary[r.Next(vocabulary.Length)]));
+        var ids = Enumerable.Range(0, 30).Select(_ => Guid.CreateVersion7()).ToArray();
+        string Row(Guid id, string scope, string name) => filling
+            ? $"""insert into {table} ("Id", "Tenant", "Name") values ('{id}', '{scope}', '{name}')"""
+            : Insert(id, scope, name);
+        await postgres.ExecuteAsync("select set_config('levee.platform', 'on', false);" + string.Join(";", ids.Select((id, i) => Row(id, scopes[i % 2], Phrase(new Random(seed + i))))));
+        string Some(Random r) => $"'{ids[r.Next(ids.Length)]}'";
+        string Write(Random r) => r.Next(filling ? 6 : 7) switch
+        {
+            0 => $"""update {table} set "Name" = '{Phrase(r)}' where "Id" = {Some(r)}""",
+            1 => $"""delete from {table} where "Id" = {Some(r)}""",
+            2 => Row(Guid.CreateVersion7(), scopes[r.Next(2)], Phrase(r)),
+            3 => $"""update {table} set "Tenant" = '{scopes[r.Next(2)]}' where "Id" = {Some(r)}""",
+            4 => $"""update {table} set "Name" = '{Phrase(r)}' where "Tenant" = '{scopes[r.Next(2)]}' and "Name" like '%{vocabulary[r.Next(vocabulary.Length)]}%'""",
+            5 => $"""update {table} set "Id" = gen_random_uuid() where "Id" = {Some(r)}""",
+            _ => $"""update {table} set "Note" = {(r.Next(2) == 0 ? "null" : $"'{Phrase(r)}'")} where "Id" = {Some(r)}""",
         };
         var levels = new[] { "read committed", "repeatable read", "serializable" };
+        var generation = await postgres.TextAsync($"select max(id) from levee_search_index where relation = '{table}'::regclass");
+        var recent = new System.Collections.Concurrent.ConcurrentDictionary<int, Queue<string>>();
+        var levelOf = new System.Collections.Concurrent.ConcurrentDictionary<int, string>();
+        var waits = new System.Collections.Concurrent.ConcurrentBag<string>();
         var retried = 0;
-        async Task WriterAsync(int seed)
+        var allowed = 0;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+
+        void Note(int writer, string line)
         {
-            var random = new Random(seed);
+            var log = recent.GetOrAdd(writer, _ => new Queue<string>());
+            lock (log)
+            {
+                log.Enqueue(line);
+                while (log.Count > 12)
+                {
+                    log.Dequeue();
+                }
+            }
+        }
+
+        async Task WriterAsync(int writer)
+        {
+            var random = new Random(seed * 100 + writer);
             await using var connection = new NpgsqlConnection(postgres.App);
             await connection.OpenAsync(Ct);
-            for (var t = 0; t < 1000; t++)
+            var pid = connection.ProcessID;
+            for (var t = 0; t < transactions; t++)
             {
                 var level = levels[random.Next(levels.Length)];
                 var writes = Enumerable.Range(0, 1 + random.Next(3)).Select(_ => (Sql: Write(random), Savepoint: random.Next(5))).ToList();
                 var commit = random.Next(6) != 0;
                 for (var attempt = 0; ; attempt++)
                 {
+                    levelOf[pid] = level;
                     try
                     {
-                        await RunAsync(connection, $"begin isolation level {level}; select set_config('levee.platform', 'on', true); set local lock_timeout = '5s'");
+                        await RunAsync(connection, $"begin isolation level {level}; select set_config('levee.platform', 'on', true); set local lock_timeout = '20s'; set local statement_timeout = '25s'");
                         foreach (var (sql, savepoint) in writes)
                         {
                             await RunAsync(connection, savepoint switch
@@ -526,20 +614,252 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
                             });
                         }
                         await RunAsync(connection, commit ? "commit" : "rollback");
+                        Note(writer, $"{level}: {string.Join(" | ", writes.Select(w => $"[{w.Savepoint}] {w.Sql}"))} -> {(commit ? "committed" : "rolled back")}");
                         break;
                     }
-                    catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.LockNotAvailable && attempt < 50)
+                    catch (PostgresException e) when (e.SqlState is PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.DeadlockDetected && attempt < 100)
                     {
                         Interlocked.Increment(ref retried);
+                        Note(writer, $"{level}: {string.Join(" | ", writes.Select(w => $"[{w.Savepoint}] {w.Sql}"))} -> {e.SqlState} ({Where(e)}), retried");
                         await RunAsync(connection, "rollback");
+                    }
+                    catch (PostgresException e)
+                    {
+                        Note(writer, $"{level}: {string.Join(" | ", writes.Select(w => $"[{w.Savepoint}] {w.Sql}"))} -> {e.SqlState} {e.MessageText} ({Where(e)})");
+                        var activity = string.Join("\n  ", await LinesOwnerAsync("""
+                            select a.pid || ' blocked by ' || pg_blocking_pids(a.pid)::text || ' ' || coalesce(a.wait_event_type || '/' || a.wait_event, 'running')
+                              || ' xact ' || coalesce((now() - a.xact_start)::text, '-') || ': ' || left(regexp_replace(a.query, '\s+', ' ', 'g'), 200)
+                            from pg_stat_activity a where a.datname = current_database() and a.pid <> pg_backend_pid() and a.state <> 'idle'
+                            """));
+                        throw new InvalidOperationException($"writer {writer} refused after {attempt} retries: {e.SqlState} {e.MessageText} ({Where(e)})\nactivity:\n  {activity}\n{Recent()}", e);
                     }
                 }
             }
         }
-        await Task.WhenAll(Enumerable.Range(0, 6).Select(i => Task.Run(() => WriterAsync(1000 + i), Ct)));
 
-        Assert.Equal("", await DriftAsync());
-        TestContext.Current.SendDiagnosticMessage($"{retried} transactions retried");
+        // A writer waiting on a copy of a word with a use nobody has touched, the one wait allowed: a removal that found the word
+        // with no untouched use (the writer itself, asking for update, or the one it waits on) holds the word, and a use was
+        // committed after it began. Any other such wait, a use untouched since before that removal began, fails the test. Each
+        // judged by when the watcher first saw each use untouched, against the removal's start: the statement the writer asking
+        // for update is in, or the transaction of the one holding the word. Seen twice running, a tenth of a second apart.
+        async Task WatchAsync()
+        {
+            var firstSeen = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
+            var suspected = new HashSet<string>(StringComparer.Ordinal);
+            var counted = new HashSet<string>(StringComparer.Ordinal);
+            while (!stop.IsCancellationRequested)
+            {
+                var untouched = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+                foreach (var line in await LinesOwnerAsync($"""
+                    select clock_timestamp()::text || '|' || p.scope || '|' || p.term || '|' || p.key::text || '|' || p.field || '|' || p.xmin::text
+                    from levee_search_{generation}_terms p where p.term like 'race%' and p.xmax = '0'::xid
+                    """))
+                {
+                    var parts = line.Split('|');
+                    var posting = string.Join('|', parts[1..]);
+                    firstSeen.TryAdd(posting, DateTimeOffset.Parse(parts[0], System.Globalization.CultureInfo.InvariantCulture));
+                    var word = $"{parts[1]} {parts[2]}";
+                    (untouched.TryGetValue(word, out var list) ? list : untouched[word] = []).Add(posting);
+                }
+                var now = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var line in await LinesOwnerAsync($"""
+                    select a.pid::text || '|' || l.mode || '|' || a.query_start::text || '|' || h.pid::text || '|' || h.xact_start::text || '|' || w.scope || ' ' || w.term
+                      || '|' || pg_catalog.left(pg_catalog.regexp_replace(h.query, '\s+', ' ', 'g'), 120)
+                    from pg_locks l
+                    join pg_stat_activity a on a.pid = l.pid
+                    join levee_search_{generation}_words w on w.ctid = format('(%s,%s)', l.page, l.tuple)::tid
+                    join pg_locks x on x.pid = l.pid and not x.granted and x.locktype = 'transactionid'
+                    join pg_locks hx on hx.locktype = 'transactionid' and hx.transactionid = x.transactionid and hx.granted
+                    join pg_stat_activity h on h.pid = hx.pid
+                    where l.locktype = 'tuple' and l.relation = 'levee_search_{generation}_words'::regclass and l.mode <> 'SIReadLock'
+                    """))
+                {
+                    var parts = line.Split('|');
+                    var pid = int.Parse(parts[0], System.Globalization.CultureInfo.InvariantCulture);
+                    if (!untouched.TryGetValue(parts[5], out var postings) || !levelOf.TryGetValue(pid, out var level) || level != "read committed")
+                    {
+                        continue;
+                    }
+                    // A tuple lock asked for update is the removal deciding; one asked for key share waits on a removal holding it.
+                    var deciding = parts[1] == "AccessExclusiveLock";
+                    var began = DateTimeOffset.Parse(deciding ? parts[2] : parts[4], System.Globalization.CultureInfo.InvariantCulture);
+                    var before = postings.Where(p => firstSeen[p] < began).ToList();
+                    var wait = $"pid {pid} ({(deciding ? "removing, from" : $"behind pid {parts[3]}'s removal ({parts[6]}), from")} {began:HH:mm:ss.fff}, asking {parts[1]}) on '{parts[5]}'";
+                    if (before.Count == 0)
+                    {
+                        counted.Add(wait);
+                        continue;
+                    }
+                    var flagged = $"{wait}, untouched since before it: {string.Join(", ", before)}";
+                    now.Add(flagged);
+                    if (suspected.Contains(flagged))
+                    {
+                        waits.Add(flagged);
+                    }
+                }
+                suspected = now;
+                allowed = counted.Count;
+                try
+                {
+                    await Task.Delay(100, stop.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+            }
+        }
+
+        // Where a refusal came from: Levee's trigger (its function named in the context) or the app's own statement.
+        static string Where(PostgresException e) => e.Where is { Length: > 0 } where && where.Contains("levee_search_", StringComparison.Ordinal)
+            ? "in Levee's search: " + System.Text.RegularExpressions.Regex.Match(where, @"levee_search_\w+").Value
+            : "in the app's statement";
+
+        string Recent() => string.Join("\n", recent.OrderBy(r => r.Key).Select(r =>
+        {
+            lock (r.Value)
+            {
+                return $"writer {r.Key}:\n  " + string.Join("\n  ", r.Value);
+            }
+        }));
+
+        var watching = Task.Run(WatchAsync, Ct);
+        var fill = filling ? postgres.ExecuteAsync(LeveeSchema.FillSearch()) : Task.CompletedTask;
+        try
+        {
+            await Task.WhenAll(Enumerable.Range(0, writers).Select(i => Task.Run(() => WriterAsync(i), Ct)));
+            await fill;
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await watching;
+        }
+
+        var drift = await DriftAsync(table);
+        Assert.True(drift.Length == 0 && waits.IsEmpty,
+            $"seed {seed}, {writers} writers, {words} words, filling {filling}: {drift}{(waits.IsEmpty ? "" : "\nwaited on a word with an untouched use: " + string.Join("; ", waits.Distinct()))}\n{Recent()}");
+        TestContext.Current.SendDiagnosticMessage($"seed {seed}, {writers} writers, {words} words, filling {filling}: {writers * transactions} transactions, {retried} retried, {allowed} waits behind a removal that found the word with no untouched use");
+    }
+
+    /// <summary>
+    /// A thousand rows held, or one more, spread across the table: the fill passes over a thousand at most, waits saying so, and
+    /// fills the rest once they're let go.
+    /// </summary>
+    [Theory]
+    [InlineData(1000)]
+    [InlineData(1001)]
+    public async Task At_most_a_thousand_held_rows_are_passed_over_and_the_rest_filled_once_let_go(int held)
+    {
+        var table = held == 1000 ? FillBoundRows.Table : FillBoundMoreRows.Table;
+        var keys = await FillingAsync(table, held == 1000 ? Model<FillBoundRows>() : Model<FillBoundMoreRows>());
+        var holding = keys.Where((_, i) => i % 10 == 0).Take(held).ToList();
+        await using var holder = await OpenAsync("t1");
+        await RunAsync(holder, $"""select 1 from {table} where "Id" = any (array[{string.Join(", ", holding.Select(k => $"'{k}'::uuid"))}]) for update""");
+
+        await using var fill = new NpgsqlConnection(postgres.Owner);
+        await fill.OpenAsync(Ct);
+        var notices = new List<string>();
+        fill.Notice += (_, e) => notices.Add(e.Notice.MessageText);
+        var filling = new NpgsqlCommand(LeveeSchema.FillSearch(), fill) { CommandTimeout = 0 }.ExecuteNonQueryAsync(Ct);
+        await UntilAsync($"select count(*) from levee_search_index where relation = '{table}'::regclass and cardinality(passed) = 1000");
+        await Task.Delay(500, Ct);
+        var passed = await postgres.CountAsync($"select max(cardinality(passed))::bigint from levee_search_index where relation = '{table}'::regclass");
+        await RunAsync(holder, "commit");
+        await filling;
+
+        Assert.Equal(1000, passed);
+        Assert.Contains(notices, n => n.Contains("as many as it will", StringComparison.Ordinal));
+        Assert.Equal("ready", await postgres.TextAsync($"select state from levee_search_index where relation = '{table}'::regclass"));
+        Assert.Equal("", await DriftAsync(table));
+    }
+
+    /// <summary>
+    /// Two writers, both snapshots taken first, their writes interleaved one by one, then each committed: a wait past a few seconds
+    /// fails the test. Under serializable, a transaction Postgres refuses as a read/write dependency (40001, its reads of Levee's
+    /// tables shared) is sent again alone, as a job would.
+    /// </summary>
+    private async Task InterleavedAsync(string tenant, System.Data.IsolationLevel isolation, string[] first, string[] second)
+    {
+        await using var a = await OpenAsync(tenant, isolation);
+        await using var b = await OpenAsync(tenant, isolation);
+        var writers = new[] { (Connection: a, Writes: first), (Connection: b, Writes: second) };
+        var refused = new bool[2];
+        async Task StepAsync(int writer, string sql)
+        {
+            if (refused[writer])
+            {
+                return;
+            }
+            try
+            {
+                await RunAsync(writers[writer].Connection, sql);
+            }
+            catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.SerializationFailure && isolation == System.Data.IsolationLevel.Serializable)
+            {
+                refused[writer] = true;
+                await RunAsync(writers[writer].Connection, "rollback");
+            }
+        }
+        await StepAsync(0, "select 1");
+        await StepAsync(1, "select 1");
+        for (var i = 0; i < Math.Max(first.Length, second.Length); i++)
+        {
+            for (var writer = 0; writer < 2; writer++)
+            {
+                if (i < writers[writer].Writes.Length)
+                {
+                    await StepAsync(writer, writers[writer].Writes[i]);
+                }
+            }
+        }
+        await StepAsync(0, "commit");
+        await StepAsync(1, "commit");
+        for (var writer = 0; writer < 2; writer++)
+        {
+            if (refused[writer])
+            {
+                await using var again = await OpenAsync(tenant, isolation);
+                foreach (var sql in writers[writer].Writes)
+                {
+                    await RunAsync(again, sql);
+                }
+                await RunAsync(again, "commit");
+            }
+        }
+    }
+
+    /// <summary>Two writers giving a scope a new word at once, both committed: two copies of it, each named by one row. Their keys, the row naming the lower copy first.</summary>
+    private async Task<(string Lower, string Other)> TwoCopiesAsync(string tenant, string word)
+    {
+        var (one, two) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        await using (var a = await OpenAsync(tenant))
+        await using (var b = await OpenAsync(tenant))
+        {
+            await RunAsync(a, Insert(one, tenant, word));
+            await RunAsync(b, Insert(two, tenant, word));
+            await RunAsync(a, "commit");
+            await RunAsync(b, "commit");
+        }
+        var generation = await GenerationAsync();
+        var keys = await LinesOwnerAsync($"""
+            select p.key::text from levee_search_{generation}_terms p where p.scope = '{tenant}' and p.term = '{word}' order by p.word
+            """);
+        Assert.Equal(2, await postgres.CountAsync($"select count(*) from levee_search_{generation}_words where scope = '{tenant}' and term = '{word}'"));
+        return (keys[0], keys[1]);
+    }
+
+    private async Task<List<string>> LinesOwnerAsync(string sql)
+    {
+        await using var connection = new NpgsqlConnection(postgres.Owner);
+        await connection.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand(sql, connection);
+        await using var reader = await command.ExecuteReaderAsync(Ct);
+        var lines = new List<string>();
+        while (await reader.ReadAsync(Ct))
+        {
+            lines.Add(reader.GetString(0));
+        }
+        return lines;
     }
 
     /// <summary>
@@ -778,7 +1098,7 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
         var checks = new List<(string Label, string Sql)>
         {
             ("postings naming no live copy", $"select count(*) from levee_search_{generation}_terms p where not exists (select 1 from levee_search_{generation}_words w where w.scope = p.scope and w.term = p.term and w.id = p.word)"),
-            ("copies with no posting", $"select count(*) from levee_search_{generation}_words w where not exists (select 1 from levee_search_{generation}_terms p where p.scope = w.scope and p.term = w.term and p.word = w.id)"),
+            ("words kept with no posting", $"select count(*) from (select distinct scope, term from levee_search_{generation}_words) w where not exists (select 1 from levee_search_{generation}_terms p where p.scope = w.scope and p.term = w.term)"),
             ("postings other than a fresh fill's", $"select count(*) from ((select s, t, f, k from ({words}) e except select scope, term, field, key::text from levee_search_{generation}_terms) union all (select scope, term, field, key::text from levee_search_{generation}_terms except select s, t, f, k from ({words}) e)) d"),
         };
         if (identifiers.Length > 0)
@@ -832,4 +1152,24 @@ internal sealed class FillHeldRows(DbContextOptions<FillHeldRows> options) : Ref
 internal sealed class FillRestartRows(DbContextOptions<FillRestartRows> options) : RefusedDb(options, Table)
 {
     public const string Table = "fill_restart_rows";
+}
+
+internal sealed class FillRaceRows(DbContextOptions<FillRaceRows> options) : RefusedDb(options, Table)
+{
+    public const string Table = "fill_race_rows";
+}
+
+internal sealed class FillRaceOddRows(DbContextOptions<FillRaceOddRows> options) : RefusedDb(options, Table)
+{
+    public const string Table = "fill_race_odd_rows";
+}
+
+internal sealed class FillBoundRows(DbContextOptions<FillBoundRows> options) : RefusedDb(options, Table)
+{
+    public const string Table = "fill_bound_rows";
+}
+
+internal sealed class FillBoundMoreRows(DbContextOptions<FillBoundMoreRows> options) : RefusedDb(options, Table)
+{
+    public const string Table = "fill_bound_more_rows";
 }
