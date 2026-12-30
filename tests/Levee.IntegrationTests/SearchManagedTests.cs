@@ -92,6 +92,31 @@ public sealed class SearchManagedTests(PostgresFixture postgres) : IClassFixture
         Assert.Equal(1, await HitsAsync(app, "acme", "ferriera"));
     }
 
+    /// <summary>
+    /// A managed host's owner of the app's tables, neither a superuser nor the database's owner, fills a table too large for its
+    /// migration and analyzes what it filled, and the app's role can run none of what does it.
+    /// </summary>
+    [Fact]
+    public async Task An_owner_that_neither_is_a_superuser_nor_owns_the_database_analyzes_what_its_fill_filled()
+    {
+        var (owner, app, master, _) = await ManagedAsync(owns: false);
+        await PostgresFixture.ExecuteOnAsync(master, "create extension fuzzystrmatch");
+        await PostgresFixture.ExecuteOnAsync(owner, """
+            begin;
+            select set_config('levee.platform', 'on', true);
+            insert into contacts ("Id", "Tenant", "Name", "Email", "Active") select gen_random_uuid(), 't' || (g % 5), 'Managed Person' || g, 'm' || g || '@example.com', true from generate_series(1, 12000) g;
+            commit;
+            """);
+        await PostgresFixture.ExecuteOnAsync(owner, LeveeSchema.DeclaredSearch(Model()) + LeveeSchema.Grants("app"));
+
+        await PostgresFixture.ExecuteOnAsync(owner, LeveeSchema.FillSearch());
+
+        Assert.Equal(1, await ScalarAsync(owner, "select count(*) from levee_search_index where relation = 'contacts'::regclass and state = 'ready'"));
+        Assert.Equal("", await SearchAnalyzeTests.UnanalyzedAsync(owner, "contacts"));
+        Assert.Equal(0, await ScalarAsync(app, "select count(*) from pg_proc where proname in ('levee_search_analyze', 'levee_search_stale') and has_function_privilege(oid, 'execute')"));
+        Assert.Equal(1, await HitsAsync(app, "t1", "person11996"));
+    }
+
     [Fact]
     public async Task An_extension_an_administrator_provided_in_another_schema_is_taken_where_it_is()
     {

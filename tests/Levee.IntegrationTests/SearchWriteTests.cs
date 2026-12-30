@@ -1394,6 +1394,7 @@ public sealed class SearchWriteTests(PostgresFixture postgres) : IClassFixture<P
 
         Assert.Equal("ready", await postgres.TextAsync($"select state from levee_search_index where relation = '{FillRestartRows.Table}'::regclass"));
         Assert.Equal("", await DriftAsync(FillRestartRows.Table));
+        Assert.Equal("", await SearchAnalyzeTests.UnanalyzedAsync(postgres.Owner, FillRestartRows.Table));
     }
 
     private IReadOnlyModel Model<TDb>() where TDb : DbContext

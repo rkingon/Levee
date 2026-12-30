@@ -92,7 +92,10 @@ by the Tool after the migrations, a batch per transaction, so the running releas
 gives way to them: a row an open transaction holds is passed over and come back to, and while only such rows are left it
 says so in a notice (the connection's `Notice` event) and waits, holding nothing. The scaffold's Tool (`dotnet levee new
 --tool`) runs it last, once the grants are committed, and writes each notice; a Tool of the app's own runs it as the owner,
-outside any transaction of its own, with no command timeout:
+outside any transaction of its own, with no command timeout. Every fill analyzes Levee's tables as they grow and once more
+before the search is ready, between batches and waiting for no lock, so the running release's writes are planned for what
+they hold, on connections open all along too; and each `FillSearch` analyzes any ready search's tables that have outgrown
+their statistics, such as a table searched from empty and loaded since ([why](decisions/search-fill-analyzes-its-tables.md)):
 
 <!-- snippet: tool-fill-search -->
 ```csharp

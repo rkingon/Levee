@@ -217,6 +217,125 @@ public sealed partial class ReleaseUpgradeTests
         Assert.Equal((true, 5000L), await SearchAsync());
     }
 
+    /// <summary>
+    /// A database whose search a 0.32.0 build before the fill analyzed filled (<c>Upgrades/0.32.0-unanalyzed/search.sql</c>, then
+    /// its fill), its tables never analyzed: its migration replayed by this release, or its schema upgraded, analyzes them at
+    /// once, each table's statistics its size.
+    /// </summary>
+    [Theory]
+    [InlineData("declared")]
+    [InlineData("upgraded")]
+    public async Task A_database_an_earlier_0_32_0_build_filled_unanalyzed_is_analyzed_by_its_replay_or_upgrade(string by)
+    {
+        string Tables()
+        {
+            using var db = new ContactsDb(new DbContextOptionsBuilder<ContactsDb>().UseNpgsql("Host=localhost").Options);
+            return $"""
+                {SearchTests.Migration(null, db)}
+                {LeveeSchema.Isolation("contacts", "Tenant")}
+                {LeveeSchema.Isolation("contact_cards", "Tenant")}
+                """;
+        }
+        IModel model;
+        using (var db = new ContactsDb(new DbContextOptionsBuilder<ContactsDb>().UseNpgsql("Host=localhost").Options))
+        {
+            model = db.GetService<IDesignTimeModel>().Model;
+        }
+        // Too many to fill in the migration: left filling, then filled by that build's own fill.
+        const string Rows = """
+            begin;
+            select set_config('levee.platform', 'on', true);
+            insert into contacts ("Id", "Tenant", "Name", "Email", "Active") select gen_random_uuid(), 't' || (g % 3), 'Unanalyzed Person' || g, 'u' || g || '@example.com', true from generate_series(1, 12000) g;
+            commit;
+            """;
+        var earlier = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Upgrades", "0.32.0-unanalyzed", "search.sql"), Ct);
+        var installed = await InstalledAsync($"unanalyzed{by[0]}", LeveeSchema.Create("public") + "\n" + OxbowSql.Create("public"), PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
+        await OwnerAsync(installed, Tables() + PostgresFixture.Grants + Rows + earlier);
+        await OwnerAsync(installed, """
+            do $$ declare t text; begin
+              for t in select c.relname from pg_class c where c.relname ~ '^levee_search_[0-9]+_(keys|terms|words|loose)$' loop
+                execute format('alter table %I set (autovacuum_enabled = off)', t);
+              end loop;
+            end $$;
+            """);
+        await OwnerAsync(installed, LeveeSchema.FillSearch());
+        Assert.Equal(1L, await ScalarAsync(installed, "select count(*) from levee_search_index where relation = 'contacts'::regclass and state = 'ready'"));
+        Assert.NotEqual("", await SearchAnalyzeTests.UnanalyzedAsync(installed, "contacts"));
+
+        await OwnerAsync(installed, by == "declared" ? LeveeSchema.DeclaredSearch(model) : PostgresFixture.SchemaUpgrade);
+
+        Assert.Equal("", await SearchAnalyzeTests.UnanalyzedAsync(installed, "contacts"));
+    }
+
+    /// <summary>
+    /// A fill of that earlier build still running as this release's upgrade replaces its batch, waiting on a row an open
+    /// transaction holds: let go, the same fill ends, its search ready and analyzed, never spinning on a step its own code doesn't take.
+    /// </summary>
+    [Fact]
+    public async Task A_fill_of_an_earlier_0_32_0_build_running_across_this_releases_upgrade_ends_ready_and_analyzed()
+    {
+        string Tables()
+        {
+            using var db = new ContactsDb(new DbContextOptionsBuilder<ContactsDb>().UseNpgsql("Host=localhost").Options);
+            return $"""
+                {SearchTests.Migration(null, db)}
+                {LeveeSchema.Isolation("contacts", "Tenant")}
+                {LeveeSchema.Isolation("contact_cards", "Tenant")}
+                """;
+        }
+        const string Rows = """
+            begin;
+            select set_config('levee.platform', 'on', true);
+            insert into contacts ("Id", "Tenant", "Name", "Active") select gen_random_uuid(), 't' || (g % 3), 'Running Person' || g, true from generate_series(1, 12000) g;
+            commit;
+            """;
+        var earlier = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Upgrades", "0.32.0-unanalyzed", "search.sql"), Ct);
+        var installed = await InstalledAsync("unanalyzedrun", LeveeSchema.Create("public") + "\n" + OxbowSql.Create("public"), PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
+        await OwnerAsync(installed, Tables() + PostgresFixture.Grants + Rows + earlier);
+        await OwnerAsync(installed, """
+            do $$ declare t text; begin
+              for t in select c.relname from pg_class c where c.relname ~ '^levee_search_[0-9]+_(keys|terms|words|loose)$' loop
+                execute format('alter table %I set (autovacuum_enabled = off)', t);
+              end loop;
+            end $$;
+            """);
+        var held = await ScalarTextAsync(installed, """select set_config('levee.platform', 'on', false), (select "Id"::text from contacts order by "Id" desc limit 1)""");
+        var app = new NpgsqlConnectionStringBuilder(postgres.App) { Database = new NpgsqlConnectionStringBuilder(installed).Database }.ConnectionString;
+        await using var holder = new NpgsqlConnection(app);
+        await holder.OpenAsync(Ct);
+        await using var hold = await holder.BeginTransactionAsync(Ct);
+        await using (var lockRow = new NpgsqlCommand($"""select set_config('levee.platform', 'on', true); select 1 from contacts where "Id" = '{held}' for update""", holder, hold))
+        {
+            await lockRow.ExecuteNonQueryAsync(Ct);
+        }
+        var filling = OwnerAsync(installed, LeveeSchema.FillSearch());
+        var until = DateTime.UtcNow.AddSeconds(60);
+        while (await ScalarAsync(installed, $"select count(*) from levee_search_index where relation = 'contacts'::regclass and swept and passed = array['{held}']") == 0)
+        {
+            Assert.True(DateTime.UtcNow < until && !filling.IsCompleted,
+                $"the earlier build's fill never reached the held row ({(filling.IsFaulted ? filling.Exception!.InnerException!.Message : "still running")})");
+            await Task.Delay(50, Ct);
+        }
+
+        // An upgrade, not the declaration replayed: its policy check would wait on the open transaction this holds.
+        await OwnerAsync(installed, PostgresFixture.SchemaUpgrade).WaitAsync(TimeSpan.FromSeconds(60), Ct);
+        await hold.CommitAsync(Ct);
+        await filling.WaitAsync(TimeSpan.FromSeconds(60), Ct);
+
+        Assert.Equal(1L, await ScalarAsync(installed, "select count(*) from levee_search_index where relation = 'contacts'::regclass and state = 'ready'"));
+        Assert.Equal("", await SearchAnalyzeTests.UnanalyzedAsync(installed, "contacts"));
+    }
+
+    private static async Task<string> ScalarTextAsync(string owner, string sql)
+    {
+        await using var connection = new NpgsqlConnection(owner);
+        await connection.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand(sql, connection);
+        await using var reader = await command.ExecuteReaderAsync(Ct);
+        await reader.ReadAsync(Ct);
+        return reader.GetString(1);
+    }
+
     private static async Task<IReadOnlyList<string>> ContactsProblemsAsync(string app)
     {
         var builder = Host.CreateApplicationBuilder();

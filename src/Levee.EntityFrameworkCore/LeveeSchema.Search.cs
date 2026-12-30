@@ -144,6 +144,7 @@ public static partial class LeveeSchema
           cursor text,
           passed text[] not null default '{}',
           swept boolean not null default false,
+          analyzed boolean not null default false,
           key_column text not null,
           key_type text not null,
           key_declared text not null,
@@ -160,6 +161,7 @@ public static partial class LeveeSchema
         alter table {{schema}}.{{SearchIndexTable}} add column if not exists types text[];
         alter table {{schema}}.{{SearchIndexTable}} add column if not exists passed text[] not null default '{}';
         alter table {{schema}}.{{SearchIndexTable}} add column if not exists swept boolean not null default false;
+        alter table {{schema}}.{{SearchIndexTable}} add column if not exists analyzed boolean not null default false;
         create unique index if not exists {{SearchIndexTable}}_relation on {{schema}}.{{SearchIndexTable}} (relation, state);
         revoke all on table {{schema}}.{{SearchIndexTable}} from public;
 
@@ -572,6 +574,19 @@ public static partial class LeveeSchema
                 end;
                 commit;
                 exit when v_done;
+                -- Analyzed as it grows, and once whole before it's ready, each time in a transaction of its own holding no row,
+                -- so writes meanwhile aren't left on plans made for a table near empty. A table it can't lock now is a wait.
+                if not v_done then
+                  begin
+                    if not {{schema}}.levee_search_analyze(g.id) then v_done := null; end if;
+                  exception
+                    when undefined_table then
+                      null;
+                    when deadlock_detected or serialization_failure then
+                      v_done := null;
+                  end;
+                  commit;
+                end if;
                 if v_done is null then
                   v_waits := v_waits + 1;
                   if v_waits = 1 then
@@ -589,6 +604,16 @@ public static partial class LeveeSchema
                   v_waits := 0;
                 end if;
               end loop;
+            end loop;
+            -- Then every ready generation that outgrew its statistics analyzed (one a migration couldn't, or written from empty
+            -- since), each in a transaction of its own.
+            for g in select i.id from {{schema}}.{{SearchIndexTable}} i where i.state = 'ready' order by i.id loop
+              begin
+                perform {{schema}}.levee_search_analyze(g.id);
+              exception when undefined_table or deadlock_detected or serialization_failure then
+                null;
+              end;
+              commit;
             end loop;
             -- Then every generation's loose copies judged again, each entry once, a batch a transaction, giving way as the fill does:
             -- what a contended delete left, the word still kept, until a write or this could judge it.
@@ -619,8 +644,9 @@ public static partial class LeveeSchema
         revoke all on function {{schema}}.levee_search_drop(integer) from public;
         revoke all on function {{schema}}.levee_search_isolation(regclass) from public;
         {{SearchGenerations(schema)}}
-        -- Every generation's code brought up to this dispatcher, whichever model declares it: one an earlier build wrote, still
-        -- answering while its replacement fills or of a table this migration doesn't declare, would rank as that build did.
+        -- Every generation's code brought up to this release, whichever model declares it: one an earlier build wrote, still
+        -- answering while its replacement fills or of a table this migration doesn't declare, would rank as that build did, and
+        -- its fill would mark it ready unanalyzed.
         do $levee$
         declare g record;
         begin
@@ -745,7 +771,7 @@ public static partial class LeveeSchema
               as $sync$
               declare v_scope text[]; v_term text[]; v_field smallint[]; v_key @@type@@[];
                 v_ns text[]; v_nt text[]; v_nf smallint[]; v_nk @@type@@[]; v_gs text[]; v_gt text[]; v_gid bigint[]; v_used bigint[] := '{}';
-                v_hs text[]; v_ht text[]; v_hid bigint[]; v_ls text[]; v_lt text[]; v_lid bigint[]; v_held bigint[]; v_state text;
+                v_hs text[]; v_ht text[]; v_hid bigint[]; v_ls text[]; v_lt text[]; v_lid bigint[]; v_held tid[]; v_state text;
               begin
                 if p_keys is null or pg_catalog.cardinality(p_keys) = 0 then return; end if;
                 -- A snapshot older than a batch of the fill, or than the generation itself, can't see the postings written since: its
@@ -779,8 +805,11 @@ public static partial class LeveeSchema
                 with fresh as (select f.s collate "C" as s, f.t collate "C" as t, f.fd, f.k@@keycoll@@ as k, f.k::text collate "C" as kb
                                from unnest(v_scope, v_term, v_field, v_key) f(s, t, fd, k)),
                 old as (select p.scope as s, p.term as t, p.field as fd, p.key as k, p.key::text collate "C" as kb from {{prefix}}_terms p where p.key = any (p_keys@@keycoll@@)),
+                -- Restricted to p_keys as old is, though the join implies it, so even a plan cached while the table was small
+                -- finds these keys' postings by their index rather than scanning the table.
                 gone as (delete from {{prefix}}_terms p using (select * from old except select * from fresh) g
-                         where p.scope = g.s and p.term = g.t and p.field = g.fd and p.key = g.k and p.key::text collate "C" = g.kb returning p.scope, p.term, p.word),
+                         where p.key = any (p_keys@@keycoll@@) and p.scope = g.s and p.term = g.t and p.field = g.fd and p.key = g.k and p.key::text collate "C" = g.kb
+                         returning p.scope, p.term, p.word),
                 made as (select * from fresh except select * from old)
                 select m.s, m.t, m.fd, m.k, g.s, g.t, g.id into v_ns, v_nt, v_nf, v_nk, v_gs, v_gt, v_gid
                   from (select coalesce(array_agg(made.s), '{}') as s, coalesce(array_agg(made.t), '{}') as t, coalesce(array_agg(made.fd), '{}') as fd,
@@ -826,12 +855,14 @@ public static partial class LeveeSchema
                                         and {{schema}}.levee_search_live(p.xmax));
                   if pg_catalog.cardinality(v_lid) > 0 then
                     if pg_catalog.current_setting('transaction_isolation') = 'read committed' then
-                      select coalesce(array_agg(d.id), '{}') into v_held from (
-                        select d.id from {{prefix}}_words d join unnest(v_ls, v_lt, v_lid) l(s, t, id) on d.scope = l.s collate "C" and d.term = l.t collate "C" and d.id = l.id
-                        order by d.scope, d.term, d.id for update of d skip locked) d;
+                      -- Each copy looked up by its whole key, and those held dropped by where they are (held, so they stay there), so
+                      -- even a plan cached while the table was small reads none but these, as the diff above does.
+                      select coalesce(array_agg(h.ctid), '{}') into v_held from (
+                        select l.s, l.t, l.id from unnest(v_ls, v_lt, v_lid) l(s, t, id) order by l.s collate "C", l.t collate "C", l.id) l
+                        cross join lateral (select d.ctid from {{prefix}}_words d where d.scope = l.s collate "C" and d.term = l.t collate "C" and d.id = l.id
+                                            for update of d skip locked) h;
                       with dropped as (
-                        delete from {{prefix}}_words d using unnest(v_ls, v_lt, v_lid) l(s, t, id)
-                          where d.scope = l.s collate "C" and d.term = l.t collate "C" and d.id = l.id and d.id = any (v_held)
+                        delete from {{prefix}}_words d where d.ctid = any (v_held)
                             and not exists (select 1 from {{prefix}}_terms p where p.scope = d.scope and p.term = d.term and p.word = d.id)
                           returning d.id)
                       insert into {{prefix}}_loose (scope, term, id)
@@ -863,9 +894,10 @@ public static partial class LeveeSchema
                         where p_before is null or (o.noted < p_before and (o.tried is null or o.tried < p_before))
                         order by o.tried nulls first limit p_limit for update skip locked) o;
                 if pg_catalog.cardinality(v_c) = 0 then return 0; end if;
-                select coalesce(array_agg(d.id), '{}') into v_held from (
-                  select d.id from {{prefix}}_words d join unnest(v_s, v_t, v_id) l(s, t, id) on d.scope = l.s and d.term = l.t and d.id = l.id
-                  order by d.scope, d.term, d.id for update of d skip locked) d;
+                -- Each copy looked up by its whole key, so even a plan cached while the table was small reads it by its index.
+                select coalesce(array_agg(h.id), '{}') into v_held from (
+                  select l.s, l.t, l.id from unnest(v_s, v_t, v_id) l(s, t, id) order by l.s collate "C", l.t collate "C", l.id) l
+                  cross join lateral (select d.id from {{prefix}}_words d where d.scope = l.s and d.term = l.t and d.id = l.id for update of d skip locked) h;
                 for v_i in 1 .. pg_catalog.cardinality(v_c) loop
                   if not exists (select 1 from {{prefix}}_words d where d.scope = v_s[v_i] and d.term = v_t[v_i] and d.id = v_id[v_i]) then
                     v_done := v_done || v_c[v_i];
@@ -931,11 +963,12 @@ public static partial class LeveeSchema
             create or replace function {{prefix}}_batch() returns boolean language plpgsql set search_path = {{schema}}, pg_temp
               as $fill$
               declare v_state text; v_cursor text; v_passed text[]; v_swept boolean; v_room integer; v_next @@type@@[] := '{}';
-                v_keys @@type@@[]; v_got @@type@@[];
+                v_keys @@type@@[]; v_got @@type@@[]; v_analyzed boolean; v_whole boolean;
               begin
-                select i.state, i.cursor, i.passed, i.swept into v_state, v_cursor, v_passed, v_swept
+                select i.state, i.cursor, i.passed, i.swept, i.analyzed into v_state, v_cursor, v_passed, v_swept, v_analyzed
                   from {{schema}}.{{SearchIndexTable}} i where i.id = @@id@@ for update;
                 if not found or v_state = 'ready' then return true; end if;
+                v_whole := v_swept and pg_catalog.cardinality(v_passed) = 0;
                 if not {{schema}}.levee_platform() then
                   raise exception 'Levee''s search fill can''t see every scope''s rows of %', '@@relation@@';
                 end if;
@@ -966,6 +999,13 @@ public static partial class LeveeSchema
                 -- The cutover drops the old generation's triggers, which locks the table: done in a batch holding no row, and only
                 -- if the table's lock is free now, so no write waiting on this batch is waited on by it as well.
                 if pg_catalog.cardinality(v_got) > 0 then return false; end if;
+                -- Analyzed whole before it answers, so no write goes on planning for the tables it began as: by its caller after
+                -- the batch that found it whole, holding nothing this does; here only where a batch that began whole finds it
+                -- still not (the caller missed a lock, or an earlier build's fill is calling).
+                if not v_analyzed then
+                  if not v_whole then return false; end if;
+                  if not {{schema}}.levee_search_analyze(@@id@@) then return null; end if;
+                end if;
                 if exists (select 1 from {{schema}}.{{SearchIndexTable}} i
                            where i.relation = (select o.relation from {{schema}}.{{SearchIndexTable}} o where o.id = @@id@@) and i.id <> @@id@@) then
                   begin
@@ -1175,6 +1215,8 @@ public static partial class LeveeSchema
                 perform {{schema}}.levee_read_generation_count('');
               end if;
               perform {{schema}}.levee_search_code(i.id) from {{schema}}.{{SearchIndexTable}} i where i.relation = p_table::oid;
+              -- One an earlier build filled was never analyzed; one this can't analyze now is left to the next fill.
+              perform {{schema}}.levee_search_analyze(i.id) from {{schema}}.{{SearchIndexTable}} i where i.relation = p_table::oid and i.state = 'ready';
               return;
             end if;
             -- What's left still kept answers, and is kept, until its replacement is ready; a fill under way for what's replaced
@@ -1191,6 +1233,58 @@ public static partial class LeveeSchema
             perform {{schema}}.levee_search_start(v_id);
           end $install$;
 
+        -- Whether a table's statistics no longer describe it: none (never analyzed, or only vacuumed), or its pages grown past
+        -- p_growth times those its last analyze or vacuum counted.
+        create or replace function {{schema}}.levee_search_stale(p_table regclass, p_growth float8) returns boolean language sql stable
+          set search_path = {{schema}}, pg_temp
+          as $stale$ select c.reltuples < 0
+                        or not exists (select 1 from pg_catalog.pg_stats s where s.schemaname = n.nspname and s.tablename = c.relname)
+                        or pg_catalog.pg_relation_size(c.oid) / pg_catalog.current_setting('block_size')::bigint > p_growth * greatest(c.relpages, 1)
+                      from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace where c.oid = p_table $stale$;
+
+        -- A generation's tables of words analyzed where their statistics no longer describe them: while it fills, each time one
+        -- has doubled; once it's filled, each holding a row, before it may answer (recorded, so its cutover tried again doesn't
+        -- analyze again); once ready, any grown a tenth past them (one an earlier build filled, or written from empty). The new
+        -- statistics invalidate plans every session made for them smaller. A table holding no row, or under ten pages, is left
+        -- never analyzed: the planner takes it for ten pages, where analyzed it would plan scans for what it holds now, and keep
+        -- them cached as it's written from small. The searched table
+        -- is locked first, as its writes and a truncate take it, and nothing is waited on past a moment: false where autovacuum,
+        -- another analyze or a truncate holds a table, to try again later. Its locks let every write by.
+        create or replace function {{schema}}.levee_search_analyze(p_id integer) returns boolean language plpgsql
+          set search_path = {{schema}}, pg_temp set lock_timeout = '100ms'
+          as $analyze$
+          declare g record; v_whole boolean; v_table regclass; v_rows boolean; v_targets text[] := '{}'; v_name text;
+          begin
+            begin
+              select i.relation, i.state, i.swept, i.passed, i.analyzed into g from {{schema}}.{{SearchIndexTable}} i where i.id = p_id;
+              if not found or not exists (select 1 from pg_catalog.pg_class c where c.oid = g.relation) then return true; end if;
+              v_whole := g.state = 'filling' and g.swept and pg_catalog.cardinality(g.passed) = 0 and not g.analyzed;
+              execute format('lock table %s in access share mode', g.relation::regclass);
+              foreach v_name in array array['keys', 'terms', 'words', 'loose'] loop
+                v_table := pg_catalog.to_regclass('{{schema}}.levee_search_' || p_id || '_' || v_name);
+                continue when v_table is null;
+                execute format('select exists (select 1 from %s)', v_table) into v_rows;
+                if v_rows and pg_catalog.pg_relation_size(v_table) >= 10 * pg_catalog.current_setting('block_size')::bigint and (v_whole or {{schema}}.levee_search_stale(v_table, case when g.state = 'ready' then 1.1 else 2 end)) then
+                  if not pg_catalog.pg_has_role((select c.relowner from pg_catalog.pg_class c where c.oid = v_table), 'usage') then
+                    raise exception '% can''t analyze %, which Levee''s search keeps its words in', current_user, v_table
+                      using hint = 'Fix: run the migrations and FillSearch as the role that owns Levee''s tables.';
+                  end if;
+                  v_targets := v_targets || v_table::text;
+                end if;
+              end loop;
+              if pg_catalog.cardinality(v_targets) > 0 then
+                execute 'lock table ' || pg_catalog.array_to_string(v_targets, ', ') || ' in share update exclusive mode nowait';
+                execute 'analyze ' || pg_catalog.array_to_string(v_targets, ', ');
+              end if;
+              if v_whole then
+                update {{schema}}.{{SearchIndexTable}} set analyzed = true where id = p_id;
+              end if;
+            exception when lock_not_available then
+              return false;
+            end;
+            return true;
+          end $analyze$;
+
         -- A generation just registered: made, and filled here when its table is small.
         create or replace function {{schema}}.levee_search_start(p_id integer) returns void language plpgsql set search_path = {{schema}}, pg_temp
           as $start$
@@ -1202,6 +1296,7 @@ public static partial class LeveeSchema
               loop
                 execute format('select {{schema}}.%I()', 'levee_search_' || p_id || '_fill') into v_done;
                 exit when v_done;
+                if not v_done and not {{schema}}.levee_search_analyze(p_id) then v_done := null; end if;
                 if v_done is null then perform pg_catalog.pg_sleep(0.02); end if;
               end loop;
             end if;
@@ -1240,6 +1335,9 @@ public static partial class LeveeSchema
             for g in select i.* from {{schema}}.{{SearchIndexTable}} i order by i.id loop
               if exists (select 1 from pg_catalog.pg_class c where c.oid = g.relation) and {{schema}}.levee_search_shaped(g.id) then
                 perform {{schema}}.levee_search_code(g.id);
+                if g.state = 'ready' then
+                  perform {{schema}}.levee_search_analyze(g.id);
+                end if;
               else
                 perform {{schema}}.levee_search_drop(g.id);
               end if;
@@ -1257,7 +1355,8 @@ public static partial class LeveeSchema
             end loop;
           end $upgrade$;
         revoke all on function {{schema}}.levee_search_code(integer), {{schema}}.levee_search_shaped(integer), {{schema}}.levee_search_make(integer), {{schema}}.levee_search_unheld(integer),
-          {{schema}}.levee_search_install(regclass, text, text, text, smallint[], text[], text[], text), {{schema}}.levee_search_start(integer), {{schema}}.levee_search_upgrade() from public;
+          {{schema}}.levee_search_install(regclass, text, text, text, smallint[], text[], text[], text), {{schema}}.levee_search_start(integer), {{schema}}.levee_search_upgrade(),
+          {{schema}}.levee_search_stale(regclass, float8), {{schema}}.levee_search_analyze(integer) from public;
         """;
     }
 }
