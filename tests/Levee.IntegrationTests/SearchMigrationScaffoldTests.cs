@@ -55,6 +55,17 @@ public sealed class ScaffoldedReading
     public Instant At { get; set; }
 }
 
+public abstract class ScaffoldedPet
+{
+    public Guid Id { get; set; }
+
+    public string Tenant { get; set; } = "";
+}
+
+public sealed class ScaffoldedDog : ScaffoldedPet;
+
+public sealed class ScaffoldedCat : ScaffoldedPet;
+
 /// <summary>A model shaped per test, cached by its shape's name: what a context is before a change, and after it.</summary>
 public sealed class ScaffoldedDb(DbContextOptions<ScaffoldedDb> options, ScaffoldShape shape) : DbContext(options)
 {
@@ -122,6 +133,20 @@ public sealed class SearchMigrationScaffoldTests
             });
         }, snake);
 
+    /// <summary>The people, beside an unsearched table two entities of a hierarchy map, each declaring its isolation.</summary>
+    private static ScaffoldShape Pets(string name, Action<EntityTypeBuilder<ScaffoldedPerson>>? more) =>
+        new(name, b =>
+        {
+            People(name, more).Map(b);
+            b.Entity<ScaffoldedPet>(e =>
+            {
+                e.ToTable("pets");
+                e.HasKey(p => p.Id);
+            });
+            b.Entity<ScaffoldedDog>().HasScopeIsolation(d => d.Tenant);
+            b.Entity<ScaffoldedCat>().HasScopeIsolation(c => c.Tenant);
+        });
+
     private static ScaffoldShape Audit(string name, string schema = "public") => new(name, b => b.AddLeveeAudit(schema));
 
     private static void Named(EntityTypeBuilder<ScaffoldedPerson> e) => e.HasSearch(s => s.Words(p => p.Name));
@@ -151,6 +176,8 @@ public sealed class SearchMigrationScaffoldTests
         { "its scope made nullable", People("named", Named), People("named, nullable tenant", e => { Named(e); e.Property(p => p.Tenant).IsRequired(false); }), true },
         { "its scope widened", People("named, scope 40", e => { Named(e); e.Property(p => p.Tenant).HasMaxLength(40); }),
             People("named, scope 80", e => { Named(e); e.Property(p => p.Tenant).HasMaxLength(80); }), false },
+        { "its scope spelled in capitals", People("named", Named), People("named, TEXT tenant", e => { Named(e); e.Property(p => p.Tenant).HasColumnType("TEXT"); }), false },
+        { "beside a hierarchy declaring its isolation on each type", Pets("pets", null), Pets("pets, named", Named), true },
         { "its scope switched", People("named", Named), People("named by account", e => { Named(e); e.HasScopeIsolation(p => p.Account!); }), true },
         { "Levee's schema moved", People("named", Named), People("named in levee", Named, schema: "levee"), true },
         { "Levee's schema moved, nothing searched", People("plain"), People("plain in levee", null, schema: "levee"), false },

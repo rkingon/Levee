@@ -202,8 +202,8 @@ internal static class SearchInstallation
             var held = isolations.Where(i => i.Table == search.Relation).Select(i =>
             {
                 var column = table?.FindColumn(i.Column);
-                return $"{i.Kind}={i.Column}:{column?.StoreType == "text"}:{column?.IsNullable}";
-            });
+                return $"{i.Kind}={i.Column}:{string.Equals(column?.StoreType?.Trim(), "text", StringComparison.OrdinalIgnoreCase)}:{column?.IsNullable}";
+            }).Distinct(StringComparer.Ordinal);
             return string.Join("|", [search.Relation, search.Definition, $"key={Canonical(key?.StoreType)} {key?.Collation}", string.Join(",", fields), .. held]);
         })];
     }
@@ -211,8 +211,9 @@ internal static class SearchInstallation
     /// <summary>Each table's declared isolation (HasScopeIsolation, HasScopeHolderIsolation), by its relation.</summary>
     public static IReadOnlyDictionary<string, DeclaredHeld> Isolations(IReadOnlyModel model)
     {
-        var scopes = DeclaredIsolation.Of(model).ToDictionary(d => d.Table, d => d.Column, StringComparer.Ordinal);
-        var holders = DeclaredHolders.Of(model).ToDictionary(d => d.Table, d => d.Column, StringComparer.Ordinal);
+        // A table several entities map (a hierarchy) may declare it on each.
+        var scopes = DeclaredIsolation.Of(model).DistinctBy(d => d.Table, StringComparer.Ordinal).ToDictionary(d => d.Table, d => d.Column, StringComparer.Ordinal);
+        var holders = DeclaredHolders.Of(model).DistinctBy(d => d.Table, StringComparer.Ordinal).ToDictionary(d => d.Table, d => d.Column, StringComparer.Ordinal);
         return scopes.Keys.Union(holders.Keys, StringComparer.Ordinal)
             .ToDictionary(t => t, t => new DeclaredHeld(scopes.GetValueOrDefault(t), holders.GetValueOrDefault(t)), StringComparer.Ordinal);
     }
