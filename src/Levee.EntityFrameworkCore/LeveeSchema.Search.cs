@@ -1153,8 +1153,8 @@ public static partial class LeveeSchema
             create or replace function {{prefix}}_find(p_all boolean, p_scope text, p_tokens text[], p_emails text[], p_email text, p_code text, p_phone text,
                 p_limit integer, p_typos text)
               returns table(key @@type@@, rank integer, more boolean) language plpgsql stable
-              -- A search reads a few pages: compiling its plan, which a broad estimate of every split and join makes look
-              -- dear enough to compile, would cost more than running it.
+              -- A search reads a few pages: compiling its plan, which every split and join priced at the worst can make look worth
+              -- it, costs more than running it.
               set jit = off
               as $find$
               begin
