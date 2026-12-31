@@ -178,9 +178,9 @@ internal static class CredentialLimits
             return Error.Forbidden(LeveeErrors.ScopeViolation, $"{what} runs outside the scope the member consented to.");
         }
         // One consented at a parent reaches its partitions, each held by the database to being under it, and its own level alone.
-        if (ParentBound.Of(principal) is { } parent && (scope.Platform || scope.Parent is { } at && at != parent))
+        if (ParentBound.Of(principal) is { } parent && scope.Parent is { } at && at != parent)
         {
-            return Error.Forbidden(LeveeErrors.ParentElsewhere, $"{what} runs {(scope.Platform ? "across every scope" : "at another parent's level")}, and its caller acts under a member's consent at {parent}.");
+            return Error.Forbidden(LeveeErrors.ParentElsewhere, $"{what} runs at another parent's level, and its caller acts under a member's consent at {parent}.");
         }
         // A scope's credential is that scope key's, whole: another key, another mode, a parent's level and every scope are refused.
         return !scope.Unscoped && BoundTo(principal).Any(key => scope.Key != key)

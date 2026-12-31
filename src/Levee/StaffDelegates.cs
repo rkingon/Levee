@@ -201,8 +201,8 @@ internal sealed class CredentialMapping(EvidenceSelection selection, ClaimsPrinc
 /// <summary>
 /// What a mapping may make of a credential Levee validated, whoever wrote the mapping: never wider than the credential. Its
 /// subject the credential's; every limit the credential's kind carries present on the record and the credential's own (a
-/// client's scope, words and holder, a delegate's scope, client and words, a parent's delegate's parent, client and words, a parent client's parent, a guest's partition, a
-/// staff delegate's connection); its sign-in the credential's where it takes one; staff's mark only on staff's own; never
+/// client's scope, words and holder, a delegate's scope, client and words, a parent's delegate's parent, client and words, a
+/// parent client's parent, a guest's partition, a staff delegate's connection); its sign-in the credential's where it takes one; staff's mark only on staff's own; never
 /// anonymous, the system or a job. A record narrower than the credential (a person placed in one tenant) is the app's to make.
 /// </summary>
 internal static class CredentialCeiling
@@ -251,9 +251,9 @@ internal static class CredentialCeiling
         return (!limits.Scope || Same(((IScopedPrincipal)made).ScopeKey, claims, LeveeClaims.Scope))
             && (!limits.Parent || Same((made as IParentScopedPrincipal)?.ParentKey ?? ((IParentDelegatePrincipal)made).ParentKey, claims, LeveeClaims.Parent))
             // A consent at a parent names its parent and its client, each once and not blank, and no partition: never one left empty.
-            && (kind != Caller.ParentDelegate || made is IParentDelegatePrincipal { ParentKey: { Length: > 0 } parent, Client: { Length: > 0 } client }
-                && !string.IsNullOrWhiteSpace(parent) && !string.IsNullOrWhiteSpace(client)
-                && CredentialClaims.Single(claims, LeveeClaims.Parent) == parent && CredentialClaims.Single(claims, LeveeClaims.Client) == client
+            && (kind != Caller.ParentDelegate || made is IParentDelegatePrincipal consented
+                && !string.IsNullOrWhiteSpace(consented.ParentKey) && !string.IsNullOrWhiteSpace(consented.Client)
+                && CredentialClaims.Single(claims, LeveeClaims.Parent) == consented.ParentKey && CredentialClaims.Single(claims, LeveeClaims.Client) == consented.Client
                 && !claims.HasClaim(c => c.Type == LeveeClaims.Scope))
             && (!limits.Client || Same(StaffDelegation.ClientOf(made), claims, LeveeClaims.Client))
             && (kind != Caller.Client || made is not IHeldPrincipal held || Same(held.Holder, claims, LeveeClaims.Holder))

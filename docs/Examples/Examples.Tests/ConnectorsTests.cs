@@ -1,6 +1,8 @@
 using Examples.Composition;
 using Examples.Contracts;
+using Examples.Tests.Declared;
 using Levee;
+using Levee.EntityFrameworkCore;
 using Levee.Testing;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -24,6 +26,33 @@ public sealed class ConnectorsTests(PipelineFixture pipeline)
 
         Assert.Equal("Core", named.Value);
         Outcomes.Failed(byMember, ErrorKind.Forbidden, "access.denied");
+    }
+
+    [Fact]
+    public async Task An_organization_is_named_for_sign_in_alone_and_its_projects_listed_to_its_members_at_its_level()
+    {
+        var (acme, globex) = ($"org-{Guid.NewGuid():N}", $"org-{Guid.NewGuid():N}");
+        var (ada, cy) = (new Person($"ada-{Guid.NewGuid():N}"), new Person($"cy-{Guid.NewGuid():N}"));
+        await Owner.RunAsync(pipeline, $"""
+            create table if not exists organization_profiles ("OrganizationId" text primary key, name text not null);
+            {LeveeSchema.ParentWrites("organization_profiles", "OrganizationId")}
+            create table if not exists projects ("Id" text primary key, "OrganizationId" text not null);
+            {LeveeSchema.ParentIsolation("projects", "OrganizationId")}
+            select set_config('levee.platform', 'on', true);
+            insert into organization_profiles values ('{acme}', 'Acme');
+            insert into projects values ('{acme}-rocket', '{acme}'), ('{acme}-comet', '{acme}'), ('{globex}-zephyr', '{globex}');
+            """, Ct);
+        await Dispatcher.SendAsync(new CreateOrganization(acme, ada.Subject), new SystemPrincipal("signup"), Ct);
+
+        var named = await Dispatcher.SendAsync(new NameOrganization(acme), SignInCallers.ParentNaming<NameOrganization>(acme), Ct);
+        var byMember = await Dispatcher.SendAsync(new NameOrganization(acme), ada, Ct);
+        var projects = await Dispatcher.SendAsync(new OrganizationProjects(acme), ada, Ct);
+        var stranger = await Dispatcher.SendAsync(new OrganizationProjects(acme), cy, Ct);
+
+        Assert.Equal("Acme", named.Value);
+        Outcomes.Failed(byMember, ErrorKind.Forbidden, "access.denied");
+        Assert.Equal([$"{acme}-comet", $"{acme}-rocket"], projects.Value);
+        Outcomes.Failed(stranger, ErrorKind.Forbidden, LeveeErrors.NotAMember);
     }
 
     [Fact]

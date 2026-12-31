@@ -1069,7 +1069,6 @@ internal static partial class Run
         {
             throw new JobCancelException(JobChecks.HolderUnrestored.Format(asked, principal.GetType().Name, held ?? "none", restored ?? "none"));
         }
-        // Work queued under a member's consent at a parent stays under that parent, whatever the restorer hands back.
         // Restored as the member alone: an IParentScopedPrincipal reads a parent's level by its credential, which the member's consent
         // never gave, and a delegate of another consent is held elsewhere or names another client.
         if (parent is not null && (principal is IParentScopedPrincipal or IDelegatePrincipal or IStaffDelegatePrincipal

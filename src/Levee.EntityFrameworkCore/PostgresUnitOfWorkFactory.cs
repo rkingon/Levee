@@ -1292,6 +1292,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             // A target the Host's start didn't reach (a connection chosen per call, a server restarted since) is checked here.
             // A member names the parent it's at; a caller held to a parent is held there by its credentials, member or not.
             var memberAtParent = scope.Parent is not null && principal is IMemberPrincipal and not IParentScopedPrincipal;
+            var consentedAt = ParentBound.Of(principal);
             var target = await ScopeAsync(scope.Key ?? "", scope.Platform ? "on" : "off", Enqueuer.Of(principal),
                 principal is IMemberPrincipal && !(scope.Parent is not null && principal is IParentScopedPrincipal),
                 CredentialLimits.Stored(principal) is { } access ? System.Text.Json.JsonSerializer.Serialize(access) : "", ct, Guests.Confined(principal),
@@ -1299,14 +1300,13 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 DeliveryBound.Of(principal) is { } bound ? System.Text.Json.JsonSerializer.Serialize(bound) : "",
                 sent: witness is Observation { SentFrom.By: Sender.Kind.Handler or Sender.Kind.Check }, holder: scope.Holder ?? "", everyHolder: scope.EveryHolder,
                 // A member's own write at their parent's level writes its rows; an invitee's acceptance there joins and writes none.
-                parentWrite: memberAtParent && !scope.ReadOnly && join is null, consentedAt: ParentBound.Of(principal) ?? "");
+                parentWrite: memberAtParent && !scope.ReadOnly && join is null, consentedAt: consentedAt ?? "");
             await IsolatedAsync(target, ct);
             // Before the parent's pin, which reads levee_scope(): a member's transaction has none until its membership pins it, or
             // a person's joining write joins them.
             PinnedRoles? roles = null;
             var parentPinned = false;
             var joined = Joined.None;
-            var consentedAt = ParentBound.Of(principal);
             if (principal is IMemberPrincipal && scope.Key is not null)
             {
                 roles = await PinMemberAsync(target, scope, principal, joining: join is not null, ct);
