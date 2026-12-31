@@ -61,7 +61,6 @@ internal sealed class OperationFunction : AIFunction
                     throw new InvalidOperationException($"{descriptor.Name}'s {carrier} carries its place, and is a bound input too: the place fills it. "
                         + $"Fix: take {carrier} out of o.BoundInputs; AssistantPlace.<YourPlace> fills it for every tool.");
                 }
-                // The place's own: whatever an app bound there is replaced by the place, as the model's is.
                 values[carrier] = JsonSerializer.SerializeToElement(key, LeveeJson.Options);
                 bound.Add(carrier);
             }

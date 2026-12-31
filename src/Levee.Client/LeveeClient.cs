@@ -143,7 +143,7 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
         var ui = UiOrigin.Header;
         return await WithRetriesAsync<IReadOnlySet<string>>(_options.Retries, async () =>
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, Listing(query));
+            using var request = new HttpRequestMessage(HttpMethod.Get, Operations(query));
             UiOrigin.Stamp(request, ui);
             if (origin is not null)
             {
@@ -321,9 +321,7 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
 
     private Uri Path(string name, string? query = null) => Operations($"/{name}{query}");
 
-    /// <summary>Where the platform lists its operations: the operations' path itself.</summary>
-    private Uri Listing(string query) => Operations(query);
-
+    /// <summary>Beneath the operations' path, which is where the platform lists them.</summary>
     private Uri Operations(string rest) =>
         AppPaths.Problem(Rooted(_options.Prefix)) is { } problem
             ? throw new InvalidOperationException($"LeveeClientOptions.Prefix is '{_options.Prefix}', and {problem}: it names the platform's o.Paths.Operations, "
