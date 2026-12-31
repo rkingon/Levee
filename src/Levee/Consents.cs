@@ -25,7 +25,7 @@ public interface IConsents
 /// <param name="Id">The consent's id, which revokes it.</param>
 /// <param name="Client">The client's id: its metadata document's URL, or the one registration issued it.</param>
 /// <param name="ClientName">The name the client gave itself.</param>
-/// <param name="Scope">The scope key it acts at: a partition, or one of its sub-scopes where the app offers them (<c>acme:live</c>); empty for a staff connection.</param>
+/// <param name="Scope">The scope key it acts at: a partition, or one of its sub-scopes where the app offers them (<c>acme:live</c>); empty for a staff connection, and for one at a whole parent (<see cref="Parent"/>).</param>
 /// <param name="Resource">The resource its tokens are for.</param>
 /// <param name="Access">The access words consented to.</param>
 /// <param name="GrantedAt">When the person consented.</param>
@@ -33,6 +33,12 @@ public sealed record Consent(Guid Id, string Client, string ClientName, string S
 {
     /// <summary>A connection the person made as the platform's staff, in no partition (<see cref="Scope"/> is empty), under their staff grant.</summary>
     public bool Staff { get; init; }
+
+    /// <summary>
+    /// The parent (an organization) a connection acts across, every partition under it and its own level, where the member
+    /// consented to it as a whole (<c>t.ParentConnections()</c>); null for any other, whose <see cref="Scope"/> says where it acts.
+    /// </summary>
+    public string? Parent { get; init; }
 }
 
 /// <summary>Consents where the process doesn't serve sign-in's third-party clients: every call refused with where they're served.</summary>

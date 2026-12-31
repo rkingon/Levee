@@ -1,25 +1,76 @@
 # Changelog
 
-## 0.32.2 (2026-12-30)
+## 0.33.0 (2026-12-31)
 
-A search finds words typed together or apart: `maryann` finds Mary Ann, and `studio 54` finds Studio54. An email's name can be searched as words, with `s.Email(x => x.Email, nameAsWords: true)`.
+An app's own chat assistant, and a client connected to a whole organization. `Levee.Assistant` hands the signed-in person's operations to the app's model as tools, each call judged and audited as theirs. A member connecting an MCP client can choose any project they reach through their organization, or, where the app offers it, the organization as a whole.
+
+**Upgrading:**
+
+- **The release's migration, `migrationBuilder.UpgradeLeveeSchema()`, then the Tool's grants,** for a member's consent page to
+  offer the partitions their organization's membership reaches. Until both have run, a Host taking third-party clients
+  offers members their own partitions alone, as 0.32 did, and logs one warning naming the fix
+  ([From 0.32 to 0.33](https://github.com/rkingon/Levee/blob/main/docs/deploying.md#from-032-to-033)).
+- **A word a member's roles don't grant is left out of their consent, the rest granted,** where 0.32 refused the whole
+  request (`access.beyond_issuer`); a partition granting none of the words asked is still refused.
+- **A member's connection to a whole organization is off until the Host turns it on** (`t.ParentConnections()`): an app that
+  changes nothing keeps 0.32's behavior, and a partition's connections are untouched. Before turning it on, every Host that
+  validates, introspects, redeems or revokes tokens and every queue worker runs 0.33, after the migration and the Tool's grants
+  ([From 0.32 to 0.33](https://github.com/rkingon/Levee/blob/main/docs/deploying.md#from-032-to-033)). No migration beyond the release's one.
+
+### Levee
+- **`ProductEventHttp.Origin`:** what an HTTP caller says sent its call, `assistant` for Levee.Assistant's tools, else null; kept on the audit's `http` as `origin`. Analytics alone: nothing authorizes by it.
+- **An operation sent by Levee.Assistant in a Host is audited with the entry `assistant`.**
+- **`Caller.ParentDelegate` and `IParentDelegatePrincipal`:** a third-party client a member consented to at a parent (an
+  organization), acting for them in every partition under it, its sub-scopes and those made later included, and at its own
+  level. Every call is held, in its own unit of work, to the member's membership of that parent then (a membership of the
+  partition alone never stands in for it), the partition's parent then, their roles there and the words consented. Never in
+  every scope, no one's, a join, a stream or a process; its listing is at the parent, leaving out what it could never run.
+- **`ParentNamer`:** the caller sign-in reads a parent's name as, held to that one parent and that one read; the access policy
+  grants it by type. `SignInCallers.ParentNaming<TOperation>(parent)` in Levee.Testing.
+- **`Consent.Parent`:** the organization a consent acts across; its `Scope` is empty then.
+
+### Levee.AspNetCore
+- **`/ops` keeps a caller's `Levee-Origin: assistant`** as the call's reported origin (anything else is dropped), refuses it from no one, and lists a caller with no membership or credential at the place it names (staff, an app's own record) as it would without one, so the assistant binds the place itself.
+
+### Levee.Assistant
+- **A new package: the signed-in person's operations as Microsoft.Extensions.AI tools, for the app's own chat assistant.** `AddLeveeAssistant()`, then `LeveeAssistant.ToolsAsync(AssistantPlace.Project(scope), ct)` in a web (over its `LeveeClient`, on the person's session) or `ToolsAsync(person, place, ct)` in a Host (through the `Dispatcher`), handed to an `IChatClient` as `ChatOptions.Tools`. Each call goes through the ordinary pipeline as the person, judged afresh and audited. The place (`Project`, `Organization` or `None`) is the app's to bind: its input is filled over the model's, and a call still naming another place is refused before it's sent. Options, each defaulted: `Include`, `Name`, `Description`, `BoundInputs` (with the place's `.With`), `RequiresApproval` (none by default; a tool it picks is an `ApprovalRequiredAIFunction`) and `Render`. On Microsoft.Extensions.AI.Abstractions alone, from 10.4.0. [A chat assistant](https://github.com/rkingon/Levee/blob/main/docs/assistant.md).
 
 ### Levee.EntityFrameworkCore
-- **A word typed together or apart finds the row**, under every `SearchTypos`, `None` included: `maryann` and `mary-ann` find
-  Mary Ann, `northsta` as the last word finds North Star, `suite1500` finds Suite with 1500 in another field, and `studio 54`
-  finds Studio54. Each part is three characters or more, never two digits apart, the letters' side four or more beside a digit,
-  so `t1243` still finds no T1234 and `1500` is never 15 and 00. Ranked below the words as typed, as a word found inside
-  another, above any typo. Read from the words already stored: upgrading (`UpgradeLeveeSchema`, or a migration replayed) fills
-  nothing again, and a Host of the release before goes on answering through the same functions
-  ([why](https://github.com/rkingon/Levee/blob/main/docs/decisions/search-words-typed-together-or-apart.md)).
-- **`s.Email(x => x.Email, nameAsWords: true)` searches an email's name as words**, the part before its last `@` cut at a `+`
-  tag: `maria.garcia`, `maria` and `garcia` find `maria.garcia370@example.com`, `example` and `co` don't; it's still matched
-  whole. Turned on, its table's search is filled again and `dotnet ef migrations add` writes the line; the same field also in
-  `Words` is refused as the model is built. `.Email(x => x.Email)` is unchanged
-  ([why](https://github.com/rkingon/Levee/blob/main/docs/decisions/search-an-emails-name-as-words.md)).
-- **A search runs with JIT off**, whose compiling could cost more than the search.
+- **`levee_membership_reach`**, the function a member's consent page reads their reach through, in their own transaction alone.
+
+### Levee.Identity.Host
+- **A member's consent page offers the partitions they reach through an organization's membership** beside their own, each
+  with the sub-scopes the app offers: their own all on every page, the rest 50 to a page, "Show more" continuing; the
+  client's earlier connection is offered on every page. For the partition chosen it shows the words the client would be granted and, apart, those the member's roles
+  there leave out. Allow grants exactly what the page showed, read again as it's posted: where that changed, nothing is
+  granted and the page comes back as it is now
+  ([guide](https://github.com/rkingon/Levee/blob/main/docs/sign-in.md#third-party-clients), [decision](https://github.com/rkingon/Levee/blob/main/docs/decisions/a-consent-reaching-an-organizations-projects.md)).
+- **An app's own consent page gets the same:** `ConsentState.Omitted`, `Choose`, `More` and `Changed`, and each
+  `ConsentPartition`'s `Chosen`, `Direct`, `Parent` and `Level`. One written for 0.32 renders and posts as it did.
+- **`t.ParentConnections()` and `t.ParentNames(...)`:** the consent page offers each organization the member belongs to as a
+  choice of its own, by name, never its key and never chosen for them over a project, saying it covers every project in it,
+  those made later included; its words and what's left out as for a project. Connected apps lists and revokes it. Its consent is
+  kept apart from any partition's, so a project and an organization of the same key are never one consent
+  ([guide](https://github.com/rkingon/Levee/blob/main/docs/sign-in.md#a-whole-organization), [decision](https://github.com/rkingon/Levee/blob/main/docs/decisions/an-organization-wide-connection.md)).
+- **An app's own consent page** gets each organization as a `ConsentPartition` of `Level = ScopeLevel.Parent`, its `Key` a
+  value sealed to the consent.
+
+### Levee.Mcp
+- **Its tool names, descriptions, schemas and bound inputs come from the projection Levee.Assistant shares.** Nothing it answers changes.
+
+### Levee.Oxbow
+- **A job a client connected to an organization enqueues** is a kind of its own (`levee_operation_parent`), carrying the
+  organization and the client, admitted by the queue's guard only from a transaction under that organization's consent, and
+  run held to the organization, the project's organization and the membership as they are then. An operation declaring a
+  discard or carrying a secret isn't enqueued through it, and no process is started through it.
+
+### Levee.Analyzers
+- **A Web project may reference Levee.Assistant** ([LEVEE008](https://github.com/rkingon/Levee/blob/main/docs/rules.md#levee008-the-core-and-a-web-reference-only-the-packages-they-may)).
+- **LEVEE180** refuses a Host taking `t.ParentConnections()` whose mapping can make no `[SignedIn(Caller.ParentDelegate)]` record.
 
 ### Docs
-- [Record search](https://github.com/rkingon/Levee/blob/main/docs/search.md#what-a-search-matches): words typed together or apart, and an email's name as words;
-  [benchmarks](https://github.com/rkingon/Levee/blob/main/docs/benchmarks.md#words-typed-together-or-apart) of each against the build before.
+- [Third-party clients](https://github.com/rkingon/Levee/blob/main/docs/sign-in.md#third-party-clients): the partitions an organization reaches, what's left out, and
+  an app's own page; [From 0.32 to 0.33](https://github.com/rkingon/Levee/blob/main/docs/deploying.md#from-032-to-033).
+- [A whole organization](https://github.com/rkingon/Levee/blob/main/docs/sign-in.md#a-whole-organization), [Jobs](https://github.com/rkingon/Levee/blob/main/docs/jobs.md#work-a-client-connected-to-an-organization-queues),
+  [From 0.32 to 0.33](https://github.com/rkingon/Levee/blob/main/docs/deploying.md#from-032-to-033).
 

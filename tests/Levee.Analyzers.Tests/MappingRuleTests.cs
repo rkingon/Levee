@@ -13,7 +13,7 @@ public sealed class MappingRuleTests
             public sealed record GuestPromotion(string Partition, string Member);
             public sealed class SignInMethods { public SignInMethods Guests<T>(System.Func<GuestPromotion, T> promote) => this; }
             public sealed class LeveeIdentityOptions { public LeveeIdentityOptions ThirdPartyClients(System.Action<LeveeThirdPartyClients>? configure = null, bool localhost = false) => this; }
-            public sealed class LeveeThirdPartyClients { public LeveeThirdPartyClients Staff(System.Action<object>? configure = null) => this; }
+            public sealed class LeveeThirdPartyClients { public LeveeThirdPartyClients Staff(System.Action<object>? configure = null) => this; public LeveeThirdPartyClients ParentConnections() => this; }
         }
         """;
 
@@ -68,6 +68,11 @@ public sealed class MappingRuleTests
     internal const string TakesClients = "public static class Takes { public static void Compose(Levee.Identity.LeveeIdentityOptions o) => o.ThirdPartyClients(); }";
 
     internal const string TakesStaff = "public static class Takes { public static void Compose(Levee.Identity.LeveeIdentityOptions o) => o.ThirdPartyClients(t => t.Staff()); }";
+
+    internal const string TakesWholeOrganizations = "public static class Takes { public static void Compose(Levee.Identity.LeveeIdentityOptions o) => o.ThirdPartyClients(t => t.ParentConnections()); }";
+
+    private const string OrganizationConnection =
+        "[SignedIn(Caller.ParentDelegate)] internal sealed record ConnectedOrganizationApp(string Subject, string ParentKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IParentDelegatePrincipal;";
 
     private const string StaffConnection =
         "[SignedIn(Caller.StaffDelegate)] internal sealed record StaffConnection(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal { public override SubjectKind Kind => SubjectKind.Operator; }";
@@ -315,6 +320,58 @@ public sealed class MappingRuleTests
         var output = await ConsumerAsync("Host", GuestRecordTests.Maps + "\n" + TakesStaff, composition);
 
         Assert.DoesNotContain(output.Errors, e => e.Id == "LEVEE180");
+    }
+
+    [Fact]
+    public async Task Whole_organizations_taken_where_no_record_is_a_parents_delegates_are_refused()
+    {
+        var composition = await PartAsync("Composition", GuestRecordTests.Person + "\n" + Connected, "App.Composition");
+
+        var output = await ConsumerAsync("Host", GuestRecordTests.Maps + "\n" + TakesWholeOrganizations, composition);
+
+        var error = Assert.Single(output.Errors, e => e.Id == "LEVEE180");
+        Assert.Equal("The Host's sign-in takes clients a member connects to a whole organization (t.ParentConnections()), and none of the app's [SignedIn] records is a parent's "
+            + "delegate's, so the mapping makes the token a member consents to at an organization no caller: a client is listed tools and refused every call. Fix: mark the "
+            + "parent's delegate's record in App.Composition, beside the app's other [SignedIn] records, [SignedIn(Caller.ParentDelegate)] internal sealed record "
+            + "<YourConnectedOrganizationApp>(string Subject, string ParentKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IParentDelegatePrincipal; "
+            + "(dotnet levee explain LEVEE180)", error.GetMessage(CultureInfo.InvariantCulture));
+        Assert.Equal("ParentConnections", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+    }
+
+    [Fact]
+    public async Task Whole_organizations_taken_beside_a_parents_delegates_record_build()
+    {
+        var composition = await PartAsync("Composition", GuestRecordTests.Person + "\n" + Connected + "\n" + OrganizationConnection, "App.Composition");
+
+        var output = await ConsumerAsync("Host", GuestRecordTests.Maps + "\n" + TakesWholeOrganizations, composition);
+
+        Assert.DoesNotContain(output.Errors, e => e.Id is "LEVEE180" or "LEVEE044");
+    }
+
+    [Fact]
+    public async Task Whole_organizations_a_compositions_helper_takes_are_judged_where_the_host_calls_it()
+    {
+        var composition = await PartAsync("Composition", GuestRecordTests.Person + "\n" + Connected
+            + "\npublic static class Connectors { public static Levee.Identity.LeveeIdentityOptions Whole(this Levee.Identity.LeveeIdentityOptions o) => o.ThirdPartyClients(t => t.ParentConnections()); }",
+            "App.Composition", await IdentityAsync());
+
+        var output = await ConsumerAsync("Host", GuestRecordTests.Maps + "\npublic static class Takes { public static void Compose(Levee.Identity.LeveeIdentityOptions o) => App.Records.Connectors.Whole(o); }",
+            composition);
+
+        Assert.Contains(output.Errors, e => e.Id == "LEVEE180" && e.GetMessage(CultureInfo.InvariantCulture).Contains("t.ParentConnections()", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_unmarked_parents_delegates_record_with_the_generated_mapping_is_told_its_mark()
+    {
+        var composition = await PartAsync("Composition", GuestRecordTests.Person + "\n" + Connected + "\n"
+            + "internal sealed record ConnectedOrganizationApp(string Subject, string ParentKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IParentDelegatePrincipal;",
+            "App.Composition");
+
+        var output = await ConsumerAsync("Host", GuestRecordTests.Maps + "\n" + TakesWholeOrganizations, composition);
+
+        Assert.EndsWith("Fix: mark it where it is, as the app's other [SignedIn] records are, [SignedIn(Caller.ParentDelegate)] on ConnectedOrganizationApp (dotnet levee explain LEVEE180)",
+            Assert.Single(output.Errors, e => e.Id == "LEVEE180").GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     [Fact]

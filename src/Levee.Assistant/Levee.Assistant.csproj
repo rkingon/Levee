@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
+    <Description>$(LeveeTagline) A signed-in person's operations as Microsoft.Extensions.AI tools, for the app's own chat assistant: each call through the ordinary pipeline as that person, held to the place the app binds.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Levee/Levee.csproj" />
+    <ProjectReference Include="../Levee.Client/Levee.Client.csproj" />
+    <PackageReference Include="Microsoft.Extensions.AI.Abstractions" />
+    <!-- An operation as a model's tool, the same for MCP and the assistant. -->
+    <Compile Include="../Shared/OperationTools.cs" Link="OperationTools.cs" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+    <InternalsVisibleTo Include="Levee.Tests" />
+    <InternalsVisibleTo Include="Levee.IntegrationTests" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
+    <AdditionalFiles Include="PublicAPI.Shipped.txt;PublicAPI.Unshipped.txt" />
+  </ItemGroup>
+</Project>

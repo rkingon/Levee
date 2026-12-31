@@ -394,10 +394,10 @@ public sealed partial class IdentityHostTests
         var cy = await UserAsync(app, "cy@example.test", "Correct-horse-3");
         await MemberAsync(db, "acme", cy, "viewer");
 
+        // A word their role doesn't grant is left out, the rest granted.
         var beyond = Start(scope: "integration keys");
-        var refused = Returned(await AnswerAsync(http, await SignedInAsync(http, beyond.Authorize, "cy@example.test", "Correct-horse-3")));
-        Assert.Equal("invalid_scope", refused["error"]);
-        Assert.Contains("access.beyond_issuer", refused["error_description"], StringComparison.Ordinal);
+        var narrowed = await ExchangeAsync(http, beyond, Returned(await AnswerAsync(http, await SignedInAsync(http, beyond.Authorize, "cy@example.test", "Correct-horse-3")))["code"]!);
+        Assert.Equal(["integration"], WordsOf(narrowed));
 
         var elsewhere = Start();
         Assert.Equal("access_denied", Returned(await AnswerAsync(http, await http.GetAsync(elsewhere.Authorize, Ct), partition: "globex"))["error"]);
@@ -450,13 +450,14 @@ public sealed partial class IdentityHostTests
             update levee_membership set tenant_roles = array['{role}']::uuid[] where partition = 'acme' and subject = '{kim}';
             """);
 
-        var granted = Returned(await AnswerAsync(http, await SignedInAsync(http, Start(scope: "integration keys").Authorize, "kim@example.test", "Correct-horse-3")));
+        var first = Start(scope: "integration keys");
+        var granted = await ExchangeAsync(http, first, Returned(await AnswerAsync(http, await SignedInAsync(http, first.Authorize, "kim@example.test", "Correct-horse-3")))["code"]!);
         await OwnerAsync(db, $"update levee_tenant_role set access = array['integration'] where id = '{role}'");
-        var refused = Returned(await AnswerAsync(http, await http.GetAsync(Start(scope: "integration keys").Authorize, Ct)));
+        var second = Start(scope: "integration keys");
+        var narrowed = await ExchangeAsync(http, second, Returned(await AnswerAsync(http, await http.GetAsync(second.Authorize, Ct)))["code"]!);
 
-        Assert.NotNull(granted["code"]);
-        Assert.Equal("invalid_scope", refused["error"]);
-        Assert.Contains("access.beyond_issuer", refused["error_description"], StringComparison.Ordinal);
+        Assert.Equal(["integration", "keys"], WordsOf(granted));
+        Assert.Equal(["integration"], WordsOf(narrowed));
     }
 
     [Fact]

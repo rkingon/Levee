@@ -51,6 +51,11 @@ internal sealed record StaffConnection(string Subject, string Client, IReadOnlyS
     public override SubjectKind Kind => SubjectKind.Operator;
 }
 
+// A third-party client (an MCP connector) a member connected to a whole organization: every project under it and its own level,
+// each call held to their membership of it then, the words they consented to, and the client.
+[SignedIn(Caller.ParentDelegate)]
+internal sealed record ConnectedOrganizationApp(string Subject, string ParentKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IParentDelegatePrincipal;
+
 // An organization's server: each project under it a call names, held there by the database, and the access words it was issued.
 [SignedIn(Caller.ParentClient)]
 internal sealed record OrganizationClient(string Subject, string ParentKey, IReadOnlySet<string> Access) : Principal(Subject), IParentScopedPrincipal, IAccessLimitedPrincipal;

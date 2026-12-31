@@ -342,15 +342,42 @@ public sealed class SignedOutState
 public sealed class ConsentState
 {
     internal ConsentState(string? refused, string clientName, string clientHost, string redirectHost, bool loopback, bool registered, string resourceName,
-        IReadOnlyList<ConsentWord> words, IReadOnlyList<ConsentPartition> partitions, PostTarget? answer, string consents, bool staff = false, PostTarget? select = null) =>
-        (Refused, ClientName, ClientHost, RedirectHost, Loopback, Registered, ResourceName, Words, Partitions, Answer, Consents, Staff, Select) =
-        (refused, clientName, clientHost, redirectHost, loopback, registered, resourceName, words, partitions, answer, consents, staff, select);
+        IReadOnlyList<ConsentWord> words, IReadOnlyList<ConsentPartition> partitions, PostTarget? answer, string consents, bool staff = false, PostTarget? select = null,
+        IReadOnlyList<ConsentWord>? omitted = null, PostTarget? choose = null, PostTarget? more = null, bool changed = false) =>
+        (Refused, ClientName, ClientHost, RedirectHost, Loopback, Registered, ResourceName, Words, Partitions, Answer, Consents, Staff, Select, Omitted, Choose, More, Changed) =
+        (refused, clientName, clientHost, redirectHost, loopback, registered, resourceName, words, partitions, answer, consents, staff, select, omitted ?? [], choose, more, changed);
+
+    /// <summary>
+    /// For a member, the words the client asked for that their roles at the chosen partition (<see cref="ConsentPartition.Chosen"/>)
+    /// don't grant, there or through its parent: left out of what it's granted. <see cref="Words"/> holds the rest. Empty for staff.
+    /// </summary>
+    public IReadOnlyList<ConsentWord> Omitted { get; }
+
+    /// <summary>
+    /// A member choosing where without answering: a form posting a radio per partition named <see cref="PartitionField"/>,
+    /// answered with this page again showing what the client would be granted at the one chosen, the consent still waiting.
+    /// Null for staff, and where <see cref="Refused"/>.
+    /// </summary>
+    public PostTarget? Choose { get; }
+
+    /// <summary>
+    /// The member's next page of the partitions they reach through a parent alone: a button alone, answering nothing. Null where
+    /// there's no more, for staff, and where <see cref="Refused"/>. A page offers 50 of those, each with its sub-scopes; every
+    /// partition of the member's own, the client's earlier connection and the partition chosen are on every page.
+    /// </summary>
+    public PostTarget? More { get; }
+
+    /// <summary>
+    /// The member answered, and what the client would be granted at the partition they chose had changed since this page was shown
+    /// (a role, a membership, a word that writes now), or wasn't the page's: nothing was granted, and this page shows it as it is now.
+    /// </summary>
+    public bool Changed { get; }
 
     /// <summary>
     /// Staff selecting without answering: a form posting the word boxes (<see cref="WordField"/>) and one <see cref="SelectField"/>
     /// valued <c>all</c>, <c>none</c>, <c>all:</c> or <c>none:</c> and a <see cref="ConsentWord.Group"/>, or <c>count</c>; answered
     /// with this page again, its boxes so, the consent still waiting. A write's box is kept only as this page showed it. Null for a
-    /// member, and where <see cref="Refused"/>.
+    /// member (<see cref="Choose"/> is theirs), and where <see cref="Refused"/>.
     /// </summary>
     public PostTarget? Select { get; }
 
@@ -388,15 +415,25 @@ public sealed class ConsentState
     /// <summary>The resource it would act on.</summary>
     public string ResourceName { get; }
 
-    /// <summary>What it would be allowed: each access word, by its line.</summary>
+    /// <summary>
+    /// What it would be allowed: each access word, by its line. For a member, those their roles at the chosen partition grant, there
+    /// or through its parent (<see cref="Omitted"/> holds the rest): exactly what Allow grants. Empty where they grant none, which
+    /// Allow refuses.
+    /// </summary>
     public IReadOnlyList<ConsentWord> Words { get; }
 
-    /// <summary>Where it could act, one to choose: a radio named <see cref="PartitionField"/>, valued its key.</summary>
+    /// <summary>
+    /// Where it could act, one to choose: a radio named <see cref="PartitionField"/>, valued its key. For a member, the partitions they
+    /// reach, by a membership of their own or through their parent's, each with the sub-scopes the app offers; the chosen one
+    /// first, whose words the page shows.
+    /// </summary>
     public IReadOnlyList<ConsentPartition> Partitions { get; }
 
     /// <summary>
     /// The answer: a radio per partition named <see cref="PartitionField"/>, and two buttons named <see cref="DecisionField"/>,
-    /// valued <see cref="Allow"/> and <see cref="Deny"/>. Null where <see cref="Refused"/>.
+    /// valued <see cref="Allow"/> and <see cref="Deny"/>. Null where <see cref="Refused"/>. A member's Allow grants what the page
+    /// showed: where the partition posted would grant other words than <see cref="Words"/>, nothing is granted and the page
+    /// comes back with that partition chosen (<see cref="Changed"/>).
     /// </summary>
     public PostTarget? Answer { get; }
 
@@ -453,12 +490,37 @@ public sealed class ConsentWord
 /// <summary>A scope key a consent could be given at: a partition, or one of its sub-scopes the app offers.</summary>
 public sealed class ConsentPartition
 {
-    internal ConsentPartition(string key, string name) => (Key, Name) = (key, name);
+    internal ConsentPartition(string key, string name, bool direct = true, string? parent = null, bool chosen = false, ScopeLevel level = ScopeLevel.Partition) =>
+        (Key, Name, Direct, Parent, Chosen, Level) = (key, name, direct, parent, chosen, level);
 
-    /// <summary>Its key, what's posted.</summary>
+    /// <summary>
+    /// What a consent here acts at: a partition, or one of its sub-scopes (<see cref="ScopeLevel.Partition"/>); or, where the Host
+    /// takes them (<c>t.ParentConnections()</c>), a whole parent (<see cref="ScopeLevel.Parent"/>), every partition under it, those
+    /// made later included, and its own level: <see cref="Parent"/> is that parent, <see cref="Name"/> what the app calls it, and
+    /// <see cref="Key"/> a value sealed to this consent, never the parent's key. Never chosen for the member over a partition.
+    /// </summary>
+    public ScopeLevel Level { get; }
+
+    /// <summary>The member holds a membership of their own in it.</summary>
+    public bool Direct { get; }
+
+    /// <summary>
+    /// The parent whose membership reaches it, its key, where the member is one of that parent's members (beside a membership of
+    /// their own or without one); for a whole parent's choice, that parent; null otherwise. Data for the app's page; Levee's shows
+    /// no parent's key.
+    /// </summary>
+    public string? Parent { get; }
+
+    /// <summary>The partition whose words the page shows, and the radio checked.</summary>
+    public bool Chosen { get; }
+
+    /// <summary>What's posted: a partition's key; a whole parent's, a value sealed to this consent.</summary>
     public string Key { get; }
 
-    /// <summary>What it's called, its key where the app names none; a sub-scope by its partition's name, <c>Acme (live)</c>.</summary>
+    /// <summary>
+    /// What it's called, its key where the app names none; a sub-scope by its partition's name, <c>Acme (live)</c>; a whole parent by
+    /// the app's name for it, or "An organization you belong to", never its key.
+    /// </summary>
     public string Name { get; }
 }
 
@@ -557,7 +619,10 @@ public sealed class ConsentForm
     /// <summary>The client, the resource, the words and when it was given.</summary>
     public Consent Consent { get; }
 
-    /// <summary>What its scope key is called, its key where the app names none; a sub-scope by its partition's name, <c>Acme (live)</c>.</summary>
+    /// <summary>
+    /// What its scope key is called, its key where the app names none; a sub-scope by its partition's name, <c>Acme (live)</c>; one
+    /// across a whole parent (<see cref="Consent.Parent"/>) by the parent's name, never its key.
+    /// </summary>
     public string Where { get; }
 
     /// <summary>Revokes it, a button alone.</summary>

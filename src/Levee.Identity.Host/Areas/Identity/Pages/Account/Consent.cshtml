@@ -39,6 +39,8 @@
         .consent-count-written, .consent-recount { display: none; }
         .consent-count-live::before { content: "Selected: " counter(chosen) " \00B7  Change data: " counter(changes); }
         .consent-note { color: #59636e; font-size: 0.9rem; }
+        [role="alert"].consent-changed { background: #fffbeb; border: 1px solid #f3d38a; border-radius: 0.5rem; padding: 0.5rem 0.75rem; }
+        .consent-omitted { margin-top: 0.75rem; color: #59636e; }
         [role="alert"].consent-loopback { background: #fef2f2; border: 1px solid #f5c2c2; border-radius: 0.5rem; padding: 0.5rem 0.75rem; }
     </style>
 }
@@ -66,16 +68,16 @@ else
     }
     <form method="post" action="@Model.Action" class="consent-form">
         @Html.AntiForgeryToken()
-        @* First in the form, so Enter in it counts again rather than answering. *@
-        <button type="submit" hidden formaction="@Model.SelectAction" name="@ThirdParty.SelectField" value="count" tabindex="-1">Update count</button>
-        @foreach (var (name, value) in Model.Asked)
+        @* First in the form, so Enter in it counts again, or shows the partition chosen, rather than answering. *@
+        <button type="submit" hidden formaction="@Model.SelectAction" name="@ThirdParty.SelectField" value="@(Model.Staff ? "count" : Model.Show)" tabindex="-1">Update</button>
+        @foreach (var (name, value) in Model.Posted)
         {
             <input type="hidden" name="@name" value="@value" />
         }
         <input type="hidden" name="@ThirdParty.ConsentField" value="@Model.Id" />
+        <input type="hidden" name="@ThirdParty.ShownField" value="@Model.Shown" />
         @if (Model.Staff)
         {
-            <input type="hidden" name="@ThirdParty.ShownField" value="@Model.Shown" />
             <p>You're connecting it as staff, for yourself. Select what it may do.
                 @(Model.Remembered ? "What you allowed it last time is selected, a write only if it was one then; anything else is marked new." : "What changes data is never selected for you.")</p>
             <div class="consent-bulk">
@@ -85,7 +87,44 @@ else
         }
         else
         {
-            <p>It would be allowed to:</p>
+            @if (Model.Changed)
+            {
+                <p role="alert" class="consent-changed">What it would be allowed there changed since the page was shown, so nothing was allowed. Here it is as it is now.</p>
+            }
+            <fieldset class="consent-group consent-where">
+                <legend>Where</legend>
+                @foreach (var (heading, choices) in new[] {
+                    ((string?)null, Model.Choices.Where(c => c.Level == ScopeLevel.Partition && c.Direct).ToList()),
+                    ("Through an organization", Model.Choices.Where(c => c.Level == ScopeLevel.Partition && !c.Direct).ToList()),
+                    ("All of an organization, every project in it, those made later too", Model.Choices.Where(c => c.Level == ScopeLevel.Parent).ToList()) })
+                {
+                    if (choices.Count == 0)
+                    {
+                        continue;
+                    }
+                    if (heading is not null)
+                    {
+                        <p class="consent-note">@heading</p>
+                    }
+                    foreach (var choice in choices)
+                    {
+                        <label><input type="radio" name="@ThirdParty.PartitionField" value="@Model.Wire(choice.Key)" checked="@(choice.Key == Model.Chosen)" /> @Model.Names.GetValueOrDefault(choice.Key, choice.Key)</label>
+                    }
+                }
+                <div class="consent-bulk">
+                    <button type="submit" class="consent-small" formaction="@Model.SelectAction" name="@ThirdParty.SelectField" value="@Model.Show">Show what it gets there</button>
+                    @if (Model.More is { } more)
+                    {
+                        <button type="submit" class="consent-small" formaction="@Model.SelectAction" name="@ThirdParty.SelectField" value="@more">Show more</button>
+                    }
+                </div>
+            </fieldset>
+            @if (Model.ChosenIsParent)
+            {
+                <p class="consent-whole">This covers @Model.Names.GetValueOrDefault(Model.Chosen!, ParentNames.Unnamed) as a whole: it would act in every project in it,
+                    including projects made later, and in the organization itself, each time only as far as your role there allows then.</p>
+            }
+            <p>@(Model.Words.Count == 0 ? "Your roles there allow none of what it asks." : $"In {Model.Names.GetValueOrDefault(Model.Chosen!, Model.Chosen!)}, it would be allowed to:")</p>
         }
         @foreach (var group in Model.Groups)
         {
@@ -127,13 +166,25 @@ else
                 </ul>
             </fieldset>
         }
-        <fieldset class="consent-group consent-where" hidden="@Model.Staff">
-            <legend>Where</legend>
-            @foreach (var partition in Model.Partitions)
-            {
-                <label><input type="radio" name="@ThirdParty.PartitionField" value="@partition" checked="@(partition == Model.Partitions[0])" /> @Model.Names.GetValueOrDefault(partition, partition)</label>
-            }
-        </fieldset>
+        @if (Model.Omitted.Count > 0)
+        {
+            <fieldset class="consent-group consent-omitted">
+                <legend>Left out: your roles there don't allow it</legend>
+                <ul class="consent-words">
+                    @foreach (var word in Model.Omitted)
+                    {
+                        <li>
+                            <span class="consent-word">
+                                <span>
+                                    <span class="consent-line">@word.Line</span>
+                                    <span class="consent-meta"><code>@word.Word</code></span>
+                                </span>
+                            </span>
+                        </li>
+                    }
+                </ul>
+            </fieldset>
+        }
         <div class="consent-actions">
             @if (Model.Staff)
             {
@@ -143,7 +194,10 @@ else
                 </p>
                 <button type="submit" class="consent-recount" formaction="@Model.SelectAction" name="@ThirdParty.SelectField" value="count">Update count</button>
             }
-            <button type="submit" class="consent-allow" name="@ThirdParty.DecisionField" value="allow">Allow</button>
+            @if (Model.Staff || Model.Words.Count > 0)
+            {
+                <button type="submit" class="consent-allow" name="@ThirdParty.DecisionField" value="allow">Allow</button>
+            }
             <button type="submit" name="@ThirdParty.DecisionField" value="deny">Deny</button>
         </div>
     </form>

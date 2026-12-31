@@ -18,7 +18,7 @@ public sealed class LeveeAuditRecord
     /// <summary><c>user</c>, <c>anonymous</c>, <c>system</c> or <c>operator</c>, as the principal declared (<see cref="Principal.Kind"/>).</summary>
     public string? SubjectKind { get; init; }
 
-    /// <summary>The entry point that sent it: <c>http</c>, <c>mcp</c>, <c>job</c>, <c>process</c>, <c>operation</c>, <c>app</c>.</summary>
+    /// <summary>The entry point that sent it: <c>http</c>, <c>mcp</c>, <c>assistant</c>, <c>job</c>, <c>process</c>, <c>operation</c>, <c>app</c>.</summary>
     public string? Entry { get; init; }
 
     /// <summary>How the principal was established (<see cref="Principal.Credential"/>).</summary>

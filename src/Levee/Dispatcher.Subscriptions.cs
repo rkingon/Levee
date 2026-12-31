@@ -146,7 +146,7 @@ public sealed partial class Dispatcher
             return scope.Error;
         }
         // What the caller is now may be one that couldn't open it.
-        if (HeldToParent(opened.Descriptor, now, "is kept open") is { } held)
+        if ((HeldToParent(opened.Descriptor, now, "is kept open") ?? StreamsUnderParent(opened.Descriptor, now)) is { } held)
         {
             return held;
         }
@@ -351,7 +351,7 @@ public sealed partial class Dispatcher
             HoldToSender(descriptor, observed);
             HoldToDelivery(descriptor, observed, principal);
             denied = !scoped.IsSuccess ? scoped.Error
-                : HeldToParent(descriptor, principal, "is opened") ?? HeldAway(observed.PartOf, descriptor, scoped.Value, "opened from")
+                : HeldToParent(descriptor, principal, "is opened") ?? StreamsUnderParent(descriptor, principal) ?? HeldAway(observed.PartOf, descriptor, scoped.Value, "opened from")
                 ?? await AuthorizeAsync(descriptor, subscription, principal, scoped.Value, observed, ct);
             if (denied is null && scoped.IsSuccess)
             {

@@ -46,6 +46,38 @@ public sealed class LeveeThirdPartyClients
 
     internal sealed record PartitionNamer(Type Operation, Func<string, IOperation<string>> Make);
 
+    /// <summary>Whether a member may connect a client to a whole parent (an organization) of theirs: off unless the app turns it on.</summary>
+    internal bool Parents { get; private set; }
+
+    internal PartitionNamer? ParentNamer { get; private set; }
+
+    /// <summary>
+    /// Lets a member connect a client once to a whole parent they're a member of (an organization): the consent page offers each
+    /// such parent beside their partitions, never chosen for them, and the client then acts in every partition under it, those
+    /// made later included, and at its own level (inviting, changing roles), as the app's <c>[SignedIn(Caller.ParentDelegate)]</c>
+    /// record. Every call is held, in its own unit of work, to the member's membership of that parent then, the partition's
+    /// parent then, their roles there and the words they consented to. Every Host that validates, redeems or revokes tokens,
+    /// and every queue worker, runs this release before it's turned on.
+    /// </summary>
+    public LeveeThirdPartyClients ParentConnections()
+    {
+        Parents = true;
+        return this;
+    }
+
+    /// <summary>
+    /// What the consent page and Connected apps call a parent a member may connect a client to (an organization): <paramref name="name"/>
+    /// makes the app's internal read at that parent's level, sent by sign-in as a caller that only reads that one parent's own
+    /// rows, for each parent the member belongs to as the page shows them. Its key is never shown: where it answers nothing, or
+    /// fails, the page says "an organization you belong to".
+    /// </summary>
+    public LeveeThirdPartyClients ParentNames<TOperation>(Func<string, TOperation> name) where TOperation : IOperation<string>, IParentScopedOperation
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ParentNamer = new(typeof(TOperation), parent => name(parent));
+        return this;
+    }
+
     internal IReadOnlyList<string> SubscopesOffered { get; private set; } = [];
 
     /// <summary>
@@ -167,6 +199,22 @@ internal static class ThirdParty
 
     public const string ResourceProperty = "levee_resource";
 
+    /// <summary>
+    /// An authorization's property for a consent at a parent (an organization): the parent, in place of <see cref="ScopeProperty"/>,
+    /// which such a consent never carries, so a partition and a parent of the same key are never one consent's.
+    /// </summary>
+    public const string ParentProperty = "levee_parent";
+
+    /// <summary>
+    /// What a consent page's radio posts for a parent (<c>levee_partition</c>'s value): the parent after a separator no
+    /// partition's key begins with, so a parent is never read as the partition of the same key.
+    /// </summary>
+    public static string ParentChoice(string parent) => $"{WorkScope.PartitionSeparator}{WorkScope.PartitionSeparator}{parent}";
+
+    /// <summary>The parent <paramref name="posted"/> chooses, where it's a parent's choice (<see cref="ParentChoice"/>); null for a partition's.</summary>
+    public static string? ChosenParent(string? posted) =>
+        posted is { Length: > 2 } && posted[0] == WorkScope.PartitionSeparator && posted[1] == WorkScope.PartitionSeparator ? posted[2..] : null;
+
     public const string ProtectedResource = "/.well-known/oauth-protected-resource";
 
     /// <summary>The consent's own fields on the authorization request it posts back.</summary>
@@ -182,11 +230,21 @@ internal static class ThirdParty
     /// <summary>A staff connection's consent asked for: the platform's staff grant it's asked under, kept with the request as the words are.</summary>
     public const string StaffField = "levee_staff";
 
+    /// <summary>
+    /// A member's consent shown with the words each partition grants (0.33.0): kept with the request, never posted back, so a Host
+    /// of an earlier release, which doesn't know it for the provider's own, finds the request posted isn't the one kept, and
+    /// answers nothing it didn't show.
+    /// </summary>
+    public const string ReachField = "levee_reach";
+
     /// <summary>The words a staff member selected on the consent page, one field each: what their answer grants.</summary>
     public const string WordField = "levee_word";
 
     /// <summary>The writes a staff consent's page showed, sealed to the consent (<see cref="ConsentShown"/>).</summary>
     public const string ShownField = "levee_shown";
+
+    /// <summary>A member's answer that comes back to the consent page, what it would grant having changed since it was shown: the page's query marker.</summary>
+    public const string ChangedMarker = "changed";
 
     /// <summary>A selection on the consent page, posted to the page itself and never to the authorization endpoint: nothing is answered.</summary>
     public const string SelectField = "levee_select";
@@ -204,7 +262,7 @@ internal static class ThirdParty
     public const string DurationProperty = "levee_duration";
 
     /// <summary>Fields the provider adds to a request it keeps, never a client's: a request naming one is refused.</summary>
-    public static readonly string[] ServerAdded = [WordsField, StaffField];
+    public static readonly string[] ServerAdded = [WordsField, StaffField, ReachField];
 
     /// <summary>
     /// Whether <paramref name="field"/> is one the consent page adds to the request it posts back, never the client's: its own,
@@ -243,9 +301,17 @@ internal static class ThirdParty
         (http.Request.HasFormContentType ? http.Request.Form.AsEnumerable() : http.Request.Query.AsEnumerable())
             .Where(p => !Answers(http, p.Key) && !Added(p.Key) && (proof || p.Key != LoginProofs.Parameter));
 
-    /// <summary>Whether a token's caller is a third-party client's: a member's delegate, or a staff delegate.</summary>
+    /// <summary>Whether a token's caller is a third-party client's: a member's delegate (at a partition or a parent), or a staff delegate.</summary>
     public static bool Delegated(System.Security.Claims.ClaimsPrincipal token) =>
-        token.FindFirst(LeveeClaims.Caller)?.Value is { } caller && (caller == LeveeClaims.Of(Caller.Delegate) || caller == LeveeClaims.Of(Caller.StaffDelegate));
+        token.FindFirst(LeveeClaims.Caller)?.Value is { } caller
+        && (caller == LeveeClaims.Of(Caller.Delegate) || caller == LeveeClaims.Of(Caller.ParentDelegate) || caller == LeveeClaims.Of(Caller.StaffDelegate));
+
+    /// <summary>Whether a token's caller is a member's delegate at a parent.</summary>
+    public static bool AtParent(System.Security.Claims.ClaimsPrincipal token) => token.FindFirst(LeveeClaims.Caller)?.Value == LeveeClaims.Of(Caller.ParentDelegate);
+
+    /// <summary>Whether a token's caller is a member's delegate, at a partition or a parent: one whose consent is checked on every request.</summary>
+    public static bool Member(System.Security.Claims.ClaimsPrincipal token) =>
+        token.FindFirst(LeveeClaims.Caller)?.Value is { } caller && (caller == LeveeClaims.Of(Caller.Delegate) || caller == LeveeClaims.Of(Caller.ParentDelegate));
 
     /// <summary>Whether a token's caller is a staff delegate.</summary>
     public static bool Staff(System.Security.Claims.ClaimsPrincipal token) => token.FindFirst(LeveeClaims.Caller)?.Value == LeveeClaims.Of(Caller.StaffDelegate);

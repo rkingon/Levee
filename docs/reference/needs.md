@@ -28,6 +28,7 @@ what's still missing as Levee's gap.
 - [A caller bound to one tenant by its credentials (an API key, an OAuth client)](#a-caller-bound-to-one-tenant-by-its-credentials-an-api-key-an-oauth-client) → `IApiKeys` in the scope's write; `IRegisteredClients`; an `IScopedPrincipal`, its operations `CallerScoped = true`; `o.ApiKeys()` in the Host's `AddLeveeHost`
 - [A capability: anything a caller, an agent or a job does](#a-capability-anything-a-caller-an-agent-or-a-job-does) → an `[Operation(name, access)]` record and handler: `dotnet levee generate operation`
 - [A change to an operation clients or queued jobs were built against](#a-change-to-an-operation-clients-or-queued-jobs-were-built-against) → `[Retired("name")]` on the record; `dotnet levee diff`
+- [A chat assistant that does what the signed-in person may do](#a-chat-assistant-that-does-what-the-signed-in-person-may-do) → `AddLeveeAssistant()`, then `LeveeAssistant.ToolsAsync(place, ct)`
 - [A check that needs the database (a membership row, a lease)](#a-check-that-needs-the-database-a-membership-row-a-lease) → an `IAdmission`, declaring `[Refuses]`: in Application over a port, registered by Composition
 - [A client's access words changed, its secret kept (no revoke and reissue)](#a-clients-access-words-changed-its-secret-kept-no-revoke-and-reissue) → `IRegisteredClients.ChangeAccessAsync`
 - [A client's token narrowed to some of its access words (a read-only token)](#a-clients-token-narrowed-to-some-of-its-access-words-a-read-only-token) → `scope=` at `connect/token`
@@ -69,6 +70,7 @@ what's still missing as Levee's gap.
 - [A tenant's credential handed to what isn't an HTTP send (a CLI's environment, a socket's handshake)](#a-tenants-credential-handed-to-what-isnt-an-http-send-a-clis-environment-a-sockets-handshake) → `ICredentialHandover` in an `[Adapter(TakesCredentials = true)]`
 - [A test of the pipeline as production runs it, or of a vendor's webhook](#a-test-of-the-pipeline-as-production-runs-it-or-of-a-vendors-webhook) → `LeveePostgres.StartAsync` (Levee.Testing); `LeveeStandardWebhook.Delivery(path, secret, body, eventId)` with the Host's test client
 - [A test, in the project for what it needs](#a-test-in-the-project-for-what-it-needs) → `<App>.UnitTests` (`UnitTest`), `<App>.PipelineTests` (`PipelineTest`), `<App>.BrowserTests` (`BrowserTest`)
+- [A third-party MCP client a member connects once to a whole organization](#a-third-party-mcp-client-a-member-connects-once-to-a-whole-organization) → `t.ParentConnections()`, a `[SignedIn(Caller.ParentDelegate)]` record
 - [A third-party MCP client the platform's staff connect, for staff-only work](#a-third-party-mcp-client-the-platforms-staff-connect-for-staff-only-work) → `t.Staff()`, `.LeveeStaffAccess(...)`, a `[SignedIn(Caller.StaffDelegate)]` record
 - [A value with rules of its own (an email address, a postcode, a typed id, a code or identifier with a fixed format: a serial number, a registration)](#a-value-with-rules-of-its-own-an-email-address-a-postcode-a-typed-id-a-code-or-identifier-with-a-fixed-format-a-serial-number-a-registration) → `[ValueObject(typeof(string), Pattern = ...)]` in Kernel, its converter the check
 - [A vendor account's children each polled from a cursor of its own (its numbers, its mailboxes)](#a-vendor-accounts-children-each-polled-from-a-cursor-of-its-own-its-numbers-its-mailboxes) → `o.PolledPer<TRoot, TChild>(...)`
@@ -173,6 +175,10 @@ what's still missing as Levee's gap.
 
 - `[Retired]`: A member removed from a contract's record leaves its name retired there, [Retired("score")], so nothing reuses it with another shape; a new shape is a new member, newly named. ([Clients, catalog & MCP: A retired name](../clients.md#a-retired-name))
 - `dotnet levee diff`: Keep the old shape beside the new (a member with a default, a new operation beside the old). `dotnet levee diff` fails on each change catalog.json doesn't record; record the change with `dotnet levee catalog --write`, in the same change; `dotnet levee catalog merge` as git's merge driver. ([Clients, catalog & MCP: What strands whom](../clients.md#what-strands-whom))
+
+### A chat assistant that does what the signed-in person may do
+
+- `LeveeAssistantServiceCollectionExtensions`: AddLeveeAssistant() once, then per request await assistant.ToolsAsync(AssistantPlace.Project(&lt;yourScopeKey>), ct) in a web (its LeveeClient's session), or ToolsAsync(&lt;yourPrincipal>, place, ct) in a Host, handed to the app's IChatClient as ChatOptions.Tools; approval is o.RequiresApproval, the model, prompt, page and conversations the app's. ([A chat assistant: You write](../assistant.md#you-write))
 
 ### A check that needs the database (a membership row, a lease)
 
@@ -344,6 +350,10 @@ what's still missing as Levee's gap.
 ### A test, in the project for what it needs
 
 - `dotnet levee new`: Three test projects, by what a test needs, which dotnet levee new scaffolds (the browser's with the first web). &lt;App>.UnitTests (&lt;LeveeRole>UnitTest&lt;/LeveeRole>): pure code (the domain's rules, a handler's logic, a contract's shape), run before every commit, so it references no Levee.Testing, Testcontainers, Npgsql, EF Core (in-memory and SQLite too), WebApplicationFactory or Playwright, nor a TestSupport carrying them (LEVEE193). &lt;App>.PipelineTests (PipelineTest): operations sent through the Dispatcher on Postgres as the app's role, its PipelineFixture an assembly fixture, so classes run in parallel, each test on a tenant of its own; held to what the catalog declares (LEVEE127); no Playwright (LEVEE194). &lt;App>.BrowserTests (BrowserTest): a web's pages, through WebApplicationFactory against the platform stubbed on the wire, and in Chromium with Playwright. A fake several share: a TestSupport project. ([Testing: Three test projects](../testing.md#three-test-projects))
+
+### A third-party MCP client a member connects once to a whole organization
+
+- `IParentDelegatePrincipal`: builder.AddLeveeHost(host => host.Identity(o => o.ThirdPartyClients(t => t.ParentConnections().ParentNames(org => new &lt;YourNameOrganization>(org))))); [SignedIn(Caller.ParentDelegate)] record (string Subject, string ParentKey, string Client, IReadOnlySet&lt;string> Access) : Principal(Subject), IParentDelegatePrincipal; an organization-level read of its projects ([Operation(..., Level = ScopeLevel.Parent)]) so a client can name the project each call is for. ([Sign-in: A whole organization](../sign-in.md#a-whole-organization))
 
 ### A third-party MCP client the platform's staff connect, for staff-only work
 

@@ -244,6 +244,27 @@ public interface IDelegatePrincipal : IMemberPrincipal, IScopedPrincipal, IAcces
 }
 
 /// <summary>
+/// A third-party client acting for a member who consented to it at a parent (an organization): the member's subject, in every
+/// partition under <see cref="ParentKey"/> and at its own level, held on every call, in that call's own unit of work, to their
+/// membership of that parent as it is then (a membership of the partition's own never stands in for it), to the partition's
+/// parent as it is then, to their roles there and to the access words they consented to
+/// (<see cref="IAccessLimitedPrincipal.Access"/>). Not an <see cref="IScopedPrincipal"/>: it names the partition in each call's
+/// input; not an <see cref="IParentScopedPrincipal"/>: it reads nothing by its credential alone. <see cref="Client"/> is the
+/// client's id, which the audit keeps beside the member.
+/// </summary>
+[Brief("A third-party MCP client a member connects once to a whole organization",
+    Shape = HostComposition.Head + "o.ThirdPartyClients(t => t.ParentConnections().ParentNames(org => new <YourNameOrganization>(org))))); [SignedIn(Caller.ParentDelegate)] record (string Subject, string ParentKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IParentDelegatePrincipal; an organization-level read of its projects ([Operation(..., Level = ScopeLevel.Parent)]) so a client can name the project each call is for.",
+    Index = "`t.ParentConnections()`, a `[SignedIn(Caller.ParentDelegate)]` record",
+    Doc = "docs/sign-in.md#A whole organization")]
+public interface IParentDelegatePrincipal : IMemberPrincipal, IAccessLimitedPrincipal
+{
+    /// <summary>The parent the member consented at, as the database's parent column reads as text (an organization's id).</summary>
+    string ParentKey { get; }
+
+    string Client { get; }
+}
+
+/// <summary>
 /// Who is held to its own partition, its subject, whatever the policy grants: a guest, and the work a guest enqueued or
 /// started (a process's steps run in the scope it was started in, a subscope of the partition included).
 /// </summary>

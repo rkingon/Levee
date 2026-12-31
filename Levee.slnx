@@ -31,6 +31,7 @@
     <Project Path="src/Levee.ApiAccess/Levee.ApiAccess.csproj" />
     <Project Path="src/Levee.ApiAccess.Host/Levee.ApiAccess.Host.csproj" />
     <Project Path="src/Levee.AspNetCore/Levee.AspNetCore.csproj" />
+    <Project Path="src/Levee.Assistant/Levee.Assistant.csproj" />
     <Project Path="src/Levee.Cli/Levee.Cli.csproj" />
     <Project Path="src/Levee.Client/Levee.Client.csproj" />
     <Project Path="src/Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj" />

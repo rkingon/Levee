@@ -52,5 +52,8 @@ Not taken:
 
 A third-party client a member consents to in a project is held to what their own role there and the organization's grant
 together, as the dispatcher holds the member: the consent page allows a word either grants, and each refresh holds while
-either membership does. Open: the page offers only the projects a member holds a membership of their own in, so a project
-reached through the organization alone can't be consented to until Levee lists an organization's projects for the member.
+either membership does. Since 0.33.0 the page offers the projects the organization's membership reaches beside the member's
+own, a project reached through the organization alone among them
+([a consent reaching an organization's projects](a-consent-reaching-an-organizations-projects.md)), and, where the Host takes
+it, the organization itself, a client then acting in every project under it and at its level, each call held to the member's
+membership of it then ([a member connecting a client once to a whole organization](an-organization-wide-connection.md)).

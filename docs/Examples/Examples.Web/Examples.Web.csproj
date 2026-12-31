@@ -10,6 +10,9 @@
     <ProjectReference Include="../Examples.Contracts/Examples.Contracts.csproj" />
     <ProjectReference Include="../../../src/Levee.Client/Levee.Client.csproj" />
     <ProjectReference Include="../../../src/Levee.Web/Levee.Web.csproj" />
+    <ProjectReference Include="../../../src/Levee.Assistant/Levee.Assistant.csproj" />
+    <!-- The chat client the app's model is reached through, its tool calls run as they come: the app's, never Levee's. -->
+    <PackageReference Include="Microsoft.Extensions.AI" />
   </ItemGroup>
   <Import Project="../../../src/Levee.Web/build/Levee.Web.targets" />
 </Project>

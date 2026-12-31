@@ -244,6 +244,20 @@ public sealed class WebRoleTests
         Assert.DoesNotContain("LEVEE002", host.Ids);
     }
 
+    [Theory]
+    [InlineData("Levee.Assistant", false)]
+    [InlineData("Levee.Assistants", true)]
+    [InlineData("Levee.Assistant.Extra", true)]
+    public async Task A_web_may_reference_the_assistant_which_reaches_the_platform_through_its_client_and_nothing_named_like_it(string package, bool refused)
+    {
+        var assistant = await Probe.CompileAsync(new Probe.Settings(""), "public static class Tools;", package);
+
+        var web = await Probe.CompileAsync("Web", "public static class Mine;", "App", Levee, assistant.Reference());
+
+        Assert.Equal(refused, web.Ids.Contains("LEVEE008"));
+        Assert.DoesNotContain("LEVEE002", web.Ids);
+    }
+
     // Data protection's own shape, as ASP.NET Core declares it: a key ring persisted and protected by extensions on its builder.
     private static async Task<MetadataReference> DataProtection() =>
         (await Probe.CompileAsync(new Probe.Settings(""), """

@@ -175,7 +175,7 @@ internal sealed partial class JobsAdmin(CurrentOperation current, IServiceProvid
             told.Exception, told.Code, told.Trace);
     }
 
-    private static readonly string[] Kinds = ["levee_operation", "levee_operation_sealed", "levee_process", "levee_process_sealed"];
+    private static readonly string[] Kinds = ["levee_operation", "levee_operation_sealed", OxbowSql.ParentKind, "levee_process", "levee_process_sealed"];
 
     /// <summary>What a job runs, held to the shape Levee writes there; a periodic job of Levee's own is named by its kind.</summary>
     private static string? Name(string kind, string? name)

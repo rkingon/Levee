@@ -4,10 +4,10 @@ namespace Levee.Identity;
 
 /// <summary>
 /// The names a member's partitions go by on the consent page and Connected apps: the app's read, sent in each partition the
-/// member belongs to now, never one they've left; the key wherever it isn't answered. A sub-scope's key is its partition's
+/// member reaches now (theirs, or under a parent of theirs), never one they've left; the key wherever it isn't answered. A sub-scope's key is its partition's
 /// name and the sub-scope, <c>Acme (live)</c>, where its partition is named.
 /// </summary>
-internal sealed partial class PartitionNames(LeveeIdentityOptions options, Dispatcher dispatcher, ILogger<PartitionNames> log)
+internal sealed partial class PartitionNames(LeveeIdentityOptions options, Dispatcher dispatcher, ConsentChoices choices, ILogger<PartitionNames> log)
 {
     public async Task<IReadOnlyDictionary<string, string>> OfAsync(string subject, IEnumerable<string> partitions, CancellationToken ct)
     {
@@ -31,10 +31,10 @@ internal sealed partial class PartitionNames(LeveeIdentityOptions options, Dispa
     private async Task<Dictionary<string, string>> NamedAsync(LeveeThirdPartyClients.PartitionNamer namer, string subject, HashSet<string> partitions, CancellationToken ct)
     {
         Dictionary<string, string> names = new(StringComparer.Ordinal);
-        HashSet<string> mine;
+        IReadOnlySet<string> mine;
         try
         {
-            mine = [.. (await dispatcher.MemberPartitionsAsync(subject, ct)).Select(m => m.Partition)];
+            mine = await choices.ReachedAsync(subject, partitions, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -58,6 +58,23 @@ internal sealed partial class PartitionNames(LeveeIdentityOptions options, Dispa
             else if (!string.IsNullOrWhiteSpace(named.Value))
             {
                 names[partition] = named.Value.Trim();
+            }
+        }
+        // Read again once named: a partition moved out of their reach as its name was read keeps its key.
+        if (names.Count > 0)
+        {
+            try
+            {
+                var still = await choices.ReachedAsync(subject, names.Keys, ct);
+                foreach (var gone in names.Keys.Where(k => !still.Contains(k)).ToList())
+                {
+                    names.Remove(gone);
+                }
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                LogUnread(log, e);
+                names.Clear();
             }
         }
         return names;

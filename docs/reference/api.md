@@ -129,6 +129,7 @@ there to write it with.
 - `Delegate = 4 -> Levee.Caller`: A third-party client a member consented to, acting for them: an `IDelegatePrincipal`, held to the partition the member chose and the access words they consented to.
 - `Guest = 3 -> Levee.Caller`: A visitor who hasn't verified who they are, held to a partition of its own (its subject): an `IGuestPrincipal`. Verifying makes it a person, and what it made moves to them in the operation the app declares.
 - `ParentClient = 6 -> Levee.Caller`: A server's client registered at a parent's level (an organization's), reaching each partition under that parent that a call names: an `IParentScopedPrincipal`.
+- `ParentDelegate = 8 -> Levee.Caller`: A third-party client a member consented to at a parent (an organization), acting for them in every partition under it and at its own level: an `IParentDelegatePrincipal`, held on every call to the member's membership of that parent as it is then, the partition's parent as it is then, their roles there and the access words they consented to.
 - `Person = 0 -> Levee.Caller`: A person, signed in with a password, a passkey or an external login: an `IMemberPrincipal`.
 - `Platform = 2 -> Levee.Caller`: The platform's own client (a back-office server), registered as the platform's.
 - `Staff = 5 -> Levee.Caller`: The platform's own staff, signed in as people are, decided per sign-in by the app (`o.SignIn.Decides`): no `IMemberPrincipal`, holding no membership, granted by the access policy, its `Principal.Kind``SubjectKind.Operator`.
@@ -171,8 +172,9 @@ there to write it with.
 - `Consent(System.Guid Id, string! Client, string! ClientName, string! Scope, string! Resource, System.Collections.Generic.IReadOnlyList<string!>! Access, System.DateTimeOffset GrantedAt) -> void`
 - `GrantedAt { get; init; } -> System.DateTimeOffset`: When the person consented.
 - `Id { get; init; } -> System.Guid`: The consent's id, which revokes it.
+- `Parent { get; init; } -> string?`: The parent (an organization) a connection acts across, every partition under it and its own level, where the member consented to it as a whole (`t.ParentConnections()`); null for any other, whose `Consent.Scope` says where it acts.
 - `Resource { get; init; } -> string!`: The resource its tokens are for.
-- `Scope { get; init; } -> string!`: The scope key it acts at: a partition, or one of its sub-scopes where the app offers them (`acme:live`); empty for a staff connection.
+- `Scope { get; init; } -> string!`: The scope key it acts at: a partition, or one of its sub-scopes where the app offers them (`acme:live`); empty for a staff connection, and for one at a whole parent (`Consent.Parent`).
 - `Staff { get; init; } -> bool`: A connection the person made as the platform's staff, in no partition (`Consent.Scope` is empty), under their staff grant.
 
 **`Levee.ConsentGeneration`**: Which consent of a connection's grant is the one that stands: the grant's own count, which grows with each consent and each disconnect and never comes back (`ConsentGeneration.Value`), of that very grant (its provider, its row, and the grant as `OAuthGrant.New()` made it, so one made again on the same row counts apart). An app that keeps something per consent (the vendor account a consent reached) keeps it under its text (`ConsentGeneration.ToString`, read back by `ConsentGeneration.Parse`). A disconnect, or the row retired, moves the count on with no consent under it. Sent with `ProviderCredential.Granted(grant, generation)`, a send goes only under that very consent.
@@ -555,6 +557,11 @@ there to write it with.
 - `Done { get; } -> bool`: Whether this was the last page: one that read fewer roots than it asked for.
 - `Next { get; } -> TCursor`: The cursor past the page's last root, which the next page reads from.
 - `Queued { get; } -> int`: How many jobs the page enqueued: a duplicate `Unique` skipped isn't one.
+
+**`Levee.IParentDelegatePrincipal`**: A third-party client acting for a member who consented to it at a parent (an organization): the member's subject, in every partition under `IParentDelegatePrincipal.ParentKey` and at its own level, held on every call, in that call's own unit of work, to their membership of that parent as it is then (a membership of the partition's own never stands in for it), to the partition's parent as it is then, to their roles there and to the access words they consented to (`IAccessLimitedPrincipal.Access`). Not an `IScopedPrincipal`: it names the partition in each call's input; not an `IParentScopedPrincipal`: it reads nothing by its credential alone. `IParentDelegatePrincipal.Client` is the client's id, which the audit keeps beside the member.
+
+- `Client { get; } -> string!`
+- `ParentKey { get; } -> string!`: The parent the member consented at, as the database's parent column reads as text (an organization's id).
 
 **`Levee.IParentScopedOperation`**: An operation at a parent's level (`Level = ScopeLevel.Parent`) that names its parent (an organization): sent by a member of that parent (`IMemberPrincipal`), whose membership there the database pins as its unit of work opens, or by a caller held to that parent (`IParentScopedPrincipal`), a read only. A member's write at a parent's level writes its own rows (`EnableScopeParentWrites`) and its memberships and invitations (`IMemberships`, `IInvitations`), held to their roles there, and nothing kept under a scope's key (LEVEE124).
 
@@ -997,11 +1004,11 @@ there to write it with.
 **`Levee.LeveeClaims`**: The claims Levee's identity provider issues and its generated mapping reads: Levee's vocabulary, never the app's.
 
 - `const Access = "levee_access" -> string!`: An access word a client's or a key's credential was issued, one claim each: what the dispatcher holds it to.
-- `const Caller = "levee_caller" -> string!`: Which `Caller` it was issued to: `person`, `staff`, `client`, `parent_client`, `platform`, `guest`, `delegate` or `staff_delegate`.
+- `const Caller = "levee_caller" -> string!`: Which `Caller` it was issued to: `person`, `staff`, `client`, `parent_client`, `platform`, `guest`, `delegate`, `staff_delegate` or `parent_delegate`.
 - `const Client = "levee_client" -> string!`: A delegate's client: the id of the third-party client acting for the member, or for the staff who connected it.
 - `const Holder = "levee_holder" -> string!`: The holder a key was issued for (a source, an agent), its caller then that holder inside its scope; none for a key of the scope's own.
 - `static Of(Levee.Caller caller) -> string!`: `Caller` as the claim writes it.
-- `const Parent = "levee_parent" -> string!`: A parent's client's parent, the one it was registered at (an organization's id).
+- `const Parent = "levee_parent" -> string!`: A parent's client's parent, the one it was registered at; a parent's delegate's, the one its member consented at (an organization's id).
 - `const Scope = "levee_scope" -> string!`: A client's scope key, the one it was registered for; a guest's, its own partition.
 - `const SessionId = "sid" -> string!`: The provider's sign-in a person's, staff's or guest's token came from (OpenID Connect's `sid`): the same across its refreshes, another for each sign-in; a device's approval is a session of its own.
 - `const Subject = "sub" -> string!`: Who the token was issued to, an opaque id: a user's or a client's.
@@ -1431,6 +1438,11 @@ there to write it with.
 - `Partitions { get; init; } -> int`: How many partitions are under it.
 - `PendingInvitations { get; init; } -> int?`: Its pending invitations, unexpired; null where Levee.Invitations isn't composed.
 
+**`Levee.ParentNamer`**: Who Levee reads a parent's name as, for the consent page and Connected apps (Levee.Identity's `t.ParentNames`): held to that one parent, it runs the app's declared naming read at that parent's level and nothing else, a read of the parent's own rows, no partition's, no write. Made by Levee alone, for a parent the member reading the page belongs to, so the access policy grants it by its type; recorded as the system acting.
+
+- `override Kind { get; } -> Levee.SubjectKind`
+- `Parent { get; } -> string!`: The parent whose name is read.
+
 **`Levee.ParentsPage`**: A page of the membership directory, and the key to list past for the next; null for the last.
 
 - `const Most = 100 -> int`: The most parents a page lists.
@@ -1553,13 +1565,13 @@ there to write it with.
 - `By(Levee.SubjectKind kind) -> bool`: Whether a principal of `kind` ran it (`SubjectKind.Operator`, the platform's own staff): what a drain's predicate asks, either way, instead of comparing `ProductEvent.SubjectKind`'s text. An event no principal ran is by none.
 - `Credential { get; init; } -> string?`: How the principal was established (`CredentialKind`): `none`, `session`, `api_key`, `token`. A job's is its enqueuer's.
 - `DurationMs { get; init; } -> double?`: How long an observed call took; null for a committed one, which the audit doesn't time.
-- `Entry { get; init; } -> string?`: What dispatched it: `http`, `mcp`, `job`, `process`, `operation` (another's handler), `subscription` (a stream's handler), `check` (an access policy or admission), or `app` (the app's own code).
+- `Entry { get; init; } -> string?`: What dispatched it: `http`, `mcp`, `assistant` (Levee.Assistant's tools in a Host), `job`, `process`, `operation` (another's handler), `subscription` (a stream's handler), `check` (an access policy or admission), or `app` (the app's own code).
 - `ErrorCode { get; init; } -> string?`: The error's code, when it didn't end `ok`: one the catalog declares.
 - `ErrorKind { get; init; } -> string?`: The error's kind, lowercase, when it didn't end `ok`.
 - `Event { get; init; } -> string!`: What it's called downstream: the operation's catalog name, or the name its `ProductEventAttribute` gives it; a declared event's name; a usage report's meter.
 - `EventId { get; init; } -> string!`: The dedupe key: a committed operation's audit id, its `n`th declared event's `{id}:{n}`; a new one for an observed fact.
 - `Holder { get; init; } -> string?`: The holder it ran as inside its scope (`IHeldPrincipal`), opaque as the scope is: the app's own key (`agent:42`). Null where it held none, had no scope yet, reached every holder's rows, or was written before 0.17.0.
-- `Http { get; init; } -> Levee.ProductEventHttp?`: For an operation sent over Levee's own HTTP endpoints: the route template (never its path), method and status it was answered with. A request that never reached the dispatcher is no product event, only telemetry.
+- `Http { get; init; } -> Levee.ProductEventHttp?`: For an operation sent over Levee's own HTTP endpoints: the route template (never its path), method and status it was answered with, and what the caller says sent it. A request that never reached the dispatcher is no product event, only telemetry.
 - `Input { get; init; } -> System.Text.Json.JsonElement?`: The operation's input, redacted.
 - `Is<T>() -> bool`
 - `Kind { get; init; } -> string!`: `operation`, `custom` (an event the app declared), `subscription.open`, `subscription.close`, `provider.attempt` (a vendor's send, `ProductEvent.Provider`), `usage` (an adapter's report, `ProductEvent.Usage`), or `events.dropped`.
@@ -1597,6 +1609,7 @@ there to write it with.
 **`Levee.ProductEventHttp`**: An operation's request: its route template (`/ops/{name}`, never the path a caller sent), method and status.
 
 - `Method { get; init; } -> string!`: The request's method.
+- `Origin { get; init; } -> string?`: What the caller says sent it, `assistant` where a Levee.Assistant tool did, or null. Asserted by the client, so it's analytics alone: nothing authorizes, scopes or decides by it.
 - `ProductEventHttp(string! Route, string! Method, int Status) -> void`
 - `Route { get; init; } -> string!`: The route template that answered.
 - `Status { get; init; } -> int`: The status it was answered with.
@@ -2031,7 +2044,7 @@ there to write it with.
 - `At { get; init; } -> System.DateTimeOffset`
 - `Client { get; init; } -> string?`: The third-party client that acted for `LeveeAuditRecord.Subject`, a member's delegate's or a staff connection's; null for anyone else.
 - `Credential { get; init; } -> string?`: How the principal was established (`Principal.Credential`).
-- `Entry { get; init; } -> string?`: The entry point that sent it: `http`, `mcp`, `job`, `process`, `operation`, `app`.
+- `Entry { get; init; } -> string?`: The entry point that sent it: `http`, `mcp`, `assistant`, `job`, `process`, `operation`, `app`.
 - `Events { get; init; } -> string?`: The product events its handler tracked, which commit with it.
 - `Id { get; init; } -> System.Guid`
 - `Input { get; init; } -> string!`
@@ -2370,34 +2383,42 @@ there to write it with.
 
 - `Consent { get; } -> Levee.Consent!`: The client, the resource, the words and when it was given.
 - `Revoke { get; } -> Levee.Web.PostTarget!`: Revokes it, a button alone.
-- `Where { get; } -> string!`: What its scope key is called, its key where the app names none; a sub-scope by its partition's name, `Acme (live)`.
+- `Where { get; } -> string!`: What its scope key is called, its key where the app names none; a sub-scope by its partition's name, `Acme (live)`; one across a whole parent (`Consent.Parent`) by the parent's name, never its key.
 
 **`Levee.Identity.ConsentPartition`**: A scope key a consent could be given at: a partition, or one of its sub-scopes the app offers.
 
-- `Key { get; } -> string!`: Its key, what's posted.
-- `Name { get; } -> string!`: What it's called, its key where the app names none; a sub-scope by its partition's name, `Acme (live)`.
+- `Chosen { get; } -> bool`: The partition whose words the page shows, and the radio checked.
+- `Direct { get; } -> bool`: The member holds a membership of their own in it.
+- `Key { get; } -> string!`: What's posted: a partition's key; a whole parent's, a value sealed to this consent.
+- `Level { get; } -> Levee.ScopeLevel`: What a consent here acts at: a partition, or one of its sub-scopes (`ScopeLevel.Partition`); or, where the Host takes them (`t.ParentConnections()`), a whole parent (`ScopeLevel.Parent`), every partition under it, those made later included, and its own level: `ConsentPartition.Parent` is that parent, `ConsentPartition.Name` what the app calls it, and `ConsentPartition.Key` a value sealed to this consent, never the parent's key. Never chosen for the member over a partition.
+- `Name { get; } -> string!`: What it's called, its key where the app names none; a sub-scope by its partition's name, `Acme (live)`; a whole parent by the app's name for it, or "An organization you belong to", never its key.
+- `Parent { get; } -> string?`: The parent whose membership reaches it, its key, where the member is one of that parent's members (beside a membership of their own or without one); for a whole parent's choice, that parent; null otherwise. Data for the app's page; Levee's shows no parent's key.
 
 **`Levee.Identity.ConsentState`**: A member's answer to a third-party client: the client by the name it gave and the host it's known by (neither verified), where it returns, what it would be allowed and where. `ConsentState.Refused` where the request isn't one waiting for them.
 
 - `const Allow = "allow" -> string!`: The decision that allows it.
-- `Answer { get; } -> Levee.Web.PostTarget?`: The answer: a radio per partition named `ConsentState.PartitionField`, and two buttons named `ConsentState.DecisionField`, valued `ConsentState.Allow` and `ConsentState.Deny`. Null where `ConsentState.Refused`.
+- `Answer { get; } -> Levee.Web.PostTarget?`: The answer: a radio per partition named `ConsentState.PartitionField`, and two buttons named `ConsentState.DecisionField`, valued `ConsentState.Allow` and `ConsentState.Deny`. Null where `ConsentState.Refused`. A member's Allow grants what the page showed: where the partition posted would grant other words than `ConsentState.Words`, nothing is granted and the page comes back with that partition chosen (`ConsentState.Changed`).
+- `Changed { get; } -> bool`: The member answered, and what the client would be granted at the partition they chose had changed since this page was shown (a role, a membership, a word that writes now), or wasn't the page's: nothing was granted, and this page shows it as it is now.
+- `Choose { get; } -> Levee.Web.PostTarget?`: A member choosing where without answering: a form posting a radio per partition named `ConsentState.PartitionField`, answered with this page again showing what the client would be granted at the one chosen, the consent still waiting. Null for staff, and where `ConsentState.Refused`.
 - `ClientHost { get; } -> string!`: The host its metadata document is at, or that it registered itself here.
 - `ClientName { get; } -> string!`: The name the client gave.
 - `Consents { get; } -> string!`: The member's consents, where one is revoked.
 - `const DecisionField = "levee_decision" -> string!`: The decision's field.
 - `const Deny = "deny" -> string!`: The decision that doesn't.
 - `Loopback { get; } -> bool`: It returns to this device alone: allowed only if the member started this from an app on it.
+- `More { get; } -> Levee.Web.PostTarget?`: The member's next page of the partitions they reach through a parent alone: a button alone, answering nothing. Null where there's no more, for staff, and where `ConsentState.Refused`. A page offers 50 of those, each with its sub-scopes; every partition of the member's own, the client's earlier connection and the partition chosen are on every page.
+- `Omitted { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ConsentWord!>!`: For a member, the words the client asked for that their roles at the chosen partition (`ConsentPartition.Chosen`) don't grant, there or through its parent: left out of what it's granted. `ConsentState.Words` holds the rest. Empty for staff.
 - `const PartitionField = "levee_partition" -> string!`: The partition's field.
-- `Partitions { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ConsentPartition!>!`: Where it could act, one to choose: a radio named `ConsentState.PartitionField`, valued its key.
+- `Partitions { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ConsentPartition!>!`: Where it could act, one to choose: a radio named `ConsentState.PartitionField`, valued its key. For a member, the partitions they reach, by a membership of their own or through their parent's, each with the sub-scopes the app offers; the chosen one first, whose words the page shows.
 - `RedirectHost { get; } -> string!`: Where it sends the member back to.
 - `Refused { get; } -> string?`: Why there's nothing to answer; null otherwise.
 - `Registered { get; } -> bool`: It registered itself here, rather than being known by its metadata document.
 - `ResourceName { get; } -> string!`: The resource it would act on.
-- `Select { get; } -> Levee.Web.PostTarget?`: Staff selecting without answering: a form posting the word boxes (`ConsentState.WordField`) and one `ConsentState.SelectField` valued `all`, `none`, `all:` or `none:` and a `ConsentWord.Group`, or `count`; answered with this page again, its boxes so, the consent still waiting. A write's box is kept only as this page showed it. Null for a member, and where `ConsentState.Refused`.
+- `Select { get; } -> Levee.Web.PostTarget?`: Staff selecting without answering: a form posting the word boxes (`ConsentState.WordField`) and one `ConsentState.SelectField` valued `all`, `none`, `all:` or `none:` and a `ConsentWord.Group`, or `count`; answered with this page again, its boxes so, the consent still waiting. A write's box is kept only as this page showed it. Null for a member (`ConsentState.Choose` is theirs), and where `ConsentState.Refused`.
 - `const SelectField = "levee_select" -> string!`: A selection's field.
 - `Staff { get; } -> bool`: Staff connect it, for themselves, in no partition: each word is a checkbox named `ConsentState.WordField`, valued the word, checked where `ConsentWord.Selected`; what's checked is all it's granted. `ConsentState.Partitions` is empty. A write is granted only from the page that showed it as one: `ConsentState.Answer` carries what this page shows.
 - `const WordField = "levee_word" -> string!`: A word's field, one per word staff select.
-- `Words { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ConsentWord!>!`: What it would be allowed: each access word, by its line.
+- `Words { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ConsentWord!>!`: What it would be allowed: each access word, by its line. For a member, those their roles at the chosen partition grant, there or through its parent (`ConsentState.Omitted` holds the rest): exactly what Allow grants. Empty where they grant none, which Allow refuses.
 
 **`Levee.Identity.ConsentWord`**: An access word a consent would allow, and what it lets the client do.
 
@@ -2643,6 +2664,8 @@ there to write it with.
 - `LeveeThirdPartyClients() -> void`
 - `MetadataClientsPerHour { get; set; } -> int`: How many clients the provider learns of by their metadata documents in an hour, across the Host.
 - `MetadataDocuments { get; set; } -> bool`: Whether a client id that's an `https` URL is fetched as the client's metadata document. On by default.
+- `ParentConnections() -> Levee.Identity.LeveeThirdPartyClients!`: Lets a member connect a client once to a whole parent they're a member of (an organization): the consent page offers each such parent beside their partitions, never chosen for them, and the client then acts in every partition under it, those made later included, and at its own level (inviting, changing roles), as the app's `[SignedIn(Caller.ParentDelegate)]` record. Every call is held, in its own unit of work, to the member's membership of that parent then, the partition's parent then, their roles there and the words they consented to. Every Host that validates, redeems or revokes tokens, and every queue worker, runs this release before it's turned on.
+- `ParentNames<TOperation>(System.Func<string!, TOperation>! name) -> Levee.Identity.LeveeThirdPartyClients!`
 - `PartitionNames<TOperation>(System.Func<string!, TOperation>! name) -> Levee.Identity.LeveeThirdPartyClients!`
 - `RegistrationsPerAddressPerHour { get; set; } -> int`: How many clients a client address registers in an hour, where `LeveeThirdPartyClients.DynamicRegistration` allows it.
 - `Staff(System.Action<Levee.Identity.LeveeStaffConnections!>? configure = null) -> Levee.Identity.LeveeThirdPartyClients!`: Lets the platform's staff connect a client too (any client a member could), for the access words a resource offers staff (`.LeveeStaffAccess(...)`): each connection begun by a fresh sign-in, under a platform staff grant (`o.Staff()`), held to the words the staff selected, to that grant and to the connection as each token is used. Its lifetime and whether it refreshes are `configure`'s: an hour, with no refresh, by default.
@@ -3421,6 +3444,36 @@ there to write it with.
 - `static Result(Levee.Error! error, Microsoft.AspNetCore.Http.HttpContext! http, System.Text.Json.JsonSerializerOptions? json = null) -> Microsoft.AspNetCore.Http.IResult!`: The response: `application/problem+json`, with `Retry-After` when the error carries a wait.
 - `static Status(Levee.ErrorKind kind) -> int`
 
+## Levee.Assistant
+
+**`Levee.Assistant.AssistantPlace`**: Where an assistant's tools act: a project (a partition's scope key), an organization (a parent), or none. The app binds it; the model never chooses it. Its tools are the operations that run there alone, the place filled into each, and a call whose input names another place is refused before it's sent. What a handler does then is the app's own code, as the person.
+
+- `static None { get; } -> Levee.Assistant.AssistantPlace!`: No place: the operations whose input names no scope (a person's own, unscoped ones, and a staff member's across the platform, which may reach any project). A chat bound to a project uses that project's tools.
+- `static Organization(string! parent) -> Levee.Assistant.AssistantPlace!`: An organization: the operations at a parent's level whose input names it, each held to `parent`.
+- `Parent { get; } -> string?`: The parent, for an organization.
+- `static Project(string! scope) -> Levee.Assistant.AssistantPlace!`: A project: the operations whose input names a partition's scope, each held to `scope`.
+- `Scope { get; } -> string?`: The partition's scope key, for a project.
+- `With(string! input, object? value) -> Levee.Assistant.AssistantPlace!`: This place, with `value` filled into `input` for every tool that takes it (`LeveeAssistantOptions.BoundInputs`).
+
+**`Levee.Assistant.LeveeAssistant`**: A signed-in person's operations as tools for the app's chat assistant. Making them grants nothing: each call goes through the ordinary pipeline as the person, judged afresh, and audited; a refusal is the model's to read.
+
+- `ToolsAsync(Levee.Assistant.AssistantPlace! place, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<System.Collections.Generic.IReadOnlyList<Microsoft.Extensions.AI.AIFunction!>!>>!`: In a web: the tools of whoever the web's `LeveeClient` sends as (the signed-in person's session) at `place`, listed as the platform lists them that person there, each call sent to the platform's `/ops` on that session. Make them for each request: the session is that request's.
+- `ToolsAsync(Levee.Principal! person, Levee.Assistant.AssistantPlace! place, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<System.Collections.Generic.IReadOnlyList<Microsoft.Extensions.AI.AIFunction!>!>>!`: In a Host: `person`'s tools at `place`, listed as `GET /ops` lists them, each call sent through the `Dispatcher` as them. Its audit's entry is `assistant`.
+
+**`Levee.Assistant.LeveeAssistantOptions`**: How a person's operations are made into tools. Every choice has a default that works unset.
+
+- `BoundInputs { get; set; } -> System.Collections.Generic.IReadOnlyCollection<string!>!`: Inputs the app fills rather than the model (a conversation's id), by their name on the wire: taken out of every tool's schema, whatever the model sends for them dropped, in any casing, and filled from the place's `AssistantPlace.With`. A tool taking one its place doesn't supply is refused as the tools are made.
+- `Description { get; set; } -> System.Func<Levee.OperationDescriptor!, string!>?`: What the model reads of a tool. Unset, its operation's summary, else its name.
+- `Include { get; set; } -> System.Func<Levee.OperationDescriptor!, bool>?`: Narrows the tools, by an operation's metadata, say (`d.Get<T>()`). Unset, every operation the person is listed.
+- `LeveeAssistantOptions() -> void`
+- `Name { get; set; } -> System.Func<Levee.OperationDescriptor!, string!>?`: A tool's name. Unset, its operation's with each dot an underscore (`notes.create` is `notes_create`), as MCP names it.
+- `Render { get; set; } -> System.Func<Levee.OperationDescriptor!, System.Text.Json.JsonElement, object?>?`: A result as something other than its JSON (an `AIContent` the model should see), or null for the JSON. One that throws is logged, and the model told the call completed without seeing its result, never the JSON it would have hidden.
+- `RequiresApproval { get; set; } -> System.Func<Levee.OperationDescriptor!, bool>?`: Which tools ask before they run: each it picks is an `ApprovalRequiredAIFunction`, and asking is the app's (its chat client hands it the call to approve). Unset, none: every call just runs, judged as the person.
+
+**`Levee.Assistant.LeveeAssistantServiceCollectionExtensions`**
+
+- `static AddLeveeAssistant(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Levee.Assistant.LeveeAssistantOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!`: A `LeveeAssistant`, every option defaulted unless `configure` sets it.
+
 ## Levee.Client
 
 **`Levee.Client.DeviceAuthorization`**: What a device shows the person signing it in: `DeviceAuthorization.UserCode` to enter at `DeviceAuthorization.VerificationUri` (or `DeviceAuthorization.VerificationUriComplete`, the code in it, for a link or a QR code), before `DeviceAuthorization.Expires`. `DeviceAuthorization.DeviceCode` is the device's own, never shown: what it polls with.
@@ -4108,6 +4161,7 @@ there to write it with.
 **`Levee.Testing.SignInCallers`**: The callers Levee's identity provider sends the app's sign-in operations as, which in production it alone makes: for a test that sends one through the dispatcher as the provider would, so the access policy's grant to it is what admits it.
 
 - `static ParentClientAdmission(string! parent) -> Levee.ParentClientAdmitter!`: A parent's client's admission (`AdmitsParentClients`), held to `parent`.
+- `static ParentNaming<TOperation>(string! parent) -> Levee.ParentNamer!`
 
 **`Levee.Testing.TestOutputLogs`**: A Host's logs in the output of the test whose call wrote them. A pipeline test sees a failure as a client does, `internal` and a trace to quote, so the exception behind it is in the Host's logs alone: the scaffold's fixture adds this to the Host it composes, and a failing test's output holds them.
 

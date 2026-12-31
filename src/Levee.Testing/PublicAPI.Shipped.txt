@@ -231,3 +231,4 @@ Levee.Testing.ObservedEventCapture.OfKind(string! kind) -> System.Collections.Ge
 Levee.Testing.ObservedEventCapture.WaitForAsync(string! kind, System.Func<Levee.ProductEvent!, bool>! match, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.ProductEvent!>!
 Levee.Testing.ObservedEventCaptureServiceCollectionExtensions
 static Levee.Testing.ObservedEventCaptureServiceCollectionExtensions.AddLeveeObservedEvents(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.ObservedEventCapture!
+static Levee.Testing.SignInCallers.ParentNaming<TOperation>(string! parent) -> Levee.ParentNamer!

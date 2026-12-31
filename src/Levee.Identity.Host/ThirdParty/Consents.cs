@@ -101,12 +101,14 @@ internal sealed class ConsentList(IOpenIddictAuthorizationManager authorizations
         }
         var properties = await authorizations.GetPropertiesAsync(authorization, ct);
         var staff = properties.ContainsKey(ThirdParty.GrantProperty);
+        // Listed, and so revocable, whether or not the Host still takes consents at a parent.
+        var granted = staff ? null : Delegates.Granted(properties);
         return Guid.TryParse(await authorizations.GetIdAsync(authorization, ct), out var id)
-            && (staff || properties.ContainsKey(ThirdParty.ScopeProperty)) && properties.TryGetValue(ThirdParty.ResourceProperty, out var resource)
+            && (staff || granted is not null) && properties.TryGetValue(ThirdParty.ResourceProperty, out var resource)
             ? new Consent(id, (await applications.GetClientIdAsync(application, ct))!, await applications.GetDisplayNameAsync(application, ct) ?? "",
-                staff ? "" : properties[ThirdParty.ScopeProperty].GetString()!, resource.GetString()!,
+                staff || ThirdParty.ChosenParent(granted) is not null ? "" : granted!, resource.GetString()!,
                 [.. (await authorizations.GetScopesAsync(authorization, ct)).Order(StringComparer.Ordinal)],
-                await authorizations.GetCreationDateAsync(authorization, ct) ?? default) { Staff = staff }
+                await authorizations.GetCreationDateAsync(authorization, ct) ?? default) { Staff = staff, Parent = ThirdParty.ChosenParent(granted) }
             : null;
     }
 }

@@ -31,6 +31,8 @@ internal static class ThirdPartyComposition
         services.AddScoped<Delegates>();
         services.AddScoped<ConsentList>();
         services.AddScoped<PartitionNames>();
+        services.AddScoped<ParentNames>();
+        services.AddSingleton<ConsentChoices>();
         services.AddScoped<IConsents, IdentityConsents>();
         if (options.ThirdParty?.StaffConnections is not null)
         {
@@ -166,8 +168,11 @@ internal sealed class ResourceChallenge(ThirdPartyResources resources) : IOpenId
     }
 }
 
-/// <summary>A delegate's token is honored while its consent is, read from its row as it's used: a consent revoked ends it at once.</summary>
-internal sealed class DelegateConsents(ThirdPartyStore store) : IOpenIddictValidationHandler<OpenIddictValidationEvents.ProcessAuthenticationContext>
+/// <summary>
+/// A member's delegate's token, at a partition or a parent, is honored while its consent is, read from its row as it's used: a
+/// consent revoked ends it at once.
+/// </summary>
+internal sealed class DelegateConsents(ThirdPartyStore store, LeveeIdentityOptions options) : IOpenIddictValidationHandler<OpenIddictValidationEvents.ProcessAuthenticationContext>
 {
     public static OpenIddictValidationHandlerDescriptor Descriptor { get; } = OpenIddictValidationHandlerDescriptor
         .CreateBuilder<OpenIddictValidationEvents.ProcessAuthenticationContext>()
@@ -179,8 +184,14 @@ internal sealed class DelegateConsents(ThirdPartyStore store) : IOpenIddictValid
     public async ValueTask HandleAsync(OpenIddictValidationEvents.ProcessAuthenticationContext context)
     {
         // A staff delegate's connection is read with the rest of what holds it (TokenHolds).
-        if (context.IsRejected || context.AccessTokenPrincipal is not { } principal || principal.GetClaim(LeveeClaims.Caller) != LeveeClaims.Of(Caller.Delegate))
+        if (context.IsRejected || context.AccessTokenPrincipal is not { } principal || !ThirdParty.Member(principal))
         {
+            return;
+        }
+        // A Host that stops taking consents at a parent honors none it issued, whatever its mapping could make of one.
+        if (ThirdParty.AtParent(principal) && options.ThirdParty?.Parents != true)
+        {
+            context.Reject(Errors.InvalidToken, "This Host doesn't take clients connected to a whole organization.");
             return;
         }
         if (principal.GetAuthorizationId() is not { } id || !await store.ValidAsync(id, context.CancellationToken))
@@ -225,6 +236,12 @@ internal sealed class ThirdPartyAtStart(LeveeIdentityOptions options, IServicePr
             SignInMethodsAtStart.Held(services.GetService<OperationCatalog>(), services.GetService<IServiceProviderIsService>(), namer.Operation,
                 "o.ThirdPartyClients(t => t.PartitionNames(...))", "an internal read in the partition it names, an IOperation<string> and IScopedOperation",
                 d => !d.Platform && !d.Unscoped && !d.CallerScoped && d.Effects == Effects.Read, typeof(string));
+        }
+        if (options.ThirdParty?.ParentNamer is { } parentNamer)
+        {
+            SignInMethodsAtStart.Held(services.GetService<OperationCatalog>(), services.GetService<IServiceProviderIsService>(), parentNamer.Operation,
+                "o.ThirdPartyClients(t => t.ParentNames(...))", "an internal read at the parent's level it names, Level = ScopeLevel.Parent, an IOperation<string> and IParentScopedOperation",
+                d => d.Level == ScopeLevel.Parent && !d.Platform && !d.Unscoped && !d.CallerScoped && d.Effects == Effects.Read, typeof(string));
         }
         var dispatcher = services.GetService<Dispatcher>();
         var all = services.GetRequiredService<ThirdPartyResources>().All;

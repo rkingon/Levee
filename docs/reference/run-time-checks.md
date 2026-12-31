@@ -669,6 +669,12 @@ Step … sends … as a write, but it only reads. Fix: ReadAsync for a read, or 
 … is a job's discard, and sent …, a write: what a discard does is its own unit's, so its record covers all of it. Fix: write it in …'s handler, through its ports.
 ```
 
+### Discard under parent
+
+```text wrap
+… declares a discard (…), and it's enqueued by a client a member consented to at a parent: the discard runs later from the job's end, which keeps nothing to hold it to that parent. Fix: enqueue it from a client consented in the partition, or from the member's own session; work through the parent's client enqueues only operations that declare no discard.
+```
+
 ### Discard unwritable
 
 ```text wrap
@@ -801,6 +807,18 @@ IExternalEffects.OnceAsync(…) …: an effect outside the platform is declared 
 Page … of … answered not done, with the cursor it was sent as its next: the walk would read the same page forever. Fix: answer the cursor past the page's last root as Next, and Done once a page reads fewer roots than it asks for.
 ```
 
+### Parent incomplete
+
+```text wrap
+Job … was queued under a member's consent at a parent, and its row doesn't hold all of it (the parent, the client, the words, a member's, who enqueued it), so it isn't run. Fix: nothing to fix in the app: such a job is only ever enqueued whole by Levee; a row changed by hand is cancelled.
+```
+
+### Parent unrestored
+
+```text wrap
+A job … under a member's consent at … was restored as …, held to …. Fix: in the app's IJobPrincipals, hand back the member's own principal (job.Subject, an IMemberPrincipal): Levee holds the run to the parent the job was queued under.
+```
+
 ### Process deadline
 
 ```text wrap
@@ -825,6 +843,12 @@ A process of … is started with a deadline, and a process's steps are operation
 … can't start a process: its input … is a secret, and a process's input is stored. Fix: pass a reference to it, or seal them: AddLeveeJobs(sealSecrets: true) with Oxbow's AddArgsEncryption.
 ```
 
+### Secret under parent
+
+```text wrap
+… carries a secret (…), and it's enqueued by a client a member consented to at a parent, whose jobs are never sealed. Fix: enqueue it from a client consented in the partition, or from the member's own session.
+```
+
 ### Settled outside platform
 
 ```text wrap
@@ -841,6 +865,12 @@ IExternalEffects.… was called from …, …: a marker is settled by the platfo
 
 ```text wrap
 … starts a process as …, a caller held to a parent (IParentScopedPrincipal): its steps would run later, as whoever started it, where nothing holds them to that parent. Fix: do the partition's work in the write the parent's caller sends; work that follows it is started by an operation the partition's own caller, or the platform, sends.
+```
+
+### Started by parent delegate
+
+```text wrap
+… starts a process as …, a client a member consented to at a parent: its steps would run later, where nothing holds them to that parent or the member's membership of it. Fix: do the partition's work in the write the client sends; work that follows it is started by an operation the member's own session, or the platform, sends.
 ```
 
 ### Started from read

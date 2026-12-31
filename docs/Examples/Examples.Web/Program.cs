@@ -1,12 +1,14 @@
 using Examples.Contracts;
 using Examples.Web;
 using Examples.Web.Components;
+using Levee.Assistant;
 using Levee.Client;
 using Levee.Generated;
 using Levee.Web;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.AI;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -29,6 +31,13 @@ builder.Services.AddLeveeWeb(o =>
 builder.Services.AddLeveeClient(LeveeWebCatalog.Catalog, http => http.BaseAddress = new Uri(builder.Configuration["Levee:Platform"]!))
     .AddHttpMessageHandler<ForwardAccessToken>();
 builder.Services.AddTransient<ForwardAccessToken>().AddHttpContextAccessor();
+// end-snippet
+
+// begin-snippet: assistant-compose
+// The person's operations as tools, each call the platform's to judge as them. None asks first unless the app says so (o.RequiresApproval).
+builder.Services.AddLeveeAssistant();
+// The app's model, its tool calls run as a reply asks for them; Assistant.Model stands in for the app's provider's own client.
+builder.Services.AddChatClient(Assistant.Model).UseFunctionInvocation();
 // end-snippet
 
 // begin-snippet: web-sign-in
@@ -64,6 +73,7 @@ app.MapAgentDriveConsent();
 app.MapLeveeWeb<App>();
 // end-snippet
 app.MapFunnel();
+app.MapAssistant();
 
 app.Run();
 

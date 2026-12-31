@@ -483,6 +483,25 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         return pinned.Member || joining ? pinned : throw new NotAMemberException();
     }
 
+    /// <summary>
+    /// Holds a partition's transaction, its member pinned already, to the parent a member's consent there is at: the partition's
+    /// parent as the pin found it (its mapping row held for share in a write) is that parent, and the member's own membership
+    /// of it is what the pin found there (its row held likewise), never their membership of the partition alone.
+    /// </summary>
+    private async Task HeldUnderAsync(string consentedAt, PinnedRoles pinned, CancellationToken ct)
+    {
+        var parent = await db.Database.SqlQuery<string>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+            "select coalesce(current_setting('levee.parent', true), '') as \"Value\"")).SingleAsync(ct);
+        if (parent != LeveeSchema.PinnedParent + consentedAt)
+        {
+            throw new ParentElsewhereException();
+        }
+        if (pinned.ParentDeclared is null)
+        {
+            throw new NotAMemberException();
+        }
+    }
+
     private async Task<PinnedRoles> PinnedAsync(CancellationToken ct)
     {
         var row = await db.Database.SqlQuery<PinRow>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
@@ -871,7 +890,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     /// migration's, on a table both read) would hold this one forever.
     /// </summary>
     private Task<IsolationTarget> ScopeAsync(string key, string platform, Enqueuer caller, bool membered, string access, CancellationToken ct, bool guest = false,
-        string joining = "", string bound = "", bool sent = false, string holder = "", bool everyHolder = false, bool parentWrite = false) => db.Database.SqlQuery<IsolationTarget>($"""
+        string joining = "", string bound = "", bool sent = false, string holder = "", bool everyHolder = false, bool parentWrite = false, string consentedAt = "") => db.Database.SqlQuery<IsolationTarget>($"""
         select inet_server_addr()::text as "Address", inet_server_port()::text as "Port", extract(epoch from pg_postmaster_start_time())::text as "Started",
           current_database()::text as "Database", current_user::text as "Role", current_setting('search_path') as "SearchPath"
         from (select set_config('levee.scope', {key}, true), set_config('levee.platform', {platform}, true),
@@ -880,7 +899,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
           set_config('levee.member', '', true), set_config('levee.access', {access}, true), set_config('levee.guest', {(guest ? "on" : "")}, true),
           set_config('levee.joining', {joining}, true), set_config('levee.job_bound', {bound}, true),
           set_config('levee.holder', {holder}, true), set_config('levee.holders', {(everyHolder ? "any" : "")}, true),
-          set_config('levee.parent_write', {(parentWrite ? "on" : "")}, true),
+          set_config('levee.parent_write', {(parentWrite ? "on" : "")}, true), set_config('levee.caller_parent', {consentedAt}, true),
           case when {sent} then set_config('lock_timeout',
             (extract(epoch from least(coalesce(nullif(current_setting('lock_timeout')::interval, '0'), '5s'), '5s')) * 1000)::bigint::text, true) end) as scoped
         """).SingleAsync(ct);
@@ -1273,6 +1292,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             // A target the Host's start didn't reach (a connection chosen per call, a server restarted since) is checked here.
             // A member names the parent it's at; a caller held to a parent is held there by its credentials, member or not.
             var memberAtParent = scope.Parent is not null && principal is IMemberPrincipal and not IParentScopedPrincipal;
+            var consentedAt = ParentBound.Of(principal);
             var target = await ScopeAsync(scope.Key ?? "", scope.Platform ? "on" : "off", Enqueuer.Of(principal),
                 principal is IMemberPrincipal && !(scope.Parent is not null && principal is IParentScopedPrincipal),
                 CredentialLimits.Stored(principal) is { } access ? System.Text.Json.JsonSerializer.Serialize(access) : "", ct, Guests.Confined(principal),
@@ -1280,7 +1300,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 DeliveryBound.Of(principal) is { } bound ? System.Text.Json.JsonSerializer.Serialize(bound) : "",
                 sent: witness is Observation { SentFrom.By: Sender.Kind.Handler or Sender.Kind.Check }, holder: scope.Holder ?? "", everyHolder: scope.EveryHolder,
                 // A member's own write at their parent's level writes its rows; an invitee's acceptance there joins and writes none.
-                parentWrite: memberAtParent && !scope.ReadOnly && join is null);
+                parentWrite: memberAtParent && !scope.ReadOnly && join is null, consentedAt: consentedAt ?? "");
             await IsolatedAsync(target, ct);
             // Before the parent's pin, which reads levee_scope(): a member's transaction has none until its membership pins it, or
             // a person's joining write joins them.
@@ -1291,6 +1311,10 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             {
                 roles = await PinMemberAsync(target, scope, principal, joining: join is not null, ct);
                 parentPinned = true;
+                if (consentedAt is not null)
+                {
+                    await HeldUnderAsync(consentedAt, roles, ct);
+                }
                 if (join is not null && !scope.ReadOnly)
                 {
                     (roles, joined) = await JoinAsync(join, roles, ct);
@@ -1298,6 +1322,10 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             }
             else if (memberAtParent)
             {
+                if (consentedAt is not null && consentedAt != scope.Parent)
+                {
+                    throw new ParentElsewhereException();
+                }
                 roles = await PinParentMemberAsync(target, scope.Parent!, principal, joining: join is not null, ct);
                 if (join is not null && !scope.ReadOnly)
                 {
