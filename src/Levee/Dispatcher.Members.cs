@@ -31,6 +31,34 @@ public sealed partial class Dispatcher
         }
     }
 
+    /// <summary>
+    /// The access words <paramref name="subject"/> holds at <paramref name="parent"/>'s level, read as their own unit opens there:
+    /// what their roles in its membership grant, as the dispatcher holds them there; null when they're no member of it. What a
+    /// consent at the parent grants of the words asked, and the most any call under it holds. A failure to read is thrown.
+    /// </summary>
+    internal async Task<IReadOnlySet<string>?> ParentMemberGrantsAsync(string subject, string parent, CancellationToken ct)
+    {
+        await using var services = OwnedScope.Of(scopes, log, "a member's roles at a parent");
+        var factory = services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
+        IUnitOfWork unit;
+        try
+        {
+            unit = await factory.BeginAsync(new WorkScope(null, ReadOnly: true) { Parent = parent }, new Member(subject), Unwitnessed.Instance, ct);
+        }
+        catch (Exception e) when (factory.Classify(e) is { Code: LeveeErrors.NotAMember })
+        {
+            return null;
+        }
+        await using (unit)
+        {
+            return Held(unit)?.Access;
+        }
+    }
+
+    /// <summary>The parents <paramref name="subject"/> is a member of, read as their own unscoped unit: none where the installation has no parents' memberships.</summary>
+    internal async Task<IReadOnlyList<string>> MemberParentsAsync(string subject, CancellationToken ct) =>
+        [.. (await MemberStandingAsync(subject, [], ct)).Memberships.Where(m => m.Level == ScopeLevel.Parent).Select(m => m.Partition)];
+
     /// <summary><paramref name="subject"/>'s partitions, each with their roles, read as their own unscoped unit.</summary>
     internal Task<IReadOnlyList<Membership>> MemberPartitionsAsync(string subject, CancellationToken ct) =>
         InUnitAsync(new WorkScope(null, ReadOnly: true) { Unscoped = true }, new Member(subject), "a member's partitions",

@@ -494,8 +494,10 @@ public sealed class ConsentPartition
         (Key, Name, Direct, Parent, Chosen, Level) = (key, name, direct, parent, chosen, level);
 
     /// <summary>
-    /// What a consent here acts at: a partition, or one of its sub-scopes (<see cref="ScopeLevel.Partition"/>). Kept for the choices a
-    /// later release may offer beside it.
+    /// What a consent here acts at: a partition, or one of its sub-scopes (<see cref="ScopeLevel.Partition"/>); or, where the Host
+    /// takes them (<c>t.ParentConnections()</c>), a whole parent (<see cref="ScopeLevel.Parent"/>), every partition under it, those
+    /// made later included, and its own level: <see cref="Parent"/> is that parent, <see cref="Name"/> what the app calls it, and
+    /// <see cref="Key"/> a value sealed to this consent, never the parent's key. Never chosen for the member over a partition.
     /// </summary>
     public ScopeLevel Level { get; }
 
@@ -504,17 +506,21 @@ public sealed class ConsentPartition
 
     /// <summary>
     /// The parent whose membership reaches it, its key, where the member is one of that parent's members (beside a membership of
-    /// their own or without one); null otherwise. Data for the app's page; Levee's says "through an organization" and shows no key.
+    /// their own or without one); for a whole parent's choice, that parent; null otherwise. Data for the app's page; Levee's shows
+    /// no parent's key.
     /// </summary>
     public string? Parent { get; }
 
     /// <summary>The partition whose words the page shows, and the radio checked.</summary>
     public bool Chosen { get; }
 
-    /// <summary>Its key, what's posted.</summary>
+    /// <summary>What's posted: a partition's key; a whole parent's, a value sealed to this consent.</summary>
     public string Key { get; }
 
-    /// <summary>What it's called, its key where the app names none; a sub-scope by its partition's name, <c>Acme (live)</c>.</summary>
+    /// <summary>
+    /// What it's called, its key where the app names none; a sub-scope by its partition's name, <c>Acme (live)</c>; a whole parent by
+    /// the app's name for it, or "An organization you belong to", never its key.
+    /// </summary>
     public string Name { get; }
 }
 
@@ -613,7 +619,10 @@ public sealed class ConsentForm
     /// <summary>The client, the resource, the words and when it was given.</summary>
     public Consent Consent { get; }
 
-    /// <summary>What its scope key is called, its key where the app names none; a sub-scope by its partition's name, <c>Acme (live)</c>.</summary>
+    /// <summary>
+    /// What its scope key is called, its key where the app names none; a sub-scope by its partition's name, <c>Acme (live)</c>; one
+    /// across a whole parent (<see cref="Consent.Parent"/>) by the parent's name, never its key.
+    /// </summary>
     public string Where { get; }
 
     /// <summary>Revokes it, a button alone.</summary>

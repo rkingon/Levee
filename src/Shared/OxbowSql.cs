@@ -75,6 +75,15 @@ internal static class OxbowSql
     public const string CallerHolderSetting = "levee.caller_holder";
 
     /// <summary>
+    /// The parent the unit of work's caller acts under by a member's consent there (0.33.0), blank for any other: a job of
+    /// <see cref="ParentKind"/> is enqueued only naming it, and no other kind while it's set.
+    /// </summary>
+    public const string CallerParentSetting = "levee.caller_parent";
+
+    /// <summary>The kind of an operation's job a client a member consented to at a parent enqueues: one no worker before 0.33.0 runs.</summary>
+    public const string ParentKind = "levee_operation_parent";
+
+    /// <summary>
     /// Oxbow's tables, then <see cref="Guard"/>: what <c>dotnet levee db schema --jobs</c> installs. Safe to run again: each of
     /// Oxbow's migrations runs only where the version Oxbow records is below it, so tables at this release's version are
     /// left as they are and older ones are migrated up to it.
@@ -331,7 +340,7 @@ internal static class OxbowSql
                 (caller -> 2 = 'null' and caller -> 3 = 'false')
                   or (coalesce(caller ->> 2, '') = {schema}.levee_scope() and caller -> 3 = to_jsonb({schema}.levee_scope() = ''))
               -- An operation's job holds its attempt as its run's own unit of work, where its caller may act, as it enqueued it.
-              when holding then kind in ('levee_operation', 'levee_operation_sealed')
+              when holding then kind in ('levee_operation', 'levee_operation_sealed', '{ParentKind}')
                 and ({schema}.levee_platform() or caller -> 2 = 'null'
                   or caller ->> 2 in ({schema}.levee_scope(), current_setting('{CallerScopeSetting}', true)))
               when kind in ('levee_process', 'levee_process_sealed') then {schema}.levee_platform()
@@ -360,7 +369,7 @@ internal static class OxbowSql
                 or coalesce(metadata -> '{EnqueuedBy}' ->> 'holder', '') = coalesce(current_setting('levee.holder', true), '')
               else coalesce(metadata -> '{EnqueuedBy}' ->> 'holder', '') = coalesce(current_setting('{CallerHolderSetting}', true), '')
               end)
-            and (kind not in ('levee_operation', 'levee_process')
+            and (kind not in ('levee_operation', 'levee_process', '{ParentKind}')
               or coalesce(public.levee_oxbow_field(args, 'holder') #>> '{"{}"}', '') = coalesce(metadata -> '{EnqueuedBy}' ->> 'holder', ''))
           $$;
         revoke all on function public.levee_oxbow_holds(text, jsonb, jsonb) from public;
@@ -373,8 +382,20 @@ internal static class OxbowSql
             and metadata ? '{EnqueuedBy}'
             and public.levee_oxbow_runs_as(kind, public.levee_oxbow_caller(kind, args, metadata), holding => false)
             and public.levee_oxbow_holds(kind, args, metadata)
+            -- Under a member's consent at a parent, its own kind alone, naming that parent in its stamp and its envelope; any other
+            -- transaction, never that kind.
+            and coalesce(metadata -> '{EnqueuedBy}' ->> 'parent', '') = coalesce(current_setting('{CallerParentSetting}', true), '')
+            and (kind = '{ParentKind}') = (coalesce(current_setting('{CallerParentSetting}', true), '') <> '')
             and case
               when kind in ('levee_operation', 'levee_process') then public.levee_oxbow_caller(kind, args, '{"{}"}') = public.levee_oxbow_caller(kind, args, metadata)
+              when kind = '{ParentKind}' then jsonb_typeof(args) = 'object'
+                and jsonb_build_array(public.levee_oxbow_field(args, 'subject'), public.levee_oxbow_field(args, 'system'),
+                  coalesce(public.levee_oxbow_field(args, 'scope'), 'null'), coalesce(public.levee_oxbow_field(args, 'unscoped'), 'false'))
+                  = public.levee_oxbow_caller(kind, args, metadata)
+                and coalesce(metadata -> '{EnqueuedBy}' ->> 'parent', '') <> ''
+                and public.levee_oxbow_field(args, 'parent') #>> '{"{}"}' = metadata -> '{EnqueuedBy}' ->> 'parent'
+                and coalesce(public.levee_oxbow_field(args, 'client') #>> '{"{}"}', '') <> ''
+                and public.levee_oxbow_field(args, 'access') is not null
               else kind in ('levee_operation_sealed', 'levee_process_sealed')
               end
           $$;
@@ -406,7 +427,7 @@ internal static class OxbowSql
             target text;
           begin
             select j.kind, j.args, j.metadata into found_job from public.{prefix}job j
-              where j.id = job and j.kind in ('levee_operation', 'levee_operation_sealed', 'levee_process', 'levee_process_sealed');
+              where j.id = job and j.kind in ({LeveeKinds});
             if not found then
               return null;
             end if;
@@ -457,7 +478,7 @@ internal static class OxbowSql
         .Where(f => f.IsLiteral && f.FieldType == typeof(string)).Select(f => $"'{((string)f.GetRawConstantValue()!).Replace("'", "''", StringComparison.Ordinal)}'"));
 
     /// <summary>The kinds an operation's or a process's job of Levee's is queued as: what staff retry and cancel, and nothing else.</summary>
-    internal const string LeveeKinds = "'levee_operation', 'levee_operation_sealed', 'levee_process', 'levee_process_sealed'";
+    internal const string LeveeKinds = "'levee_operation', 'levee_operation_sealed', '" + ParentKind + "', 'levee_process', 'levee_process_sealed'";
 
     /// <summary>
     /// Staff's reach into the queue, through Levee's admin operations alone: each function refuses a transaction that isn't the

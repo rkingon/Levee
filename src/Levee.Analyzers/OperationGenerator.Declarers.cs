@@ -19,6 +19,8 @@ public sealed partial class OperationGenerator
 
     internal static readonly Declaring StaffDelegates = new("Levee.SignIn.StaffDelegates", "Levee.Identity.LeveeThirdPartyClients", "Staff");
 
+    internal static readonly Declaring ParentDelegates = new("Levee.SignIn.ParentDelegates", "Levee.Identity.LeveeThirdPartyClients", "ParentConnections");
+
     /// <summary>A member as an assembly that calls it names it: an extension by its declaration, a generic one unbound.</summary>
     internal static string? MemberId(IMethodSymbol method) => (method.ReducedFrom ?? method).OriginalDefinition.GetDocumentationCommentId();
 
@@ -72,7 +74,7 @@ public sealed partial class OperationGenerator
                 }
             }
         }
-        foreach (var declaring in new[] { Guests, ThirdPartyClients, StaffDelegates })
+        foreach (var declaring in new[] { Guests, ThirdPartyClients, StaffDelegates, ParentDelegates })
         {
             var published = Published(compilation, declaring.Metadata);
             var declarers = new HashSet<IMethodSymbol>(uses.Where(u => u.Value.Any(m => declaring.Is(m) || MemberId(m) is { } id && published.Contains(id))).Select(u => u.Key),

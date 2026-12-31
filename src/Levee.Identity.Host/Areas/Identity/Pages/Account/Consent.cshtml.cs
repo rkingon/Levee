@@ -17,8 +17,9 @@ namespace Levee.Identity.Pages.Account;
 /// which answers nothing.
 /// </summary>
 [Authorize(AuthenticationSchemes = "Identity.Application")]
-internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartyStore store, ThirdPartyResources resources, Dispatcher dispatcher,
-    IOpenIddictApplicationManager applications, PartitionNames names, Delegates delegates, ConsentChoices choices) : PageModel, IStatedPage
+internal sealed partial class ConsentModel(UserManager<IdentityUser> users, ThirdPartyStore store, ThirdPartyResources resources, Dispatcher dispatcher,
+    IOpenIddictApplicationManager applications, PartitionNames names, ParentNames parentNames, Delegates delegates, ConsentChoices choices, LeveeIdentityOptions options,
+    Microsoft.Extensions.Logging.ILogger<ConsentModel> log) : PageModel, IStatedPage
 {
     /// <summary>Staff connect it for themselves: each word theirs to select, none in a partition.</summary>
     public bool Staff { get; private set; }
@@ -170,7 +171,9 @@ internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartySt
         }
         var command = selecting ? (string?)Request.Form[ThirdParty.SelectField] : null;
         var start = Cursor(command);
-        var chosen = (selecting ? (string?)Request.Form[ThirdParty.PartitionField] : (string?)Request.Query[ThirdParty.PartitionField]) is { Length: > 0 } key ? key : null;
+        // A parent's choice comes sealed to this consent; one that doesn't open chooses nothing, never a partition of its text.
+        var chosen = ConsentShown.Kept(HttpContext, asked.Id, selecting ? (string?)Request.Form[ThirdParty.PartitionField] : (string?)Request.Query[ThirdParty.PartitionField]);
+        var parents = options.ThirdParty?.Parents == true;
         Changed = !selecting && Request.Query[ThirdParty.ChangedMarker] == "1";
         var applicationId = (await applications.GetIdAsync(application, ct))!;
         ConsentReach reach;
@@ -178,10 +181,17 @@ internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartySt
         try
         {
             var connected = await delegates.ConnectedAsync(subject, application, resource.Id, ct);
-            reach = await choices.ReadAsync(subject, chosen is null ? connected : [chosen, .. connected], start, Delegates.Subscopes(asked), ct);
-            Choices = [.. reach.Choices];
-            Chosen = Choices.FirstOrDefault(c => c.Key == chosen)?.Key ?? (Choices.Count > 0 ? Choices[0].Key : null);
-            if (Chosen is not null)
+            reach = await choices.ReadAsync(subject, chosen is null ? connected : [chosen, .. connected], start, Delegates.Subscopes(asked), ct, parents);
+            ParentLabels = await parentNames.OfAsync(subject, [.. reach.Choices.Where(c => c.Level == ScopeLevel.Parent).Select(c => c.Parent!)], ct);
+            Choices = [.. Labelled(reach.Choices)];
+            // A parent is chosen by the member alone, or where nothing narrower is offered: never preselected over a partition.
+            Chosen = Choices.FirstOrDefault(c => c.Key == chosen)?.Key
+                ?? Choices.FirstOrDefault(c => c.Level == ScopeLevel.Partition)?.Key ?? (Choices.Count > 0 ? Choices[0].Key : null);
+            if (ThirdParty.ChosenParent(Chosen) is { } parent)
+            {
+                held = await dispatcher.ParentMemberGrantsAsync(subject, parent, ct);
+            }
+            else if (Chosen is not null)
             {
                 held = await dispatcher.MemberGrantsAsync(subject, Chosen, ct);
             }
@@ -198,12 +208,41 @@ internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartySt
         }
         Words = [.. lines.Where(l => held?.Contains(l.Word) == true).Select(l => new ConsentWord(l.Word, l.Line, writes.Contains(l.Word), selected: true, isNew: false))];
         Omitted = [.. lines.Where(l => held?.Contains(l.Word) != true).Select(l => new ConsentWord(l.Word, l.Line, writes.Contains(l.Word), selected: false, isNew: false))];
-        Names = await names.OfAsync(subject, Partitions, ct);
+        var partitionNames = await names.OfAsync(subject, [.. Partitions.Where(k => ThirdParty.ChosenParent(k) is null)], ct);
+        Names = new Dictionary<string, string>(partitionNames.Concat(Choices.Where(c => c.Level == ScopeLevel.Parent)
+            .Select(c => KeyValuePair.Create(c.Key, ParentLabels.GetValueOrDefault(c.Parent!, ParentNames.Unnamed)))), StringComparer.Ordinal);
         Show = ShowCommand + (start is null ? "" : ConsentShown.Seal(HttpContext, start));
         More = reach.Next is { } next ? MoreCommand + ConsentShown.Seal(HttpContext, next) : null;
         Shown = ConsentShown.Seal(HttpContext, new MemberShown(Id, applicationId, [.. Words.Select(w => w.Word)],
-            [.. Words.Where(w => w.Mutates).Select(w => w.Word)], [.. Partitions]));
+            [.. Words.Where(w => w.Mutates).Select(w => w.Word)], [.. Partitions], Chosen));
     }
+
+    /// <summary>What each parent offered is called by the app's read; one it doesn't name is absent.</summary>
+    private IReadOnlyDictionary<string, string> ParentLabels { get; set; } = new Dictionary<string, string>();
+
+    /// <summary>Whether the chosen key is a whole parent's: the page says the client acts in all of it.</summary>
+    public bool ChosenIsParent => ThirdParty.ChosenParent(Chosen) is not null;
+
+    /// <summary>
+    /// The choices the page can tell apart: every partition, and each parent by a label no other parent offered shares (its name,
+    /// or, for the one parent the app names none of, said plainly); parents sharing one are offered none of them as a whole, since
+    /// nothing would tell them apart without their keys.
+    /// </summary>
+    private IEnumerable<ConsentChoice> Labelled(IReadOnlyList<ConsentChoice> offered)
+    {
+        var shared = offered.Where(c => c.Level == ScopeLevel.Parent).GroupBy(c => ParentLabels.GetValueOrDefault(c.Parent!, ParentNames.Unnamed), StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Count() > 1).SelectMany(g => g).Select(c => c.Key).ToHashSet(StringComparer.Ordinal);
+        if (shared.Count > 0)
+        {
+            LogIndistinctParents(log, shared.Count);
+        }
+        return offered.Where(c => !shared.Contains(c.Key));
+    }
+
+    [Microsoft.Extensions.Logging.LoggerMessage(Microsoft.Extensions.Logging.LogLevel.Warning, "A member belongs to {Count} organizations the consent page would call by one name, "
+        + "the app's or none, so it offers none of them as a whole: nothing would tell them apart without their keys. "
+        + "Fix: name each apart, o.ThirdPartyClients(t => t.ParentConnections().ParentNames(org => new <YourNameOrganization>(org))), its read answering a name no other of the member's organizations has.")]
+    private static partial void LogIndistinctParents(Microsoft.Extensions.Logging.ILogger logger, int count);
 
     // Where a page of the member's reach starts: the cursor a selection carries, none for the first page or one that doesn't open.
     private ReachCursor? Cursor(string? command) => command switch
@@ -244,15 +283,18 @@ internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartySt
     }
 
     public object State() => new ConsentState(Refused, ClientName, ClientHost, RedirectHost, Loopback, Registered, ResourceName,
-        Words, [.. Choices.OrderByDescending(c => c.Key == Chosen).Select(c => new ConsentPartition(c.Key, Names.GetValueOrDefault(c.Key, c.Key), c.Direct, c.Parent, c.Key == Chosen))],
+        Words, [.. Choices.OrderByDescending(c => c.Key == Chosen).Select(c => new ConsentPartition(Wire(c.Key), Names.GetValueOrDefault(c.Key, c.Key), c.Direct, c.Parent, c.Key == Chosen, c.Level))],
         Refused is null && Asked.Count > 0
             ? AppPages.Form(HttpContext, Action, [.. Posted, (ThirdParty.ConsentField, Id.ToString()), (ThirdParty.ShownField, (string?)Shown)])
             : null,
         Consents, Staff, Refused is null && Staff ? AppPages.Form(HttpContext, SelectAction, (ThirdParty.ShownField, Shown)) : null,
         Omitted,
         Refused is null && !Staff ? AppPages.Form(HttpContext, SelectAction, (ThirdParty.SelectField, Show)) : null,
-        Refused is null && !Staff && More is not null ? AppPages.Form(HttpContext, SelectAction, (ThirdParty.SelectField, More), (ThirdParty.PartitionField, Chosen)) : null,
+        Refused is null && !Staff && More is not null ? AppPages.Form(HttpContext, SelectAction, (ThirdParty.SelectField, More), (ThirdParty.PartitionField, Chosen is null ? null : Wire(Chosen))) : null,
         Changed);
+
+    /// <summary>What a choice's radio posts: a partition's key, a parent's sealed to this consent.</summary>
+    public string Wire(string key) => ConsentShown.Wire(HttpContext, Id, key);
 
     /// <summary>The request posted back with the answer: the client's own fields, never those the provider keeps beside them.</summary>
     public IEnumerable<(string Name, string? Value)> Posted => Asked.Where(a => !ThirdParty.Added(a.Key)).Select(a => (a.Key, (string?)a.Value));

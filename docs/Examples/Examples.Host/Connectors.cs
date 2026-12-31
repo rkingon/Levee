@@ -24,6 +24,14 @@ internal static class Connectors
         o.ThirdPartyClients(t => t.Subscopes("live", "test").PartitionNames(tenant => new NameTenant(tenant)));
     // end-snippet
 
+    // begin-snippet: third-party-clients-whole-organizations
+    // As above, and a member connecting a client to a whole organization of theirs, every project in it and its own level:
+    // offered by the organization's name, never its key, and never chosen for them over a project.
+    public static LeveeIdentityOptions TakeWholeOrganizations(this LeveeIdentityOptions o) =>
+        o.ThirdPartyClients(t => t.Subscopes("live", "test").PartitionNames(tenant => new NameTenant(tenant))
+            .ParentConnections().ParentNames(organization => new NameOrganization(organization)));
+    // end-snippet
+
     // begin-snippet: staff-connections
     // The platform's staff connecting a client of their own (any MCP client), for the words the resource offers staff: each
     // connection begun by a sign-in of its own, under their staff grant. An hour and no refresh unless set otherwise, as here

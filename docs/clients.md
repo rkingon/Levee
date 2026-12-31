@@ -680,7 +680,9 @@ var mcp = builder.Services.AddMcpServer().WithHttpTransport()
   token as `/ops` makes it ([Sign-in](sign-in.md#third-party-clients) has the server). A failure answers as a tool error holding the problem body HTTP sends.
 - **Listed by the caller's grants**: `tools/list` shows each caller the tools the access policy's `ListsAsync` lists to
   them, within their credential's access words, less what the app's admissions would refuse them whatever the input, so an agent holding one narrow grant isn't
-  handed every tool it can never call; a delegate's, less what its member's roles in its partition don't grant. It only
+  handed every tool it can never call; a delegate's, less what its member's roles in its partition don't grant; one a member
+  connected to a whole organization, at the organization, every tool it may use somewhere in it, less what it could never run
+  (a join, a stream, every scope's or no one's, its own scope's). It only
   hides: a hidden tool called anyway is judged as before
   ([Security](security.md#what-a-caller-is-shown)). `GET /ops` lists the same way, and at the place a member names
   (`?scope=<scope key>`, `?parent=<parent>`), by their roles there;
@@ -748,7 +750,8 @@ operation, named by `Levee.Mcp`.
 ### Third-party clients
 
 Claude's and ChatGPT's connectors, and any MCP client of someone else's, act for a member who consented to them, in a
-partition they reach by a membership of their own or through their organization's, once the Host takes them with Levee.Identity (`o.ThirdPartyClients()` in `AddLeveeHost(host => host.Identity(...))`). A client is known by its own metadata
+partition they reach by a membership of their own or through their organization's, or, where the Host offers it, across a
+whole organization of theirs ([Sign-in](sign-in.md#a-whole-organization)), once the Host takes them with Levee.Identity (`o.ThirdPartyClients()` in `AddLeveeHost(host => host.Identity(...))`). A client is known by its own metadata
 document, its client id the https URL the Host fetches it from, or registers itself where the Host turns on dynamic
 registration (`t.DynamicRegistration()`, off by default); an endpoint marked `LeveeResource` serves the resource's
 metadata, and is the only one a token is issued for. All of it is [Sign-in](sign-in.md#third-party-clients)'s.

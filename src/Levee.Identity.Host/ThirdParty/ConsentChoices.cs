@@ -2,8 +2,12 @@ using Microsoft.Extensions.Logging;
 
 namespace Levee.Identity;
 
-/// <summary>A key a member's consent may act at: a partition they reach, or one of its sub-scopes.</summary>
-internal sealed record ConsentChoice(string Key, string? Parent, bool Direct);
+/// <summary>
+/// A key a member's consent may act at: a partition they reach, or one of its sub-scopes, <paramref name="Parent"/> the parent it's
+/// reached through; or, at <see cref="ScopeLevel.Parent"/>, a parent they're a member of, its <paramref name="Key"/> what its
+/// choice posts (<see cref="ThirdParty.ParentChoice"/>) and <paramref name="Parent"/> the parent itself.
+/// </summary>
+internal sealed record ConsentChoice(string Key, string? Parent, bool Direct, ScopeLevel Level = ScopeLevel.Partition);
 
 /// <summary>
 /// The keys a consent page offers: those named (the client's connection, the choice in hand) wherever they fall, then a page of
@@ -26,7 +30,20 @@ internal sealed partial class ConsentChoices(Dispatcher dispatcher, ILogger<Cons
 
     private int warned;
 
-    public async Task<ConsentReach> ReadAsync(string subject, IReadOnlyCollection<string> named, ReachCursor? after, IReadOnlyCollection<string> subscopes, CancellationToken ct)
+    /// <param name="parents">Whether the parents <paramref name="subject"/> is a member of are choices too (<c>t.ParentConnections()</c>): on every page, after its partitions.</param>
+    public async Task<ConsentReach> ReadAsync(string subject, IReadOnlyCollection<string> named, ReachCursor? after, IReadOnlyCollection<string> subscopes, CancellationToken ct,
+        bool parents = false)
+    {
+        var reached = await PartitionsAsync(subject, [.. named.Where(k => ThirdParty.ChosenParent(k) is null)], after, subscopes, ct);
+        if (!parents)
+        {
+            return reached;
+        }
+        var own = (await dispatcher.MemberParentsAsync(subject, ct)).Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
+        return reached with { Choices = [.. reached.Choices, .. own.Select(p => new ConsentChoice(ThirdParty.ParentChoice(p), p, Direct: true, ScopeLevel.Parent))] };
+    }
+
+    private async Task<ConsentReach> PartitionsAsync(string subject, IReadOnlyCollection<string> named, ReachCursor? after, IReadOnlyCollection<string> subscopes, CancellationToken ct)
     {
         var partitions = named.Select(k => new WorkScope(k, ReadOnly: true).Partition!).Distinct(StringComparer.Ordinal).ToList();
         IReadOnlyList<Reached> pinned, page;
@@ -54,6 +71,10 @@ internal sealed partial class ConsentChoices(Dispatcher dispatcher, ILogger<Cons
         Observed(await dispatcher.MemberReachAsync(subject, partitions, after: null, limit: 0, ct)) is { } reach
             ? reach.Named.Select(r => r.Partition).ToHashSet(StringComparer.Ordinal)
             : (await dispatcher.MemberPartitionsAsync(subject, ct)).Select(m => m.Partition).Where(partitions.Contains).ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>Of <paramref name="parents"/>, those <paramref name="subject"/> is a member of now: what a parent's name is read for.</summary>
+    public async Task<IReadOnlySet<string>> ParentsAsync(string subject, IReadOnlyCollection<string> parents, CancellationToken ct) =>
+        (await dispatcher.MemberParentsAsync(subject, ct)).Where(parents.Contains).ToHashSet(StringComparer.Ordinal);
 
     // Whether the installation answered, said once each time it stops answering.
     private MemberReach? Observed(MemberReach? reach)

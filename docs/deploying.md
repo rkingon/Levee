@@ -142,6 +142,21 @@ answer (`access_denied`, the request answered), and the client starts the connec
 answered by a 0.33 one, comes back to the page, nothing granted. Consents given and tokens issued under 0.32 hold as they
 are, and refresh as before.
 
+**A whole organization's connections** (`t.ParentConnections()`, [Sign-in](sign-in.md#a-whole-organization)) are off until
+the Host turns them on, and need nothing more of the database than the steps above: the Tool's grants teach the queue's guard
+their jobs' kind. Turn them on last:
+
+4. **Every Host that validates, introspects, redeems or revokes tokens, and every queue worker, on 0.33.** A 0.32 Host makes
+   no caller of such a token and redeems none, but neither lists nor revokes its consent on Connected apps, and its
+   introspection would answer it active; a 0.32 worker never runs such a job, but can spend its attempts on its unknown kind
+   and discard it.
+5. **Then `t.ParentConnections()`**, with the app's `[SignedIn(Caller.ParentDelegate)]` record, its policy's arm, and
+   `t.ParentNames(...)` where its organizations have names.
+
+To roll a Host or a worker back below 0.33 once it's on, turn it off first, let the queue drain, and retry as staff any such
+job a 0.32 worker discarded once the workers are back on 0.33. A Host that turns it off honors no such token from then on,
+and still lists and revokes such consents.
+
 ### From 0.26 to 0.27
 
 0.27 inserts, cancels and retries a job through Oxbow's own functions (`oxbow_job_insert`, `oxbow_job_cancel`,

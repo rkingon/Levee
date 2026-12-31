@@ -130,6 +130,11 @@ internal sealed record StaffConnection(string Subject, string Client, IReadOnlyS
     public override SubjectKind Kind => SubjectKind.Operator;
 }
 
+// A third-party client (an MCP connector) a member connected to a whole organization: every project under it and its own level,
+// each call held to their membership of it then, the words they consented to, and the client.
+[SignedIn(Caller.ParentDelegate)]
+internal sealed record ConnectedOrganizationApp(string Subject, string ParentKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IParentDelegatePrincipal;
+
 // An organization's server: each project under it a call names, held there by the database, and the access words it was issued.
 [SignedIn(Caller.ParentClient)]
 internal sealed record OrganizationClient(string Subject, string ParentKey, IReadOnlySet<string> Access) : Principal(Subject), IParentScopedPrincipal, IAccessLimitedPrincipal;
@@ -2753,7 +2758,7 @@ public sealed record MyConnectedApps : IOperation<IReadOnlyList<ConnectedAppView
     Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record RevokeConnectedApp(Guid Id) : IOperation<bool>;
 
-public sealed record ConnectedAppView(Guid Id, string Client, string Name, string Tenant, IReadOnlyList<string> Access, DateTimeOffset GrantedAt);
+public sealed record ConnectedAppView(Guid Id, string Client, string Name, string Tenant, IReadOnlyList<string> Access, DateTimeOffset GrantedAt, string? Organization = null);
 ```
 <!-- end-snippet -->
 
@@ -2763,7 +2768,7 @@ internal sealed class MyConnectedAppsHandler(IConsents consents) : IOperationHan
 {
     public async Task<Result<IReadOnlyList<ConnectedAppView>>> HandleAsync(MyConnectedApps operation, OperationContext context, CancellationToken ct) =>
         Result<IReadOnlyList<ConnectedAppView>>.Success([.. (await consents.MineAsync(ct))
-            .Select(c => new ConnectedAppView(c.Id, c.Client, c.ClientName, c.Scope, c.Access, c.GrantedAt))]);
+            .Select(c => new ConnectedAppView(c.Id, c.Client, c.ClientName, c.Scope, c.Access, c.GrantedAt, c.Parent))]);
 }
 
 internal sealed class RevokeConnectedAppHandler(IConsents consents) : IOperationHandler<RevokeConnectedApp, bool>
@@ -2847,7 +2852,8 @@ dispatcher holds a delegate to its one partition, the words consented and the me
 (`access.not_granted`, `scope.violation`), and a consent grants only words the member's roles there grant, as the page
 showed them.
 **You decide:** whether to take them, the resources marked and their words, dynamic registration, what a partition is
-called on the consent page, the sub-scopes consent offers, and their limits and lifetime.
+called on the consent page, the sub-scopes consent offers, whether a member may connect to a whole organization
+([below](#a-whole-organization)), and their limits and lifetime.
 
 ### A partition's name
 
@@ -2908,6 +2914,99 @@ at it holds as any consent does, until it's revoked or its member leaves.
 ([held](decisions/a-consent-reaching-its-partitions-subscopes.md)). **You decide:** the sub-scopes offered, the same for every
 partition. Offering one says nothing of whether a tenant has that mode: at a key where it has none, now or later, the
 app's access policy decides, as it does for any caller there.
+
+### A whole organization
+
+Where a member belongs to an organization (a parent) and works across its projects, they can connect a client once to all
+of it: `t.ParentConnections()` offers each organization they're a member of as a choice of its own, by the name
+`t.ParentNames(...)` reads, beside their projects:
+
+<!-- snippet: third-party-clients-whole-organizations -->
+```csharp
+// As above, and a member connecting a client to a whole organization of theirs, every project in it and its own level:
+// offered by the organization's name, never its key, and never chosen for them over a project.
+public static LeveeIdentityOptions TakeWholeOrganizations(this LeveeIdentityOptions o) =>
+    o.ThirdPartyClients(t => t.Subscopes("live", "test").PartitionNames(tenant => new NameTenant(tenant))
+        .ParentConnections().ParentNames(organization => new NameOrganization(organization)));
+```
+<!-- end-snippet -->
+
+Four pieces, beside the ones every third-party client takes:
+
+- **The token's caller:** the app's `[SignedIn(Caller.ParentDelegate)]` record, `(string Subject, string ParentKey, string
+  Client, IReadOnlySet<string> Access) : Principal(Subject), IParentDelegatePrincipal`, in the Composition beside its others
+  ([You write](#you-write)); a Host calling `t.ParentConnections()` whose mapping can make no such record doesn't build
+  ([LEVEE180](rules.md#levee180-third-party-clients-act-as-a-record-the-app-marks)). Its access policy's arm grants it as
+  it grants a member: the database holds it to the member's membership.
+- **The organization's name:** `t.ParentNames(...)` makes the app's internal read at the organization's level, sent by
+  sign-in as a `ParentNamer`, held to that one organization and that one read, read-only; its policy's arm grants it by
+  type, `("sign-in", ParentNamer) => null`. Left out, the page says "An organization you belong to", never the key, and a
+  member of several unnamed organizations is offered none of them as a whole:
+
+<!-- snippet: organization-name-contract -->
+```csharp
+// What an organization is called where its member picks it as a whole (the consent page, Connected apps): sent by sign-in at the
+// organization's level, held to that one organization and this one read, for each organization the member belongs to.
+[Operation("organizations.name", "sign-in", Summary = "What an organization is called, as its profile names it.", Internal = true, Level = ScopeLevel.Parent)]
+public sealed record NameOrganization(string Organization) : IOperation<string>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+```
+<!-- end-snippet -->
+
+- **The projects, for the client to name one:** a call in a project names it in its input, as any call does, so a client
+  reads first which projects it may use. That's the app's read at the organization's level, its projects from a table the
+  organization's members read there:
+
+<!-- snippet: organization-projects-contract -->
+```csharp
+// The projects under the organization, at its level: what a client connected to all of it reads first, to name the project each
+// call is for. A member reads it by their role there, as any read at the organization's level.
+[Operation("organizations.projects", "member", Summary = "The projects in the organization: name one in each call that acts in a project.",
+    Level = ScopeLevel.Parent)]
+public sealed record OrganizationProjects(string Organization) : IOperation<IReadOnlyList<string>>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+```
+<!-- end-snippet -->
+
+- **Rolled out:** every Host that validates, introspects, redeems or revokes tokens, and every queue worker, on 0.33 first
+  ([From 0.32 to 0.33](deploying.md#from-032-to-033)).
+
+On the consent page an organization is never chosen for the member over a project; chosen, the page says the client would
+act in every project in it, those made later included, and in the organization itself, as far as their role there allows
+each time, with the words their roles at the organization grant of those asked and, apart, those left out. Allow grants
+exactly that, read again as it's posted, and only from the page that showed that organization chosen; its radio posts a
+value sealed to the consent, never the organization's key. Connected apps lists it "across all of" the organization, by its
+name, and revokes it at once.
+
+The client then acts as the member:
+
+- **in every project under the organization and each of its sub-scopes**, those made after the consent included, each call
+  naming its project, held in that call's own unit of work to the member's membership of the organization then (a membership
+  of the project alone never stands in for it, `scope.member`), the project's organization then (`scope.parent` for a
+  project moved away, another organization's, or one named as the organization is), their roles there, their own and the
+  organization's together, and the words consented (`access.not_granted`);
+- **at the organization's level**, naming it: its own rows, its members, an invitation or a role changed through
+  `IInvitations` and `IMemberships`, as the member's own call there, every guard included (`scope.last_owner`); a role or an
+  invitation it grants holds no word the connection wasn't consented (`access.beyond_issuer`);
+- **never** joining anything, every scope at once, no one's, a stream, or a process started; a job it enqueues runs held to
+  the same as it runs, and an operation declaring a discard or carrying a secret isn't enqueued through it
+  ([Jobs](jobs.md#work-a-client-connected-to-an-organization-queues)).
+
+`tools/list` and `GET /ops` list it at the organization: every tool it may use somewhere in it, by its roles there, and
+`?scope=<project>` by its roles in that project. A tool it wasn't consented to whose word the member's role at the
+organization grants is a 403 `insufficient_scope` naming the word, as for any delegate; consenting again gives the word, and
+the call made again is judged whole, its project included. The audit names the member and, in `client`, the client, at the
+project or, in its own column, the organization.
+
+**Held:** the kind is its own: its token names `parent_delegate` and `levee_parent`, never `levee_scope`; its consent keeps the
+organization in `levee_parent`, never the partition's property, so a project and an organization of the same key never replace
+or redeem as each other; a Host without `t.ParentConnections()` honors no such token and redeems none, and still lists and
+revokes such a consent ([the decision](decisions/an-organization-wide-connection.md)). **You decide:** whether to take it,
+what an organization is called, and the read of its projects.
 
 ### Staff through any MCP client
 

@@ -117,9 +117,11 @@ Levee.Dispatcher.Line(string)
 Levee.Dispatcher.Member
 Levee.Dispatcher.Member.Member(string)
 Levee.Dispatcher.MemberGrantsAsync(string, string, System.Threading.CancellationToken)
+Levee.Dispatcher.MemberParentsAsync(string, System.Threading.CancellationToken)
 Levee.Dispatcher.MemberPartitionsAsync(string, System.Threading.CancellationToken)
 Levee.Dispatcher.MemberReachAsync(string, System.Collections.Generic.IReadOnlyCollection<string>, Levee.ReachCursor, int, System.Threading.CancellationToken)
 Levee.Dispatcher.MemberStandingAsync(string, System.Collections.Generic.IReadOnlyList<string>, System.Threading.CancellationToken)
+Levee.Dispatcher.ParentMemberGrantsAsync(string, string, System.Threading.CancellationToken)
 Levee.Dispatcher.SendOnceAsync(Levee.IOperation<Levee.Unit>, Levee.Principal, string, string, System.Threading.CancellationToken, bool)
 Levee.Dispatcher.SendScopedAsync<TResult>(Levee.IOperation<TResult>, Levee.Principal, System.Threading.CancellationToken, string, bool)
 Levee.Dispatcher.SendTakingScopeAsync<TResult>(Levee.IOperation<TResult>, Levee.Principal, System.Threading.CancellationToken, string, bool)
@@ -312,6 +314,7 @@ Levee.OnceSent.Failed.Error
 Levee.OperationContext.SentBy
 Levee.OperationDescriptor.Cached
 Levee.ParentClientAdmitter.ParentClientAdmitter(string)
+Levee.ParentNamer.ParentNamer(System.Type, string)
 Levee.ProjectedTool
 Levee.ProjectedTool.Descriptor
 Levee.ProjectedTool.HandsOut

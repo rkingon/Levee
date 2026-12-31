@@ -86,6 +86,7 @@ public sealed class SignInRuleTests
         [SignedIn(Caller.Guest)] public sealed record Visitor(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;
         [SignedIn(Caller.Delegate)] public sealed record Connector(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;
         [SignedIn(Caller.ParentClient)] public sealed record OrgIntegration(string Subject, string ParentKey, IReadOnlySet<string> Access) : Principal(Subject), IParentScopedPrincipal, IAccessLimitedPrincipal;
+        [SignedIn(Caller.ParentDelegate)] public sealed record OrgConnector(string Subject, string ParentKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IParentDelegatePrincipal;
         """;
 
     [Fact]
@@ -103,6 +104,8 @@ public sealed class SignInRuleTests
         Assert.Contains("\"guest\" when scope == subject && !Several(user, \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && !user.HasClaim(c => c.Type == \"levee_client\") && !user.HasClaim(c => c.Type == \"levee_access\") && !user.HasClaim(c => c.Type == \"levee_holder\") => new global::App.Visitor(Subject: subject, ScopeKey: scope),", mapping, StringComparison.Ordinal);
         // A delegate: its member, the partition and the words they consented to, and the client acting, each once.
         Assert.Contains("\"delegate\" when scope is not null && !Several(user, \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && Single(user, \"levee_client\") is { } client && Access(user) is { } access && !user.HasClaim(c => c.Type == \"levee_holder\") => new global::App.Connector(Subject: subject, ScopeKey: scope, Client: client, Access: access),", mapping, StringComparison.Ordinal);
+        // A client a member consented to at an organization: its parent and its client once each, no scope key, and its words.
+        Assert.Contains("\"parent_delegate\" when !user.HasClaim(c => c.Type == \"levee_scope\") && Single(user, \"levee_parent\") is { } parent && Single(user, \"levee_client\") is { } client && Access(user) is { } access && !user.HasClaim(c => c.Type == \"levee_holder\") => new global::App.OrgConnector(Subject: subject, ParentKey: parent, Client: client, Access: access),", mapping, StringComparison.Ordinal);
         // An organization's client: its parent once, no scope key, and its words.
         Assert.Contains("\"parent_client\" when !user.HasClaim(c => c.Type == \"levee_scope\") && Single(user, \"levee_parent\") is { } parent && !user.HasClaim(c => c.Type == \"levee_client\") && Access(user) is { } access && !user.HasClaim(c => c.Type == \"levee_holder\") => new global::App.OrgIntegration(Subject: subject, ParentKey: parent, Access: access),", mapping, StringComparison.Ordinal);
         Assert.Contains("_ => null,", mapping, StringComparison.Ordinal);
@@ -294,6 +297,20 @@ public sealed class SignInRuleTests
         "OrgIntegration is marked [SignedIn(Caller.ParentClient)], but it's an IScopedPrincipal, and a parent's client is held to its parent's partitions")]
     [InlineData("Composition", "[SignedIn(Caller.ParentClient)] public sealed record OrgIntegration(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IParentScopedPrincipal, IAccessLimitedPrincipal { public string ParentKey => \"org\"; }",
         "OrgIntegration is marked [SignedIn(Caller.ParentClient)], but it has no constructor taking the subject, the parent key and the access words, (string Subject, string ParentKey, IReadOnlySet<string> Access)")]
+    [InlineData("Composition", "[SignedIn(Caller.ParentDelegate)] public sealed record OrgConnector(string Subject, string ParentKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IMemberPrincipal, IAccessLimitedPrincipal;",
+        "OrgConnector is marked [SignedIn(Caller.ParentDelegate)], but it isn't an IParentDelegatePrincipal. Fix: internal sealed record OrgConnector(string Subject, string ParentKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IParentDelegatePrincipal;")]
+    [InlineData("Composition", "[SignedIn(Caller.ParentDelegate)] public sealed record OrgConnector(string Subject, string ParentKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IParentDelegatePrincipal, IParentScopedPrincipal;",
+        "OrgConnector is marked [SignedIn(Caller.ParentDelegate)], but it's an IParentScopedPrincipal, and a client a member consented to at a parent acts in each partition under it that a call names, held to their membership there")]
+    [InlineData("Composition", "[SignedIn(Caller.ParentDelegate)] public sealed record OrgConnector(string Subject, string ParentKey, string Client, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IParentDelegatePrincipal, IScopedPrincipal;",
+        "OrgConnector is marked [SignedIn(Caller.ParentDelegate)], but it's an IScopedPrincipal")]
+    [InlineData("Composition", "[SignedIn(Caller.ParentDelegate)] public sealed record OrgConnector(string Subject, string ParentKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IParentDelegatePrincipal { string IParentDelegatePrincipal.ParentKey => \"another-org\"; }",
+        "OrgConnector is marked [SignedIn(Caller.ParentDelegate)], but its ParentKey isn't the positional parameter's own property, so it could hold the caller to another parent")]
+    [InlineData("Composition", "[SignedIn(Caller.ParentDelegate)] public sealed record OrgConnector(string Subject, string ParentKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IParentDelegatePrincipal { string IParentDelegatePrincipal.Client => \"another\"; }",
+        "OrgConnector is marked [SignedIn(Caller.ParentDelegate)], but its Client isn't the positional parameter's own property, so it could hold the caller to another client")]
+    [InlineData("Composition", "[SignedIn(Caller.ParentDelegate)] public sealed record OrgConnector(string Subject, string ParentKey, IReadOnlySet<string> Access) : Principal(Subject), IParentDelegatePrincipal { public string Client => \"\"; }",
+        "OrgConnector is marked [SignedIn(Caller.ParentDelegate)], but it has no constructor taking the subject, the parent key, the client and the access words, (string Subject, string ParentKey, string Client, IReadOnlySet<string> Access)")]
+    [InlineData("Composition", "[SignedIn(Caller.Delegate)] public sealed record Connector(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access, string ParentKey) : Principal(Subject), IDelegatePrincipal, IParentDelegatePrincipal;",
+        "Connector is marked [SignedIn(Caller.Delegate)], but it's an IParentDelegatePrincipal, and a client a member consented to in a partition is held to that one partition")]
     [InlineData("Composition", "[SignedIn(Caller.StaffDelegate)] public sealed record StaffConnection(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal;",
         "StaffConnection is marked [SignedIn(Caller.StaffDelegate)], but its Kind isn't SubjectKind.Operator, so what staff do would be recorded as a customer's, and kept in a drain of what customers did. "
         + "Fix: internal sealed record StaffConnection(string Subject, string Client, IReadOnlySet<string> Access) : Principal(Subject), IStaffDelegatePrincipal { public override SubjectKind Kind => SubjectKind.Operator; }")]

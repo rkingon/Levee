@@ -453,6 +453,13 @@ public enum Caller
     /// began; no membership, no scope, its <see cref="Principal.Kind"/> <see cref="SubjectKind.Operator"/>.
     /// </summary>
     StaffDelegate,
+
+    /// <summary>
+    /// A third-party client a member consented to at a parent (an organization), acting for them in every partition under it
+    /// and at its own level: an <see cref="IParentDelegatePrincipal"/>, held on every call to the member's membership of that
+    /// parent as it is then, the partition's parent as it is then, their roles there and the access words they consented to.
+    /// </summary>
+    ParentDelegate,
 }
 
 /// <summary>
@@ -481,7 +488,7 @@ public static class LeveeClaims
     /// <summary>Who the token was issued to, an opaque id: a user's or a client's.</summary>
     public const string Subject = "sub";
 
-    /// <summary>Which <see cref="Levee.Caller"/> it was issued to: <c>person</c>, <c>staff</c>, <c>client</c>, <c>parent_client</c>, <c>platform</c>, <c>guest</c>, <c>delegate</c> or <c>staff_delegate</c>.</summary>
+    /// <summary>Which <see cref="Levee.Caller"/> it was issued to: <c>person</c>, <c>staff</c>, <c>client</c>, <c>parent_client</c>, <c>platform</c>, <c>guest</c>, <c>delegate</c>, <c>staff_delegate</c> or <c>parent_delegate</c>.</summary>
     public const string Caller = "levee_caller";
 
     /// <summary>A client's scope key, the one it was registered for; a guest's, its own partition.</summary>
@@ -499,7 +506,7 @@ public static class LeveeClaims
     /// <summary>A delegate's client: the id of the third-party client acting for the member, or for the staff who connected it.</summary>
     public const string Client = "levee_client";
 
-    /// <summary>A parent's client's parent, the one it was registered at (an organization's id).</summary>
+    /// <summary>A parent's client's parent, the one it was registered at; a parent's delegate's, the one its member consented at (an organization's id).</summary>
     public const string Parent = "levee_parent";
 
     /// <summary>The holder a key was issued for (a source, an agent), its caller then that holder inside its scope; none for a key of the scope's own.</summary>
@@ -528,6 +535,7 @@ public static class LeveeClaims
         Levee.Caller.Delegate => "delegate",
         Levee.Caller.ParentClient => "parent_client",
         Levee.Caller.StaffDelegate => "staff_delegate",
+        Levee.Caller.ParentDelegate => "parent_delegate",
         _ => throw new ArgumentOutOfRangeException(nameof(caller)),
     };
 
@@ -542,6 +550,7 @@ public static class LeveeClaims
         "delegate" => Levee.Caller.Delegate,
         "parent_client" => Levee.Caller.ParentClient,
         "staff_delegate" => Levee.Caller.StaffDelegate,
+        "parent_delegate" => Levee.Caller.ParentDelegate,
         _ => null,
     };
 }

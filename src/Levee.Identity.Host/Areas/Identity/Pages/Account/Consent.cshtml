@@ -93,7 +93,10 @@ else
             }
             <fieldset class="consent-group consent-where">
                 <legend>Where</legend>
-                @foreach (var (heading, choices) in new[] { ((string?)null, Model.Choices.Where(c => c.Direct).ToList()), ("Through an organization", Model.Choices.Where(c => !c.Direct).ToList()) })
+                @foreach (var (heading, choices) in new[] {
+                    ((string?)null, Model.Choices.Where(c => c.Level == ScopeLevel.Partition && c.Direct).ToList()),
+                    ("Through an organization", Model.Choices.Where(c => c.Level == ScopeLevel.Partition && !c.Direct).ToList()),
+                    ("All of an organization, every project in it, those made later too", Model.Choices.Where(c => c.Level == ScopeLevel.Parent).ToList()) })
                 {
                     if (choices.Count == 0)
                     {
@@ -105,7 +108,7 @@ else
                     }
                     foreach (var choice in choices)
                     {
-                        <label><input type="radio" name="@ThirdParty.PartitionField" value="@choice.Key" checked="@(choice.Key == Model.Chosen)" /> @Model.Names.GetValueOrDefault(choice.Key, choice.Key)</label>
+                        <label><input type="radio" name="@ThirdParty.PartitionField" value="@Model.Wire(choice.Key)" checked="@(choice.Key == Model.Chosen)" /> @Model.Names.GetValueOrDefault(choice.Key, choice.Key)</label>
                     }
                 }
                 <div class="consent-bulk">
@@ -116,6 +119,11 @@ else
                     }
                 </div>
             </fieldset>
+            @if (Model.ChosenIsParent)
+            {
+                <p class="consent-whole">This covers @Model.Names.GetValueOrDefault(Model.Chosen!, ParentNames.Unnamed) as a whole: it would act in every project in it,
+                    including projects made later, and in the organization itself, each time only as far as your role there allows then.</p>
+            }
             <p>@(Model.Words.Count == 0 ? "Your roles there allow none of what it asks." : $"In {Model.Names.GetValueOrDefault(Model.Chosen!, Model.Chosen!)}, it would be allowed to:")</p>
         }
         @foreach (var group in Model.Groups)

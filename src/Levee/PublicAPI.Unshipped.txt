@@ -1,3 +1,20 @@
 #nullable enable
+Levee.Caller.ParentDelegate = 8 -> Levee.Caller
+Levee.Consent.Parent.get -> string?
+Levee.Consent.Parent.init -> void
+Levee.IParentDelegatePrincipal
+Levee.IParentDelegatePrincipal.Client.get -> string!
+Levee.IParentDelegatePrincipal.ParentKey.get -> string!
+Levee.ParentNamer
+Levee.ParentNamer.Equals(Levee.ParentNamer? other) -> bool
+Levee.ParentNamer.Parent.get -> string!
 Levee.ProductEventHttp.Origin.get -> string?
 Levee.ProductEventHttp.Origin.init -> void
+override Levee.ParentNamer.<Clone>$() -> Levee.ParentNamer!
+override Levee.ParentNamer.Equals(object? obj) -> bool
+override Levee.ParentNamer.GetHashCode() -> int
+override Levee.ParentNamer.Kind.get -> Levee.SubjectKind
+override Levee.ParentNamer.ToString() -> string!
+override sealed Levee.ParentNamer.Equals(Levee.Principal? other) -> bool
+static Levee.ParentNamer.operator !=(Levee.ParentNamer? left, Levee.ParentNamer? right) -> bool
+static Levee.ParentNamer.operator ==(Levee.ParentNamer? left, Levee.ParentNamer? right) -> bool

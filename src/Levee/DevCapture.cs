@@ -385,7 +385,7 @@ internal sealed class DevCapture
             : principal is JobPrincipal job ? (job.Guest ? DevPrincipalKind.Guest
                 : !job.Member && (job.Access is not null || !string.IsNullOrWhiteSpace(job.Holder)) ? DevPrincipalKind.Client
                 : DevPrincipalKind.Member)
-            : principal is IDelegatePrincipal ? DevPrincipalKind.Delegate
+            : principal is IDelegatePrincipal or IParentDelegatePrincipal ? DevPrincipalKind.Delegate
             : principal is IMemberPrincipal ? DevPrincipalKind.Member
             : principal is IScopedPrincipal or IParentScopedPrincipal ? DevPrincipalKind.Client
             : DevPrincipalKind.Member;
@@ -411,7 +411,7 @@ internal sealed class DevCapture
     {
         Caller.Client or Caller.ParentClient => DevPrincipalKind.Client,
         Caller.Platform => DevPrincipalKind.Platform,
-        Caller.Delegate => DevPrincipalKind.Delegate,
+        Caller.Delegate or Caller.ParentDelegate => DevPrincipalKind.Delegate,
         Caller.Guest => DevPrincipalKind.Guest,
         Caller.Staff or Caller.StaffDelegate => DevPrincipalKind.Staff,
         Caller.Person => DevPrincipalKind.Member,

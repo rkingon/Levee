@@ -187,6 +187,23 @@ since `Unique` only skips a job still to run. [Aggregates](aggregates.md#a-rule-
 shape, with the test that holds it. A batch over every row of a large table is enqueued a page at a time
 ([A backfill, a page at a time](#a-backfill-a-page-at-a-time)).
 
+### Work a client connected to an organization queues
+
+A client a member connected to a whole organization ([Sign-in](sign-in.md#a-whole-organization)) enqueues as the member,
+into the project its call runs in, and the job is held as the client's calls are: it carries the organization and the client,
+a kind of its own (`levee_operation_parent`), and runs restored as the member (the app's `IJobPrincipals`, as for any
+member's job), held in its own unit of work to the member's membership of the organization then, the project's organization
+then, their roles and the words consented. A project moved away, the membership ended or a role lowered before it runs
+cancels it, its write never made; its audit names the member and the client. A restorer handing back a caller held to a
+parent, or a delegate of another consent, cancels it too. The queue's guard admits the kind only from a transaction under
+that organization's consent, and no other kind from one, so the organization is never dropped on the way in.
+
+Refused, with the call that asked (`scope.parent`): an operation declaring a discard, or carrying a secret, enqueued through
+it, and a process started through it: none would keep the organization as it ran. Revoking the consent doesn't cancel what
+it already queued, as for a client consented in one partition. A worker of a release before 0.33 has no worker for the kind
+and never runs it, but it can spend its attempts and discard it: run every worker on 0.33 before the Host takes whole
+organizations, and retry a discarded one as staff once they are ([From 0.32 to 0.33](deploying.md#from-032-to-033)).
+
 ## A job's deadline
 
 `JobOptions.Deadline` is the latest time Levee hands a send of the job's to a vendor. A run that starts past it doesn't
