@@ -28,13 +28,16 @@ internal sealed partial class ConsentChoices(Dispatcher dispatcher, ILogger<Cons
     /// </summary>
     public const int PageSize = 50;
 
+    /// <summary>How many of the partitions a client is connected at a page offers wherever they fall, the latest of them, beside the choice in hand.</summary>
+    public const int Pinned = 10;
+
     private int warned;
 
     /// <param name="parents">Whether the parents <paramref name="subject"/> is a member of are choices too (<c>t.ParentConnections()</c>): on every page, after its partitions.</param>
-    public async Task<ConsentReach> ReadAsync(string subject, IReadOnlyCollection<string> named, ReachCursor? after, IReadOnlyCollection<string> subscopes, CancellationToken ct,
+    public async Task<ConsentReach> ReadAsync(string subject, IReadOnlyCollection<string> named, ReachCursor? after, SubscopeOffer offer, CancellationToken ct,
         bool parents = false)
     {
-        var reached = await PartitionsAsync(subject, [.. named.Where(k => ThirdParty.ChosenParent(k) is null)], after, subscopes, ct);
+        var reached = await PartitionsAsync(subject, [.. named.Where(k => ThirdParty.ChosenParent(k) is null).Take(Pinned + 1)], after, offer, ct);
         if (!parents)
         {
             return reached;
@@ -43,7 +46,7 @@ internal sealed partial class ConsentChoices(Dispatcher dispatcher, ILogger<Cons
         return reached with { Choices = [.. reached.Choices, .. own.Select(p => new ConsentChoice(ThirdParty.ParentChoice(p), p, Direct: true, ScopeLevel.Parent))] };
     }
 
-    private async Task<ConsentReach> PartitionsAsync(string subject, IReadOnlyCollection<string> named, ReachCursor? after, IReadOnlyCollection<string> subscopes, CancellationToken ct)
+    private async Task<ConsentReach> PartitionsAsync(string subject, IReadOnlyCollection<string> named, ReachCursor? after, SubscopeOffer offer, CancellationToken ct)
     {
         var partitions = named.Select(k => new WorkScope(k, ReadOnly: true).Partition!).Distinct(StringComparer.Ordinal).ToList();
         IReadOnlyList<Reached> pinned, page;
@@ -60,10 +63,10 @@ internal sealed partial class ConsentChoices(Dispatcher dispatcher, ILogger<Cons
         var reached = pinned.Where(Representable).ToDictionary(r => r.Partition, StringComparer.Ordinal);
         List<ConsentChoice> first = [.. named.Distinct(StringComparer.Ordinal)
             .Select(k => (Key: k, Scope: new WorkScope(k, ReadOnly: true)))
-            .Where(k => reached.ContainsKey(k.Scope.Partition!) && (k.Scope.Subscope is null || subscopes.Contains(k.Scope.Subscope)))
+            .Where(k => reached.ContainsKey(k.Scope.Partition!) && offer.Holds(k.Scope))
             .Select(k => Choice(k.Key, reached[k.Scope.Partition!]))];
         var shown = first.Select(c => c.Key).ToHashSet(StringComparer.Ordinal);
-        return new([.. first, .. page.Where(Representable).SelectMany(r => Keys(r, subscopes)).Where(c => !shown.Contains(c.Key))], next);
+        return new([.. first, .. page.Where(Representable).SelectMany(r => Keys(r, offer)).Where(c => !shown.Contains(c.Key))], next);
     }
 
     /// <summary>Of <paramref name="partitions"/>, those <paramref name="subject"/> reaches now: what a partition's name is read for.</summary>
@@ -94,8 +97,8 @@ internal sealed partial class ConsentChoices(Dispatcher dispatcher, ILogger<Cons
     private static bool Representable(Reached reached) =>
         !string.IsNullOrWhiteSpace(reached.Partition) && !reached.Partition.Contains(':', StringComparison.Ordinal);
 
-    private static IEnumerable<ConsentChoice> Keys(Reached reached, IReadOnlyCollection<string> subscopes) =>
-        subscopes.Select(s => WorkScope.Partitioned(reached.Partition, s)).Prepend(reached.Partition).Select(k => Choice(k, reached));
+    private static IEnumerable<ConsentChoice> Keys(Reached reached, SubscopeOffer offer) =>
+        offer.Subscopes.Select(s => WorkScope.Partitioned(reached.Partition, s)).Prepend(offer.Partition ? reached.Partition : null).OfType<string>().Select(k => Choice(k, reached));
 
     private static ConsentChoice Choice(string key, Reached reached) => new(key, reached.Parent, reached.Direct);
 

@@ -24,7 +24,8 @@ public sealed record NameOrganization(string Organization) : IOperation<string>,
 
 // begin-snippet: organization-projects-contract
 // The projects under the organization, at its level: what a client connected to all of it reads first, to name the project each
-// call is for. A member reads it by their role there, as any read at the organization's level.
+// call is for. Over MCP that client isn't asked for the organization: its connection's fills it. A member reads it by their
+// role there, as any read at the organization's level.
 [Operation("organizations.projects", "member", Summary = "The projects in the organization: name one in each call that acts in a project.",
     Level = ScopeLevel.Parent)]
 public sealed record OrganizationProjects(string Organization) : IOperation<IReadOnlyList<string>>, IParentScopedOperation

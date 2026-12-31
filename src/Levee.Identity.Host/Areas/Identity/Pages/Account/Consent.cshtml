@@ -89,13 +89,13 @@ else
         {
             @if (Model.Changed)
             {
-                <p role="alert" class="consent-changed">What it would be allowed there changed since the page was shown, so nothing was allowed. Here it is as it is now.</p>
+                <p role="alert" class="consent-changed">Nothing was allowed yet: the page hadn't shown what it gets there now. Here it is.</p>
             }
             <fieldset class="consent-group consent-where">
                 <legend>Where</legend>
                 @foreach (var (heading, choices) in new[] {
                     ((string?)null, Model.Choices.Where(c => c.Level == ScopeLevel.Partition && c.Direct).ToList()),
-                    ("Through an organization", Model.Choices.Where(c => c.Level == ScopeLevel.Partition && !c.Direct).ToList()),
+                    ("One project, through an organization", Model.Choices.Where(c => c.Level == ScopeLevel.Partition && !c.Direct).ToList()),
                     ("All of an organization, every project in it, those made later too", Model.Choices.Where(c => c.Level == ScopeLevel.Parent).ToList()) })
                 {
                     if (choices.Count == 0)
@@ -124,7 +124,7 @@ else
                 <p class="consent-whole">This covers @Model.Names.GetValueOrDefault(Model.Chosen!, ParentNames.Unnamed) as a whole: it would act in every project in it,
                     including projects made later, and in the organization itself, each time only as far as your role there allows then.</p>
             }
-            <p>@(Model.Words.Count == 0 ? "Your roles there allow none of what it asks." : $"In {Model.Names.GetValueOrDefault(Model.Chosen!, Model.Chosen!)}, it would be allowed to:")</p>
+            <p>@(Model.Chosen is null ? "Choose where it may act, then show what it gets there." : Model.Words.Count == 0 ? "Your roles there allow none of what it asks." : $"In {Model.Names.GetValueOrDefault(Model.Chosen!, Model.Chosen!)}, it would be allowed to:")</p>
         }
         @foreach (var group in Model.Groups)
         {

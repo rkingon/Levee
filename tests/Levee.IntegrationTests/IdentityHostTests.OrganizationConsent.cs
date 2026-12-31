@@ -99,7 +99,7 @@ public sealed partial class IdentityHostTests
         // Each project under the organization, each with its sub-scopes, through the organization; none under another, and no
         // organization's key in the page.
         Assert.Equal(["acme", "acme:live", "acme:test", "rocket", "rocket:live", "rocket:test"], Radios(page));
-        Assert.Contains("Through an organization", page, StringComparison.Ordinal);
+        Assert.Contains("One project, through an organization", page, StringComparison.Ordinal);
         Assert.Matches("value=\"acme:live\"[^>]*/> Acme Corporation \\(live\\)</label>", page);
         Assert.DoesNotContain("acme-org", page, StringComparison.Ordinal);
         Assert.Equal(["integration"], Granted(page));
@@ -212,7 +212,7 @@ public sealed partial class IdentityHostTests
         using var grown = await AnswerAsync(http, asked, partition: "acme", meanwhile: () => RoleAsync(db, "acme", max, "owner"));
         Assert.Equal(HttpStatusCode.SeeOther, grown.StatusCode);
         var again = WebUtility.HtmlDecode(await http.GetStringAsync(grown.Headers.Location!.ToString().TrimStart('/'), Ct));
-        Assert.Contains("changed since the page was shown", again, StringComparison.Ordinal);
+        Assert.Contains("Nothing was allowed yet", again, StringComparison.Ordinal);
         Assert.Equal("acme", Checked(again));
         Assert.Equal(["integration", "keys"], Granted(again));
         var tokens = await ExchangeAsync(http, flow, Returned(await AnswerAsync(http, grown, partition: "acme"))["code"]!);

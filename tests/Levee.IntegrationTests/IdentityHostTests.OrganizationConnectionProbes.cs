@@ -15,11 +15,30 @@ internal sealed class OrgReadHandler : IOperationHandler<OrgRead, string>
         Task.FromResult<Result<string>>(context.Scope.Parent!);
 }
 
+/// <summary>An organization's id as an app types it: made by its converter alone.</summary>
+[ValueObject(typeof(string))]
+[System.Text.Json.Serialization.JsonConverter(typeof(Json))]
+public readonly record struct OrgId
+{
+    private readonly string _value;
+
+    private OrgId(string value) => _value = value;
+
+    public override string ToString() => _value;
+
+    public sealed class Json : System.Text.Json.Serialization.JsonConverter<OrgId>
+    {
+        public override OrgId Read(ref System.Text.Json.Utf8JsonReader reader, Type typeToConvert, System.Text.Json.JsonSerializerOptions options) => new(reader.GetString()!);
+
+        public override void Write(System.Text.Json.Utf8JsonWriter writer, OrgId value, System.Text.Json.JsonSerializerOptions options) => writer.WriteStringValue(value._value);
+    }
+}
+
 /// <summary>The projects under the organization: what a client connected to all of it reads to name the project each call is for.</summary>
 [Operation("identity.org_projects", "integration", Level = ScopeLevel.Parent)]
-public sealed record OrgProjects(string Organization) : IOperation<IReadOnlyList<string>>, IParentScopedOperation
+public sealed record OrgProjects(OrgId Organization) : IOperation<IReadOnlyList<string>>, IParentScopedOperation
 {
-    string IParentScopedOperation.ParentKey => Organization;
+    string IParentScopedOperation.ParentKey => Organization.ToString();
 }
 
 internal sealed class OrgProjectsHandler(Sample.Adapters.SampleDbContext db) : IOperationHandler<OrgProjects, IReadOnlyList<string>>

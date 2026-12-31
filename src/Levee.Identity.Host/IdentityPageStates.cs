@@ -418,14 +418,16 @@ public sealed class ConsentState
     /// <summary>
     /// What it would be allowed: each access word, by its line. For a member, those their roles at the chosen partition grant, there
     /// or through its parent (<see cref="Omitted"/> holds the rest): exactly what Allow grants. Empty where they grant none, which
-    /// Allow refuses.
+    /// Allow refuses, and where no partition is chosen yet (<see cref="Partitions"/>).
     /// </summary>
     public IReadOnlyList<ConsentWord> Words { get; }
 
     /// <summary>
     /// Where it could act, one to choose: a radio named <see cref="PartitionField"/>, valued its key. For a member, the partitions they
     /// reach, by a membership of their own or through their parent's, each with the sub-scopes the app offers; the chosen one
-    /// first, whose words the page shows.
+    /// first, whose words the page shows. Where the Host takes whole parents (<c>t.ParentConnections()</c>), none is chosen until the
+    /// member picks one, but for one they connected this client to before: <see cref="Words"/> and <see cref="Omitted"/> are
+    /// empty, and <see cref="Choose"/> shows what a choice gets; an Allow is that choice's words shown, nothing granted.
     /// </summary>
     public IReadOnlyList<ConsentPartition> Partitions { get; }
 
@@ -497,7 +499,7 @@ public sealed class ConsentPartition
     /// What a consent here acts at: a partition, or one of its sub-scopes (<see cref="ScopeLevel.Partition"/>); or, where the Host
     /// takes them (<c>t.ParentConnections()</c>), a whole parent (<see cref="ScopeLevel.Parent"/>), every partition under it, those
     /// made later included, and its own level: <see cref="Parent"/> is that parent, <see cref="Name"/> what the app calls it, and
-    /// <see cref="Key"/> a value sealed to this consent, never the parent's key. Never chosen for the member over a partition.
+    /// <see cref="Key"/> a value sealed to this consent, never the parent's key. Never chosen for the member, but where they connected this client to it before.
     /// </summary>
     public ScopeLevel Level { get; }
 

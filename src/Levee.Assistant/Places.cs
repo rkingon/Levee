@@ -9,22 +9,14 @@ internal static class Places
 {
     private static readonly ConcurrentDictionary<(Type, bool), string?> Carriers = new();
 
-    /// <summary>A partition's operation whose input names the partition, as the dispatcher scopes it.</summary>
-    public static bool NamesScope(OperationDescriptor d) =>
-        !d.Platform && !d.Unscoped && !d.CallerScoped && d.Level == ScopeLevel.Partition && typeof(IScopedOperation).IsAssignableFrom(d.InputType);
-
-    /// <summary>A parent level's operation whose input names the parent.</summary>
-    public static bool NamesParent(OperationDescriptor d) =>
-        !d.Platform && !d.Unscoped && !d.CallerScoped && d.Level == ScopeLevel.Parent && typeof(IParentScopedOperation).IsAssignableFrom(d.InputType);
-
     /// <summary>
     /// Whether <paramref name="d"/> is a tool at <paramref name="place"/>: at a project, what names a partition; at an
     /// organization, what names a parent; at none, everything else, whose input chooses no place of its own.
     /// </summary>
     public static bool AppliesAt(OperationDescriptor d, AssistantPlace place) =>
-        place.Scope is not null ? NamesScope(d)
-        : place.Parent is not null ? NamesParent(d)
-        : !NamesScope(d) && !NamesParent(d);
+        place.Scope is not null ? ScopeInputs.NamesScope(d)
+        : place.Parent is not null ? ScopeInputs.NamesParent(d)
+        : !ScopeInputs.NamesScope(d) && !ScopeInputs.NamesParent(d);
 
     /// <summary>
     /// Where <paramref name="person"/> is listed for tools at <paramref name="place"/>: a member at it, by their roles there; a
@@ -56,7 +48,7 @@ internal static class Places
                     continue;
                 }
                 var marker = Guid.NewGuid();
-                if (Set(instance, property.AttributeProvider as MemberInfo, property.PropertyType == typeof(Guid) ? marker : marker.ToString()))
+                if (ScopeInputs.Set(instance, property.AttributeProvider as MemberInfo, property.PropertyType == typeof(Guid) ? marker : marker.ToString()))
                 {
                     set[marker.ToString()] = property.Name;
                 }
@@ -70,24 +62,6 @@ internal static class Places
             return null;
         }
     });
-
-    private static bool Set(object instance, MemberInfo? member, object value)
-    {
-        switch (member)
-        {
-            case PropertyInfo { SetMethod: not null } property:
-                property.SetValue(instance, value);
-                return true;
-            case PropertyInfo property when property.DeclaringType?.GetField($"<{property.Name}>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic) is { } backing:
-                backing.SetValue(instance, value);
-                return true;
-            case FieldInfo field:
-                field.SetValue(instance, value);
-                return true;
-            default:
-                return false;
-        }
-    }
 
     /// <summary>Where <paramref name="operation"/> runs, as the place sees it: its input's scope, or its parent.</summary>
     public static string? Named(IOperation operation, AssistantPlace place) =>

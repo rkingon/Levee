@@ -53,7 +53,7 @@ public sealed class LeveeThirdPartyClients
 
     /// <summary>
     /// Lets a member connect a client once to a whole parent they're a member of (an organization): the consent page offers each
-    /// such parent beside their partitions, never chosen for them, and the client then acts in every partition under it, those
+    /// such parent beside their partitions, nothing chosen for them but the client's earlier connection, and the client then acts in every partition under it, those
     /// made later included, and at its own level (inviting, changing roles), as the app's <c>[SignedIn(Caller.ParentDelegate)]</c>
     /// record. Every call is held, in its own unit of work, to the member's membership of that parent then, the partition's
     /// parent then, their roles there and the words they consented to. Every Host that validates, redeems or revokes tokens,
@@ -78,7 +78,7 @@ public sealed class LeveeThirdPartyClients
         return this;
     }
 
-    internal IReadOnlyList<string> SubscopesOffered { get; private set; } = [];
+    internal SubscopeOffer Offer { get; private set; } = SubscopeOffer.PartitionAlone;
 
     /// <summary>
     /// The sub-scopes of each partition a consent offers beside the partition itself (<c>live</c>, <c>test</c>): the member
@@ -87,15 +87,32 @@ public sealed class LeveeThirdPartyClients
     /// </summary>
     public LeveeThirdPartyClients Subscopes(params string[] names)
     {
+        Offer = new(Named(names, nameof(Subscopes)), Partition: true);
+        return this;
+    }
+
+    /// <summary>
+    /// As <see cref="Subscopes"/>, the partition itself never offered: for an app that runs no work at <c>acme</c>, only at
+    /// <c>acme:live</c> and <c>acme:test</c>. A client already connected at the partition keeps that connection until it's
+    /// revoked. Of the two, the last called decides. Every Host serving sign-in runs this release before it's turned on: an
+    /// earlier one still offers the partition.
+    /// </summary>
+    public LeveeThirdPartyClients SubscopesOnly(params string[] names)
+    {
+        Offer = new(Named(names, nameof(SubscopesOnly)), Partition: false);
+        return this;
+    }
+
+    private static string[] Named(string[] names, string method)
+    {
         ArgumentNullException.ThrowIfNull(names);
         // A key is posted back from a form and kept as text: a control character (a line break, a NUL) wouldn't come back as it went.
         if (names.Length == 0 || names.Any(n => string.IsNullOrWhiteSpace(n) || n.Any(char.IsControl)))
         {
-            throw new ArgumentException("A consent's sub-scopes are each named, none blank or holding a control character. Fix: t.Subscopes(\"live\", \"test\"), the names "
+            throw new ArgumentException($"A consent's sub-scopes are each named, none blank or holding a control character. Fix: t.{method}(\"live\", \"test\"), the names "
                 + "WorkScope.Partitioned(partition, subscope) makes the app's keys of.", nameof(names));
         }
-        SubscopesOffered = [.. names.Distinct(StringComparer.Ordinal)];
-        return this;
+        return [.. names.Distinct(StringComparer.Ordinal)];
     }
 
     /// <summary>The platform's staff connecting clients of their own, where the app takes them; null where it doesn't.</summary>
@@ -175,6 +192,15 @@ public sealed class LeveeStaffConnections
 
     /// <summary>The deadline a connection signed in at <paramref name="signedIn"/> ends at, under this configuration.</summary>
     internal DateTimeOffset Deadline(DateTimeOffset signedIn) => signedIn + (Lasting ?? Duration);
+}
+
+/// <summary>Which keys of a partition a consent offers: its <paramref name="Subscopes"/>, and whether the <paramref name="Partition"/> itself.</summary>
+internal sealed record SubscopeOffer(IReadOnlyCollection<string> Subscopes, bool Partition)
+{
+    public static readonly SubscopeOffer PartitionAlone = new([], Partition: true);
+
+    /// <summary>Whether <paramref name="scope"/> is one of them.</summary>
+    public bool Holds(WorkScope scope) => scope.Subscope is { } subscope ? Subscopes.Contains(subscope, StringComparer.Ordinal) : Partition;
 }
 
 /// <summary>Third-party clients' names, as the provider keeps and routes them.</summary>

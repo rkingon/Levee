@@ -145,6 +145,41 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
 
     private bool Takes(string input) => _inputs.Contains(input);
 
+    /// <summary>The input that alone names the parent the operation runs at, where the app doesn't bind it; none otherwise.</summary>
+    private readonly ParentInput? _parent = ParentInput.Of(descriptor) is { } input && !mcp.BoundInputs.Contains(input.Name, StringComparer.OrdinalIgnoreCase) ? input : null;
+
+    /// <summary>
+    /// <paramref name="listed"/>, this tool, as a client a member connected to the whole of <paramref name="parent"/> is shown it: not
+    /// asked for the parent, whose key it may not know. A copy: the one served is every session's.
+    /// </summary>
+    internal Tool Connected(Tool listed, string parent)
+    {
+        if (_parent?.For(parent) is null)
+        {
+            return listed;
+        }
+        var copy = JsonSerializer.SerializeToNode(listed, McpJsonUtilities.DefaultOptions).Deserialize<Tool>(McpJsonUtilities.DefaultOptions)!;
+        copy.InputSchema = JsonSerializer.SerializeToElement(OperationTools.Less(JsonSerializer.SerializeToNode(listed.InputSchema)!, [_parent.Name]));
+        return copy;
+    }
+
+    /// <summary>
+    /// <paramref name="input"/> as <paramref name="caller"/>'s call sends it: one connected to a whole parent has its parent filled where
+    /// the client named none. One it did name goes on as it came, refused where it's another: never moved to the caller's own.
+    /// </summary>
+    internal JsonElement Filled(JsonElement input, Principal? caller)
+    {
+        if (_parent is null || caller is not IParentDelegatePrincipal { ParentKey: var parent }
+            || input.EnumerateObject().Any(p => p.Name.Equals(_parent.Name, StringComparison.OrdinalIgnoreCase))
+            || _parent.For(parent) is not { } value)
+        {
+            return input;
+        }
+        var filled = JsonObject.Create(input)!;
+        filled[_parent.Name] = value;
+        return JsonSerializer.SerializeToElement(filled);
+    }
+
     /// <param name="serving">The catalog of the dispatcher this process sends through, where it has one.</param>
     public static List<OperationTool> For(OperationCatalog catalog, LeveeMcpOptions mcp, OperationCatalog? serving = null)
     {
@@ -187,6 +222,7 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
         ArgumentNullException.ThrowIfNull(request);
         Func<string, JsonElement, CancellationToken, Task<Result<JsonElement>>> send;
         Projected projected;
+        Principal? caller = null;
         try
         {
             projected = await Projected.OfAsync(request);
@@ -194,9 +230,15 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
             {
                 return Failed(Error.Unauthenticated(stopped.Why!));
             }
-            send = mcp.Send is { } remote
-                ? (name, input, ct) => remote(projected.View, name, input, ct)
-                : await InProcessAsync(projected);
+            if (mcp.Send is { } remote)
+            {
+                send = (name, input, ct) => remote(projected.View, name, input, ct);
+            }
+            else
+            {
+                caller = await projected.MapAsync(mcp.Principal!);
+                send = InProcess(projected, caller);
+            }
         }
         catch (BlankSubjectException e)
         {
@@ -221,7 +263,7 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
         // Bind runs only for a tool that takes a bound input: an unrelated lookup can't fail the others.
         var bound = mcp.Bind is { } bind && mcp.BoundInputs.Any(Takes) ? await bind(projected.View, descriptor) : null;
         var log = request.Services?.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()?.CreateLogger("Levee.Mcp");
-        return await CallAsync(send, request.Params?.Arguments, bound, cancellationToken, log);
+        return await CallAsync(send, request.Params?.Arguments, bound, cancellationToken, log, caller);
     }
 
     /// <summary>
@@ -304,7 +346,8 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
         {
             shown = [.. ours];
         }
-        listed.Tools = [.. listed.Tools.Where(t => !tools.TryGetValue(t.Name, out var tool) || shown.Contains(tool.Descriptor))];
+        listed.Tools = [.. listed.Tools.Where(t => !tools.TryGetValue(t.Name, out var tool) || shown.Contains(tool.Descriptor))
+            .Select(t => caller is IParentDelegatePrincipal { ParentKey: var parent } && tools.TryGetValue(t.Name, out var tool) ? tool.Connected(t, parent) : t)];
         // Absent, a scope reads as public, which a shared gateway may answer to every caller.
         listed.CacheScope = CacheScope.Private;
         return listed;
@@ -346,9 +389,8 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
 
     private static void RenderFailed(Microsoft.Extensions.Logging.ILogger log, Exception e, string operation) => RenderFailedMessage(log, operation, e);
 
-    private async Task<Func<string, JsonElement, CancellationToken, Task<Result<JsonElement>>>> InProcessAsync(Projected projected)
+    private static Func<string, JsonElement, CancellationToken, Task<Result<JsonElement>>> InProcess(Projected projected, Principal? caller)
     {
-        var caller = await projected.MapAsync(mcp.Principal!);
         var dispatcher = projected.View.Services?.GetRequiredService<Dispatcher>()
             ?? throw new InvalidOperationException("The MCP server has no services to find Levee's dispatcher in.");
         return (name, input, ct) => caller is null
@@ -359,12 +401,12 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
     /// <summary>The call itself: the arguments, bound inputs over them, as the operation's input; the result or the problem as the answer.</summary>
     internal async Task<CallToolResult> CallAsync(Func<string, JsonElement, CancellationToken, Task<Result<JsonElement>>> send,
         IDictionary<string, JsonElement>? arguments, IReadOnlyDictionary<string, JsonElement>? bound, CancellationToken ct,
-        Microsoft.Extensions.Logging.ILogger? log = null)
+        Microsoft.Extensions.Logging.ILogger? log = null, Principal? caller = null)
     {
         // A bound input is the server's alone: whatever the model sent for it is dropped, and the server must supply it.
         var input = OperationTools.Arguments(arguments, mcp.BoundInputs, _inputs, bound,
             name => $"Bind supplied no {name} for {descriptor.Name}: every bound input is the server's to fill.");
-        var result = await send(descriptor.Name, input, ct);
+        var result = await send(descriptor.Name, Filled(input, caller), ct);
         if (!result.IsSuccess)
         {
             return Failed(result.Error);

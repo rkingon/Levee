@@ -17,9 +17,12 @@ internal static class OperationTools
     public static string Description(OperationDescriptor descriptor) => string.IsNullOrWhiteSpace(descriptor.Summary) ? descriptor.Name : descriptor.Summary;
 
     /// <summary>The input's schema, less <paramref name="bound"/>, in any casing: the model is never asked for what the server fills.</summary>
-    public static JsonNode Schema(OperationDescriptor descriptor, IReadOnlyCollection<string> bound)
+    public static JsonNode Schema(OperationDescriptor descriptor, IReadOnlyCollection<string> bound) =>
+        Less(LeveeJson.Schema(descriptor.InputType, LeveeJson.Options), bound);
+
+    /// <summary><paramref name="schema"/> itself, less <paramref name="bound"/>, in any casing.</summary>
+    public static JsonNode Less(JsonNode schema, IReadOnlyCollection<string> bound)
     {
-        var schema = LeveeJson.Schema(descriptor.InputType, LeveeJson.Options);
         if (schema is JsonObject root)
         {
             (root["properties"] as JsonObject)?.ToList().Where(p => bound.Contains(p.Key, StringComparer.OrdinalIgnoreCase)).ToList().ForEach(p => ((JsonObject)root["properties"]!).Remove(p.Key));

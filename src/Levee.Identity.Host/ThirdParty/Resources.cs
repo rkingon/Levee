@@ -244,8 +244,7 @@ internal static class ResourceGate
             {
                 return null;
             }
-            var separator = partition.IndexOf(WorkScope.PartitionSeparator, StringComparison.Ordinal);
-            if (separator >= 0 && !(http.RequestServices.GetService<LeveeIdentityOptions>()?.ThirdParty?.SubscopesOffered ?? []).Contains(partition[(separator + 1)..], StringComparer.Ordinal))
+            if (!(http.RequestServices.GetService<LeveeIdentityOptions>()?.ThirdParty?.Offer ?? SubscopeOffer.PartitionAlone).Holds(new WorkScope(partition, ReadOnly: true)))
             {
                 return null;
             }
