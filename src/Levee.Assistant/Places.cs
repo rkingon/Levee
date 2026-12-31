@@ -1,8 +1,14 @@
+using System.Collections.Concurrent;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+
 namespace Levee.Assistant;
 
-/// <summary>Which operations run at a place.</summary>
+/// <summary>Which operations run at a place, and which of an operation's inputs carry it.</summary>
 internal static class Places
 {
+    private static readonly ConcurrentDictionary<(Type, bool), string?> Carriers = new();
+
     /// <summary>
     /// Whether <paramref name="d"/> is a tool at <paramref name="place"/>: at a project, what names a partition; at an
     /// organization, what names a parent; at none, everything else, whose input chooses no place of its own.
@@ -22,6 +28,40 @@ internal static class Places
 
     /// <summary>The value the place fills into the inputs that carry it, and its key.</summary>
     public static string? Key(AssistantPlace place) => place.Scope ?? place.Parent;
+
+    /// <summary>
+    /// The wire name of <paramref name="d"/>'s top-level member its <see cref="IScopedOperation.ScopeKey"/> (or, at a parent,
+    /// <see cref="IParentScopedOperation.ParentKey"/>) reads as it is, or none: every text member set to a value of its own on an
+    /// instance made without its constructor (so what the constructor requires doesn't matter), and the key matched to one of
+    /// them. A key joined from two, or read through a member's own members, matches none.
+    /// </summary>
+    public static string? Carrying(OperationDescriptor d, bool parent) => Carriers.GetOrAdd((d.InputType, parent), key =>
+    {
+        try
+        {
+            var instance = RuntimeHelpers.GetUninitializedObject(key.Item1);
+            Dictionary<string, string> set = [];
+            foreach (var property in LeveeJson.Options.GetTypeInfo(key.Item1).Properties)
+            {
+                if (property.PropertyType != typeof(string) && property.PropertyType != typeof(Guid))
+                {
+                    continue;
+                }
+                var marker = Guid.NewGuid();
+                if (ScopeInputs.Set(instance, property.AttributeProvider as MemberInfo, property.PropertyType == typeof(Guid) ? marker : marker.ToString()))
+                {
+                    set[marker.ToString()] = property.Name;
+                }
+            }
+            var read = key.Item2 ? ((IParentScopedOperation)instance).ParentKey : ((IScopedOperation)instance).ScopeKey;
+            return read is not null && set.TryGetValue(read, out var carrier) ? carrier : null;
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            // A key read through what wasn't set (a nested member's own): no one member carries it.
+            return null;
+        }
+    });
 
     /// <summary>Where <paramref name="operation"/> runs, as the place sees it: its input's scope, or its parent.</summary>
     public static string? Named(IOperation operation, AssistantPlace place) =>

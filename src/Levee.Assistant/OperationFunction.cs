@@ -54,7 +54,7 @@ internal sealed class OperationFunction : AIFunction
         if (Places.Key(place) is { } key)
         {
             // One whose key no single member carries is left to the model, and refused below unless it names this place.
-            if (ScopeInputs.Carrying(descriptor, parent: place.Parent is not null) is { } carrier)
+            if (Places.Carrying(descriptor, parent: place.Parent is not null) is { } carrier)
             {
                 if (options.BoundInputs.Contains(carrier, StringComparer.OrdinalIgnoreCase))
                 {

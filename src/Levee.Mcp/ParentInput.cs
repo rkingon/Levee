@@ -46,8 +46,7 @@ internal sealed class ParentInput
     /// <summary>What the input holds to name <paramref name="parent"/>, as its wire carries it; null where none reads back as exactly that.</summary>
     public JsonNode? For(string parent)
     {
-        JsonNode?[] forms = [JsonValue.Create(parent), long.TryParse(parent, out var number) ? JsonValue.Create(number) : null];
-        foreach (var form in forms)
+        foreach (var form in (JsonNode?[])[JsonValue.Create(parent), Number(parent)])
         {
             try
             {
@@ -56,12 +55,24 @@ internal sealed class ParentInput
                     return form;
                 }
             }
-            catch (Exception e) when (e is JsonException or NotSupportedException or FormatException or ArgumentException or InvalidOperationException)
+            catch (Exception e) when (e is not OutOfMemoryException)
             {
-                // Not a form this input's type takes.
+                // Not one this input's type takes, by whatever its converter throws: the tool asks for it, and every other is still listed.
             }
         }
         return null;
+    }
+
+    private static JsonValue? Number(string parent)
+    {
+        try
+        {
+            return JsonNode.Parse(parent) is JsonValue value && value.GetValueKind() == JsonValueKind.Number ? value : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     // The parent the operation names with this input alone, holding value.

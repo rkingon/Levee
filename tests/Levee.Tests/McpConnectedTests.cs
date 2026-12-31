@@ -47,6 +47,9 @@ public sealed class McpConnectedTests
     [InlineData("mcp_probe_guid_org", "0b2f7a52-3c0e-4c43-9d0c-5a6b8f1f2f10", """{"id":"0b2f7a52-3c0e-4c43-9d0c-5a6b8f1f2f10"}""")]
     [InlineData("mcp_probe_typed_org", "0b2f7a52-3c0e-4c43-9d0c-5a6b8f1f2f10", """{"organizationId":"0b2f7a52-3c0e-4c43-9d0c-5a6b8f1f2f10"}""")]
     [InlineData("mcp_probe_numbered_org", "42", """{"organization":42}""")]
+    [InlineData("mcp_probe_numbered_org", "9223372036854775808", """{"organization":9223372036854775808}""")]
+    [InlineData("mcp_probe_numbered_org", "acme-org", null)]
+    [InlineData("mcp_probe_refusing_org", "acme-org", null)]
     [InlineData("mcp_probe_unescaped_org", "acme-org", """{"organization":"acme-org"}""")]
     // A key the input can't hold as it is: asked for, and filled nothing.
     [InlineData("mcp_probe_typed_org", "acme-org", null)]
@@ -107,7 +110,7 @@ public readonly record struct TypedOrgId
     }
 }
 
-[Operation("mcp_probe.typed_org", "assistant.read", Level = ScopeLevel.Parent)]
+[Operation("mcp_probe.typed_org", "here.org", Level = ScopeLevel.Parent)]
 public sealed record McpTypedOrg(TypedOrgId OrganizationId) : IOperation<int>, IParentScopedOperation
 {
     string IParentScopedOperation.ParentKey => OrganizationId.ToString();
@@ -119,7 +122,7 @@ internal sealed class McpTypedOrgHandler : IOperationHandler<McpTypedOrg, int>
 }
 
 [Operation("mcp_probe.numbered_org", "here.org", Level = ScopeLevel.Parent)]
-public sealed record McpNumberedOrg(long Organization) : IOperation<int>, IParentScopedOperation
+public sealed record McpNumberedOrg(ulong Organization) : IOperation<int>, IParentScopedOperation
 {
     string IParentScopedOperation.ParentKey => Organization.ToString(System.Globalization.CultureInfo.InvariantCulture);
 }
@@ -138,6 +141,34 @@ public sealed record McpUnescapedOrg(string Organization) : IOperation<int>, IPa
 internal sealed class McpUnescapedOrgHandler : IOperationHandler<McpUnescapedOrg, int>
 {
     public Task<Result<int>> HandleAsync(McpUnescapedOrg operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<int>>(1);
+}
+
+/// <summary>An id whose converter refuses what isn't one with an exception of the app's.</summary>
+[ValueObject(typeof(string))]
+[System.Text.Json.Serialization.JsonConverter(typeof(Json))]
+public readonly record struct RefusingOrgId
+{
+    public override string ToString() => "";
+
+    public sealed class RefusedException : Exception;
+
+    public sealed class Json : System.Text.Json.Serialization.JsonConverter<RefusingOrgId>
+    {
+        public override RefusingOrgId Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => throw new RefusedException();
+
+        public override void Write(Utf8JsonWriter writer, RefusingOrgId value, JsonSerializerOptions options) => writer.WriteStringValue("");
+    }
+}
+
+[Operation("mcp_probe.refusing_org", "here.org", Level = ScopeLevel.Parent)]
+public sealed record McpRefusingOrg(RefusingOrgId Organization) : IOperation<int>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization.ToString();
+}
+
+internal sealed class McpRefusingOrgHandler : IOperationHandler<McpRefusingOrg, int>
+{
+    public Task<Result<int>> HandleAsync(McpRefusingOrg operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<int>>(1);
 }
 
 [Operation("mcp_probe.own_org", "here.org", Level = ScopeLevel.Parent)]
