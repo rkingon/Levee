@@ -1,2 +1,1 @@
 #nullable enable
-Levee.EntityFrameworkCore.SearchBuilder<T>.Email(System.Linq.Expressions.Expression<System.Func<T!, object?>!>! field, bool nameAsWords) -> Levee.EntityFrameworkCore.SearchBuilder<T!>!

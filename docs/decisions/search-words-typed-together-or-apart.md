@@ -1,6 +1,6 @@
 ---
 status: built
-release: next
+release: 0.32.2
 from: a trial
 ---
 
