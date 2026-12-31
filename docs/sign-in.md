@@ -2799,8 +2799,8 @@ internal sealed class RevokeConnectedAppHandler(IConsents consents) : IOperation
   each by its line ([below](#an-access-words-line)), how the client became known (its metadata document at its host, or
   registering itself) and that who runs it hasn't been verified, and the member's partitions to choose from, each by its
   name ([below](#a-partitions-name)), its key where the app names none: those they hold a membership of their own in first,
-  then those under an organization they're a member of ("through an organization", never its key), once each, 50 to a page,
-  "Show more" continuing after the last. The client's earlier connection is offered on every page, chosen. For the
+  every one, then those under an organization they're a member of ("through an organization", never its key), once each,
+  50 to a page, "Show more" continuing after the last. The client's earlier connection is offered on every page, chosen. For the
   partition chosen, the page shows what the client would be granted, the words the member's roles there (their own and
   their organization's together, as the dispatcher holds them) grant, and, apart, the words asked that they don't: left
   out, never refused whole. "Show what it gets there" shows another's, answering nothing. Allow grants exactly what the

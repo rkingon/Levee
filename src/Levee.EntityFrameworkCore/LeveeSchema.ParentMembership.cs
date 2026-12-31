@@ -284,10 +284,11 @@ public static partial class LeveeSchema
                     order by g.parent $$;
             -- Every partition the calling member reaches, by a membership of their own (direct) or through a parent they're a
             -- member of, once each, parent named only where it's theirs: only in a member's transaction at no partition and no
-            -- parent. A blank key, or one holding the sub-scope separator, is no partition a transaction can be in, so never one. p_partitions
-            -- names the ones asked after; otherwise those after the cursor, in one order (their own first, by partition; then by
-            -- parent and partition, as "C" compares them) for a page to continue from. Never more than p_limit rows.
-            create or replace function {{schema}}.levee_membership_reach(p_partitions text[], p_after_direct boolean, p_after_parent text, p_after_partition text, p_limit integer)
+            -- parent. A blank key, or one holding the sub-scope separator, is no partition a transaction can be in, so never one.
+            -- p_partitions names the ones asked after; otherwise p_direct their own (true, by partition) or the rest (false, by
+            -- parent, then partition), those after the cursor, as "C" compares them, for a page to continue from. Never more than
+            -- p_limit rows, where it's given.
+            create or replace function {{schema}}.levee_membership_reach(p_partitions text[], p_direct boolean, p_after_parent text, p_after_partition text, p_limit integer)
               returns table (partition text, parent text, direct boolean) language sql stable security definer
               set search_path = {{schema}}, pg_temp
               as $$
@@ -307,17 +308,16 @@ public static partial class LeveeSchema
                   from me join {{schema}}.{{ParentMembershipTable}} g on g.subject = me.subject
                   join {{schema}}.{{ScopeParentTable}} p on p.parent = g.parent
                   where not exists (select 1 from {{schema}}.{{MembershipTable}} m where m.partition = p.partition and m.subject = me.subject)
-              ), keyed as (
-                select r.partition, r.parent, r.direct, case when r.direct then '' else r.parent end as sort_parent from reach r
-                where strpos(r.partition, '{{WorkScope.PartitionSeparator}}') = 0 and r.partition ~ '\S'
               )
-              select k.partition, k.parent, k.direct from keyed k
-                where case when p_partitions is not null then k.partition = any (p_partitions)
-                           when p_after_partition is null then true
-                           else (not k.direct, k.sort_parent collate "C", k.partition collate "C")
-                                > (not coalesce(p_after_direct, false), coalesce(p_after_parent, '') collate "C", p_after_partition collate "C") end
-                order by not k.direct, k.sort_parent collate "C", k.partition collate "C"
-                limit greatest(coalesce(p_limit, 0), 0) $$;
+              select r.partition, r.parent, r.direct from reach r
+                where strpos(r.partition, '{{WorkScope.PartitionSeparator}}') = 0 and r.partition ~ '\S'
+                  and case when p_partitions is not null then r.partition = any (p_partitions)
+                           else r.direct = coalesce(p_direct, r.direct)
+                             and (p_after_partition is null
+                                  or (case when r.direct then '' else r.parent end collate "C", r.partition collate "C")
+                                     > (coalesce(p_after_parent, '') collate "C", p_after_partition collate "C")) end
+                order by case when r.direct then '' else r.parent end collate "C", r.partition collate "C"
+                limit case when p_limit is null then null else greatest(p_limit, 0) end $$;
             -- p_subject the first member of p_parent, holding p_top: from a platform write (the one that makes the parent's row), after
             -- the parent's turn, refused where it has a member.
             create or replace function {{schema}}.levee_parent_membership_found(p_parent text, p_subject text, p_top text) returns text language plpgsql volatile security definer

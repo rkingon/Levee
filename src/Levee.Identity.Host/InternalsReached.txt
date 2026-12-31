@@ -298,6 +298,7 @@ Levee.LeveeRoute.Values(System.IServiceProvider)
 Levee.MemberReach
 Levee.MemberReach.Named
 Levee.MemberReach.Next
+Levee.MemberReach.Own
 Levee.MemberReach.Page
 Levee.MemberStanding
 Levee.MemberStanding.Invitations

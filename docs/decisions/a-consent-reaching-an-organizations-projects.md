@@ -8,9 +8,9 @@ from: a consumer
 
 Built: the consent page a member connects a third-party client on offers the partitions they reach, read in their own
 unscoped unit through Levee's function (`levee_membership_reach`): those they hold a membership of their own in, then those
-under a parent they're a member of, once each, each with the sub-scopes the app offers. A page lists 50, in one order
-(their own by key, then by parent and key), "Show more" continuing after the last; the client's earlier connection, and the
-partition chosen, are offered on every page. For the partition chosen the page shows the words the member's roles there,
+under a parent they're a member of, once each, each with the sub-scopes the app offers. Their own are on every page, every
+one, as 0.32 offered them; the rest 50 to a page, by parent and key, "Show more" continuing after the last; the client's
+earlier connection, and the partition chosen, are offered on every page. For the partition chosen the page shows the words the member's roles there,
 their own and the parent's together, grant of those asked (`MemberGrantsAsync`, as the dispatcher reckons them), and the
 rest apart, left out. Allow grants exactly that: read again as it's posted, and where the partition chosen no longer grants
 what the page showed, or the page didn't list it, or the form carries no page's seal, nothing is granted and the page comes

@@ -44,11 +44,12 @@ public sealed partial class ParentMembershipTests
         Assert.Equal(["zephyr|globex|false"], await ReachAsync(db.App, "dee", Everything));
         Assert.Empty(await ReachAsync(db.App, "nobody", Everything));
 
-        // A page at a time: at most its limit, the next continuing after the last one, across their own and the organization's.
-        Assert.Equal(["rocket|acme|true"], await ReachAsync(db.App, "bo", "public.levee_membership_reach(null, null, null, null, 1)"));
-        Assert.Equal(["apollo|acme|false", "comet|acme|false"], await ReachAsync(db.App, "bo", "public.levee_membership_reach(null, true, null, 'rocket', 2)"));
+        // Their own, every one; the rest a page at a time, at most its limit, the next continuing after the last one.
+        Assert.Equal(["rocket|acme|true"], await ReachAsync(db.App, "bo", "public.levee_membership_reach(null, true, null, null, null)"));
+        Assert.Equal(["apollo|acme|false", "comet|acme|false"], await ReachAsync(db.App, "bo", "public.levee_membership_reach(null, false, null, null, null)"));
+        Assert.Equal(["apollo|acme|false"], await ReachAsync(db.App, "ada", "public.levee_membership_reach(null, false, null, null, 1)"));
         Assert.Equal(["comet|acme|false", "rocket|acme|false"], await ReachAsync(db.App, "ada", "public.levee_membership_reach(null, false, 'acme', 'apollo', 5)"));
-        Assert.Empty(await ReachAsync(db.App, "ada", "public.levee_membership_reach(null, null, null, null, 0)"));
+        Assert.Empty(await ReachAsync(db.App, "ada", "public.levee_membership_reach(null, false, null, null, 0)"));
 
         // Named: those of them it reaches, none else.
         Assert.Equal(["rocket|acme|false"], await ReachAsync(db.App, "ada", "public.levee_membership_reach(array['rocket', 'zephyr', 'a:b'], null, null, null, 5)"));

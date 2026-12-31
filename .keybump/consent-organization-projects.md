@@ -12,8 +12,8 @@ bump: minor
 
 ## Levee.Identity.Host
 - **A member's consent page offers the partitions they reach through an organization's membership** beside their own, each
-  with the sub-scopes the app offers, 50 to a page, "Show more" continuing; the client's earlier connection is offered on
-  every page. For the partition chosen it shows the words the client would be granted and, apart, those the member's roles
+  with the sub-scopes the app offers: their own all on every page, the rest 50 to a page, "Show more" continuing; the
+  client's earlier connection is offered on every page. For the partition chosen it shows the words the client would be granted and, apart, those the member's roles
   there leave out. Allow grants exactly what the page showed, read again as it's posted: where that changed, nothing is
   granted and the page comes back as it is now
   ([guide](docs/sign-in.md#third-party-clients), [decision](docs/decisions/a-consent-reaching-an-organizations-projects.md)).

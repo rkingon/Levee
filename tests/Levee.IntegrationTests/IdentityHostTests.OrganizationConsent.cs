@@ -301,9 +301,9 @@ public sealed partial class IdentityHostTests
         var flow = Start();
         var location = ConsentLocation(await SignedInAsync(http, flow.Authorize, "ned@example.test", "Correct-horse-67"));
         var first = await PageOfAsync(http, location);
-        Assert.Equal(50, Radios(first).Count);
+        Assert.Equal(51, Radios(first).Count);
         Assert.Equal("mine", Radios(first)[0]);
-        Assert.Equal(50, NamePartitionHandler.Asked.Count);
+        Assert.Equal(51, NamePartitionHandler.Asked.Count);
         var second = await SelectAsync(http, location, first, "Show more");
         var third = await SelectAsync(http, location, second, "Show more");
         Assert.DoesNotContain("Show more", third, StringComparison.Ordinal);
@@ -318,7 +318,7 @@ public sealed partial class IdentityHostTests
         var reconnect = await PageOfAsync(http, ConsentLocation(await http.GetAsync(Start().Authorize, Ct)));
         Assert.Contains("b039", Radios(reconnect));
         Assert.Equal("b039", Checked(reconnect));
-        Assert.Equal(51, Radios(reconnect).Count);
+        Assert.Equal(52, Radios(reconnect).Count);
 
         // Another member's organization's project, posted, isn't one offered.
         var crafted = Start();

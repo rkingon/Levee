@@ -86,4 +86,24 @@ public sealed partial class IdentityHostTests
         var code = Returned(await SubmitAsync(http, RenderedForm(rocket, "id", "answer"), Origin, (ConsentState.PartitionField, "rocket"), (ConsentState.DecisionField, ConsentState.Allow)))["code"]!;
         Assert.Equal(["keys"], WordsOf(await ExchangeAsync(http, flow, code)));
     }
+
+    [Fact]
+    public async Task An_apps_consent_page_written_before_paging_offers_every_partition_of_the_members_own()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await ThirdPartyHostAsync(db, identity: o => o.Pages.Consent<AppConsent>());
+        using var http = Connector(app);
+        var ivo = await UserAsync(app, "ivo@example.test", "Correct-horse-72");
+        var own = Enumerable.Range(0, 55).Select(i => $"own{i:D2}").ToList();
+        foreach (var partition in own)
+        {
+            await MemberAsync(db, partition, ivo, "viewer");
+        }
+
+        var flow = Start();
+        var html = await http.GetStringAsync(ConsentLocation(await SignedInAsync(http, flow.Authorize, "ivo@example.test", "Correct-horse-72")), Ct);
+        Assert.Equal(own, Radios(html));
+        var code = Returned(await SubmitAsync(http, RenderedForm(html, "id", "answer"), Origin, (ConsentState.PartitionField, "own54"), (ConsentState.DecisionField, ConsentState.Allow)))["code"]!;
+        Assert.Equal("ok", await ToolAsync(http, "identity_tenant_read", "own54", (await ExchangeAsync(http, flow, code)).GetProperty("access_token").GetString()));
+    }
 }

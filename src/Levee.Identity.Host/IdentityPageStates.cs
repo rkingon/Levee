@@ -361,9 +361,9 @@ public sealed class ConsentState
     public PostTarget? Choose { get; }
 
     /// <summary>
-    /// The member's next page of partitions, after the last of <see cref="Partitions"/>: a button alone, answering nothing. Null
-    /// where there's no more, for staff, and where <see cref="Refused"/>. A page offers 50 at most; the client's own connection, and
-    /// the partition chosen, are offered on every page.
+    /// The member's next page of the partitions they reach through a parent alone: a button alone, answering nothing. Null where
+    /// there's no more, for staff, and where <see cref="Refused"/>. A page offers 50 of those, each with its sub-scopes; every
+    /// partition of the member's own, the client's earlier connection and the partition chosen are on every page.
     /// </summary>
     public PostTarget? More { get; }
 

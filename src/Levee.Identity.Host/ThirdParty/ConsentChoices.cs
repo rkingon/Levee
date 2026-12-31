@@ -12,13 +12,16 @@ internal sealed record ConsentChoice(string Key, string? Parent, bool Direct);
 internal sealed record ConsentReach(IReadOnlyList<ConsentChoice> Choices, ReachCursor? Next);
 
 /// <summary>
-/// The partitions a member's consent may act in, read in their own unscoped unit: those they're a member of and those under a
-/// parent they're a member of, each with the sub-scopes offered. An installation that can't read a parent's reach (its schema
+/// The partitions a member's consent may act in, read in their own unscoped unit: those they're a member of, every one, and a page
+/// of those under a parent they're a member of, each with the sub-scopes offered. An installation that can't read a parent's reach (its schema
 /// from before 0.33.0, or its grants not run since) offers their own partitions alone, as 0.32 did, and says so once.
 /// </summary>
 internal sealed partial class ConsentChoices(Dispatcher dispatcher, ILogger<ConsentChoices> log)
 {
-    /// <summary>How many partitions a page of the consent offers, each named by a read of the app's (<c>t.PartitionNames</c>).</summary>
+    /// <summary>
+    /// How many partitions reached through a parent alone a page of the consent offers, each named by a read of the app's
+    /// (<c>t.PartitionNames</c>); a member's own are on every page, all of them, as a page written before paging offers them.
+    /// </summary>
     public const int PageSize = 50;
 
     private int warned;
@@ -30,7 +33,7 @@ internal sealed partial class ConsentChoices(Dispatcher dispatcher, ILogger<Cons
         ReachCursor? next = null;
         if (Observed(await dispatcher.MemberReachAsync(subject, partitions, after, PageSize, ct)) is { } reach)
         {
-            (pinned, page, next) = (reach.Named, reach.Page, reach.Next);
+            (pinned, page, next) = (reach.Named, [.. reach.Own, .. reach.Page], reach.Next);
         }
         else
         {
