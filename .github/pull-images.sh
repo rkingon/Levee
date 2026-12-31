@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Pulls the images a job's suites start, and Testcontainers' reaper, before the suites run. Testcontainers pulls a missing
-# image from inside the test process and reports a pull the registry fails mid-stream as done, so every fixture then fails
-# with "No such image" and the registry's reason is lost. Cached here, the suites never pull, and a pull that won't come
-# fails this step with the registry's own error.
+# Testcontainers pulls a missing image from inside the test process and reports a pull the registry fails mid-stream as
+# done, so a fixture then fails with "No such image" and the registry's reason is lost. With every image a job's suites
+# start, and Testcontainers' reaper, cached first, the suites never pull, and a pull that won't come fails here with the
+# registry's own error.
 set -uo pipefail
 
 # The reaper's image is the one the restored Testcontainers names, so a bump of the package can't leave it unpulled.
