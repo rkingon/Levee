@@ -526,3 +526,13 @@ Levee.Identity.ConsentWord.Group.get -> string!
 Levee.Identity.ConsentWord.New.get -> bool
 Levee.Identity.ConsentState.Select.get -> Levee.Web.PostTarget?
 const Levee.Identity.ConsentState.SelectField = "levee_select" -> string!
+Levee.Identity.ConsentPartition.Chosen.get -> bool
+Levee.Identity.ConsentPartition.Direct.get -> bool
+Levee.Identity.ConsentPartition.Level.get -> Levee.ScopeLevel
+Levee.Identity.ConsentPartition.Parent.get -> string?
+Levee.Identity.ConsentState.Changed.get -> bool
+Levee.Identity.ConsentState.Choose.get -> Levee.Web.PostTarget?
+Levee.Identity.ConsentState.More.get -> Levee.Web.PostTarget?
+Levee.Identity.ConsentState.Omitted.get -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ConsentWord!>!
+Levee.Identity.LeveeThirdPartyClients.ParentConnections() -> Levee.Identity.LeveeThirdPartyClients!
+Levee.Identity.LeveeThirdPartyClients.ParentNames<TOperation>(System.Func<string!, TOperation>! name) -> Levee.Identity.LeveeThirdPartyClients!

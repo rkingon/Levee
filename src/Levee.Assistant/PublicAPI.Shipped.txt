@@ -1,1 +1,27 @@
 #nullable enable
+Levee.Assistant.AssistantPlace
+Levee.Assistant.AssistantPlace.Parent.get -> string?
+Levee.Assistant.AssistantPlace.Scope.get -> string?
+Levee.Assistant.AssistantPlace.With(string! input, object? value) -> Levee.Assistant.AssistantPlace!
+Levee.Assistant.LeveeAssistant
+Levee.Assistant.LeveeAssistant.ToolsAsync(Levee.Assistant.AssistantPlace! place, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<System.Collections.Generic.IReadOnlyList<Microsoft.Extensions.AI.AIFunction!>!>>!
+Levee.Assistant.LeveeAssistant.ToolsAsync(Levee.Principal! person, Levee.Assistant.AssistantPlace! place, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<System.Collections.Generic.IReadOnlyList<Microsoft.Extensions.AI.AIFunction!>!>>!
+Levee.Assistant.LeveeAssistantOptions
+Levee.Assistant.LeveeAssistantOptions.BoundInputs.get -> System.Collections.Generic.IReadOnlyCollection<string!>!
+Levee.Assistant.LeveeAssistantOptions.BoundInputs.set -> void
+Levee.Assistant.LeveeAssistantOptions.Description.get -> System.Func<Levee.OperationDescriptor!, string!>?
+Levee.Assistant.LeveeAssistantOptions.Description.set -> void
+Levee.Assistant.LeveeAssistantOptions.Include.get -> System.Func<Levee.OperationDescriptor!, bool>?
+Levee.Assistant.LeveeAssistantOptions.Include.set -> void
+Levee.Assistant.LeveeAssistantOptions.LeveeAssistantOptions() -> void
+Levee.Assistant.LeveeAssistantOptions.Name.get -> System.Func<Levee.OperationDescriptor!, string!>?
+Levee.Assistant.LeveeAssistantOptions.Name.set -> void
+Levee.Assistant.LeveeAssistantOptions.Render.get -> System.Func<Levee.OperationDescriptor!, System.Text.Json.JsonElement, object?>?
+Levee.Assistant.LeveeAssistantOptions.Render.set -> void
+Levee.Assistant.LeveeAssistantOptions.RequiresApproval.get -> System.Func<Levee.OperationDescriptor!, bool>?
+Levee.Assistant.LeveeAssistantOptions.RequiresApproval.set -> void
+Levee.Assistant.LeveeAssistantServiceCollectionExtensions
+static Levee.Assistant.AssistantPlace.None.get -> Levee.Assistant.AssistantPlace!
+static Levee.Assistant.AssistantPlace.Organization(string! parent) -> Levee.Assistant.AssistantPlace!
+static Levee.Assistant.AssistantPlace.Project(string! scope) -> Levee.Assistant.AssistantPlace!
+static Levee.Assistant.LeveeAssistantServiceCollectionExtensions.AddLeveeAssistant(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Levee.Assistant.LeveeAssistantOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

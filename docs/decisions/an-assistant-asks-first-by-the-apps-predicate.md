@@ -1,6 +1,6 @@
 ---
 status: declined
-release: next
+release: 0.33.0
 from: the maintainer
 ---
 
