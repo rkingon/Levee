@@ -1,1 +1,3 @@
 #nullable enable
+Levee.ProductEventHttp.Origin.get -> string?
+Levee.ProductEventHttp.Origin.init -> void

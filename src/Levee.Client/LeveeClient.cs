@@ -111,11 +111,88 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
                     $"{descriptor.Name} was given an idempotency key by a client that holds none (LeveeClientOptions.IdempotencyKeys is off, for callers who don't sign in, whose key the platform refuses).");
             }
         }
-        var body = System.Text.Encoding.UTF8.GetBytes(input.GetRawText());
         var key = descriptor.ReadOnly || !_options.IdempotencyKeys || noOne ? null : idempotencyKey ?? Guid.CreateVersion7().ToString();
+        var answered = await PostAsync(descriptor, input, key, origin: null, ContractWire.ReadResult, ct);
+        return answered.IsSuccess ? Result<TResult>.Success((TResult)answered.Value!) : answered.Error;
+    }
+
+    /// <summary>
+    /// <paramref name="input"/> sent to <paramref name="descriptor"/>'s operation as it is, answered with the platform's JSON once
+    /// the contract reads it: what Levee.Assistant sends for a model's call. A write goes under a key of its own, kept across its
+    /// retries, never a form's (a model's calls repeat none of a post's); <paramref name="origin"/> is what the call says sent it
+    /// (<see cref="ReportedOrigin"/>).
+    /// </summary>
+    internal Task<Result<JsonElement>> SendWireAsync(OperationDescriptor descriptor, JsonElement input, string? origin, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        var key = descriptor.ReadOnly || !_options.IdempotencyKeys || SentAsNoOne.Now ? null : Guid.CreateVersion7().ToString();
+        return PostAsync(descriptor, input, key, origin, (descriptor, wire, unread) =>
+        {
+            var read = ContractWire.ReadResult(descriptor, wire, unread);
+            return read.IsSuccess ? Result<JsonElement>.Success(wire) : read.Error;
+        }, ct);
+    }
+
+    /// <summary>
+    /// The names <c>GET</c> on the operations' path lists to this client's caller, at <paramref name="place"/> where one is
+    /// named, as the platform lists them; said to come from <paramref name="origin"/> (<see cref="ReportedOrigin"/>).
+    /// </summary>
+    internal async Task<Result<IReadOnlySet<string>>> ListedAsync(ListingPlace? place, string? origin, CancellationToken ct)
+    {
+        var query = place?.Scope is { } scope ? $"?scope={Uri.EscapeDataString(scope)}" : place?.Parent is { } parent ? $"?parent={Uri.EscapeDataString(parent)}" : "";
+        var ui = UiOrigin.Header;
+        return await WithRetriesAsync<IReadOnlySet<string>>(_options.Retries, async () =>
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, Listing(query));
+            UiOrigin.Stamp(request, ui);
+            if (origin is not null)
+            {
+                request.Headers.Add(ReportedOrigin.Header, origin);
+            }
+            using var deadline = Deadline(ct);
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            if (!response.IsSuccessStatusCode)
+            {
+                return await FailureAsync(response, deadline, ct);
+            }
+            if (await ReadWholeAsync(response, deadline, ct) is { } stalled)
+            {
+                return stalled;
+            }
+            if (!Is(response, "application/json"))
+            {
+                return NotThePlatform(response);
+            }
+            await using var content = await response.Content.ReadAsStreamAsync(ct);
+            JsonElement listed;
+            try
+            {
+                listed = (await JsonDocument.ParseAsync(content, cancellationToken: ct)).RootElement.Clone();
+            }
+            catch (JsonException e)
+            {
+                return Unreachable($"The listing was answered with what isn't JSON: {e.Message}", RetryAfter(response.Headers.RetryAfter, _options.Time));
+            }
+            if (listed.ValueKind != JsonValueKind.Array || !listed.EnumerateArray().All(o => o.ValueKind == JsonValueKind.Object
+                    && o.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String))
+            {
+                return Unreachable("The listing was answered with what isn't the platform's: an array of operations, each with its name.",
+                    RetryAfter(response.Headers.RetryAfter, _options.Time));
+            }
+            return Result<IReadOnlySet<string>>.Success(listed.EnumerateArray().Select(o => o.GetProperty("name").GetString()!).ToHashSet(StringComparer.Ordinal));
+        }, ct);
+    }
+
+    /// <summary>The catalog this client sends by.</summary>
+    internal OperationCatalog Catalog => catalog;
+
+    private async Task<Result<T>> PostAsync<T>(OperationDescriptor descriptor, JsonElement input, string? key, string? origin,
+        Func<OperationDescriptor, JsonElement, Func<string, Error>, Result<T>> read, CancellationToken ct)
+    {
+        var body = System.Text.Encoding.UTF8.GetBytes(input.GetRawText());
         var ui = UiOrigin.Header;
         var retries = descriptor.MayTryAgain(writesHeld: key is not null) ? _options.Retries : 0;
-        var answered = await WithRetriesAsync<object?>(retries, async () =>
+        return await WithRetriesAsync<T>(retries, async () =>
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, Path(descriptor.Name)) { Content = new ByteArrayContent(body) };
             request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
@@ -124,6 +201,10 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
                 request.Headers.Add("Idempotency-Key", key);
             }
             UiOrigin.Stamp(request, ui);
+            if (origin is not null)
+            {
+                request.Headers.Add(ReportedOrigin.Header, origin);
+            }
             using var deadline = Deadline(ct);
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             if (!response.IsSuccessStatusCode)
@@ -150,9 +231,8 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
             {
                 return Unreachable($"{descriptor.Name} was answered with what isn't JSON: {e.Message}", retryAfter);
             }
-            return ContractWire.ReadResult(descriptor, wire, message => Unreachable(message, retryAfter));
+            return read(descriptor, wire, message => Unreachable(message, retryAfter));
         }, ct);
-        return answered.IsSuccess ? Result<TResult>.Success((TResult)answered.Value!) : answered.Error;
     }
 
     /// <summary>
@@ -239,11 +319,16 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
         return input.IsSuccess ? (descriptor, input.Value.Wire) : input.Error;
     }
 
-    private Uri Path(string name, string? query = null) =>
+    private Uri Path(string name, string? query = null) => Operations($"/{name}{query}");
+
+    /// <summary>Where the platform lists its operations: the operations' path itself.</summary>
+    private Uri Listing(string query) => Operations(query);
+
+    private Uri Operations(string rest) =>
         AppPaths.Problem(Rooted(_options.Prefix)) is { } problem
             ? throw new InvalidOperationException($"LeveeClientOptions.Prefix is '{_options.Prefix}', and {problem}: it names the platform's o.Paths.Operations, "
                 + "a path beneath the client's BaseAddress. Fix: AddLeveeClient(catalog, http => http.BaseAddress = <YourPlatformUri>, o => o.Prefix = \"/<your-path>\").")
-            : Mount.At(http, $"{_options.Prefix.Trim('/')}/{name}{query}");
+            : Mount.At(http, $"{_options.Prefix.Trim('/')}{rest}");
 
     // 0.14 sent "ops" relative to a base address ending in /, which is where "/ops" goes beneath it now: read from the base
     // address either way, and held to the same checks.

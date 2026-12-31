@@ -309,7 +309,14 @@ public sealed class ProductEventsRejectedException : Exception
 /// <param name="Route">The route template that answered.</param>
 /// <param name="Method">The request's method.</param>
 /// <param name="Status">The status it was answered with.</param>
-public sealed record ProductEventHttp(string Route, string Method, int Status);
+public sealed record ProductEventHttp(string Route, string Method, int Status)
+{
+    /// <summary>
+    /// What the caller says sent it, <c>assistant</c> where a Levee.Assistant tool did, or null. Asserted by the client, so it's
+    /// analytics alone: nothing authorizes, scopes or decides by it.
+    /// </summary>
+    public string? Origin { get; init; }
+}
 
 /// <summary>
 /// The web, the page and the element an operation was sent from, as the web that sent it says: the same facts in every app,
@@ -373,8 +380,24 @@ internal sealed record HttpArrival(string Route, string Method)
     /// <summary>The page and element the request says it came from (<see cref="UiFacts.Header"/>), well-formed or null.</summary>
     public ProductEventUi? Ui { get; init; }
 
+    /// <summary>What the request says sent it (<see cref="ReportedOrigin.Header"/>): one of <see cref="ReportedOrigin"/>'s, or null.</summary>
+    public string? Origin { get; init; }
+
     /// <summary>The status Levee's endpoints answer it with: the problem's, or 200.</summary>
-    public ProductEventHttp Answered(Error? error) => new(Route, Method, error is null ? 200 : ProblemView.StatusOf(error.Code, error.Kind));
+    public ProductEventHttp Answered(Error? error) => new(Route, Method, error is null ? 200 : ProblemView.StatusOf(error.Code, error.Kind)) { Origin = Origin };
+}
+
+/// <summary>
+/// What a caller over HTTP says sent its call, beside the entry the Host assigns (<c>http</c>): a closed set, so the audit never
+/// keeps the caller's free text, and anything else is dropped.
+/// </summary>
+internal static class ReportedOrigin
+{
+    public const string Header = "Levee-Origin";
+
+    public const string Assistant = "assistant";
+
+    public static string? Read(string? sent) => sent == Assistant ? Assistant : null;
 }
 
 /// <summary>
@@ -571,6 +594,7 @@ internal enum Entry
     App,
     Http,
     Mcp,
+    Assistant,
     Job,
     Process,
     Operation,
@@ -591,6 +615,7 @@ internal static class EventFacts
     {
         Entry.Http => "http",
         Entry.Mcp => "mcp",
+        Entry.Assistant => "assistant",
         Entry.Job => "job",
         Entry.Process => "process",
         Entry.Operation => "operation",
