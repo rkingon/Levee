@@ -47,7 +47,8 @@ public sealed class BenchPlainCustomer
 /// <param name="Only">Of those, only the cases whose label holds this.</param>
 /// <param name="Runs">Of those, the runs after the first.</param>
 /// <param name="Vacuum">Whether a database already filled is analyzed again before it's measured.</param>
-public sealed record SearchBenchOptions(bool Cap, string? Only, int Runs, bool Vacuum);
+/// <param name="Before">A database of the same rows whose search functions are an earlier build's: measured in turn with this one.</param>
+public sealed record SearchBenchOptions(bool Cap, string? Only, int Runs, bool Vacuum, string? Before = null);
 
 public sealed class SearchBenchDb(DbContextOptions<SearchBenchDb> options) : DbContext(options)
 {
@@ -172,6 +173,11 @@ public static class SearchBenchmark
 
     private static async Task MeasureAsync(string image, NpgsqlDataSource owner, NpgsqlDataSource app, SearchBenchOptions options)
     {
+        if (options.Before is { } before)
+        {
+            await MeasureAgainstAsync(image, app, before, options);
+            return;
+        }
         if (options.Cap)
         {
             await MeasureCapAsync(image, app, options);
@@ -298,6 +304,89 @@ public static class SearchBenchmark
             });
             Console.WriteLine($"| {label} | {Ms(first)} | {Ms(warm)} | {rows} | {truncated} |");
         }
+    }
+
+    /// <summary>
+    /// The same reads of the same rows on this build and on an earlier one, run in turn (which goes first alternating), so the
+    /// machine's load falls on both alike: the median of each, and how far this build's is from the earlier's.
+    /// </summary>
+    private static async Task MeasureAgainstAsync(string image, NpgsqlDataSource app, string before, SearchBenchOptions options)
+    {
+        var settings = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Development });
+        var at = new NpgsqlConnectionStringBuilder(before);
+        settings.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Postgres:Host"] = at.Host,
+            ["Postgres:Port"] = at.Port.ToString(CultureInfo.InvariantCulture),
+            ["Postgres:Database"] = at.Database,
+            ["Postgres:SslMode"] = "Disable",
+            ["Postgres:Logins:app:Username"] = "app",
+            ["Postgres:Logins:app:Password"] = "app",
+        });
+        await using var earlier = LeveeDataSource.Create(settings.Configuration, settings.Environment, "app");
+        var cases = new (string Label, string Text, string Filter)[]
+        {
+            ("one word `smith`", "smith", "none"),
+            ("two words `john smith`", "john smith", "none"),
+            ("a typo `jonh smth`", "jonh smth", "none"),
+            ("two-letter prefix `jo`", "jo", "none"),
+            ("a long word splitting nowhere `bakemarotesi`", "bakemarotesi", "none"),
+            ("eight words, some joined to a name, `jo ba ke ma ro te si na`", "jo ba ke ma ro te si na", "none"),
+            ("eight words joining nothing `john smith maria garcia jose brown david martinez`", "john smith maria garcia jose brown david martinez", "none"),
+            ("a word of two common ones `johnsmith`", "johnsmith", "none"),
+            ("as it's typed `johnsmi`", "johnsmi", "none"),
+            ("two words of one, a common name `jo nathan`", "jo nathan", "none"),
+            ("`johnsmith`, a filter keeping none", "johnsmith", "nothing"),
+        };
+        Console.WriteLine();
+        Console.WriteLine($"| Read, 500k tenant ({image}) | earlier build | this build | change | rows |");
+        Console.WriteLine("|---|---:|---:|---:|---:|");
+        foreach (var (label, text, filter) in cases)
+        {
+            if (options.Only is { } only && !label.Contains(only, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            var (then, now) = (new List<TimeSpan>(), new List<TimeSpan>());
+            var rows = (0, 0);
+            async Task<int> ReadAsync(SearchBenchDb db)
+            {
+                var set = db.Set<BenchCustomer>().AsNoTracking();
+                var page = await (filter == "nothing" ? set.Where(c => c.Email == "nobody") : set).SearchAsync(text, 20, CancellationToken.None);
+                return page.Rows.Count;
+            }
+            for (var i = 0; i < options.Runs + 2; i++)
+            {
+                foreach (var thisBuild in i % 2 == 0 ? new[] { false, true } : [true, false])
+                {
+                    var (took, found) = await TimeOnceAsync(thisBuild ? app : earlier, "big", ReadAsync);
+                    if (i >= 2)
+                    {
+                        (thisBuild ? now : then).Add(took);
+                    }
+                    rows = thisBuild ? (rows.Item1, found) : (found, rows.Item2);
+                }
+            }
+            var (a, b) = (Median(then), Median(now));
+            var change = Math.Round((b.TotalMilliseconds / a.TotalMilliseconds - 1) * 100);
+            Console.WriteLine($"| {label} | {Ms(a)} | {Ms(b)} | {change:+0;-0;0}% | {rows.Item1}, {rows.Item2} |");
+        }
+
+        static TimeSpan Median(List<TimeSpan> times) => times.Order().ElementAt(times.Count / 2);
+    }
+
+    private static async Task<(TimeSpan Took, int Rows)> TimeOnceAsync(NpgsqlDataSource app, string tenant, Func<SearchBenchDb, Task<int>> read)
+    {
+        await using var db = new SearchBenchDb(new DbContextOptionsBuilder<SearchBenchDb>().UseNpgsql(app).Options);
+        using var guard = LeveeOwner.Run();
+        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted);
+        await db.Database.ExecuteSqlRawAsync("set transaction read only");
+        await db.Database.ExecuteSqlAsync($"select set_config('levee.scope', {tenant}, true)");
+        var watch = Stopwatch.StartNew();
+        var rows = await read(db);
+        watch.Stop();
+        await tx.CommitAsync();
+        return (watch.Elapsed, rows);
     }
 
     private static async Task<(TimeSpan First, TimeSpan Median, int Rows)> TimeFirstAsync(NpgsqlDataSource app, string tenant, int runs, Func<SearchBenchDb, Task<int>> read)

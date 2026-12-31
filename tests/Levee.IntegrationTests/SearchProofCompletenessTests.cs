@@ -16,11 +16,12 @@ public sealed class SearchProofCompletenessTests(PostgresFixture postgres) : ICl
     private static readonly string[] Firsts = ["Maria", "María", "MARIA", "Mario", "Marie", "Jon", "John", "Jonh", "Joan", "Ana", "Anna", "Hannah", "Li", "Lee", "Leigh", "José", "Jose", "Zoë"];
 
     private static readonly string[] Lasts = ["Smith", "Smyth", "Smithers", "Goldsmith", "Garcia", "García", "O'Brien", "Obrien", "Brien", "Nguyen", "Ngyuen", "Ng",
-        "Kowalski", "Kowalsky", "Müller", "Mueller", "Muller", "Smith-Jones", "Reyes", "Reyez"];
+        "Kowalski", "Kowalsky", "Müller", "Mueller", "Muller", "Smith-Jones", "Reyes", "Reyez", "Ann", "Maryann", "Star", "Goldfield"];
 
-    private static readonly string[] Companies = ["Acme", "Acme Co.", "F-150 Parts", "F150", "Globex", "Initech", "Umbrella", "A&B", "50% Off", "Ltd_2", "Smith & Sons", "Ünited"];
+    private static readonly string[] Companies = ["Acme", "Acme Co.", "F-150 Parts", "F150", "Globex", "Initech", "Umbrella", "A&B", "50% Off", "Ltd_2", "Smith & Sons", "Ünited",
+        "North Star", "Northstar", "Studio54", "Studio 54", "Suite", "Gold Field", "T1234"];
 
-    private static readonly string[] Notes = ["allergy", "vip", "late payer", "2024", "q3", "prefers email", "smith referral", "anna's cousin"];
+    private static readonly string[] Notes = ["allergy", "vip", "late payer", "2024", "q3", "prefers email", "smith referral", "anna's cousin", "1500", "unit 15 00"];
 
     private sealed record Made(Guid Id, string Tenant, string Name, string? Company, string? Note, string? Email, string? Phone, string? Code, int Score, bool Hidden);
 
@@ -82,7 +83,10 @@ public sealed class SearchProofCompletenessTests(PostgresFixture postgres) : ICl
         var vocabulary = Firsts.Concat(Lasts).Concat(Companies).Concat(Notes).SelectMany(v => v.Split(' ')).Distinct(StringComparer.Ordinal).ToArray();
         var queries = new List<string> { "maria", "mária", "maria smith", "mar", "ma", "m", "smith", "smi", "f150", "f-150", "f151", "ltd2", "2024", "2025",
             "obrien", "o'brien", "brien o", "jonh smith", "jhon", "ana", "anna", "hanah", "zoe", "ZOË", "muller", "mueller", "50%", "a&b", "sons smith",
-            "smith-jones", "jones", "kowalsky", "ngyuen", "ng", "leigh", "reyes maria", "ünited", "united" };
+            "smith-jones", "jones", "kowalsky", "ngyuen", "ng", "leigh", "reyes maria", "ünited", "united",
+            // A word typed as two of the row's, or two as one.
+            "northstar", "north star", "northsta", "north sta", "norths", "maryann", "mary ann", "mary-ann", "maria maryann", "studio 54", "studio54", "suite1500",
+            "suite150", "goldfield", "gold field", "smithjones", "smith jones", "t1243", "t1234", "15 00", "1500", "annann", "star north", "smi thjones" };
         for (var i = 0; i < 70; i++)
         {
             var word = vocabulary[random.Next(vocabulary.Length)];

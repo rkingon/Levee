@@ -12,13 +12,15 @@ as patterns.
 ## You write
 
 The fields a record is found by, on its mapping: words (typos forgiven, the last word a prefix, in any order across fields,
-case, accents and punctuation ignored; a text field, or a whole number, such as a model year or a stock number, by its digits)
+a word typed together or apart, case, accents and punctuation ignored; a text field, or a whole number, such as a model year or a stock number, by its digits)
 and identifiers, each matched whole by its own normalisation. A field may be words and one identifier at once (`s.Words(x =>
 x.Phone).Phone(x => x.Phone)`: the number typed whole is the phone, a part of it among a name's words is a word). An email
 so declared (`s.Words(x => x.Email).Email(x => x.Email)`) is found whole, by the part before the `@` as typed (`maria.garcia`
 finds `maria.garcia370@example.com`), and by each of its words, the domain's too: `example` finds everyone there. That suits
-few apps, since the last word typed is a prefix: `co` matches every .com address and `gm` every Gmail one. Words of the part
-before the `@` alone are planned for a later release.
+few apps, since the last word typed is a prefix: `co` matches every .com address and `gm` every Gmail one. Its name alone as
+words is `s.Email(x => x.Email, nameAsWords: true)`: the part before the last `@`, cut at a `+` tag, so `maria.garcia`,
+`maria`, `garcia` and `mariag` find it, `example` and `co` don't; a value with no `@` has no name, and the field isn't named in
+`Words` too ([decision](decisions/search-an-emails-name-as-words.md)).
 
 <!-- snippet: search-model -->
 ```csharp
@@ -78,7 +80,9 @@ internal sealed class EfCustomerSearch(AppDbContext db) : ICustomerSearch
 
 A call asks how many typos it forgives, `SearchAsync(text, take, SearchTypos.None, ct)`, and gets the stricter of that and the
 declared `Typos`, so a call never loosens the declaration; the call without one gets the declared. `None` finds a word only as
-it's typed (whole, as the last word's prefix, inside another), so `rob` finds Rob and Robert, never Bob, Roi or Ron. The usual
+it's typed (whole, as the last word's prefix, inside another, typed together or apart), so `rob` finds Rob and Robert, never
+Bob, Roi or Ron. A word typed together or apart keeps every letter, so `None` finds it and the read below stops there, though
+forgiving would rank a row with a typo of one word above one of two words split. The usual
 read is the one above: none first, then typos forgiven only where that found nothing (and wasn't `Truncated`, which says to
 narrow the search, not to loosen it).
 
@@ -144,10 +148,18 @@ call asks (never more), the filters a search reads under, and how many rows a pa
   number, a hash) belongs in a `Code`, matched whole. Every word of the search must match a word of the row, in any field,
   in any order. A whole number's words are its digits (`22890` is found by `22890` and `22-890`).
 - **How a word matches.** Exactly; as a prefix, for the last word, from two letters (`joh` finds `John`); inside a word, from
-  three letters (`smith` finds `Goldsmith`); or with typos: none in a word of one or two letters, one in three to five, two
+  three letters (`smith` finds `Goldsmith`); typed as two of the row's words (`maryann` finds `Mary Ann`, `northsta` as the last
+  word finds `North Star`) or two typed as one (`studio 54` finds `Studio54`); or with typos: none in a word of one or two letters, one in three to five, two
   beyond (`SearchTypos.Fewer`: none up to four, one up to eight). A swap of two neighbouring letters is one mistake
   (`jhon` finds `John`). A word with a digit in it, of any script (`f150`, `١٢٣٤`), is never forgiven one. Digits of two
   scripts stay two (`١٢٣٤` isn't `1234`); full-width ones are folded to ASCII's.
+- **Typed together or apart.** One typed word is two of the row's words, in any fields, as its first part and the rest: each
+  three characters or more, never cut between two digits (`1500` is never 15 and 00), the letters' side four or more where letters
+  meet digits (`t1243` is never a T and 1243, `suite1500` is Suite and 1500), the rest a prefix as the last word. Two neighbouring
+  typed words are one of the row's words, whole, or its prefix where the second is the last word of two letters or more; never
+  between two digits (`15 00` is never 1500). Each part matches exactly, never with a typo, under every strictness, `None`
+  included, since a space is no misspelling. Every typed word is matched once: two joins can't share a word. A row's words carry
+  no order, so `northstar` finds Star North too ([decision](decisions/search-words-typed-together-or-apart.md)).
 - **Identifiers.** Each matches the whole search, never fuzzily. An email is trimmed and its case folded, whole; a `+` or a
   `.` stays part of it, so `jane.doe@acme.com` and `janedoe@acme.com` stay two. A code is folded, letters and digits only
   (`ord-0012` is `ORD0012`). A phone is its digits, of any script, whole, or, typed with 7 digits or more, as the end of the
@@ -155,7 +167,8 @@ call asks (never more), the filters a search reads under, and how many rows a pa
   that word matched exactly where it's the row's email whole (`jose j.oconnor@example.com`), though the email isn't searched as
   words.
 - **Best first.** An identifier matched whole, then a phone's end, then by how the words match, each word scored exact,
-  prefix, inside a word, then by its typos, a typo of the first letter counting as more (`jon` ranks John above Ron); then the
+  prefix, inside a word or typed together or apart (a split as one word inside another, a join as one for its two words), then
+  by its typos, a typo of the first letter counting as more (`jon` ranks John above Ron); then the
   highest key first, in the key column's own collation, so the order is stable: newest first where keys are time-ordered (a
   UUIDv7, an identity), and a text key in reverse alphabetical order
   ([why](decisions/search-ties-list-the-highest-key-first.md)).
@@ -202,7 +215,9 @@ On Postgres 16 and 17, a million rows, as the app's role, measured when a page w
 a search in a tenant of 500 rows takes 2 to 3 ms, and in a tenant of 500,000, 12 to 40 ms, where ILIKE by hand takes 165
 to 190 ms and `pg_trgm` by hand 400 to 560 ms. A tenant of 100,000 distinct words takes about 50 ms for a typo, as long as
 ILIKE by hand there. A naive search by hand in a small tenant reads the whole table (about 30 ms); one that names the
-tenant explicitly reads only its rows (under 1 ms), a little faster than Levee's search there.
+tenant explicitly reads only its rows (under 1 ms), a little faster than Levee's search there. A search with no word to split or
+join costs what it did before them, a few probes of the scope's words saying so; one that splits or joins, 15 to 45% more in the
+tenant of 500,000 ([benchmarks](benchmarks.md#words-typed-together-or-apart)).
 
 A filter keeping less than a page of the best thousand candidates costs a step more each time: in the tenant of 500,000, `jo`
 with a filter keeping 1% takes about 60 to 70 ms and with one keeping none about 190 ms, where the search that stopped at a

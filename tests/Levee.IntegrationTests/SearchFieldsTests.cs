@@ -188,9 +188,10 @@ public sealed class SearchFieldsTests(PostgresFixture postgres) : IClassFixture<
         // F-150 is f150, f and 150; F150 is f150 alone.
         Assert.Equal(Sorted(4, 5), await SortedAsync("f150"));
         Assert.Equal(Sorted(4, 5), await SortedAsync("f-150"));
-        Assert.Equal(Of(4), await FoundAsync(db, "field_vehicles", "f 150"));
+        // Typed apart, the words as typed first, then F150 by the two joined.
+        Assert.Equal(Of(4, 5), await FoundAsync(db, "field_vehicles", "f 150"));
         Assert.Equal(Sorted(6, 7), await SortedAsync("cx5"));
-        Assert.Equal(Of(6), await FoundAsync(db, "field_vehicles", "cx 5"));
+        Assert.Equal(Of(6, 7), await FoundAsync(db, "field_vehicles", "cx 5"));
         // The stock number, an integer, by its digits whatever punctuates them; the year and the doors alike.
         Assert.Equal(Of(0), await FoundAsync(db, "field_vehicles", "22890"));
         Assert.Equal(Of(0), await FoundAsync(db, "field_vehicles", "22-890"));

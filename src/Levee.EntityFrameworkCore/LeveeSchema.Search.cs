@@ -213,6 +213,13 @@ public static partial class LeveeSchema
             return v_words;
           end $$;
 
+        -- The name of an address, made words where a field asks it: the part before its last @ (a domain holds none), cut at
+        -- its first + (a tag routes mail and names no one). None without an @: a name can't be told from a domain there. Its
+        -- delimiters found byte for byte, whatever the column's collation.
+        create or replace function {{schema}}.levee_search_email_name(p text) returns text language sql immutable strict parallel safe
+          as $$ select case when pg_catalog.strpos(p collate "C", '@') > 0
+                            then pg_catalog.split_part(pg_catalog.left(p, pg_catalog.char_length(p) - pg_catalog.strpos(pg_catalog.reverse(p) collate "C", '@')) collate "C", '+', 1) end $$;
+
         -- A search's words, in the order typed: each part with its punctuation dropped, as a row's are, so %, _ and \ are never patterns.
         create or replace function {{schema}}.levee_search_tokens(p text) returns text[] language plpgsql immutable strict parallel safe
           as $$
@@ -272,6 +279,25 @@ public static partial class LeveeSchema
           as $$ select case when p collate {{SearchCollation}} ~ '[[:digit:]]' or p_typos = 'none' then 0
                             when p_typos = 'fewer' then case when pg_catalog.char_length(p) <= 4 then 0 when pg_catalog.char_length(p) <= 8 then 1 else 2 end
                             else case when pg_catalog.char_length(p) <= 2 then 0 when pg_catalog.char_length(p) <= 5 then 1 else 2 end end $$;
+
+        -- The cheapest way to cover each of p_n typed words once, read from p_packed: a word by its own match (a bit at 40 past its
+        -- place; its cost in four bits at four times its place), or two neighbours by one joined word for 2 (a bit at 50 past the
+        -- first's place). Null where some word can't be covered.
+        create or replace function {{schema}}.levee_search_cover(p_n integer, p_packed bigint) returns integer
+          language plpgsql immutable strict parallel safe
+          as $$
+          declare v_before integer; v_last integer := 0; v_best integer; i integer;
+          begin
+            for i in 1..p_n loop
+              v_best := case when (p_packed >> (40 + i)) & 1 = 1 then v_last + ((p_packed >> (4 * i)) & 15)::integer end;
+              if i > 1 and (p_packed >> (49 + i)) & 1 = 1 then
+                v_best := least(v_best, v_before + 2);
+              end if;
+              v_before := v_last;
+              v_last := v_best;
+            end loop;
+            return v_last;
+          end $$;
 
         -- Optimal string alignment distance, bounded by k: insertions, deletions, substitutions and a transposition of two
         -- adjacent characters each count one. k + 1 for anything further.
@@ -721,27 +747,57 @@ public static partial class LeveeSchema
         -- pointing at it as it's replaced. Nothing it stores changes, so nothing is filled again.
         create or replace function {{schema}}.levee_search_code(p_id integer) returns void language plpgsql set search_path = {{schema}}, pg_temp
           as $code$
-          declare g record; v_words text; v_identifiers text; v_compared text; v_emailed text; v_found text; v_code text;
+          declare g record; v_words text; v_identifiers text; v_compared text; v_emailed text; v_identified text; v_joins text; v_splits text; v_matched text;
+            v_found text; v_parted text; v_find text; v_code text;
           begin
             select i.* into g from {{schema}}.{{SearchIndexTable}} i where i.id = p_id;
             -- Cast, so a whole number's digits are its words; a text column's value is its own.
-            v_words := coalesce((select string_agg(format('select t, %s::smallint from unnest({{schema}}.levee_search_words(r.%I::text)) t', f.n, f.c), ' union all ' order by f.o)
-                                 from unnest(g.numbers, g.kinds, g.columns) with ordinality f(n, k, c, o) where f.k = 'words'), 'select null::text, null::smallint where false');
+            v_words := coalesce((select string_agg(case when f.k = 'emailname'
+                                   then format('select t, %s::smallint from unnest({{schema}}.levee_search_words({{schema}}.levee_search_email_name(r.%I::text))) t', f.n, f.c)
+                                   else format('select t, %s::smallint from unnest({{schema}}.levee_search_words(r.%I::text)) t', f.n, f.c) end, ' union all ' order by f.o)
+                                 from unnest(g.numbers, g.kinds, g.columns) with ordinality f(n, k, c, o) where f.k in ('words', 'emailname')), 'select null::text, null::smallint where false');
             -- Each value normalised once: offset 0 keeps the planner from repeating the call in the filter on it.
             v_identifiers := coalesce((select case when count(*) > 0 then format('select v.field, {{schema}}.levee_search_identifier(v.kind, v.raw) from (values %s) v(field, kind, raw) where v.raw is not null offset 0',
                                          string_agg(format('(%s::smallint, %L, r.%I)', f.n, f.k, f.c), ', ' order by f.o)) end
-                                       from unnest(g.numbers, g.kinds, g.columns) with ordinality f(n, k, c, o) where f.k <> 'words'), 'select null::smallint, null::text where false');
+                                       from unnest(g.numbers, g.kinds, g.columns) with ordinality f(n, k, c, o) where f.k not in ('words', 'emailname')), 'select null::smallint, null::text where false');
             -- A row's key, scope and searched values, byte for byte: an update that changes none of them leaves its words as they are.
             v_compared := format('x.%I::text collate "C", x.%I::text collate "C"', g.key_column, g.scope_column)
               || coalesce((select string_agg(format(', x.%I::text collate "C"', c), '' order by c) from (select distinct c from unnest(g.columns) c) d), '');
             -- A word typed as an address, found whole in an email field: that word matched, exactly.
-            v_emailed := coalesce((select string_agg(format(' union all select k.key, q.i, 0 from q join {{prefix}}_keys k on @@k@@ and k.field = %s and k.value = q.email', f.n), '' order by f.o)
+            v_emailed := coalesce((select string_agg(format(' union all select k.key, q.i@@one@@, 0 from q join {{prefix}}_keys k on @@k@@ and k.field = %s and k.value = q.email', f.n), '' order by f.o)
                                    from unnest(g.numbers, g.kinds, g.columns) with ordinality f(n, k, c, o) where f.k = 'email'), '');
-            v_found := concat_ws(' union all ',
-              case when 'words' = any (g.kinds) then replace($words$(select h.key, 2 + sum(h.cls)::integer as rank from (
-                      select m.key, m.i, min(m.cls) as cls from (select p.key, b.i, b.cls from (
-                        select w.i, w.scope, w.term, min(w.cls) as cls from (
-                          select q.i, d.scope, d.term, 0 as cls from q join {{prefix}}_words d on @@d@@ and d.term = q.tok
+            v_identified := (select string_agg(format('select k.key, 0 from {{prefix}}_keys k where @@k@@ and k.field = %s and k.value = p_%s collate "C"', f.n, f.k)
+                 || case when f.k = 'phone' then format(' union all select k.key, 1 from {{prefix}}_keys k where @@k@@ and k.field = %s and pg_catalog.char_length(p_phone) between 7 and 32 and k.value > p_phone collate "C" and k.value < (p_phone || pg_catalog.chr(1114111)) collate "C"', f.n) else '' end,
+                 ' union all ' order by f.o)
+               from unnest(g.numbers, g.kinds, g.columns) with ordinality f(n, k, c, o) where f.k not in ('words', 'emailname'));
+            -- Two neighbouring words typed for one stored word: never joined between two digits, which would make one number of two,
+            -- nor past a word's 64 characters, where the second would count for nothing; a prefix where the second is the last word
+            -- and could be one alone. One range either way, which the index reads: up to the word and the character past it, which
+            -- holds nothing but the word, or up to the last character, which holds every word it begins.
+            v_joins := $joins$select j.i, d.scope, d.term from (
+                            select q.i, (q.tok || n.tok) collate "C" as tok,
+                              (q.tok || n.tok || pg_catalog.chr(case when n.last and pg_catalog.char_length(n.tok) >= 2 then 1114111 else 1 end)) collate "C" as until
+                            from q join q n on n.i = q.i + 1
+                            where pg_catalog.char_length(q.tok) + pg_catalog.char_length(n.tok) <= 64
+                              and not (pg_catalog.right(q.tok, 1) collate {{SearchCollation}} ~ '[[:digit:]]' and pg_catalog.left(n.tok, 1) collate {{SearchCollation}} ~ '[[:digit:]]')
+                          ) j join {{prefix}}_words d on @@d@@ and d.term >= j.tok and d.term < j.until$joins$;
+            -- One typed word for two words of the scope: its first part and the rest, two words, each three characters or more,
+            -- never cut between two digits, the letters' side four or more where letters meet digits (a code's prefix is no word of
+            -- its own), the rest a prefix as the last word.
+            v_splits := $splits$select distinct s.i, s.scope, s.a, e.term as b from (
+                          select distinct s.i, d.scope, s.a, s.b, s.until from (
+                            select q.i, pg_catalog.left(q.tok, c.n) collate "C" as a, pg_catalog.substr(q.tok, c.n + 1) collate "C" as b,
+                              (pg_catalog.substr(q.tok, c.n + 1) || pg_catalog.chr(case when q.last then 1114111 else 1 end)) collate "C" as until
+                            from q cross join lateral (
+                              select g.n, pg_catalog.substr(q.tok, g.n, 1) collate {{SearchCollation}} ~ '[[:digit:]]' as before,
+                                pg_catalog.substr(q.tok, g.n + 1, 1) collate {{SearchCollation}} ~ '[[:digit:]]' as after
+                              from pg_catalog.generate_series(3, pg_catalog.char_length(q.tok) - 3) g(n)) c
+                            where not (c.before and c.after)
+                              and (c.before = c.after or case when c.before then pg_catalog.char_length(q.tok) - c.n else c.n end >= 4)
+                          ) s join {{prefix}}_words d on @@d@@ and d.term = s.a
+                        ) s join {{prefix}}_words e on e.scope = s.scope and e.term >= s.b and e.term < s.until and e.term <> s.a$splits$;
+            -- Each word's matches, by how: exactly, as the last word's prefix, inside a word, within its allowance.
+            v_matched := $matched$select q.i, d.scope, d.term, 0 as cls from q join {{prefix}}_words d on @@d@@ and d.term = q.tok
                           union all
                           select q.i, d.scope, d.term, 1 from q join {{prefix}}_words d on @@d@@ and d.term > q.tok and d.term < q.tok || pg_catalog.chr(1114111)
                             where q.last and pg_catalog.char_length(q.tok) >= 2
@@ -752,15 +808,81 @@ public static partial class LeveeSchema
                             from q join {{prefix}}_words d on @@d@@
                             where d.term <> q.tok and ((pg_catalog.char_length(q.tok) >= 3 and pg_catalog.strpos(d.term, q.tok) > 0)
                               or (q.k > 0 and d.term collate {{SearchCollation}} !~ '[[:digit:]]' and pg_catalog.char_length(d.term) between pg_catalog.char_length(q.tok) - q.k and pg_catalog.char_length(q.tok) + q.k
-                                  and {{schema}}.levee_search_near(d.term, q.tok, q.k) and {{schema}}.levee_search_distance(d.term, q.tok, q.k) <= q.k))
+                                  and {{schema}}.levee_search_near(d.term, q.tok, q.k) and {{schema}}.levee_search_distance(d.term, q.tok, q.k) <= q.k))$matched$;
+            -- Each word's best match, summed, where every word has one.
+            v_found := concat_ws(' union all ',
+              case when g.kinds && array['words', 'emailname'] then replace(replace($words$(select h.key, 2 + sum(h.cls)::integer as rank from (
+                      select m.key, m.i, min(m.cls) as cls from (select p.key, b.i, b.cls from (
+                        select w.i, w.scope, w.term, min(w.cls) as cls from (
+                          @@matched@@
                         ) w group by w.i, w.scope, w.term
                       ) b join {{prefix}}_terms p on p.scope = b.scope and p.term = b.term@@emailed@@) m
                       group by m.key, m.i order by m.key desc, m.i
-                    ) h group by h.key having count(*) = pg_catalog.cardinality(p_tokens) order by h.key desc)$words$, '@@emailed@@', v_emailed) end,
-              (select string_agg(format('select k.key, 0 from {{prefix}}_keys k where @@k@@ and k.field = %s and k.value = p_%s collate "C"', f.n, f.k)
-                 || case when f.k = 'phone' then format(' union all select k.key, 1 from {{prefix}}_keys k where @@k@@ and k.field = %s and pg_catalog.char_length(p_phone) between 7 and 32 and k.value > p_phone collate "C" and k.value < (p_phone || pg_catalog.chr(1114111)) collate "C"', f.n) else '' end,
-                 ' union all ' order by f.o)
-               from unnest(g.numbers, g.kinds, g.columns) with ordinality f(n, k, c, o) where f.k <> 'words'));
+                    ) h group by h.key having count(*) = pg_catalog.cardinality(p_tokens) order by h.key desc)$words$, '@@matched@@', v_matched), '@@emailed@@', replace(v_emailed, '@@one@@', '')) end,
+              v_identified);
+            -- Where a word may be split or two joined: each match covers one typed word, or two neighbours (a joined word), at a cost,
+            -- and a row's words cost the cheapest way to cover every typed word once. Where nothing was joined, that's each word's
+            -- best, summed; two words joined, the cheaper of that and the join's 2; otherwise levee_search_cover reads it packed in one
+            -- integer: each word's cost (at most 6) in four bits at its place, a bit for each word matched alone, one for each join.
+            v_parted := concat_ws(' union all ',
+              case when g.kinds && array['words', 'emailname'] then replace(replace(replace(replace($words$(select h.key, 2 + case
+                          when pg_catalog.bit_or(h.packed) < (1::bigint << 50) then pg_catalog.sum(h.cls)::integer
+                          when pg_catalog.cardinality(p_tokens) = 2 then least(case when count(*) = 3 then pg_catalog.sum(h.cls)::integer end, 2)
+                          else {{schema}}.levee_search_cover(pg_catalog.cardinality(p_tokens), pg_catalog.bit_or(h.packed)) end as rank
+                      from (
+                      select m.key, m.i, min(m.cls) as cls,
+                        case when m.width = 1 then (min(m.cls)::bigint << (4 * m.i)) | (1::bigint << (40 + m.i)) else 1::bigint << (50 + m.i) end as packed
+                      from (select p.key, b.i, b.width, b.cls from (
+                        select w.i, w.width, w.scope, w.term, min(w.cls) as cls from (
+                          select x.i, 1, x.scope, x.term, x.cls from (@@matched@@) x
+                          union all
+                          -- A join covers both its words for 2, which the cover adds.
+                          select x.i, 2, x.scope, x.term, 0 from (@@joins@@) x
+                        ) w(i, width, scope, term, cls) group by w.i, w.width, w.scope, w.term
+                      ) b join {{prefix}}_terms p on p.scope = b.scope and p.term = b.term
+                      union all
+                      -- A split for 2, where both its words are the row's: their postings read at once and grouped by key, the two
+                      -- terms told apart, so neither is probed for every posting of the other.
+                      select p.key, s.i, 1, 2 from (@@splits@@) s join {{prefix}}_terms p on p.scope = s.scope and p.term = any (array[s.a, s.b])
+                      group by p.key, s.i, s.a, s.b having count(distinct p.term) = 2@@emailed@@) m
+                      group by m.key, m.i, m.width order by m.key desc, m.i, m.width
+                    ) h group by h.key
+                    having case when pg_catalog.bit_or(h.packed) < (1::bigint << 50) then count(*) = pg_catalog.cardinality(p_tokens)
+                                when pg_catalog.cardinality(p_tokens) = 2 then true
+                                else {{schema}}.levee_search_cover(pg_catalog.cardinality(p_tokens), pg_catalog.bit_or(h.packed)) is not null end
+                    order by h.key desc)$words$, '@@matched@@', v_matched), '@@joins@@', v_joins), '@@splits@@', v_splits), '@@emailed@@', replace(v_emailed, '@@one@@', ', 1')) end,
+              v_identified);
+
+            v_find := $find$return query
+                with q as (
+                  select t.tok collate "C" as tok, t.i::integer as i, t.i = pg_catalog.cardinality(p_tokens) as last, {{schema}}.levee_search_allowance(t.tok, p_typos) as k,
+                    p_emails[t.i] collate "C" as email
+                  from unnest(p_tokens) with ordinality as t(tok, i)
+                ),
+                hit as (
+                  select a.key, min(a.rank) as rank from (
+                    @@found@@
+                  ) a group by a.key order by a.key desc
+                ),
+                -- Ties by the highest key first, in the key column's own collation, which the key's copies here are declared in. A
+                -- bounded sort keeps only the best, the one past them saying there were more; every grouping above is ordered by the
+                -- key descending, so Postgres sorts once and the bounded sort meets ties in order.
+                top as (select hit.key, hit.rank from hit order by hit.rank, hit.key desc limit p_limit + 1),
+                win as (select t.key, t.rank from (select t.key, t.rank, row_number() over (order by t.rank, t.key desc) as n from top t) t where t.n <= p_limit),
+                -- Defence in depth: each candidate re-read from the table under its own policy, in the caller's scope and snapshot.
+                kept as (select w.key, w.rank from win w where exists (select 1 from @@relation@@ s where s.@@key@@ = w.key)),
+                -- Past the cap, or a candidate the re-read dropped: rows a page could have shown may be missing, and it says so,
+                -- with a row of no key when none is left to say it.
+                flag as (select (select count(*) from top) > p_limit or (select count(*) from win) > (select count(*) from kept) as more)
+                select k.key, k.rank, f.more from kept k, flag f
+                union all
+                select null, null, true from flag f where f.more and not exists (select 1 from kept)
+                order by 2 nulls last, 1 desc;$find$;
+            -- Split and joined words read only where the scope has words to split a typed word into or two to join into, asked first in
+            -- a few probes of its words: a search with none is read with no such bookkeeping, as one before them was.
+            v_find := 'if exists (with q as (select t.tok collate "C" as tok, t.i::integer as i, t.i = pg_catalog.cardinality(p_tokens) as last '
+              || 'from unnest(p_tokens) with ordinality as t(tok, i)) select from (' || v_joins || ') j union all select from (' || v_splits || ') s) then '
+              || replace(v_find, '@@found@@', v_parted) || ' else ' || replace(v_find, '@@found@@', v_found) || ' end if;';
             v_code := replace(replace(replace(replace(replace(replace($template$            -- Writes the words and identifiers of p_keys' current rows in place of what they had, read with every scope's rows
             -- visible (a write's own scope can't see a row an app's trigger moved), and keeps the copies of each word a search
             -- reads by in step. A word has copies, not one row, so two writers giving a scope the same new word never meet. Every
@@ -1031,6 +1153,9 @@ public static partial class LeveeSchema
             create or replace function {{prefix}}_find(p_all boolean, p_scope text, p_tokens text[], p_emails text[], p_email text, p_code text, p_phone text,
                 p_limit integer, p_typos text)
               returns table(key @@type@@, rank integer, more boolean) language plpgsql stable
+              -- A search reads a few pages: compiling its plan, which every split and join priced at the worst can make look worth
+              -- it, costs more than running it.
+              set jit = off
               as $find$
               begin
                 if p_all then
@@ -1042,56 +1167,8 @@ public static partial class LeveeSchema
 
             revoke all on function {{prefix}}_rows(@@type@@[]), {{prefix}}_tidy(integer, timestamptz), {{prefix}}_sync(@@type@@[]), {{prefix}}_batch(), {{prefix}}_insert(), {{prefix}}_update(), {{prefix}}_delete(), {{prefix}}_truncate(),
               {{prefix}}_count(), {{prefix}}_fill(), {{prefix}}_find(boolean, text, text[], text[], text, text, text, integer, text) from public;$template$,
-              '@@find_all@@', replace(replace(replace($find$return query
-                with q as (
-                  select t.tok collate "C" as tok, t.i::integer as i, t.i = pg_catalog.cardinality(p_tokens) as last, {{schema}}.levee_search_allowance(t.tok, p_typos) as k,
-                    p_emails[t.i] collate "C" as email
-                  from unnest(p_tokens) with ordinality as t(tok, i)
-                ),
-                hit as (
-                  select a.key, min(a.rank) as rank from (
-                    @@found@@
-                  ) a group by a.key order by a.key desc
-                ),
-                -- Ties by the highest key first, in the key column's own collation, which the key's copies here are declared in. A
-                -- bounded sort keeps only the best, the one past them saying there were more; every grouping above is ordered by the
-                -- key descending, so Postgres sorts once and the bounded sort meets ties in order.
-                top as (select hit.key, hit.rank from hit order by hit.rank, hit.key desc limit p_limit + 1),
-                win as (select t.key, t.rank from (select t.key, t.rank, row_number() over (order by t.rank, t.key desc) as n from top t) t where t.n <= p_limit),
-                -- Defence in depth: each candidate re-read from the table under its own policy, in the caller's scope and snapshot.
-                kept as (select w.key, w.rank from win w where exists (select 1 from @@relation@@ s where s.@@key@@ = w.key)),
-                -- Past the cap, or a candidate the re-read dropped: rows a page could have shown may be missing, and it says so,
-                -- with a row of no key when none is left to say it.
-                flag as (select (select count(*) from top) > p_limit or (select count(*) from win) > (select count(*) from kept) as more)
-                select k.key, k.rank, f.more from kept k, flag f
-                union all
-                select null, null, true from flag f where f.more and not exists (select 1 from kept)
-                order by 2 nulls last, 1 desc;$find$, '@@found@@', v_found), '@@d@@', 'true'), '@@k@@', 'true')),
-              '@@find_scope@@', replace(replace(replace($find$return query
-                with q as (
-                  select t.tok collate "C" as tok, t.i::integer as i, t.i = pg_catalog.cardinality(p_tokens) as last, {{schema}}.levee_search_allowance(t.tok, p_typos) as k,
-                    p_emails[t.i] collate "C" as email
-                  from unnest(p_tokens) with ordinality as t(tok, i)
-                ),
-                hit as (
-                  select a.key, min(a.rank) as rank from (
-                    @@found@@
-                  ) a group by a.key order by a.key desc
-                ),
-                -- Ties by the highest key first, in the key column's own collation, which the key's copies here are declared in. A
-                -- bounded sort keeps only the best, the one past them saying there were more; every grouping above is ordered by the
-                -- key descending, so Postgres sorts once and the bounded sort meets ties in order.
-                top as (select hit.key, hit.rank from hit order by hit.rank, hit.key desc limit p_limit + 1),
-                win as (select t.key, t.rank from (select t.key, t.rank, row_number() over (order by t.rank, t.key desc) as n from top t) t where t.n <= p_limit),
-                -- Defence in depth: each candidate re-read from the table under its own policy, in the caller's scope and snapshot.
-                kept as (select w.key, w.rank from win w where exists (select 1 from @@relation@@ s where s.@@key@@ = w.key)),
-                -- Past the cap, or a candidate the re-read dropped: rows a page could have shown may be missing, and it says so,
-                -- with a row of no key when none is left to say it.
-                flag as (select (select count(*) from top) > p_limit or (select count(*) from win) > (select count(*) from kept) as more)
-                select k.key, k.rank, f.more from kept k, flag f
-                union all
-                select null, null, true from flag f where f.more and not exists (select 1 from kept)
-                order by 2 nulls last, 1 desc;$find$, '@@found@@', v_found), '@@d@@', 'd.scope = p_scope'), '@@k@@', 'k.scope = p_scope')),
+              '@@find_all@@', replace(replace(v_find, '@@d@@', 'true'), '@@k@@', 'true')),
+              '@@find_scope@@', replace(replace(v_find, '@@d@@', 'd.scope = p_scope'), '@@k@@', 'k.scope = p_scope')),
               '@@words_of@@', v_words), '@@identifiers_of@@', v_identifiers), '@@compared@@', v_compared),
               '@@key@@', quote_ident(g.key_column));
             execute replace(replace(replace(replace(replace(v_code, '@@scope@@', quote_ident(g.scope_column)), '@@relation@@', g.relation::regclass::text),
