@@ -323,3 +323,35 @@ tables (the repeatable-read and serializable writers', retried), against none fr
   of almost all new words about 14 times what the same insert costs unsearched (about 12,000 rows a second, some 80
   microseconds a row). An update that changes no searched field rewrites nothing of them, and one that changes some
   rewrites only those.
+
+### Words typed together or apart
+
+A word typed as two of a row's, or two typed as one ([why](decisions/search-words-typed-together-or-apart.md)), measured
+whole (the page and its read by key), read committed, as the app's role, against the build before it: the same rows in two
+databases on one server, one's search functions left as that build made them, the two read in turn so the machine's load falls
+on both, in the tenant of 500,000:
+
+```sh
+LEVEE_BENCH_BEFORE="<the earlier build's database>" dotnet run -c Release --project benchmarks/Levee.Benchmarks -- search postgres:17-alpine "<this build's database>"
+```
+
+Postgres 17, the median of 15 runs each after 2.
+
+| Read, Postgres 17 | the build before | this build | change | rows, then and now |
+|---|---:|---:|---:|---|
+| one word `smith` | 31.9 ms | 32.7 ms | +3% | 20, 20 |
+| two words `john smith` | 50.5 ms | 51.3 ms | +2% | 20, 20 |
+| a typo `jonh smth` | 47.3 ms | 47.1 ms | 0% | 20, 20 |
+| two-letter prefix `jo` | 18.8 ms | 19.4 ms | +3% | 20, 20 |
+| a long word splitting nowhere `bakemarotesi` | 22.5 ms | 23.6 ms | +5% | 0, 0 |
+| eight words joining nothing | 183.2 ms | 183.5 ms | 0% | 0, 0 |
+| eight syllables, four pairs of them names `jo ba ke ma ro te si na` | 8.6 ms | 12.5 ms | +44% | 0, 0 |
+| a word of two common ones `johnsmith` | 29.1 ms | 34.9 ms | +20% | 0, 20 |
+| as it's typed `johnsmi` | 36.7 ms | 42.2 ms | +15% | 20, 20 |
+| two words of one, a common name `jo nathan` | 42.8 ms | 51.8 ms | +21% | 0, 20 |
+| `johnsmith`, a filter keeping none | 29.0 ms | 34.9 ms | +20% | 0, 0 |
+
+A search with no word to split or join costs what it did: a few probes of the scope's words say there's none, and it's read as
+before. One with some reads their postings too, and finds what the build before didn't. The generated search runs with JIT off:
+its plan's estimate, every split and join priced at the worst, passes Postgres's threshold for compiling a plan, which cost 30 to
+400 ms a search where the search itself took 10 to 30.

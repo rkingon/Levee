@@ -460,8 +460,51 @@ internal static class SearchProof
     }
 
     /// <summary>
+    /// Whether a typed word is two of the row's words typed as one: its first part and the rest, two words, each of three characters or more,
+    /// never cut between two digits, and the letters' side of four or more where letters meet digits; the rest a prefix as the last word.
+    /// </summary>
+    public static bool Split(string token, bool last, IReadOnlyCollection<string> words)
+    {
+        var runes = token.EnumerateRunes().ToArray();
+        for (var n = 3; n <= runes.Length - 3; n++)
+        {
+            var (before, after) = (Rune.IsDigit(runes[n - 1]), Rune.IsDigit(runes[n]));
+            if ((before && after) || (before != after && (before ? runes.Length - n : n) < 4))
+            {
+                continue;
+            }
+            var (a, b) = (string.Concat(runes[..n]), string.Concat(runes[n..]));
+            if (words.Contains(a) && words.Any(w => w != a && (w == b || (last && w.StartsWith(b, StringComparison.Ordinal)))))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Whether two neighbouring typed words are one of the row's words typed as two: never joined between two digits nor past a word's
+    /// 64 characters, the whole word, or its prefix where the second is the last word and could be one alone.
+    /// </summary>
+    public static bool Joined(string first, string second, bool secondLast, IReadOnlyCollection<string> words)
+    {
+        if ((Rune.IsDigit(first.EnumerateRunes().Last()) && Rune.IsDigit(second.EnumerateRunes().First()))
+            || first.EnumerateRunes().Count() + second.EnumerateRunes().Count() > 64)
+        {
+            return false;
+        }
+        var joined = first + second;
+        return words.Contains(joined) || (secondLast && second.Length >= 2 && words.Any(w => w.StartsWith(joined, StringComparison.Ordinal)));
+    }
+
+    /// <summary>The part of an address before its last <c>@</c>, cut at its first <c>+</c>; null without an <c>@</c>.</summary>
+    public static string? EmailName(string? value) =>
+        value?.LastIndexOf('@') is >= 0 and var at ? value[..at].Split('+')[0] : null;
+
+    /// <summary>
     /// The rank a search gives a row, or null where it doesn't find it: an identifier whole 0, a phone's end 1, else 2 plus each word's
-    /// score at its best across every word of every words field, a word of several typed as the row's email scoring 0.
+    /// score at its best across every word of every words field (a word split in two 2) or two neighbours joined into one word for 2,
+    /// whichever covers every word once for least, a word of several typed as the row's email scoring 0.
     /// </summary>
     public static int? Rank(string text, IReadOnlyCollection<string> words, IReadOnlyList<(string Kind, string? Value)> identifiers, SearchTypos typos)
     {
@@ -471,21 +514,32 @@ internal static class SearchProof
             return null;
         }
         int? rank = null;
-        var sum = 2;
         var emails = tokens.Count > 1 && text.Contains('@', StringComparison.Ordinal) ? TokenEmails(text) : null;
         var addresses = identifiers.Where(i => i.Kind == "email").Select(i => Identifier("email", i.Value)).Where(e => e is not null).ToHashSet(StringComparer.Ordinal);
-        for (var i = 0; i < tokens.Count && sum >= 0; i++)
+        var last = tokens.Count - 1;
+        // The cheapest way to cover every typed word once: each by a match of its own, or two neighbours by one joined word for 2.
+        var cover = new int?[tokens.Count + 1];
+        cover[0] = 0;
+        for (var i = 0; i < tokens.Count; i++)
         {
-            var best = words.Select(w => Score(tokens[i], i == tokens.Count - 1, w, typos)).Where(s => s is not null).Min();
+            var best = words.Select(w => Score(tokens[i], i == last, w, typos)).Where(s => s is not null).Min();
+            if (best is null or > 2 && Split(tokens[i], i == last, words))
+            {
+                best = 2;
+            }
             if (emails is not null && emails[i] is { } email && addresses.Contains(email))
             {
                 best = 0;
             }
-            sum = best is null ? -1 : sum + best.Value;
+            cover[i + 1] = cover[i] + best;
+            if (i > 0 && cover[i - 1] is { } before && Joined(tokens[i - 1], tokens[i], i == last, words) && (cover[i + 1] is null || before + 2 < cover[i + 1]))
+            {
+                cover[i + 1] = before + 2;
+            }
         }
-        if (sum >= 0)
+        if (cover[tokens.Count] is { } cost)
         {
-            rank = sum;
+            rank = 2 + cost;
         }
         var phone = System.Text.RegularExpressions.Regex.IsMatch(text, @"^[\s0-9+().-]+$") ? Identifier("phone", text) : null;
         foreach (var (kind, value) in identifiers)
@@ -591,9 +645,9 @@ internal static class SearchProof
                 for (var f = 0; f < numbers.Length; f++)
                 {
                     var value = row.Columns[columns[f]];
-                    if (kinds[f] == "words")
+                    if (kinds[f] is "words" or "emailname")
                     {
-                        foreach (var word in Words(value))
+                        foreach (var word in Words(kinds[f] == "emailname" ? EmailName(value) : value))
                         {
                             terms.Add($"{row.Scope ?? ""}|{word}|{numbers[f]}|{row.Key}");
                         }

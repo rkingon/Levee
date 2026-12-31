@@ -1234,6 +1234,8 @@ public sealed class SearchInstallTests(OwnPostgresFixture postgres) : IClassFixt
             (() => ModelOf<NumberCodeSearchDb>(), "TypedRow's search names Stock, stored as Int64, as an identifier"),
             (() => ModelOf<WordsTwiceSearchDb>(), "TypedRow's search names Name twice as words, or as two identifiers"),
             (() => ModelOf<TwoIdentifiersSearchDb>(), "TypedRow's search names Phone twice as words, or as two identifiers"),
+            (() => ModelOf<WordsThenEmailNameSearchDb>(), "TypedRow's search names Phone twice as words, or as two identifiers (an email's name made words is its words)"),
+            (() => ModelOf<EmailNameThenWordsSearchDb>(), "TypedRow's search names Phone twice as words, or as two identifiers (an email's name made words is its words)"),
         })
         {
             var message = Assert.Throws<InvalidOperationException>(refused).Message;
@@ -1385,6 +1387,12 @@ internal sealed class NumberCodeSearchDb(DbContextOptions<NumberCodeSearchDb> op
 internal sealed class WordsTwiceSearchDb(DbContextOptions<WordsTwiceSearchDb> options) : TypedSearchDb(options, s => s.Words(r => r.Name).Words(r => r.Name));
 
 internal sealed class TwoIdentifiersSearchDb(DbContextOptions<TwoIdentifiersSearchDb> options) : TypedSearchDb(options, s => s.Words(r => r.Name).Phone(r => r.Phone).Code(r => r.Phone));
+
+internal sealed class WordsThenEmailNameSearchDb(DbContextOptions<WordsThenEmailNameSearchDb> options)
+    : TypedSearchDb(options, s => s.Words(r => r.Name, r => r.Phone).Email(r => r.Phone, nameAsWords: true));
+
+internal sealed class EmailNameThenWordsSearchDb(DbContextOptions<EmailNameThenWordsSearchDb> options)
+    : TypedSearchDb(options, s => s.Email(r => r.Phone, nameAsWords: true).Words(r => r.Name, r => r.Phone));
 
 internal sealed class PairKeySearchDb(DbContextOptions<PairKeySearchDb> options) : DbContext(options)
 {

@@ -396,6 +396,67 @@ public sealed partial class ReleaseUpgradeTests
         return reader.GetString(1);
     }
 
+    /// <summary>
+    /// A 0.32.0 installation, its schema upgraded alone or its migration replayed alone: the matching of words typed joined or split
+    /// comes in place, the old code answering until then, through the function and its typed wrapper as a 0.32.0 Host calls them, with
+    /// and without a strictness. Nothing is filled again: the same generation, its definition and its words; and kept reads move on.
+    /// </summary>
+    [Theory]
+    [InlineData("declared")]
+    [InlineData("upgraded")]
+    public async Task A_0_32_0_installation_finds_words_joined_or_split_once_upgraded_or_replayed_with_nothing_filled_again(string by)
+    {
+        using var db = new ContactsDb(new DbContextOptionsBuilder<ContactsDb>().UseNpgsql("Host=localhost").Options);
+        var model = db.GetService<IDesignTimeModel>().Model;
+        var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", "0.32.0");
+        var installed = await InstalledAsync("searchjoined",
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct), await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
+        await OwnerAsync(installed, $"""
+            {SearchTests.Migration(null, db)}
+            {LeveeSchema.Isolation("contacts", "Tenant")}
+            {LeveeSchema.Isolation("contact_cards", "Tenant")}
+            begin;
+            select set_config('levee.platform', 'on', true);
+            insert into contacts ("Id", "Tenant", "Name", "Company", "Active") values
+              (gen_random_uuid(), 't1', 'Ada Lovelace', 'Gold Field', true), (gen_random_uuid(), 't1', 'Bo Diaz', 'Studio54 Records', true),
+              (gen_random_uuid(), 't2', 'Cy Young', 'Gold Field', true);
+            commit;
+            {await File.ReadAllTextAsync(Path.Combine(upgrades, "search.sql"), Ct)}
+            {await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct)}
+            """);
+        var app = new NpgsqlConnectionStringBuilder(postgres.App) { Database = new NpgsqlConnectionStringBuilder(installed).Database }.ConnectionString;
+        async Task<List<long>> FoundAsync(string text)
+        {
+            var counts = new List<long>();
+            foreach (var (function, typos) in new[] { ("levee_search", null), ("levee_search_uuid", null), ("levee_search_uuid", "none"), ("levee_search", "forgiven") })
+            {
+                counts.Add((await SearchProof.DirectAsync(app, "contacts", "t1", text, function: function, typos: typos)).Count(h => h.Key is not null));
+            }
+            return counts;
+        }
+        var generation = await SearchProof.TextAsync(installed, "select id from levee_search_index where relation = 'contacts'::regclass");
+        // Every generation there, the contacts' with its definition, and each word it holds: none made, none filled again.
+        var stored = $"""
+            select (select string_agg(i.id || ':' || i.state, ',' order by i.id) from levee_search_index i) || '|'
+              || (select i.definition from levee_search_index i where i.id = {generation}) || '|'
+              || (select string_agg(t.term || ':' || t.field || ':' || t.key, ',' order by t.term, t.field, t.key) from levee_search_{generation}_terms t)
+            """;
+        var before = await SearchProof.TextAsync(installed, stored);
+        const string Reads = "select coalesce(sum(writes), 0) from levee_read_generation where partition = ''";
+        var reads = await SearchProof.ScalarAsync(installed, Reads);
+
+        Assert.Equal([0L, 0L, 0L, 0L], await FoundAsync("goldfield"));
+        Assert.Equal([0L, 0L, 0L, 0L], await FoundAsync("studio 54"));
+
+        await OwnerAsync(installed, by == "declared" ? LeveeSchema.DeclaredSearch(model) : PostgresFixture.SchemaUpgrade);
+
+        // As a 0.32.0 Host still running calls it, before the grants run again.
+        Assert.Equal([1L, 1L, 1L, 1L], await FoundAsync("goldfield"));
+        Assert.Equal([1L, 1L, 1L, 1L], await FoundAsync("studio 54"));
+        Assert.Equal(before, await SearchProof.TextAsync(installed, stored));
+        Assert.True(await SearchProof.ScalarAsync(installed, Reads) > reads, "kept reads weren't moved on");
+    }
+
     private static async Task<IReadOnlyList<string>> ContactsProblemsAsync(string app)
     {
         var builder = Host.CreateApplicationBuilder();
