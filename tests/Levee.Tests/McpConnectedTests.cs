@@ -50,10 +50,11 @@ public sealed class McpConnectedTests
     [InlineData("mcp_probe_numbered_org", "9223372036854775808", """{"organization":9223372036854775808}""")]
     [InlineData("mcp_probe_numbered_org", "acme-org", null)]
     [InlineData("mcp_probe_refusing_org", "acme-org", null)]
-    [InlineData("mcp_probe_unescaped_org", "acme-org", """{"organization":"acme-org"}""")]
+    [InlineData("mcp_probe_valued_org", "acme-org", """{"organization":"acme-org"}""")]
     // A key the input can't hold as it is: asked for, and filled nothing.
     [InlineData("mcp_probe_typed_org", "acme-org", null)]
-    [InlineData("mcp_probe_unescaped_org", "A%20B", null)]
+    // One that says more than the organization is the client's to say.
+    [InlineData("mcp_probe_path_org", "acme-org", null)]
     public void An_id_of_any_type_is_filled_as_its_wire_carries_it_where_it_reads_back_as_the_connections(string name, string parent, string? filled)
     {
         var tool = Tool(name);
@@ -132,15 +133,15 @@ internal sealed class McpNumberedOrgHandler : IOperationHandler<McpNumberedOrg, 
     public Task<Result<int>> HandleAsync(McpNumberedOrg operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<int>>(1);
 }
 
-[Operation("mcp_probe.unescaped_org", "here.org", Level = ScopeLevel.Parent)]
-public sealed record McpUnescapedOrg(string Organization) : IOperation<int>, IParentScopedOperation
+[Operation("mcp_probe.path_org", "here.org", Level = ScopeLevel.Parent)]
+public sealed record McpPathOrg(string Path) : IOperation<int>, IParentScopedOperation
 {
-    string IParentScopedOperation.ParentKey => Uri.UnescapeDataString(Organization);
+    string IParentScopedOperation.ParentKey => Path.Split('/')[0];
 }
 
-internal sealed class McpUnescapedOrgHandler : IOperationHandler<McpUnescapedOrg, int>
+internal sealed class McpPathOrgHandler : IOperationHandler<McpPathOrg, int>
 {
-    public Task<Result<int>> HandleAsync(McpUnescapedOrg operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<int>>(1);
+    public Task<Result<int>> HandleAsync(McpPathOrg operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<int>>(1);
 }
 
 /// <summary>An id whose converter refuses what isn't one with an exception of the app's.</summary>
@@ -169,6 +170,34 @@ public sealed record McpRefusingOrg(RefusingOrgId Organization) : IOperation<int
 internal sealed class McpRefusingOrgHandler : IOperationHandler<McpRefusingOrg, int>
 {
     public Task<Result<int>> HandleAsync(McpRefusingOrg operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<int>>(1);
+}
+
+/// <summary>An id type that shows its value as Value.</summary>
+[ValueObject(typeof(string))]
+[System.Text.Json.Serialization.JsonConverter(typeof(Json))]
+public readonly record struct ValuedOrgId
+{
+    private ValuedOrgId(string value) => Value = value;
+
+    public string Value { get; }
+
+    public sealed class Json : System.Text.Json.Serialization.JsonConverter<ValuedOrgId>
+    {
+        public override ValuedOrgId Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => new(reader.GetString()!);
+
+        public override void Write(Utf8JsonWriter writer, ValuedOrgId value, JsonSerializerOptions options) => writer.WriteStringValue(value.Value);
+    }
+}
+
+[Operation("mcp_probe.valued_org", "here.org", Level = ScopeLevel.Parent)]
+public sealed record McpValuedOrg(ValuedOrgId Organization) : IOperation<int>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization.Value;
+}
+
+internal sealed class McpValuedOrgHandler : IOperationHandler<McpValuedOrg, int>
+{
+    public Task<Result<int>> HandleAsync(McpValuedOrg operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<int>>(1);
 }
 
 [Operation("mcp_probe.own_org", "here.org", Level = ScopeLevel.Parent)]

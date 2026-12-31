@@ -20,7 +20,8 @@ How it holds:
 - **Only an input that alone carries the key**, by its getter's own code: `ParentKey => Organization`, or `OrganizationId.ToString()`
   for an id type of the app's, whose value is made as the wire makes it and must read back as exactly the connection's key. Where
   the getter reads any other input (`Override ?? Organization`, a key joined from two), or its code can't be read, filling one
-  could outrank what the client named and move a write, so the tool asks as before.
+  could outrank what the client named and move a write; where it reads a part of one (`Path.Split('/')[0]`), the rest is the
+  client's to say. Either way the tool asks as before.
 - **`BoundInputs` first:** an input the app binds is the app's to fill, for every caller.
 
 Not taken:

@@ -692,8 +692,8 @@ var mcp = builder.Services.AddMcpServer().WithHttpTransport()
 - **A client connected to a whole organization isn't asked which**: it needn't know the organization's key, so a tool at an
   organization's level is listed to it without the input that names one, and a call that names none runs at its connection's. One
   it does name is judged as it came: another organization's is `scope.parent`. Every other caller names it, as does this one where no
-  input alone carries the key (joined from two, or one standing in for another). Where `BoundInputs` binds that input, `Bind` fills it for every caller, as
-  any other. In-process only: a server sending over the wire (`Send`) lists the input
+  input alone carries the key (joined from two, one standing in for another, or a part of one). Where `BoundInputs` binds that
+  input, `Bind` fills it for every caller, as any other. In-process only: a server sending over the wire (`Send`) lists the input
   ([the decision](decisions/an-organizations-client-not-asked-which.md)).
 
 **Held:** every call goes through the dispatcher's client path, authorized, scoped and audited, never to an internal

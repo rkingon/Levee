@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
@@ -12,7 +13,8 @@ namespace Levee.Mcp;
 /// The one input an operation at a parent's level reads its parent from, whatever its type (text, an id type of the app's), where its
 /// <see cref="IParentScopedOperation.ParentKey"/> reads that one and nothing else of the input, by the getter's own code: filling
 /// it then can't outrank another that names a parent (nor does a constructor's alias: a contract is a plain positional record,
-/// LEVEE104). A key read from more (<c>Override ?? Organization</c>, one joined from two), or by a helper handed the input, has none.
+/// LEVEE104). A key read from more (<c>Override ?? Organization</c>, one joined from two), by a helper handed the input, or from
+/// a part of its value (<c>Path.Split('/')[0]</c>), has none.
 /// </summary>
 internal sealed class ParentInput
 {
@@ -89,7 +91,7 @@ internal sealed class ParentInput
         }
     }
 
-    // The auto-property or field the getter reads, the input loaded once and for that alone.
+    // The auto-property or field the getter reads, the input loaded once and for that alone, and its value given whole.
     private static MemberInfo? Read(Type input)
     {
         var map = input.GetInterfaceMap(typeof(IParentScopedOperation));
@@ -99,16 +101,20 @@ internal sealed class ParentInput
         {
             return null;
         }
-        var (op, token) = code[code.FindIndex(i => i.Op == OpCodes.Ldarg_0) + 1];
+        var at = code.FindIndex(i => i.Op == OpCodes.Ldarg_0) + 1;
+        var (op, token) = code[at];
         var generics = getter.DeclaringType!.GetGenericArguments();
-        if (op == OpCodes.Ldfld || op == OpCodes.Ldflda)
-        {
-            return getter.Module.ResolveField(token, generics, null);
-        }
-        return (op == OpCodes.Call || op == OpCodes.Callvirt) && getter.Module.ResolveMethod(token, generics, null) is MethodInfo read
-                && read.IsDefined(typeof(CompilerGeneratedAttribute)) && read.DeclaringType is { } declaring && declaring.IsAssignableFrom(input)
-            ? declaring.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).FirstOrDefault(p => p.GetMethod == read) : null;
+        var member = op == OpCodes.Ldfld || op == OpCodes.Ldflda ? getter.Module.ResolveField(token, generics, null)
+            : Calls(op) && getter.Module.ResolveMethod(token, generics, null) is MethodInfo read && read.IsDefined(typeof(CompilerGeneratedAttribute))
+                && read.DeclaringType is { } declaring && declaring.IsAssignableFrom(input)
+                ? declaring.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).FirstOrDefault(p => p.GetMethod == read) : (MemberInfo?)null;
+        var type = (member as PropertyInfo)?.PropertyType ?? (member as FieldInfo)?.FieldType;
+        // Anything else called may take a part of it (Path.Split('/')[0]), the rest still the client's to say.
+        return code.Where((i, n) => n != at && (Calls(i.Op) || i.Op == OpCodes.Newobj)).All(i => getter.Module.ResolveMethod(i.Token, generics, null) is { } called
+            && (called.Name == nameof(ToString) || called.DeclaringType == typeof(CultureInfo) || called.Name == "get_Value" && called.DeclaringType == type)) ? member : null;
     }
+
+    private static bool Calls(OpCode op) => op == OpCodes.Call || op == OpCodes.Callvirt;
 
     private static bool Same(MemberInfo? property, MemberInfo read) =>
         property is not null && property.DeclaringType == read.DeclaringType && (property.Name == read.Name || read.Name == $"<{property.Name}>k__BackingField");
