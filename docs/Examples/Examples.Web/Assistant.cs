@@ -14,8 +14,8 @@ internal static class Assistant
     public static IEndpointRouteBuilder MapAssistant(this IEndpointRouteBuilder app)
     {
         // begin-snippet: assistant-chat
-        // One turn: the conversation so far (the page's to keep), the person's tools at this workspace, the model's answer. An
-        // answer may hold a ToolApprovalRequestContent: the page asks its person, and posts their answer as the next turn.
+        // One turn: the conversation so far (the page's to keep), the person's tools at this workspace, the model's answer.
+        // Where the app has a tool ask first, it holds a ToolApprovalRequestContent: the page asks, and posts the answer as the next turn.
         app.MapPost("/{tenant}/assistant", async (string tenant, HttpRequest request, LeveeAssistant assistant, IChatClient chat, CancellationToken ct) =>
         {
             var tools = await assistant.ToolsAsync(AssistantPlace.Project(tenant), ct);

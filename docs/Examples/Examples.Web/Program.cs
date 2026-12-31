@@ -34,8 +34,8 @@ builder.Services.AddTransient<ForwardAccessToken>().AddHttpContextAccessor();
 // end-snippet
 
 // begin-snippet: assistant-compose
-// The person's operations as tools, each call the platform's to judge as them. Every write asks first here: the app's choice.
-builder.Services.AddLeveeAssistant(o => o.RequiresApproval = d => !d.ReadOnly);
+// The person's operations as tools, each call the platform's to judge as them. None asks first unless the app says so (o.RequiresApproval).
+builder.Services.AddLeveeAssistant();
 // The app's model, its tool calls run as a reply asks for them; Assistant.Model stands in for the app's provider's own client.
 builder.Services.AddChatClient(Assistant.Model).UseFunctionInvocation();
 // end-snippet

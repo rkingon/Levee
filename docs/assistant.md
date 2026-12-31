@@ -14,8 +14,8 @@ request: the person's tools at a place, handed to the chat as its `Tools`.
 
 <!-- snippet: assistant-compose -->
 ```csharp
-// The person's operations as tools, each call the platform's to judge as them. Every write asks first here: the app's choice.
-builder.Services.AddLeveeAssistant(o => o.RequiresApproval = d => !d.ReadOnly);
+// The person's operations as tools, each call the platform's to judge as them. None asks first unless the app says so (o.RequiresApproval).
+builder.Services.AddLeveeAssistant();
 // The app's model, its tool calls run as a reply asks for them; Assistant.Model stands in for the app's provider's own client.
 builder.Services.AddChatClient(Assistant.Model).UseFunctionInvocation();
 ```
@@ -23,8 +23,8 @@ builder.Services.AddChatClient(Assistant.Model).UseFunctionInvocation();
 
 <!-- snippet: assistant-chat -->
 ```csharp
-// One turn: the conversation so far (the page's to keep), the person's tools at this workspace, the model's answer. An
-// answer may hold a ToolApprovalRequestContent: the page asks its person, and posts their answer as the next turn.
+// One turn: the conversation so far (the page's to keep), the person's tools at this workspace, the model's answer.
+// Where the app has a tool ask first, it holds a ToolApprovalRequestContent: the page asks, and posts the answer as the next turn.
 app.MapPost("/{tenant}/assistant", async (string tenant, HttpRequest request, LeveeAssistant assistant, IChatClient chat, CancellationToken ct) =>
 {
     var tools = await assistant.ToolsAsync(AssistantPlace.Project(tenant), ct);
@@ -80,9 +80,9 @@ person with the same authority as the button that sends it.
 
 `o.RequiresApproval` picks the tools that ask first: each it picks is Microsoft's `ApprovalRequiredAIFunction`, and the chat
 client (`UseFunctionInvocation()`) answers with a `ToolApprovalRequestContent` instead of calling it. The page shows it,
-and the person's answer (`request.CreateResponse(approved)`) goes back as the next turn's message. What to ask about is the
-app's: every write (`d => !d.ReadOnly`), what declares effects outside the platform (`d.Effects.HasFlag(Effects.External)`),
-or an operation metadata attribute of the app's own (`d.Get<T>() is not null`). An app's approval grants nothing on the
+and the person's answer (`request.CreateResponse(approved)`) goes back as the next turn's message. No tool asks by
+default. What to ask about is the app's: an operation metadata attribute of its own on what's risky (`d.Get<T>() is not null`),
+what declares effects outside the platform (`d.Effects.HasFlag(Effects.External)`), or every write (`d => !d.ReadOnly`). An app's approval grants nothing on the
 platform: a `Destructive` operation is still refused `approval.required` until a person approves that very call where the
 Host composes approvals ([Sign-in](sign-in.md#a-destructive-call-staff-approve)), and the model reads the receipt.
 
