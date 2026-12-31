@@ -1,8 +1,11 @@
+using System.Text.Json;
+using Levee.Assistant;
 using Levee.EntityFrameworkCore;
 using Levee.Generated;
 using Levee.Oxbow;
 using Oxbow;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
@@ -133,6 +136,7 @@ public sealed class ParentConnectionTests(PostgresFixture postgres) : IClassFixt
         builder.Services.AddSingleton<IAccessPolicy, ConnectionAccess>();
         builder.Services.AddScoped<IJobPrincipals, ConnectionRestorer>();
         builder.Services.AddScoped<IVerifiedAddresses, ProbeAddresses>();
+        builder.Services.AddLeveeAssistant();
         return builder.Build();
     }
 
@@ -305,6 +309,30 @@ public sealed class ParentConnectionTests(PostgresFixture postgres) : IClassFixt
         Assert.True(named.IsSuccess, named.Error?.Message);
         Assert.Equal([LeveeErrors.ParentElsewhere, LeveeErrors.AccessNotGranted, LeveeErrors.AccessNotGranted, LeveeErrors.ParentElsewhere],
             new[] { another.Error, otherRead.Error, project.Error, write.Error }.Select(e => e?.Code));
+    }
+
+    [Fact]
+    public async Task An_organization_only_members_assistant_at_the_organization_is_held_to_their_role_there_as_it_is_then()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db);
+        await using var scope = host.Services.CreateAsyncScope();
+        var assistant = scope.ServiceProvider.GetRequiredService<LeveeAssistant>();
+        var tools = await assistant.ToolsAsync(new Person("ada"), AssistantPlace.Organization(Acme), Ct);
+        Assert.True(tools.IsSuccess, tools.Error?.Message);
+        var grant = Assert.Single(tools.Value, t => t.Name == "org_probe_org_grant");
+        async Task<object?> GrantAsync(string subject) =>
+            await grant.InvokeAsync(new AIFunctionArguments(new Dictionary<string, object?> { ["subject"] = subject, ["role"] = "reader" }), Ct);
+
+        var granted = await GrantAsync("eve");
+        await OwnerAsync(db.Owner, $"insert into levee_parent_membership (parent, subject, declared_roles) values ('{Acme}', 'cy', array['owner']); "
+            + $"update levee_parent_membership set declared_roles = array['reader'] where parent = '{Acme}' and subject = 'ada'");
+        var refused = await GrantAsync("fay");
+
+        Assert.Equal(JsonValueKind.Object, Assert.IsType<JsonElement>(granted).ValueKind);
+        Assert.Equal(LeveeErrors.RoleRefused, Assert.IsType<JsonElement>(refused).GetProperty("code").GetString());
+        Assert.Equal(1L, await OwnerScalarAsync(db, $"select count(*) from levee_parent_membership where parent = '{Acme}' and subject = 'eve'"));
+        Assert.Equal(0L, await OwnerScalarAsync(db, $"select count(*) from levee_parent_membership where parent = '{Acme}' and subject = 'fay'"));
     }
 
     [Fact]
