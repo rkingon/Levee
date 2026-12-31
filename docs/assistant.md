@@ -52,6 +52,12 @@ named as MCP names it (`notes.create` is `notes_create`), described by its summa
   the problem body `/ops` and MCP answer, which the model reads and can explain. Making the tools fails as a `Result`
   where the listing does (no one signed in, not a member of that place, the platform out of reach).
 
+**Held:** each call is the dispatcher's as the person, authorized, scoped and audited afresh (in a web, `/ops` on their
+session); the place's input is filled over the model's and a call naming another place is refused before it's sent; two
+tools of one name, or a bound input the place doesn't supply, refuse the making; a Web may reference `Levee.Assistant`
+(LEVEE008). **You decide:** the model, the prompt, the page, where the conversation is kept, the place each request binds,
+and every option: which operations, their names and descriptions, bound inputs, which ask first and how a result reads.
+
 ### The place
 
 `AssistantPlace.Project(scopeKey)` gives the operations whose input names a partition's scope, `Organization(parent)` those at
