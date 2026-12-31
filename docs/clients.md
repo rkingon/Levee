@@ -747,8 +747,8 @@ operation, named by `Levee.Mcp`.
 
 ### Third-party clients
 
-Claude's and ChatGPT's connectors, and any MCP client of someone else's, act for a member who consented to them, once the
-Host takes them with Levee.Identity (`o.ThirdPartyClients()` in `AddLeveeHost(host => host.Identity(...))`). A client is known by its own metadata
+Claude's and ChatGPT's connectors, and any MCP client of someone else's, act for a member who consented to them, in a
+partition they reach by a membership of their own or through their organization's, once the Host takes them with Levee.Identity (`o.ThirdPartyClients()` in `AddLeveeHost(host => host.Identity(...))`). A client is known by its own metadata
 document, its client id the https URL the Host fetches it from, or registers itself where the Host turns on dynamic
 registration (`t.DynamicRegistration()`, off by default); an endpoint marked `LeveeResource` serves the resource's
 metadata, and is the only one a token is issued for. All of it is [Sign-in](sign-in.md#third-party-clients)'s.

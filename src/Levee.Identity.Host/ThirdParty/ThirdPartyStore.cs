@@ -199,6 +199,21 @@ internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] 
             returning id, subject, client_id, request::text, partitions
             """, id, subject, ct);
 
+    /// <summary>
+    /// Marks a consent still waiting as one shown with the words each partition grants (<see cref="ThirdParty.ReachField"/>): a
+    /// request an earlier release kept, from then on answered by none.
+    /// </summary>
+    public async Task MarkReachAsync(Guid id, string subject, CancellationToken ct)
+    {
+        await using var command = identity.CreateCommand($$"""
+            update identity.levee_consent_requests set request = request || jsonb_build_object('{{ThirdParty.ReachField}}', '1')
+            where id = $1 and subject = $2 and consumed_at is null and request->>'{{ThirdParty.ReachField}}' is null
+            """);
+        command.Parameters.Add(new() { Value = id });
+        command.Parameters.Add(new() { Value = subject });
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
     private async Task<ConsentRequest?> ReadAsync(string sql, Guid id, string subject, CancellationToken ct)
     {
         await using var command = identity.CreateCommand(sql);

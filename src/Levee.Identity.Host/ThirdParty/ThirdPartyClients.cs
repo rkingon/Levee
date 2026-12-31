@@ -182,11 +182,21 @@ internal static class ThirdParty
     /// <summary>A staff connection's consent asked for: the platform's staff grant it's asked under, kept with the request as the words are.</summary>
     public const string StaffField = "levee_staff";
 
+    /// <summary>
+    /// A member's consent shown with the words each partition grants (0.33.0): kept with the request, never posted back, so a Host
+    /// of an earlier release, which doesn't know it for the provider's own, finds the request posted isn't the one kept, and
+    /// answers nothing it didn't show.
+    /// </summary>
+    public const string ReachField = "levee_reach";
+
     /// <summary>The words a staff member selected on the consent page, one field each: what their answer grants.</summary>
     public const string WordField = "levee_word";
 
     /// <summary>The writes a staff consent's page showed, sealed to the consent (<see cref="ConsentShown"/>).</summary>
     public const string ShownField = "levee_shown";
+
+    /// <summary>A member's answer that comes back to the consent page, what it would grant having changed since it was shown: the page's query marker.</summary>
+    public const string ChangedMarker = "changed";
 
     /// <summary>A selection on the consent page, posted to the page itself and never to the authorization endpoint: nothing is answered.</summary>
     public const string SelectField = "levee_select";
@@ -204,7 +214,7 @@ internal static class ThirdParty
     public const string DurationProperty = "levee_duration";
 
     /// <summary>Fields the provider adds to a request it keeps, never a client's: a request naming one is refused.</summary>
-    public static readonly string[] ServerAdded = [WordsField, StaffField];
+    public static readonly string[] ServerAdded = [WordsField, StaffField, ReachField];
 
     /// <summary>
     /// Whether <paramref name="field"/> is one the consent page adds to the request it posts back, never the client's: its own,
