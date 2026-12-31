@@ -282,6 +282,42 @@ public static partial class LeveeSchema
                       and coalesce(current_setting('levee.parent_member', true), '') = ''
                       and g.subject = coalesce(current_setting('levee.subject', true), '')
                     order by g.parent $$;
+            -- Every partition the calling member reaches, by a membership of their own (direct) or through a parent they're a
+            -- member of, once each, parent named only where it's theirs: only in a member's transaction at no partition and no
+            -- parent. A blank key, or one holding the sub-scope separator, is no partition a transaction can be in, so never one. p_partitions
+            -- names the ones asked after; otherwise those after the cursor, in one order (their own first, by partition; then by
+            -- parent and partition, as "C" compares them) for a page to continue from. Never more than p_limit rows.
+            create or replace function {{schema}}.levee_membership_reach(p_partitions text[], p_after_direct boolean, p_after_parent text, p_after_partition text, p_limit integer)
+              returns table (partition text, parent text, direct boolean) language sql stable security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              with me as (
+                select coalesce(current_setting('levee.subject', true), '') as subject
+                where coalesce(current_setting('levee.membered', true), '') = 'on'
+                  and coalesce(current_setting('levee.scope', true), '') = '' and not {{schema}}.levee_platform()
+                  and coalesce(current_setting('levee.parent_member', true), '') = '' and not {{schema}}.levee_parent_level()
+                  and coalesce(current_setting('levee.subject', true), '') <> ''
+              ), reach as (
+                select m.partition, g.parent, true as direct
+                  from me join {{schema}}.{{MembershipTable}} m on m.subject = me.subject
+                  left join {{schema}}.{{ScopeParentTable}} p on p.partition = m.partition
+                  left join {{schema}}.{{ParentMembershipTable}} g on g.parent = p.parent and g.subject = me.subject
+                union all
+                select p.partition, p.parent, false
+                  from me join {{schema}}.{{ParentMembershipTable}} g on g.subject = me.subject
+                  join {{schema}}.{{ScopeParentTable}} p on p.parent = g.parent
+                  where not exists (select 1 from {{schema}}.{{MembershipTable}} m where m.partition = p.partition and m.subject = me.subject)
+              ), keyed as (
+                select r.partition, r.parent, r.direct, case when r.direct then '' else r.parent end as sort_parent from reach r
+                where strpos(r.partition, '{{WorkScope.PartitionSeparator}}') = 0 and r.partition ~ '\S'
+              )
+              select k.partition, k.parent, k.direct from keyed k
+                where case when p_partitions is not null then k.partition = any (p_partitions)
+                           when p_after_partition is null then true
+                           else (not k.direct, k.sort_parent collate "C", k.partition collate "C")
+                                > (not coalesce(p_after_direct, false), coalesce(p_after_parent, '') collate "C", p_after_partition collate "C") end
+                order by not k.direct, k.sort_parent collate "C", k.partition collate "C"
+                limit greatest(coalesce(p_limit, 0), 0) $$;
             -- p_subject the first member of p_parent, holding p_top: from a platform write (the one that makes the parent's row), after
             -- the parent's turn, refused where it has a member.
             create or replace function {{schema}}.levee_parent_membership_found(p_parent text, p_subject text, p_top text) returns text language plpgsql volatile security definer
@@ -449,6 +485,7 @@ public static partial class LeveeSchema
             revoke all on function {{schema}}.levee_parent_membership_turn(text) from public;
             revoke all on function {{schema}}.levee_membership_top_held(text, text) from public;
             {{string.Join("\n", ParentMembershipFunctions(schema).Select(f => $"revoke all on function {f} from public;"))}}
+            revoke all on function {{MembershipReach(schema)}} from public;
             revoke all on function {{schema}}.levee_parent_membership_parent(boolean) from public;
             revoke all on function {{schema}}.levee_parent_members_of(text) from public;
             revoke all on function {{schema}}.levee_parent_membership_set(text, text, text[], uuid[], text) from public;
@@ -458,7 +495,7 @@ public static partial class LeveeSchema
             do $levee$
             begin
               if to_regprocedure('{{schema}}.levee_runtime()') is not null then
-                execute format('grant execute on function {{string.Join(", ", ParentMembershipFunctions(schema).Concat(ParentAdminFunctions(schema)).Concat(ParentDirectoryFunctions(schema)).Concat(ParentEndFunctions(schema)))}} to %I', {{schema}}.levee_runtime());
+                execute format('grant execute on function {{string.Join(", ", ParentMembershipFunctions(schema).Concat(ParentAdminFunctions(schema)).Concat(ParentDirectoryFunctions(schema)).Concat(ParentEndFunctions(schema)).Append(MembershipReach(schema)))}} to %I', {{schema}}.levee_runtime());
               end if;
             end $levee$;
             """;
@@ -470,6 +507,9 @@ public static partial class LeveeSchema
         $"{schema}.levee_parent_membership_grant(text, text[], uuid[], text)", $"{schema}.levee_parent_membership_revoke(text, text)",
         $"{schema}.levee_parent_membership_mine()", $"{schema}.levee_parent_membership_found(text, text, text)",
     ];
+
+    /// <summary>The function a member's reach is read through, for Levee.Identity's consent page (0.33.0).</summary>
+    internal static string MembershipReach(string schema) => $"{schema}.levee_membership_reach(text[], boolean, text, text, integer)";
 
     /// <summary>The functions the runtime role reaches a parent's memberships through, named by the platform (0.12.0).</summary>
     internal static string[] ParentAdminFunctions(string schema) =>

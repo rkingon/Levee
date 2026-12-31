@@ -19,7 +19,8 @@ namespace Levee.Identity;
 /// </summary>
 internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResources resources, Dispatcher dispatcher, IOpenIddictApplicationManager applications,
     IOpenIddictAuthorizationManager authorizations, IOpenIddictTokenManager tokens, UserManager<IdentityUser> users, IAntiforgery antiforgery,
-    Microsoft.Extensions.Options.IOptions<IdentityOptions> identity, LeveeIdentityOptions options, OperationCatalog catalog, TimeProvider time, StaffConnectionEnds ends)
+    Microsoft.Extensions.Options.IOptions<IdentityOptions> identity, LeveeIdentityOptions options, OperationCatalog catalog, TimeProvider time, StaffConnectionEnds ends,
+    ConsentChoices choices)
 {
     /// <summary>
     /// An authorization request of a third-party client, from a member signed in here (<paramref name="user"/>, by
@@ -52,23 +53,50 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
             return await AnswerAsync(http, request, application, subject, clientId, resource, original, answered.ToString(), proof, authenticated, ct);
         }
         original[ThirdParty.WordsField] = string.Join(' ', words);
-        IReadOnlyList<Membership> partitions;
+        ConsentReach reach;
         try
         {
-            partitions = await dispatcher.MemberPartitionsAsync(subject, ct);
+            reach = await choices.ReadAsync(subject, await ConnectedAsync(subject, application, resource.Id, ct), after: null, SubscopesOffered, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
             return IdentityEndpoints.Refused(Errors.TemporarilyUnavailable, "Your memberships couldn't be read; try again.");
         }
-        if (partitions.Count == 0)
+        if (!reach.All.Any())
         {
             return IdentityEndpoints.Refused(Errors.AccessDenied, "You're a member of no partition a client could act in.");
         }
-        var subscopes = options.ThirdParty?.SubscopesOffered ?? [];
-        var id = await store.AskAsync(subject, clientId, original,
-            [.. partitions.SelectMany(p => subscopes.Select(s => WorkScope.Partitioned(p.Partition, s)).Prepend(p.Partition))], ct);
+        original[ThirdParty.ReachField] = "1";
+        var id = await store.AskAsync(subject, clientId, original, [.. reach.All.Select(c => c.Key)], ct);
         return Results.Redirect(http.Request.PathBase + SignInPages.Of(http).Consent + QueryString.Create("id", id.ToString()));
+    }
+
+    private IReadOnlyList<string> SubscopesOffered => options.ThirdParty?.SubscopesOffered ?? [];
+
+    /// <summary>
+    /// The sub-scopes <paramref name="consent"/> offers: those offered as it was asked, as its first page of keys holds them, so one
+    /// the app takes out later is offered by no request made from then on.
+    /// </summary>
+    internal static IReadOnlySet<string> Subscopes(ConsentRequest consent) =>
+        consent.Partitions.Select(k => new WorkScope(k, ReadOnly: true).Subscope).OfType<string>().ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The keys <paramref name="subject"/>'s consents for the client and resource act at, the latest first: what a page offers
+    /// wherever it falls among the member's partitions, the latest chosen first. At most 10.
+    /// </summary>
+    internal async Task<IReadOnlyList<string>> ConnectedAsync(string subject, object application, string resource, CancellationToken ct)
+    {
+        var applicationId = await applications.GetIdAsync(application, ct);
+        List<(string Key, DateTimeOffset At)> connected = [];
+        await foreach (var authorization in authorizations.FindAsync(subject, applicationId, Statuses.Valid, AuthorizationTypes.Permanent, scopes: null, ct))
+        {
+            var properties = await authorizations.GetPropertiesAsync(authorization, ct);
+            if (!properties.ContainsKey(ThirdParty.GrantProperty) && Text(properties, ThirdParty.ResourceProperty) == resource && Text(properties, ThirdParty.ScopeProperty) is { Length: > 0 } key)
+            {
+                connected.Add((key, await authorizations.GetCreationDateAsync(authorization, ct) ?? default));
+            }
+        }
+        return [.. connected.OrderByDescending(c => c.At).Select(c => c.Key).Distinct(StringComparer.Ordinal).Take(10)];
     }
 
     /// <summary>
@@ -102,31 +130,37 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
         {
             return await UnverifiedAsync(http, subject, clientId, original, ct);
         }
+        // Read, not answered: an answer that comes back to the page leaves the consent waiting.
         if (!Guid.TryParse(answered, out var id)
-            || await store.AnswerAsync(id, subject, ct) is not { } consent
+            || await store.AskedAsync(id, subject, ct) is not { } consent
             || consent.ClientId != clientId || !Same(consent.Request, original))
         {
             return IdentityEndpoints.Refused(Errors.AccessDenied, "That consent isn't one waiting for your answer.");
         }
-        // Exactly the words the page showed, as they were resolved when it was asked, and still the resource's own.
+        // The words asked, as they were resolved when it was asked, and still the resource's own.
         ImmutableArray<string> words = [.. (consent.Request.GetValueOrDefault(ThirdParty.WordsField) ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries)];
         if (words.IsEmpty || words.Any(w => !resource.Mark.Access.Contains(w, StringComparer.Ordinal)))
         {
-            return IdentityEndpoints.Refused(Errors.InvalidScope, $"{resource.Mark.Name} no longer takes what was asked; start again.");
+            return await EndedAsync(id, subject, Errors.InvalidScope, $"{resource.Mark.Name} no longer takes what was asked; start again.", ct);
         }
         if ((string?)http.Request.Form[ThirdParty.DecisionField] != ConsentState.Allow)
         {
-            return IdentityEndpoints.Refused(Errors.AccessDenied, "The member didn't allow it.");
+            return await EndedAsync(id, subject, Errors.AccessDenied, "The member didn't allow it.", ct);
         }
-        var partition = (string?)http.Request.Form[ThirdParty.PartitionField];
-        if (partition is null || !consent.Partitions.Contains(partition, StringComparer.Ordinal))
+        var shown = ConsentShown.Grant(http, id, (await applications.GetIdAsync(application, ct))!);
+        var key = (string?)http.Request.Form[ThirdParty.PartitionField];
+        var scope = string.IsNullOrEmpty(key) ? null : new WorkScope(key, ReadOnly: true);
+        if (scope is null || scope.Partition is not { Length: > 0 } || scope.Subscope is { } subscope && !Subscopes(consent).Contains(subscope))
         {
-            return IdentityEndpoints.Refused(Errors.AccessDenied, "The partition chosen wasn't one offered.");
+            return await EndedAsync(id, subject, Errors.AccessDenied, "The partition chosen wasn't one offered.", ct);
         }
+        // Listed by the page that posted it (its seal), or offered as the consent was asked: one a member was shown.
+        var listed = shown?.Listed.Contains(key, StringComparer.Ordinal) == true;
+        var offered = listed || consent.Partitions.Contains(key, StringComparer.Ordinal);
         IReadOnlySet<string>? held;
         try
         {
-            held = await dispatcher.MemberGrantsAsync(subject, partition, ct);
+            held = await dispatcher.MemberGrantsAsync(subject, key!, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -134,19 +168,45 @@ internal sealed partial class Delegates(ThirdPartyStore store, ThirdPartyResourc
         }
         if (held is null)
         {
-            return IdentityEndpoints.Refused(Errors.AccessDenied, "You're no longer a member there.");
+            // One the page listed that the member no longer reaches is the page again, without it.
+            return offered ? Again(http, id, partition: null) : await EndedAsync(id, subject, Errors.AccessDenied, "The partition chosen wasn't one offered.", ct);
         }
-        if (words.Where(w => !held.Contains(w)).ToList() is { Count: > 0 } beyond)
+        // Exactly what the page that listed it showed, or the page again with what it would grant now: never a word it didn't show,
+        // nor a write it showed as a read. Another radio of the same page grants what it showed too.
+        ImmutableArray<string> granted = [.. words.Where(held.Contains)];
+        var writes = granted.Where(Mutates).ToList();
+        if (!listed || shown is null || !shown.Shows(granted, writes))
         {
-            return IdentityEndpoints.Refused(Errors.InvalidScope,
-                $"{LeveeErrors.AccessBeyondIssuer}: no role you hold there grants {string.Join(", ", beyond)}, so you can't let a client do it.");
+            return Again(http, id, key);
         }
-        var authorization = await GrantAsync(application, subject, clientId, partition, resource, words, ct);
+        if (granted.IsEmpty)
+        {
+            return await EndedAsync(id, subject, Errors.InvalidScope,
+                $"{LeveeErrors.AccessBeyondIssuer}: no role you hold there grants {string.Join(", ", words)}, so you can't let a client do any of it.", ct);
+        }
+        if (await store.AnswerAsync(id, subject, ct) is null)
+        {
+            return IdentityEndpoints.Refused(Errors.AccessDenied, "That consent isn't one waiting for your answer.");
+        }
+        var authorization = await GrantAsync(application, subject, clientId, key!, resource, granted, ct);
         await store.UsedAsync(clientId, ct);
         // The request is the one the consent was asked for (Same, above), so the protocol scopes it names are those it asked with.
-        return Results.SignIn(await PrincipalAsync(subject, partition, clientId, resource.Id, words, Asked(request.GetScopes()), authorization, proof, authenticated),
+        return Results.SignIn(await PrincipalAsync(subject, key!, clientId, resource.Id, granted, Asked(request.GetScopes()), authorization, proof, authenticated),
             authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
+
+    // The consent answered, and the client told why it's granted nothing.
+    private async Task<IResult> EndedAsync(Guid id, string subject, string error, string description, CancellationToken ct)
+    {
+        await store.AnswerAsync(id, subject, ct);
+        return IdentityEndpoints.Refused(error, description);
+    }
+
+    // The consent's page again, still waiting, with what it would grant at partition now.
+    private static IResult Again(HttpContext http, Guid id, string? partition) =>
+        ExpiredForms.Again(http.Request.PathBase + SignInPages.Of(http).Consent
+            + QueryString.Create([KeyValuePair.Create("id", (string?)id.ToString()), .. partition is null ? Array.Empty<KeyValuePair<string, string?>>() : [KeyValuePair.Create(ThirdParty.PartitionField, (string?)partition)],
+                KeyValuePair.Create(ThirdParty.ChangedMarker, (string?)"1")]));
 
     /// <summary>
     /// The consent kept: a permanent authorization of the member's for the client, the partition and the resource, replacing

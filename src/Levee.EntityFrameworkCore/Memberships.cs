@@ -352,11 +352,52 @@ internal sealed class PostgresMemberPartitions<TContext>(TContext db, LeveeOptio
             [.. rows.Where(r => r.Id is not null).Select(r => new PendingInvitation(r.Id!.Value, r.Partition, options.Roles.Set(r.Roles, r.Tenant), r.ExpiresAt!.Value) { Level = r.Parent ? ScopeLevel.Parent : ScopeLevel.Partition })]);
     }
 
+    public async Task<MemberReach?> ReachAsync(IReadOnlyCollection<string> named, ReachCursor? after, int limit, CancellationToken ct)
+    {
+        var schema = db.LeveeSchemaName();
+        // Asked each time, never kept: a schema upgraded, or its grants run, under a running Host is read from the next call.
+        if (!await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
+                $"select coalesce(has_function_privilege(to_regprocedure('{LeveeSchema.MembershipReach(schema)}'), 'execute'), false) as \"Value\"")).SingleAsync(ct))
+        {
+            return null;
+        }
+        // One statement, so the partitions asked after and the page are one snapshot; one row past the page says there's more.
+        // Each in the function's order, kept through the union.
+        var sql = $$"""
+            select true as "Named", r.n as "N", r.partition as "Partition", r.parent as "Parent", r.direct as "Direct"
+              from {{schema}}.levee_membership_reach({0}::text[], null, null, null, {1}) with ordinality r(partition, parent, direct, n)
+            """ + (limit > 0 ? $$"""
+
+            union all
+            select false, r.n, r.partition, r.parent, r.direct
+              from {{schema}}.levee_membership_reach(null, {2}, {3}::text, {4}::text, {5}) with ordinality r(partition, parent, direct, n)
+            """ : "") + """
+
+            order by "Named" desc, "N"
+            """;
+        object[] arguments = limit > 0
+            ? [named.ToArray(), named.Count, after?.Direct ?? false, (object?)after?.Parent ?? DBNull.Value, (object?)after?.Partition ?? DBNull.Value, limit + 1]
+            : [named.ToArray(), named.Count];
+        var rows = await db.Database.SqlQuery<ReachRow>(FormattableStringFactory.Create(sql, arguments)).ToListAsync(ct);
+        var page = rows.Where(r => !r.Named).Select(r => new Reached(r.Partition, r.Parent, r.Direct)).ToList();
+        return new([.. rows.Where(r => r.Named).Select(r => new Reached(r.Partition, r.Parent, r.Direct))],
+            [.. page.Take(limit)], page.Count > limit ? page[limit - 1].Cursor : null);
+    }
+
     private sealed class Row
     {
         public string Partition { get; init; } = "";
         public string[] Roles { get; init; } = [];
         public Guid[] Tenant { get; init; } = [];
+    }
+
+    private sealed class ReachRow
+    {
+        public bool Named { get; init; }
+        public long N { get; init; }
+        public string Partition { get; init; } = "";
+        public string? Parent { get; init; }
+        public bool Direct { get; init; }
     }
 
     private sealed class Standing

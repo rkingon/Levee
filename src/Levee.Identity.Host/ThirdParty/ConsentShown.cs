@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Security.Cryptography;
+using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -41,4 +42,70 @@ internal static class ConsentShown
             return FrozenSet<string>.Empty;
         }
     }
+
+    /// <summary>
+    /// What a member's consent page showed, sealed to that consent and client: the key chosen, the words it would grant there and the
+    /// writes among them, and the partitions it listed. The answer is read against it, so nothing is granted that the page didn't
+    /// show, and a choice the page listed that's gone since is shown again rather than refused.
+    /// </summary>
+    public static string Seal(HttpContext http, MemberShown shown) =>
+        GrantProtector(http).Protect(JsonSerializer.Serialize(shown));
+
+    /// <summary>
+    /// What <paramref name="consent"/>'s member page showed for <paramref name="application"/>, as its form posted it back; null where it
+    /// carries none, one for another consent or application, or one that doesn't open (a page an earlier Host rendered).
+    /// </summary>
+    public static MemberShown? Grant(HttpContext http, Guid consent, string application)
+    {
+        if (!http.Request.HasFormContentType || http.Request.Form[ThirdParty.ShownField] is not [{ Length: > 0 } sealedText])
+        {
+            return null;
+        }
+        try
+        {
+            return JsonSerializer.Deserialize<MemberShown>(GrantProtector(http).Unprotect(sealedText)) is { } shown && shown.Consent == consent && shown.Application == application
+                ? shown : null;
+        }
+        catch (Exception e) when (e is CryptographicException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Where a page of a member's partitions starts, sealed for the page's own selection, so a parent's key it sorts by is never
+    /// in the page.
+    /// </summary>
+    public static string Seal(HttpContext http, ReachCursor cursor) => CursorProtector(http).Protect(JsonSerializer.Serialize(cursor));
+
+    /// <summary>The cursor <paramref name="sealedText"/> holds; null where it's empty or doesn't open.</summary>
+    public static ReachCursor? Cursor(HttpContext http, string sealedText)
+    {
+        if (sealedText.Length == 0)
+        {
+            return null;
+        }
+        try
+        {
+            return JsonSerializer.Deserialize<ReachCursor>(CursorProtector(http).Unprotect(sealedText)) is { Partition.Length: > 0 } cursor ? cursor : null;
+        }
+        catch (Exception e) when (e is CryptographicException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static IDataProtector CursorProtector(HttpContext http) =>
+        http.RequestServices.GetRequiredService<IDataProtectionProvider>().CreateProtector("Levee.Identity.ConsentShown.Cursor");
+
+    private static IDataProtector GrantProtector(HttpContext http) =>
+        http.RequestServices.GetRequiredService<IDataProtectionProvider>().CreateProtector("Levee.Identity.ConsentShown.Member");
+}
+
+/// <summary>What a member's consent page showed: <see cref="ConsentShown.Seal(HttpContext, MemberShown)"/>.</summary>
+internal sealed record MemberShown(Guid Consent, string Application, string Key, string[] Granted, string[] Writes, string[] Listed)
+{
+    /// <summary>Whether <paramref name="granted"/>, with <paramref name="writes"/> among it, is what the page showed.</summary>
+    public bool Shows(IReadOnlyCollection<string> granted, IReadOnlyCollection<string> writes) =>
+        granted.Count == Granted.Length && granted.All(Granted.Contains) && writes.Count == Writes.Length && writes.All(Writes.Contains);
 }

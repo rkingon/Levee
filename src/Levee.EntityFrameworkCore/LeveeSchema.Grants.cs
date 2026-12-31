@@ -193,6 +193,11 @@ public static partial class LeveeSchema
               if to_regprocedure('{schema}.levee_parent_membership_grant(text, text[], uuid[], text)') is not null then
                 execute 'grant execute on function {string.Join(", ", ParentMembershipFunctions(schema))} to {role}';
               end if;
+              -- An installation from before 0.33.0 lists no partition a parent's membership reaches until the owner upgrades it: the
+              -- consent page offers a member's own partitions alone meanwhile.
+              if to_regprocedure('{MembershipReach(schema)}') is not null then
+                execute 'grant execute on function {MembershipReach(schema)} to {role}';
+              end if;
               -- An installation from before 0.25.0 holds no tenant's roles (and is refused above).
               if to_regprocedure('{TenantRoleFunctions(schema)[0]}') is not null then
                 execute 'grant execute on function {string.Join(", ", TenantRoleFunctions(schema))} to {role}';

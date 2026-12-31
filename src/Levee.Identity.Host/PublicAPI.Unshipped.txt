@@ -1,1 +1,9 @@
 #nullable enable
+Levee.Identity.ConsentPartition.Chosen.get -> bool
+Levee.Identity.ConsentPartition.Direct.get -> bool
+Levee.Identity.ConsentPartition.Level.get -> Levee.ScopeLevel
+Levee.Identity.ConsentPartition.Parent.get -> string?
+Levee.Identity.ConsentState.Changed.get -> bool
+Levee.Identity.ConsentState.Choose.get -> Levee.Web.PostTarget?
+Levee.Identity.ConsentState.More.get -> Levee.Web.PostTarget?
+Levee.Identity.ConsentState.Omitted.get -> System.Collections.Generic.IReadOnlyList<Levee.Identity.ConsentWord!>!
