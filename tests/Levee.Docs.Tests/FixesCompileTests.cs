@@ -117,6 +117,8 @@ public sealed partial class FixesCompileTests
 
         internal sealed record YourKeepGuestWork(string ScopeKey, string Member) : IOperation<Unit>, IScopedOperation;
 
+        internal sealed record YourNameOrganization(string ParentKey) : IOperation<string>, IParentScopedOperation;
+
         internal sealed class YourSource;
 
         internal sealed class YourFormPage : LeveePage<ConsentFormState>;
