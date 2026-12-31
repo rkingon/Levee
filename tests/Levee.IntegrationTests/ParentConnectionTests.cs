@@ -289,6 +289,25 @@ public sealed class ParentConnectionTests(PostgresFixture postgres) : IClassFixt
     }
 
     [Fact]
+    public async Task Sign_ins_naming_of_an_organization_reads_that_organization_alone_and_nothing_else()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var naming = Testing.SignInCallers.ParentNaming<NameOrganization>(Acme);
+
+        var named = await dispatcher.SendAsync(new NameOrganization(Acme), naming, Ct);
+        var another = await dispatcher.SendAsync(new NameOrganization(Globex), naming, Ct);
+        var otherRead = await dispatcher.SendAsync(new ReadOrgNotes(Acme), naming, Ct);
+        var project = await dispatcher.SendAsync(new ReadProjectNotes(Rocket), naming, Ct);
+        var write = await dispatcher.SendAsync(new GrantOrgMember(Acme, "eve", "reader"), naming, Ct);
+
+        Assert.True(named.IsSuccess, named.Error?.Message);
+        Assert.Equal([LeveeErrors.ParentElsewhere, LeveeErrors.AccessNotGranted, LeveeErrors.AccessNotGranted, LeveeErrors.ParentElsewhere],
+            new[] { another.Error, otherRead.Error, project.Error, write.Error }.Select(e => e?.Code));
+    }
+
+    [Fact]
     public async Task Work_an_organizations_connection_queues_runs_under_the_organization_as_it_is_then()
     {
         var db = await DatabaseAsync();

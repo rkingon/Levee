@@ -18,6 +18,7 @@ internal sealed class ConnectionAccess : IAccessPolicy
         {
             (_, Person or OrgConnector or OtherOrgConnector) => null,
             (_, JobPrincipal) => null,
+            ("sign-in", ParentNamer) => null,
             ("org.create", SystemPrincipal) => null,
             _ => Error.Forbidden("access.denied", "No."),
         });
