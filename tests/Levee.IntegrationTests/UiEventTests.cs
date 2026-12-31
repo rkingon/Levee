@@ -101,6 +101,49 @@ public sealed class UiEventTests(OwnPostgresFixture postgres) : IClassFixture<Ow
         await app.StopAsync(Ct);
     }
 
+    [Fact]
+    public async Task A_call_its_caller_says_an_assistant_sent_keeps_that_on_its_audit_and_its_event_and_one_that_says_nothing_has_none()
+    {
+        var (drain, name) = (new RecordingDrain(), $"d{Guid.CreateVersion7():N}");
+        using var drainer = Drainer(postgres.App, postgres.Drain, postgres.Jobs, name, EventsFrom.Now, drain);
+        await RunAsync(drainer, name);
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        Compose(builder, postgres.App);
+        builder.Services.AddLeveeOxbow(postgres.JobsSource).AddLeveeJobs();
+        await using var app = builder.Build();
+        app.MapLeveeOperations(http => http.Request.Headers.Authorization.ToString() is ['B', 'e', 'a', 'r', 'e', 'r', ' ', .. var tenant]
+            ? new Member($"ada@{tenant}", tenant)
+            : null);
+        await app.StartAsync(Ct);
+        using var http = app.GetTestClient();
+        var tenant = $"o{Guid.CreateVersion7():N}";
+        http.DefaultRequestHeaders.Authorization = new("Bearer", tenant);
+        async Task Send(string text, string? origin)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/ops/notes.create", UriKind.Relative))
+            {
+                Content = JsonContent.Create(new { id = Guid.CreateVersion7(), tenant, text }),
+            };
+            if (origin is not null)
+            {
+                request.Headers.Add("Levee-Origin", origin);
+            }
+            using var answered = await http.SendAsync(request, Ct);
+            Assert.True(answered.IsSuccessStatusCode, await answered.Content.ReadAsStringAsync(Ct));
+        }
+
+        await Send("from the assistant", "assistant");
+        await Send("from a page", null);
+        await RunAsync(drainer, name);
+
+        var committed = drain.Events.Where(e => e.Scope == tenant && e.Kind == "operation").ToList();
+        Assert.Equal(["assistant", null], committed.OrderBy(e => e.At).Select(e => e.Http?.Origin));
+        Assert.All(committed, e => Assert.Equal(("http", $"ada@{tenant}"), (e.Entry, e.Subject)));
+        Assert.Equal(1L, await postgres.CountAsync("select count(*) from levee_audit where scope = $1 and entry = 'http' and http->>'origin' = 'assistant'", tenant));
+        await app.StopAsync(Ct);
+    }
+
     /// <summary>
     /// An installation from alpha.5, as its own <c>dotnet levee db schema</c>, <c>grants</c> and <c>drain</c> made it: written
     /// to and drained by this release before its owner upgrades it, and after, as the changelog says (<c>LeveeSchema.Upgrade</c>,

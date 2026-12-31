@@ -25,8 +25,7 @@ internal sealed class DispatcherWire(Dispatcher dispatcher, Principal person) : 
         {
             return Error.Unauthenticated("An assistant acts for a signed-in person: sign in first.");
         }
-        // Staff in person are listed as they always are, the place bound apart; anyone else by their roles at it.
-        var at = StaffCallers.Are(person) && person is not IStaffDelegatePrincipal ? null : place.Held;
+        var at = Places.ListedAt(person, place);
         // The whole catalog, as GET /ops lists it, so its refusals and its admissions' answers are the same here.
         var listed = await dispatcher.ListedAsync(person, dispatcher.Catalog.All.Where(d => !d.Internal), ct, at);
         return listed.IsSuccess ? candidates.Where(listed.Value.Contains).ToList() : listed.Error;

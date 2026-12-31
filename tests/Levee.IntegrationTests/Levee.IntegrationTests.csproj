@@ -20,6 +20,7 @@
     <ProjectReference Include="../../src/Levee.Identity/Levee.Identity.csproj" />
     <ProjectReference Include="../../src/Levee.Identity.Host/Levee.Identity.Host.csproj" />
     <ProjectReference Include="../../src/Levee.Mcp/Levee.Mcp.csproj" />
+    <ProjectReference Include="../../src/Levee.Assistant/Levee.Assistant.csproj" />
     <ProjectReference Include="../../src/Levee.Web/Levee.Web.csproj" />
     <ProjectReference Include="../../src/Levee.Testing/Levee.Testing.csproj" />
     <!-- Levee's invitations composed for the suite: the Sample composes none, and invitations' tests are here. -->

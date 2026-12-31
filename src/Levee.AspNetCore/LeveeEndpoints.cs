@@ -80,8 +80,9 @@ public static class LeveeEndpointRouteBuilderExtensions
             {
                 return Fail(unsigned, http, options);
             }
-            // An assistant binds its place itself: staff in person, who are no member there, are listed as they always are.
-            var at = assistant.Asked && StaffCallers.Are(caller) && caller is not IStaffDelegatePrincipal ? null : place.Value;
+            // An assistant binds its place itself: a caller whose place is no membership or credential of theirs (staff, an
+            // app's own record) is listed as they always are.
+            var at = assistant.Asked && caller is not (IMemberPrincipal or IScopedPrincipal or IParentScopedPrincipal) ? null : place.Value;
             var listed = await dispatcher.ListedAsync(caller, dispatcher.Catalog.All.Where(d => !d.Internal), http.RequestAborted, at);
             if (!listed.IsSuccess)
             {
@@ -404,7 +405,8 @@ public static class LeveeEndpointRouteBuilderExtensions
 
     /// <summary>
     /// Whether the request says an assistant sent it (<see cref="ReportedOrigin"/>): refused where it comes from no one, since an
-    /// assistant acts for a signed-in person. Never trusted to grant: staff in person are listed as they'd be without a place.
+    /// assistant acts for a signed-in person. Never trusted to grant: one with no membership or credential bound to the place is
+    /// listed as they'd be without one, the assistant binding it apart.
     /// </summary>
     private static (bool Asked, Error? Refused) Assistant(HttpContext http, Principal caller) =>
         ReportedOrigin.Read(http.Request.Headers[ReportedOrigin.Header] is { Count: 1 } sent ? sent[0] : null) is null ? (false, null)

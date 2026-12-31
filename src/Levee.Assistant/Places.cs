@@ -26,6 +26,14 @@ internal static class Places
         : place.Parent is not null ? NamesParent(d)
         : !NamesScope(d) && !NamesParent(d);
 
+    /// <summary>
+    /// Where <paramref name="person"/> is listed for tools at <paramref name="place"/>: a member at it, by their roles there; a
+    /// credential bound to a place at it, refused elsewhere; anyone else (staff, an app's own record) as they always are, the
+    /// place bound by the assistant apart. As <c>GET /ops</c> decides it for the assistant's listing.
+    /// </summary>
+    public static ListingPlace? ListedAt(Principal person, AssistantPlace place) =>
+        person is IMemberPrincipal or IScopedPrincipal or IParentScopedPrincipal ? place.Held : null;
+
     /// <summary>The value the place fills into the inputs that carry it, and its key.</summary>
     public static string? Key(AssistantPlace place) => place.Scope ?? place.Parent;
 
