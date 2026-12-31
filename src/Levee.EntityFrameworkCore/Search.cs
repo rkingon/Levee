@@ -87,16 +87,16 @@ public sealed class SearchBuilder<T>
 
 /// <summary>Record search: what an app's search box finds a record by, from whatever someone half remembers.</summary>
 [Brief("A search box that finds a record from what someone half remembers (a name with a typo, the start of a word, an email or phone)",
-    Shape = "e.HasSearch(s => s.Words(x => x.Name, x => x.Company).Email(x => x.Email).Phone(x => x.Phone)) in the model, on a table one scope's (HasScopeIsolation or EnableScopeIsolation); migrationBuilder.EnableDeclaredSearch(TargetModel) in the migration EF writes for it; the read: the entity's set, filtered, SearchAsync(text, take, SearchTypos.None, ct), then SearchAsync(text, take, ct) forgiving typos only where that found nothing, answering a SearchPage<T> best first whose Truncated says to narrow the search. Never ILIKE '%' || text || '%', pg_trgm on the table, or a normalised column of the app's own.",
+    Shape = "e.HasSearch(s => s.Words(x => x.Name, x => x.Company).Email(x => x.Email).Phone(x => x.Phone)) in the model, on a table one scope's (HasScopeIsolation or EnableScopeIsolation); dotnet ef migrations add then writes migrationBuilder.EnableDeclaredSearch(TargetModel) into the migration's Up, which installs it (each table's isolation above it); the read: the entity's set, filtered, SearchAsync(text, take, SearchTypos.None, ct), then SearchAsync(text, take, ct) forgiving typos only where that found nothing, answering a SearchPage<T> best first whose Truncated says to narrow the search. Never ILIKE '%' || text || '%', pg_trgm on the table, or a normalised column of the app's own.",
     Index = "`HasSearch(...)` on the entity, `EnableDeclaredSearch(TargetModel)`, `query.SearchAsync(text, take, ct)`, or `SearchTypos.None` first",
     Doc = "docs/search.md#You write")]
 public static class LeveeSearchExtensions
 {
     /// <summary>
     /// Makes the entity's table searchable: Levee keeps its words and identifiers in tables of its own, out of the model, in
-    /// step with every write in the writer's transaction, installed by <see cref="LeveeMigrationBuilderExtensions.EnableDeclaredSearch"/>
-    /// in the migration EF writes for it. The key, one column of a uuid, an integer or text (or a value converted to one), is
-    /// declared first. A field is stored as text, or, as words, a whole number that isn't an enum's; a <c>[Secret]</c> one, or a member of a
+    /// step with every write in the writer's transaction, installed by <see cref="LeveeMigrationBuilderExtensions.EnableDeclaredSearch"/>,
+    /// which <c>dotnet ef migrations add</c> writes into the Up of the migration after a search changes. The key, one column of
+    /// a uuid, an integer or text (or a value converted to one), is declared first. A field is stored as text, or, as words, a whole number that isn't an enum's; a <c>[Secret]</c> one, or a member of a
     /// <c>[Secret]</c> complex value, is refused.
     /// </summary>
     public static EntityTypeBuilder<T> HasSearch<T>(this EntityTypeBuilder<T> entity, Action<SearchBuilder<T>> search)
@@ -448,6 +448,8 @@ internal static class Searches
 
     private static readonly string[] WholeNumberStoreTypes = ["smallint", "integer", "bigint", "int2", "int4", "int8", "int"];
 
+    public static bool IsWholeNumber(string storeType) => WholeNumberStoreTypes.Contains(storeType, StringComparer.OrdinalIgnoreCase);
+
     /// <summary>What a words field may be stored as besides text: read as its digits, cast to text by its generation's code.</summary>
     private static readonly Type[] WholeNumbers = [typeof(short), typeof(int), typeof(long)];
 
@@ -606,7 +608,7 @@ internal static class SearchChecks
 
     public static readonly RunTimeCheck NotSearched = new(Area,
         "{0} isn't searched, so there are no words of it to find. Fix: e.HasSearch(s => s.Words(x => x.<YourName>)) in the context's model for {0}, "
-        + "and migrationBuilder.EnableDeclaredSearch(TargetModel) in the migration EF writes for it.");
+        + "then dotnet ef migrations add, which writes migrationBuilder.EnableDeclaredSearch(TargetModel) into the migration's Up.");
 
     public static readonly RunTimeCheck SearchQueryShape = new(Area,
         "A search of {0} was asked of a query with {1} on it: only the set's own rows, filtered, are found and ranked (a join can repeat a row, "
@@ -619,7 +621,8 @@ internal static class SearchChecks
 
     public static readonly StartupCheck SearchUnheld = new(Area,
         "A searched table isn't held as Levee holds it, so a search could miss a row or answer an old one: {0}. "
-        + "Fix: migrationBuilder.EnableDeclaredSearch(TargetModel) in a migration after the change; a table still filling is filled by "
+        + "Fix: migrationBuilder.EnableDeclaredSearch(TargetModel) in a migration after the change: dotnet ef migrations add writes it where the "
+        + "mapping changed, and it's written by hand into a new migration's Up for anything else (an isolation or a column changed by hand, a Down run); a table still filling is filled by "
         + "LeveeSchema.FillSearch() run as the owner after the migrations, as the Tool runs it.");
 
     public static readonly StartupCheck SearchUngranted = new(Area,

@@ -17,6 +17,12 @@
     <PackageReference Include="Microsoft.AspNetCore.DataProtection.Abstractions" />
     <!-- Connections' OAuth grants are kept only under a ring every node reads: its repository and name are checked at start. -->
     <PackageReference Include="Microsoft.AspNetCore.DataProtection" />
+    <!--
+      dotnet ef's code generation, which writes a changed search's line into a migration it scaffolds: compiled against only.
+      The startup project dotnet ef runs already references it; nothing at run time loads it.
+    -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" IncludeAssets="compile" />
+    <None Include="build/Levee.EntityFrameworkCore.targets" Pack="true" PackagePath="buildTransitive/Levee.EntityFrameworkCore.targets" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />

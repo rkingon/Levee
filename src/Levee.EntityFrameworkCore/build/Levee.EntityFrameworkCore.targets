@@ -1,0 +1,27 @@
+<Project>
+  <!--
+    dotnet ef reads [DesignTimeServicesReference] from the startup project's and the migrations project's own assemblies,
+    never from a package's, so Levee's design-time services (a changed search's line written into the migration) are named
+    on every project compiled against Levee.EntityFrameworkCore and EF Core: whichever two dotnet ef is given. Written as a
+    file of its own, so it holds where a project generates no AssemblyInfo.
+  -->
+  <PropertyGroup>
+    <_LeveeDesignTimeFile>$(IntermediateOutputPath)LeveeDesignTimeServices$(DefaultLanguageSourceExtension)</_LeveeDesignTimeFile>
+  </PropertyGroup>
+  <Target Name="_LeveeDesignTimeServices" BeforeTargets="CoreCompile" DependsOnTargets="PrepareForBuild;ResolveAssemblyReferences"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(Language)' == 'C#'" Inputs="$(MSBuildAllProjects)" Outputs="$(_LeveeDesignTimeFile)">
+    <ItemGroup>
+      <_LeveeDesignTimeReference Include="@(ReferencePath)" Condition="'%(Filename)' == 'Levee.EntityFrameworkCore' or '%(Filename)' == 'Microsoft.EntityFrameworkCore'" />
+      <_LeveeDesignTimeServices Include="Microsoft.EntityFrameworkCore.Design.DesignTimeServicesReferenceAttribute"
+                                Condition="'@(_LeveeDesignTimeReference->'%(Filename)'->Distinct()->Count())' == '2'">
+        <_Parameter1>Levee.EntityFrameworkCore.LeveeDesignTimeServices, Levee.EntityFrameworkCore</_Parameter1>
+        <_Parameter2>Npgsql.EntityFrameworkCore.PostgreSQL</_Parameter2>
+      </_LeveeDesignTimeServices>
+    </ItemGroup>
+    <WriteCodeFragment AssemblyAttributes="@(_LeveeDesignTimeServices)" Language="$(Language)" OutputFile="$(_LeveeDesignTimeFile)"
+                       Condition="'@(_LeveeDesignTimeServices)' != ''">
+      <Output TaskParameter="OutputFile" ItemName="Compile" />
+      <Output TaskParameter="OutputFile" ItemName="FileWrites" />
+    </WriteCodeFragment>
+  </Target>
+</Project>

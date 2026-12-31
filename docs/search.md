@@ -33,8 +33,14 @@ public static void MapCustomers(this ModelBuilder modelBuilder) =>
 ```
 <!-- end-snippet -->
 
-EF writes nothing for it (a search is no column of the table's): the migration that adds the declaration, empty if
-nothing else changed, gets the line that installs it in its `Up`, by hand, after the table's isolation:
+`dotnet ef migrations add` writes the line that installs it, last in the migration's `Up`, whenever what a search installs
+changed since the snapshot: a search added or removed, a field, its kind or the typos changed, a searched column or the key
+renamed or retyped, Levee's schema moved. EF itself would write nothing (a search is no column of the table's), so the line
+is Levee's, from design-time services its package names in the app's projects: nothing to configure. It installs each
+table's search as this migration's own model declared it, so a migration replayed later installs what was declared when
+it was written; deleted, the search isn't installed, and a Host doesn't start. A migration that makes a searched table gets
+a comment above the line: the table's isolation goes there, since a search installs only on a table one scope's alone, and
+the migration refuses one with none:
 
 <!-- snippet: search-migration -->
 ```csharp
@@ -42,6 +48,11 @@ migrationBuilder.EnableScopeIsolation("customers", "Tenant"); // one tenant's ro
 migrationBuilder.EnableDeclaredSearch(TargetModel); // each table's search as its mapping declared it when this was written
 ```
 <!-- end-snippet -->
+
+A migration where no search changed gets no line, and `Down` never does: the line installs this migration's model, not the
+one before. A change the model can't show (an isolation or a column changed by hand, a `Down` that dropped a column a search
+reads, which leaves the table's writes failing until it's installed again) gets the same line by hand in a new migration's
+`Up`; it's harmless twice ([decision](decisions/search-line-written-by-ef.md)).
 
 The read, in the Adapters: the entity's set and its filters, searched, then mapped:
 

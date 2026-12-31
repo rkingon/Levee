@@ -314,7 +314,7 @@ what's still missing as Levee's gap.
 
 ### A search box that finds a record from what someone half remembers (a name with a typo, the start of a word, an email or phone)
 
-- `LeveeSearchExtensions`: e.HasSearch(s => s.Words(x => x.Name, x => x.Company).Email(x => x.Email).Phone(x => x.Phone)) in the model, on a table one scope's (HasScopeIsolation or EnableScopeIsolation); migrationBuilder.EnableDeclaredSearch(TargetModel) in the migration EF writes for it; the read: the entity's set, filtered, SearchAsync(text, take, SearchTypos.None, ct), then SearchAsync(text, take, ct) forgiving typos only where that found nothing, answering a SearchPage&lt;T> best first whose Truncated says to narrow the search. Never ILIKE '%' || text || '%', pg_trgm on the table, or a normalised column of the app's own. ([Record search: You write](../search.md#you-write))
+- `LeveeSearchExtensions`: e.HasSearch(s => s.Words(x => x.Name, x => x.Company).Email(x => x.Email).Phone(x => x.Phone)) in the model, on a table one scope's (HasScopeIsolation or EnableScopeIsolation); dotnet ef migrations add then writes migrationBuilder.EnableDeclaredSearch(TargetModel) into the migration's Up, which installs it (each table's isolation above it); the read: the entity's set, filtered, SearchAsync(text, take, SearchTypos.None, ct), then SearchAsync(text, take, ct) forgiving typos only where that found nothing, answering a SearchPage&lt;T> best first whose Truncated says to narrow the search. Never ILIKE '%' || text || '%', pg_trgm on the table, or a normalised column of the app's own. ([Record search: You write](../search.md#you-write))
 
 ### A second drain, or one whose receiver acts on what it's sent (a workflow)
 

@@ -454,7 +454,7 @@ public static partial class LeveeSchema
               order by i.state = 'ready' desc, i.id desc limit 1;
             if not found then
               raise exception using errcode = 'LVS03', message = format('%s isn''t searched.', p_table),
-                hint = 'Fix: e.HasSearch(...) in the model, and migrationBuilder.EnableDeclaredSearch(TargetModel) in its migration.';
+                hint = 'Fix: e.HasSearch(...) in the model, then dotnet ef migrations add, which writes migrationBuilder.EnableDeclaredSearch(TargetModel) into its Up.';
             end if;
             if g.state <> 'ready' then
               raise exception using errcode = '{{SearchFillingState}}', message = format('%s''s search is still being filled.', p_table);
@@ -1164,6 +1164,11 @@ public static partial class LeveeSchema
             select a.attname into v_scope from pg_catalog.pg_depend d
               join pg_catalog.pg_attribute a on a.attrelid = d.refobjid and a.attnum = d.refobjsubid
               where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = v_policy and d.refclassid = 'pg_catalog.pg_class'::regclass and d.refobjsubid > 0;
+            -- No policy at all: most often a table made in the same migration, its isolation not yet written above the search.
+            if v_policy is null and v_others = 0 then
+              raise exception '% has no isolation, and Levee''s search installs only on a table one scope''s alone: its isolation goes above EnableDeclaredSearch(TargetModel) in the migration', p_table
+                using hint = format('Fix: above migrationBuilder.EnableDeclaredSearch(TargetModel), migrationBuilder.EnableDeclaredIsolation(TargetModel) where its mapping declares HasScopeIsolation, or migrationBuilder.EnableScopeIsolation("%s", "<YourScopeColumn>").', p_table::text);
+            end if;
             if v_policy is null or v_others > 0 or v_scope is null
                or not (select c.relrowsecurity and c.relforcerowsecurity from pg_catalog.pg_class c where c.oid = p_table) then
               raise exception '% isn''t one scope''s alone, which is the only isolation Levee''s search holds yet', p_table
