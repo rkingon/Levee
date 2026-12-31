@@ -1262,7 +1262,7 @@ The app's role can't run Levee's search (…), so every search would fail. Fix: 
 ### Search unheld
 
 ```text wrap
-A searched table isn't held as Levee holds it, so a search could miss a row or answer an old one: …. Fix: migrationBuilder.EnableDeclaredSearch(TargetModel) in a migration after the change; a table still filling is filled by LeveeSchema.FillSearch() run as the owner after the migrations, as the Tool runs it.
+A searched table isn't held as Levee holds it, so a search could miss a row or answer an old one: …. Fix: migrationBuilder.EnableDeclaredSearch(TargetModel) in a migration after the change: dotnet ef migrations add writes it where the mapping changed, and it's written by hand into a new migration's Up for anything else (an isolation or a column changed by hand, a Down run); a table still filling is filled by LeveeSchema.FillSearch() run as the owner after the migrations, as the Tool runs it.
 ```
 
 ## Security

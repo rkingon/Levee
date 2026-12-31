@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.32.1 (2026-12-30)
+
+`dotnet ef migrations add` writes a search's line itself. A search added, changed or removed used to leave an empty migration, which reads as nothing to do; now its `Up` gets `migrationBuilder.EnableDeclaredSearch(TargetModel)`, with nothing for an app to set up.
+
+### Levee.EntityFrameworkCore
+- **`dotnet ef migrations add` writes `migrationBuilder.EnableDeclaredSearch(TargetModel);` into the migration's `Up`**,
+  last, whenever what a search installs changed since the snapshot (a search added, changed or removed, a searched column
+  or the key renamed or retyped, Levee's schema moved), where it wrote an empty migration; a migration where no search
+  changed gets none, and `Down` never does. Where the same `Up` makes a searched table or changes its declared isolation,
+  a comment above the line says the table's isolation goes there. Levee's package names its design-time services in each
+  project compiled against it, so an app configures nothing; a migration with the line by hand already is unchanged
+  ([why](https://github.com/rkingon/Levee/blob/main/docs/decisions/search-line-written-by-ef.md)).
+- **A searched table with no isolation is refused by its migration saying its isolation goes above
+  `EnableDeclaredSearch(TargetModel)`**, naming `EnableDeclaredIsolation(TargetModel)` or `EnableScopeIsolation(...)`.
+
+### Docs
+- [Record search](https://github.com/rkingon/Levee/blob/main/docs/search.md#you-write): `dotnet ef migrations add` writes the search's line, and what it's for.
+
 ## 0.32.0 (2026-12-30)
 
 Record search: a search box finds a record from whatever someone half remembers. `e.HasSearch(...)` names the fields a table's rows are found by, one line in a migration installs it, and `SearchAsync` answers a page, best first: typos forgiven, words in any order, the last one a prefix, case, accents and punctuation ignored, and emails, phones and codes matched by their own normalisation, never another tenant's row. It covers tables held to one scope; any other isolation is refused with its fix, for now.
@@ -81,18 +99,3 @@ Record search: a search box finds a record from whatever someone half remembers.
 - [Record search](https://github.com/rkingon/Levee/blob/main/docs/search.md), its benchmarks, and the Tool's fill step. Levee's
   search tables hold copies of the searched values, personal data included: backups, exports and erasure treat them as the
   table itself.
-
-## 0.31.0 (2026-12-29)
-
-An app's emails can be written as Razor components, set up by one command. `dotnet levee generate emails`, or `new --emails`, writes a project of templates on Mailboat, registers its renderer and holds each email to an accepted snapshot; the app references Mailboat itself, and no package of Levee's does.
-
-### Levee.Cli
-- **`dotnet levee generate emails`, and `new --emails`:** the app's emails as Razor components, on
-  [Mailboat](https://github.com/rkingon/mailboat): `src/<App>.Emails` with a layout, a stylesheet and a first email (the
-  sign-in code where a Host serves sign-in), its renderer registered by the Adapter project, a unit test holding each
-  email to its accepted snapshot, and Mailboat's packages and tool pinned. The app references Mailboat itself; no package
-  of Levee's does.
-- `new`'s questions ask about emails, after sign-in, and the sign-in code's stub names the command.
-
-### Docs
-- [An email's templates](https://github.com/rkingon/Levee/blob/main/docs/providers.md#an-emails-templates), and its need in the brief.

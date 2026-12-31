@@ -140,6 +140,7 @@ internal static class Inventory
         new("pipeline, tool", ["ScaffoldPipelineTests", "ScaffoldToolTests"]),
         new("adapter, symlink", ["ScaffoldAdapterTests.An_action_that_acts", "ScaffoldSymlinkTests"]),
         new("dev", ["ScaffoldDevTests"]),
+        new("search migrations", ["ScaffoldSearchMigrationTests"]),
         new("web, check", ["ScaffoldWebTests", "ScaffoldAdapterTests.The_scaffold_builds", "DiagramDiffGitTests", "CliTests"]),
     ];
 

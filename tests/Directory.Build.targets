@@ -1,4 +1,6 @@
 <Project>
   <!-- What the Levee package's buildTransitive targets give a consumer. -->
   <Import Project="../src/Levee/build/Levee.targets" />
+  <!-- And Levee.EntityFrameworkCore's: dotnet ef's design-time services named on each project compiled against it. -->
+  <Import Project="../src/Levee.EntityFrameworkCore/build/Levee.EntityFrameworkCore.targets" />
 </Project>

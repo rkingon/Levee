@@ -1,5 +1,6 @@
 <Project>
   <Import Project="../../src/Levee/build/Levee.targets" />
+  <Import Project="../../src/Levee.EntityFrameworkCore/build/Levee.EntityFrameworkCore.targets" />
   <!--
     What this role's project compiles against, for SnippetTests to compile a wrong shape of the same role against the same:
     a wrong shape sees exactly what the right one does, and nothing that would raise another rule.

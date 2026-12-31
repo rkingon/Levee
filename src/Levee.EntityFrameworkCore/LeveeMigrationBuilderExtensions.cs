@@ -77,7 +77,8 @@ public static class LeveeMigrationBuilderExtensions
     /// migrations); its declaration or its isolation changed, its words made again; and every table the model maps and no longer
     /// declares searched keeping none of them. A table the model doesn't map is another model's, and left as it is. Only a table one scope's alone (<see cref="EnableScopeIsolation(MigrationBuilder, string, string, string)"/>)
     /// is searched. <c>migrationBuilder.EnableDeclaredSearch(TargetModel)</c>, in the migration that adds or changes a declaration,
-    /// after the table's isolation.
+    /// after the table's isolation: <c>dotnet ef migrations add</c> writes it there, last in Up, wherever what a search installs
+    /// changed (Levee's design-time services, named in the app's projects by Levee.EntityFrameworkCore's build).
     /// </summary>
     public static MigrationBuilder EnableDeclaredSearch(this MigrationBuilder migrationBuilder, IModel targetModel, string schema = "public")
     {

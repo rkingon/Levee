@@ -12,6 +12,8 @@
     <ProjectReference Include="../Examples.Web/Examples.Web.csproj" />
     <ProjectReference Include="../../../src/Levee.Testing/Levee.Testing.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <!-- dotnet ef's scaffolding, run over the app's contexts as migrations add runs it (MigrationsAddTests). -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="xunit.runner.visualstudio" />
