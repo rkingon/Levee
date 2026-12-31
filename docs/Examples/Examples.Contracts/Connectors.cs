@@ -12,6 +12,27 @@ public sealed record NameTenant(string Tenant) : IOperation<string>, IScopedOper
 }
 // end-snippet
 
+// begin-snippet: organization-name-contract
+// What an organization is called where its member picks it as a whole (the consent page, Connected apps): sent by sign-in at the
+// organization's level, held to that one organization and this one read, for each organization the member belongs to.
+[Operation("organizations.name", "sign-in", Summary = "What an organization is called, as its profile names it.", Internal = true, Level = ScopeLevel.Parent)]
+public sealed record NameOrganization(string Organization) : IOperation<string>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+// end-snippet
+
+// begin-snippet: organization-projects-contract
+// The projects under the organization, at its level: what a client connected to all of it reads first, to name the project each
+// call is for. A member reads it by their role there, as any read at the organization's level.
+[Operation("organizations.projects", "member", Summary = "The projects in the organization: name one in each call that acts in a project.",
+    Level = ScopeLevel.Parent)]
+public sealed record OrganizationProjects(string Organization) : IOperation<IReadOnlyList<string>>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+// end-snippet
+
 // begin-snippet: consents-contract
 // The apps a person has let act for them, across every tenant: theirs to list and revoke, in no one's scope.
 [Operation("consents.mine", "person", Summary = "The apps the caller has let act for them.", Unscoped = true)]

@@ -3987,8 +3987,23 @@ internal sealed record StaffConnection(string Subject, string Client, IReadOnlyS
 }
 ```
 
+A Host that takes a member's connection to a whole organization (`t.ParentConnections()`) is judged the same way for the
+parent's delegate's record, `[SignedIn(Caller.ParentDelegate)]`, an `IParentDelegatePrincipal`: without it, a client a member
+connects to their organization is consented and refused every call.
+
+```csharp
+// Wrong: whole organizations taken, and no record is a parent's delegate's
+o.ThirdPartyClients(t => t.ParentConnections());
+
+// Right: the parent's delegate's record beside the others
+[SignedIn(Caller.ParentDelegate)] // a client a member connected to a whole organization of theirs
+internal sealed record ConnectedOrganizationApp(string Subject, string ParentKey, string Client, IReadOnlySet<string> Access)
+    : Principal(Subject), IParentDelegatePrincipal;
+```
+
 The record's shape is [LEVEE044](#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)'s, and
-what a client may do, [Third-party clients](sign-in.md#third-party-clients) and
+what a client may do, [Third-party clients](sign-in.md#third-party-clients),
+[A whole organization](sign-in.md#a-whole-organization) and
 [Staff through any MCP client](sign-in.md#staff-through-any-mcp-client).
 
 ## LEVEE185: A module's model is its Adapters' to declare

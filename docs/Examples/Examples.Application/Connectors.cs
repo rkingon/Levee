@@ -18,6 +18,30 @@ internal sealed class NameTenantHandler(ITenantNames tenants) : IOperationHandle
         await tenants.NameAsync(ct) ?? "";
 }
 
+/// <summary>What the pinned organization is called, and the projects under it.</summary>
+[Port]
+public interface IOrganizationDirectory
+{
+    /// <summary>Its profile's name, or null where it has none.</summary>
+    Task<string?> NameAsync(CancellationToken ct);
+
+    /// <summary>The projects mapped under it now, by key.</summary>
+    Task<IReadOnlyList<string>> ProjectsAsync(CancellationToken ct);
+}
+
+internal sealed class NameOrganizationHandler(IOrganizationDirectory organizations) : IOperationHandler<NameOrganization, string>
+{
+    // Blank where it has no profile: the consent page says "An organization you belong to", never its key.
+    public async Task<Result<string>> HandleAsync(NameOrganization operation, OperationContext context, CancellationToken ct) =>
+        await organizations.NameAsync(ct) ?? "";
+}
+
+internal sealed class OrganizationProjectsHandler(IOrganizationDirectory organizations) : IOperationHandler<OrganizationProjects, IReadOnlyList<string>>
+{
+    public async Task<Result<IReadOnlyList<string>>> HandleAsync(OrganizationProjects operation, OperationContext context, CancellationToken ct) =>
+        Result<IReadOnlyList<string>>.Success(await organizations.ProjectsAsync(ct));
+}
+
 // begin-snippet: consents-handlers
 internal sealed class MyConnectedAppsHandler(IConsents consents) : IOperationHandler<MyConnectedApps, IReadOnlyList<ConnectedAppView>>
 {

@@ -38,9 +38,10 @@ How it holds:
   each time, so an upgrade under a running Host is read from its next page.
 
 Not taken:
-- **A parent's own name on the page**: Levee names partitions through the app's internal read (`t.PartitionNames`), and
-  nothing names a parent yet, whose read as the system is a question of its own. The page says "through an organization",
-  never its key; an app's own page has the key (`Parent`).
+- **A parent's own name beside the partitions it reaches**: they're marked "through an organization", never its key; an app's
+  own page has the key (`Parent`). Where the Host takes whole organizations, the parent is offered by name as a choice of its
+  own (`t.ParentNames`, [a member connecting a client once to a whole organization](an-organization-wide-connection.md)).
 - **A filter by organization**: without its name, an organization could be labelled only by its key. Pages instead.
-- **A connection acting across the organization's projects**: a delegate is bound to the one key chosen, as before; a grant
-  at the parent is a kind of its own, with its own claim and checks.
+- **A connection acting across the organization's projects** from this choice: a delegate is bound to the one key chosen, as
+  before. A grant at the parent is a kind of its own, with its own claim and checks:
+  [a member connecting a client once to a whole organization](an-organization-wide-connection.md).
