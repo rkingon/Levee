@@ -55,6 +55,7 @@ public sealed class McpConnectedTests
     [InlineData("mcp_probe_typed_org", "acme-org", null)]
     // One that says more than the organization is the client's to say.
     [InlineData("mcp_probe_path_org", "acme-org", null)]
+    [InlineData("mcp_probe_typed_path_org", "acme-org", null)]
     public void An_id_of_any_type_is_filled_as_its_wire_carries_it_where_it_reads_back_as_the_connections(string name, string parent, string? filled)
     {
         var tool = Tool(name);
@@ -198,6 +199,36 @@ public sealed record McpValuedOrg(ValuedOrgId Organization) : IOperation<int>, I
 internal sealed class McpValuedOrgHandler : IOperationHandler<McpValuedOrg, int>
 {
     public Task<Result<int>> HandleAsync(McpValuedOrg operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<int>>(1);
+}
+
+/// <summary>A value an app types that says more than its organization, which it shows as a field.</summary>
+[ValueObject(typeof(string))]
+[System.Text.Json.Serialization.JsonConverter(typeof(Json))]
+public readonly struct OrgPath
+{
+    internal readonly string Organization;
+
+    private readonly string _path;
+
+    private OrgPath(string path) => (Organization, _path) = (path.Split('/')[0], path);
+
+    public sealed class Json : System.Text.Json.Serialization.JsonConverter<OrgPath>
+    {
+        public override OrgPath Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => new(reader.GetString()!);
+
+        public override void Write(Utf8JsonWriter writer, OrgPath value, JsonSerializerOptions options) => writer.WriteStringValue(value._path);
+    }
+}
+
+[Operation("mcp_probe.typed_path_org", "here.org", Level = ScopeLevel.Parent)]
+public sealed record McpTypedPathOrg(OrgPath Path) : IOperation<int>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Path.Organization;
+}
+
+internal sealed class McpTypedPathOrgHandler : IOperationHandler<McpTypedPathOrg, int>
+{
+    public Task<Result<int>> HandleAsync(McpTypedPathOrg operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<int>>(1);
 }
 
 [Operation("mcp_probe.own_org", "here.org", Level = ScopeLevel.Parent)]

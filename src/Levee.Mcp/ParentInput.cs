@@ -109,8 +109,8 @@ internal sealed class ParentInput
                 && read.DeclaringType is { } declaring && declaring.IsAssignableFrom(input)
                 ? declaring.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).FirstOrDefault(p => p.GetMethod == read) : (MemberInfo?)null;
         var type = (member as PropertyInfo)?.PropertyType ?? (member as FieldInfo)?.FieldType;
-        // Anything else called may take a part of it (Path.Split('/')[0]), the rest still the client's to say.
-        return code.Where((i, n) => n != at && (Calls(i.Op) || i.Op == OpCodes.Newobj)).All(i => getter.Module.ResolveMethod(i.Token, generics, null) is { } called
+        // Anything else called, or a field of its value read, may take a part of it (Path.Split('/')[0]), the rest still the client's to say.
+        return !code.Where((i, n) => n != at && (i.Op == OpCodes.Ldfld || i.Op == OpCodes.Ldflda)).Any() && code.Where((i, n) => n != at && (Calls(i.Op) || i.Op == OpCodes.Newobj)).All(i => getter.Module.ResolveMethod(i.Token, generics, null) is { } called
             && (called.Name == nameof(ToString) || called.DeclaringType == typeof(CultureInfo) || called.Name == "get_Value" && called.DeclaringType == type)) ? member : null;
     }
 
