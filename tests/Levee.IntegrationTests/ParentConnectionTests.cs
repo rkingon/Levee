@@ -404,6 +404,67 @@ public sealed class ParentConnectionTests(PostgresFixture postgres) : IClassFixt
         Assert.False(await AdmitsAsync("levee_operation_sealed", Acme, Acme, null));
     }
 
+    /// <summary>
+    /// A 0.32.1 installation, upgraded as a deploy upgrades it (the schema, Oxbow's, the modules, the grants): its calls held as this
+    /// release holds them, its queue taking an organization's work and its worker running it, held the same.
+    /// </summary>
+    [Fact]
+    public async Task An_installation_of_0_32_upgraded_holds_an_organizations_connection_and_its_queued_work()
+    {
+        var name = $"parent_connection_up_{Guid.CreateVersion7():N}";
+        await postgres.ExecuteAsync($"create database {name}");
+        var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name }.ConnectionString;
+        var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", "0.32.1");
+        await OwnerAsync(owner, await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct));
+        await OwnerAsync(owner, Sample.Adapters.SampleDbContext.Sql + PostgresFixture.SampleHeld);
+        await OwnerAsync(owner, await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
+        await OwnerAsync(owner, $"""
+            create table projects (id text primary key, organization_id text not null);
+            create table org_notes (id uuid primary key, organization_id text not null, text text not null);
+            create table project_notes (id uuid primary key, project text not null, text text not null);
+            """);
+        var db = new Database(owner, new NpgsqlConnectionStringBuilder(postgres.App) { Database = name }.ConnectionString,
+            new NpgsqlConnectionStringBuilder(postgres.Jobs) { Database = name }.ConnectionString);
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
+        await OwnerAsync(owner, OxbowSql.Create("public"));
+        await OwnerAsync(owner, PostgresFixture.Modules);
+        await OwnerAsync(owner, PostgresFixture.SchemaUpgrade);
+        await OwnerAsync(owner, $"""
+            {LeveeSchema.ProcessJobTable()}
+            {LeveeSchema.ParentIsolation("projects", "organization_id")}
+            {LeveeSchema.ScopeParents("projects", "id", "organization_id")}
+            {LeveeSchema.ParentIsolation("org_notes", "organization_id")}
+            {LeveeSchema.PartitionIsolation("project_notes", "project")}
+            {PostgresFixture.Modules}
+            {PostgresFixture.Grants}
+            select set_config('levee.platform', 'on', true);
+            insert into projects values ('{Rocket}', '{Acme}'), ('{Zephyr}', '{Globex}');
+            insert into levee_parent_membership (parent, subject, declared_roles) values ('{Acme}', 'ada', array['owner']);
+            insert into levee_membership (partition, subject, declared_roles) values ('{Zephyr}', 'ada', array['developer']);
+            """);
+        using var host = Build(db, started: true);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var ada = Connected("ada");
+
+        var writes = await dispatcher.SendAsync(new AddConnectionNote(Rocket), ada, Ct);
+        var elsewhere = await dispatcher.SendAsync(new AddConnectionNote(Zephyr), ada, Ct);
+        var queued = await dispatcher.SendAsync(new AddConnectionNoteLater(Rocket), ada, Ct);
+        Assert.True(queued.IsSuccess, queued.Error?.Message);
+        await host.StartAsync(Ct);
+        try
+        {
+            Assert.Equal("completed", await SettledAsync(db, queued.Value));
+        }
+        finally
+        {
+            await host.StopAsync(Ct);
+        }
+
+        Assert.True(writes.IsSuccess, writes.Error?.Message);
+        Assert.Equal(LeveeErrors.ParentElsewhere, elsewhere.Error?.Code);
+        Assert.Equal(2L, await NotesAsync(db, Rocket));
+    }
+
     private static async Task<string> SettledAsync(Database db, long job)
     {
         var until = DateTime.UtcNow.AddSeconds(30);
