@@ -1378,7 +1378,7 @@ AddLeveeDelivery names ….…, which isn't one of …'s actions marked [Deliver
 ### Field twice
 
 ```text wrap
-…'s search names … twice as words, or as two identifiers. Fix: name a field at most once as words and once as one identifier: s.Words(x => x.…) and one of .Email(x => x.…), .Phone(x => x.…) or .Code(x => x.…).
+…'s search names … twice as words, or as two identifiers (an email's name made words is its words). Fix: name a field at most once as words and once as one identifier: s.Words(x => x.…) and one of .Email(x => x.…), .Phone(x => x.…) or .Code(x => x.…); or .Email(x => x.…, nameAsWords: true) alone, the part before its @ its words.
 ```
 
 ### Not a field

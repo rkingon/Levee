@@ -2177,6 +2177,7 @@ there to write it with.
 
 - `Code(System.Linq.Expressions.Expression<System.Func<T!, object?>!>! field) -> Levee.EntityFrameworkCore.SearchBuilder<T!>!`: A code (an order number, a plate), matched whole, its case, accents and punctuation ignored: `ord-0012` is `ORD0012`.
 - `Email(System.Linq.Expressions.Expression<System.Func<T!, object?>!>! field) -> Levee.EntityFrameworkCore.SearchBuilder<T!>!`: An email address, matched whole, its case ignored; a `+` or a `.` stays part of it.
+- `Email(System.Linq.Expressions.Expression<System.Func<T!, object?>!>! field, bool nameAsWords) -> Levee.EntityFrameworkCore.SearchBuilder<T!>!`: An email address, matched whole, and, with `nameAsWords`, the part before its `@` searched as words too (`maria.garcia370@example.com` found by `maria.garcia`, `maria` or `garcia`, never by `example`): cut at a `+` tag, none without an `@`. The field isn't named in `SearchBuilder.Words` as well.
 - `Phone(System.Linq.Expressions.Expression<System.Func<T!, object?>!>! field) -> Levee.EntityFrameworkCore.SearchBuilder<T!>!`: A phone number, matched by its digits: whole, or, typed with 7 digits or more, as the end of the stored number (`(415) 555-0123` finds `+1 415 555 0123`), ranked below a whole match.
 - `Typos(Levee.EntityFrameworkCore.SearchTypos typos) -> Levee.EntityFrameworkCore.SearchBuilder<T!>!`: How many mistakes a word forgives: `SearchTypos.Forgiven` unless set.
 - `Words(params System.Linq.Expressions.Expression<System.Func<T!, object?>!>![]! fields) -> Levee.EntityFrameworkCore.SearchBuilder<T!>!`: Fields searched by their words: case, accents and punctuation ignored, typos forgiven, the last word a prefix. A field is text, or a whole number (a model year, a stock number) read as its digits.
@@ -2185,7 +2186,7 @@ there to write it with.
 
 - `Fewer = 1 -> Levee.EntityFrameworkCore.SearchTypos`: None up to four letters, one in five to eight, two beyond.
 - `Forgiven = 0 -> Levee.EntityFrameworkCore.SearchTypos`: None in a word of one or two letters, one in three to five, two beyond.
-- `None = 2 -> Levee.EntityFrameworkCore.SearchTypos`: None: a word matches as written, as a prefix (the last) or inside another.
+- `None = 2 -> Levee.EntityFrameworkCore.SearchTypos`: None: a word matches as written, as a prefix (the last), inside another, or typed together or apart.
 
 **`Levee.EntityFrameworkCore.SeparateContextAttribute`**: A DbContext of a separate bounded context: a generic subdomain the app doesn't model (identity: OpenIddict's stores), its tables apart from the app's, used by the library it serves and never by the app's own code (LEVEE018). Levee's unit of work, guard and row-level security check are the app's context's alone; this one is outside every operation. It names the library it serves, and maps that library's entities alone (or the app's subclasses of them): startup refuses it if it maps anything else, or a table the app's context maps, since the app's own data is the app's context's.
 

@@ -15,7 +15,7 @@ public enum SearchTypos
     /// <summary>None up to four letters, one in five to eight, two beyond.</summary>
     Fewer,
 
-    /// <summary>None: a word matches as written, as a prefix (the last) or inside another.</summary>
+    /// <summary>None: a word matches as written, as a prefix (the last), inside another, or typed together or apart.</summary>
     None,
 }
 
@@ -52,6 +52,17 @@ public sealed class SearchBuilder<T>
     public SearchBuilder<T> Email(Expression<Func<T, object?>> field) => Add(SearchKind.Email, field);
 
     /// <summary>
+    /// An email address, matched whole, and, with <paramref name="nameAsWords"/>, the part before its <c>@</c> searched as words too
+    /// (<c>maria.garcia370@example.com</c> found by <c>maria.garcia</c>, <c>maria</c> or <c>garcia</c>, never by <c>example</c>): cut at
+    /// a <c>+</c> tag, none without an <c>@</c>. The field isn't named in <see cref="Words"/> as well.
+    /// </summary>
+    public SearchBuilder<T> Email(Expression<Func<T, object?>> field, bool nameAsWords)
+    {
+        Add(SearchKind.Email, field);
+        return nameAsWords ? Add(SearchKind.EmailName, field) : this;
+    }
+
+    /// <summary>
     /// A phone number, matched by its digits: whole, or, typed with 7 digits or more, as the end of the stored number
     /// (<c>(415) 555-0123</c> finds <c>+1 415 555 0123</c>), ranked below a whole match.
     /// </summary>
@@ -75,8 +86,8 @@ public sealed class SearchBuilder<T>
     {
         ArgumentNullException.ThrowIfNull(field);
         var path = Searches.PathOf(_entity, field, kind);
-        // A field may be words and one identifier: each is stored and matched by its own normalisation.
-        if (Fields.Any(f => f.Path == path && (f.Kind == SearchKind.Words) == (kind == SearchKind.Words)))
+        // A field may be words and one identifier: each is stored and matched by its own normalisation. An email's name is its words.
+        if (Fields.Any(f => f.Path == path && Searches.IsWords(f.Kind) == Searches.IsWords(kind)))
         {
             throw new InvalidOperationException(SearchChecks.FieldTwice.Format(typeof(T).Name, path));
         }
@@ -195,6 +206,9 @@ internal enum SearchKind
     Email,
     Phone,
     Code,
+
+    /// <summary>The words of an email field's name, the part before its <c>@</c>.</summary>
+    EmailName,
 }
 
 internal sealed record SearchField(SearchKind Kind, string Path);
@@ -223,6 +237,7 @@ internal sealed record SearchDefinition(SearchTypos Typos, IReadOnlyList<SearchF
             'e' => SearchKind.Email,
             'p' => SearchKind.Phone,
             'c' => SearchKind.Code,
+            'n' => SearchKind.EmailName,
             _ => throw new InvalidOperationException($"A search declared as '{text}' isn't one this release of Levee reads."),
         }, p[2..]))]);
     }
@@ -232,6 +247,7 @@ internal sealed record SearchDefinition(SearchTypos Typos, IReadOnlyList<SearchF
         SearchKind.Words => 'w',
         SearchKind.Email => 'e',
         SearchKind.Phone => 'p',
+        SearchKind.EmailName => 'n',
         _ => 'c',
     };
 }
@@ -271,6 +287,9 @@ internal static class Searches
     public static readonly int[] Steps = [Cap, 10 * Cap, Ceiling];
 
     public const int TakeLimit = 100;
+
+    /// <summary>Whether a field is stored as words: a words field's, or an email's name.</summary>
+    public static bool IsWords(SearchKind kind) => kind is SearchKind.Words or SearchKind.EmailName;
 
     public static readonly MethodInfo PageMethod = typeof(Searches).GetMethod(nameof(PageAsync), BindingFlags.Static | BindingFlags.NonPublic)!;
 
@@ -579,8 +598,8 @@ internal static class SearchChecks
         "{0}'s search names {1}, which isn't a property of it or of its complex value. Fix: s.Words(x => x.<YourProperty>), or x => x.<YourValue>.<YourProperty>.");
 
     public static readonly RunTimeCheck FieldTwice = new(Area,
-        "{0}'s search names {1} twice as words, or as two identifiers. Fix: name a field at most once as words and once as one identifier: "
-        + "s.Words(x => x.{1}) and one of .Email(x => x.{1}), .Phone(x => x.{1}) or .Code(x => x.{1}).");
+        "{0}'s search names {1} twice as words, or as two identifiers (an email's name made words is its words). Fix: name a field at most once as words and once as one identifier: "
+        + "s.Words(x => x.{1}) and one of .Email(x => x.{1}), .Phone(x => x.{1}) or .Code(x => x.{1}); or .Email(x => x.{1}, nameAsWords: true) alone, the part before its @ its words.");
 
     public static readonly RunTimeCheck SecretSearched = new(Area,
         "{0}'s search names {1}, which is [Secret]: its words would be kept in Levee's search tables, readable by its search. "
